@@ -58,12 +58,20 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
     )
     {
         ArgumentNullException.ThrowIfNull(pattern);
+
+        if (pattern.IsTenantTemplate)
+            throw new ArgumentException("Bind the source pattern's tenant before reading events.", nameof(pattern));
+
         ct.ThrowIfCancellationRequested();
         DomainEventRecord[] readBuffer;
 
         lock (_gate)
         {
             var fromOffset = Decode(cursor);
+
+            if (fromOffset > GetHead(pattern))
+                throw new InvalidEventCursorException();
+
             readBuffer =
             [
                 .. _streams
@@ -79,6 +87,25 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
         }
 
         return new BufferedAsyncEnumerable<DomainEventRecord>(readBuffer, ct);
+    }
+
+    /// <inheritdoc />
+    public ValueTask<EventCursor> GetTailCursorAsync(
+        EventStreamPattern pattern,
+        CancellationToken ct = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(pattern);
+
+        if (pattern.IsTenantTemplate)
+            throw new ArgumentException("Bind the source pattern's tenant before reading its tail.", nameof(pattern));
+
+        ct.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            var head = GetHead(pattern);
+            return ValueTask.FromResult(head == 0 ? EventCursor.Start : Encode(head));
+        }
     }
 
     /// <inheritdoc />
@@ -98,14 +125,7 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
         var offset = Decode(position);
         lock (_gate)
         {
-            var head = pattern.Scope switch
-            {
-                EventStreamPatternScope.Resource => (ulong)(_streams.GetValueOrDefault(
-                    new EventStreamAddress(pattern.Realm, pattern.Area!, pattern.Resource!))?.Count ?? 0),
-                EventStreamPatternScope.Area => _areaOffsets.GetValueOrDefault((pattern.Realm, pattern.Area!)),
-                EventStreamPatternScope.Realm => _realmOffsets.GetValueOrDefault(pattern.Realm),
-                _ => throw new ArgumentOutOfRangeException(nameof(pattern))
-            };
+            var head = GetHead(pattern);
             return ValueTask.FromResult(new EventStreamProgress(position, Encode(head),
                 offset <= head ? head - offset : null, offset <= head ? offset == head : null,
                 _clock.GetUtcNow(), offset <= head ? head - offset : null));
@@ -208,6 +228,15 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
         _ => throw new ArgumentOutOfRangeException(nameof(pattern))
     };
 
+    ulong GetHead(EventStreamPattern pattern) => pattern.Scope switch
+    {
+        EventStreamPatternScope.Resource => (ulong)(_streams.GetValueOrDefault(
+            new EventStreamAddress(pattern.Realm, pattern.Area!, pattern.Resource!))?.Count ?? 0),
+        EventStreamPatternScope.Area => _areaOffsets.GetValueOrDefault((pattern.Realm, pattern.Area!)),
+        EventStreamPatternScope.Realm => _realmOffsets.GetValueOrDefault(pattern.Realm),
+        _ => throw new ArgumentOutOfRangeException(nameof(pattern))
+    };
+
     static EventCursor Encode(ulong offset) => new(offset.ToString(CultureInfo.InvariantCulture));
 
     static ulong Decode(EventCursor cursor) => cursor == EventCursor.Start
@@ -215,7 +244,7 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
         : ulong.TryParse(cursor.Value, NumberStyles.None,
             CultureInfo.InvariantCulture, out var offset)
             ? offset
-            : throw new ArgumentException("The event cursor was not issued by this event store.", nameof(cursor));
+            : throw new InvalidEventCursorException();
 
     sealed class BufferedAsyncEnumerable<T>(T[] items, CancellationToken readCt)
         : IAsyncEnumerable<T>

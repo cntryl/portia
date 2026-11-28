@@ -7,6 +7,116 @@ namespace Cntryl.Portia;
 /// </summary>
 public sealed class InMemoryEventStoreTests
 {
+    /// <summary>Pattern reads expose cursor rejection with a dedicated exception type.</summary>
+    [Fact]
+    public void ShouldExposeTypedCursorRejectionGivenMalformedPatternCursor()
+    {
+        // Arrange
+        var store = new InMemoryEventStore();
+        var pattern = EventStreamPattern.ForPattern("test");
+
+        // Act
+        var error = Record.Exception(() => store.ReadAsync(
+            pattern,
+            new EventCursor("not-a-portia-cursor"),
+            TestContext.Current.CancellationToken));
+
+        // Assert
+        Assert.Equal("Cntryl.Portia.InvalidEventCursorException", error?.GetType().FullName);
+    }
+
+    /// <summary>A tenant template must be bound before an in-memory pattern read.</summary>
+    [Fact]
+    public void ShouldRejectUnboundPatternGivenInMemoryPatternRead()
+    {
+        // Arrange
+        var store = new InMemoryEventStore();
+        var pattern = EventStreamPattern.ForTenant("orders");
+
+        // Act
+        var error = Record.Exception(() => store.ReadAsync(
+            pattern,
+            EventCursor.Start,
+            TestContext.Current.CancellationToken));
+
+        // Assert
+        _ = Assert.IsType<ArgumentException>(error);
+    }
+
+    /// <summary>A future position beyond the known pattern tail is rejected as an invalid cursor.</summary>
+    [Fact]
+    public void ShouldRejectGivenWellFormedCursorBeyondPatternTail()
+    {
+        // Arrange
+        var store = new InMemoryEventStore();
+        var pattern = EventStreamPattern.ForPattern("test");
+
+        // Act
+        var error = Record.Exception(() => store.ReadAsync(
+            pattern,
+            new EventCursor("999"),
+            TestContext.Current.CancellationToken));
+
+        // Assert
+        _ = Assert.IsType<InvalidEventCursorException>(error);
+    }
+
+    /// <summary>The reader contract exposes a direct tail-cursor operation.</summary>
+    [Fact]
+    public void ShouldExposeTailCursorOnReaderContractGivenEventStreamReader()
+    {
+        // Arrange
+        var method = typeof(IDomainEventReader).GetMethod("GetTailCursorAsync");
+
+        // Act
+        var returnType = method?.ReturnType;
+
+        // Assert
+        Assert.Equal(typeof(System.Threading.Tasks.ValueTask<EventCursor>), returnType);
+    }
+
+    /// <summary>An empty in-memory pattern starts at the tail cursor.</summary>
+    [Fact]
+    public async Task ShouldReturnStartGivenEmptyPatternTail()
+    {
+        // Arrange
+        var store = new InMemoryEventStore();
+        var pattern = EventStreamPattern.ForPattern("test");
+
+        // Act
+        var tail = await store.GetTailCursorAsync(pattern, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(EventCursor.Start, tail);
+    }
+
+    /// <summary>A realm tail follows all committed events across its areas.</summary>
+    [Fact]
+    public async Task ShouldReturnRealmTailGivenEventsInMultipleStreams()
+    {
+        // Arrange
+        var firstId = Uuid.CreateVersion4();
+        var secondId = Uuid.CreateVersion4();
+        var store = new InMemoryEventStore();
+        await store.AppendAsync(
+            new EventStreamAddress("test", "orders", firstId.ToString()),
+            0,
+            [Committed(new ValueChanged(1), firstId, 1)],
+            TestContext.Current.CancellationToken);
+        await store.AppendAsync(
+            new EventStreamAddress("test", "customers", secondId.ToString()),
+            0,
+            [Committed(new ValueChanged(2), secondId, 1)],
+            TestContext.Current.CancellationToken);
+        var pattern = EventStreamPattern.ForPattern("test");
+
+        // Act
+        var tail = await store.GetTailCursorAsync(pattern, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(new EventCursor("2"), tail);
+    }
+
     /// <summary>
     ///     Verifies ordered append and incremental asynchronous reads.
     /// </summary>
