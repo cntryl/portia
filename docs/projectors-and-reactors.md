@@ -275,7 +275,9 @@ cancellation failures can occur while enumerating, including after records have 
 
 Use `IDomainEventReader.GetTailCursorAsync` to obtain a next-read cursor for a resync hint. It is a
 snapshot, so later appends may be beyond it. The default implementation reads the selected pattern
-from its start; Fitz uses resource metadata or walks bounded pages to find a realm or area tail.
+from its start. Fitz uses resource metadata for a resource tail and scans realm or area history from
+the beginning in bounded-size pages. The number of pages is not bounded, so work grows with retained
+history and concurrent appends can extend the scan.
 `EventStreamProgress.SourcePosition` remains a nullable progress measurement and can be unknown even
 when a caller needs a tail cursor.
 

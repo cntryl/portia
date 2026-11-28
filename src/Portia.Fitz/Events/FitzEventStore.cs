@@ -179,11 +179,8 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             () => (pattern.ToString(), offset),
             (item, nextOffset) =>
             {
-                var record = item.Record ??
-                    (item.Kind is StreamReadItemKind.Filtered or StreamReadItemKind.FilteredRange
-                        ? throw new InvalidEventCursorException()
-                        : throw new InvalidOperationException(
-                            $"A Fitz stream pattern read contains a gap at offset '{item.Offset}'."));
+                var record = item.Record ?? throw new InvalidOperationException(
+                    $"A Fitz stream pattern read contains a gap at offset '{item.Offset}'.");
                 var metadata = record.Metadata ?? throw new InvalidOperationException(
                     "A Portia Fitz record does not contain its concrete stream route.");
                 var stream = EventStreamAddress.Parse(Encoding.UTF8.GetString(metadata.Span));

@@ -126,6 +126,26 @@ public sealed class FitzEventStoreProgressTests
         _ = Assert.IsType<InvalidEventCursorException>(error);
     }
 
+    /// <summary>A withheld source entry is a history failure, not cursor rejection.</summary>
+    [Fact]
+    public async Task ShouldReportWithheldHistoryGivenPatternRead()
+    {
+        // Arrange
+        var withheld = new StreamReadItem("stream://tenant/orders/one", StreamReadItemKind.Filtered, Offset: 0);
+        var client = new ProgressClient(Page(false, withheld));
+        var store = Store(client);
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders");
+
+        // Act
+        var error = await Record.ExceptionAsync(async () =>
+            await store.ReadAsync(pattern, EventCursor.Start, TestContext.Current.CancellationToken)
+                .ToListAsync(cancellationToken: TestContext.Current.CancellationToken));
+
+        // Assert
+        _ = Assert.IsType<InvalidOperationException>(error);
+        Assert.NotEqual(typeof(InvalidEventCursorException), error?.GetType());
+    }
+
     /// <summary>Generated JSON preserves opaque cursor values, start positions, and absent source positions.</summary>
     [Theory]
     [InlineData("7", "12")]
