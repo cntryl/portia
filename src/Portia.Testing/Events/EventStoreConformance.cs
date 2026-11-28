@@ -313,6 +313,23 @@ public static class EventStoreConformance
 
             expected.Verify(resumed, "issued cursor resume");
         }
+
+        var tail = await store.GetTailCursorAsync(pattern, ct).ConfigureAwait(false);
+        var beforeAppend = await ReadAsync(store, pattern, tail, ct).ConfigureAwait(false);
+
+        if (beforeAppend.Count != 0)
+            throw new ConformanceViolationException("A tail cursor returned records committed before tail discovery completed.");
+
+        var tailEventId = Uuid.CreateVersion4();
+        await expected.AppendAsync(store, Stream(probe, "tail-resume"), 0, [Event(tailEventId, 1)], ct)
+            .ConfigureAwait(false);
+        var afterAppend = await ReadAsync(store, pattern, tail, ct).ConfigureAwait(false);
+
+        if (afterAppend.Count != 1 || afterAppend[0].Stream != Stream(probe, "tail-resume") ||
+            afterAppend[0].ResourceOffset != 0 || afterAppend[0].Event.Metadata.AggregateId != tailEventId)
+            throw new ConformanceViolationException("A tail cursor did not return exactly the records committed after tail discovery.");
+
+        expected.Verify(afterAppend, "tail cursor resume");
     }
 
     static EventStreamAddress Stream(IEventStoreConformanceProbe probe, string resource) =>

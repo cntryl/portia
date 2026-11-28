@@ -1,7 +1,8 @@
 namespace Cntryl.Portia;
 
 /// <summary>
-///     An opaque position returned by an event reader and supplied unchanged when resuming a pattern read.
+///     An opaque position returned by an event reader and supplied unchanged when resuming or starting at
+///     the tail of the same pattern.
 /// </summary>
 public readonly record struct EventCursor
 {
@@ -13,10 +14,10 @@ public readonly record struct EventCursor
         Value = value;
     }
 
-    /// <summary>Gets the backend-owned token. Applications must not interpret this value.</summary>
+    /// <summary>Gets the backend-owned token. Applications must not interpret or alter this value.</summary>
     public string? Value { get; }
 
-    /// <summary>Gets the cursor used to begin a new read.</summary>
+    /// <summary>Gets the cursor used to begin a read from the start of a pattern.</summary>
     public static EventCursor Start => default;
 
     /// <inheritdoc />

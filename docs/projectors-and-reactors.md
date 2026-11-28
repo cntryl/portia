@@ -264,6 +264,23 @@ An unchanged checkpoint with no pending work means caught up; repeated unchanged
 pending work show that processing is not advancing. A status response is an observation, not a
 guarantee that no new events have arrived since it was sampled.
 
+Pattern reads return `IAsyncEnumerable<DomainEventRecord>`. `ResourceOffset` is the physical offset
+inside the concrete resource stream; `NextCursor` is the opaque position immediately after that
+record in the selected pattern. Keep the cursor unchanged and use it with the same reader and pattern.
+Portia's built-in readers reject malformed or unsupported cursor tokens with
+`InvalidEventCursorException`, a subtype of `ArgumentException`. This exception does not prove that
+a well-formed token came from the same reader or pattern; such a token can be accepted and return an
+empty sequence. Catch the typed exception for resync handling. Storage, data-integrity, and
+cancellation failures can occur while enumerating, including after records have already been yielded.
+
+Use `IDomainEventReader.GetTailCursorAsync` to obtain a next-read cursor for a resync hint. It is a
+snapshot, so later appends may be beyond it. The default implementation reads the selected pattern
+from its start. Fitz uses resource metadata for a resource tail and scans realm or area history from
+the beginning in bounded-size pages. The number of pages is not bounded, so work grows with retained
+history and concurrent appends can extend the scan.
+`EventStreamProgress.SourcePosition` remains a nullable progress measurement and can be unknown even
+when a caller needs a tail cursor.
+
 Status subscription and cleanup retries run independently of event processing. A temporary RPC
 failure does not stop healthy projectors or reactors. Revoked callbacks refuse inspection even
 when broker withdrawal needs a retry.

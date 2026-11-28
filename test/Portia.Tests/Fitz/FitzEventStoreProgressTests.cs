@@ -6,6 +6,146 @@ namespace Cntryl.Portia;
 /// <summary>Verifies bounded source-progress observations without replaying business payloads.</summary>
 public sealed class FitzEventStoreProgressTests
 {
+    /// <summary>Pattern reads reject malformed cursors before they return the async sequence.</summary>
+    [Fact]
+    public void ShouldExposeTypedCursorRejectionBeforeEnumerationGivenMalformedCursor()
+    {
+        // Arrange
+        var client = new ProgressClient(Page(false));
+        var store = Store(client);
+        var pattern = EventStreamPattern.ForPattern("tenant");
+
+        // Act
+        var error = Record.Exception(() => store.ReadAsync(
+            pattern,
+            new EventCursor("not-a-portia-cursor"),
+            TestContext.Current.CancellationToken));
+
+        // Assert
+        Assert.Equal("Cntryl.Portia.InvalidEventCursorException", error?.GetType().FullName);
+        Assert.Empty(client.Reads);
+    }
+
+    /// <summary>A tenant template must be bound before a Fitz pattern read.</summary>
+    [Fact]
+    public void ShouldRejectUnboundPatternGivenFitzPatternRead()
+    {
+        // Arrange
+        var client = new ProgressClient(Page(false));
+        var store = Store(client);
+        var pattern = EventStreamPattern.ForTenant("orders");
+
+        // Act
+        var error = Record.Exception(() => store.ReadAsync(
+            pattern,
+            EventCursor.Start,
+            TestContext.Current.CancellationToken));
+
+        // Assert
+        _ = Assert.IsType<ArgumentException>(error);
+        Assert.Empty(client.Reads);
+    }
+
+    /// <summary>A resource tail uses the concrete stream watermark without a progress probe.</summary>
+    [Fact]
+    public async Task ShouldReturnResourceTailGivenResourceMetadata()
+    {
+        // Arrange
+        var client = new ProgressClient(Page(false), new StreamMetadata(0, 2, 3));
+        var store = Store(client);
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders", "one");
+
+        // Act
+        var tail = await store.GetTailCursorAsync(pattern, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(Cursor(3), tail);
+        Assert.Equal(pattern.ToString(), Assert.Single(client.MetadataRoutes));
+        Assert.Empty(client.Reads);
+    }
+
+    /// <summary>A realm tail scans bounded pages without deserializing event bodies.</summary>
+    [Fact]
+    public async Task ShouldReachRealmTailGivenMultipleReadPages()
+    {
+        // Arrange
+        var firstItems = Enumerable.Range(0, 1024)
+            .Select(offset => Item((ulong)offset, (ulong)offset, (ulong)offset))
+            .ToArray();
+        var pages = new[]
+        {
+            new StreamReadBatch(firstItems, 0, 1024, false),
+            new StreamReadBatch([Item(1024, 1024, 1024)], 1024, 1025, true)
+        };
+        var client = new TailClient(pages);
+        var store = Store(client);
+        var pattern = EventStreamPattern.ForPattern("tenant");
+
+        // Act
+        var tail = await store.GetTailCursorAsync(pattern, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(Cursor(1025), tail);
+        Assert.Equal(new ulong[] { 0, 1024 }, client.Reads);
+    }
+
+    /// <summary>A resource cursor older than the retained suffix is rejected as unreadable.</summary>
+    [Fact]
+    public async Task ShouldRejectCursorBeforeRetentionGivenResourcePatternRead()
+    {
+        // Arrange
+        var client = new ProgressClient(Page(false), new StreamMetadata(3, 4, 2));
+        var store = Store(client);
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders", "one");
+
+        // Act
+        var error = await Record.ExceptionAsync(async () =>
+            await store.ReadAsync(pattern, Cursor(2), TestContext.Current.CancellationToken)
+                .ToListAsync(cancellationToken: TestContext.Current.CancellationToken));
+
+        // Assert
+        _ = Assert.IsType<InvalidEventCursorException>(error);
+        Assert.Empty(client.Reads);
+    }
+
+    /// <summary>A realm cursor beyond the current tail is rejected as unreadable.</summary>
+    [Fact]
+    public async Task ShouldRejectCursorBeyondTailGivenRealmPatternRead()
+    {
+        // Arrange
+        var client = new ProgressClient(Page(false));
+        var store = Store(client);
+        var pattern = EventStreamPattern.ForPattern("tenant");
+
+        // Act
+        var error = await Record.ExceptionAsync(async () =>
+            await store.ReadAsync(pattern, Cursor(999), TestContext.Current.CancellationToken)
+                .ToListAsync(cancellationToken: TestContext.Current.CancellationToken));
+
+        // Assert
+        _ = Assert.IsType<InvalidEventCursorException>(error);
+    }
+
+    /// <summary>A withheld source entry is a history failure, not cursor rejection.</summary>
+    [Fact]
+    public async Task ShouldReportWithheldHistoryGivenPatternRead()
+    {
+        // Arrange
+        var withheld = new StreamReadItem("stream://tenant/orders/one", StreamReadItemKind.Filtered, Offset: 0);
+        var client = new ProgressClient(Page(false, withheld));
+        var store = Store(client);
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders");
+
+        // Act
+        var error = await Record.ExceptionAsync(async () =>
+            await store.ReadAsync(pattern, EventCursor.Start, TestContext.Current.CancellationToken)
+                .ToListAsync(cancellationToken: TestContext.Current.CancellationToken));
+
+        // Assert
+        _ = Assert.IsType<InvalidOperationException>(error);
+        Assert.NotEqual(typeof(InvalidEventCursorException), error?.GetType());
+    }
+
     /// <summary>Generated JSON preserves opaque cursor values, start positions, and absent source positions.</summary>
     [Theory]
     [InlineData("7", "12")]
@@ -317,7 +457,7 @@ public sealed class FitzEventStoreProgressTests
         // Assert
         _ = await Assert.ThrowsAsync<ArgumentException>(async () =>
             await store.GetProgressAsync(EventStreamPattern.ForTenant("orders"), EventCursor.Start, TestContext.Current.CancellationToken));
-        _ = await Assert.ThrowsAsync<ArgumentException>(async () =>
+        _ = await Assert.ThrowsAsync<InvalidEventCursorException>(async () =>
             await store.GetProgressAsync(EventStreamPattern.ForPattern("tenant"), new EventCursor("other-reader"), TestContext.Current.CancellationToken));
         Assert.Empty(client.Reads);
         Assert.Empty(client.MetadataRoutes);
@@ -422,6 +562,40 @@ public sealed class FitzEventStoreProgressTests
             MetadataRoutes.Add(route);
             return Task.FromResult(metadata ?? throw new InvalidOperationException("Unexpected metadata call."));
         }
+
+        public Task<IStreamSession> BeginAsync(
+            string route,
+            ReadOnlyMemory<byte>? ingestMetadata = null,
+            CancellationToken ct = default
+        ) => throw new NotSupportedException();
+
+        public Task<StreamRecord?> PeekAsync(string route, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
+        public Task<StreamSubscription> SubscribeAsync(string pattern, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+    }
+
+    sealed class TailClient(StreamReadBatch[] pages) : IStreamClient
+    {
+        public List<ulong> Reads { get; } = [];
+
+        public IAsyncEnumerable<StreamReadBatch> ReadAsync(
+            string route,
+            ulong startOffset,
+            StreamReadMode mode,
+            StreamReadOptions? options = null,
+            CancellationToken ct = default
+        )
+        {
+            ct.ThrowIfCancellationRequested();
+            Reads.Add(startOffset);
+            var page = pages[Reads.Count - 1];
+            return new[] { page }.ToAsyncEnumerable();
+        }
+
+        public Task<StreamMetadata> MetadataAsync(string route, CancellationToken ct = default) =>
+            throw new NotSupportedException();
 
         public Task<IStreamSession> BeginAsync(
             string route,

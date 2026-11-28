@@ -1,1 +1,4 @@
 #nullable enable
+Cntryl.Portia.IDomainEventReader.GetTailCursorAsync(Cntryl.Portia.EventStreamPattern! pattern, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.EventCursor>
+Cntryl.Portia.InvalidEventCursorException
+Cntryl.Portia.InvalidEventCursorException.InvalidEventCursorException() -> void

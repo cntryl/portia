@@ -37,23 +37,27 @@ public sealed class ReactorRunnerTests
         Assert.Equal("3", checkpoint.Cursor.ToString());
     }
 
-    /// <summary>
-    ///     Verifies that running with nothing to read leaves the checkpoint unchanged.
-    /// </summary>
+    /// <summary>A checkpoint beyond an empty source tail fails without advancing or invoking handlers.</summary>
     [Fact]
-    public async Task ShouldKeepCheckpointGivenNothingIsReadable()
+    public async Task ShouldRejectUnreadableCheckpointGivenCursorBeyondEmptySource()
     {
         // Arrange
         var store = new InMemoryEventStore();
-        var reactor = new TestReactor(new RecordingAggregateRepository());
+        var repository = new RecordingAggregateRepository();
+        var reactor = new TestReactor(repository);
         var runner = new ReactorRunner(store);
         var checkpoint = new ProjectionCheckpoint(new EventCursor("3"));
 
         // Act
-        var nextCheckpoint = await runner.RunAsync(reactor, checkpoint, ct: TestContext.Current.CancellationToken);
+        var error = await Record.ExceptionAsync(() =>
+            runner.RunAsync(reactor, checkpoint, ct: TestContext.Current.CancellationToken).AsTask());
 
         // Assert
-        Assert.Equal(checkpoint, nextCheckpoint);
+        var failure = Assert.IsType<ProcessorFailureException>(error);
+        Assert.Equal(ProcessorFailureStage.Reading, failure.Stage);
+        Assert.Equal(checkpoint, failure.Checkpoint);
+        _ = Assert.IsType<InvalidEventCursorException>(failure.InnerException);
+        Assert.Empty(repository.SavedAggregates);
     }
 
     /// <summary>Rejects an older pass after a newer owner has advanced the checkpoint.</summary>

@@ -8,7 +8,10 @@ namespace Cntryl.Portia;
 ///     count unknown. Caught-up status does not establish intact historical retention or business completion.
 /// </remarks>
 /// <param name="Position">The supplied committed processor position, unchanged.</param>
-/// <param name="SourcePosition">The observed source's next position, or null when it cannot be established.</param>
+/// <param name="SourcePosition">
+///     The observed source's next position, or null when it cannot be established, including some empty or
+///     bounded observations. This nullable measurement is not a tail-cursor operation.
+/// </param>
 /// <param name="PendingEvents">
 ///     The exact number of unread source records, including audits, or null when unavailable. This is
 ///     not a count of matching handler invocations, and does not count missing or withheld records as events.
