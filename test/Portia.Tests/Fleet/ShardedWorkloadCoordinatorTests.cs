@@ -1,0 +1,192 @@
+using System.Collections.Concurrent;
+
+namespace Cntryl.Portia;
+
+/// <summary>Workloads are owned through a fixed set of tenant-affine shard leases, not one lease per workload.</summary>
+public sealed class ShardedWorkloadCoordinatorTests
+{
+    /// <summary>Every workload of a tenant lands on one shard, and placement is stable.</summary>
+    [Fact]
+    public void ShouldPlaceTenantWorkloadsOnOneShardGivenSameTenant()
+    {
+        // Arrange
+        var tenant = new TenantId("tenant-7");
+
+        // Act
+        var shards = Enumerable.Range(0, 50).Select(index =>
+            FitzWorkloadShards.Shard(new WorkloadIdentity($"processor-{index}", tenant), 256)).ToHashSet();
+
+        // Assert
+        Assert.Single(shards);
+        Assert.Equal(shards.Single(), FitzWorkloadShards.Shard(new WorkloadIdentity("other", tenant), 256));
+    }
+
+    /// <summary>Tenants spread over the shards instead of piling onto a few.</summary>
+    [Fact]
+    public void ShouldSpreadTenantsGivenManyTenants()
+    {
+        // Arrange
+        var tenants = Enumerable.Range(0, 10_000).Select(index => new TenantId($"t{index}"));
+
+        // Act
+        var counts = tenants.GroupBy(tenant => FitzWorkloadShards.Shard(new WorkloadIdentity("p", tenant), 256))
+            .Select(group => group.Count()).ToArray();
+
+        // Assert
+        Assert.Equal(256, counts.Length);
+        Assert.InRange(counts.Max() / (10_000 / 256.0), 1, 1.5);
+    }
+
+    /// <summary>Many workloads are run under no more leases than there are shards.</summary>
+    [Fact]
+    public async Task ShouldRunEveryWorkloadUnderShardLeasesGivenMoreWorkloadsThanShards()
+    {
+        // Arrange
+        var leases = new InMemoryLeaseClient();
+        var options = SingleWorkerMembership.Options(TimeSpan.FromSeconds(30)) with
+        {
+            ShardCount = 8,
+            ReconciliationInterval = TimeSpan.FromMilliseconds(20)
+        };
+        var coordinator = new ShardedWorkloadCoordinator(leases, new SingleWorkerMembership(), options);
+        var workloads = Identities(tenants: 20, processors: 10);
+        var started = new ConcurrentDictionary<WorkloadIdentity, byte>();
+        using var lifetime = new CancellationTokenSource();
+        var run = coordinator.RunAsync(() => workloads, async (identity, token) =>
+        {
+            started[identity] = 0;
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+        }, lifetime.Token);
+
+        // Act
+        await WaitUntilAsync(() => started.Count == workloads.Length);
+        await lifetime.CancelAsync();
+        _ = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+
+        // Assert
+        Assert.Equal(workloads.Length, started.Count);
+        Assert.InRange(leases.Acquisitions.Distinct().Count(), 1, 8);
+        Assert.All(leases.Acquisitions, route => Assert.Contains("-shards/", route, StringComparison.Ordinal));
+    }
+
+    /// <summary>A failing workload restarts on its own; its shard and the shard's other workloads keep running.</summary>
+    [Fact]
+    public async Task ShouldRestartOnlyTheFailedWorkloadGivenWorkloadFault()
+    {
+        // Arrange
+        var leases = new InMemoryLeaseClient();
+        var options = SingleWorkerMembership.Options(TimeSpan.FromSeconds(30)) with
+        {
+            ShardCount = 1,
+            ReconciliationInterval = TimeSpan.FromMilliseconds(20)
+        };
+        var coordinator = new ShardedWorkloadCoordinator(leases, new SingleWorkerMembership(), options);
+        var failing = new WorkloadIdentity("failing", new TenantId("a"));
+        var steady = new WorkloadIdentity("steady", new TenantId("a"));
+        WorkloadIdentity[] workloads = [failing, steady];
+        var failingRuns = 0;
+        var steadyRuns = 0;
+        using var lifetime = new CancellationTokenSource();
+        var run = coordinator.RunAsync(() => workloads, async (identity, token) =>
+        {
+            if (identity == failing)
+            {
+                _ = Interlocked.Increment(ref failingRuns);
+                throw new IOException("transient workload failure");
+            }
+
+            _ = Interlocked.Increment(ref steadyRuns);
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+        }, lifetime.Token);
+
+        // Act
+        await WaitUntilAsync(() => Volatile.Read(ref failingRuns) >= 2);
+        await lifetime.CancelAsync();
+        _ = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+
+        // Assert
+        Assert.Equal(1, steadyRuns);
+        Assert.Single(leases.Acquisitions);
+    }
+
+    /// <summary>A workload removed from the owned set is stopped; the rest keep running.</summary>
+    [Fact]
+    public async Task ShouldStopOnlyTheRemovedWorkloadGivenWorkloadRemoved()
+    {
+        // Arrange
+        var options = SingleWorkerMembership.Options(TimeSpan.FromSeconds(30)) with
+        {
+            ShardCount = 1,
+            ReconciliationInterval = TimeSpan.FromMilliseconds(20)
+        };
+        var coordinator = new ShardedWorkloadCoordinator(new InMemoryLeaseClient(), new SingleWorkerMembership(), options);
+        var removed = new WorkloadIdentity("removed", new TenantId("a"));
+        var kept = new WorkloadIdentity("kept", new TenantId("a"));
+        IReadOnlyCollection<WorkloadIdentity> workloads = [removed, kept];
+        var stopped = new ConcurrentDictionary<WorkloadIdentity, byte>();
+        var started = new ConcurrentDictionary<WorkloadIdentity, byte>();
+        using var lifetime = new CancellationTokenSource();
+        var run = coordinator.RunAsync(() => Volatile.Read(ref workloads), async (identity, token) =>
+        {
+            started[identity] = 0;
+
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            }
+            finally
+            {
+                stopped[identity] = 0;
+            }
+        }, lifetime.Token);
+        await WaitUntilAsync(() => started.Count == 2);
+
+        // Act
+        Volatile.Write(ref workloads, [kept]);
+        await WaitUntilAsync(() => stopped.ContainsKey(removed));
+        var keptStopped = stopped.ContainsKey(kept);
+        await lifetime.CancelAsync();
+        _ = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+
+        // Assert
+        Assert.False(keptStopped);
+    }
+
+    /// <summary>A terminal workload failure ends coordination, as it ends the host today.</summary>
+    [Fact]
+    public async Task ShouldPropagateTerminalFailureGivenWorkloadFailureException()
+    {
+        // Arrange
+        var options = SingleWorkerMembership.Options(TimeSpan.FromSeconds(30)) with
+        {
+            ShardCount = 4,
+            ReconciliationInterval = TimeSpan.FromMilliseconds(20)
+        };
+        var coordinator = new ShardedWorkloadCoordinator(new InMemoryLeaseClient(), new SingleWorkerMembership(), options);
+        var broken = new WorkloadIdentity("broken", new TenantId("a"));
+        var terminal = new WorkloadFailureException(broken, 1, new IOException("permanent"));
+
+        // Act
+        var error = await Record.ExceptionAsync(() => coordinator.RunAsync(
+            () => [broken],
+            (_, _) => Task.FromException(terminal), TestContext.Current.CancellationToken)
+            .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+
+        // Assert
+        Assert.Same(terminal, error);
+    }
+
+    static WorkloadIdentity[] Identities(int tenants, int processors) =>
+    [
+        .. Enumerable.Range(0, tenants).SelectMany(tenant => Enumerable.Range(0, processors)
+            .Select(processor => new WorkloadIdentity($"p{processor}", new TenantId($"t{tenant}"))))
+    ];
+
+    static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+        while (!condition())
+            await Task.Delay(10, deadline.Token);
+    }
+}

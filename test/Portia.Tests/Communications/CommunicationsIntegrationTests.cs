@@ -13,7 +13,7 @@ public sealed class CommunicationsIntegrationTests
     static readonly TenantId Tenant = new("conformance-a");
 
     /// <summary>Sqrzl's SES v2 surface accepts the request the SES sender builds.</summary>
-    [Fact(Skip = "Sqrzl does not yet accept SES message tags or configuration sets (sqrzl-emulator#88).")]
+    [Fact]
     public async Task ShouldAcceptMailGivenSqrzlSesServer()
     {
         // Arrange

@@ -122,6 +122,29 @@ public sealed class FitzPersistenceFailureTests
     }
 
     [Fact]
+    public async Task ShouldReportNotCommittedWithoutConfirmationGivenCommitRejectedBeforeSending()
+    {
+        // Arrange
+        var rejected = new RequestQueueFullException("The Fitz request queue is full.");
+        var session = new Session("commit", false) { Failure = rejected };
+        var streams = new Streams(session);
+        var store = new FitzEventStore(streams,
+            ConsumerJson.DomainSerializer(new DomainEventTypeCatalog().Register<Deposited>(1, "Deposited")));
+        var repository = new AggregateRepository(store);
+        var account = new Account(Uuid.CreateVersion4());
+        account.Deposit(10);
+
+        // Act
+        var error = await Record.ExceptionAsync(() =>
+            repository.SaveAsync(account, _saveContext, TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        Assert.Same(rejected, error);
+        Assert.Empty(streams.SuccessfulReads);
+        Assert.Equal(1, session.Rollbacks);
+    }
+
+    [Fact]
     public async Task ShouldPreserveConflictGivenOnlyAPrefixOfTheBatchMatches()
     {
         // Arrange

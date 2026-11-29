@@ -8,9 +8,15 @@ services:
       FITZ_STORAGE_MODE: local
       FITZ_STORAGE_PATH: /data/fitz
       FITZ_TCP_ENABLED: "false"
+      # Prometheus exposition on a separate loopback-published port, with hot-path counters, so
+      # benchmarks can read broker-side request, lease and backpressure counters.
+      FITZ_METRICS_BIND_ADDR: 0.0.0.0
+      FITZ_METRICS_PORT: "9464"
+      FITZ_HOT_PATH_METRICS: "true"
     init: true
     ports:
       - "127.0.0.1:${FITZ_PERFORMANCE_PORT:-40902}:4090"
+      - "127.0.0.1:${FITZ_PERFORMANCE_METRICS_PORT:-40903}:9464"
     security_opt:
       - no-new-privileges:true
     volumes:

@@ -56,7 +56,10 @@ sealed class FitzWakeupSubscription<T> : IAsyncDisposable
     ///     Waits for a wake-up and consumes it with every other one already buffered. The token bounds
     ///     this wait, not the subscription: a timed-out wait leaves the move in flight for the next.
     /// </summary>
-    public async ValueTask WaitAsync(CancellationToken ct)
+    /// <param name="ct">Bounds this wait.</param>
+    /// <param name="received">Observes each consumed notification, for callers that route wake-ups.</param>
+    /// <param name="gap">Called when notifications may have been lost, such as after an overflow.</param>
+    public async ValueTask WaitAsync(CancellationToken ct, Action<T>? received = null, Action? gap = null)
     {
         var next = Next;
         await next.WaitAsync(ct).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
@@ -64,14 +67,14 @@ sealed class FitzWakeupSubscription<T> : IAsyncDisposable
         if (!next.IsCompleted)
             throw new OperationCanceledException(ct);
 
-        await DrainAsync(ct).ConfigureAwait(false);
+        await DrainAsync(ct, received, gap).ConfigureAwait(false);
     }
 
     /// <summary>
     ///     Consumes every wake-up already buffered without waiting for another. Call it before
     ///     re-reading durable state, which answers each of them.
     /// </summary>
-    public async ValueTask DrainAsync(CancellationToken ct)
+    public async ValueTask DrainAsync(CancellationToken ct, Action<T>? received = null, Action? gap = null)
     {
         while (Next.IsCompleted)
         {
@@ -82,9 +85,12 @@ sealed class FitzWakeupSubscription<T> : IAsyncDisposable
             {
                 if (!await pending.ConfigureAwait(false))
                     throw new InvalidOperationException(_endedMessage);
+
+                received?.Invoke(_notifications.Current);
             }
             catch (SubscriptionBackpressureException)
             {
+                gap?.Invoke();
                 await ResubscribeAsync().ConfigureAwait(false);
                 return;
             }

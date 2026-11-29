@@ -10,12 +10,15 @@ sealed class RecordingProjectionTarget : ITestProjectionRepository
 
     public TestProjection Projection { get; } = new();
 
+    public int CheckpointLoads { get; private set; }
+
     public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(
         CheckpointIdentity identity,
         CancellationToken ct = default
     )
     {
         ct.ThrowIfCancellationRequested();
+        CheckpointLoads++;
         return ValueTask.FromResult(_checkpoint);
     }
 

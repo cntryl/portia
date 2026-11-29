@@ -36,6 +36,7 @@ public sealed record WorkloadRegistration
         Descriptor = descriptor;
         ComponentType = descriptor.ComponentType;
         PollInterval = options.PollInterval;
+        BackstopInterval = options.BackstopInterval;
         FailureAttemptLimit = options.FailureAttemptLimit;
         MaximumFailureDelay = options.MaximumFailureDelay;
         Processing = options.Processing;
@@ -57,6 +58,9 @@ public sealed record WorkloadRegistration
 
     /// <summary>Gets the delay between passes.</summary>
     public TimeSpan PollInterval { get; }
+
+    /// <summary>Gets how long a subscribed workload waits without a wakeup before re-reading durable state.</summary>
+    public TimeSpan BackstopInterval { get; }
 
     /// <summary>Gets the consecutive failed-pass limit before the hosted worker faults.</summary>
     public int FailureAttemptLimit { get; }

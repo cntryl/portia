@@ -153,11 +153,28 @@ roots nor contaminates another.
 ## Runtime scaling model
 
 A per-tenant registration creates one logical workload for every active tenant. With `N` tenants
-and `M` per-tenant processors, the coordinator therefore sees `N x M` independently identified
-workloads; Portia does not coalesce or serialize those identities. Every processor pass still gets
-a fresh dependency-injection scope. Its event subscription is retained across successful passes,
-then disposed and recreated after a notification failure. Polling remains the authoritative
-reconciliation backstop.
+and `M` per-tenant processors there are `N x M` workloads, but the broker cost does not scale with
+that product:
+
+- Ownership uses `ShardCount` shard leases (256 by default), not one lease per workload, and new
+  shard acquisitions are spread over reconciliations (`MaxAcquisitionsPerReconciliation`).
+- Each worker holds one event subscription per owned tenant realm. A subscribed workload passes
+  only when woken, after a reconnect or overflow gap, or on its jittered `BackstopInterval` sweep
+  (10 minutes by default); `PollInterval` applies only without a subscription.
+- A worker runs at most `PortiaWorkerOptions.MaxConcurrentPasses` passes at once (64 by default).
+  Woken passes are admitted before first passes, backstop sweeps and retries.
+- Status RPC endpoints are registered per shard, not per workload.
+- With the operational journal, an idle healthy workload does not acquire its journal document;
+  it acquires before its first batch, or at once when the journal records failures, a block, an
+  interrupted attempt or a repair.
+
+Measured with the pattern-scale benchmark (`Portia.Benchmarks.dll pattern-scale`, 215 projectors
+and 258 reactors per tenant, one local broker): 1,000 tenants (473,000 workloads) on 8 workers
+become active in about 25 s, then idle at about 90 broker requests/s with append-to-all-handlers
+latency of p50 53 ms and p95 93 ms; killing a worker moves its shards in about 2 s. Cold start costs
+one pass per workload (about four requests, mostly the checkpoint's read-only KV transaction), so a
+large fleet's first minutes are bounded by broker throughput, and events for a workload whose first
+pass has not run yet wait for it. Every pass still gets a fresh dependency-injection scope.
 
 Each queue runner reserves and dispatches one delivery at a time, acknowledging successful work
 and leaving failures unacknowledged for the transport. Scale queue throughput with additional

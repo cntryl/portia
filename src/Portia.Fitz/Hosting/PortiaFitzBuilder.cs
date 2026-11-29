@@ -82,6 +82,8 @@ public sealed class PortiaFitzBuilder
     internal IReadOnlyList<FitzWorkerDefinition> Workers => _workers.Value;
     internal FleetRunOptions? Fleet { get; private set; }
 
+    internal FitzClient? CoordinationClient { get; private set; }
+
     internal string ProcessorStatusNamespace => _processorStatusNamespace ?? Fleet?.MembershipSelector
         ?? "lease://portia/portia-members/*";
 
@@ -92,11 +94,16 @@ public sealed class PortiaFitzBuilder
             return this;
 
         var services = _application.Services;
-        services.TryAddSingleton<IEventStore>(provider => new FitzEventStore(
-            provider.GetRequiredService<FitzApplicationConnection>().Client.Stream,
-            provider.GetRequiredService<IDomainEventSerializer>(),
-            provider.GetService<ILogger<FitzEventStore>>(),
-            provider.GetService<TimeProvider>() ?? TimeProvider.System));
+        services.TryAddSingleton<IEventStore>(provider =>
+        {
+            var client = provider.GetRequiredService<FitzApplicationConnection>().Client;
+            var store = new FitzEventStore(client.Stream, provider.GetRequiredService<IDomainEventSerializer>(),
+                provider.GetService<ILogger<FitzEventStore>>(),
+                provider.GetService<TimeProvider>() ?? TimeProvider.System);
+            // A reconnect wakes every subscription, since commits made while disconnected raise none.
+            _ = store.WatchConnection(() => client.State);
+            return store;
+        });
         services.TryAddSingleton<IDomainEventReader>(provider => provider.GetRequiredService<IEventStore>());
         services.TryAddSingleton<IDomainEventWriter>(provider => provider.GetRequiredService<IEventStore>());
         // Push wake-ups come from the event store when it can notify. An application that registers its
@@ -171,12 +178,13 @@ public sealed class PortiaFitzBuilder
             provider.GetRequiredService<RequestTransportCatalog>()));
         services.TryAddSingleton<IProcessorStatusClient>(provider => new FitzProcessorStatusClient(
             provider.GetRequiredService<IRemoteRequestSender>(), () => ProcessorStatusNamespace,
-            provider.GetService<TimeProvider>()));
+            provider.GetService<TimeProvider>(), () => Fleet?.ShardCount ?? FleetRunOptions.DefaultShardCount));
         services.TryAddSingleton<IProcessorStatusRpcRegistrar>(provider => new FitzProcessorStatusRpcRegistrar(
             provider.GetRequiredService<FitzApplicationConnection>(),
             provider.GetRequiredService<IServiceScopeFactory>(),
             provider.GetRequiredService<RequestTransportCatalog>(), () => ProcessorStatusNamespace,
-            provider.GetService<ILogger<FitzProcessorStatusRpcRegistrar>>(), provider.GetService<TimeProvider>()));
+            provider.GetService<ILogger<FitzProcessorStatusRpcRegistrar>>(), provider.GetService<TimeProvider>(),
+            () => Fleet?.ShardCount ?? FleetRunOptions.DefaultShardCount));
         services.TryAddSingleton<IRequestQueuePublisher>(provider => new FitzRequestQueuePublisher(
             provider.GetRequiredService<FitzApplicationConnection>().Client.Queue,
             provider.GetRequiredService<IRequestSerializer>(),
@@ -211,6 +219,21 @@ public sealed class PortiaFitzBuilder
     /// <summary>Activates schedule listeners for all selected handlers accepting schedulable requests.</summary>
     /// <returns>This builder, for chaining.</returns>
     public PortiaFitzBuilder AddScheduledWorkers() => EnableWorkers([RequestTransportId.Schedule], true);
+
+    /// <summary>
+    ///     Uses a separate caller-owned client for fleet coordination: membership, shard leases and owner probes.
+    ///     A busy shared client can delay lease renewals until ownership is lost; an owned connection
+    ///     (<c>AddFitz</c>) opens its own coordination client, and a borrowed one coordinates on the shared
+    ///     client unless this supplies another. Portia neither connects nor disposes it.
+    /// </summary>
+    /// <param name="client">A connected client for the same broker.</param>
+    /// <returns>This builder, for chaining.</returns>
+    public PortiaFitzBuilder UseCoordinationClient(FitzClient client)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        CoordinationClient = client;
+        return this;
+    }
 
     /// <summary>Disables inbound request listeners while retaining Fitz persistence and outbound clients.</summary>
     /// <returns>This builder, for chaining.</returns>
@@ -269,7 +292,7 @@ public sealed class PortiaFitzBuilder
 
         var services = _application.Services;
         services.TryAddSingleton<IProcessorOwnerProbe>(provider => new FitzProcessorOwnerProbe(
-            provider.GetRequiredService<FitzApplicationConnection>(),
+            provider.GetRequiredService<FitzApplicationConnection>().Coordination.Lease,
             provider.GetService<IWorkloadCoordinator>() is FitzWorkloadCoordinator ? Fleet : null,
             provider.GetService<TimeProvider>() ?? TimeProvider.System));
         _ = services.AddSingleton<IHostedService>(provider => new FitzProcessorStatusReader(

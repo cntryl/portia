@@ -150,7 +150,8 @@ public sealed partial class FleetPartitionRunner(
                 var snapshot = observer.View;
                 var workers = snapshot.Keys.Where(route => route.StartsWith(prefix, StringComparison.Ordinal))
                     .Select(route => route[prefix.Length..]).Where(FleetRunOptions.IsSegment).ToArray();
-                ready &= observer.IsReady && workers.Contains(options.WorkerId, StringComparer.Ordinal);
+                var available = ready && observer.IsReady;
+                ready = available && workers.Contains(options.WorkerId, StringComparer.Ordinal);
 
                 if (!ready && !unavailable)
                 {
@@ -162,9 +163,14 @@ public sealed partial class FleetPartitionRunner(
                 session.WasReady |= ready;
                 var current = partitions();
                 options.Validate(current);
+                // An unavailable inventory says nothing about ownership, so owned partitions keep running
+                // and none start; their leases keep them exclusive and cancel them if lost. A ready
+                // inventory without this worker means its membership is gone, so everything stops.
                 var assigned = ready
                     ? assignments.GetAssignments(current, workers, options.WorkerId!)
-                    : [with(StringComparer.Ordinal)];
+                    : available
+                        ? [with(StringComparer.Ordinal)]
+                        : active.Keys.Where(current.Contains).ToHashSet(StringComparer.Ordinal);
                 var revoked = active.Keys.Where(partition => !assigned.Contains(partition)).ToArray();
                 await ObserveAsync([.. revoked.Select(partition => (partition, active[partition]))],
                     options.PartitionStopTimeout).ConfigureAwait(false);
@@ -178,12 +184,18 @@ public sealed partial class FleetPartitionRunner(
 
                 ct.ThrowIfCancellationRequested();
 
+                var started = 0;
+
                 foreach (var partition in assigned)
                 {
                     if (active.ContainsKey(partition))
                     {
                         continue;
                     }
+
+                    // The rest start on later reconciliations; they stay assigned and unstarted.
+                    if (started++ == options.MaxAcquisitionsPerReconciliation)
+                        break;
 
                     ct.ThrowIfCancellationRequested();
                     active.Add(partition, new PartitionRun(

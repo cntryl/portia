@@ -42,6 +42,94 @@ public sealed class FitzEventStoreSubscriptionTests
         await subscription.WaitAsync(wait.Token);
     }
 
+    /// <summary>Patterns of one tenant realm share one broker subscription, so subscriptions scale with tenants, not areas.</summary>
+    [Fact]
+    public async Task ShouldShareOneRealmSubscriptionGivenPatternsInOneRealm()
+    {
+        // Arrange
+        var commits = Channel.CreateUnbounded<StreamCommitEvent>();
+        var client = new SubscribingStreamClient(commits.Reader);
+        var store = new FitzEventStore(client, TestJson.DomainSerializer(new DomainEventTypeCatalog()));
+
+        // Act
+        await using var orders = await store.SubscribeAsync(EventStreamPattern.ForPattern("tenant", "orders"),
+            TestContext.Current.CancellationToken);
+        await using var accounts = await store.SubscribeAsync(EventStreamPattern.ForPattern("tenant", "accounts"),
+            TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(["stream://tenant/*/*"], client.Subscribed);
+    }
+
+    /// <summary>A commit wakes only the patterns its concrete stream matches.</summary>
+    [Fact]
+    public async Task ShouldWakeOnlyMatchingPatternGivenCommitInOneArea()
+    {
+        // Arrange
+        var commits = Channel.CreateUnbounded<StreamCommitEvent>();
+        var client = new SubscribingStreamClient(commits.Reader);
+        var store = new FitzEventStore(client, TestJson.DomainSerializer(new DomainEventTypeCatalog()));
+        await using var orders = await store.SubscribeAsync(EventStreamPattern.ForPattern("tenant", "orders"),
+            TestContext.Current.CancellationToken);
+        await using var accounts = await store.SubscribeAsync(EventStreamPattern.ForPattern("tenant", "accounts"),
+            TestContext.Current.CancellationToken);
+        var ordersWoken = orders.WaitAsync(TestContext.Current.CancellationToken).AsTask();
+        using var idle = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        var accountsWoken = accounts.WaitAsync(idle.Token).AsTask();
+
+        // Act
+        _ = commits.Writer.TryWrite(new StreamCommitEvent("stream://tenant/orders/one", 0));
+
+        // Assert
+        await ordersWoken.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => accountsWoken);
+    }
+
+    /// <summary>
+    ///     Fitz restores subscriptions silently after a reconnect, so commits made while disconnected raise
+    ///     no notification. A reconnect is a gap: every subscription is woken to re-read durable state.
+    /// </summary>
+    [Fact]
+    public async Task ShouldWakeSubscriptionGivenClientReconnected()
+    {
+        // Arrange
+        var commits = Channel.CreateUnbounded<StreamCommitEvent>();
+        var client = new SubscribingStreamClient(commits.Reader);
+        var store = new FitzEventStore(client, TestJson.DomainSerializer(new DomainEventTypeCatalog()));
+        var state = new StrongBox<Cntryl.Fitz.ConnectionState>(Cntryl.Fitz.ConnectionState.Authenticated);
+        using var watcher = store.WatchConnection(() => state.Value, TimeSpan.FromMilliseconds(5));
+        await using var subscription = await store.SubscribeAsync(Pattern, TestContext.Current.CancellationToken);
+        state.Value = Cntryl.Fitz.ConnectionState.Reconnecting;
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+
+        // Act
+        state.Value = Cntryl.Fitz.ConnectionState.Authenticated;
+
+        // Assert
+        using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await subscription.WaitAsync(wait.Token);
+    }
+
+    /// <summary>A connection that stays up raises no gap wakeups.</summary>
+    [Fact]
+    public async Task ShouldNotWakeSubscriptionGivenStableConnection()
+    {
+        // Arrange
+        var commits = Channel.CreateUnbounded<StreamCommitEvent>();
+        var client = new SubscribingStreamClient(commits.Reader);
+        var store = new FitzEventStore(client, TestJson.DomainSerializer(new DomainEventTypeCatalog()));
+        using var watcher = store.WatchConnection(() => Cntryl.Fitz.ConnectionState.Authenticated,
+            TimeSpan.FromMilliseconds(5));
+        await using var subscription = await store.SubscribeAsync(Pattern, TestContext.Current.CancellationToken);
+        using var idle = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+
+        // Act
+        var error = await Record.ExceptionAsync(async () => await subscription.WaitAsync(idle.Token));
+
+        // Assert
+        _ = Assert.IsAssignableFrom<OperationCanceledException>(error);
+    }
+
     /// <summary>
     ///     Verifies disposal still ends the subscription, so a cancelled wait no longer being terminal
     ///     does not leave the underlying Fitz subscription running for the life of the process.
@@ -318,8 +406,13 @@ public sealed class FitzEventStoreSubscriptionTests
 
         public int Unsubscribes => Volatile.Read(ref _unsubscribes);
 
-        public Task<StreamSubscription> SubscribeAsync(string pattern, CancellationToken ct = default) =>
-            Task.FromResult(new StreamSubscription(pattern, Read(ct), Unsubscribe, Task.CompletedTask));
+        public System.Collections.Concurrent.ConcurrentQueue<string> Subscribed { get; } = new();
+
+        public Task<StreamSubscription> SubscribeAsync(string pattern, CancellationToken ct = default)
+        {
+            Subscribed.Enqueue(pattern);
+            return Task.FromResult(new StreamSubscription(pattern, Read(ct), Unsubscribe, Task.CompletedTask));
+        }
 
         public IAsyncEnumerable<StreamReadBatch> ReadAsync(
             string route,

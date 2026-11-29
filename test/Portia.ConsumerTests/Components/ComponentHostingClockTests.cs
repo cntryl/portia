@@ -15,14 +15,14 @@ public sealed partial class ComponentHostingTests
     public async Task ShouldScheduleNotificationBackstopGivenInjectedClock()
     {
         // Arrange
-        var pollInterval = TimeSpan.FromMinutes(10);
+        var backstop = TimeSpan.FromMinutes(10);
         var clock = new ManualClock();
         var changes = new Changes();
         var services = ConsumerHost.CreateServices();
         _ = services.AddSingleton<TimeProvider>(clock);
         _ = services.AddSingleton<IDomainEventNotifier>(changes);
         _ = services.AddPortia().AddProjector<FirstProjector>("first-projector", WorkloadScope.Global,
-            options => options.PollInterval = pollInterval).AddWorkers().UseSingleProcessWorkloads();
+            options => options.BackstopInterval = backstop).AddWorkers().UseSingleProcessWorkloads();
         await using var provider = ConsumerHost.Build(services);
         var effects = provider.GetRequiredService<ConsumerHost.Effects>();
         var id = Uuid.CreateVersion4();
@@ -37,9 +37,10 @@ public sealed partial class ComponentHostingTests
         {
             await worker.StartAsync(TestContext.Current.CancellationToken);
             await effects.WaitForAsync("first-projector");
-            Assert.Equal(pollInterval, await clock.WaitForDelayAsync(TestContext.Current.CancellationToken));
+            // A subscribed wait's backstop is jittered between half and all of its interval.
+            Assert.InRange(await clock.WaitForDelayAsync(TestContext.Current.CancellationToken), backstop / 2, backstop);
             await ConsumerHost.SeedAsync(provider, id, 1);
-            clock.Advance(pollInterval);
+            clock.Advance(backstop);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
 
             while (effects.Items.Count < 2)

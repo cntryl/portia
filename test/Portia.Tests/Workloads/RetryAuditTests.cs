@@ -258,7 +258,12 @@ public sealed class RetryAuditTests
     {
         var services = new ServiceCollection();
         _ = services.AddPortia();
-        _ = services.AddSingleton<IDomainEventReader>(new InMemoryEventStore());
+        // One unprocessed event, so the journal is acquired and the audited pass has work to fail on.
+        var events = new InMemoryEventStore();
+        var id = Uuid.CreateVersion4();
+        events.AppendAsync(new EventStreamAddress("test", "events", id.ToString()), 0,
+            [DomainEventSeed.Attach(new ValueChanged(1), id, 1)]).AsTask().GetAwaiter().GetResult();
+        _ = services.AddSingleton<IDomainEventReader>(events);
         _ = services.AddScoped(_ => new FailingScopeService(disposal));
 
         if (operations is not null)
@@ -373,6 +378,7 @@ public sealed class RetryAuditTests
         public ValueTask<ProjectionPassResult> RunPass(
             IServiceProvider services,
             ProjectionRunOptions options,
+            ProjectionCheckpoint? checkpoint,
             CancellationToken ct
         )
         {

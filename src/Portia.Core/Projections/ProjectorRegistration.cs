@@ -58,16 +58,17 @@ public sealed class ProjectorRegistration : IWorkloadDescriptor
     async ValueTask<ProjectionPassResult> IWorkloadDescriptor.RunPass(
         IServiceProvider services,
         ProjectionRunOptions options,
+        ProjectionCheckpoint? checkpoint,
         CancellationToken ct
     )
     {
         options.Validate();
         var projector = _resolve(services);
         WorkloadBinding.Apply(services, projector.BindWorkload);
-        var checkpoint = await ProcessorCheckpoints.LoadAsync(projector.Store,
+        checkpoint ??= await ProcessorCheckpoints.LoadAsync(projector.Store,
             new CheckpointIdentity(projector.Name, projector.Pattern, options.RebuildId), ct).ConfigureAwait(false);
         return await services.GetRequiredService<ProjectorRunner>().RunPassAsync(
-                services.GetService<OperationalExecution>()?.Session, projector, checkpoint, options, ct)
+                services.GetService<OperationalExecution>()?.Session, projector, checkpoint.Value, options, ct)
             .ConfigureAwait(false);
     }
 

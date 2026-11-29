@@ -9,8 +9,7 @@ namespace Cntryl.Portia.Tests.Storage;
 public sealed class AzureObjectStorageIntegrationTests
 {
     /// <summary>Runs the reusable storage contract checks against the Azure adapter.</summary>
-    [Fact(Skip =
-        "Sqrzl does not yet accept an encryption scope in a blob SAS or Copy Blob From URL (sqrzl-emulator#85, #86).")]
+    [Fact]
     public async Task ShouldPassSharedConformanceGivenAzureBlobEndpoint()
     {
         // Arrange

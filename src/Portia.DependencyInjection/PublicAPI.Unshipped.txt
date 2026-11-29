@@ -1,1 +1,9 @@
 #nullable enable
+Cntryl.Portia.PortiaWorkerOptions
+Cntryl.Portia.PortiaWorkerOptions.PortiaWorkerOptions() -> void
+Cntryl.Portia.PortiaWorkerOptions.MaxConcurrentPasses.get -> int
+Cntryl.Portia.PortiaWorkerOptions.MaxConcurrentPasses.set -> void
+Cntryl.Portia.PortiaBuilder.AddWorkers(System.Action<Cntryl.Portia.PortiaWorkerOptions!>! configure) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.WorkloadOptions.BackstopInterval.get -> System.TimeSpan
+Cntryl.Portia.WorkloadOptions.BackstopInterval.set -> void
+Cntryl.Portia.WorkloadRegistration.BackstopInterval.get -> System.TimeSpan

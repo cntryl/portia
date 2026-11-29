@@ -81,7 +81,7 @@ public sealed class FleetRedistributionTests
     }
 
     [Fact]
-    public async Task ShouldStopWorkGivenUnreadyMembershipWhenReadySnapshotArrives()
+    public async Task ShouldKeepWorkGivenUnavailableMembershipAndStopWhenSnapshotExcludesWorker()
     {
         // Arrange
         var membership = new Membership();
@@ -110,8 +110,9 @@ public sealed class FleetRedistributionTests
         {
             await Until(() => active == 8);
             observed.Add(active);
+            // An unavailable inventory says nothing about ownership; held leases keep work exclusive.
             membership.Observer.IsReady = false;
-            await Until(() => active == 0);
+            await Task.Delay(Options.ReconciliationInterval * 5, TestContext.Current.CancellationToken);
             observed.Add(active);
             membership.Observer.IsReady = true;
             await Until(() => active == 8);
@@ -130,7 +131,7 @@ public sealed class FleetRedistributionTests
         }
 
         // Assert
-        Assert.Equal([8, 0, 8, 0, 8], observed);
+        Assert.Equal([8, 8, 8, 0, 8], observed);
     }
 
     [Theory]
@@ -185,9 +186,9 @@ public sealed class FleetRedistributionTests
             clock.Advance(retry - TimeSpan.FromTicks(1));
             _ = Assert.Single(membership.Attempts);
             clock.Advance(TimeSpan.FromTicks(1));
-            await Until(() => leases.Ttl != 0);
+            await Until(() => leases.Ttl != 0 && leases.Options is not null);
             Assert.Equal(expectedTtl, leases.Ttl);
-            Assert.False(leases.Options?.WaitForAvailability);
+            Assert.False(leases.Options!.WaitForAvailability);
             Assert.Equal(2, membership.Attempts.Count);
             var workerIds = membership.Attempts.Select(options => options.WorkerId).ToArray();
             Assert.Equal(workerIds[0], workerIds[1]);

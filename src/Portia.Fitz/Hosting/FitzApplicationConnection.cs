@@ -2,7 +2,14 @@ using Microsoft.Extensions.Hosting;
 
 namespace Cntryl.Portia;
 
-sealed class FitzApplicationConnection(FitzClient client, bool owned, TimeSpan timeout)
+// Fleet coordination (membership, shard leases, owner probes) runs on its own connection when one is
+// available, so lease renewals never queue behind processor and request traffic on a busy client.
+sealed class FitzApplicationConnection(
+    FitzClient client,
+    bool owned,
+    TimeSpan timeout,
+    FitzClient? coordination = null,
+    bool ownsCoordination = false)
     : IHostedService, IAsyncDisposable
 {
     readonly SemaphoreSlim _gate = new(1);
@@ -10,6 +17,21 @@ sealed class FitzApplicationConnection(FitzClient client, bool owned, TimeSpan t
     bool _disposed;
 
     internal FitzClient Client { get; } = client;
+
+    internal FitzClient Coordination { get; private set; } = coordination ?? client;
+
+    bool OwnsCoordination { get; set; } = ownsCoordination && coordination is not null;
+
+    /// <summary>Uses a caller-owned coordination client in place of an owned or shared one.</summary>
+    internal FitzApplicationConnection WithCoordination(FitzClient? borrowed)
+    {
+        if (borrowed is null)
+            return this;
+
+        Coordination = borrowed;
+        OwnsCoordination = false;
+        return this;
+    }
 
     public async ValueTask DisposeAsync()
     {
@@ -28,6 +50,9 @@ sealed class FitzApplicationConnection(FitzClient client, bool owned, TimeSpan t
             {
                 await Client.DisposeAsync().ConfigureAwait(false);
             }
+
+            if (OwnsCoordination)
+                await Coordination.DisposeAsync().ConfigureAwait(false);
         }
         finally
         {
@@ -55,6 +80,10 @@ sealed class FitzApplicationConnection(FitzClient client, bool owned, TimeSpan t
                     .ConfigureAwait(false);
             }
 
+            if (OwnsCoordination)
+                await Coordination.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(timeout), cancellationToken)
+                    .ConfigureAwait(false);
+
             _connected = true;
         }
         catch
@@ -63,6 +92,9 @@ sealed class FitzApplicationConnection(FitzClient client, bool owned, TimeSpan t
             {
                 _disposed = true;
                 await Client.DisposeAsync().ConfigureAwait(false);
+
+                if (OwnsCoordination)
+                    await Coordination.DisposeAsync().ConfigureAwait(false);
             }
 
             throw;

@@ -40,9 +40,9 @@ public sealed class ProcessorStatusRpcTests
                 new WorkloadIdentity("balances")));
     }
 
-    /// <summary>Arbitrary stable names produce exact, distinct application and tenant routes.</summary>
+    /// <summary>Status routes address the workload's shard: per application and tenant, shared by a tenant's processors.</summary>
     [Fact]
-    public void ShouldAddressExactProcessorGivenApplicationAndTenantWithUnrestrictedComponentNames()
+    public void ShouldAddressTenantShardGivenApplicationAndTenantWithUnrestrictedComponentNames()
     {
         // Arrange
         var workload = new WorkloadIdentity("account balances / \u03b1", new TenantId("tenant-a"));
@@ -52,10 +52,11 @@ public sealed class ProcessorStatusRpcTests
 
         // Assert
         Assert.Equal(route, FitzProcessorStatusRoutes.Route("application-a", workload));
+        Assert.Equal(route, FitzProcessorStatusRoutes.Route("application-a",
+            new WorkloadIdentity("another processor", workload.Tenant)));
         Assert.NotEqual(route, FitzProcessorStatusRoutes.Route("application-b", workload));
         Assert.NotEqual(route, FitzProcessorStatusRoutes.Route("application-a",
             new WorkloadIdentity(workload.Name, new TenantId("tenant-b"))));
-        Assert.NotEqual(route, FitzProcessorStatusRoutes.Route("application-a", new WorkloadIdentity(workload.Name)));
         Assert.DoesNotContain('*', route);
         Assert.DoesNotContain(workload.Name, route, StringComparison.Ordinal);
     }
@@ -273,6 +274,35 @@ public sealed class ProcessorStatusRpcTests
         Assert.Equal(0, rpc.ActivePatterns);
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await client.GetAsync(identity.Name, actorToken: "actor", ct: TestContext.Current.CancellationToken));
+        Assert.Equal(1, handler.Calls);
+    }
+
+    /// <summary>Workloads in one shard share one native endpoint, and each still answers only for itself.</summary>
+    [Fact]
+    public async Task ShouldShareOneEndpointPerShardGivenWorkloadsOfOneTenant()
+    {
+        // Arrange
+        var (services, handler) = CountingStatusServices();
+        await using var provider = services.BuildServiceProvider();
+        await using var rpc = new RetainedRpcClient { AllowWithdrawal = true };
+        var catalog = new RequestTransportCatalog(provider.GetServices<RequestTransportRegistration>());
+        var serializer = provider.GetRequiredService<JsonRequestSerializer>();
+        var tenant = new TenantId("tenant-a");
+        await using var registrar = new FitzProcessorStatusRpcRegistrar(rpc,
+            provider.GetRequiredService<IServiceScopeFactory>(), catalog, () => "application");
+        var sender = new FitzRemoteRequestSender(rpc, serializer, serializer, catalog);
+        var client = new FitzProcessorStatusClient(sender, () => "application");
+        var balances = await registrar.RegisterAsync(new WorkloadIdentity("balances", tenant), TestContext.Current.CancellationToken);
+        await using var ledger = await registrar.RegisterAsync(new WorkloadIdentity("ledger", tenant), TestContext.Current.CancellationToken);
+
+        // Act
+        await balances.DisposeAsync();
+
+        // Assert
+        Assert.Equal(1, rpc.ActivePatterns);
+        Assert.True((await client.GetAsync("ledger", tenant, "actor", TestContext.Current.CancellationToken)).IsSuccess);
+        var released = await client.GetAsync("balances", tenant, "actor", TestContext.Current.CancellationToken);
+        Assert.False(released.IsSuccess);
         Assert.Equal(1, handler.Calls);
     }
 

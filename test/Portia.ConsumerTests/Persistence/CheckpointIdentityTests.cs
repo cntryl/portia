@@ -50,7 +50,7 @@ public sealed class CheckpointIdentityTests
             _ = services.AddSingleton(new ProjectorRunner(events));
             await using var provider = services.BuildServiceProvider();
             _ = await ((IWorkloadDescriptor)ProjectorRegistration.Create<Projection>())
-                .RunPass(provider, new ProjectionRunOptions { RebuildId = rebuildId }, default);
+                .RunPass(provider, new ProjectionRunOptions { RebuildId = rebuildId }, null, default);
         }
 
         var live = new CheckpointIdentity("same", pattern);
@@ -115,7 +115,7 @@ public sealed class CheckpointIdentityTests
             _ = services.AddSingleton(new ProjectorRunner(events));
             await using var provider = services.BuildServiceProvider();
             _ = await ((IWorkloadDescriptor)ProjectorRegistration.Create<Projection>()).RunPass(provider,
-                new ProjectionRunOptions { RebuildId = "interrupted", MaxBatchSize = 1 }, default);
+                new ProjectionRunOptions { RebuildId = "interrupted", MaxBatchSize = 1 }, null, default);
         }
 
         // Act

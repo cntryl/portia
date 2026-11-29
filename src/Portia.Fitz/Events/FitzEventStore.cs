@@ -19,6 +19,15 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
     readonly Lock _subscriptionsGate = new();
     readonly Dictionary<string, SharedWakeupSubscription> _subscriptions = [];
 
+    // Realm and area positions this store has seen inside the source, per pattern route. Fitz exposes no
+    // realm or area head, so an empty read cannot tell a caught-up cursor from one beyond the source
+    // without a probe. A position at or below one already seen needs no probe. The source never moves a
+    // seen position beyond its head; losing broker data underneath a running process is not detected here.
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, ulong> _verifiedPositions =
+        new(StringComparer.Ordinal);
+
+    ITimer? _connectionWatch;
+
     /// <summary>
     ///     Creates a Fitz-backed event store.
     /// </summary>
@@ -64,6 +73,38 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         _clock = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
     }
 
+    /// <summary>
+    ///     Watches the client connection and wakes every subscription after it reconnects. Fitz restores
+    ///     subscriptions silently, so commits made while disconnected raise no notification; a wakeup makes
+    ///     each subscriber re-read durable state instead of waiting for its backstop.
+    /// </summary>
+    internal IDisposable WatchConnection(Func<ConnectionState> state, TimeSpan? interval = null)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        var period = interval ?? TimeSpan.FromMilliseconds(500);
+        var interrupted = 0;
+        // The store holds the timer so it lives as long as the store's subscriptions do.
+        return _connectionWatch = _clock.CreateTimer(_ =>
+        {
+            if (state() != ConnectionState.Authenticated)
+                _ = Interlocked.Exchange(ref interrupted, 1);
+            else if (Interlocked.Exchange(ref interrupted, 0) == 1)
+                SignalGap();
+        }, null, period, period);
+    }
+
+    /// <summary>Wakes every shared subscription, as if each had received a commit.</summary>
+    internal void SignalGap()
+    {
+        SharedWakeupSubscription[] subscriptions;
+
+        lock (_subscriptionsGate)
+            subscriptions = [.. _subscriptions.Values];
+
+        foreach (var subscription in subscriptions)
+            subscription.Wake();
+    }
+
     /// <inheritdoc />
     public async ValueTask<IDomainEventSubscription> SubscribeAsync(
         EventStreamPattern pattern,
@@ -71,7 +112,8 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
     )
     {
         ArgumentNullException.ThrowIfNull(pattern);
-        var route = pattern.ToString();
+        // One broker subscription per realm keeps wildcard registrations proportional to tenants.
+        var route = $"stream://{pattern.Realm}/*/*";
 
         while (true)
         {
@@ -83,11 +125,11 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             {
                 if (_subscriptions.TryGetValue(route, out var wakeups))
                 {
-                    if (!wakeups.TrySubscribe(out subscription, out closing) && closing is null)
+                    if (!wakeups.TrySubscribe(pattern, out subscription, out closing) && closing is null)
                     {
                         wakeups = new SharedWakeupSubscription(this, route);
                         _subscriptions[route] = wakeups;
-                        subscription = wakeups.Subscribe();
+                        subscription = wakeups.Subscribe(pattern);
                         start = wakeups;
                     }
                 }
@@ -95,7 +137,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                 {
                     wakeups = new SharedWakeupSubscription(this, route);
                     _subscriptions[route] = wakeups;
-                    subscription = wakeups.Subscribe();
+                    subscription = wakeups.Subscribe(pattern);
                     start = wakeups;
                 }
             }
@@ -521,6 +563,11 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             }
 
 
+            // The request gate refuses before sending, so a refused commit was never applied. Reporting
+            // it as unknown would also issue a confirmation read into the same full queue.
+            if (writeFailure is RequestQueueFullException)
+                ExceptionDispatchInfo.Throw(writeFailure);
+
             if (writeFailure is not null)
             {
                 var conflict = writeFailure is StreamException { DomainCode: FitzErrorCodes.StreamConcurrencyConflict };
@@ -728,14 +775,22 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
 
                 if (page.CaughtUp)
                 {
-                    if (telemetryCount == 0 && startOffset > 0 &&
-                        source is EventStreamPattern { Scope: not EventStreamPatternScope.Resource } progressPattern)
+                    if (source is EventStreamPattern { Scope: not EventStreamPatternScope.Resource } progressPattern)
                     {
-                        var progress = await GetProgressAsync(progressPattern, Cursor(progressPattern, startOffset), ct).ConfigureAwait(false);
+                        if (telemetryCount > 0)
+                            VerifyPosition(route, nextOffset);
+                        else if (startOffset > 0 && !IsVerifiedPosition(route, startOffset))
+                        {
+                            var progress = await GetProgressAsync(progressPattern, Cursor(progressPattern, startOffset), ct)
+                                .ConfigureAwait(false);
 
-                        if ((progress.SourcePosition is null && progress.IsCaughtUp is null) ||
-                            (progress.SourcePosition is { } sourcePosition && FitzEventCursor.Decode(sourcePosition, progressPattern.ToString()) < startOffset))
-                            throw new InvalidEventCursorException();
+                            if ((progress.SourcePosition is null && progress.IsCaughtUp is null) ||
+                                (progress.SourcePosition is { } sourcePosition &&
+                                 FitzEventCursor.Decode(sourcePosition, progressPattern.ToString()) < startOffset))
+                                throw new InvalidEventCursorException();
+
+                            VerifyPosition(route, startOffset);
+                        }
                     }
 
                     yield break;
@@ -770,6 +825,12 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
 
     static EventCursor Cursor(EventStreamPattern pattern, ulong offset) =>
         FitzEventCursor.Encode(pattern.ToString(), offset);
+
+    void VerifyPosition(string route, ulong position) =>
+        _verifiedPositions.AddOrUpdate(route, position, (_, existing) => Math.Max(existing, position));
+
+    bool IsVerifiedPosition(string route, ulong position) =>
+        _verifiedPositions.TryGetValue(route, out var verified) && position <= verified;
 
     static async Task RollbackAsync(IStreamSession session)
     {
@@ -817,20 +878,23 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         }
     }
 
+    // One broker subscription per tenant realm, shared by every pattern subscribed in that realm. Each
+    // pattern has its own wake-up signal: a commit wakes the patterns its concrete route matches, and a
+    // gap (overflow, resubscription, reconnect) or an unrecognized route wakes them all.
     sealed class SharedWakeupSubscription : IAsyncDisposable
     {
         readonly CancellationTokenSource _lifetime = new();
         readonly FitzEventStore _owner;
         readonly Lock _gate = new();
         readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        readonly Dictionary<string, Signal> _signals = [with(StringComparer.Ordinal)];
         Exception? _failure;
         bool _closed;
         Task? _closeTask;
         TaskCompletionSource? _pump;
         Task _run = Task.CompletedTask;
-        long _version;
-        TaskCompletionSource _changed = NewSignal();
         FitzWakeupSubscription<StreamCommitEvent>? _wakeups;
+        int _logicalSubscribers;
 
         public SharedWakeupSubscription(FitzEventStore owner, string pattern)
         {
@@ -846,14 +910,14 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                 _run = RunAsync();
         }
 
-        public Subscription Subscribe()
+        public Subscription Subscribe(EventStreamPattern pattern)
         {
             lock (_gate)
             {
                 if (_closed || _failure is not null)
                     throw new InvalidOperationException("The shared Fitz subscription is no longer available.");
 
-                return new Subscription(this, _version);
+                return NewSubscription(pattern);
             }
         }
 
@@ -866,13 +930,13 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             }
         }
 
-        public bool TrySubscribe(out Subscription subscription, out Task? closing)
+        public bool TrySubscribe(EventStreamPattern pattern, out Subscription subscription, out Task? closing)
         {
             lock (_gate)
             {
                 if (!_closed && _failure is null)
                 {
-                    subscription = new Subscription(this, _version);
+                    subscription = NewSubscription(pattern);
                     closing = null;
                     return true;
                 }
@@ -883,8 +947,21 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             }
         }
 
+        // Called under _gate.
+        Subscription NewSubscription(EventStreamPattern pattern)
+        {
+            var key = pattern.ToString();
+
+            if (!_signals.TryGetValue(key, out var signal))
+                _signals[key] = signal = new Signal(pattern);
+
+            return new Subscription(this, signal, signal.Version);
+        }
+
         public bool Release()
         {
+            TaskCompletionSource[] waiting;
+
             lock (_gate)
             {
                 if (_closed)
@@ -896,12 +973,14 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                     return false;
 
                 _closed = true;
-                _ = _changed.TrySetResult();
-                return true;
+                waiting = [.. _signals.Values.Select(signal => signal.Changed)];
             }
-        }
 
-        int _logicalSubscribers;
+            foreach (var changed in waiting)
+                _ = changed.TrySetResult();
+
+            return true;
+        }
 
         public Task StartedAsync(CancellationToken ct) => _started.Task.WaitAsync(ct);
 
@@ -992,8 +1071,11 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                 if (wakeups is null)
                     return;
 
-                await wakeups.WaitAsync(_lifetime.Token).ConfigureAwait(false);
-                Broadcast();
+                var routes = new List<string>();
+                var gap = false;
+                await wakeups.WaitAsync(_lifetime.Token, commit => routes.Add(commit.Route), () => gap = true)
+                    .ConfigureAwait(false);
+                Broadcast(gap ? null : routes);
             }
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
             {
@@ -1014,30 +1096,57 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             }
         }
 
-        void Broadcast()
+        internal void Wake() => Broadcast(null);
+
+        // Null routes mean a gap: every pattern may have missed commits.
+        void Broadcast(List<string>? routes)
         {
-            TaskCompletionSource changed;
+            var woken = new List<TaskCompletionSource>();
 
             lock (_gate)
             {
                 if (_closed)
                     return;
 
-                checked
+                foreach (var signal in _signals.Values)
                 {
-                    _version++;
-                }
+                    if (routes is not null && !routes.Exists(route => Matches(route, signal.Pattern)))
+                        continue;
 
-                changed = _changed;
-                _changed = NewSignal();
+                    checked
+                    {
+                        signal.Version++;
+                    }
+
+                    woken.Add(signal.Changed);
+                    signal.Changed = NewSignal();
+                }
             }
 
-            _ = changed.TrySetResult();
+            foreach (var changed in woken)
+                _ = changed.TrySetResult();
+        }
+
+        static bool Matches(string route, EventStreamPattern pattern)
+        {
+            try
+            {
+                return FitzEventStreamPatternOffsets.Matches(EventStreamAddress.Parse(route), pattern);
+            }
+            catch (FormatException)
+            {
+                // A route the store cannot read could belong to any pattern, so it wakes them all.
+                return true;
+            }
+            catch (ArgumentException)
+            {
+                return true;
+            }
         }
 
         void Fail(Exception exception)
         {
-            TaskCompletionSource changed;
+            TaskCompletionSource[] waiting;
 
             lock (_gate)
             {
@@ -1045,14 +1154,16 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                     return;
 
                 _failure = exception;
-                changed = _changed;
+                waiting = [.. _signals.Values.Select(signal => signal.Changed)];
             }
 
             _ = _started.TrySetException(exception);
-            _ = changed.TrySetResult();
+
+            foreach (var changed in waiting)
+                _ = changed.TrySetResult();
         }
 
-        public void Wait(ref long version, out Task changed, out Exception? failure, out bool closed)
+        public void Wait(Signal signal, ref long version, out Task changed, out Exception? failure, out bool closed)
         {
             lock (_gate)
             {
@@ -1065,16 +1176,16 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                     return;
                 }
 
-                if (version < _version)
+                if (version < signal.Version)
                 {
-                    version = _version;
+                    version = signal.Version;
                     changed = Task.CompletedTask;
                     return;
                 }
 
                 changed = _pump is null
-                    ? _changed.Task
-                    : Task.WhenAny(_changed.Task, _pump.Task);
+                    ? signal.Changed.Task
+                    : Task.WhenAny(signal.Changed.Task, _pump.Task);
             }
 
             EnsurePump();
@@ -1083,15 +1194,25 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         static TaskCompletionSource NewSignal() =>
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        internal sealed class Signal(EventStreamPattern pattern)
+        {
+            internal EventStreamPattern Pattern { get; } = pattern;
+            internal long Version { get; set; }
+            internal TaskCompletionSource Changed { get; set; } = NewSignal();
+        }
+
         public sealed class Subscription : IDomainEventSubscription
         {
             readonly SharedWakeupSubscription _owner;
+            readonly Signal _signal;
             readonly SemaphoreSlim _wait = new(1, 1);
             long _observedVersion;
             int _disposed;
-            public Subscription(SharedWakeupSubscription owner, long observedVersion)
+
+            public Subscription(SharedWakeupSubscription owner, Signal signal, long observedVersion)
             {
                 _owner = owner;
+                _signal = signal;
                 _observedVersion = observedVersion;
                 _ = Interlocked.Increment(ref _owner._logicalSubscribers);
             }
@@ -1106,7 +1227,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                 {
                     while (true)
                     {
-                        _owner.Wait(ref _observedVersion, out var changed, out var failure, out var closed);
+                        _owner.Wait(_signal, ref _observedVersion, out var changed, out var failure, out var closed);
 
                         if (closed)
                         {

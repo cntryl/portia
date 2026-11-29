@@ -27,7 +27,7 @@ sealed class FitzProcessorStatusReader(
     }
 }
 
-sealed class FitzProcessorOwnerProbe(FitzApplicationConnection connection, FleetRunOptions? fleet, TimeProvider clock)
+sealed class FitzProcessorOwnerProbe(ILeaseClient leases, FleetRunOptions? fleet, TimeProvider clock)
     : IProcessorOwnerProbe
 {
     public async ValueTask<ProcessorOwnerStatus> ObserveAsync(WorkloadIdentity identity, CancellationToken ct)
@@ -35,7 +35,8 @@ sealed class FitzProcessorOwnerProbe(FitzApplicationConnection connection, Fleet
         if (fleet is null)
             return new ProcessorOwnerStatus(null, clock.GetUtcNow(), "unavailable");
 
-        var lease = await connection.Client.Lease.QueryAsync(FitzWorkloadCoordinator.PartitionRoute(fleet, identity), ct)
+        // Workloads are owned through their shard's lease.
+        var lease = await leases.QueryAsync(FitzWorkloadShards.Route(fleet, identity), ct)
             .ConfigureAwait(false);
         return new ProcessorOwnerStatus(lease.IsHeld, clock.GetUtcNow(), "fitz_lease");
     }
