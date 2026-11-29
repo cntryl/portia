@@ -109,6 +109,7 @@ jobs:
           SQRZL_LOG_FORMAT: text
           SQRZL_ACCESS_KEY_ID: portia-test
           SQRZL_SECRET_ACCESS_KEY: portia-local-secret
+          AZURE_ENCRYPTION_SCOPES: portia-conformance
         ports:
           - 127.0.0.1:9000:9000
         options: --init --security-opt no-new-privileges:true
