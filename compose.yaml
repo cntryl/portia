@@ -39,6 +39,8 @@ services:
       SQRZL_LOG_FORMAT: text
       SQRZL_ACCESS_KEY_ID: portia-test
       SQRZL_SECRET_ACCESS_KEY: portia-local-secret
+      # The Azure Blob conformance test writes through this scope; Sqrzl rejects undeclared scopes.
+      AZURE_ENCRYPTION_SCOPES: portia-conformance
     init: true
     ports:
       - "127.0.0.1:${SQRZL_TEST_PORT:-9000}:9000"

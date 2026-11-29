@@ -1,7 +1,10 @@
 namespace Cntryl.Portia;
 
-sealed class FitzProcessorStatusClient(IRemoteRequestSender sender, Func<string> application, TimeProvider? clock = null)
-    : IProcessorStatusClient
+sealed class FitzProcessorStatusClient(
+    IRemoteRequestSender sender,
+    Func<string> application,
+    TimeProvider? clock = null,
+    Func<int>? shardCount = null) : IProcessorStatusClient
 {
     public async ValueTask<Result<ProcessorStatus>> GetAsync(
         string processor,
@@ -20,7 +23,8 @@ sealed class FitzProcessorStatusClient(IRemoteRequestSender sender, Func<string>
         try
         {
             return await sender.SendAsync<GetProcessorStatus, ProcessorStatus>(request,
-                FitzProcessorStatusRoutes.Values(statusNamespace, workload), actorToken, ownerDeadline.Token)
+                FitzProcessorStatusRoutes.Values(statusNamespace, workload,
+                    shardCount?.Invoke() ?? FleetRunOptions.DefaultShardCount), actorToken, ownerDeadline.Token)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

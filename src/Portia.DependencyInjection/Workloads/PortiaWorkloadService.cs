@@ -21,7 +21,8 @@ sealed class PortiaWorkloadService(
     OperationalOptions? operationalOptions = null,
     IApplicationTopology? topology = null,
     IProcessorStatusRpcRegistrar? statusRpc = null,
-    ProcessorRuntimeStatusRegistry? processorRuntime = null) : BackgroundService, IHostedLifecycleService
+    ProcessorRuntimeStatusRegistry? processorRuntime = null,
+    PortiaWorkerOptions? workerOptions = null) : BackgroundService, IHostedLifecycleService
 {
     static readonly Action<ILogger, string, string, int, string, TimeSpan, string, Exception?> LogFailureDecision =
         LoggerMessage.Define<string, string, int, string, TimeSpan, string>(LogLevel.Error, new EventId(2001),
@@ -37,6 +38,9 @@ sealed class PortiaWorkloadService(
     readonly ILogger<PortiaWorkloadService>? _logger = logger;
     readonly WorkloadRegistration[] _registrations = [.. registrations];
     readonly Lock _startingGate = new();
+
+    // Bounds concurrent passes across every workload this worker owns; waits hold no permit.
+    readonly PassGate _passes = new((workerOptions ?? new PortiaWorkerOptions()).MaxConcurrentPasses);
     IWorkloadCoordinator? _coordinator;
     Task? _starting;
 
@@ -157,6 +161,35 @@ sealed class PortiaWorkloadService(
         }
 
         var active = new ConcurrentDictionary<WorkloadIdentity, WorkloadRegistration>();
+        // Coordinators read the owned set every reconciliation; it is rebuilt only after a change, so
+        // the same instance means the same set and derived placement can be cached.
+        var version = 0L;
+        (long Version, WorkloadIdentity[] Items)? snapshot = null;
+        var snapshotGate = new Lock();
+
+        IReadOnlyCollection<WorkloadIdentity> Snapshot()
+        {
+            var current = Interlocked.Read(ref version);
+
+            lock (snapshotGate)
+            {
+                if (snapshot is { } cached && cached.Version == current)
+                    return cached.Items;
+            }
+
+            WorkloadIdentity[] built = [.. active.Keys];
+
+            // A change during the copy may be missing from it, so only an unchanged version is cached.
+            lock (snapshotGate)
+            {
+                if (Interlocked.Read(ref version) == current)
+                    snapshot = (current, built);
+            }
+
+            return built;
+        }
+
+        void Changed() => _ = Interlocked.Increment(ref version);
 
         foreach (var registration in _registrations.Where(item => item.Scope == WorkloadScope.Global))
             active[new WorkloadIdentity(registration.Name)] = registration;
@@ -180,6 +213,8 @@ sealed class PortiaWorkloadService(
                     for (var i = 0; i < identities.Length; i++)
                         active[identities[i]] = perTenant[i];
 
+                    Changed();
+
                     try
                     {
                         await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
@@ -188,6 +223,8 @@ sealed class PortiaWorkloadService(
                     {
                         foreach (var identity in identities)
                             _ = active.TryRemove(identity, out _);
+
+                        Changed();
                     }
                 }, (_, _) => Task.CompletedTask, lifetime.Token);
         }
@@ -195,7 +232,7 @@ sealed class PortiaWorkloadService(
         async Task CoordinateAsync()
         {
             await _coordinator!.RunAsync(
-                () => [.. active.Keys],
+                Snapshot,
                 (identity, ct) => active.TryGetValue(identity, out var registration)
                     ? RunAsync(registration, identity, ct)
                     : Task.CompletedTask, lifetime.Token).ConfigureAwait(false);
@@ -270,6 +307,11 @@ sealed class PortiaWorkloadService(
         var statusTask = Task.CompletedTask;
         EventStreamPattern? boundPattern = null;
         Exception? failure = null;
+        // Whether this ownership needs the operational journal: it has work, or the journal needs attention.
+        var journalNeeded = false;
+        // Whether the next pass was woken by events (or continues a full pass) rather than polling. The
+        // first pass catches up from the checkpoint, so it queues behind wakeups that carry new events.
+        var woken = false;
 
         try
         {
@@ -288,6 +330,15 @@ sealed class PortiaWorkloadService(
                 ProjectionCheckpoint? startingCheckpoint = null;
                 var skipPass = false;
                 AsyncServiceScope? scope = null;
+
+                try
+                {
+                    await _passes.EnterAsync(woken, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
 
                 try
                 {
@@ -321,7 +372,30 @@ sealed class PortiaWorkloadService(
                     }
 
 
-                    if (operationalStore is not null)
+                    var idleWithoutJournal = false;
+
+                    if (operationalStore is not null && operationalSession is null && !journalNeeded)
+                    {
+                        // Acquiring commits durably, so an idle healthy workload does not acquire. One with
+                        // events, or whose journal records failures, a block, an interrupted attempt or a
+                        // repair, acquires now: before any batch, and so that repair binds to a live owner.
+                        var recorded = await operationalStore.ReadAsync(new OperationalTarget(registration.Name,
+                            passPattern.ToString(), new OperationalScope(identity.Tenant?.Value), processing.RebuildId),
+                            ct).ConfigureAwait(false);
+                        var idleCheckpoint = await registration.Descriptor.LoadCheckpoint(provider, processing, ct)
+                            .ConfigureAwait(false);
+                        journalNeeded = recorded is not null && !IsQuiet(recorded, idleCheckpoint)
+                                        || await HasEventsAsync(provider, passPattern, idleCheckpoint, ct)
+                                            .ConfigureAwait(false);
+
+                        if (!journalNeeded)
+                        {
+                            idleWithoutJournal = true;
+                            pass = new ProjectionPassResult(idleCheckpoint, false);
+                        }
+                    }
+
+                    if (operationalStore is not null && !idleWithoutJournal)
                     {
                         if (operationalSession is null)
                         {
@@ -354,10 +428,12 @@ sealed class PortiaWorkloadService(
                         }
                     }
 
-                    if (!skipPass)
+                    if (!skipPass && !idleWithoutJournal)
                     {
                         observation?.Set("processing", "pass", next: "continue_processing");
-                        pass = await registration.Descriptor.RunPass(provider, processing, ct)
+                        // The journal path already loaded the checkpoint it prepared against.
+                        pass = await registration.Descriptor.RunPass(provider, processing,
+                                operationalSession is null ? null : startingCheckpoint, ct)
                             .ConfigureAwait(false);
                     }
                 }
@@ -380,6 +456,10 @@ sealed class PortiaWorkloadService(
                     {
                         scopeCleanupFailure = ex;
                     }
+                    finally
+                    {
+                        _passes.Exit();
+                    }
                 }
 
 
@@ -399,6 +479,8 @@ sealed class PortiaWorkloadService(
                             failures: operationalSession.State.ConsecutiveFailures);
                     else
                         observation?.Set("blocked", next: "wait_for_repair");
+
+                    woken = false;
 
                     try
                     {
@@ -500,8 +582,14 @@ sealed class PortiaWorkloadService(
                     }
                 }
 
+                // Delays below re-enter as polls; a full pass and a notification re-enter as woken.
+                woken = false;
+
                 if (passFailure is null && pass.ContinueImmediately)
+                {
+                    woken = true;
                     continue;
+                }
 
                 if (terminalFailure is not null)
                 {
@@ -543,17 +631,20 @@ sealed class PortiaWorkloadService(
                     continue;
                 }
 
-                // The backstop is the same application-configured poll interval the delays above
-                // use, so it is scheduled on the same clock. CreateLinkedTokenSource takes no
-                // TimeProvider, so the deadline is its own source and the linked one only combines
-                // it with the stopping token.
-
-                using var deadline = new CancellationTokenSource(registration.PollInterval, _clock);
+                // With a healthy subscription, passes run when woken; the backstop only recovers a lost
+                // notification, so it is long and jittered between half and all of its interval to keep
+                // a fleet's sweeps apart. It is scheduled on the same clock as the delays above.
+                // CreateLinkedTokenSource takes no TimeProvider, so the deadline is its own source and
+                // the linked one only combines it with the stopping token.
+                var backstopTicks = registration.BackstopInterval.Ticks;
+                using var deadline = new CancellationTokenSource(
+                    TimeSpan.FromTicks(backstopTicks / 2 + Random.Shared.NextInt64(backstopTicks / 2 + 1)), _clock);
                 using var backstop = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
 
                 try
                 {
                     await subscription.WaitAsync(backstop.Token).ConfigureAwait(false);
+                    woken = true;
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested &&
                                                          deadline.IsCancellationRequested)
@@ -764,6 +855,28 @@ sealed class PortiaWorkloadService(
         failure is ProcessorFailureException { IsTransient: false }
         || consecutiveFailures >= registration.FailureAttemptLimit
         || session is { State.Block: { } block } && session.State.Attempts[^1].Id == block.AttemptId;
+
+    // Whether a recorded journal needs no operator or recovery attention at this native checkpoint.
+    static bool IsQuiet(OperationalProcessorState state, ProjectionCheckpoint checkpoint) =>
+        state.Block is null && state.ConsecutiveFailures == 0 && state.Plans.Count == 0
+        && state.Checkpoint == checkpoint.Cursor.Value
+        && !state.Repairs.Any(repair => repair.Status is OperationalRepairStatuses.Queued or OperationalRepairStatuses.Running)
+        && !state.Attempts.Any(attempt =>
+            attempt.Outcome is OperationalAttemptOutcomes.Running or OperationalAttemptOutcomes.Interrupted);
+
+    static async ValueTask<bool> HasEventsAsync(
+        IServiceProvider provider,
+        EventStreamPattern pattern,
+        ProjectionCheckpoint checkpoint,
+        CancellationToken ct
+    )
+    {
+        await foreach (var _ in provider.GetRequiredService<IDomainEventReader>()
+                           .ReadAsync(pattern, checkpoint.Cursor, ct).ConfigureAwait(false))
+            return true;
+
+        return false;
+    }
 
     static TimeSpan GetFailureDelay(WorkloadRegistration registration, int consecutiveFailures) =>
         WorkloadFailureBackoff.Delay(registration.PollInterval, registration.MaximumFailureDelay, consecutiveFailures);

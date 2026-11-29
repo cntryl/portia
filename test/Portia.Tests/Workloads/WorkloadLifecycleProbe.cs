@@ -29,6 +29,7 @@ sealed class WorkloadLifecycleDescriptor(
     public ValueTask<ProjectionPassResult> RunPass(
         IServiceProvider services,
         ProjectionRunOptions options,
+        ProjectionCheckpoint? checkpoint,
         CancellationToken ct
     ) => pass(ct);
 

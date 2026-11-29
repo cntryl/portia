@@ -37,9 +37,12 @@ interface IWorkloadDescriptor
         CancellationToken ct
     );
 
+    /// <summary>Runs one pass from <paramref name="checkpoint" />, or from a freshly loaded one when null.</summary>
+    /// <remarks>Hosting supplies the checkpoint it already loaded under the operational journal.</remarks>
     ValueTask<ProjectionPassResult> RunPass(
         IServiceProvider services,
         ProjectionRunOptions options,
+        ProjectionCheckpoint? checkpoint,
         CancellationToken ct
     );
 

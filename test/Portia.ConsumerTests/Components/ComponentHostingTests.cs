@@ -99,7 +99,11 @@ public sealed partial class ComponentHostingTests
         _ = services.AddSingleton<TimeProvider>(clock);
         _ = services.AddSingleton<IDomainEventNotifier>(changes);
         _ = services.AddPortia().AddProjector<FirstProjector>("first-projector", WorkloadScope.Global,
-            options => options.PollInterval = TimeSpan.FromSeconds(1)).AddWorkers().UseSingleProcessWorkloads();
+            options =>
+            {
+                options.PollInterval = TimeSpan.FromSeconds(1);
+                options.BackstopInterval = TimeSpan.FromSeconds(1);
+            }).AddWorkers().UseSingleProcessWorkloads();
         await using var provider = ConsumerHost.Build(services);
 
         // Act
@@ -111,12 +115,13 @@ public sealed partial class ComponentHostingTests
         try
         {
             await worker.StartAsync(TestContext.Current.CancellationToken);
-            // The poll interval reaches the clock twice: first as the wait's backstop, then as the
-            // delay before the broken subscription is recreated. Advancing has to happen after the
+            // Two delays reach the clock: first the wait's jittered backstop, then the poll interval
+            // before the broken subscription is recreated. Advancing has to happen after the
             // second one is scheduled — a timer registered after the advance is due a further
             // interval out and never fires — so wait for both rather than for the disposal that
             // sits between them.
-            Assert.Equal(TimeSpan.FromSeconds(1), await clock.WaitForDelayAsync(TestContext.Current.CancellationToken));
+            Assert.InRange(await clock.WaitForDelayAsync(TestContext.Current.CancellationToken),
+                TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1));
             Assert.Equal(TimeSpan.FromSeconds(1), await clock.WaitForDelayAsync(TestContext.Current.CancellationToken));
             Assert.Equal(1, changes.SubscriptionCount);
             Assert.Equal(1, changes.DisposalCount);

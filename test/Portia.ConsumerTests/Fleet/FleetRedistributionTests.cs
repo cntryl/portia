@@ -81,7 +81,7 @@ public sealed class FleetRedistributionTests
     }
 
     [Fact]
-    public async Task ShouldStopWorkGivenUnreadyMembershipWhenReadySnapshotArrives()
+    public async Task ShouldKeepWorkGivenUnavailableMembershipAndStopWhenSnapshotExcludesWorker()
     {
         // Arrange
         var membership = new Membership();
@@ -110,8 +110,9 @@ public sealed class FleetRedistributionTests
         {
             await Until(() => active == 8);
             observed.Add(active);
+            // An unavailable inventory says nothing about ownership; held leases keep work exclusive.
             membership.Observer.IsReady = false;
-            await Until(() => active == 0);
+            await Task.Delay(Options.ReconciliationInterval * 5, TestContext.Current.CancellationToken);
             observed.Add(active);
             membership.Observer.IsReady = true;
             await Until(() => active == 8);
@@ -130,7 +131,7 @@ public sealed class FleetRedistributionTests
         }
 
         // Assert
-        Assert.Equal([8, 0, 8, 0, 8], observed);
+        Assert.Equal([8, 8, 8, 0, 8], observed);
     }
 
     [Theory]

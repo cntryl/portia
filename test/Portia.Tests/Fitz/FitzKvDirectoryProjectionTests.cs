@@ -105,7 +105,7 @@ public sealed class FitzKvDirectoryProjectionTests(FitzBrokerFixture broker)
         scope.ServiceProvider.GetRequiredService<WorkloadContext>()
             .Initialize(new WorkloadIdentity(TeamRepository.Projector, tenant), TeamRepository.Projector);
         _ = await ((IWorkloadDescriptor)services.GetRequiredService<ProjectorRegistration>())
-            .RunPass(scope.ServiceProvider, ProjectionRunOptions.Default, default);
+            .RunPass(scope.ServiceProvider, ProjectionRunOptions.Default, null, default);
     }
 
     static FitzEventStore EventStore(FitzClient client) => new(client.Stream, TestJson.DomainSerializer(

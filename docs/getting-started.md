@@ -859,16 +859,17 @@ services.AddPortia()
     .AddWorkers();
 ```
 
-Each acquired projector or reactor workload lease gets its own scope and runs until Fitz reports
-lease loss or shutdown through cancellation. The membership
-area must not contain partition leases or unrelated leases. All workers in the fleet must use
-identical selectors and partition sets. An omitted worker ID becomes one UUIDv4 per run,
+Each acquired shard lease runs that shard's projector and reactor workloads, each pass in its own
+scope, until Fitz reports lease loss or shutdown through cancellation. The membership
+area must not contain shard leases or unrelated leases. All workers in the fleet must use
+identical selectors and the same `ShardCount`. An omitted worker ID becomes one UUIDv4 per run,
 retained across reconnects; explicit IDs must be unique among live workers.
 
 Membership and partition TTLs default to 30 seconds; positive fractional TTLs round upward to
 whole seconds. Snapshot reconciliation defaults to one second. Rendezvous hashing gives stable
 assignments with minimal movement on joins/departures, without guaranteeing equal counts.
-Membership loss or an unready inventory cancels partition work. Membership faults retry after
+Membership loss, or an inventory that no longer lists the worker, cancels its shard work; an
+unavailable inventory keeps owned shards until their leases are lost. Membership faults retry after
 a cancellable one-second backoff through `TimeProvider`. Logs and tracing report membership
 faults and assignment changes.
 

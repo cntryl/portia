@@ -8,9 +8,9 @@ public sealed class FitzEventStoreSharedSubscriptionTests
 {
     static readonly EventStreamPattern Pattern = EventStreamPattern.ForPattern("tenant", "orders", "one");
 
-    /// <summary>Only independently addressable pattern strings receive independent broker subscriptions.</summary>
+    /// <summary>Every pattern of one realm shares the realm's broker subscription.</summary>
     [Fact]
-    public async Task ShouldShareUnderlyingSubscriptionGivenExactMatchingPatterns()
+    public async Task ShouldShareOneRealmSubscriptionGivenPatternsInTheSameRealm()
     {
         // Arrange
         var client = new RecordingStreamClient();
@@ -24,10 +24,8 @@ public sealed class FitzEventStoreSharedSubscriptionTests
             EventStreamPattern.ForPattern("tenant", "orders", "two"), TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(2, client.Subscriptions);
-        Assert.Equal(
-            [Pattern.ToString(), EventStreamPattern.ForPattern("tenant", "orders", "two").ToString()],
-            client.Patterns);
+        Assert.Equal(1, client.Subscriptions);
+        Assert.Equal(["stream://tenant/*/*"], client.Patterns);
     }
 
     /// <summary>The shared source does not turn subscriber count into a fixed-capacity limit.</summary>
@@ -258,6 +256,8 @@ public sealed class FitzEventStoreSharedSubscriptionTests
         new(new WorkloadLifecycleDescriptor(pass, () => Pattern), name, WorkloadScope.Global, options =>
         {
             options.PollInterval = TimeSpan.FromMilliseconds(10);
+            // A short backstop makes the subscribed workloads' durable-state sweep observable here.
+            options.BackstopInterval = TimeSpan.FromMilliseconds(20);
             options.FailureAttemptLimit = 1;
         });
 
@@ -306,7 +306,8 @@ public sealed class FitzEventStoreSharedSubscriptionTests
             UnderlyingSubscription[] matches;
             lock (_gate)
             {
-                matches = [.. _active.Where(subscription => subscription.Pattern == pattern)];
+                // The broker matches whole segments, with * matching any one segment.
+                matches = [.. _active.Where(subscription => Matches(subscription.Pattern, pattern))];
             }
 
             foreach (var subscription in matches)
@@ -314,6 +315,14 @@ public sealed class FitzEventStoreSharedSubscriptionTests
                 var offset = Interlocked.Increment(ref _offset);
                 _ = subscription.Commits.Writer.TryWrite(new StreamCommitEvent(pattern, unchecked((ulong)offset) - 1));
             }
+        }
+
+        static bool Matches(string subscribed, string route)
+        {
+            var wanted = subscribed.Split('/');
+            var actual = route.Split('/');
+            return wanted.Length == actual.Length &&
+                   wanted.Zip(actual).All(pair => pair.First == "*" || pair.First == pair.Second);
         }
 
         public void Overflow()

@@ -92,11 +92,16 @@ public sealed class PortiaFitzBuilder
             return this;
 
         var services = _application.Services;
-        services.TryAddSingleton<IEventStore>(provider => new FitzEventStore(
-            provider.GetRequiredService<FitzApplicationConnection>().Client.Stream,
-            provider.GetRequiredService<IDomainEventSerializer>(),
-            provider.GetService<ILogger<FitzEventStore>>(),
-            provider.GetService<TimeProvider>() ?? TimeProvider.System));
+        services.TryAddSingleton<IEventStore>(provider =>
+        {
+            var client = provider.GetRequiredService<FitzApplicationConnection>().Client;
+            var store = new FitzEventStore(client.Stream, provider.GetRequiredService<IDomainEventSerializer>(),
+                provider.GetService<ILogger<FitzEventStore>>(),
+                provider.GetService<TimeProvider>() ?? TimeProvider.System);
+            // A reconnect wakes every subscription, since commits made while disconnected raise none.
+            _ = store.WatchConnection(() => client.State);
+            return store;
+        });
         services.TryAddSingleton<IDomainEventReader>(provider => provider.GetRequiredService<IEventStore>());
         services.TryAddSingleton<IDomainEventWriter>(provider => provider.GetRequiredService<IEventStore>());
         // Push wake-ups come from the event store when it can notify. An application that registers its
@@ -171,12 +176,13 @@ public sealed class PortiaFitzBuilder
             provider.GetRequiredService<RequestTransportCatalog>()));
         services.TryAddSingleton<IProcessorStatusClient>(provider => new FitzProcessorStatusClient(
             provider.GetRequiredService<IRemoteRequestSender>(), () => ProcessorStatusNamespace,
-            provider.GetService<TimeProvider>()));
+            provider.GetService<TimeProvider>(), () => Fleet?.ShardCount ?? FleetRunOptions.DefaultShardCount));
         services.TryAddSingleton<IProcessorStatusRpcRegistrar>(provider => new FitzProcessorStatusRpcRegistrar(
             provider.GetRequiredService<FitzApplicationConnection>(),
             provider.GetRequiredService<IServiceScopeFactory>(),
             provider.GetRequiredService<RequestTransportCatalog>(), () => ProcessorStatusNamespace,
-            provider.GetService<ILogger<FitzProcessorStatusRpcRegistrar>>(), provider.GetService<TimeProvider>()));
+            provider.GetService<ILogger<FitzProcessorStatusRpcRegistrar>>(), provider.GetService<TimeProvider>(),
+            () => Fleet?.ShardCount ?? FleetRunOptions.DefaultShardCount));
         services.TryAddSingleton<IRequestQueuePublisher>(provider => new FitzRequestQueuePublisher(
             provider.GetRequiredService<FitzApplicationConnection>().Client.Queue,
             provider.GetRequiredService<IRequestSerializer>(),

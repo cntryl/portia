@@ -364,8 +364,10 @@ request-only listeners and workloads using an application-supplied coordinator d
 application name separates applications sharing a broker. Keep it identical across the
 application's replicas and distinct between independently deployed applications.
 Optional `fitz.UseFleet(...)` configures membership timing and an explicit membership
-selector. Workload lease resources are deterministic UUIDv5 values derived from the
-workload name and optional tenant identity, in a separate area from membership leases.
+selector. Workloads are owned through `ShardCount` shard leases (256 by default) in a separate
+area from membership leases; a per-tenant workload's shard is derived from its tenant and a global
+workload's from its name. Every worker and status caller of an application must use the same
+`ShardCount`, and changing it requires restarting the whole fleet.
 
 Tenant additions become available for assignment. Removal cancels that tenant's work
 at the next coordinator reconciliation; retained global and other tenant workloads
@@ -419,8 +421,8 @@ directory replays its lifecycle history on every start, which is correct but slo
 history; see [performance and scaling](performance-and-scaling.md#runtime-scaling-model).
 
 Scoped repositories and dependencies can inject infrastructure-neutral `WorkloadContext` for
-the current `Identity` and `Tenant`. Fitz holds and renews the workload lease around the complete
-projector or reactor run and cancels that run if the lease is lost.
+the current `Identity` and `Tenant`. Fitz holds and renews the workload's shard lease around the
+complete projector or reactor run and cancels the shard's runs if the lease is lost.
 `FleetRunOptions.PartitionStopTimeout` defaults to 30 seconds;
 if revoked work ignores cancellation beyond it, Portia faults the runner and stops a hosted
 application instead of starting replacement work beside stale work. Checkpoints use workload name, canonical event pattern,

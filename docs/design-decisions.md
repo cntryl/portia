@@ -48,9 +48,12 @@ completion and checkpoint persistence are not atomic.
 ## Fitz notifications are wakeups
 
 Fitz stores the authoritative event stream and can notify processors that work may be available.
-Notifications reduce latency; they are not proof that the local view is current. Portia rereads
-durable state and retains bounded reconciliation so reconnects, notification loss, and broker
-restart do not become correctness failures.
+Notifications reduce latency; they are not proof that the local view is current. A subscribed
+processor passes when woken, so an idle processor makes no broker requests. Each worker holds one
+subscription per tenant realm and routes a commit to the patterns its stream matches. Portia treats
+a client reconnect and a subscription overflow as gaps that wake every affected processor, and a
+jittered `BackstopInterval` sweep (10 minutes by default) rereads durable state for anything else.
+A lost notification therefore delays work by at most that interval; it never loses work.
 
 ## Authentication boundaries differ; authorization does not
 
@@ -134,16 +137,23 @@ queues-as-tasks, and schedules-as-tools remain unsupported until they have nativ
 
 ## Fitz owns distributed workload leases
 
-Portia uses Fitz lease inventory to assign work across the fleet and holds a Fitz lease around each
-projector or reactor run. It does not reinterpret Fitz's broker-local lease token as a durable
-application fencing protocol. If revoked partition work ignores cancellation, Portia fails the
+Portia uses Fitz lease inventory to assign work across the fleet. Workloads are owned through a
+fixed set of `FleetRunOptions.ShardCount` shard leases (256 by default), so lease traffic does not
+grow with tenants or processors. A shard runs all its workloads; one failing workload restarts on
+its own without releasing the shard. Portia does not reinterpret Fitz's broker-local lease token as
+a durable application fencing protocol: a revoked worker's late commit is rejected by the
+projector's checkpoint check inside its KV transaction, by the operational journal's owner check, or
+by the conditional reactor checkpoint. If revoked shard work ignores cancellation, Portia fails the
 runner and host after a bounded interval instead of knowingly allowing replacement work beside it.
+An unavailable lease inventory keeps owned shards running, since their leases keep them exclusive;
+an inventory that no longer lists the worker stops them.
 
-## Tenant scope and fleet placement are independent
+## Tenant scope decides workloads; tenants place shards
 
-Tenant scope decides which logical tenant workloads exist. Fleet placement decides which worker
-owns each resulting workload. Keeping those axes independent prevents deployment topology from
-becoming an authorization or storage-partitioning rule. Workload and fleet tests cover addition,
+Tenant scope decides which logical tenant workloads exist. Placement is tenant-affine: a per-tenant
+workload belongs to shard `hash(tenant) % ShardCount`, so a tenant's processors move between workers
+together, and a global workload is placed by its name. Placement is an ownership rule only; it never
+becomes an authorization or storage-partitioning rule. Workload and fleet tests cover addition,
 removal, redistribution, and retained ownership.
 
 ## Aggregates stay bounded; snapshots are not supported

@@ -2,3 +2,7 @@
 Cntryl.Portia.FitzEventStore.GetTailCursorAsync(Cntryl.Portia.EventStreamPattern! pattern, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.EventCursor>
 Cntryl.Portia.FitzEventStore.FitzEventStore(Cntryl.Fitz.IStreamClient! streams, Cntryl.Portia.IDomainEventSerializer! serializer, Microsoft.Extensions.Logging.ILogger<Cntryl.Portia.FitzEventStore!>? logger, System.TimeProvider! timeProvider) -> void
 Cntryl.Portia.Testing.InMemoryRpcClient.InMemoryRpcClient(System.TimeProvider! timeProvider) -> void
+Cntryl.Portia.FleetRunOptions.MaxAcquisitionsPerReconciliation.get -> int
+Cntryl.Portia.FleetRunOptions.MaxAcquisitionsPerReconciliation.init -> void
+Cntryl.Portia.FleetRunOptions.ShardCount.get -> int
+Cntryl.Portia.FleetRunOptions.ShardCount.init -> void

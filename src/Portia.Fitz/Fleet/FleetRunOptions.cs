@@ -21,6 +21,23 @@ public sealed record FleetRunOptions
     /// </summary>
     public TimeSpan PartitionStopTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    ///     Gets the most partition competitions one reconciliation starts; defaults to 256. Newly assigned
+    ///     partitions beyond it start on later reconciliations, so a worker that receives many partitions
+    ///     at once does not issue every lease acquisition in one burst.
+    /// </summary>
+    public int MaxAcquisitionsPerReconciliation { get; init; } = 256;
+
+    /// <summary>
+    ///     Gets the number of tenant-affine shards workloads are owned through; defaults to 256. One lease
+    ///     is held per shard, so lease traffic is independent of how many tenants and processors exist.
+    ///     Every worker and status caller of an application must use the same value; changing it requires
+    ///     restarting the whole fleet. At most 65,536.
+    /// </summary>
+    public int ShardCount { get; init; } = DefaultShardCount;
+
+    internal const int DefaultShardCount = 256;
+
     static readonly TimeSpan MaximumTimerInterval = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
     static readonly TimeSpan MaximumLeaseTtl = TimeSpan.FromSeconds(uint.MaxValue / 1000);
 
@@ -33,6 +50,9 @@ public sealed record FleetRunOptions
         ArgumentOutOfRangeException.ThrowIfGreaterThan(LeaseTtl, MaximumLeaseTtl);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ReconciliationInterval, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(PartitionStopTimeout, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxAcquisitionsPerReconciliation, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(ShardCount, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(ShardCount, 65_536);
         // Both are waited on with timers, which cannot represent a longer interval.
         ArgumentOutOfRangeException.ThrowIfGreaterThan(ReconciliationInterval, MaximumTimerInterval);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(PartitionStopTimeout, MaximumTimerInterval);

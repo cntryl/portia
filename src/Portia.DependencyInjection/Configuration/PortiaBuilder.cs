@@ -535,6 +535,7 @@ public sealed class PortiaBuilder
             return left.ComponentType == right.ComponentType && left.Scope == right.Scope && left.Name == right.Name
                    && left.Descriptor.Matches(right.Descriptor)
                    && left.PollInterval == right.PollInterval
+                   && left.BackstopInterval == right.BackstopInterval
                    && left.FailureAttemptLimit == right.FailureAttemptLimit
                    && left.MaximumFailureDelay == right.MaximumFailureDelay
                    && left.Processing == right.Processing;
@@ -637,6 +638,20 @@ public sealed class PortiaBuilder
                     timeProvider: time, notifier: notifier);
         });
         return this;
+    }
+
+    /// <summary>Activates the worker registrations with worker-wide limits for this host.</summary>
+    /// <param name="configure">Sets limits shared by every hosted projector and reactor.</param>
+    /// <returns>This builder, for chaining.</returns>
+    /// <remarks>A later call replaces the limits an earlier call set.</remarks>
+    public PortiaBuilder AddWorkers(Action<PortiaWorkerOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        var options = new PortiaWorkerOptions();
+        configure(options);
+        _ = Services.RemoveAll<PortiaWorkerOptions>();
+        _ = Services.AddSingleton(options);
+        return AddWorkers();
     }
 
     /// <summary>Activates the shared application's worker registrations once in this host.</summary>
