@@ -223,7 +223,8 @@ sealed class ScaleHost : IAsyncDisposable
         ScaleCounters counters,
         ILoggerProvider exceptions,
         TimeSpan? leaseTtl = null,
-        bool operations = false
+        bool operations = false,
+        FitzClient? coordination = null
     )
     {
         ScaleShape.Current = shape;
@@ -239,6 +240,7 @@ sealed class ScaleHost : IAsyncDisposable
             new DomainEventTypeCatalog().Register<ScaleBenchmarkEvent>(1, "benchmark.scale_event"),
             null, ScaleBenchmarkJsonContext.Default.Options)));
         var portia = services.AddPortia().UseFitzClient(client, fitz => fitz.DisableRequestWorkers()
+            .UseCoordinationWhen(coordination)
             .UseFleet(new FleetRunOptions
             {
                 MembershipSelector = shape.MembershipSelector,
@@ -293,6 +295,10 @@ sealed class ScaleHost : IAsyncDisposable
 
 static class ScaleFitzBuilderExtensions
 {
+    // Production AddFitz opens its own coordination client; the harness borrows clients, so it supplies one.
+    internal static PortiaFitzBuilder UseCoordinationWhen(this PortiaFitzBuilder fitz, FitzClient? coordination) =>
+        coordination is null ? fitz : fitz.UseCoordinationClient(coordination);
+
     // The operational journal owns reactor checkpoints when enabled, so the two are alternatives.
     internal static PortiaFitzBuilder UseReactorCheckpoints(this PortiaFitzBuilder fitz, bool operations, ScaleShape shape) =>
         operations ? fitz.UseOperations($"kv://{shape.Run}/scale/operations") : fitz.UseKvCheckpoints(shape.CheckpointRoute);

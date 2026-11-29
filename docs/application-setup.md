@@ -367,7 +367,11 @@ Optional `fitz.UseFleet(...)` configures membership timing and an explicit membe
 selector. Workloads are owned through `ShardCount` shard leases (256 by default) in a separate
 area from membership leases; a per-tenant workload's shard is derived from its tenant and a global
 workload's from its name. Every worker and status caller of an application must use the same
-`ShardCount`, and changing it requires restarting the whole fleet.
+`ShardCount`, and changing it requires restarting the whole fleet. Fleet coordination (membership,
+shard leases and owner probes) runs on its own connection so lease renewals never wait behind
+processor traffic: `AddFitz` opens a second client from the same settings, and an application using
+`UseFitzClient` can supply one with `fitz.UseCoordinationClient(client)`; otherwise coordination
+shares the borrowed client.
 
 Tenant additions become available for assignment. Removal cancels that tenant's work
 at the next coordinator reconciliation; retained global and other tenant workloads

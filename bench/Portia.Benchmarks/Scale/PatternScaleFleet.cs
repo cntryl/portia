@@ -263,11 +263,13 @@ static class PatternScaleFleet
 
         await using var client = new FitzClient(new ClientConfig(new Uri(values["endpoint"])) { Timeout = TimeSpan.FromSeconds(30) });
         await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(15)), stop.Token);
+        await using var coordination = new FitzClient(new ClientConfig(new Uri(values["endpoint"])) { Timeout = TimeSpan.FromSeconds(30) });
+        await coordination.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(15)), stop.Token);
         var observations = new ScaleObservations(id => Write(new { kind = "handled", worker, probe = id, at = DateTimeOffset.UtcNow.UtcTicks }));
         var exceptions = new ExceptionCountingLoggerProvider();
         using var meters = new ActiveWorkloads();
         await using var host = new ScaleHost(client, shape, observations, new ScaleCounters(), exceptions,
-            TimeSpan.FromSeconds(Int("lease-ttl")), values["operations"] == "true");
+            TimeSpan.FromSeconds(Int("lease-ttl")), values["operations"] == "true", coordination);
         await host.StartAsync(stop.Token);
         var process = Process.GetCurrentProcess();
 
@@ -420,20 +422,19 @@ static class PatternScaleFleet
 
         internal async Task StopAsync()
         {
-            if (!_process.HasExited)
-            {
+            if (!Killed)
                 _process.StandardInput.Close();
 
-                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
-                try
-                {
-                    await _process.WaitForExitAsync(deadline.Token);
-                }
-                catch (OperationCanceledException)
-                {
-                    _process.Kill(entireProcessTree: true);
-                }
+            try
+            {
+                await _process.WaitForExitAsync(deadline.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                _process.Kill(entireProcessTree: true);
+                await _process.WaitForExitAsync(CancellationToken.None);
             }
 
             await _reader;

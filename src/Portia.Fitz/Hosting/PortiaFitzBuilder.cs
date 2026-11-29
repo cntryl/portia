@@ -82,6 +82,8 @@ public sealed class PortiaFitzBuilder
     internal IReadOnlyList<FitzWorkerDefinition> Workers => _workers.Value;
     internal FleetRunOptions? Fleet { get; private set; }
 
+    internal FitzClient? CoordinationClient { get; private set; }
+
     internal string ProcessorStatusNamespace => _processorStatusNamespace ?? Fleet?.MembershipSelector
         ?? "lease://portia/portia-members/*";
 
@@ -218,6 +220,21 @@ public sealed class PortiaFitzBuilder
     /// <returns>This builder, for chaining.</returns>
     public PortiaFitzBuilder AddScheduledWorkers() => EnableWorkers([RequestTransportId.Schedule], true);
 
+    /// <summary>
+    ///     Uses a separate caller-owned client for fleet coordination: membership, shard leases and owner probes.
+    ///     A busy shared client can delay lease renewals until ownership is lost; an owned connection
+    ///     (<c>AddFitz</c>) opens its own coordination client, and a borrowed one coordinates on the shared
+    ///     client unless this supplies another. Portia neither connects nor disposes it.
+    /// </summary>
+    /// <param name="client">A connected client for the same broker.</param>
+    /// <returns>This builder, for chaining.</returns>
+    public PortiaFitzBuilder UseCoordinationClient(FitzClient client)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        CoordinationClient = client;
+        return this;
+    }
+
     /// <summary>Disables inbound request listeners while retaining Fitz persistence and outbound clients.</summary>
     /// <returns>This builder, for chaining.</returns>
     public PortiaFitzBuilder DisableRequestWorkers()
@@ -275,7 +292,7 @@ public sealed class PortiaFitzBuilder
 
         var services = _application.Services;
         services.TryAddSingleton<IProcessorOwnerProbe>(provider => new FitzProcessorOwnerProbe(
-            provider.GetRequiredService<FitzApplicationConnection>(),
+            provider.GetRequiredService<FitzApplicationConnection>().Coordination.Lease,
             provider.GetService<IWorkloadCoordinator>() is FitzWorkloadCoordinator ? Fleet : null,
             provider.GetService<TimeProvider>() ?? TimeProvider.System));
         _ = services.AddSingleton<IHostedService>(provider => new FitzProcessorStatusReader(
