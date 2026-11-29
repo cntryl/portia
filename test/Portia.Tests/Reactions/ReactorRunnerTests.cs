@@ -34,19 +34,20 @@ public sealed class ReactorRunnerTests
         var target = Assert.Single(repository.SavedAggregates);
         Assert.Equal(40, target.Value);
         Assert.Equal(1, reactor.LastIncrementAmount);
-        Assert.Equal("3", checkpoint.Cursor.ToString());
+        Assert.Equal(await store.CursorAfterAsync(reactor.Pattern, 3), checkpoint.Cursor);
     }
 
-    /// <summary>A checkpoint beyond an empty source tail fails without advancing or invoking handlers.</summary>
+    /// <summary>A checkpoint issued by another store fails without advancing or invoking handlers.</summary>
     [Fact]
-    public async Task ShouldRejectUnreadableCheckpointGivenCursorBeyondEmptySource()
+    public async Task ShouldRejectUnreadableCheckpointGivenCursorFromAnotherStore()
     {
         // Arrange
         var store = new InMemoryEventStore();
         var repository = new RecordingAggregateRepository();
         var reactor = new TestReactor(repository);
         var runner = new ReactorRunner(store);
-        var checkpoint = new ProjectionCheckpoint(new EventCursor("3"));
+        var other = await StoreValuesAsync(1, 2, 3);
+        var checkpoint = new ProjectionCheckpoint(await other.GetTailCursorAsync(reactor.Pattern, TestContext.Current.CancellationToken));
 
         // Act
         var error = await Record.ExceptionAsync(() =>
@@ -152,8 +153,8 @@ public sealed class ReactorRunnerTests
         var second = await runner.RunPassAsync(reactor, first, options, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal("2", first.Cursor.ToString());
-        Assert.Equal("3", second.Cursor.ToString());
+        Assert.Equal(await store.CursorAfterAsync(reactor.Pattern, 2), first.Cursor);
+        Assert.Equal(await store.CursorAfterAsync(reactor.Pattern, 3), second.Cursor);
     }
 
     /// <summary>A batch reactor cannot enumerate beyond a pass budget smaller than its batch.</summary>
@@ -173,11 +174,11 @@ public sealed class ReactorRunnerTests
         var second = await runner.RunPassAsync(reactor, first, options, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal("2", first.Cursor.ToString());
-        Assert.Equal("3", second.Cursor.ToString());
+        Assert.Equal(await store.CursorAfterAsync(reactor.Pattern, 2), first.Cursor);
+        Assert.Equal(await store.CursorAfterAsync(reactor.Pattern, 3), second.Cursor);
         Assert.Equal([2, 1], reactor.BatchSizes);
         Assert.Equal([1UL, 2UL, 3UL], reactor.AggregateVersions);
-        Assert.Equal(["2", "3"], checkpoints.SavedCursors);
+        Assert.Equal([(await store.CursorAfterAsync(reactor.Pattern, 2)).ToString(), (await store.CursorAfterAsync(reactor.Pattern, 3)).ToString()], checkpoints.SavedCursors);
     }
 
     /// <summary>A batch reactor saves full and partial batches at a non-divisible pass budget.</summary>
@@ -197,11 +198,11 @@ public sealed class ReactorRunnerTests
         var second = await runner.RunPassAsync(reactor, first, options, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal("5", first.Cursor.ToString());
-        Assert.Equal("6", second.Cursor.ToString());
+        Assert.Equal(await store.CursorAfterAsync(reactor.Pattern, 5), first.Cursor);
+        Assert.Equal(await store.CursorAfterAsync(reactor.Pattern, 6), second.Cursor);
         Assert.Equal([3, 2, 1], reactor.BatchSizes);
         Assert.Equal([1UL, 2UL, 3UL, 4UL, 5UL, 6UL], reactor.AggregateVersions);
-        Assert.Equal(["3", "5", "6"], checkpoints.SavedCursors);
+        Assert.Equal([(await store.CursorAfterAsync(reactor.Pattern, 3)).ToString(), (await store.CursorAfterAsync(reactor.Pattern, 5)).ToString(), (await store.CursorAfterAsync(reactor.Pattern, 6)).ToString()], checkpoints.SavedCursors);
     }
 
     /// <summary>Actor snapshots exposed by one reaction cannot mutate another reaction in the same pass.</summary>
@@ -266,7 +267,7 @@ public sealed class ReactorRunnerTests
         // Event 1 was handled a second time on retry, even though it succeeded the first time —
         // exactly the "no bound on redone work, side effects may not be idempotent" gap.
         Assert.Equal([1, 1, 2, 3], reactor.HandledValues);
-        Assert.Equal("3", checkpoint.Cursor.ToString());
+        Assert.Equal(await store.CursorAfterAsync(reactor.Pattern, 3), checkpoint.Cursor);
     }
 
     /// <summary>
@@ -305,7 +306,7 @@ public sealed class ReactorRunnerTests
         // The first batch (events 1-2) must already be durably saved — not just held in memory —
         // by the time the second batch's failure propagates.
         var savedAfterFailure = await checkpointStore.LoadAsync(new CheckpointIdentity(reactor.Name, reactor.Pattern), TestContext.Current.CancellationToken);
-        Assert.Equal("2", savedAfterFailure.Cursor.ToString());
+        Assert.Equal(await store.CursorAfterAsync(reactor.Pattern, 2), savedAfterFailure.Cursor);
         Assert.Equal([1, 2], reactor.HandledValues);
 
         // Retrying from the saved checkpoint (not ProjectionCheckpoint.Start) only re-reacts to
@@ -314,7 +315,7 @@ public sealed class ReactorRunnerTests
         var finalCheckpoint = await runner.RunAsync(reactor, resumeFrom, 2, TestContext.Current.CancellationToken);
 
         Assert.Equal([1, 2, 3, 4], reactor.HandledValues);
-        Assert.Equal("4", finalCheckpoint.Cursor.ToString());
+        Assert.Equal(await store.CursorAfterAsync(reactor.Pattern, 4), finalCheckpoint.Cursor);
     }
 
     static T Committed<T>(T ev, Uuid aggregateId, ulong aggregateVersion)

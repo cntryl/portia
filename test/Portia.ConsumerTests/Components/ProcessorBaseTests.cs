@@ -21,9 +21,9 @@ public sealed class ProcessorBaseTests
 
         // Assert
         Assert.Equal(6, repository.Value);
-        Assert.Equal(batch ? new ulong[] { 2, 3 } : [1, 2, 3], repository.Commits);
+        Assert.Equal(await Cursors(events, batch ? [2, 3] : [1, 2, 3]), repository.Commits);
         Assert.Equal(batch ? 2 : 3, repository.Disposals);
-        Assert.Equal("3", repository.Checkpoint.Cursor.ToString());
+        Assert.Equal(await events.CursorAfterAsync(AccountsPattern, 3), repository.Checkpoint.Cursor);
     }
 
     [Fact]
@@ -47,7 +47,7 @@ public sealed class ProcessorBaseTests
         repository.Fail = false;
         _ = await runner.RunAsync(new BatchAccounts(repository), repository.Checkpoint, ct: TestContext.Current.CancellationToken);
         Assert.Equal(6, repository.Value);
-        Assert.Equal("3", repository.Checkpoint.Cursor.ToString());
+        Assert.Equal(await events.CursorAfterAsync(AccountsPattern, 3), repository.Checkpoint.Cursor);
     }
 
     [Fact]
@@ -82,7 +82,7 @@ public sealed class ProcessorBaseTests
         _ = await new ReactorRunner(events).RunAsync(reactor, ProjectionCheckpoint.Start, 2, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(batch ? new ulong[] { 2, 3 } : [1, 2, 3], repository.Commits);
+        Assert.Equal(await Cursors(events, batch ? [2, 3] : [1, 2, 3]), repository.Commits);
         Assert.Equal(3, repository.Contexts.Select(c => c.ExecutionId).Distinct().Count());
         Assert.All(repository.Contexts, context =>
         {
@@ -137,6 +137,18 @@ public sealed class ProcessorBaseTests
         Assert.Equal(1, repository.Disposals);
     }
 
+    static readonly EventStreamPattern AccountsPattern = EventStreamPattern.ForPattern("bases", "accounts");
+
+    static async Task<EventCursor[]> Cursors(InMemoryEventStore events, int[] counts)
+    {
+        var cursors = new EventCursor[counts.Length];
+
+        for (var index = 0; index < counts.Length; index++)
+            cursors[index] = await events.CursorAfterAsync(AccountsPattern, counts[index]);
+
+        return cursors;
+    }
+
     static async Task<InMemoryEventStore> Seed()
     {
         var events = new InMemoryEventStore();
@@ -150,7 +162,7 @@ public sealed class ProcessorBaseTests
     }
 
     sealed class Reaction(ReactionRepository repository)
-        : Reactor(repository, EventStreamPattern.ForPattern("bases", "accounts"))
+        : Reactor(repository, AccountsPattern)
     {
         protected override ValueTask<Result> ReactToEventAsync(
             DomainEventRecord record,
@@ -164,7 +176,7 @@ public sealed class ProcessorBaseTests
     }
 
     sealed class BatchReaction(ReactionRepository repository)
-        : BatchReactor(repository, EventStreamPattern.ForPattern("bases", "accounts"))
+        : BatchReactor(repository, AccountsPattern)
     {
         protected override ValueTask<Result> ReactBatchAsync(
             IReadOnlyList<IReactorContext> contexts,
@@ -180,7 +192,7 @@ public sealed class ProcessorBaseTests
     {
         public ProjectionCheckpoint Checkpoint;
         public bool FailSave;
-        public List<ulong> Commits { get; } = [];
+        public List<EventCursor> Commits { get; } = [];
         public List<IReactorContext> Contexts { get; } = [];
 
         public ValueTask<ProjectionCheckpoint> LoadAsync(CheckpointIdentity identity, CancellationToken ct = default) =>
@@ -211,13 +223,13 @@ public sealed class ProcessorBaseTests
             }
 
             Checkpoint = checkpoint;
-            Commits.Add(ulong.Parse(checkpoint.Cursor.Value!, CultureInfo.InvariantCulture));
+            Commits.Add(checkpoint.Cursor);
             return ValueTask.CompletedTask;
         }
     }
 
     sealed class Accounts(Repository repository)
-        : Projector(repository, EventStreamPattern.ForPattern("bases", "accounts"))
+        : Projector(repository, AccountsPattern)
     {
         protected override ValueTask<Result> ProjectEventAsync(
             DomainEventRecord record,
@@ -231,7 +243,7 @@ public sealed class ProcessorBaseTests
     }
 
     sealed class BatchAccounts(Repository repository)
-        : BatchProjector(repository, EventStreamPattern.ForPattern("bases", "accounts"))
+        : BatchProjector(repository, AccountsPattern)
     {
         protected override ValueTask<Result> ProjectBatchAsync(
             IReadOnlyList<DomainEventRecord> records,
@@ -254,7 +266,7 @@ public sealed class ProcessorBaseTests
         public Action? OnAdd;
         public int Value;
         int _pending;
-        public List<ulong> Commits { get; } = [];
+        public List<EventCursor> Commits { get; } = [];
 
         public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(
             CheckpointIdentity identity,
@@ -287,7 +299,7 @@ public sealed class ProcessorBaseTests
 
                 repository.Value += repository._pending;
                 repository.Checkpoint = checkpoint;
-                repository.Commits.Add(ulong.Parse(checkpoint.Cursor.Value!, CultureInfo.InvariantCulture));
+                repository.Commits.Add(checkpoint.Cursor);
                 return ValueTask.CompletedTask;
             }
 

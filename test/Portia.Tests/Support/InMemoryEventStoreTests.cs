@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace Cntryl.Portia;
 
 /// <summary>
@@ -54,8 +52,32 @@ public sealed class InMemoryEventStoreTests
         // Act
         var error = Record.Exception(() => store.ReadAsync(
             pattern,
-            new EventCursor("999"),
+            store.CursorAt(pattern, 999),
             TestContext.Current.CancellationToken));
+
+        // Assert
+        _ = Assert.IsType<InvalidEventCursorException>(error);
+    }
+
+    /// <summary>A cursor is readable only by the store instance and pattern that issued it.</summary>
+    [Theory]
+    [InlineData("another store")]
+    [InlineData("another pattern")]
+    [InlineData("unbound offset")]
+    public void ShouldRejectGivenCursorNotIssuedForThisStoreAndPattern(string origin)
+    {
+        // Arrange
+        var store = new InMemoryEventStore();
+        var pattern = EventStreamPattern.ForPattern("test", "orders");
+        var cursor = origin switch
+        {
+            "another store" => new InMemoryEventStore().CursorAt(pattern, 0),
+            "another pattern" => store.CursorAt(EventStreamPattern.ForPattern("test", "customers"), 0),
+            _ => new EventCursor("0")
+        };
+
+        // Act
+        var error = Record.Exception(() => store.ReadAsync(pattern, cursor, TestContext.Current.CancellationToken));
 
         // Assert
         _ = Assert.IsType<InvalidEventCursorException>(error);
@@ -114,7 +136,7 @@ public sealed class InMemoryEventStoreTests
         var tail = await store.GetTailCursorAsync(pattern, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(new EventCursor("2"), tail);
+        Assert.Equal(store.CursorAt(pattern, 2), tail);
     }
 
     /// <summary>
@@ -186,10 +208,11 @@ public sealed class InMemoryEventStoreTests
         var second = Committed(new ValueChanged(42), secondId, 1);
         await store.AppendAsync(secondStream, 0, [second], TestContext.Current.CancellationToken);
 
+        var pattern = EventStreamPattern.ForPattern("test");
         var records = new List<DomainEventRecord>();
 
         // Act
-        await foreach (var record in store.ReadAsync(EventStreamPattern.ForPattern("test"), new EventCursor("1"),
+        await foreach (var record in store.ReadAsync(pattern, store.CursorAt(pattern, 1),
                            TestContext.Current.CancellationToken))
             records.Add(record);
 
@@ -198,7 +221,7 @@ public sealed class InMemoryEventStoreTests
         Assert.Same(second, result.Event);
         Assert.Equal(secondStream, result.Stream);
         Assert.Equal(0UL, result.ResourceOffset);
-        Assert.Equal(new EventCursor("2"), result.NextCursor);
+        Assert.Equal(store.CursorAt(pattern, 2), result.NextCursor);
     }
 
     /// <summary>Event IDs are stream-local and failed batches leave every scope contiguous.</summary>
@@ -228,18 +251,19 @@ public sealed class InMemoryEventStoreTests
                      { EventStreamPattern.ForPattern("test"), EventStreamPattern.ForPattern("test", "orders") })
         {
             var records = await store.ReadAsync(pattern, EventCursor.Start, TestContext.Current.CancellationToken).ToListAsync(cancellationToken: TestContext.Current.CancellationToken);
-            Assert.Equal(Enumerable.Range(1, 5).Select(value => value.ToString(CultureInfo.InvariantCulture)),
-                records.Select(record => record.NextCursor.ToString()));
+            Assert.Equal(Enumerable.Range(1, 5).Select(value => store.CursorAt(pattern, (ulong)value)),
+                records.Select(record => record.NextCursor));
             Assert.Equal(new[] { first, second, second, second, first }, records.Select(record => record.Stream));
             Assert.Equal(new ulong[] { 0, 0, 1, 2, 1 }, records.Select(record => record.ResourceOffset));
-            Assert.Equal(records.Skip(3), await store.ReadAsync(pattern, new EventCursor("3"), TestContext.Current.CancellationToken).ToListAsync(cancellationToken: TestContext.Current.CancellationToken));
+            Assert.Equal(records.Skip(3), await store.ReadAsync(pattern, store.CursorAt(pattern, 3), TestContext.Current.CancellationToken).ToListAsync(cancellationToken: TestContext.Current.CancellationToken));
         }
 
+        var resourcePattern = EventStreamPattern.ForPattern("test", "orders", "second");
         var resource = await store
-            .ReadAsync(EventStreamPattern.ForPattern("test", "orders", "second"), EventCursor.Start, TestContext.Current.CancellationToken)
+            .ReadAsync(resourcePattern, EventCursor.Start, TestContext.Current.CancellationToken)
             .ToListAsync(cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal(Enumerable.Range(1, 3).Select(value => value.ToString(CultureInfo.InvariantCulture)),
-            resource.Select(record => record.NextCursor.ToString()));
+        Assert.Equal(Enumerable.Range(1, 3).Select(value => store.CursorAt(resourcePattern, (ulong)value)),
+            resource.Select(record => record.NextCursor));
         Assert.Equal(new DomainEvent[] { other, shared, rejected }, resource.Select(record => record.Event));
     }
 

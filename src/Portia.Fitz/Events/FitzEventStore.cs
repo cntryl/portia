@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Text;
@@ -154,7 +153,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
 
                 var ev = _serializer.Deserialize(record.Body);
                 DomainEventValidation.Validate(ev);
-                return new DomainEventRecord(stream, ev, record.Offset, Cursor(checked(record.Offset + 1)));
+                return new DomainEventRecord(stream, ev, record.Offset, FitzEventCursor.Encode(stream.ToString(), checked(record.Offset + 1)));
             },
             ct);
 
@@ -170,7 +169,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         if (pattern.IsTenantTemplate)
             throw new ArgumentException("Bind the source pattern's tenant before reading events.", nameof(pattern));
 
-        var offset = Offset(cursor);
+        var offset = FitzEventCursor.Decode(cursor, pattern.ToString());
 
         return ReadPagesAsync(
             pattern,
@@ -199,13 +198,18 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                 var scopeOffset = FitzEventStreamPatternOffsets.GetPatternOffset(
                     pattern, record.Offset, areaOffset, realmOffset);
 
+                // Expiry skips offsets without markers; a first record past the requested position means
+                // the cursor's position is no longer retained, while a later skip is a history gap.
+                if (scopeOffset > nextOffset && nextOffset == offset)
+                    throw new InvalidEventCursorException();
+
                 if (scopeOffset != nextOffset)
                     throw new InvalidOperationException(
                         $"Fitz pattern offset '{scopeOffset}' does not match expected offset '{nextOffset}'.");
 
                 var ev = _serializer.Deserialize(record.Body);
                 DomainEventValidation.Validate(ev);
-                return new DomainEventRecord(stream, ev, record.Offset, Cursor(checked(scopeOffset + 1)));
+                return new DomainEventRecord(stream, ev, record.Offset, Cursor(pattern, checked(scopeOffset + 1)));
             },
             ct);
     }
@@ -227,7 +231,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         {
             var metadata = await _streams.MetadataAsync(pattern.ToString(), ct).ConfigureAwait(false);
             var head = metadata.RecordCount == 0 ? 0 : checked(metadata.LastOffset + 1);
-            return head == 0 ? EventCursor.Start : Cursor(head);
+            return head == 0 ? EventCursor.Start : Cursor(pattern, head);
         }
 
         // Fitz exposes resource metadata but not realm or area watermarks. Walk bounded pages without
@@ -243,7 +247,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                 throw new InvalidOperationException("Fitz returned a tail cursor behind the requested position.");
 
             if (page.CaughtUp)
-                return page.NextOffset == 0 ? EventCursor.Start : Cursor(page.NextOffset);
+                return page.NextOffset == 0 ? EventCursor.Start : Cursor(pattern, page.NextOffset);
 
             if (page.NextOffset == offset)
                 throw new InvalidOperationException("Fitz did not advance while locating the source tail.");
@@ -272,7 +276,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                 nameof(pattern));
 
         ct.ThrowIfCancellationRequested();
-        var offset = Offset(position);
+        var offset = FitzEventCursor.Decode(position, pattern.ToString());
 
         if (pattern.Scope == EventStreamPatternScope.Resource)
         {
@@ -297,7 +301,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             }
 
 
-            return new EventStreamProgress(position, Cursor(head), pending,
+            return new EventStreamProgress(position, Cursor(pattern, head), pending,
                 offset <= head ? offset == head : null, _clock.GetUtcNow(), lowerBound);
         }
 
@@ -322,7 +326,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             throw new InvalidOperationException("Fitz returned a source cursor behind its records.");
 
         ulong? pendingEvents = records.Contiguous && sourcePosition == records.NextOffset ? records.Count : null;
-        return new EventStreamProgress(position, Cursor(sourcePosition), pendingEvents, false,
+        return new EventStreamProgress(position, Cursor(pattern, sourcePosition), pendingEvents, false,
             _clock.GetUtcNow(), records.Count);
     }
 
@@ -335,7 +339,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
     )
     {
         if (nextOffset > offset)
-            return new EventStreamProgress(position, Cursor(nextOffset), null, false,
+            return new EventStreamProgress(position, Cursor(pattern, nextOffset), null, false,
                 _clock.GetUtcNow(), 0);
 
         if (offset == 0)
@@ -362,9 +366,9 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             throw new InvalidOperationException("Fitz returned a source cursor behind its records.");
 
         if (head == offset)
-            return new EventStreamProgress(position, Cursor(head), 0, true, _clock.GetUtcNow(), 0);
+            return new EventStreamProgress(position, Cursor(pattern, head), 0, true, _clock.GetUtcNow(), 0);
 
-        return new EventStreamProgress(position, Cursor(head), null, false, _clock.GetUtcNow(), observed.Count);
+        return new EventStreamProgress(position, Cursor(pattern, head), null, false, _clock.GetUtcNow(), observed.Count);
     }
 
     static (ulong Count, bool Contiguous, ulong NextOffset) InspectProgressRecords(
@@ -727,10 +731,10 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                     if (telemetryCount == 0 && startOffset > 0 &&
                         source is EventStreamPattern { Scope: not EventStreamPatternScope.Resource } progressPattern)
                     {
-                        var progress = await GetProgressAsync(progressPattern, Cursor(startOffset), ct).ConfigureAwait(false);
+                        var progress = await GetProgressAsync(progressPattern, Cursor(progressPattern, startOffset), ct).ConfigureAwait(false);
 
                         if ((progress.SourcePosition is null && progress.IsCaughtUp is null) ||
-                            (progress.SourcePosition is { } sourcePosition && Offset(sourcePosition) < startOffset))
+                            (progress.SourcePosition is { } sourcePosition && FitzEventCursor.Decode(sourcePosition, progressPattern.ToString()) < startOffset))
                             throw new InvalidEventCursorException();
                     }
 
@@ -764,13 +768,8 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             .FirstAsync(ct).ConfigureAwait(false);
     }
 
-    static EventCursor Cursor(ulong offset) => new(offset.ToString(CultureInfo.InvariantCulture));
-
-    static ulong Offset(EventCursor cursor) => cursor == EventCursor.Start
-        ? 0
-        : ulong.TryParse(cursor.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var offset)
-            ? offset
-            : throw new InvalidEventCursorException();
+    static EventCursor Cursor(EventStreamPattern pattern, ulong offset) =>
+        FitzEventCursor.Encode(pattern.ToString(), offset);
 
     static async Task RollbackAsync(IStreamSession session)
     {

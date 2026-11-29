@@ -91,6 +91,12 @@ public sealed class ConformanceRejectionTests
         /// <summary>Returns only one stream from a read that spans the whole area.</summary>
         PatternReadMissesStreams,
 
+        /// <summary>Resumes from the start instead of rejecting a cursor it cannot interpret.</summary>
+        PatternReadRestartsUnreadableCursor,
+
+        /// <summary>Reports an unreadable cursor with a generic argument failure.</summary>
+        PatternReadThrowsGenericCursorFailure,
+
         /// <summary>Omits the area offset a projector checkpoints against.</summary>
         PatternReadOmitsAreaOffset,
 
@@ -154,6 +160,8 @@ public sealed class ConformanceRejectionTests
     [InlineData(StoreDefect.ThrowsAdapterExceptionOnConflict, "EventStreamConcurrencyException")]
     [InlineData(StoreDefect.WritesDespiteConflict, "must write nothing")]
     [InlineData(StoreDefect.PatternReadMissesStreams, "every stream in the area")]
+    [InlineData(StoreDefect.PatternReadRestartsUnreadableCursor, "accepted a malformed cursor")]
+    [InlineData(StoreDefect.PatternReadThrowsGenericCursorFailure, "raised ArgumentException")]
     [InlineData(StoreDefect.PatternReadOmitsAreaOffset, "resumable cursor")]
     [InlineData(StoreDefect.PatternReadIsUnordered, "append order")]
     [InlineData(StoreDefect.PatternReadIgnoresRealm, "outside the pattern")]
@@ -505,8 +513,20 @@ public sealed class ConformanceRejectionTests
                 ? EventStreamPattern.ForPattern(pattern.Realm)
                 : pattern;
 
-            await foreach (var record in inner.ReadAsync(read, cursor, ct))
-                records.Add(record);
+            try
+            {
+                await foreach (var record in inner.ReadAsync(read, cursor, ct))
+                    records.Add(record);
+            }
+            catch (InvalidEventCursorException) when (defect == StoreDefect.PatternReadRestartsUnreadableCursor)
+            {
+                await foreach (var record in inner.ReadAsync(read, EventCursor.Start, ct))
+                    records.Add(record);
+            }
+            catch (InvalidEventCursorException) when (defect == StoreDefect.PatternReadThrowsGenericCursorFailure)
+            {
+                throw new ArgumentException("The cursor is invalid.", nameof(cursor));
+            }
 
 
             if (defect == StoreDefect.PatternReadIgnoresRealm)

@@ -6,7 +6,7 @@ sealed class RecordingProjectionTarget : ITestProjectionRepository
 
     public List<ProjectionBatchContext> Contexts { get; } = [];
 
-    public List<ulong> CommittedOffsets { get; } = [];
+    public List<EventCursor> CommittedCursors { get; } = [];
 
     public TestProjection Projection { get; } = new();
 
@@ -27,6 +27,6 @@ sealed class RecordingProjectionTarget : ITestProjectionRepository
         ct.ThrowIfCancellationRequested();
         Contexts.Add(context);
         return ValueTask.FromResult<IProjectionBatch>(
-            new RecordingProjectionBatch(Projection, CommittedOffsets, checkpoint => _checkpoint = checkpoint));
+            new RecordingProjectionBatch(Projection, CommittedCursors, checkpoint => _checkpoint = checkpoint));
     }
 }

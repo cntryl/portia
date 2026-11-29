@@ -41,7 +41,7 @@ public sealed partial class ProcessorOutcomeTests
         Assert.Equal(ProcessorFailureStage.Handling, failure.Stage);
         Assert.Equal("outcomes", failure.Identity.ComponentName);
         Assert.Equal(state.Checkpoint, failure.Checkpoint);
-        Assert.Equal(mode == 0 ? "1" : "", failure.Checkpoint!.Value.Cursor.ToString());
+        Assert.Equal(mode == 0 ? await source.CursorAfterAsync(Source, 1) : EventCursor.Start, failure.Checkpoint!.Value.Cursor);
         Assert.Equal(mode == 0 ? 1UL : 0UL, failure.FirstSource?.ResourceOffset);
         Assert.Equal(mode == 0 ? 1UL : 2UL, failure.LastSource?.ResourceOffset);
         Assert.Equal([1, 2], state.Seen);
@@ -54,7 +54,7 @@ public sealed partial class ProcessorOutcomeTests
 
         state.Error = null;
         await RunAsync(source, state, projection, mode);
-        Assert.Equal("3", state.Checkpoint.Cursor.ToString());
+        Assert.Equal(await source.CursorAfterAsync(Source, 3), state.Checkpoint.Cursor);
         Assert.Equal(projection ? 6 : (mode == 0 ? 8 : 9), state.Value);
         Assert.Equal<int>(mode == 0 ? [1, 2, 2, 3] : [1, 2, 1, 2, 3], state.Seen);
     }
@@ -145,6 +145,7 @@ public sealed partial class ProcessorOutcomeTests
     public async Task ShouldReportConfirmedCheckpointGivenCleanupAfterCommit()
     {
         // Arrange
+        var events = await SeedAsync();
         var cleanup = new IOException("cleanup failed");
 
         // Act
@@ -153,12 +154,12 @@ public sealed partial class ProcessorOutcomeTests
         // Assert
         var failure =
             await Assert.ThrowsAsync<ProcessorFailureException>(async () =>
-                await RunAsync(await SeedAsync(), state, true, 1));
+                await RunAsync(events, state, true, 1));
 
         Assert.Equal(ProcessorFailureStage.Disposing, failure.Stage);
         Assert.Same(cleanup, failure.InnerException);
         Assert.Equal(state.Checkpoint, failure.Checkpoint);
-        Assert.Equal("3", state.Checkpoint.Cursor.ToString());
+        Assert.Equal(await events.CursorAfterAsync(Source, 3), state.Checkpoint.Cursor);
         Assert.Equal(6, state.Value);
     }
 
@@ -196,12 +197,13 @@ public sealed partial class ProcessorOutcomeTests
     public async Task ShouldStopOrRetryGivenHostedPermanentOrTransientResults(bool projection, bool transient)
     {
         // Arrange
+        var events = await SeedAsync();
         var state = new State { Projection = projection, Error = RequestError.Conflict("unavailable", transient) };
         var clock = new ManualClock();
         var services = new ServiceCollection();
         services.AddSingleton(state);
         services.AddSingleton<TimeProvider>(clock);
-        services.AddSingleton<IDomainEventReader>(await SeedAsync());
+        services.AddSingleton<IDomainEventReader>(events);
         var portia = services.AddPortia();
         _ = (projection
                 ? portia.AddProjector<GroupedProjection>("outcomes", WorkloadScope.Global)
@@ -225,7 +227,7 @@ public sealed partial class ProcessorOutcomeTests
                 state.Error = null;
                 clock.Advance(TimeSpan.FromSeconds(1));
                 Assert.Equal(TimeSpan.FromSeconds(1), await clock.WaitForDelayAsync(TestContext.Current.CancellationToken));
-                Assert.Equal("3", state.Checkpoint.Cursor.ToString());
+                Assert.Equal(await events.CursorAfterAsync(Source, 3), state.Checkpoint.Cursor);
                 Assert.Equal([1, 2, 1, 2, 3], state.Seen);
                 Assert.Equal(2, state.Loads);
             }
@@ -411,11 +413,12 @@ public sealed partial class ProcessorOutcomeTests
     public async Task ShouldReportConfirmedProgressGivenSourceCleanupAfterSuccess(bool projection)
     {
         // Arrange
+        var events = await SeedAsync();
         var cleanup = new IOException("source cleanup failed");
         var state = new State();
 
         // Act
-        var source = new CleanupReader(await SeedAsync(), cleanup);
+        var source = new CleanupReader(events, cleanup);
 
         // Assert
         var failure = await Assert.ThrowsAsync<ProcessorFailureException>(() => RunAsync(source, state, projection, 1));
@@ -423,7 +426,7 @@ public sealed partial class ProcessorOutcomeTests
         Assert.Equal(ProcessorFailureStage.Disposing, failure.Stage);
         Assert.Same(cleanup, failure.InnerException);
         Assert.Equal(state.Checkpoint, failure.Checkpoint);
-        Assert.Equal("3", state.Checkpoint.Cursor.ToString());
+        Assert.Equal(await events.CursorAfterAsync(Source, 3), state.Checkpoint.Cursor);
     }
 
     static async Task RunAsync(IDomainEventReader source, State state, bool projection, int mode)
@@ -451,6 +454,8 @@ public sealed partial class ProcessorOutcomeTests
             _ = await new ReactorRunner(source).RunAsync(component, state.Checkpoint);
         }
     }
+
+    static readonly EventStreamPattern Source = EventStreamPattern.ForPattern("outcome-source");
 
     static async Task<InMemoryEventStore> SeedAsync()
     {

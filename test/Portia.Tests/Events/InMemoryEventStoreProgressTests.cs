@@ -16,20 +16,21 @@ public sealed class InMemoryEventStoreProgressTests
         await AppendAsync(store, "tenant", "orders", "two", 2);
         await AppendAsync(store, "tenant", "accounts", "one", 1);
         await AppendAsync(store, "other", "orders", "one", 4);
-        var position = Cursor(1);
+        var pattern = EventStreamPattern.ForPattern("tenant", area, resource);
+        var position = store.CursorAt(pattern, 1);
 
         // Act
-        var progress = await store.GetProgressAsync(EventStreamPattern.ForPattern("tenant", area, resource), position, TestContext.Current.CancellationToken);
+        var progress = await store.GetProgressAsync(pattern, position, TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal(position, progress.Position);
-        Assert.Equal(Cursor(head), progress.SourcePosition);
+        Assert.Equal(store.CursorAt(pattern, head), progress.SourcePosition);
         Assert.Equal(head - 1, progress.PendingEvents);
         Assert.Equal(progress.PendingEvents, progress.PendingEventsLowerBound);
         Assert.False(progress.IsCaughtUp);
 
         var caughtUp =
-            await store.GetProgressAsync(EventStreamPattern.ForPattern("tenant", area, resource), Cursor(head), TestContext.Current.CancellationToken);
+            await store.GetProgressAsync(pattern, store.CursorAt(pattern, head), TestContext.Current.CancellationToken);
         Assert.True(caughtUp.IsCaughtUp);
         Assert.Equal(0UL, caughtUp.PendingEvents);
     }
@@ -40,12 +41,13 @@ public sealed class InMemoryEventStoreProgressTests
     {
         // Arrange
         var store = new InMemoryEventStore();
+        var pattern = EventStreamPattern.ForPattern("tenant");
 
         // Act
-        var progress = await store.GetProgressAsync(EventStreamPattern.ForPattern("tenant"), Cursor(5), TestContext.Current.CancellationToken);
+        var progress = await store.GetProgressAsync(pattern, store.CursorAt(pattern, 5), TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(Cursor(0), progress.SourcePosition);
+        Assert.Equal(store.CursorAt(pattern, 0), progress.SourcePosition);
         Assert.Null(progress.PendingEvents);
         Assert.Null(progress.PendingEventsLowerBound);
         Assert.Null(progress.IsCaughtUp);
@@ -69,8 +71,6 @@ public sealed class InMemoryEventStoreProgressTests
         await store.AppendAsync(stream, (ulong)raisedCount, [audit]);
     }
 
-    static EventCursor Cursor(ulong position) =>
-        new(position.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
     sealed record Changed(int Value) : DomainEvent;
 }

@@ -60,8 +60,8 @@ public sealed class ProjectorTests
 
         // Assert
         Assert.Equal(42, target.Projection.Value);
-        Assert.Equal("3", checkpoint.Cursor.ToString());
-        Assert.Equal([2UL, 3UL], target.CommittedOffsets);
+        Assert.Equal(await store.CursorAfterAsync(projector.Pattern, 3), checkpoint.Cursor);
+        Assert.Equal([await store.CursorAfterAsync(projector.Pattern, 2), await store.CursorAfterAsync(projector.Pattern, 3)], target.CommittedCursors);
         Assert.All(target.Contexts, context => Assert.True(context.IsRebuild));
     }
 
@@ -89,9 +89,9 @@ public sealed class ProjectorTests
         var second = await runner.RunAsync(projector, first, options, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal("2", first.Cursor.ToString());
-        Assert.Equal("3", second.Cursor.ToString());
-        Assert.Equal([2UL, 3UL], target.CommittedOffsets);
+        Assert.Equal(await store.CursorAfterAsync(projector.Pattern, 2), first.Cursor);
+        Assert.Equal(await store.CursorAfterAsync(projector.Pattern, 3), second.Cursor);
+        Assert.Equal([await store.CursorAfterAsync(projector.Pattern, 2), await store.CursorAfterAsync(projector.Pattern, 3)], target.CommittedCursors);
         Assert.Equal(3, target.Projection.HandlerCount);
     }
 
@@ -122,9 +122,9 @@ public sealed class ProjectorTests
         var second = await runner.RunAsync(projector, first, options, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal("5", first.Cursor.ToString());
-        Assert.Equal("6", second.Cursor.ToString());
-        Assert.Equal([3UL, 5UL, 6UL], target.CommittedOffsets);
+        Assert.Equal(await store.CursorAfterAsync(projector.Pattern, 5), first.Cursor);
+        Assert.Equal(await store.CursorAfterAsync(projector.Pattern, 6), second.Cursor);
+        Assert.Equal([await store.CursorAfterAsync(projector.Pattern, 3), await store.CursorAfterAsync(projector.Pattern, 5), await store.CursorAfterAsync(projector.Pattern, 6)], target.CommittedCursors);
         Assert.Equal(6, target.Projection.HandlerCount);
     }
 

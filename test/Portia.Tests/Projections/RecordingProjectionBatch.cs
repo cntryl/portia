@@ -1,10 +1,8 @@
-using System.Globalization;
-
 namespace Cntryl.Portia;
 
 sealed class RecordingProjectionBatch(
     TestProjection projection,
-    List<ulong> committedOffsets,
+    List<EventCursor> committedCursors,
     Action<ProjectionCheckpoint> saveCheckpoint) : IProjectionBatch
 {
     public TestProjection Projection { get; } = projection;
@@ -12,7 +10,7 @@ sealed class RecordingProjectionBatch(
     public ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        committedOffsets.Add(ulong.Parse(checkpoint.Cursor.Value!, CultureInfo.InvariantCulture));
+        committedCursors.Add(checkpoint.Cursor);
         saveCheckpoint(checkpoint);
         return ValueTask.CompletedTask;
     }

@@ -26,6 +26,52 @@ public sealed class FitzEventStoreProgressTests
         Assert.Empty(client.Reads);
     }
 
+    /// <summary>A cursor issued for another route or by another reader is rejected before Fitz is called.</summary>
+    [Theory]
+    [InlineData("another pattern")]
+    [InlineData("another reader")]
+    [InlineData("unbound offset")]
+    public void ShouldRejectBeforeCallingFitzGivenCursorNotIssuedForPattern(string origin)
+    {
+        // Arrange
+        var client = new ProgressClient(Page(false));
+        var store = Store(client);
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders");
+        var cursor = origin switch
+        {
+            "another pattern" => Cursor(EventStreamPattern.ForPattern("tenant", "accounts"), 1),
+            "another reader" => new Testing.InMemoryEventStore().CursorAt(pattern, 1),
+            _ => new EventCursor("1")
+        };
+
+        // Act
+        var error = Record.Exception(() => store.ReadAsync(pattern, cursor, TestContext.Current.CancellationToken));
+
+        // Assert
+        _ = Assert.IsType<InvalidEventCursorException>(error);
+        Assert.Empty(client.Reads);
+        Assert.Empty(client.MetadataRoutes);
+    }
+
+    /// <summary>Progress observations reject a cursor issued for another route before Fitz is called.</summary>
+    [Fact]
+    public async Task ShouldRejectProgressBeforeCallingFitzGivenCursorForAnotherPattern()
+    {
+        // Arrange
+        var client = new ProgressClient(Page(false));
+        var store = Store(client);
+        var cursor = Cursor(EventStreamPattern.ForPattern("tenant", "accounts"), 1);
+
+        // Act
+        var error = await Record.ExceptionAsync(async () => await store.GetProgressAsync(
+            EventStreamPattern.ForPattern("tenant", "orders"), cursor, TestContext.Current.CancellationToken));
+
+        // Assert
+        _ = Assert.IsType<InvalidEventCursorException>(error);
+        Assert.Empty(client.Reads);
+        Assert.Empty(client.MetadataRoutes);
+    }
+
     /// <summary>A tenant template must be bound before a Fitz pattern read.</summary>
     [Fact]
     public void ShouldRejectUnboundPatternGivenFitzPatternRead()
@@ -59,7 +105,7 @@ public sealed class FitzEventStoreProgressTests
         var tail = await store.GetTailCursorAsync(pattern, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(Cursor(3), tail);
+        Assert.Equal(Cursor(pattern, 3), tail);
         Assert.Equal(pattern.ToString(), Assert.Single(client.MetadataRoutes));
         Assert.Empty(client.Reads);
     }
@@ -85,7 +131,7 @@ public sealed class FitzEventStoreProgressTests
         var tail = await store.GetTailCursorAsync(pattern, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(Cursor(1025), tail);
+        Assert.Equal(Cursor(pattern, 1025), tail);
         Assert.Equal(new ulong[] { 0, 1024 }, client.Reads);
     }
 
@@ -100,12 +146,33 @@ public sealed class FitzEventStoreProgressTests
 
         // Act
         var error = await Record.ExceptionAsync(async () =>
-            await store.ReadAsync(pattern, Cursor(2), TestContext.Current.CancellationToken)
+            await store.ReadAsync(pattern, Cursor(pattern, 2), TestContext.Current.CancellationToken)
                 .ToListAsync(cancellationToken: TestContext.Current.CancellationToken));
 
         // Assert
         _ = Assert.IsType<InvalidEventCursorException>(error);
         Assert.Empty(client.Reads);
+    }
+
+    /// <summary>An area cursor whose position has expired from retained history is rejected as unreadable.</summary>
+    [Fact]
+    public async Task ShouldRejectCursorBeforeRetentionGivenAreaPatternRead()
+    {
+        // Arrange
+        const string route = "stream://tenant/orders/one";
+        var retained = new StreamRecord(route, 3, 3, 3, null, new byte[] { 255 },
+            System.Text.Encoding.UTF8.GetBytes(route), 0);
+        var client = new ProgressClient(Page(false, new StreamReadItem(route, StreamReadItemKind.Event, retained)));
+        var store = Store(client);
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders");
+
+        // Act
+        var error = await Record.ExceptionAsync(async () =>
+            await store.ReadAsync(pattern, Cursor(pattern, 1), TestContext.Current.CancellationToken)
+                .ToListAsync(cancellationToken: TestContext.Current.CancellationToken));
+
+        // Assert
+        _ = Assert.IsType<InvalidEventCursorException>(error);
     }
 
     /// <summary>A realm cursor beyond the current tail is rejected as unreadable.</summary>
@@ -119,7 +186,7 @@ public sealed class FitzEventStoreProgressTests
 
         // Act
         var error = await Record.ExceptionAsync(async () =>
-            await store.ReadAsync(pattern, Cursor(999), TestContext.Current.CancellationToken)
+            await store.ReadAsync(pattern, Cursor(pattern, 999), TestContext.Current.CancellationToken)
                 .ToListAsync(cancellationToken: TestContext.Current.CancellationToken));
 
         // Assert
@@ -192,12 +259,12 @@ public sealed class FitzEventStoreProgressTests
         var store = new FitzEventStore(client, new UnusedSerializer(), logger: null, clock);
 
         // Act
-        var progress = await store.GetProgressAsync(pattern, Cursor(position), TestContext.Current.CancellationToken);
+        var progress = await store.GetProgressAsync(pattern, Cursor(pattern, position), TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal(clock.GetUtcNow(), progress.ObservedAt);
-        Assert.Equal(Cursor(position), progress.Position);
-        Assert.Equal(Cursor(head), progress.SourcePosition);
+        Assert.Equal(Cursor(pattern, position), progress.Position);
+        Assert.Equal(Cursor(pattern, head), progress.SourcePosition);
         Assert.Equal(2UL, progress.PendingEvents);
         Assert.Equal(progress.PendingEvents, progress.PendingEventsLowerBound);
         Assert.False(progress.IsCaughtUp);
@@ -210,11 +277,11 @@ public sealed class FitzEventStoreProgressTests
     public async Task ShouldPreserveUnknownHeadGivenUnexhaustedPatternPage()
     {
         // Arrange
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders");
         var client = new ProgressClient(Page(true, Item(3, 10, 30), Item(4, 11, 31)));
 
         // Act
-        var progress =
-            await Store(client).GetProgressAsync(EventStreamPattern.ForPattern("tenant", "orders"), Cursor(10), TestContext.Current.CancellationToken);
+        var progress = await Store(client).GetProgressAsync(pattern, Cursor(pattern, 10), TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Null(progress.SourcePosition);
@@ -229,10 +296,11 @@ public sealed class FitzEventStoreProgressTests
     public async Task ShouldPreserveUnknownStatusGivenEmptyPatternThatCannotValidateCheckpoint()
     {
         // Arrange
+        var pattern = EventStreamPattern.ForPattern("tenant");
         var client = new ProgressClient(EmptyPage(100), previousPage: EmptyPage(99));
 
         // Act
-        var progress = await Store(client).GetProgressAsync(EventStreamPattern.ForPattern("tenant"), Cursor(100), TestContext.Current.CancellationToken);
+        var progress = await Store(client).GetProgressAsync(pattern, Cursor(pattern, 100), TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Null(progress.SourcePosition);
@@ -246,13 +314,14 @@ public sealed class FitzEventStoreProgressTests
     public async Task ShouldValidateCheckpointAgainstPrecedingRecordGivenEmptyPattern()
     {
         // Arrange
+        var pattern = EventStreamPattern.ForPattern("tenant");
         var client = new ProgressClient(EmptyPage(3), previousPage: Page(false, Item(2, 2, 2)));
 
         // Act
-        var progress = await Store(client).GetProgressAsync(EventStreamPattern.ForPattern("tenant"), Cursor(3), TestContext.Current.CancellationToken);
+        var progress = await Store(client).GetProgressAsync(pattern, Cursor(pattern, 3), TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(Cursor(3), progress.SourcePosition);
+        Assert.Equal(Cursor(pattern, 3), progress.SourcePosition);
         Assert.Equal(0UL, progress.PendingEvents);
         Assert.Equal(0UL, progress.PendingEventsLowerBound);
         Assert.True(progress.IsCaughtUp);
@@ -275,7 +344,7 @@ public sealed class FitzEventStoreProgressTests
         var progress = await Store(client).GetProgressAsync(pattern, EventCursor.Start, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(Cursor(3), progress.SourcePosition);
+        Assert.Equal(Cursor(pattern, 3), progress.SourcePosition);
         Assert.Null(progress.PendingEvents);
         Assert.Equal(1UL, progress.PendingEventsLowerBound);
         Assert.False(progress.IsCaughtUp);
@@ -286,14 +355,14 @@ public sealed class FitzEventStoreProgressTests
     public async Task ShouldNotInventZeroHeadGivenEmptyPageCursorAdvanced()
     {
         // Arrange
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders");
         var client = new ProgressClient(EmptyPage(8));
 
         // Act
-        var progress = await Store(client)
-            .GetProgressAsync(EventStreamPattern.ForPattern("tenant", "orders"), EventCursor.Start, TestContext.Current.CancellationToken);
+        var progress = await Store(client).GetProgressAsync(pattern, EventCursor.Start, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(Cursor(9), progress.SourcePosition);
+        Assert.Equal(Cursor(pattern, 9), progress.SourcePosition);
         Assert.Null(progress.PendingEvents);
         Assert.Equal(0UL, progress.PendingEventsLowerBound);
         Assert.False(progress.IsCaughtUp);
@@ -304,14 +373,14 @@ public sealed class FitzEventStoreProgressTests
     public async Task ShouldExcludeConcurrentAppendsGivenAppendsBeyondSampledResourceHead()
     {
         // Arrange
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders", "one");
         var client = new ProgressClient(Page(false, Item(1, 1, 1), Item(2, 2, 2)), new StreamMetadata(0, 1, 2));
 
         // Act
-        var progress = await Store(client)
-            .GetProgressAsync(EventStreamPattern.ForPattern("tenant", "orders", "one"), EventCursor.Start, TestContext.Current.CancellationToken);
+        var progress = await Store(client).GetProgressAsync(pattern, EventCursor.Start, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(Cursor(2), progress.SourcePosition);
+        Assert.Equal(Cursor(pattern, 2), progress.SourcePosition);
         Assert.Null(progress.PendingEvents);
         Assert.Equal(1UL, progress.PendingEventsLowerBound);
         Assert.False(progress.IsCaughtUp);
@@ -354,15 +423,15 @@ public sealed class FitzEventStoreProgressTests
     public async Task ShouldNotCountUnreadEventsGivenWithheldEntries()
     {
         // Arrange
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders");
         var withheld = new StreamReadItem("stream://tenant/orders/one", StreamReadItemKind.Filtered, Offset: 10);
         var client = new ProgressClient(Page(false, withheld, Item(4, 11, 31)));
 
         // Act
-        var progress =
-            await Store(client).GetProgressAsync(EventStreamPattern.ForPattern("tenant", "orders"), Cursor(10), TestContext.Current.CancellationToken);
+        var progress = await Store(client).GetProgressAsync(pattern, Cursor(pattern, 10), TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(Cursor(12), progress.SourcePosition);
+        Assert.Equal(Cursor(pattern, 12), progress.SourcePosition);
         Assert.Null(progress.PendingEvents);
         Assert.Equal(1UL, progress.PendingEventsLowerBound);
         Assert.False(progress.IsCaughtUp);
@@ -378,10 +447,10 @@ public sealed class FitzEventStoreProgressTests
         var pattern = EventStreamPattern.ForPattern("tenant", "orders", "one");
 
         // Act
-        var progress = await Store(client).GetProgressAsync(pattern, Cursor(2), TestContext.Current.CancellationToken);
+        var progress = await Store(client).GetProgressAsync(pattern, Cursor(pattern, 2), TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(Cursor(5), progress.SourcePosition);
+        Assert.Equal(Cursor(pattern, 5), progress.SourcePosition);
         Assert.Equal(3UL, progress.PendingEvents);
         Assert.Equal(3UL, progress.PendingEventsLowerBound);
         Assert.False(progress.IsCaughtUp);
@@ -395,14 +464,14 @@ public sealed class FitzEventStoreProgressTests
     public async Task ShouldKeepResourceHeadGivenBacklogExceedingProbe()
     {
         // Arrange
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders", "one");
         var client = new ProgressClient(Page(true, Item(0, 0, 0), Item(1, 1, 1)), new StreamMetadata(0, 9999, 10000));
 
         // Act
-        var progress = await Store(client)
-            .GetProgressAsync(EventStreamPattern.ForPattern("tenant", "orders", "one"), Cursor(0), TestContext.Current.CancellationToken);
+        var progress = await Store(client).GetProgressAsync(pattern, Cursor(pattern, 0), TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(Cursor(10000), progress.SourcePosition);
+        Assert.Equal(Cursor(pattern, 10000), progress.SourcePosition);
         Assert.Null(progress.PendingEvents);
         Assert.Equal(2UL, progress.PendingEventsLowerBound);
         Assert.Equal(1024UL, Assert.Single(client.Reads).Limit);
@@ -413,14 +482,14 @@ public sealed class FitzEventStoreProgressTests
     public async Task ShouldPreserveUnknownStatusGivenResourceCheckpointBeyondSource()
     {
         // Arrange
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders", "one");
         var client = new ProgressClient(Page(false), new StreamMetadata(0, 2, 3));
 
         // Act
-        var progress = await Store(client)
-            .GetProgressAsync(EventStreamPattern.ForPattern("tenant", "orders", "one"), Cursor(5), TestContext.Current.CancellationToken);
+        var progress = await Store(client).GetProgressAsync(pattern, Cursor(pattern, 5), TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(Cursor(3), progress.SourcePosition);
+        Assert.Equal(Cursor(pattern, 3), progress.SourcePosition);
         Assert.Null(progress.PendingEvents);
         Assert.Null(progress.IsCaughtUp);
         Assert.Empty(client.Reads);
@@ -431,14 +500,14 @@ public sealed class FitzEventStoreProgressTests
     public async Task ShouldPreserveUnknownCountGivenRetentionPastCheckpoint()
     {
         // Arrange
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders", "one");
         var client = new ProgressClient(Page(false), new StreamMetadata(3, 4, 2));
 
         // Act
-        var progress = await Store(client)
-            .GetProgressAsync(EventStreamPattern.ForPattern("tenant", "orders", "one"), Cursor(1), TestContext.Current.CancellationToken);
+        var progress = await Store(client).GetProgressAsync(pattern, Cursor(pattern, 1), TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(Cursor(5), progress.SourcePosition);
+        Assert.Equal(Cursor(pattern, 5), progress.SourcePosition);
         Assert.Null(progress.PendingEvents);
         Assert.False(progress.IsCaughtUp);
         Assert.Empty(client.Reads);
@@ -499,8 +568,8 @@ public sealed class FitzEventStoreProgressTests
 
     static FitzEventStore Store(IStreamClient client) => new(client, new UnusedSerializer());
 
-    static EventCursor Cursor(ulong position) =>
-        new(position.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    static EventCursor Cursor(EventStreamPattern pattern, ulong position) =>
+        FitzEventCursor.Encode(pattern.ToString(), position);
 
     static StreamReadItem Item(ulong resource, ulong area, ulong realm, string route = "stream://tenant/orders/one")
     {

@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace Cntryl.Portia.Testing;
 
@@ -11,6 +13,7 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
     readonly TimeProvider _clock = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
     readonly Dictionary<(string Realm, string Area), ulong> _areaOffsets = [];
     readonly Lock _gate = new();
+    readonly string _instance = Guid.NewGuid().ToString("N");
     readonly Dictionary<string, ulong> _realmOffsets = [];
 
     readonly Dictionary<(EventStreamAddress Stream, ulong ResourceOffset), (ulong Area, ulong Realm)>
@@ -67,7 +70,7 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
 
         lock (_gate)
         {
-            var fromOffset = Decode(cursor);
+            var fromOffset = Decode(cursor, pattern.ToString());
 
             if (fromOffset > GetHead(pattern))
                 throw new InvalidEventCursorException();
@@ -81,7 +84,7 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
                     .OrderBy(record => GetPatternOffset(record, pattern))
                     .Select(record => record with
                     {
-                        NextCursor = Encode(checked(GetPatternOffset(record, pattern) + 1))
+                        NextCursor = Encode(pattern.ToString(), checked(GetPatternOffset(record, pattern) + 1))
                     })
             ];
         }
@@ -104,7 +107,7 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
         lock (_gate)
         {
             var head = GetHead(pattern);
-            return ValueTask.FromResult(head == 0 ? EventCursor.Start : Encode(head));
+            return ValueTask.FromResult(head == 0 ? EventCursor.Start : Encode(pattern.ToString(), head));
         }
     }
 
@@ -122,11 +125,11 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
                 nameof(pattern));
 
         ct.ThrowIfCancellationRequested();
-        var offset = Decode(position);
+        var offset = Decode(position, pattern.ToString());
         lock (_gate)
         {
             var head = GetHead(pattern);
-            return ValueTask.FromResult(new EventStreamProgress(position, Encode(head),
+            return ValueTask.FromResult(new EventStreamProgress(position, Encode(pattern.ToString(), head),
                 offset <= head ? head - offset : null, offset <= head ? offset == head : null,
                 _clock.GetUtcNow(), offset <= head ? head - offset : null));
         }
@@ -205,7 +208,7 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
                     stream,
                     events[index],
                     resourceOffset,
-                    Encode(checked(resourceOffset + 1))));
+                    Encode(stream.ToString(), checked(resourceOffset + 1))));
             }
 
             _areaOffsets[areaKey] = finalAreaOffset;
@@ -237,14 +240,29 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
         _ => throw new ArgumentOutOfRangeException(nameof(pattern))
     };
 
-    static EventCursor Encode(ulong offset) => new(offset.ToString(CultureInfo.InvariantCulture));
+    // Lets white-box tests name a position without depending on the token format.
+    internal EventCursor CursorAt(EventStreamPattern pattern, ulong offset) => Encode(pattern.ToString(), offset);
 
-    static ulong Decode(EventCursor cursor) => cursor == EventCursor.Start
-        ? 0
-        : ulong.TryParse(cursor.Value, NumberStyles.None,
-            CultureInfo.InvariantCulture, out var offset)
-            ? offset
-            : throw new InvalidEventCursorException();
+    // Tokens bind this store instance and the pattern route, so another store's or pattern's
+    // cursor is rejected instead of resuming at an unrelated offset.
+    EventCursor Encode(string route, ulong offset) =>
+        new($"mem:{Binding(route)}:{offset.ToString(CultureInfo.InvariantCulture)}");
+
+    ulong Decode(EventCursor cursor, string route)
+    {
+        if (cursor == EventCursor.Start)
+            return 0;
+
+        var parts = cursor.Value!.Split(':');
+
+        return parts.Length == 3 && parts[0] == "mem" && string.Equals(parts[1], Binding(route), StringComparison.Ordinal)
+            && ulong.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var offset)
+                ? offset
+                : throw new InvalidEventCursorException();
+    }
+
+    string Binding(string route) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(_instance + "\n" + route)).AsSpan(0, 8));
 
     sealed class BufferedAsyncEnumerable<T>(T[] items, CancellationToken readCt)
         : IAsyncEnumerable<T>

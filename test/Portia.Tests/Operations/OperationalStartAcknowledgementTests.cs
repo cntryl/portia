@@ -70,14 +70,15 @@ public sealed class OperationalStartAcknowledgementTests
         var effects = new OperationalExecutionTests.Effects();
         var reactor = new OperationalExecutionTests.EffectReactor(journal, effects);
         reactor.BindWorkload(new WorkloadIdentity(Target.Processor), Target.Processor);
+        var events = await OperationalExecutionTests.EventsAsync();
 
         // Act
         var checkpoint =
-            await new ReactorRunner(await OperationalExecutionTests.EventsAsync()).RunAsync(session, reactor,
+            await new ReactorRunner(events).RunAsync(session, reactor,
                 ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal("2", checkpoint.Cursor.Value);
+        Assert.Equal(await OperationalExecutionTests.TailAsync(events), checkpoint.Cursor.Value);
         Assert.Equal(checkpoint, await journal.LoadAsync(Target.Identity, TestContext.Current.CancellationToken));
         Assert.Equal(2, effects.Executions.Count);
         Assert.Equal("committed", Assert.Single((await journal.ReadAsync(Target, TestContext.Current.CancellationToken))!.Attempts).Outcome);

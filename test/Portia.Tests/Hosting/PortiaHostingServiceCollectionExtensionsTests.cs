@@ -501,7 +501,7 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
         await hostedService.StopAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(42, target.Projection.Value);
-        Assert.Equal(new EventCursor("1"),
+        Assert.Equal(await store.CursorAfterAsync(EventStreamPattern.ForPattern("test", "projectors"), 1),
             (await target.LoadCheckpointAsync(new CheckpointIdentity("test-projector",
                 EventStreamPattern.ForPattern("test", "projectors")), TestContext.Current.CancellationToken)).Cursor);
     }
@@ -540,7 +540,7 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
         await hostedService.StopAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(1, target.Projection.HandlerCount);
-        Assert.Equal(new EventCursor("1"),
+        Assert.Equal(await store.CursorAfterAsync(EventStreamPattern.ForPattern("test", "projectors"), 1),
             (await target.LoadCheckpointAsync(new CheckpointIdentity("test-projector",
                 EventStreamPattern.ForPattern("test", "projectors")), TestContext.Current.CancellationToken)).Cursor);
     }
@@ -582,7 +582,7 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
         Assert.False(executeTask.IsFaulted);
         Assert.True(target.LoadAttempts >= 3);
         Assert.Equal(1, target.Projection.HandlerCount);
-        Assert.Equal(new EventCursor("1"),
+        Assert.Equal(await store.CursorAfterAsync(EventStreamPattern.ForPattern("test", "projectors"), 1),
             (await target.LoadCheckpointAsync(new CheckpointIdentity("test-projector",
                 EventStreamPattern.ForPattern("test", "projectors")), TestContext.Current.CancellationToken)).Cursor);
     }

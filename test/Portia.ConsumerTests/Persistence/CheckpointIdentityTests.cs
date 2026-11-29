@@ -70,9 +70,9 @@ public sealed class CheckpointIdentityTests
         Assert.Equal(2, target.Data[first].Count);
         Assert.Equal(2, target.Data[second].Count);
         Assert.False(Assert.Single(target.Data[live]));
-        Assert.Equal("1", (await target.LoadCheckpointAsync(live, TestContext.Current.CancellationToken)).Cursor.ToString());
-        Assert.Equal("2", (await target.LoadCheckpointAsync(first, TestContext.Current.CancellationToken)).Cursor.ToString());
-        Assert.Equal("2", (await target.LoadCheckpointAsync(second, TestContext.Current.CancellationToken)).Cursor.ToString());
+        Assert.Equal(await events.CursorAfterAsync(pattern, 1), (await target.LoadCheckpointAsync(live, TestContext.Current.CancellationToken)).Cursor);
+        Assert.Equal(await events.CursorAfterAsync(pattern, 2), (await target.LoadCheckpointAsync(first, TestContext.Current.CancellationToken)).Cursor);
+        Assert.Equal(await events.CursorAfterAsync(pattern, 2), (await target.LoadCheckpointAsync(second, TestContext.Current.CancellationToken)).Cursor);
         Assert.All(target.Loads, identity => Assert.Contains(identity, target.Begins));
     }
 
@@ -126,7 +126,7 @@ public sealed class CheckpointIdentityTests
         Assert.IsType<IOException>(diagnostic.InnerException);
         Assert.Equal(ProcessorFailureStage.Committing, diagnostic.Stage);
         var first = new CheckpointIdentity("same", patterns[0], "interrupted");
-        Assert.Equal("1", (await target.LoadCheckpointAsync(first, TestContext.Current.CancellationToken)).Cursor.ToString());
+        Assert.Equal(await events.CursorAfterAsync(patterns[0], 1), (await target.LoadCheckpointAsync(first, TestContext.Current.CancellationToken)).Cursor);
 
         foreach (var pattern in patterns)
         {
@@ -134,7 +134,7 @@ public sealed class CheckpointIdentityTests
             await Pass(pattern);
             var identity = new CheckpointIdentity("same", pattern, "interrupted");
             Assert.Equal(2, target.Data[identity].Count);
-            Assert.Equal("2", (await target.LoadCheckpointAsync(identity, TestContext.Current.CancellationToken)).Cursor.ToString());
+            Assert.Equal(await events.CursorAfterAsync(pattern, 2), (await target.LoadCheckpointAsync(identity, TestContext.Current.CancellationToken)).Cursor);
         }
     }
 

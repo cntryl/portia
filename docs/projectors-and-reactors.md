@@ -267,11 +267,20 @@ guarantee that no new events have arrived since it was sampled.
 Pattern reads return `IAsyncEnumerable<DomainEventRecord>`. `ResourceOffset` is the physical offset
 inside the concrete resource stream; `NextCursor` is the opaque position immediately after that
 record in the selected pattern. Keep the cursor unchanged and use it with the same reader and pattern.
-Portia's built-in readers reject malformed or unsupported cursor tokens with
-`InvalidEventCursorException`, a subtype of `ArgumentException`. This exception does not prove that
-a well-formed token came from the same reader or pattern; such a token can be accepted and return an
-empty sequence. Catch the typed exception for resync handling. Storage, data-integrity, and
-cancellation failures can occur while enumerating, including after records have already been yielded.
+Readers bind each cursor to the pattern that issued it. Every reader raises
+`InvalidEventCursorException`, a subtype of `ArgumentException`, for a cursor that is malformed,
+issued by another kind of reader or for another pattern, or positioned before retained history or
+beyond the current tail. The in-memory store also binds its cursors to the store instance. Fitz
+cursors stay valid across `FitzEventStore` instances over the same broker. A cursor from another Fitz
+deployment with the same pattern is detected only when its position is outside that source's
+history. Token checks are raised when the read is requested; Fitz raises a realm or area retention
+check during enumeration. Catch the typed exception to resynchronize, for example from
+`GetTailCursorAsync`. Storage, data-integrity, and cancellation failures can occur while
+enumerating, including after records have already been yielded.
+
+A committed checkpoint is a cursor, so it is rejected the same way. A processor whose checkpoint was
+written before this binding, or for another source, stops at the `Reading` stage without handling
+events; reset or rebuild it to continue.
 
 Use `IDomainEventReader.GetTailCursorAsync` to obtain a next-read cursor for a resync hint. It is a
 snapshot, so later appends may be beyond it. The default implementation reads the selected pattern
