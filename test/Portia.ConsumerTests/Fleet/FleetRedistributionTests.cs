@@ -186,9 +186,9 @@ public sealed class FleetRedistributionTests
             clock.Advance(retry - TimeSpan.FromTicks(1));
             _ = Assert.Single(membership.Attempts);
             clock.Advance(TimeSpan.FromTicks(1));
-            await Until(() => leases.Ttl != 0);
+            await Until(() => leases.Ttl != 0 && leases.Options is not null);
             Assert.Equal(expectedTtl, leases.Ttl);
-            Assert.False(leases.Options?.WaitForAvailability);
+            Assert.False(leases.Options!.WaitForAvailability);
             Assert.Equal(2, membership.Attempts.Count);
             var workerIds = membership.Attempts.Select(options => options.WorkerId).ToArray();
             Assert.Equal(workerIds[0], workerIds[1]);
