@@ -152,6 +152,140 @@ public sealed class ShardedWorkloadCoordinatorTests
         Assert.False(keptStopped);
     }
 
+    /// <summary>One blocking cancellation callback cannot delay cancellation of its removed siblings.</summary>
+    [Fact]
+    public async Task ShouldCancelEveryRemovedWorkloadGivenOneCancellationCallbackBlocks()
+    {
+        // Arrange
+        var options = SingleWorkerMembership.Options(TimeSpan.FromSeconds(30)) with
+        {
+            ShardCount = 1,
+            ReconciliationInterval = TimeSpan.FromMilliseconds(10)
+        };
+        var coordinator = new ShardedWorkloadCoordinator(new InMemoryLeaseClient(), new SingleWorkerMembership(), options);
+        var first = new WorkloadIdentity("first", new TenantId("a"));
+        var second = new WorkloadIdentity("second", new TenantId("a"));
+        IReadOnlyCollection<WorkloadIdentity> workloads = [first, second];
+        var cancellationCallbacks = 0;
+        var started = 0;
+        var releaseCancellation = new ManualResetEventSlim();
+        var registrations = new List<CancellationTokenRegistration>();
+        using var lifetime = new CancellationTokenSource();
+        var run = coordinator.RunAsync(() => Volatile.Read(ref workloads), async (identity, token) =>
+        {
+            _ = identity;
+            registrations.Add(token.Register(() =>
+            {
+                _ = Interlocked.Increment(ref cancellationCallbacks);
+                releaseCancellation.Wait(CancellationToken.None);
+            }));
+
+            if (Interlocked.Increment(ref started) == 2)
+                await Task.Yield();
+            else
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+        }, lifetime.Token);
+        await WaitUntilAsync(() => Volatile.Read(ref started) == 2);
+
+        // Act
+        Volatile.Write(ref workloads, []);
+        var observed = 0;
+        var error = await Record.ExceptionAsync(async () =>
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+
+            while (Volatile.Read(ref cancellationCallbacks) < 2)
+                await Task.Delay(10, timeout.Token);
+
+            observed = Volatile.Read(ref cancellationCallbacks);
+        });
+
+        // Assert
+        releaseCancellation.Set();
+        await lifetime.CancelAsync();
+        _ = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(5),
+            TestContext.Current.CancellationToken));
+
+        foreach (var registration in registrations)
+            registration.Dispose();
+
+        Assert.Null(error);
+        Assert.Equal(2, observed);
+    }
+
+    /// <summary>Terminal workload cleanup is bounded even while its shard remains assigned.</summary>
+    [Fact]
+    public async Task ShouldBoundTerminalCleanupGivenWorkloadIgnoringCancellation()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var interval = TimeSpan.FromHours(1);
+        var stopTimeout = TimeSpan.FromMinutes(5);
+        var options = SingleWorkerMembership.Options(TimeSpan.FromSeconds(30)) with
+        {
+            ShardCount = 1,
+            ReconciliationInterval = interval,
+            PartitionStopTimeout = stopTimeout
+        };
+        var coordinator = new ShardedWorkloadCoordinator(
+            new InMemoryLeaseClient(),
+            new SingleWorkerMembership(),
+            options,
+            clock: clock);
+        var broken = new WorkloadIdentity("broken", new TenantId("a"));
+        var stuck = new WorkloadIdentity("stuck", new TenantId("a"));
+        var terminal = new WorkloadFailureException(broken, 1, new IOException("terminal"));
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = 0;
+        using var lifetime = new CancellationTokenSource();
+        var run = coordinator.RunAsync(() => [broken, stuck], async (identity, _) =>
+        {
+            if (Interlocked.Increment(ref started) == 2)
+                await Task.Yield();
+
+            if (identity == broken)
+                throw terminal;
+
+            await release.Task;
+        }, lifetime.Token);
+        await WaitUntilAsync(() => Volatile.Read(ref started) == 2);
+        var openingDelay = await clock.WaitForDelayAsync(lifetime.Token);
+        Exception? error;
+
+        // Act
+        try
+        {
+            clock.Advance(interval);
+            TimeSpan cleanupDelay;
+
+            do
+            {
+                cleanupDelay = await clock.WaitForDelayAsync(lifetime.Token)
+                    .WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+
+                if (cleanupDelay != stopTimeout)
+                    clock.Advance(cleanupDelay);
+
+            } while (cleanupDelay != stopTimeout);
+
+            clock.Advance(cleanupDelay);
+            error = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(3),
+                TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            release.TrySetResult();
+            await lifetime.CancelAsync();
+            _ = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(3),
+                TestContext.Current.CancellationToken));
+        }
+
+        // Assert
+        Assert.Equal(interval, openingDelay);
+        Assert.Same(terminal, error);
+        _ = Assert.IsAssignableFrom<TimeoutException>(terminal.Data["Portia.CleanupException"]);
+    }
+
     /// <summary>A terminal workload failure ends coordination, as it ends the host today.</summary>
     [Fact]
     public async Task ShouldPropagateTerminalFailureGivenWorkloadFailureException()

@@ -16,6 +16,7 @@ public sealed class SingleProcessWorkloadCoordinator : IWorkloadCoordinator
 {
     readonly TimeProvider _clock;
     readonly TimeSpan _reconcileInterval;
+    readonly TimeSpan _stopTimeout;
 
     /// <summary>Creates a coordinator that reconciles the declared workloads on an interval.</summary>
     /// <param name="reconcileInterval">
@@ -33,6 +34,7 @@ public sealed class SingleProcessWorkloadCoordinator : IWorkloadCoordinator
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(_reconcileInterval, TimeSpan.Zero,
             nameof(reconcileInterval));
         _clock = timeProvider ?? TimeProvider.System;
+        _stopTimeout = TimeSpan.FromSeconds(30);
     }
 
     /// <inheritdoc />
@@ -64,6 +66,8 @@ public sealed class SingleProcessWorkloadCoordinator : IWorkloadCoordinator
                         !current.Contains(identity) || owned[identity].Run.IsCompleted)
                 ]).ConfigureAwait(false);
 
+                var starting = new List<Task>();
+
                 foreach (var identity in current)
                 {
                     if (owned.ContainsKey(identity))
@@ -75,7 +79,14 @@ public sealed class SingleProcessWorkloadCoordinator : IWorkloadCoordinator
 
                     try
                     {
-                        owned[identity] = new OwnedWorkload(cancellation, run(identity, cancellation.Token));
+                        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                        var execution = Task.Run(async () =>
+                        {
+                            started.TrySetResult();
+                            await run(identity, cancellation.Token).ConfigureAwait(false);
+                        }, CancellationToken.None);
+                        owned[identity] = new OwnedWorkload(identity, cancellation, execution);
+                        starting.Add(started.Task);
                     }
                     catch
                     {
@@ -84,6 +95,7 @@ public sealed class SingleProcessWorkloadCoordinator : IWorkloadCoordinator
                     }
                 }
 
+                await Task.WhenAll(starting).ConfigureAwait(false);
                 await Task.Delay(_reconcileInterval, _clock, ct).ConfigureAwait(false);
             }
         }
@@ -101,11 +113,7 @@ public sealed class SingleProcessWorkloadCoordinator : IWorkloadCoordinator
                 faults.Add(ex);
             }
 
-            // Faults raised while shutting down on request are not a coordination failure, but a
-            // fault that ends coordination keeps every other fault that ended with it.
-
-
-            if (faults.Count == 0 || (failure is OperationCanceledException && ct.IsCancellationRequested))
+            if (faults.Count == 0)
                 throw;
 
             faults.Insert(0, failure);
@@ -113,7 +121,7 @@ public sealed class SingleProcessWorkloadCoordinator : IWorkloadCoordinator
         }
     }
 
-    static async Task ReleaseAsync(Dictionary<WorkloadIdentity, OwnedWorkload> owned, WorkloadIdentity[] identities)
+    async Task ReleaseAsync(Dictionary<WorkloadIdentity, OwnedWorkload> owned, WorkloadIdentity[] identities)
     {
         if (identities.Length == 0)
             return;
@@ -126,54 +134,28 @@ public sealed class SingleProcessWorkloadCoordinator : IWorkloadCoordinator
         foreach (var identity in identities)
             _ = owned.Remove(identity);
 
+        var stops = releasing.Select(item => Task.Run(() => StopAsync(item.Workload, item.StopRequested)))
+            .ToArray();
+        Exception[][] results;
+
+        try
+        {
+            results = await Task.WhenAll(stops).WaitAsync(_stopTimeout, _clock).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            foreach (var stop in stops)
+                _ = ObserveLateAsync(stop);
+
+            throw new WorkloadTerminationTimeoutException(
+                [.. releasing.Select(item => item.Workload.Identity)], _stopTimeout);
+        }
 
         List<Exception> faults = [];
-        List<Task> cancellations = [];
 
-        foreach (var (workload, _) in releasing)
+        foreach (var errors in results)
         {
-            try
-            {
-                cancellations.Add(workload.Cancellation.CancelAsync());
-            }
-            catch (Exception error)
-            {
-                // Cancellation callbacks are application code. Their failure cannot abandon the
-                // workload after it has already been removed from the coordinator's owned set.
-                faults.Add(error);
-            }
-        }
-
-
-        foreach (var cancellation in cancellations)
-        {
-            try
-            {
-                await cancellation.ConfigureAwait(false);
-            }
-            catch (Exception error)
-            {
-                faults.Add(error);
-            }
-        }
-
-        foreach (var (workload, stopRequested) in releasing)
-        {
-            try
-            {
-                await workload.Run.ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (stopRequested)
-            {
-            }
-            catch (Exception error)
-            {
-                faults.Add(error);
-            }
-            finally
-            {
-                workload.Cancellation.Dispose();
-            }
+            faults.AddRange(errors);
         }
 
 
@@ -184,5 +166,54 @@ public sealed class SingleProcessWorkloadCoordinator : IWorkloadCoordinator
             throw new AggregateException(faults);
     }
 
-    sealed record OwnedWorkload(CancellationTokenSource Cancellation, Task Run);
+    static async Task<Exception[]> StopAsync(OwnedWorkload workload, bool stopRequested)
+    {
+        List<Exception> faults = [];
+
+        try
+        {
+            await workload.Cancellation.CancelAsync().ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            faults.Add(error);
+        }
+
+        try
+        {
+            await workload.Run.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (stopRequested)
+        {
+        }
+        catch (Exception error)
+        {
+            faults.Add(error);
+        }
+        finally
+        {
+            workload.Cancellation.Dispose();
+        }
+
+        return [.. faults];
+    }
+
+    static async Task ObserveLateAsync(Task<Exception[]> stop)
+    {
+        try
+        {
+            var errors = await stop.ConfigureAwait(false);
+
+            foreach (var error in errors)
+                PortiaTelemetry.RecordRunnerFault(nameof(SingleProcessWorkloadCoordinator),
+                    RunnerFaultStage.Cleanup, error);
+        }
+        catch (Exception error)
+        {
+            PortiaTelemetry.RecordRunnerFault(nameof(SingleProcessWorkloadCoordinator),
+                RunnerFaultStage.Cleanup, error);
+        }
+    }
+
+    sealed record OwnedWorkload(WorkloadIdentity Identity, CancellationTokenSource Cancellation, Task Run);
 }
