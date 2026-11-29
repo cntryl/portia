@@ -19,10 +19,11 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
     readonly Lock _subscriptionsGate = new();
     readonly Dictionary<string, SharedWakeupSubscription> _subscriptions = [];
 
-    // Realm and area positions this store has seen inside the source, per pattern route. Fitz exposes no
-    // realm or area head, so an empty read cannot tell a caught-up cursor from one beyond the source
-    // without a probe. A position at or below one already seen needs no probe. The source never moves a
-    // seen position beyond its head; losing broker data underneath a running process is not detected here.
+    // Realm and area positions this store has seen inside the source, per pattern route. Older brokers
+    // expose no realm or area head, so an empty read cannot tell a caught-up cursor from one beyond the
+    // source without a probe. A position at or below one already seen needs no probe. The source never
+    // moves a seen position beyond its head; losing broker data underneath a running process is not
+    // detected here.
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, ulong> _verifiedPositions =
         new(StringComparer.Ordinal);
 
@@ -276,8 +277,13 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             return head == 0 ? EventCursor.Start : Cursor(pattern, head);
         }
 
-        // Fitz exposes resource metadata but not realm or area watermarks. Walk bounded pages without
-        // deserializing event bodies until the source reports its current end.
+        var patternMetadata = await _streams.MetadataAsync(pattern.ToString(), ct).ConfigureAwait(false);
+
+        if (TryGetPatternHead(patternMetadata, pattern, out var patternHead))
+            return patternHead == 0 ? EventCursor.Start : Cursor(pattern, patternHead);
+
+        // Older brokers do not expose pattern metadata. Walk bounded pages without deserializing
+        // event bodies until the source reports its current end.
         var offset = 0UL;
 
         while (true)
@@ -301,8 +307,8 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
     /// <inheritdoc />
     /// <remarks>
     ///     Samples at most 1,024 source entries plus one preceding-position probe without deserializing events.
-    ///     Diagnostic reads request a 256 KiB provider byte budget. Resource metadata supplies
-    ///     a source position; realm and area positions are known only when the sampled page is exhausted.
+    ///     Diagnostic reads request a 256 KiB provider byte budget. Broker metadata supplies a source
+    ///     position when supported; older brokers fall back to the bounded read's durable position.
     ///     Larger backlogs report a proven lower bound rather than an estimated exact count.
     /// </remarks>
     public async ValueTask<EventStreamProgress> GetProgressAsync(
@@ -347,22 +353,47 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                 offset <= head ? offset == head : null, _clock.GetUtcNow(), lowerBound);
         }
 
-        // The published Fitz client exposes resource metadata, but not realm/area watermarks.
-        // Inspect one bounded page without deserializing application payloads. An exhausted page
-        // gives an exact backlog; a larger backlog stays unknown rather than scanning its history.
-        var page = await ReadBatchAsync(pattern.ToString(), offset, ReadPageSize,
+        var patternMetadata = await _streams.MetadataAsync(pattern.ToString(), ct).ConfigureAwait(false);
+
+        if (TryGetPatternHead(patternMetadata, pattern, out var patternHead))
+        {
+            if (offset > patternHead)
+                return new EventStreamProgress(position, Cursor(pattern, patternHead), null, null,
+                    _clock.GetUtcNow());
+
+            if (offset == patternHead)
+                return new EventStreamProgress(position, Cursor(pattern, patternHead), 0, true,
+                    _clock.GetUtcNow(), 0);
+
+            var patternPage = await ReadBatchAsync(pattern.ToString(), offset,
+                    Math.Min(patternHead - offset, ReadPageSize),
+                    maxBytes: ProgressReadByteBudget, ct: ct)
+                .ConfigureAwait(false);
+            var patternRecords = InspectProgressRecords(pattern, offset, patternPage.Items,
+                exclusiveHead: patternHead);
+            var pending = patternRecords.Contiguous && patternRecords.Count == patternHead - offset
+                ? patternRecords.Count
+                : (ulong?)null;
+            return new EventStreamProgress(position, Cursor(pattern, patternHead), pending, false,
+                _clock.GetUtcNow(), patternRecords.Count);
+        }
+
+        // Older brokers do not expose pattern metadata. Inspect one bounded page without
+        // deserializing application payloads.
+        var legacyPage = await ReadBatchAsync(pattern.ToString(), offset, ReadPageSize,
                 maxBytes: ProgressReadByteBudget, ct: ct)
             .ConfigureAwait(false);
-        var records = InspectProgressRecords(pattern, offset, page.Items);
+        var records = InspectProgressRecords(pattern, offset, legacyPage.Items);
 
-        if (!page.CaughtUp)
-            return new EventStreamProgress(position, null, null, page.Items.Count == 0 ? null : false,
+        if (!legacyPage.CaughtUp)
+            return new EventStreamProgress(position, null, null, legacyPage.Items.Count == 0 ? null : false,
                 _clock.GetUtcNow(), records.Count);
 
-        if (page.Items.Count == 0)
-            return await ObserveEmptyPatternAsync(pattern, position, offset, page.NextOffset, ct).ConfigureAwait(false);
+        if (legacyPage.Items.Count == 0)
+            return await ObserveEmptyPatternAsync(pattern, position, offset, legacyPage.NextOffset, ct)
+                .ConfigureAwait(false);
 
-        var sourcePosition = page.NextOffset;
+        var sourcePosition = legacyPage.NextOffset;
 
         if (sourcePosition < records.NextOffset)
             throw new InvalidOperationException("Fitz returned a source cursor behind its records.");
@@ -826,6 +857,20 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
     static EventCursor Cursor(EventStreamPattern pattern, ulong offset) =>
         FitzEventCursor.Encode(pattern.ToString(), offset);
 
+    static bool TryGetPatternHead(
+        StreamMetadata metadata,
+        EventStreamPattern pattern,
+        out ulong head
+    )
+    {
+        var scope = pattern.Scope == EventStreamPatternScope.Area
+            ? StreamMetadataScope.Area
+            : StreamMetadataScope.Realm;
+        var supported = metadata.IsSupported && metadata.Scope == scope && metadata.NextOffset.HasValue;
+        head = supported ? metadata.NextOffset!.Value : 0;
+        return supported;
+    }
+
     void VerifyPosition(string route, ulong position) =>
         _verifiedPositions.AddOrUpdate(route, position, (_, existing) => Math.Max(existing, position));
 
@@ -1073,7 +1118,11 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
 
                 var routes = new List<string>();
                 var gap = false;
-                await wakeups.WaitAsync(_lifetime.Token, commit => routes.Add(commit.Route), () => gap = true)
+                await wakeups.WaitAsync(_lifetime.Token, commit =>
+                    {
+                        routes.Add(commit.Route);
+                        gap |= commit.NotificationGap is not null;
+                    }, () => gap = true)
                     .ConfigureAwait(false);
                 Broadcast(gap ? null : routes);
             }

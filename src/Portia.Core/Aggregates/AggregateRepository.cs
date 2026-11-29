@@ -9,6 +9,7 @@ sealed class AggregateRepository(IEventStore store) : IAggregateReader, IAggrega
         where TAggregate : Aggregate
     {
         var started = PortiaTelemetry.StartTimestamp();
+        using var activity = PortiaTelemetry.StartAggregate("load", typeof(TAggregate).Name);
         var outcome = "fault";
         var eventCount = 0;
 
@@ -57,6 +58,7 @@ sealed class AggregateRepository(IEventStore store) : IAggregateReader, IAggrega
         }
         finally
         {
+            PortiaTelemetry.FinishAggregate(activity, outcome);
             PortiaTelemetry.AggregateFinished(started, "hydrate", outcome, eventCount);
         }
     }
@@ -73,6 +75,10 @@ sealed class AggregateRepository(IEventStore store) : IAggregateReader, IAggrega
         where TAggregate : Aggregate
     {
         var started = PortiaTelemetry.StartTimestamp();
+        using var activity = PortiaTelemetry.StartAggregate(
+            "append",
+            typeof(TAggregate).Name,
+            aggregate.CommittedStreamPosition);
         var outcome = "fault";
         var eventCount = 0;
 
@@ -113,11 +119,14 @@ sealed class AggregateRepository(IEventStore store) : IAggregateReader, IAggrega
         }
         catch (Exception exception)
         {
-            outcome = PortiaTelemetry.ExceptionOutcome(exception, ct);
+            outcome = exception is EventStreamConcurrencyException
+                ? "conflict"
+                : PortiaTelemetry.ExceptionOutcome(exception, ct);
             throw;
         }
         finally
         {
+            PortiaTelemetry.FinishAggregate(activity, outcome);
             PortiaTelemetry.AggregateFinished(started, "save", outcome, eventCount);
         }
     }

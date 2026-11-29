@@ -93,4 +93,32 @@ public sealed class FitzOperationalStoreTests
         Assert.NotEqual(firstRoute, client.LastTransaction.Route);
         Assert.Equal(FitzKvCheckpoints.WorkloadRoute("kv://test/state/progress", Target.Identity), firstRoute);
     }
+
+    /// <summary>Listing operational state reads its matching resources in one Fitz KV batch.</summary>
+    [Fact]
+    public async Task ShouldBatchOperationalResourcesGivenScopeListing()
+    {
+        // Arrange
+        var client = new FakeKvClient();
+        var store = new FitzOperationalStore(client, "kv://test/state/progress");
+        var other = Target with { Processor = "projector", Pattern = "stream://tenant/accounts/*" };
+        var settings = new OperationalProcessingSettings(1, 1, 3, 1, 1);
+
+        foreach (var target in new[] { Target, other })
+        {
+            var state = new OperationalProcessorState(target, "processor", Guid.Empty, 1, null,
+                settings, [], null, [], [], [], 0, DateTimeOffset.UtcNow);
+            Assert.True(await store.CompareExchangeAsync(state, 0, Guid.Empty,
+                TestContext.Current.CancellationToken));
+        }
+
+        client.BatchRequestCounts.Clear();
+
+        // Act
+        var states = await store.ListAsync(Target.Scope, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(2, states.Count);
+        Assert.Equal([1, 2], client.BatchRequestCounts);
+    }
 }

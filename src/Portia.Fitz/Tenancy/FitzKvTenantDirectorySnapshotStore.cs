@@ -26,9 +26,7 @@ public sealed class FitzKvTenantDirectorySnapshotStore(IKvClient client, string 
     )
     {
         ArgumentNullException.ThrowIfNull(pattern);
-        await using var tx = await _client.BeginAsync(Route(pattern), KvMode.ReadOnly, ct)
-            .ConfigureAwait(false);
-        var stored = await tx.GetAsync(Key, ct).ConfigureAwait(false);
+        var stored = await FitzKvCheckpoints.GetAsync(_client, Route(pattern), Key, ct).ConfigureAwait(false);
         return stored is KvFound { Value: var storedBytes } ? Decode(storedBytes.Span) : null;
     }
 

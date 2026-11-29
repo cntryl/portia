@@ -6,6 +6,9 @@ alerts are as breaking to change as an API.
 
 ## 0.17.1
 
+- Update the Fitz .NET dependencies to 4.5.1. Pattern progress and tail reads use broker metadata,
+  operational state lists batch their KV reads, and sequenced Stream notification gaps trigger full
+  reconciliation without relying on polling alone.
 - Update the Fitz .NET dependency to 4.5.0, which fixes decoding populated Stream Peek responses.
 
 ## 0.17.0
@@ -61,6 +64,9 @@ alerts are as breaking to change as an API.
   a Common/Core/Api/Worker name.
 
 ## Unreleased
+
+- Update Cntryl.Cassie to 0.4.1 and the Cntryl.Fitz package family to 4.5.2,
+  bringing Portia the newly published database and messaging instrumentation updates.
 
 ### Added
 

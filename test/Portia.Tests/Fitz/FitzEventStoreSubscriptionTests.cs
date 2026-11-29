@@ -85,6 +85,32 @@ public sealed class FitzEventStoreSubscriptionTests
         _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => accountsWoken);
     }
 
+    /// <summary>A typed Fitz notification gap wakes every affected pattern to reconcile durable state.</summary>
+    [Fact]
+    public async Task ShouldWakeAllPatternsGivenCommitNotificationGap()
+    {
+        // Arrange
+        var commits = Channel.CreateUnbounded<StreamCommitEvent>();
+        var client = new SubscribingStreamClient(commits.Reader);
+        var store = new FitzEventStore(client, TestJson.DomainSerializer(new DomainEventTypeCatalog()));
+        await using var orders = await store.SubscribeAsync(EventStreamPattern.ForPattern("tenant", "orders"),
+            TestContext.Current.CancellationToken);
+        await using var accounts = await store.SubscribeAsync(EventStreamPattern.ForPattern("tenant", "accounts"),
+            TestContext.Current.CancellationToken);
+        var ordersWoken = orders.WaitAsync(TestContext.Current.CancellationToken).AsTask();
+        var accountsWoken = accounts.WaitAsync(TestContext.Current.CancellationToken).AsTask();
+
+        // Act
+        _ = commits.Writer.TryWrite(new StreamCommitEvent("stream://tenant/orders/one", 0)
+        {
+            NotificationGap = new StreamNotificationGap(StreamNotificationGapReason.SequenceDiscontinuity, 4, 6)
+        });
+
+        // Assert
+        await ordersWoken.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await accountsWoken.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+    }
+
     /// <summary>
     ///     Fitz restores subscriptions silently after a reconnect, so commits made while disconnected raise
     ///     no notification. A reconnect is a gap: every subscription is woken to re-read durable state.

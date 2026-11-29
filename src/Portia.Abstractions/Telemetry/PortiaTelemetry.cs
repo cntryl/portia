@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using System.Globalization;
 using Microsoft.Extensions.Logging;
 
 namespace Cntryl.Portia;
@@ -124,6 +125,54 @@ public static partial class PortiaTelemetry
 
 
         return activity;
+    }
+
+    /// <summary>Starts an aggregate load or append activity under the current request activity.</summary>
+    internal static Activity? StartAggregate(
+        string operation,
+        string aggregateType,
+        ulong? expectedVersion = null,
+        int? eventCount = null
+    )
+    {
+        var name = $"portia.aggregate.{operation} {aggregateType}";
+        var activity = ActivitySource.StartActivity(name, ActivityKind.Internal);
+
+        if (activity?.IsAllDataRequested == true)
+        {
+            _ = activity.SetTag("portia.aggregate.type", aggregateType);
+            _ = activity.SetTag("portia.aggregate.operation", operation);
+
+            if (expectedVersion is not null)
+            {
+                _ = activity.SetTag("portia.aggregate.expected_version",
+                    expectedVersion.Value.ToString(CultureInfo.InvariantCulture));
+            }
+
+            if (eventCount is not null)
+            {
+                _ = activity.SetTag("portia.aggregate.event.count", eventCount.Value);
+            }
+        }
+
+        return activity;
+    }
+
+    /// <summary>Records the stable outcome of an aggregate activity without recording payload values or ids.</summary>
+    internal static void FinishAggregate(Activity? activity, string outcome)
+    {
+        if (activity is null)
+        {
+            return;
+        }
+
+        _ = activity.SetTag("portia.outcome", outcome);
+
+        if (outcome is "conflict" or "canceled" or "fault")
+        {
+            activity.SetStatus(ActivityStatusCode.Error, outcome);
+            _ = activity.SetTag("error.type", outcome);
+        }
     }
 
     /// <summary>Starts a producer activity for one outbound transport operation.</summary>
