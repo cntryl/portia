@@ -35,11 +35,14 @@ public interface IDomainEventReader
     ///     Enumeration may yield records before a later source, integrity, or cancellation failure.
     /// </returns>
     /// <remarks>
-    ///     Cursors are opaque and must be passed unchanged to the same reader with the same pattern.
-    ///     A reader may accept a well-formed cursor from another reader or pattern when its token format
-    ///     does not bind that identity. A well-formed position beyond available history may return an empty
-    ///     sequence. Catch <see cref="InvalidEventCursorException" /> only for a cursor the reader cannot
-    ///     interpret; other source, data, and provider failures are not cursor rejection.
+    ///     Cursors are opaque and must be passed unchanged to a reader of the same event data with the same
+    ///     pattern. A reader raises <see cref="InvalidEventCursorException" /> for a cursor that is malformed,
+    ///     issued by another kind of reader or for another pattern, or positioned before retained history or
+    ///     beyond the current tail. A token check is raised when the read is requested; a retention check can
+    ///     be raised during enumeration. A reader cannot tell a cursor from another deployment of the same
+    ///     backend with the same pattern apart from its own unless the position is outside its history.
+    ///     Catch <see cref="InvalidEventCursorException" /> to resynchronize; other source, data, and provider
+    ///     failures are not cursor rejection.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="pattern" /> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="pattern" /> is an unbound tenant template.</exception>

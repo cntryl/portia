@@ -8,6 +8,7 @@ sealed class ScenarioHistory
     readonly TenantId _tenant;
     readonly Dictionary<string, (Uuid AggregateId, ulong Version)> _aggregates = [];
     readonly List<(DomainEvent Event, string? Resource)> _events = [];
+    Delivery? _delivery;
 
     public ScenarioHistory(TenantId tenant)
     {
@@ -53,13 +54,17 @@ sealed class ScenarioHistory
     // A tenant template only runs once bound, which hosting does per tenant; tests run as one scenario tenant.
     public WorkloadIdentity Workload(string name) => new(name, _tenant);
 
+    // Repeated runs reuse one store per pattern and append only events given since the last run, so a
+    // committed checkpoint keeps resolving against the store that issued it.
     public async ValueTask<InMemoryEventStore> ToStoreAsync(EventStreamPattern pattern, CancellationToken ct)
     {
-        var store = new InMemoryEventStore();
-        var positions = new Dictionary<EventStreamAddress, ulong>();
+        if (_delivery is not { } delivery || delivery.Pattern != pattern)
+            _delivery = delivery = new Delivery(pattern);
 
-        foreach (var (ev, resource) in _events)
+        for (; delivery.Delivered < _events.Count; delivery.Delivered++)
         {
+            var (ev, resource) = _events[delivery.Delivered];
+
             if (resource is not null && pattern.Resource is not null
                                      && !string.Equals(resource, pattern.Resource, StringComparison.Ordinal))
             {
@@ -69,12 +74,23 @@ sealed class ScenarioHistory
 
             var stream = new EventStreamAddress(pattern.Realm, pattern.Area ?? "scenario",
                 resource ?? pattern.Resource ?? ev.Metadata.AggregateId.ToString());
-            var position = positions.GetValueOrDefault(stream);
-            await store.AppendAsync(stream, position, [ev], ct).ConfigureAwait(false);
-            positions[stream] = position + 1;
+            var position = delivery.Positions.GetValueOrDefault(stream);
+            await delivery.Store.AppendAsync(stream, position, [ev], ct).ConfigureAwait(false);
+            delivery.Positions[stream] = position + 1;
         }
 
 
-        return store;
+        return delivery.Store;
+    }
+
+    sealed class Delivery(EventStreamPattern pattern)
+    {
+        public EventStreamPattern Pattern { get; } = pattern;
+
+        public InMemoryEventStore Store { get; } = new();
+
+        public Dictionary<EventStreamAddress, ulong> Positions { get; } = [];
+
+        public int Delivered { get; set; }
     }
 }

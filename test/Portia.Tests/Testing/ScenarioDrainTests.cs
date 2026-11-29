@@ -78,7 +78,8 @@ public sealed class ScenarioDrainTests
             Assert.Same(failure, diagnostic.InnerException);
             var checkpoint =
                 await scenario.Store.LoadCheckpointAsync(new CheckpointIdentity(projector.Name, projector.Pattern), TestContext.Current.CancellationToken);
-            Assert.Equal("4096", checkpoint.Cursor.ToString());
+            Assert.Equal(4096, seen.Count);
+            Assert.NotEqual(ProjectionCheckpoint.Start, checkpoint);
         }
 
         Assert.Equal(events.Take(4096).OfType<UserCreated>().Select(ev => ev.UserId), seen);
@@ -102,7 +103,8 @@ public sealed class ScenarioDrainTests
         if (reaction)
         {
             var scenario = new ReactorScenario().Given(events);
-            var store = new CancelAfterPassCheckpointStore(new InMemoryProjectionCheckpointStore(), cancellation);
+            var store = new CancelAfterPassCheckpointStore(new InMemoryProjectionCheckpointStore(), cancellation,
+                () => seen.Count == 4096);
             var reactor = new DrainReactor(store, seen);
             cancellation.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
@@ -114,7 +116,7 @@ public sealed class ScenarioDrainTests
         else
         {
             var scenario = new ProjectorScenario().Given(events);
-            var store = new CancelAfterPassStore(scenario.Store, cancellation);
+            var store = new CancelAfterPassStore(scenario.Store, cancellation, () => seen.Count == 4096);
             var projector = new DrainProjector(store, seen);
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
                 scenario.RunAsync(projector, cancellation.Token));
@@ -124,7 +126,10 @@ public sealed class ScenarioDrainTests
         }
     }
 
-    sealed class CancelAfterPassCheckpointStore(IProjectionCheckpointStore inner, CancellationTokenSource cancellation)
+    sealed class CancelAfterPassCheckpointStore(
+        IProjectionCheckpointStore inner,
+        CancellationTokenSource cancellation,
+        Func<bool> passCompleted)
         : IProjectionCheckpointStore, IConditionalProjectionCheckpointStore
     {
         public ValueTask<ProjectionCheckpoint> LoadAsync(CheckpointIdentity identity, CancellationToken ct = default)
@@ -138,7 +143,7 @@ public sealed class ScenarioDrainTests
         {
             await inner.SaveAsync(identity, checkpoint, ct);
 
-            if (checkpoint.Cursor.ToString() == "4096")
+            if (passCompleted())
                 cancellation.Cancel();
         }
 
@@ -154,7 +159,7 @@ public sealed class ScenarioDrainTests
 
             await conditional.SaveAsync(identity, expected, checkpoint, ct);
 
-            if (checkpoint.Cursor.ToString() == "4096")
+            if (passCompleted())
                 cancellation.Cancel();
         }
     }
@@ -260,7 +265,10 @@ public sealed class ScenarioDrainTests
         }
     }
 
-    sealed class CancelAfterPassStore(IProjectionStore inner, CancellationTokenSource cancellation) : IProjectionStore
+    sealed class CancelAfterPassStore(
+        IProjectionStore inner,
+        CancellationTokenSource cancellation,
+        Func<bool> passCompleted) : IProjectionStore
     {
         public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(
             CheckpointIdentity identity,
@@ -272,15 +280,18 @@ public sealed class ScenarioDrainTests
             ProjectionBatchContext context,
             CancellationToken ct = default
         )
-            => new Batch(await inner.BeginAsync(context, ct), cancellation);
+            => new Batch(await inner.BeginAsync(context, ct), cancellation, passCompleted);
 
-        sealed class Batch(IProjectionBatch innerBatch, CancellationTokenSource cancellation) : IProjectionBatch
+        sealed class Batch(
+            IProjectionBatch innerBatch,
+            CancellationTokenSource cancellation,
+            Func<bool> passCompleted) : IProjectionBatch
         {
             public async ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
             {
                 await innerBatch.CommitAsync(checkpoint, ct);
 
-                if (checkpoint.Cursor.ToString() == "4096")
+                if (passCompleted())
                     cancellation.Cancel();
             }
 

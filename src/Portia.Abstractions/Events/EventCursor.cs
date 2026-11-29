@@ -4,6 +4,10 @@ namespace Cntryl.Portia;
 ///     An opaque position returned by an event reader and supplied unchanged when resuming or starting at
 ///     the tail of the same pattern.
 /// </summary>
+/// <remarks>
+///     A reader binds its cursors to the pattern that issued them and raises
+///     <see cref="InvalidEventCursorException" /> for one it cannot resume.
+/// </remarks>
 public readonly record struct EventCursor
 {
     /// <summary>Creates a cursor from a backend-owned token.</summary>

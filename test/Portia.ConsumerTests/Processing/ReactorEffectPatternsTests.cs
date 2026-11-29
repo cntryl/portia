@@ -23,8 +23,8 @@ public sealed class ReactorEffectPatternsTests
         Assert.Equal(ProjectionCheckpoint.Start,
             await checkpoints.LoadAsync(new CheckpointIdentity(reactor.Name, reactor.Pattern), TestContext.Current.CancellationToken));
         bus.Outcome = Result.Success;
-        Assert.Equal("1",
-            (await new ReactorRunner(store).RunAsync(reactor, ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken)).Cursor.ToString());
+        Assert.Equal(await store.CursorAfterAsync(reactor.Pattern, 1),
+            (await new ReactorRunner(store).RunAsync(reactor, ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken)).Cursor);
     }
 
     [Fact]
@@ -76,7 +76,7 @@ public sealed class ReactorEffectPatternsTests
         Assert.IsType<ProcessorFailureException>(firstFailure);
         Assert.Equal(ProjectionCheckpoint.Start, unknownCheckpoint);
         Assert.Equal(0, resolvedBeforeReplay);
-        Assert.Equal("1", resolvedCheckpoint.Cursor.ToString());
+        Assert.Equal(await store.CursorAfterAsync(reactor.Pattern, 1), resolvedCheckpoint.Cursor);
         Assert.Single(participant.RejectedOrders);
         Assert.Equal(1, participant.CommittedRefusals);
         Assert.Contains(trigger.Metadata.EventId, participant.RejectedOrders);

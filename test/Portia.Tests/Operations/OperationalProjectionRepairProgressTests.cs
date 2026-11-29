@@ -34,7 +34,7 @@ public sealed partial class OperationalProjectionTests
             new ProbeProjector(native), ProjectionCheckpoint.Start,
             session.BoundOptions(ProjectionRunOptions.Default), TestContext.Current.CancellationToken).AsTask());
 
-        Assert.Equal("2", native.Checkpoint.Cursor.Value);
+        Assert.Equal(await OperationalExecutionTests.TailAsync(events), native.Checkpoint.Cursor.Value);
         Assert.Equal(2, native.Changes);
         Assert.Equal("running", (await api.VerifyRepairAsync(administrator, Target, first.Id, TestContext.Current.CancellationToken)).Status);
         native.AfterCommit = null;
@@ -64,7 +64,8 @@ public sealed partial class OperationalProjectionTests
         var ct = TestContext.Current.CancellationToken;
         var journal = new MemoryOperationalStore();
         var native = new NativeStore();
-        var runner = new ProjectorRunner(await OperationalExecutionTests.EventsAsync());
+        var events = await OperationalExecutionTests.EventsAsync();
+        var runner = new ProjectorRunner(events);
         var topology = new EmptyApplicationTopology();
         var options = new OperationalOptions();
         var session = new OperationalSession(journal, options, topology, TimeProvider.System);
@@ -90,7 +91,7 @@ public sealed partial class OperationalProjectionTests
 
         // Assert
         Assert.IsType<ProcessorFailureException>(result);
-        Assert.Equal("2", native.Checkpoint.Cursor.Value);
+        Assert.Equal(await OperationalExecutionTests.TailAsync(events), native.Checkpoint.Cursor.Value);
         Assert.Equal(2, native.Changes);
         Assert.Equal(OperationalRepairStatuses.Indeterminate, repair.Status);
     }

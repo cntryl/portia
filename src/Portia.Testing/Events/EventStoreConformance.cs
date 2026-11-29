@@ -30,6 +30,7 @@ public static class EventStoreConformance
         await VerifyConflictLeavesStreamUnchangedAsync(probe, expected, ct).ConfigureAwait(false);
         await VerifyConcurrentAppendsConflictAsync(probe, expected, ct).ConfigureAwait(false);
         await VerifyPatternReadCoversStreamsAsync(probe, expected, ct).ConfigureAwait(false);
+        await VerifyUnreadableCursorsRejectedAsync(probe, ct).ConfigureAwait(false);
     }
 
     static async ValueTask VerifyEmptyStreamAsync(IEventStoreConformanceProbe probe, CancellationToken ct)
@@ -330,6 +331,91 @@ public static class EventStoreConformance
             throw new ConformanceViolationException("A tail cursor did not return exactly the records committed after tail discovery.");
 
         expected.Verify(afterAppend, "tail cursor resume");
+    }
+
+    // Runs last: it resets the probe to prove that a cursor for discarded history is rejected.
+    static async ValueTask VerifyUnreadableCursorsRejectedAsync(IEventStoreConformanceProbe probe, CancellationToken ct)
+    {
+        var store = await probe.OpenAsync(ct).ConfigureAwait(false);
+        var area = EventStreamPattern.ForPattern(probe.Realm, probe.Area);
+        var otherArea = EventStreamPattern.ForPattern(probe.Realm, probe.Area + "-other");
+        var realm = EventStreamPattern.ForPattern(probe.Realm);
+        var resource = EventStreamPattern.ForPattern(probe.Realm, probe.Area, "ordered");
+        var areaTail = await RequireIssuedTailAsync(store, area, ct).ConfigureAwait(false);
+        var resourceTail = await RequireIssuedTailAsync(store, resource, ct).ConfigureAwait(false);
+
+        await RequireCursorRejectionAsync(store, area, new EventCursor("not-a-portia-cursor"),
+            "a malformed cursor", ct).ConfigureAwait(false);
+        await RequireCursorRejectionAsync(store, area, new EventCursor("1"),
+            "a bare numeric cursor that no reader issued for this pattern", ct).ConfigureAwait(false);
+        await RequireCursorRejectionAsync(store, otherArea, areaTail,
+            "a cursor issued for another area", ct).ConfigureAwait(false);
+        await RequireCursorRejectionAsync(store, realm, areaTail,
+            "an area cursor at realm scope", ct).ConfigureAwait(false);
+        await RequireCursorRejectionAsync(store, area, resourceTail,
+            "a resource cursor at area scope", ct).ConfigureAwait(false);
+
+        var foreign = new InMemoryEventStore();
+        await foreign.AppendAsync(Stream(probe, "foreign"), 0, [Event(Uuid.CreateVersion4(), 1)], ct)
+            .ConfigureAwait(false);
+        var foreignTail = await RequireIssuedTailAsync(foreign, area, ct).ConfigureAwait(false);
+
+        await RequireCursorRejectionAsync(store, area, foreignTail,
+            "a cursor issued by another store", ct).ConfigureAwait(false);
+
+        // A probe whose reset keeps durable history cannot prove this case, so it is checked only
+        // when the reset empties the pattern the cursor was issued for.
+        await probe.ResetAsync(ct).ConfigureAwait(false);
+        var reset = await probe.OpenAsync(ct).ConfigureAwait(false);
+
+        if ((await ReadAsync(reset, area, EventCursor.Start, ct).ConfigureAwait(false)).Count == 0)
+            await RequireCursorRejectionAsync(reset, area, areaTail,
+                "a cursor for history that is no longer retained", ct).ConfigureAwait(false);
+    }
+
+    static async ValueTask<EventCursor> RequireIssuedTailAsync(
+        IEventStore store,
+        EventStreamPattern pattern,
+        CancellationToken ct
+    )
+    {
+        var tail = await store.GetTailCursorAsync(pattern, ct).ConfigureAwait(false);
+
+        if (tail == EventCursor.Start)
+            throw new ConformanceViolationException(
+                $"The tail cursor for non-empty pattern '{pattern}' was the start cursor.");
+
+        return tail;
+    }
+
+    static async ValueTask RequireCursorRejectionAsync(
+        IEventStore store,
+        EventStreamPattern pattern,
+        EventCursor cursor,
+        string description,
+        CancellationToken ct
+    )
+    {
+        Exception? failure = null;
+
+        try
+        {
+            await foreach (var _ in store.ReadAsync(pattern, cursor, ct).ConfigureAwait(false))
+            {
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            failure = ex;
+        }
+
+        if (failure is null)
+            throw new ConformanceViolationException(
+                $"A pattern read for '{pattern}' accepted {description}; it must raise {nameof(InvalidEventCursorException)}.");
+
+        if (failure is not InvalidEventCursorException)
+            throw new ConformanceViolationException(
+                $"A pattern read for '{pattern}' given {description} raised {failure.GetType().Name}; it must raise {nameof(InvalidEventCursorException)}.");
     }
 
     static EventStreamAddress Stream(IEventStoreConformanceProbe probe, string resource) =>

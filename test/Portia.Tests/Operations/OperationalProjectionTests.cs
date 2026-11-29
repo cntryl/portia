@@ -28,7 +28,7 @@ public sealed partial class OperationalProjectionTests
         Assert.Equal(ProcessorFailureStage.Disposing, failure.Stage);
         Assert.Equal("committed_cleanup_failed", Assert.Single(session.State.Attempts).Outcome);
         Assert.Equal(1, session.State.ConsecutiveFailures);
-        Assert.Equal("2", native.Checkpoint.Cursor.Value);
+        Assert.Equal(await OperationalExecutionTests.TailAsync(events), native.Checkpoint.Cursor.Value);
         Assert.Equal(2, native.Changes);
         var api = new PortiaOperations(TestOperationalAuthorizer.Configuration(), journal, new OperationalOptions(),
             new EmptyApplicationTopology(), new TestOperationalAuthorizer(), null);
@@ -76,7 +76,7 @@ public sealed partial class OperationalProjectionTests
         Assert.True(await resumed.PrepareAsync(native.Checkpoint, TestContext.Current.CancellationToken));
         _ = await new ProjectorRunner(events).RunAsync(resumed, new ProbeProjector(native), native.Checkpoint, ct: TestContext.Current.CancellationToken);
         Assert.Equal(2, native.Changes);
-        Assert.Equal("2", native.Checkpoint.Cursor.Value);
+        Assert.Equal(await OperationalExecutionTests.TailAsync(events), native.Checkpoint.Cursor.Value);
         Assert.Equal("indeterminate", Assert.Single(resumed.State.Attempts).Outcome);
     }
 
@@ -103,8 +103,8 @@ public sealed partial class OperationalProjectionTests
         var attempt = Assert.Single(session.State.Attempts);
         Assert.Equal(OperationalAttemptOutcomes.Indeterminate, attempt.Outcome);
         Assert.Equal(ProjectionCheckpoint.Start.Cursor.Value, attempt.ExpectedCheckpoint);
-        Assert.Equal("2", attempt.NextCheckpoint);
-        Assert.Equal("2", native.Checkpoint.Cursor.Value);
+        Assert.Equal(await OperationalExecutionTests.TailAsync(events), attempt.NextCheckpoint);
+        Assert.Equal(await OperationalExecutionTests.TailAsync(events), native.Checkpoint.Cursor.Value);
         Assert.Equal(2, native.Changes);
     }
 
@@ -130,7 +130,7 @@ public sealed partial class OperationalProjectionTests
         var failure = Assert.IsType<ProcessorFailureException>(exception);
         Assert.Equal(ProcessorFailureStage.Committing, failure.Stage);
         Assert.Equal(native.Checkpoint, failure.Checkpoint);
-        Assert.Equal("2", native.Checkpoint.Cursor.Value);
+        Assert.Equal(await OperationalExecutionTests.TailAsync(events), native.Checkpoint.Cursor.Value);
     }
 
     /// <summary>Lazy checkpoint loading must not resurrect an interrupted unit from before native progress.</summary>

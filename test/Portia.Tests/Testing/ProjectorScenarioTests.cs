@@ -25,7 +25,7 @@ public sealed class ProjectorScenarioTests
         Assert.Equal(ids, users);
         var checkpoint =
             await scenario.Store.LoadCheckpointAsync(new CheckpointIdentity(projector.Name, projector.Pattern), TestContext.Current.CancellationToken);
-        Assert.Equal(count.ToString(System.Globalization.CultureInfo.InvariantCulture), checkpoint.Cursor.ToString());
+        Assert.NotEqual(ProjectionCheckpoint.Start, checkpoint);
         await scenario.RunAsync(projector, TestContext.Current.CancellationToken);
         Assert.Equal(ids, users);
     }

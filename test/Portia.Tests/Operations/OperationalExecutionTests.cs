@@ -45,7 +45,7 @@ public sealed partial class OperationalExecutionTests
         effects.Fail = false;
         var committed = await new ReactorRunner(events).RunPassAsync(restarted, Reactor(journal, effects),
             ProjectionCheckpoint.Start, restarted.BoundOptions(ProjectionRunOptions.Default), TestContext.Current.CancellationToken);
-        Assert.Equal("2", committed.Cursor.Value);
+        Assert.Equal(await TailAsync(events), committed.Cursor.Value);
         Assert.Equal(2, effects.Ids.Count);
         Assert.Equal(4, effects.Executions.Distinct().Count());
         var verification = await api.VerifyRepairAsync(agent, Target, plan.Id, TestContext.Current.CancellationToken);
@@ -310,6 +310,9 @@ public sealed partial class OperationalExecutionTests
         reactor.BindWorkload(new WorkloadIdentity(Target.Processor), Target.Processor);
         return reactor;
     }
+
+    internal static async Task<string?> TailAsync(InMemoryEventStore events) =>
+        (await events.GetTailCursorAsync(EventStreamPattern.ForPattern("test", "operational"))).Value;
 
     internal static async Task<InMemoryEventStore> EventsAsync()
     {

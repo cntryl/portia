@@ -150,7 +150,10 @@ passes within that run. Cancellation and suffix failures propagate and preserve 
 checkpoint. A fake application repository does not gain rollback semantics from the scenario helper.
 
 Event-store conformance compares the original appended concrete payload and complete metadata
-against stream reads, stream-offset resumes, pattern reads, and every issued cursor resume. Seeds
+against stream reads, stream-offset resumes, pattern reads, and every issued cursor resume. It also
+requires `InvalidEventCursorException`, and no other failure, for a malformed cursor, an unbound
+offset, a cursor issued for another area or scope, and a cursor issued by another store. When the
+probe's reset discards history, it requires the same failure for a cursor issued before the reset. Seeds
 include UTC timestamps, identities, correlation/causation, execution/actor attribution, and an audit
 record. These exercised round-trip, ordering, isolation, and append-conflict checks do not establish
 crash durability or atomicity under untested failure injection.
