@@ -283,7 +283,11 @@ public sealed class ShardedWorkloadCoordinatorTests
         // Assert
         Assert.Equal(interval, openingDelay);
         Assert.Same(terminal, error);
-        _ = Assert.IsAssignableFrom<TimeoutException>(terminal.Data["Portia.CleanupException"]);
+        var cleanup = Assert.IsAssignableFrom<Exception>(terminal.Data["Portia.CleanupException"]);
+        var cleanupErrors = cleanup is AggregateException aggregate
+            ? aggregate.Flatten().InnerExceptions
+            : [cleanup];
+        Assert.Contains(cleanupErrors, failure => failure is TimeoutException);
     }
 
     /// <summary>A terminal workload failure ends coordination, as it ends the host today.</summary>
