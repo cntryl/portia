@@ -40,6 +40,41 @@ public sealed class SingleProcessWorkloadCoordinatorTests
         _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
     }
 
+    /// <summary>A synchronous startup block cannot prevent sibling workloads from starting.</summary>
+    [Fact]
+    public async Task ShouldStartEveryWorkloadGivenOneCallbackBlocksSynchronously()
+    {
+        // Arrange
+        var coordinator = new SingleProcessWorkloadCoordinator(TimeSpan.FromMilliseconds(10));
+        WorkloadIdentity[] workloads = [new("first"), new("second")];
+        var starts = 0;
+        using var release = new ManualResetEventSlim();
+        using var lifetime = new CancellationTokenSource();
+        var run = coordinator.RunAsync(() => workloads, (_, _) =>
+        {
+            _ = Interlocked.Increment(ref starts);
+            release.Wait(CancellationToken.None);
+            return Task.CompletedTask;
+        }, lifetime.Token);
+
+        // Act
+        var error = await Record.ExceptionAsync(async () =>
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+
+            while (Volatile.Read(ref starts) < workloads.Length)
+                await Task.Delay(10, timeout.Token);
+        });
+
+        // Assert
+        release.Set();
+        await lifetime.CancelAsync();
+        _ = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(3),
+            TestContext.Current.CancellationToken));
+        Assert.Null(error);
+        Assert.Equal(workloads.Length, Volatile.Read(ref starts));
+    }
+
     /// <summary>
     ///     A per-tenant workload only appears once its tenant does, so ownership has to be reconciled
     ///     after start rather than captured once from the opening snapshot.
@@ -174,6 +209,54 @@ public sealed class SingleProcessWorkloadCoordinatorTests
         var cancellation = Assert.IsAssignableFrom<OperationCanceledException>(error);
         Assert.Equal("The workload's own operation was cancelled.", cancellation.Message);
         Assert.Equal(1, Volatile.Read(ref starts));
+    }
+
+    /// <summary>A removed workload that ignores cancellation cannot hold single-process coordination forever.</summary>
+    [Fact]
+    public async Task ShouldBoundCleanupGivenRemovedWorkloadIgnoringCancellation()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var interval = TimeSpan.FromHours(1);
+        var stopTimeout = TimeSpan.FromMinutes(5);
+        var coordinator = new SingleProcessWorkloadCoordinator(interval, clock);
+        var workload = new WorkloadIdentity("stuck");
+        WorkloadIdentity[] snapshot = [workload];
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var lifetime = new CancellationTokenSource();
+        var run = coordinator.RunAsync(() => Volatile.Read(ref snapshot), async (_, _) =>
+        {
+            started.TrySetResult();
+            await release.Task;
+        }, lifetime.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        var openingDelay = await clock.WaitForDelayAsync(lifetime.Token);
+        Exception? error;
+
+        // Act
+        try
+        {
+            Volatile.Write(ref snapshot, []);
+            clock.Advance(interval);
+            var cleanupDelay = await clock.WaitForDelayAsync(lifetime.Token)
+                .WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+            clock.Advance(cleanupDelay);
+            error = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(3),
+                TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            release.TrySetResult();
+            await lifetime.CancelAsync();
+            _ = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(3),
+                TestContext.Current.CancellationToken));
+        }
+
+        // Assert
+        Assert.Equal(interval, openingDelay);
+        var timeout = Assert.IsAssignableFrom<TimeoutException>(error);
+        Assert.Contains(workload.Name, timeout.Message, StringComparison.Ordinal);
     }
 
     /// <summary>

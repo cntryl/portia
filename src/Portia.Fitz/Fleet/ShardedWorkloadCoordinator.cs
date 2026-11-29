@@ -48,6 +48,7 @@ sealed class ShardedWorkloadCoordinator(
     {
         var running = new Dictionary<WorkloadIdentity, Running>();
         var stopping = new List<Running>();
+        Exception? terminal = null;
 
         try
         {
@@ -61,10 +62,10 @@ sealed class ShardedWorkloadCoordinator(
                         continue;
 
                     _ = running.Remove(identity);
-                    await current.CancelAsync().ConfigureAwait(false);
                     stopping.Add(current);
                 }
 
+                await CancelAsync([.. stopping]).ConfigureAwait(false);
 
                 foreach (var stopped in stopping.Where(item => item.Execution.IsCompleted).ToArray())
                 {
@@ -83,8 +84,8 @@ sealed class ShardedWorkloadCoordinator(
                             continue;
 
                         // A workload returns only when cancelled or failed; a terminal failure ends coordination.
-                        if (current.Execution.Exception?.InnerException is WorkloadFailureException terminal)
-                            ExceptionDispatchInfo.Capture(terminal).Throw();
+                        if (current.Execution.Exception?.InnerException is WorkloadFailureException terminalWorkload)
+                            ExceptionDispatchInfo.Capture(terminalWorkload).Throw();
 
                         if (current.RestartAt is null)
                         {
@@ -113,16 +114,83 @@ sealed class ShardedWorkloadCoordinator(
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
         }
+        catch (Exception failure)
+        {
+            terminal = failure;
+        }
+
+
+        try
+        {
+            stopping.AddRange(running.Values);
+            await StopAsync([.. stopping]).ConfigureAwait(false);
+        }
+        catch (Exception cleanup)
+        {
+            if (terminal is null)
+                terminal = cleanup;
+            else if (!ReferenceEquals(terminal, cleanup))
+                ProcessorFailureException.RecordCleanup(terminal, cleanup);
+        }
+
+        foreach (var current in stopping.Where(item => item.StopAsync().IsCompleted))
+            current.Dispose();
+
+        if (terminal is not null)
+            ExceptionDispatchInfo.Capture(terminal).Throw();
+    }
+
+    async Task CancelAsync(Running[] runs)
+    {
+        if (runs.Length == 0)
+            return;
+
+        try
+        {
+            await Task.WhenAll(runs.Select(item => item.CancelAsync())).WaitAsync(
+                options.PartitionStopTimeout, _clock).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            throw new WorkloadTerminationTimeoutException(
+                [.. runs.Select(item => item.Identity)], options.PartitionStopTimeout);
+        }
+    }
+
+    async Task StopAsync(Running[] runs)
+    {
+        if (runs.Length == 0)
+            return;
+
+        try
+        {
+            await Task.WhenAll(runs.Select(item => item.StopAsync())).WaitAsync(
+                options.PartitionStopTimeout, _clock).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            foreach (var run in runs)
+                _ = ObserveLateAsync(run);
+
+            throw new WorkloadTerminationTimeoutException(
+                [.. runs.Select(item => item.Identity)], options.PartitionStopTimeout);
+        }
+    }
+
+    static async Task ObserveLateAsync(Running run)
+    {
+        try
+        {
+            await run.StopAsync().ConfigureAwait(false);
+        }
+        catch (Exception failure)
+        {
+            PortiaTelemetry.RecordRunnerFault(nameof(ShardedWorkloadCoordinator),
+                RunnerFaultStage.Cleanup, failure);
+        }
         finally
         {
-            foreach (var current in running.Values)
-                await current.CancelAsync().ConfigureAwait(false);
-
-            stopping.AddRange(running.Values);
-            await Task.WhenAll(stopping.Select(item => item.Observed)).ConfigureAwait(false);
-
-            foreach (var current in stopping)
-                current.Dispose();
+            run.Dispose();
         }
     }
 
@@ -134,7 +202,8 @@ sealed class ShardedWorkloadCoordinator(
     )
     {
         var lifetime = CancellationTokenSource.CreateLinkedTokenSource(shard);
-        return new Running(Task.Run(() => run(identity, lifetime.Token), CancellationToken.None), lifetime, attempt);
+        return new Running(identity, Task.Run(() => run(identity, lifetime.Token), CancellationToken.None), lifetime,
+            attempt);
     }
 
     // Restarts back off like lease competition: doubling to a ceiling with the upper half randomized.
@@ -145,19 +214,40 @@ sealed class ShardedWorkloadCoordinator(
         return TimeSpan.FromTicks(ceiling / 2 + Random.Shared.NextInt64(ceiling / 2));
     }
 
-    sealed class Running(Task execution, CancellationTokenSource lifetime, int attempt) : IDisposable
+    sealed class Running : IDisposable
     {
-        internal Task Execution { get; } = execution;
-        internal int Attempt { get; } = attempt;
+        readonly CancellationTokenSource _lifetime;
+        readonly Lazy<Task> _stop;
+        readonly Lazy<Task> _stopping;
+
+        internal Running(
+            WorkloadIdentity identity,
+            Task execution,
+            CancellationTokenSource lifetime,
+            int attempt
+        )
+        {
+            Identity = identity;
+            Execution = execution;
+            Attempt = attempt;
+            _lifetime = lifetime;
+            _stopping = new(() => Task.Run(() => _lifetime.CancelAsync()));
+            _stop = new(() => Task.WhenAll(CancelAsync(), Observed));
+        }
+
+        internal WorkloadIdentity Identity { get; }
+        internal Task Execution { get; }
+        internal int Attempt { get; }
         internal DateTimeOffset? RestartAt { get; set; }
 
         // Stopping observes the outcome; a fault while stopping was already reported or is cleanup.
         internal Task Observed => Execution.ContinueWith(static _ => { }, CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
-        internal Task CancelAsync() => lifetime.CancelAsync();
+        internal Task CancelAsync() => _stopping.Value;
+        internal Task StopAsync() => _stop.Value;
 
-        public void Dispose() => lifetime.Dispose();
+        public void Dispose() => _lifetime.Dispose();
     }
 
     /// <summary>Groups the owned workloads by shard, recomputed only when the owned set changes.</summary>
