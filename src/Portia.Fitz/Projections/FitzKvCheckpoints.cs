@@ -66,12 +66,26 @@ static class FitzKvCheckpoints
         CancellationToken ct
     )
     {
-        await using var tx = await BeginAsync(client, route, KvMode.ReadOnly, "Checkpoint", identity, ct)
-            .ConfigureAwait(false);
-        var result = await tx.GetAsync(Key(identity), ct).ConfigureAwait(false);
+        var result = await GetAsync(client, route, Key(identity), ct).ConfigureAwait(false);
         return result is KvFound { Value: var resultBytes }
             ? new ProjectionCheckpoint(Decode(resultBytes.Span))
             : ProjectionCheckpoint.Start;
+    }
+
+    /// <summary>Reads one committed KV value in a batched call.</summary>
+    public static async Task<KvGetResult> GetAsync(
+        IKvClient client,
+        string route,
+        ReadOnlyMemory<byte> key,
+        CancellationToken ct
+    )
+    {
+        var results = await client.GetBatchAsync([new KvGetBatchRequest(route, key)], ct).ConfigureAwait(false);
+
+        if (results.Count != 1)
+            throw new InvalidDataException("Fitz returned an invalid number of results for one batched KV read.");
+
+        return results[0];
     }
 
     /// <summary>

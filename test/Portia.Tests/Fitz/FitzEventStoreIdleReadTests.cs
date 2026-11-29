@@ -75,7 +75,11 @@ public sealed class FitzEventStoreIdleReadTests
         }
 
         public Task<StreamMetadata> MetadataAsync(string route, CancellationToken ct = default) =>
-            throw new NotSupportedException();
+            Task.FromResult(new StreamMetadata(0, 0, 0)
+            {
+                Scope = StreamMetadataScope.Unknown,
+                IsSupported = false
+            });
 
         public Task<IStreamSession> BeginAsync(
             string route,

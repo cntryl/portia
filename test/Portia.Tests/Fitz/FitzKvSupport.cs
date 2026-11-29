@@ -13,6 +13,8 @@ sealed class FakeKvClient : IKvClient
 
     public List<FakeKvTransaction> Transactions { get; } = [];
 
+    public List<int> BatchRequestCounts { get; } = [];
+
     public Exception? PutFailure { get; set; }
 
     public Exception? GetFailure { get; set; }
@@ -53,6 +55,24 @@ sealed class FakeKvClient : IKvClient
         var transaction = new FakeKvTransaction(this, route, mode);
         Transactions.Add(transaction);
         return Task.FromResult<IKvTransaction>(transaction);
+    }
+
+    public async Task<IReadOnlyList<KvGetResult>> GetBatchAsync(
+        IReadOnlyList<KvGetBatchRequest> requests,
+        CancellationToken cancellationToken = default
+    )
+    {
+        BatchRequestCounts.Add(requests.Count);
+        var results = new List<KvGetResult>(requests.Count);
+
+        foreach (var request in requests)
+        {
+            await using var transaction = await BeginAsync(request.Route, KvMode.ReadOnly, cancellationToken)
+                .ConfigureAwait(false);
+            results.Add(await transaction.GetAsync(request.Key, cancellationToken).ConfigureAwait(false));
+        }
+
+        return results;
     }
 
     public Task<KvSubscription> SubscribeAsync(string pattern, CancellationToken cancellationToken = default) =>

@@ -110,6 +110,30 @@ public sealed class FitzEventStoreProgressTests
         Assert.Empty(client.Reads);
     }
 
+    /// <summary>A pattern tail uses broker metadata without replaying retained events.</summary>
+    [Fact]
+    public async Task ShouldReturnPatternTailGivenPatternMetadata()
+    {
+        // Arrange
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders");
+        var metadata = new StreamMetadata(0, 0, 0)
+        {
+            Scope = StreamMetadataScope.Area,
+            NextOffset = 1025,
+            IsSupported = true
+        };
+        var client = new ProgressClient(Page(false), metadata);
+        var store = Store(client);
+
+        // Act
+        var tail = await store.GetTailCursorAsync(pattern, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(Cursor(pattern, 1025), tail);
+        Assert.Equal(pattern.ToString(), Assert.Single(client.MetadataRoutes));
+        Assert.Empty(client.Reads);
+    }
+
     /// <summary>A realm tail scans bounded pages without deserializing event bodies.</summary>
     [Fact]
     public async Task ShouldReachRealmTailGivenMultipleReadPages()
@@ -270,6 +294,32 @@ public sealed class FitzEventStoreProgressTests
         Assert.False(progress.IsCaughtUp);
         Assert.Equal((pattern.ToString(), position, 1024UL), Assert.Single(client.Reads));
         Assert.Equal(256UL * 1024, Assert.Single(client.ByteBudgets));
+    }
+
+    /// <summary>Pattern metadata supplies the source head while a bounded read verifies its backlog.</summary>
+    [Fact]
+    public async Task ShouldUseMetadataAndBoundedRecordsGivenPatternProgress()
+    {
+        // Arrange
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders");
+        var metadata = new StreamMetadata(0, 0, 0)
+        {
+            Scope = StreamMetadataScope.Area,
+            NextOffset = 12,
+            IsSupported = true
+        };
+        var client = new ProgressClient(Page(false, Item(3, 10, 30), Item(4, 11, 31)), metadata);
+
+        // Act
+        var progress = await Store(client).GetProgressAsync(pattern, Cursor(pattern, 10),
+            TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(Cursor(pattern, 12), progress.SourcePosition);
+        Assert.Equal(2UL, progress.PendingEvents);
+        Assert.Equal(2UL, progress.PendingEventsLowerBound);
+        Assert.False(progress.IsCaughtUp);
+        Assert.Equal((pattern.ToString(), 10UL, 2UL), Assert.Single(client.Reads));
     }
 
     /// <summary>An unexhausted page proves a lower bound without inventing a total backlog or head.</summary>
@@ -629,7 +679,11 @@ public sealed class FitzEventStoreProgressTests
         {
             ct.ThrowIfCancellationRequested();
             MetadataRoutes.Add(route);
-            return Task.FromResult(metadata ?? throw new InvalidOperationException("Unexpected metadata call."));
+            return Task.FromResult(metadata ?? new StreamMetadata(0, 0, 0)
+            {
+                Scope = StreamMetadataScope.Unknown,
+                IsSupported = false
+            });
         }
 
         public Task<IStreamSession> BeginAsync(
@@ -664,7 +718,11 @@ public sealed class FitzEventStoreProgressTests
         }
 
         public Task<StreamMetadata> MetadataAsync(string route, CancellationToken ct = default) =>
-            throw new NotSupportedException();
+            Task.FromResult(new StreamMetadata(0, 0, 0)
+            {
+                Scope = StreamMetadataScope.Unknown,
+                IsSupported = false
+            });
 
         public Task<IStreamSession> BeginAsync(
             string route,

@@ -25,10 +25,9 @@ public sealed class FitzOperationalStore : IOperationalStore, IOperationalReacti
         CancellationToken ct = default
     )
     {
-        var identity = target.Identity;
-        await using var tx = await _client.BeginAsync(FitzKvCheckpoints.WorkloadRoute(_route, identity),
-            KvMode.ReadOnly, ct).ConfigureAwait(false);
-        return await ReadStateAsync(tx, target, ct).ConfigureAwait(false);
+        var result = await FitzKvCheckpoints.GetAsync(
+            _client, FitzKvCheckpoints.WorkloadRoute(_route, target.Identity), Key(target), ct).ConfigureAwait(false);
+        return DecodeState(result, target);
     }
 
     /// <inheritdoc />
@@ -40,20 +39,26 @@ public sealed class FitzOperationalStore : IOperationalStore, IOperationalReacti
         ArgumentNullException.ThrowIfNull(scope);
         scope.Validate();
         OperationalTarget[] targets;
-        await using (var tx = await _client.BeginAsync(IndexRoute(scope), KvMode.ReadOnly, ct).ConfigureAwait(false))
-        {
-            var value = await tx.GetAsync(IndexKey(scope), ct).ConfigureAwait(false);
-            targets = value is KvFound { Value: var valueBytes }
-                ? JsonSerializer.Deserialize(valueBytes.Span,
-                    FitzJsonContext.Default.OperationalTargetArray)!
-                : [];
-        }
+        var indexResult = await FitzKvCheckpoints.GetAsync(_client, IndexRoute(scope), IndexKey(scope), ct)
+            .ConfigureAwait(false);
+        targets = indexResult is KvFound { Value: var valueBytes }
+            ? JsonSerializer.Deserialize(valueBytes.Span,
+                FitzJsonContext.Default.OperationalTargetArray)!
+            : [];
+
+        var matching = targets.Where(t => t.Scope == scope).ToArray();
+        var results = await _client.GetBatchAsync(matching.Select(target =>
+                new KvGetBatchRequest(FitzKvCheckpoints.WorkloadRoute(_route, target.Identity), Key(target))).ToArray(), ct)
+            .ConfigureAwait(false);
+
+        if (results.Count != matching.Length)
+            throw new InvalidDataException("Fitz returned an invalid number of results for the operational state batch.");
 
         var states = new List<OperationalProcessorState>();
 
-        foreach (var target in targets.Where(t => t.Scope == scope))
+        for (var index = 0; index < matching.Length; index++)
         {
-            if (await ReadAsync(target, ct).ConfigureAwait(false) is { } state)
+            if (DecodeState(results[index], matching[index]) is { } state)
                 states.Add(state);
         }
 
@@ -178,8 +183,10 @@ public sealed class FitzOperationalStore : IOperationalStore, IOperationalReacti
         OperationalTarget target,
         CancellationToken ct
     )
+        => DecodeState(await tx.GetAsync(Key(target), ct).ConfigureAwait(false), target);
+
+    static OperationalProcessorState? DecodeState(KvGetResult value, OperationalTarget target)
     {
-        var value = await tx.GetAsync(Key(target), ct).ConfigureAwait(false);
         var state = value is KvFound { Value: var valueBytes }
             ? JsonSerializer.Deserialize(valueBytes.Span,
                 FitzJsonContext.Default.OperationalProcessorState)
