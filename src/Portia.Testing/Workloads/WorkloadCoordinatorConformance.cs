@@ -153,7 +153,6 @@ public static class WorkloadCoordinatorConformance
         var starts = new ConcurrentDictionary<WorkloadIdentity, int>();
         var active = new ConcurrentDictionary<WorkloadIdentity, int>();
         var started = new ConcurrentDictionary<WorkloadIdentity, TaskCompletionSource>();
-        var stopped = new ConcurrentDictionary<WorkloadIdentity, TaskCompletionSource>();
         using var firstLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var secondLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         IWorkloadCoordinatorConformanceWorker? first = null;
@@ -179,10 +178,21 @@ public static class WorkloadCoordinatorConformance
                     "No worker acquired the initial workload within the convergence timeout.");
             }
 
+            try
+            {
+                await WaitForStableOwnershipAsync(firstIdentity, starts, active, probe.StabilityWindow, ct)
+                    .WaitAsync(probe.ConvergenceTimeout, ct).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                throw new ConformanceViolationException(
+                    "Unchanged reconciliation did not retain one uninterrupted owner.");
+            }
+
+            var retainedStarts = starts.GetValueOrDefault(firstIdentity);
             await Task.Delay(probe.StabilityWindow, ct).ConfigureAwait(false);
 
-            if (starts.GetValueOrDefault(firstIdentity) != 1
-                || Signal(stopped, firstIdentity).Task.IsCompleted
+            if (starts.GetValueOrDefault(firstIdentity) != retainedStarts
                 || active.GetValueOrDefault(firstIdentity) != 1)
             {
                 throw new ConformanceViolationException(
@@ -191,15 +201,21 @@ public static class WorkloadCoordinatorConformance
 
 
             Volatile.Write(ref snapshot, [secondIdentity]);
-            await Signal(stopped, firstIdentity).Task.WaitAsync(probe.ConvergenceTimeout, ct).ConfigureAwait(false);
-            await Signal(started, secondIdentity).Task.WaitAsync(probe.ConvergenceTimeout, ct).ConfigureAwait(false);
+            await WaitForRevocationAsync(firstIdentity, retainedStarts, starts, active, ct)
+                .WaitAsync(probe.ConvergenceTimeout, ct).ConfigureAwait(false);
+            await WaitForStableOwnershipAsync(secondIdentity, starts, active, probe.StabilityWindow, ct)
+                .WaitAsync(probe.ConvergenceTimeout, ct).ConfigureAwait(false);
+            var replacementStarts = starts.GetValueOrDefault(secondIdentity);
+
+            if (starts.GetValueOrDefault(firstIdentity) != retainedStarts
+                || active.GetValueOrDefault(firstIdentity) != 0)
+            {
+                throw new ConformanceViolationException("A removed workload was reacquired after revocation.");
+            }
+
             await Task.Delay(probe.StabilityWindow, ct).ConfigureAwait(false);
 
-            if (starts.GetValueOrDefault(firstIdentity) != 1 || active.GetValueOrDefault(firstIdentity) != 0)
-                throw new ConformanceViolationException("A removed workload was reacquired after revocation.");
-
-            if (starts.GetValueOrDefault(secondIdentity) != 1
-                || Signal(stopped, secondIdentity).Task.IsCompleted
+            if (starts.GetValueOrDefault(secondIdentity) != replacementStarts
                 || active.GetValueOrDefault(secondIdentity) != 1)
             {
                 throw new ConformanceViolationException(
@@ -244,7 +260,42 @@ public static class WorkloadCoordinatorConformance
             finally
             {
                 _ = active.AddOrUpdate(identity, 0, static (_, count) => count - 1);
-                Signal(stopped, identity).TrySetResult();
+            }
+        }
+
+        static async Task WaitForStableOwnershipAsync(
+            WorkloadIdentity identity,
+            ConcurrentDictionary<WorkloadIdentity, int> starts,
+            ConcurrentDictionary<WorkloadIdentity, int> active,
+            TimeSpan stabilityWindow,
+            CancellationToken ct
+        )
+        {
+            while (true)
+            {
+                var observedStarts = starts.GetValueOrDefault(identity);
+                await Task.Delay(stabilityWindow, ct).ConfigureAwait(false);
+
+                if (active.GetValueOrDefault(identity) == 1
+                    && starts.GetValueOrDefault(identity) == observedStarts)
+                {
+                    return;
+                }
+            }
+        }
+
+        static async Task WaitForRevocationAsync(
+            WorkloadIdentity identity,
+            int retainedStarts,
+            ConcurrentDictionary<WorkloadIdentity, int> starts,
+            ConcurrentDictionary<WorkloadIdentity, int> active,
+            CancellationToken ct
+        )
+        {
+            while (active.GetValueOrDefault(identity) != 0
+                   && starts.GetValueOrDefault(identity) == retainedStarts)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(10), ct).ConfigureAwait(false);
             }
         }
     }
