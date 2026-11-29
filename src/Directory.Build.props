@@ -16,12 +16,14 @@
     <Copyright>Copyright 2026 cntryl</Copyright>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>branding/cntryl-cat-stack-black.png</PackageIcon>
     <PackageOutputPath>$(MSBuildThisFileDirectory)../artifacts/packages</PackageOutputPath>
     <IsAotCompatible Condition="'$(MSBuildProjectName)' != 'Portia.Generators' and '$(MSBuildProjectName)' != 'Portia.AspNetCore.Generators' and '$(MSBuildProjectName)' != 'Portia.CodeFixes'">true</IsAotCompatible>
     <WarningsAsErrors>$(WarningsAsErrors);CS1591</WarningsAsErrors>
   </PropertyGroup>
 
   <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)../branding/cntryl-cat-stack-black.png" Pack="true" PackagePath="branding/" Visible="false"/>
     <None Include="$(MSBuildThisFileDirectory)../README.md" Pack="true" PackagePath="/"/>
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all"/>
   </ItemGroup>
