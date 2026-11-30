@@ -63,9 +63,9 @@ alerts are as breaking to change as an API.
 - Explicit shared-library roles keep file, namespace, and dependency checks without forcing
   a Common/Core/Api/Worker name.
 
-## Unreleased
+## 0.17.3
 
-- Update Cntryl.Cassie to 0.4.1 and the Cntryl.Fitz package family to 4.5.2,
+- Update Cntryl.Cassie to 0.4.2 and the Cntryl.Fitz package family to 4.5.3,
   bringing Portia the newly published database and messaging instrumentation updates.
 
 ### Added
