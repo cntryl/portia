@@ -81,7 +81,9 @@ public abstract record DomainEvent
             CorrelationId = attribution.CorrelationId,
             CausationId = attribution.CausationId,
             ExecutionId = attribution.ExecutionId,
-            Actor = attribution.Actor
+            Actor = attribution.Actor,
+            TraceParent = attribution.TraceParent,
+            TraceState = attribution.TraceState
         };
     }
 

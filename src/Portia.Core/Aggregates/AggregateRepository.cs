@@ -69,7 +69,12 @@ sealed class AggregateRepository(IEventStore store) : IAggregateReader, IAggrega
         IExecutionContext context,
         CancellationToken ct = default
     )
-        where TAggregate : Aggregate => SaveCoreAsync(aggregate, EventAttribution.FromContext(context), ct);
+        where TAggregate : Aggregate
+    {
+        var trace = System.Diagnostics.Activity.Current;
+        var attribution = EventAttribution.FromContext(context, trace?.Id, trace?.TraceStateString);
+        return SaveCoreAsync(aggregate, attribution, ct);
+    }
 
     async ValueTask SaveCoreAsync<TAggregate>(TAggregate aggregate, EventAttribution attribution, CancellationToken ct)
         where TAggregate : Aggregate

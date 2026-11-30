@@ -27,4 +27,10 @@ public sealed record DomainEventMetadata(
 
     /// <summary>Gets the stable producing actor, without credentials or claims.</summary>
     public ActorAttribution? Actor { get; init; }
+
+    /// <summary>Gets the W3C trace parent stored with the event, when trace capture is available.</summary>
+    public string? TraceParent { get; init; }
+
+    /// <summary>Gets the optional W3C trace state stored with the event.</summary>
+    public string? TraceState { get; init; }
 }
