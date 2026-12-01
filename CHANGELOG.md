@@ -4,6 +4,28 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.17.4
+
+### Added
+
+- Core can be split into layer projects named `{App}.Core.{Layer}`. They are Core projects without
+  setting a role, and may reference other Core projects of the same application. Projects ending in
+  `.Tests` or `.Testing` are test projects without `IsTestProject`.
+- `PORTIA215` warns when a host references a Core layer with `Hosting/*HostingExtensions` but never
+  calls them. `PORTIA216` warns when one feature is declared in two Core projects.
+- A feature named after another language's reserved word, such as `Shared`, no longer trips CA1716
+  on its feature namespaces.
+
+### Changed
+
+- Outbound email accepts up to 7 MiB of combined attachment content, up from 5 MiB. Base64 makes
+  that about 9.8 MB, within Azure Communication Services' default 10 MB request and SES's 40 MB
+  message.
+- Source generators do much less work on large projects: contract metadata is held once per JSON
+  context, unrelated attributes and method bodies are no longer bound, and referenced events are
+  discovered per file. The registration interceptor now references the metadata factory emitted
+  for each `[PortiaJsonContext]` instead of inlining a second copy of its metadata.
+
 ## 0.17.1
 
 - Update the Fitz .NET dependencies to 4.5.1. Pattern progress and tail reads use broker metadata,
