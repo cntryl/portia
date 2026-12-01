@@ -6,8 +6,12 @@ namespace Cntryl.Portia.Communications;
 /// <summary>An immutable file attached to one outbound <see cref="MailMessage"/>.</summary>
 public sealed class MailAttachment
 {
-    /// <summary>The largest content snapshot accepted for one attachment.</summary>
-    public const int MaximumContentBytes = 5 * 1024 * 1024;
+    /// <summary>The largest content snapshot accepted for one attachment, before provider encoding.</summary>
+    /// <remarks>
+    ///     Base64 adds a third, so 7 MiB encodes to about 9.8 MB: within the 10 MB request that Azure Communication
+    ///     Services accepts by default, and the 40 MB message that SES accepts.
+    /// </remarks>
+    public const int MaximumContentBytes = 7 * 1024 * 1024;
 
     /// <summary>Creates an attachment by taking an owned snapshot of its content.</summary>
     /// <param name="fileName">A display filename without directory components.</param>

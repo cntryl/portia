@@ -1,1 +1,5 @@
 #nullable enable
+*REMOVED*const Cntryl.Portia.Communications.MailAttachment.MaximumContentBytes = 5242880 -> int
+*REMOVED*const Cntryl.Portia.Communications.MailMessage.MaximumAttachmentBytes = 5242880 -> int
+const Cntryl.Portia.Communications.MailAttachment.MaximumContentBytes = 7340032 -> int
+const Cntryl.Portia.Communications.MailMessage.MaximumAttachmentBytes = 7340032 -> int

@@ -32,9 +32,12 @@ It throws when the message certainly did not reach the provider:
 Recipients and content never appear in exceptions, `ToString()` output or outcomes. Provider error text is not
 repeated because it can name recipients.
 
-`MailMessage.Attachments` accepts up to eight immutable `MailAttachment` snapshots, with at most 5 MiB of combined
+`MailMessage.Attachments` accepts up to eight immutable `MailAttachment` snapshots, with at most 7 MiB of combined
 unencoded content. Each attachment has a single filename, a concrete MIME type and nonempty bytes. Azure Communication
-Services and SES receive native attachment parts. The limit applies before provider encoding. Messages with
+Services and SES receive native attachment parts. The limit applies before provider encoding: base64 adds about a
+third, so 7 MiB of content becomes about 9.8 MB, within the 10 MB request Azure Communication Services accepts by
+default and the 40 MB message SES accepts. Keep large bodies in mind near the limit; a provider that refuses a
+message's size rejects it. Messages with
 attachments follow the same send outcome and tracking rules described above.
 
 ## Tracking a send
