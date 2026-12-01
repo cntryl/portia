@@ -86,7 +86,7 @@ static class ReferencedEventNames
     // is shared by every generator, so a file is walked once. Keeping a pipeline entry per type reference
     // instead held hundreds of megabytes in each generator of a feature project, nearly all of it for
     // names that are no event.
-    static readonly ConditionalWeakTable<SyntaxTree, Dictionary<string, List<TextSpan>>> ByTree = new();
+    static readonly ConditionalWeakTable<SyntaxTree, Dictionary<string, TextSpan[]>> ByTree = new();
 
     // The types a file names that are declared outside this compilation and whose simple name is a referenced
     // event's. One call covers a whole file: the transform of a pipeline over compilation units.
@@ -127,7 +127,7 @@ static class ReferencedEventNames
         }
     }
 
-    static Dictionary<string, List<TextSpan>> Read(SyntaxTree tree)
+    static Dictionary<string, TextSpan[]> Read(SyntaxTree tree)
     {
         var spans = new Dictionary<string, List<TextSpan>>(StringComparer.Ordinal);
 
@@ -144,13 +144,23 @@ static class ReferencedEventNames
                 _ => string.Empty
             };
 
+            // A missing identifier in incomplete code names nothing and has no span to find again.
+            if (name.Length == 0)
+                continue;
+
             if (!spans.TryGetValue(name, out var found))
                 spans.Add(name, found = []);
 
             found.Add(node.Span);
         }
 
-        return spans;
+        // The index lives as long as its tree, so it keeps exactly-sized arrays, not growable lists.
+        var index = new Dictionary<string, TextSpan[]>(spans.Count, StringComparer.Ordinal);
+
+        foreach (var named in spans)
+            index.Add(named.Key, [.. named.Value]);
+
+        return index;
     }
 
     static Func<string, bool> Create(Compilation compilation)

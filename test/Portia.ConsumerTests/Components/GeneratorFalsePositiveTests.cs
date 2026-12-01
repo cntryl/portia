@@ -326,6 +326,13 @@ public sealed class GeneratorFalsePositiveTests
     [InlineData("return new Contracts.UsedEvent(\"x\").Value.Length;", true)]
     [InlineData("int Local<UsedEvent>(UsedEvent used) => 0; return Local(0);", false)]
     [InlineData("return new Shadow.UsedEvent().Size;", false)]
+    [InlineData("var UsedEvent = Shadow.Instance; return UsedEvent.Size;", false)]
+    [InlineData("return value is UsedEvent used ? used.Value.Length : 0;", true)]
+    [InlineData("return value switch { UsedEvent used => used.Value.Length, _ => 0 };", true)]
+    [InlineData("foreach (UsedEvent used in new UsedEvent[0]) return 1; return 0;", true)]
+    [InlineData("try { return 0; } catch (System.Exception) when (value is UsedEvent) { return 1; }", true)]
+    [InlineData("return System.Linq.Enumerable.Count(System.Linq.Enumerable.OfType<UsedEvent>(new object[0]));", true)]
+    [InlineData("return nameof(UsedEvent).Length;", false)]
     public void ShouldRegisterReferencedEventsGivenTypeNamedInsideMethodBody(string body, bool referenced)
     {
         // Arrange
@@ -340,7 +347,11 @@ public sealed class GeneratorFalsePositiveTests
                        using Cntryl.Portia;
                        using Contracts;
                        using Microsoft.Extensions.DependencyInjection;
-                       public static class Shadow { public sealed class UsedEvent { public int Size => 0; } }
+                       public static class Shadow
+                       {
+                           public static readonly UsedEvent Instance = new();
+                           public sealed class UsedEvent { public int Size => 0; }
+                       }
                        public static class Composition
                        {
                            public static void Add(IServiceCollection services) => services.AddPortia();

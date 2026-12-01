@@ -280,6 +280,45 @@ public sealed class GeneratorCacheModelTests
         Assert.Equal(1, Assert.Single(emissions.Select(MetadataBodies)));
     }
 
+    [Fact]
+    public void ShouldEmitEachContextOwnMetadataGivenTwoJsonContextsSharingARoot()
+    {
+        // Arrange
+        const string source = """
+                              using Cntryl.Portia;
+                              using System.ComponentModel.DataAnnotations;
+                              using System.Text.Json.Serialization;
+                              public sealed record Shared([property: Required] string Name);
+                              public sealed record OnlyFirst([property: Required] string Name);
+                              public sealed record OnlySecond([property: Required] string Name);
+                              [PortiaJsonContext, JsonSerializable(typeof(Shared)), JsonSerializable(typeof(OnlyFirst))]
+                              public partial class FirstContext : JsonSerializerContext;
+                              [PortiaJsonContext, JsonSerializable(typeof(OnlySecond)), JsonSerializable(typeof(Shared))]
+                              public partial class SecondContext : JsonSerializerContext;
+                              """;
+
+        // Act
+        var generated = GeneratorCompilation.GeneratedSource(source, new JsonRootMarkerGenerator());
+
+        // Assert
+        var roots = generated.Split('\n').Where(line => line.StartsWith("[assembly:", StringComparison.Ordinal))
+            .Select(line => line.Split("typeof(")[1].Split(')')[0] + " in " + line.Split("typeof(")[2].Split(')')[0])
+            .ToArray();
+        Assert.Equal(
+        [
+            "global::OnlyFirst in global::FirstContext", "global::OnlySecond in global::SecondContext",
+            "global::Shared in global::FirstContext", "global::Shared in global::SecondContext"
+        ], roots);
+        var factories = generated.Split("public static class PortiaJsonContextFactory_").Skip(1).ToArray();
+        Assert.Equal(2, factories.Length);
+        Assert.Contains("new global::FirstContext(options)", factories[0], StringComparison.Ordinal);
+        Assert.Contains("typeof(global::OnlyFirst)", factories[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("typeof(global::OnlySecond)", factories[0], StringComparison.Ordinal);
+        Assert.Contains("new global::SecondContext(options)", factories[1], StringComparison.Ordinal);
+        Assert.Contains("typeof(global::OnlySecond)", factories[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("typeof(global::OnlyFirst)", factories[1], StringComparison.Ordinal);
+    }
+
     // How many string slots reachable from a cache model hold generated contract metadata.
     static int MetadataBodies(object? model)
     {
