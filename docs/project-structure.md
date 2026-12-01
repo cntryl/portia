@@ -195,7 +195,7 @@ enable the convention once in the application's shared `Directory.Build.props`:
 
 The package exports the project directory, project name, root namespace, and `IsTestProject` to
 Roslyn. Application project names end in `.Common`, `.Core`, `.Api`, `.Worker`, `.Mcp`, `.Host`, or `.Shared`;
-a name containing `.Core.`, such as `Shop.Core.Billing`, is a Core layer. Use `portia_project_role` or
+any other name containing `.Core.`, such as `Shop.Core.Billing`, is a Core layer. Use `portia_project_role` or
 `PortiaProjectRole` for other names. Test projects set `IsTestProject=true` or end in `.Tests` or
 `.Testing`; filename and namespace checks still apply to them, while application role, dependency,
 and business-component checks do not. Generated source is excluded. Folder

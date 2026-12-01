@@ -54,6 +54,26 @@ public sealed class LayeredCoreAnalyzerTests
         Assert.Contains("Helper.cs", misplaced.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("Contoso.Core.Api")]
+    [InlineData("Contoso.Core.Worker")]
+    [InlineData("Contoso.Core.Mcp")]
+    [InlineData("Contoso.Core.Host")]
+    public void ShouldKeepHostRoleGivenApplicationNamedWithCore(string project)
+    {
+        // Arrange
+        (string, string)[] files =
+        [
+            ("Endpoints/OrderEndpoints.cs", $"namespace {project}.Endpoints; public static class OrderEndpoints;")
+        ];
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze(project, new ApplicationStructureAnalyzer(), files);
+
+        // Assert
+        Assert.Empty(diagnostics);
+    }
+
     [Fact]
     public void ShouldTrackRegistrationsGivenLayerNamedAfterCore()
     {
@@ -150,6 +170,7 @@ public sealed class LayeredCoreAnalyzerTests
     [InlineData("services.AddShopBilling();", false)]
     [InlineData("BillingHostingExtensions.AddShopBilling(services);", false)]
     [InlineData("services.AddShopBillingSchema();", false)]
+    [InlineData("System.Func<object, object> add = BillingHostingExtensions.AddShopBilling; add(services);", false)]
     [InlineData("", true)]
     public void ShouldRequireLayerHostingGivenHostReferencingLayer(string call, bool reported)
     {

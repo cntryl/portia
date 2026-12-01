@@ -26,11 +26,15 @@ sealed class ApplicationProject(
     public string ApplicationName { get; } = CoreLayerApplication(name)
                                              ?? (name.Contains('.') ? name.Substring(0, name.LastIndexOf('.')) : name);
 
-    // The application a Core layer belongs to, from a project or assembly name such as Shop.Core.Billing.
+    // The application a Core layer belongs to, from a project or assembly name such as Shop.Core.Billing. A name
+    // that ends in a role names that role, even when the application's own name contains Core: Contoso.Core.Api.
     public static string? CoreLayerApplication(string name)
     {
         var core = name.IndexOf(".Core.", StringComparison.Ordinal);
-        return core > 0 ? name.Substring(0, core) : null;
+        return core > 0 && name.Split('.').Last() is not ("Common" or "Core" or "Api" or "Worker" or "Mcp" or "Host"
+            or "Shared" or "Tests" or "Testing")
+            ? name.Substring(0, core)
+            : null;
     }
 
     public static ApplicationProject? From(AnalyzerConfigOptionsProvider options)

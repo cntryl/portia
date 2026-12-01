@@ -87,14 +87,22 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 
             if (calledTypes is not null)
             {
+                // A method group composes a layer as surely as a call. Only a static *HostingExtensions class can
+                // be a layer's, so other calls are never formatted.
                 start.RegisterOperationAction(operation =>
                 {
-                    var invoked = ((IInvocationOperation)operation.Operation).TargetMethod;
-                    var type = (invoked.ReducedFrom ?? invoked).ContainingType;
+                    var target = operation.Operation switch
+                    {
+                        IInvocationOperation invocation => invocation.TargetMethod,
+                        IMethodReferenceOperation reference => reference.Method,
+                        _ => null
+                    };
+                    var type = (target?.ReducedFrom ?? target)?.ContainingType;
 
-                    if (type.ContainingAssembly is { } assembly)
+                    if (type is { IsStatic: true, ContainingAssembly: { } assembly }
+                        && type.Name.EndsWith("HostingExtensions", StringComparison.Ordinal))
                         calledTypes.TryAdd((assembly.Name, CoreLayers.MetadataName(type)), 0);
-                }, OperationKind.Invocation);
+                }, OperationKind.Invocation, OperationKind.MethodReference);
             }
 
 
