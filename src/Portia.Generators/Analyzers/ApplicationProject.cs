@@ -15,9 +15,23 @@ sealed class ApplicationProject(
 {
     public string Name { get; } = name;
     public string RootNamespace { get; } = rootNamespace;
-    public bool IsTest { get; } = isTest;
-    public string Role { get; } = explicitRole ?? name.Split('.').Last();
-    public string ApplicationName { get; } = name.Contains('.') ? name.Substring(0, name.LastIndexOf('.')) : name;
+
+    // A project named for tests or test fixtures is held to filename and namespace rules only, like one that sets
+    // IsTestProject; an explicit role says otherwise.
+    public bool IsTest { get; } = isTest || explicitRole is null && name.Split('.').Last() is "Tests" or "Testing";
+
+    // A large application splits Core into layers named {App}.Core.{Layer}; each one is a Core project.
+    public string Role { get; } = explicitRole ?? (CoreLayerApplication(name) is null ? name.Split('.').Last() : "Core");
+
+    public string ApplicationName { get; } = CoreLayerApplication(name)
+                                             ?? (name.Contains('.') ? name.Substring(0, name.LastIndexOf('.')) : name);
+
+    // The application a Core layer belongs to, from a project or assembly name such as Shop.Core.Billing.
+    public static string? CoreLayerApplication(string name)
+    {
+        var core = name.IndexOf(".Core.", StringComparison.Ordinal);
+        return core > 0 ? name.Substring(0, core) : null;
+    }
 
     public static ApplicationProject? From(AnalyzerConfigOptionsProvider options)
     {
