@@ -310,6 +310,162 @@ public sealed class GeneratorFalsePositiveTests
         Assert.Contains("Contracts.UsedEvent", generated, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("var made = new UsedEvent(\"x\"); return made.Value.Length;", true)]
+    [InlineData("UsedEvent? held = null; return held is null ? 0 : 1;", true)]
+    [InlineData("var list = new System.Collections.Generic.List<UsedEvent>(); return list.Count;", true)]
+    [InlineData("return ((UsedEvent)value).Value.Length;", true)]
+    [InlineData("return value is UsedEvent ? 1 : 0;", true)]
+    [InlineData("return value is UsedEvent { Value: \"x\" } ? 1 : 0;", true)]
+    [InlineData("return (value as UsedEvent)?.Value.Length ?? 0;", true)]
+    [InlineData("return typeof(UsedEvent).Name.Length;", true)]
+    [InlineData("return default(UsedEvent) is null ? 0 : 1;", true)]
+    [InlineData("System.Func<UsedEvent, int> length = used => used.Value.Length; return length(null!);", true)]
+    [InlineData("int Local<T>() => 0; return Local<UsedEvent>();", true)]
+    [InlineData("int Local(UsedEvent used) => used.Value.Length; return Local(null!);", true)]
+    [InlineData("return new Contracts.UsedEvent(\"x\").Value.Length;", true)]
+    [InlineData("int Local<UsedEvent>(UsedEvent used) => 0; return Local(0);", false)]
+    [InlineData("return new Shadow.UsedEvent().Size;", false)]
+    public void ShouldRegisterReferencedEventsGivenTypeNamedInsideMethodBody(string body, bool referenced)
+    {
+        // Arrange
+        var contracts = GeneratorCompilation.Reference("""
+                                                       using Cntryl.Portia;
+                                                       namespace Contracts;
+                                                       [Discriminator("used.event", 1)]
+                                                       public sealed record UsedEvent(string Value) : DomainEvent;
+                                                       """);
+        var source = $$"""
+                       #nullable enable
+                       using Cntryl.Portia;
+                       using Contracts;
+                       using Microsoft.Extensions.DependencyInjection;
+                       public static class Shadow { public sealed class UsedEvent { public int Size => 0; } }
+                       public static class Composition
+                       {
+                           public static void Add(IServiceCollection services) => services.AddPortia();
+                           public static int Classify(object value) { {{body}} }
+                       }
+                       """;
+
+        // Act
+        var registered = GeneratorCompilation.GeneratedSource(source, [contracts],
+            new RegistrationCallInterceptorGenerator());
+        var cataloged = GeneratorCompilation.Diagnostics(source + """
+
+            [Discriminator("used.event", 1)] public sealed record Clash : DomainEvent;
+            """, [contracts], new DomainEventCatalogGenerator());
+
+        // Assert
+        Assert.Equal(referenced, registered.Contains("Contracts.UsedEvent", StringComparison.Ordinal));
+        Assert.Equal(referenced, cataloged.Any(diagnostic => diagnostic.Id == "PORTIA023"));
+    }
+
+    [Theory]
+    [InlineData(typeof(RegistrationCallInterceptorGenerator))]
+    [InlineData(typeof(DomainEventCatalogGenerator))]
+    public void ShouldNotBindMethodBodyGivenReferencedEventNamedInStatement(Type generator)
+    {
+        // Arrange
+        const int statements = 2000;
+        var contracts = GeneratorCompilation.Reference("""
+                                                       using Cntryl.Portia;
+                                                       namespace Contracts;
+                                                       [Discriminator("used.event", 1)]
+                                                       public sealed record UsedEvent(string Value) : DomainEvent;
+                                                       """);
+        var options = new CSharpParseOptions(LanguageVersion.Preview);
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            .Append(typeof(Aggregate).Assembly.Location).Distinct(StringComparer.Ordinal)
+            .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path)).Append(contracts).ToArray();
+
+        // Compilations share the symbols of their references only while one of them is alive; a collected
+        // one would make the next run reload framework metadata inside the measurement.
+        var alive = new List<object>();
+
+        long Allocated(string reference)
+        {
+            var source = "using Contracts;\npublic static class Work {\n" +
+                         "public static int Run(System.Collections.Generic.List<string> names, object value) {\n" +
+                         "var total = 0;\n" + reference + "\n" + string.Concat(Enumerable.Repeat(
+                             "total += System.Math.Max(total, names.Count) + names[0].Length;\n", statements)) +
+                         "return total; } }";
+            var compilation = CSharpCompilation.Create("Bodies",
+                [CSharpSyntaxTree.ParseText(source, options, "Work.cs",
+                    cancellationToken: TestContext.Current.CancellationToken)],
+                references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
+                    nullableContextOptions: NullableContextOptions.Enable));
+            alive.Add(compilation);
+            return GeneratorCompilation.Allocated((IIncrementalGenerator)Activator.CreateInstance(generator)!,
+                compilation, TestContext.Current.CancellationToken);
+        }
+
+        _ = Allocated("total += value is UsedEvent ? 1 : 0;");
+        var plain = Allocated("total += value is string ? 1 : 0;");
+
+        // Act
+        var referencing = Allocated("total += value is UsedEvent ? 1 : 0;");
+
+        // Assert
+        // Asking for the type of a name written in a statement binds and flow-analyzes the whole method.
+        // A feature project names events in most handler bodies, so discovery bound most of the project.
+        var perStatement = (referencing - plain) / statements;
+        Assert.True(perStatement < 500, $"One event reference cost {perStatement} bytes per statement in its method.");
+        GC.KeepAlive(alive);
+    }
+
+    [Theory]
+    [InlineData(typeof(RegistrationCallInterceptorGenerator))]
+    [InlineData(typeof(DomainEventCatalogGenerator))]
+    public void ShouldNotTrackTypeReferencesGivenNamesThatAreNotReferencedEvents(Type generator)
+    {
+        // Arrange
+        const int statements = 4000;
+        var contracts = GeneratorCompilation.Reference("""
+                                                       using Cntryl.Portia;
+                                                       namespace Contracts;
+                                                       [Discriminator("used.event", 1)]
+                                                       public sealed record UsedEvent(string Value) : DomainEvent;
+                                                       """);
+        var options = new CSharpParseOptions(LanguageVersion.Preview);
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            .Append(typeof(Aggregate).Assembly.Location).Distinct(StringComparer.Ordinal)
+            .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path)).Append(contracts).ToArray();
+
+        // Compilations share the symbols of their references only while one of them is alive; a collected
+        // one would make the next run reload framework metadata inside the measurement.
+        var alive = new List<object>();
+
+        long Allocated(string type)
+        {
+            var source = "using System;\nusing Contracts;\npublic static class Work {\n" +
+                         "public static long Run(long seed) {\nvar total = seed;\n" + string.Concat(
+                             Enumerable.Repeat("total += (" + type + ")total;\n", statements)) +
+                         "return total; } }";
+            var compilation = CSharpCompilation.Create("References",
+                [CSharpSyntaxTree.ParseText(source, options, "Work.cs",
+                    cancellationToken: TestContext.Current.CancellationToken)],
+                references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            alive.Add(compilation);
+            return GeneratorCompilation.Allocated((IIncrementalGenerator)Activator.CreateInstance(generator)!,
+                compilation, TestContext.Current.CancellationToken);
+        }
+
+        _ = Allocated("Int64");
+        // A keyword type is never a candidate, so it measures the same walk without any tracked reference.
+        var keyword = Allocated("long");
+
+        // Act
+        var named = Allocated("Int64");
+
+        // Assert
+        // Every type reference was a cached pipeline entry, whatever it named: hundreds of megabytes held
+        // by each generator for the life of a feature project's compiler.
+        var perReference = (named - keyword) / statements;
+        Assert.True(perReference < 64, $"Each type reference that names no event cost {perReference} bytes.");
+        GC.KeepAlive(alive);
+    }
+
     [Fact]
     public void ShouldNotCrashCatalogGivenUpcasterSplitAcrossFiles()
     {

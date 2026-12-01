@@ -15,7 +15,7 @@ static class RequiredWhenShape
                 Matches(parameter, property)) is { } associated)
             attributes = attributes.Concat(associated.GetAttributes());
 
-        return attributes.Where(attribute => attribute.AttributeClass?.ToDisplayString() == AttributeName);
+        return attributes.Where(attribute => SymbolNames.Is(attribute, AttributeName));
     }
 
     internal sealed record Conditional(string Selector, string Value);
@@ -61,8 +61,7 @@ static class RequiredWhenShape
         var constructors = type.InstanceConstructors.Where(ctor => ctor.DeclaredAccessibility == Accessibility.Public)
             .ToArray();
         return constructors.FirstOrDefault(ctor => ctor.GetAttributes().Any(candidate =>
-                          candidate.AttributeClass?.ToDisplayString() ==
-                          "System.Text.Json.Serialization.JsonConstructorAttribute"))
+                          SymbolNames.Is(candidate, "System.Text.Json.Serialization.JsonConstructorAttribute")))
                       ?? (constructors.Length == 1 ? constructors[0] : null);
     }
 }

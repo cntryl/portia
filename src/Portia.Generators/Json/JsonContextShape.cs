@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -68,8 +69,7 @@ static class JsonContextShape
 
 
             if (requiredMembers && !applicable[0].GetAttributes().Any(attribute =>
-                    attribute.AttributeClass?.ToDisplayString()
-                    == "System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute"))
+                    attribute.AttributeClass?.ToDisplayString() == "System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute"))
                 return
                     "the options constructor must set required members; use SetsRequiredMembers after initializing them";
 
@@ -100,8 +100,7 @@ static class JsonContextShape
 
 
             if (allowUnrootedGeneratedContext || symbol.GetAttributes().Any(attribute =>
-                    attribute.AttributeClass?.ToDisplayString() ==
-                    "System.Text.Json.Serialization.JsonSerializableAttribute"
+                    attribute.AttributeClass?.ToDisplayString() == "System.Text.Json.Serialization.JsonSerializableAttribute"
                     && attribute.ConstructorArguments.FirstOrDefault().Value is ITypeSymbol))
                 return null;
 
@@ -110,5 +109,17 @@ static class JsonContextShape
 
         return
             "provide an accessible constructor accepting JsonSerializerOptions, or a partial context for System.Text.Json generation";
+    }
+
+    // The class JsonRootMarkerGenerator emits for a context that declares roots; registrations name it too.
+    // Length-delimited assembly identity and full context name, encoded as UTF-16 hex: injective,
+    // deterministic and valid as a C# identifier, even for escaped/Unicode identifiers.
+    public static string FactoryName(INamedTypeSymbol context)
+    {
+        var assembly = context.ContainingAssembly.Identity.ToString();
+        var type = context.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var identity = assembly.Length.ToString(CultureInfo.InvariantCulture) + ":" + assembly + type;
+        return "PortiaJsonContextFactory_" + string.Concat(identity.Select(character =>
+            ((int)character).ToString("X4", CultureInfo.InvariantCulture)));
     }
 }

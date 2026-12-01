@@ -238,6 +238,68 @@ public sealed class GeneratorCacheModelTests
     }
 
     [Fact]
+    public void ShouldHoldContractMetadataOncePerContextGivenSeveralJsonRoots()
+    {
+        // Arrange
+        const string source = """
+                              using Cntryl.Portia;
+                              using System.ComponentModel.DataAnnotations;
+                              using System.Text.Json.Serialization;
+                              public sealed record First([property: Required] string Name);
+                              public sealed record Second([property: Required] string Name);
+                              public sealed record Third([property: Required] string Name);
+                              [PortiaJsonContext]
+                              [JsonSerializable(typeof(First))]
+                              [JsonSerializable(typeof(Second))]
+                              [JsonSerializable(typeof(Third))]
+                              public partial class ExampleContext : JsonSerializerContext;
+                              """;
+        var options = new CSharpParseOptions(LanguageVersion.Preview);
+        var tree = CSharpSyntaxTree.ParseText(source, options, "Example.cs",
+            cancellationToken: TestContext.Current.CancellationToken);
+        var compilation = CSharpCompilation.Create("GeneratorCache", [tree], References(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create([new JsonRootMarkerGenerator().AsSourceGenerator()],
+            parseOptions: options, driverOptions: new GeneratorDriverOptions(default, true));
+
+        // Act
+        driver = driver.RunGenerators(compilation, TestContext.Current.CancellationToken);
+        var result = driver.GetRunResult().Results.Single();
+        var contexts = result.TrackedSteps["PortiaJsonRootContexts"].SelectMany(step => step.Outputs)
+            .Select(output => output.Value).ToArray();
+        var emissions = result.TrackedSteps["PortiaJsonRootEmission"].SelectMany(step => step.Outputs)
+            .Select(output => output.Value).ToArray();
+
+        // Assert
+        // Record equality hashes every string a cache model holds, so a metadata body repeated on each
+        // root is hashed once per root: quadratic in the size of a contract project.
+        var generated = result.GeneratedSources.Single().SourceText.ToString();
+        Assert.Equal(3, generated.Split("PortiaJsonRootAttribute(").Length - 1);
+        Assert.Contains("typeof(global::Third)", generated, StringComparison.Ordinal);
+        Assert.Equal(1, Assert.Single(contexts.Select(MetadataBodies)));
+        Assert.Equal(1, Assert.Single(emissions.Select(MetadataBodies)));
+    }
+
+    // How many string slots reachable from a cache model hold generated contract metadata.
+    static int MetadataBodies(object? model)
+    {
+        switch (model)
+        {
+            case null:
+                return 0;
+            case string text:
+                return text.Contains("PortiaContractMetadata(", StringComparison.Ordinal) ? 1 : 0;
+            case System.Collections.IEnumerable items:
+                return items.Cast<object?>().Sum(MetadataBodies);
+        }
+
+        return model.GetType().Assembly != typeof(JsonRootMarkerGenerator).Assembly
+            ? 0
+            : model.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                .Sum(field => MetadataBodies(field.GetValue(model)));
+    }
+
+    [Fact]
     public void ShouldReuseJsonRootEmissionGivenRootAttributeReorderingWhenSemanticRootsChange()
     {
         // Arrange

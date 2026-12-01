@@ -9,6 +9,21 @@ namespace Cntryl.Portia.Consumer;
 
 static class GeneratorCompilation
 {
+    // Bytes the calling thread allocates running a generator once. Roslyn holds the nodes of long statement
+    // lists weakly and rebuilds the ones a collection drops, which would add an arbitrary share of the tree
+    // to the measurement. Every node is therefore built and held first, so the run only finds them.
+    public static long Allocated(IIncrementalGenerator generator, CSharpCompilation compilation, CancellationToken ct)
+    {
+        var driver = CSharpGeneratorDriver.Create([generator.AsSourceGenerator()],
+            parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options);
+        var nodes = compilation.SyntaxTrees.SelectMany(tree => tree.GetRoot(ct).DescendantNodesAndSelf()).ToList();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        _ = driver.RunGenerators(compilation, ct);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        GC.KeepAlive(nodes);
+        return allocated;
+    }
+
     public static IReadOnlyList<Diagnostic> WarningsAsErrorsDiagnostics(string source)
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Latest);
