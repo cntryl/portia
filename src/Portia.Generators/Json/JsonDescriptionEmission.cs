@@ -53,11 +53,11 @@ static class JsonDescriptionEmission
 
     internal static string Body(IEnumerable<ITypeSymbol> roots)
     {
-        var (outerNames, outerAttributes) = (_typeNames, _attributes);
+        var (outerNames, outerAttributes) = (TypeNameCache, AttributeCache);
         var names = new Dictionary<ITypeSymbol, string>(SymbolEqualityComparer.Default);
         var attributes = new Dictionary<ISymbol, AttributeData[]>(SymbolEqualityComparer.Default);
-        _typeNames ??= names;
-        _attributes ??= attributes;
+        TypeNameCache ??= names;
+        AttributeCache ??= attributes;
 
         try
         {
@@ -65,7 +65,7 @@ static class JsonDescriptionEmission
         }
         finally
         {
-            (_typeNames, _attributes) = (outerNames, outerAttributes);
+            (TypeNameCache, AttributeCache) = (outerNames, outerAttributes);
         }
     }
 
@@ -343,11 +343,11 @@ static class JsonDescriptionEmission
 
     // A contract graph names the same few types at every member, and formatting one costs about a kilobyte.
     // Names are kept for the walk in progress only: symbols must not outlive their compilation.
-    [ThreadStatic] static Dictionary<ITypeSymbol, string>? _typeNames;
+    [ThreadStatic] static Dictionary<ITypeSymbol, string>? TypeNameCache;
 
     static string Type(ITypeSymbol type)
     {
-        if (_typeNames is not { } names)
+        if (TypeNameCache is not { } names)
             return Format(type);
 
         if (!names.TryGetValue(type, out var name))
@@ -377,11 +377,11 @@ static class JsonDescriptionEmission
 
     // Every fact about a member starts from its attributes, including those its constructor parameter and
     // overridden property supply. They are gathered once per symbol for the walk in progress.
-    [ThreadStatic] static Dictionary<ISymbol, AttributeData[]>? _attributes;
+    [ThreadStatic] static Dictionary<ISymbol, AttributeData[]>? AttributeCache;
 
     static IEnumerable<AttributeData> Attributes(ISymbol symbol)
     {
-        if (_attributes is not { } gathered)
+        if (AttributeCache is not { } gathered)
             return Gather(symbol);
 
         if (!gathered.TryGetValue(symbol, out var attributes))
