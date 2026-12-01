@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Text;
 
 namespace Cntryl.Portia;
 
@@ -34,6 +35,33 @@ static class SyntaxFilters
         _ => false
     };
 
+    // The type a reference from IsTypeReference names. Asking the semantic model about syntax inside a method
+    // binds and flow-analyzes the entire method, and a feature project names events in most handler bodies.
+    // A name is instead bound on its own, in the scope at its position; anything that does not resolve to a
+    // type that way is asked about in place, so the answer is the one the compiler gives.
+    public static ITypeSymbol? ReferencedType(SemanticModel model, TypeSyntax type)
+    {
+        if (!InMethodBody(type))
+            return model.GetTypeInfo(type).Type;
+
+        var named = SyntaxFacts.IsInTypeOnlyContext(type)
+            ? model.GetSpeculativeTypeInfo(type.SpanStart, type, SpeculativeBindingOption.BindAsTypeOrNamespace).Type
+            : model.GetSpeculativeSymbolInfo(type.SpanStart, type, SpeculativeBindingOption.BindAsExpression)
+                .Symbol as ITypeSymbol;
+        return named is null or { TypeKind: TypeKind.Error } ? model.GetTypeInfo(type).Type : named;
+    }
+
+    static bool InMethodBody(SyntaxNode node)
+    {
+        for (var current = node.Parent; current is not null and not BaseTypeDeclarationSyntax; current = current.Parent)
+        {
+            if (current is BlockSyntax or ArrowExpressionClauseSyntax)
+                return true;
+        }
+
+        return false;
+    }
+
     // A class or record that could derive from a Portia base type or implement one of its interfaces.
     public static bool HasBaseList(SyntaxNode node) =>
         node is ClassDeclarationSyntax { BaseList: not null } or RecordDeclarationSyntax { BaseList: not null };
@@ -54,16 +82,85 @@ static class ReferencedEventNames
     static readonly ConditionalWeakTable<IAssemblySymbol, HashSet<string>> ByAssembly = new();
     static readonly ConditionalWeakTable<Compilation, Func<string, bool>> ByCompilation = new();
 
-    public static bool MayName(GeneratorSyntaxContext context)
+    // Where each file names a type, by simple name. A tree outlives the compilations of an edit session and
+    // is shared by every generator, so a file is walked once. Keeping a pipeline entry per type reference
+    // instead held hundreds of megabytes in each generator of a feature project, nearly all of it for
+    // names that are no event.
+    static readonly ConditionalWeakTable<SyntaxTree, Dictionary<string, TextSpan[]>> ByTree = new();
+
+    // The types a file names that are declared outside this compilation and whose simple name is a referenced
+    // event's. One call covers a whole file: the transform of a pipeline over compilation units.
+    public static IEnumerable<(INamedTypeSymbol Type, TypeSyntax Syntax)> ExternalTypes(
+        GeneratorSyntaxContext context,
+        CancellationToken ct
+    )
     {
-        var name = context.Node switch
+        var model = context.SemanticModel;
+        var mayName = ByCompilation.GetValue(model.Compilation, Create);
+        var tree = context.Node.SyntaxTree;
+        SyntaxNode? root = null;
+        var matches = new List<TextSpan>();
+
+        foreach (var named in ByTree.GetValue(tree, Read))
         {
-            QualifiedNameSyntax qualified => qualified.Right.Identifier.ValueText,
-            AliasQualifiedNameSyntax qualified => qualified.Name.Identifier.ValueText,
-            SimpleNameSyntax simple => simple.Identifier.ValueText,
-            _ => null
-        };
-        return name is null || ByCompilation.GetValue(context.SemanticModel.Compilation, Create)(name);
+            if (mayName(named.Key))
+                matches.AddRange(named.Value);
+        }
+
+        // Source order, so the first reference to a type is the one a diagnostic points at.
+        matches.Sort();
+
+        foreach (var span in matches)
+        {
+            ct.ThrowIfCancellationRequested();
+            var node = (root ??= tree.GetRoot(ct)).FindNode(span, getInnermostNodeForTie: true);
+
+            while (node is not null && !(node.Span == span && SyntaxFilters.IsTypeReference(node)))
+                node = node.Parent is { } parent && parent.Span == span ? parent : null;
+
+            if (node is TypeSyntax syntax
+                && SyntaxFilters.ReferencedType(model, syntax) is INamedTypeSymbol type
+                && !SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, model.Compilation.Assembly))
+            {
+                yield return (type, syntax);
+            }
+        }
+    }
+
+    static Dictionary<string, TextSpan[]> Read(SyntaxTree tree)
+    {
+        var spans = new Dictionary<string, List<TextSpan>>(StringComparer.Ordinal);
+
+        foreach (var node in tree.GetRoot().DescendantNodes())
+        {
+            if (!SyntaxFilters.IsTypeReference(node))
+                continue;
+
+            var name = node switch
+            {
+                QualifiedNameSyntax qualified => qualified.Right.Identifier.ValueText,
+                AliasQualifiedNameSyntax qualified => qualified.Name.Identifier.ValueText,
+                SimpleNameSyntax simple => simple.Identifier.ValueText,
+                _ => string.Empty
+            };
+
+            // A missing identifier in incomplete code names nothing and has no span to find again.
+            if (name.Length == 0)
+                continue;
+
+            if (!spans.TryGetValue(name, out var found))
+                spans.Add(name, found = []);
+
+            found.Add(node.Span);
+        }
+
+        // The index lives as long as its tree, so it keeps exactly-sized arrays, not growable lists.
+        var index = new Dictionary<string, TextSpan[]>(spans.Count, StringComparer.Ordinal);
+
+        foreach (var named in spans)
+            index.Add(named.Key, [.. named.Value]);
+
+        return index;
     }
 
     static Func<string, bool> Create(Compilation compilation)

@@ -16,6 +16,7 @@ diagnostics to accommodate a violation.
 | --- | --- |
 | `{App}.Common` | Commands, queries, events, models, and shared values grouped by feature; data contracts without executable behavior. |
 | `{App}.Core` | Aggregates, handlers, reactors, projectors, repositories, and their feature registration. Its application project dependencies are Common and any `{App}.*.Abstractions` projects. |
+| `{App}.Core.{Layer}` | Optional Core layer for a large application: more features, with the same layout and root namespace as Core. A layer may also reference the Core projects below it. |
 | `{App}.Api` | HTTP routes, transport mapping, host composition, transport DTOs, serializers, and provider adapters. |
 | `{App}.Worker` | Background hosting, host composition, transport DTOs, serializers, and provider adapters, calling the same Core operations. |
 | `{App}.Mcp` | MCP host composition and transport mapping, with no authored aggregates, contracts, or business components. |
@@ -33,6 +34,12 @@ project. Core repositories may derive from `CassieProjectionRepository` and use 
 transaction API. Api and Worker configure the shared connection through `AddCassie`; Core feature
 registration may use `AddCassieProjection`. Keep other concrete infrastructure configuration in
 the composition roots.
+
+A large application can split Core into layers, such as `Shop.Core` and `Shop.Core.Billing`. Each
+layer owns whole features, keeps the Core layout and root namespace, and exposes a static
+`{Layer}HostingExtensions` class in its root `Hosting/` folder. Every host references and calls the
+layers it composes. Project references keep layers acyclic; which layers may reference each other
+otherwise remains a review decision.
 
 Test projects mirror source projects one to one, with test folders mirroring the source folders.
 Use `Should<Outcome>Given<State>[When<Action>]` names and Arrange, Act, Assert phases.
@@ -187,10 +194,11 @@ enable the convention once in the application's shared `Directory.Build.props`:
 ```
 
 The package exports the project directory, project name, root namespace, and `IsTestProject` to
-Roslyn. Application project names end in `.Common`, `.Core`, `.Api`, `.Worker`, `.Mcp`, `.Host`, or `.Shared`.
-Use `portia_project_role` or `PortiaProjectRole` for nonstandard names. Test projects
-set `IsTestProject=true`; filename and namespace checks still apply to them, while application
-role, dependency, and business-component checks do not. Generated source is excluded. Folder
+Roslyn. Application project names end in `.Common`, `.Core`, `.Api`, `.Worker`, `.Mcp`, `.Host`, or `.Shared`;
+any other name containing `.Core.`, such as `Shop.Core.Billing`, is a Core layer. Use `portia_project_role` or
+`PortiaProjectRole` for other names. Test projects set `IsTestProject=true` or end in `.Tests` or
+`.Testing`; filename and namespace checks still apply to them, while application role, dependency,
+and business-component checks do not. Generated source is excluded. Folder
 checks skip linked source outside the project because Roslyn does not expose its logical Link
 path; they do not scan the filesystem or invent a folder.
 
@@ -214,13 +222,20 @@ retain their behavior regardless of this opt-in.
 | PORTIA203 | Common/Core files fall outside the closed feature folders. | Diagnostic explains the allowed folders. |
 | PORTIA204 | A known component role is in the wrong folder, or a port is not an interface. It also rejects authored aggregates, request/event contracts, and recognized Portia business components declared in Api or Worker; `Aggregates/Entities/` holds child entity classes and record classes. | Diagnostic identifies the misplaced type and the folder's role. |
 | PORTIA205 | One handler implements contracts for multiple requests. | Separate the operations deliberately. |
-| PORTIA206 | Common references another application project, or Core references one other than Common or a `*.Abstractions` project; either references a known infrastructure adapter; Cassie connection setup occurs outside Api/Worker; Api and Worker reference each other. | Move composition to a root; Core's Cassie repository API is allowed. |
+| PORTIA206 | Common references another application project, or Core references one other than Common, another Core project, or a `*.Abstractions` project; either references a known infrastructure adapter; Cassie connection setup occurs outside Api/Worker; Api and Worker reference each other. | Move composition to a root; Core's Cassie repository API is allowed. |
 | PORTIA207 | Core component registration occurs outside its feature registration file. | Diagnostic names the destination file. |
 | PORTIA209 | Common declares executable members, except construction of sealed record values in Values. | Move other behavior into Core. |
 | PORTIA210 | A request/event lacks a valid feature discriminator or explicit positive version. | Make an omitted default version explicit; never guess or change a wire identity. |
 | PORTIA211 | A command handler's implementation consists solely of throwing `NotImplementedException`. | Implement the operation or remove its surface. |
 | PORTIA212 | A query handler or reactor reaches Portia aggregate hydration/execution APIs through statically bound calls in the same compilation. | Use a read model in queries and dispatch commands from reactors. Command handlers may hydrate other aggregates for advisory checks. Choreography uses committed participant outcomes to resolve cross-aggregate requirements. |
 | PORTIA213 | A production application project has an unsupported role. | Use Common, Core, Api, Worker, Mcp, Host, or Shared. Set `portia_project_role` in `.editorconfig` or `PortiaProjectRole` in MSBuild. |
+| PORTIA214 | A handler for an internal system request is never registered. | Register it in the owning feature with `AddRequestHandler`. |
+| PORTIA215 | A host references a Core project with `Hosting/*HostingExtensions` but calls none of them. | Compose the layer, or remove the reference. |
+| PORTIA216 | A feature folder is declared in two Core projects with the same root namespace. | Keep each feature in one Core project. |
+
+Namespaces follow folders, so a feature named after a reserved word of another .NET language, such
+as `Shared`, would trip CA1716. Portia suppresses CA1716 for a feature segment, as in
+`Shop.Core.Features.Shared.Values`; the diagnostic stays when the reserved word is anywhere else.
 
 Constructors for sealed Common value records may validate, normalize, and initialize state. An analyzer cannot prove that arbitrary constructor callees are pure; known infrastructure dependencies remain subject to dependency diagnostics.
 

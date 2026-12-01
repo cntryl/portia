@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -36,9 +37,18 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
         "System request handler '{0}' is not registered. Register it in the owning feature with AddRequestHandler<{0}> so every host that composes that feature receives the internal command.",
         "PortiaStructure", DiagnosticSeverity.Warning, true, customTags: [WellKnownDiagnosticTags.CompilationEnd]);
 
+    static readonly DiagnosticDescriptor LayerHosting = new("PORTIA215",
+        "Host does not compose a referenced Core layer",
+        "Host '{0}' references Core layer '{1}' but never calls {2}; compose the layer or remove the reference",
+        "PortiaStructure", DiagnosticSeverity.Warning, true, customTags: [WellKnownDiagnosticTags.CompilationEnd]);
+
+    static readonly DiagnosticDescriptor SplitFeature = new("PORTIA216", "Feature is split across Core projects",
+        "Feature '{0}' is also declared by '{1}'; keep each feature in one Core project",
+        "PortiaStructure", DiagnosticSeverity.Warning, true, customTags: [WellKnownDiagnosticTags.CompilationEnd]);
+
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-        [Dependency, Registration, CommandStub, Hydration, InternalRequestRegistration];
+        [Dependency, Registration, CommandStub, Hydration, InternalRequestRegistration, LayerHosting, SplitFeature];
 
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)
@@ -52,6 +62,8 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 
             var registrations = new ConcurrentBag<(Location Location, string Feature)>();
             var registeredHandlers = new ConcurrentBag<INamedTypeSymbol>();
+            var host = project.Role is "Api" or "Worker" or "Mcp" or "Host";
+            var calledTypes = host ? new ConcurrentDictionary<(string Assembly, string Type), byte>() : null;
             var hydrationCalls = project.Role == "Core"
                 ? new HydrationCallGraph(start.Compilation, start.CancellationToken)
                 : null;
@@ -61,11 +73,38 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                 ReportRegistrations(end, registrations);
                 ReportInternalRequestRegistrations(end, registeredHandlers);
 
+                if (calledTypes is not null)
+                    ReportLayerHosting(end, project, calledTypes);
+
+                if (project.Role == "Core")
+                    ReportSplitFeatures(end, project);
+
                 hydrationCalls?.Report(end);
             });
             start.RegisterOperationAction(operation =>
                     AnalyzeInvocation(operation, project, registrations, registeredHandlers, hydrationCalls),
                 OperationKind.Invocation);
+
+            if (calledTypes is not null)
+            {
+                // A method group composes a layer as surely as a call. Only a static *HostingExtensions class can
+                // be a layer's, so other calls are never formatted.
+                start.RegisterOperationAction(operation =>
+                {
+                    var target = operation.Operation switch
+                    {
+                        IInvocationOperation invocation => invocation.TargetMethod,
+                        IMethodReferenceOperation reference => reference.Method,
+                        _ => null
+                    };
+                    var type = (target?.ReducedFrom ?? target)?.ContainingType;
+
+                    if (type is { IsStatic: true, ContainingAssembly: { } assembly }
+                        && type.Name.EndsWith("HostingExtensions", StringComparison.Ordinal))
+                        calledTypes.TryAdd((assembly.Name, CoreLayers.MetadataName(type)), 0);
+                }, OperationKind.Invocation, OperationKind.MethodReference);
+            }
+
 
             if (project.Role is "Common" or "Core")
             {
@@ -84,11 +123,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             return;
 
         var references = context.Compilation.ReferencedAssemblyNames;
-        var assemblyName = context.Compilation.AssemblyName ?? project.Name;
-        var suffix = "." + project.Role;
-        var applicationName = assemblyName.EndsWith(suffix, StringComparison.Ordinal)
-            ? assemblyName.Substring(0, assemblyName.Length - suffix.Length)
-            : project.ApplicationName;
+        var applicationName = ApplicationName(context.Compilation, project);
         var cassieApi = references.Any(reference => reference.Name is "Portia.Cassie" or "Cntryl.Portia.Cassie");
         var siblingRoles = project.Role switch
         {
@@ -105,6 +140,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             var applicationDependency = project.Role is "Common" or "Core"
                                         && name.StartsWith(applicationName + ".", StringComparison.Ordinal)
                                         && !(project.Role == "Core" && (name == applicationName + ".Common"
+                                                                        || IsCoreLayer(name, applicationName)
                                                                         || name.EndsWith(".Abstractions",
                                                                             StringComparison.Ordinal)));
             var frameworkName = name.StartsWith("Cntryl.Portia.", StringComparison.Ordinal) ? name.Substring(7) : name;
@@ -128,6 +164,114 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                 context.ReportDiagnostic(Diagnostic.Create(Dependency, Location.None, project.Name, name));
         }
     }
+
+    // A host composes each Core layer through the layer's {Layer}HostingExtensions. A reference it never calls
+    // into leaves that layer's features unregistered, which only a running host would otherwise show.
+    static void ReportLayerHosting(
+        CompilationAnalysisContext context,
+        ApplicationProject project,
+        ConcurrentDictionary<(string Assembly, string Type), byte> calledTypes
+    )
+    {
+        foreach (var assembly in context.Compilation.SourceModule.ReferencedAssemblySymbols)
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            var hosting = CoreLayers.HostingClasses(assembly);
+
+            if (hosting.Length != 0 && !hosting.Any(type => calledTypes.ContainsKey((assembly.Name, type))))
+                context.ReportDiagnostic(Diagnostic.Create(LayerHosting, Location.None, project.Name, assembly.Name,
+                    string.Join(" or ", hosting.Select(type => type.Substring(type.LastIndexOf('.') + 1)))));
+        }
+    }
+
+    // Each layer owns whole features. A feature folder declared here and in another Core project of this application
+    // with the same root namespace is split, whatever the reference direction. Common and other projects may share the
+    // root namespace without owning Core features.
+    static void ReportSplitFeatures(CompilationAnalysisContext context, ApplicationProject project)
+    {
+        if (Namespace(context.Compilation.Assembly.GlobalNamespace, project.RootNamespace + ".Features") is not
+            { } features)
+            return;
+
+        var applicationName = ApplicationName(context.Compilation, project);
+
+        foreach (var feature in features.GetNamespaceMembers().OrderBy(space => space.Name, StringComparer.Ordinal))
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            var owner = context.Compilation.SourceModule.ReferencedAssemblySymbols.FirstOrDefault(assembly =>
+                IsCoreLayer(assembly.Name, applicationName)
+                && Namespace(assembly.GlobalNamespace, project.RootNamespace + ".Features." + feature.Name) is { } other
+                && CoreLayers.HasTypes(other));
+
+            if (owner is null || FirstSourceType(feature) is not { } first)
+                continue;
+
+            context.ReportDiagnostic(Diagnostic.Create(SplitFeature, first, feature.Name, owner.Name));
+        }
+    }
+
+    static INamespaceSymbol? Namespace(INamespaceSymbol global, string name)
+    {
+        var space = global;
+
+        foreach (var part in name.Split('.'))
+        {
+            space = space.GetNamespaceMembers().FirstOrDefault(child => child.Name == part);
+
+            if (space is null)
+                return null;
+        }
+
+        return space;
+    }
+
+
+    // The declaration a reviewer sees first: the earliest in the first file by path.
+    static Location? FirstSourceType(INamespaceSymbol feature)
+    {
+        Location? first = null;
+        var pending = new Stack<INamespaceSymbol>();
+        pending.Push(feature);
+
+        while (pending.Count > 0)
+        {
+            var space = pending.Pop();
+
+            foreach (var child in space.GetNamespaceMembers())
+                pending.Push(child);
+
+            foreach (var location in space.GetTypeMembers().SelectMany(type => type.Locations)
+                         .Where(location => location.IsInSource))
+            {
+                if (first is null || Earlier(location, first))
+                    first = location;
+            }
+        }
+
+        return first;
+
+        static bool Earlier(Location left, Location right)
+        {
+            var path = string.CompareOrdinal(left.SourceTree!.FilePath, right.SourceTree!.FilePath);
+            return path < 0 || path == 0 && left.SourceSpan.Start < right.SourceSpan.Start;
+        }
+    }
+
+    // The application identity in assembly names, which can qualify the project name: Example.Shop.Core.
+    static string ApplicationName(Compilation compilation, ApplicationProject project)
+    {
+        var assemblyName = compilation.AssemblyName ?? project.Name;
+        var suffix = "." + project.Role;
+        return assemblyName.EndsWith(suffix, StringComparison.Ordinal)
+            ? assemblyName.Substring(0, assemblyName.Length - suffix.Length)
+            : project.Role == "Core" && ApplicationProject.CoreLayerApplication(assemblyName) is { } layered
+                ? layered
+                : project.ApplicationName;
+    }
+
+    // Core and the Core layers above it; project references keep the layers acyclic.
+    static bool IsCoreLayer(string name, string applicationName) =>
+        name == applicationName + ".Core" || name.StartsWith(applicationName + ".Core.", StringComparison.Ordinal);
 
     static void AnalyzeInvocation(
         OperationAnalysisContext context,
@@ -378,5 +522,54 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
         if (commandImplementation)
             context.ReportDiagnostic(Diagnostic.Create(CommandStub, declaration.Identifier.GetLocation(),
                 handler.Name));
+    }
+}
+
+// What a referenced assembly exposes as a Core layer. Metadata assembly symbols are shared by the compilations of a
+// project while its references are unchanged, so each one is walked once; only type names are kept.
+static class CoreLayers
+{
+    static readonly ConditionalWeakTable<IAssemblySymbol, string[]> HostingByAssembly = new();
+
+    // The public static {Layer}HostingExtensions classes in a Hosting namespace beside a Features namespace: the
+    // shape of a Core layer. Only assemblies built against Portia are walked. Sorted, for a stable message.
+    public static string[] HostingClasses(IAssemblySymbol assembly) => HostingByAssembly.GetValue(assembly, Read);
+
+    public static string MetadataName(INamedTypeSymbol type) =>
+        type.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+
+    public static bool HasTypes(INamespaceSymbol space) =>
+        space.GetTypeMembers().Length != 0 || space.GetNamespaceMembers().Any(HasTypes);
+
+    static string[] Read(IAssemblySymbol assembly)
+    {
+        if (!assembly.Modules.Any(module => module.ReferencedAssemblySymbols.Any(reference =>
+                reference.Name is "Portia.Abstractions" or "Cntryl.Portia.Abstractions")))
+            return [];
+
+        var classes = new List<string>();
+        var pending = new Stack<INamespaceSymbol>();
+        pending.Push(assembly.GlobalNamespace);
+
+        while (pending.Count > 0)
+        {
+            var space = pending.Pop();
+            var children = space.GetNamespaceMembers().ToArray();
+
+            foreach (var child in children)
+                pending.Push(child);
+
+            if (!children.Any(child => child.Name == "Features" && HasTypes(child)))
+                continue;
+
+            foreach (var hosting in children.Where(child => child.Name == "Hosting"))
+                classes.AddRange(hosting.GetTypeMembers().Where(type =>
+                        type is { IsStatic: true, DeclaredAccessibility: Accessibility.Public }
+                        && type.Name.EndsWith("HostingExtensions", StringComparison.Ordinal))
+                    .Select(MetadataName));
+        }
+
+        classes.Sort(StringComparer.Ordinal);
+        return [.. classes];
     }
 }

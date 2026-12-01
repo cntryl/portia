@@ -14,7 +14,16 @@ public sealed class CommunicationsIntegrationTests
 
     /// <summary>Sqrzl's SES v2 surface accepts the request the SES sender builds.</summary>
     [Fact]
-    public async Task ShouldAcceptMailGivenSqrzlSesServer()
+    public Task ShouldAcceptMailGivenSqrzlSesServer() => AssertSesAccepts(0);
+
+    /// <summary>
+    ///     A message at the attachment limit fits the 40 MB message SES accepts. Fails until Sqrzl accepts SES
+    ///     attachments: https://github.com/sqrzl/sqrzl-emulator/issues/119
+    /// </summary>
+    [Fact]
+    public Task ShouldAcceptLimitAttachmentGivenSqrzlSesServer() => AssertSesAccepts(MailAttachment.MaximumContentBytes);
+
+    static async Task AssertSesAccepts(int attachmentBytes)
     {
         // Arrange
         using var client = new AmazonSimpleEmailServiceV2Client(
@@ -28,7 +37,8 @@ public sealed class CommunicationsIntegrationTests
         var sender = new AwsMailSender(client, new AwsResolver());
 
         // Act
-        var outcome = await sender.SendAsync(Tenant, new SendId($"ses-{Guid.NewGuid():N}"), Mail(), TestContext.Current.CancellationToken);
+        var outcome = await sender.SendAsync(Tenant, new SendId($"ses-{Guid.NewGuid():N}"), Mail(attachmentBytes),
+            TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal(SendStatus.Accepted, outcome.Status);
@@ -37,7 +47,16 @@ public sealed class CommunicationsIntegrationTests
 
     /// <summary>Sqrzl's Azure Communication Services email surface accepts the request the Azure sender builds.</summary>
     [Fact]
-    public async Task ShouldAcceptMailGivenSqrzlAcsServer()
+    public Task ShouldAcceptMailGivenSqrzlAcsServer() => AssertAcsAccepts(3);
+
+    /// <summary>
+    ///     A message at the attachment limit fits the 10 MB request Azure Communication Services accepts by default.
+    ///     Fails until Sqrzl accepts ACS requests up to that limit: https://github.com/sqrzl/sqrzl-emulator/issues/120
+    /// </summary>
+    [Fact]
+    public Task ShouldAcceptLimitAttachmentGivenSqrzlAcsServer() => AssertAcsAccepts(MailAttachment.MaximumContentBytes);
+
+    static async Task AssertAcsAccepts(int attachmentBytes)
     {
         // Arrange
         var services = new ServiceCollection();
@@ -48,7 +67,8 @@ public sealed class CommunicationsIntegrationTests
         var sender = provider.GetRequiredService<IMailSender>();
 
         // Act
-        var outcome = await sender.SendAsync(Tenant, new SendId($"acs-{Guid.NewGuid():N}"), Mail(), TestContext.Current.CancellationToken);
+        var outcome = await sender.SendAsync(Tenant, new SendId($"acs-{Guid.NewGuid():N}"), Mail(attachmentBytes),
+            TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal(SendStatus.Accepted, outcome.Status);
@@ -76,10 +96,11 @@ public sealed class CommunicationsIntegrationTests
                                 ?? throw new InvalidOperationException(
                                     "Set PORTIA_S3_TEST_ENDPOINT after starting 'docker compose up -d sqrzl'.");
 
-    static MailMessage Mail() => new(["person@example.com"], "Portia integration", "Plain text")
+    static MailMessage Mail(int attachmentBytes) => new(["person@example.com"], "Portia integration", "Plain text")
     {
         Html = "<p>Html</p>",
         ReplyTo = "reply@example.com",
+        Attachments = attachmentBytes == 0 ? [] : [new MailAttachment("statement.pdf", "application/pdf", new byte[attachmentBytes])],
     };
 
     sealed class AwsResolver : IAwsMailTenantResolver

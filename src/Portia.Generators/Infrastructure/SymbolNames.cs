@@ -40,6 +40,9 @@ static class SymbolNames
         }
     }
 
+    public static bool Is(AttributeData attribute, string metadataName) =>
+        attribute.AttributeClass is { } type && Is(type, metadataName);
+
     public static bool IsInNamespace(INamedTypeSymbol type, string @namespace) =>
         type.ContainingNamespace is { } space && NamespaceMatches(space, @namespace, @namespace.Length);
 

@@ -238,6 +238,107 @@ public sealed class GeneratorCacheModelTests
     }
 
     [Fact]
+    public void ShouldHoldContractMetadataOncePerContextGivenSeveralJsonRoots()
+    {
+        // Arrange
+        const string source = """
+                              using Cntryl.Portia;
+                              using System.ComponentModel.DataAnnotations;
+                              using System.Text.Json.Serialization;
+                              public sealed record First([property: Required] string Name);
+                              public sealed record Second([property: Required] string Name);
+                              public sealed record Third([property: Required] string Name);
+                              [PortiaJsonContext]
+                              [JsonSerializable(typeof(First))]
+                              [JsonSerializable(typeof(Second))]
+                              [JsonSerializable(typeof(Third))]
+                              public partial class ExampleContext : JsonSerializerContext;
+                              """;
+        var options = new CSharpParseOptions(LanguageVersion.Preview);
+        var tree = CSharpSyntaxTree.ParseText(source, options, "Example.cs",
+            cancellationToken: TestContext.Current.CancellationToken);
+        var compilation = CSharpCompilation.Create("GeneratorCache", [tree], References(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create([new JsonRootMarkerGenerator().AsSourceGenerator()],
+            parseOptions: options, driverOptions: new GeneratorDriverOptions(default, true));
+
+        // Act
+        driver = driver.RunGenerators(compilation, TestContext.Current.CancellationToken);
+        var result = driver.GetRunResult().Results.Single();
+        var contexts = result.TrackedSteps["PortiaJsonRootContexts"].SelectMany(step => step.Outputs)
+            .Select(output => output.Value).ToArray();
+        var emissions = result.TrackedSteps["PortiaJsonRootEmission"].SelectMany(step => step.Outputs)
+            .Select(output => output.Value).ToArray();
+
+        // Assert
+        // Record equality hashes every string a cache model holds, so a metadata body repeated on each
+        // root is hashed once per root: quadratic in the size of a contract project.
+        var generated = result.GeneratedSources.Single().SourceText.ToString();
+        Assert.Equal(3, generated.Split("PortiaJsonRootAttribute(").Length - 1);
+        Assert.Contains("typeof(global::Third)", generated, StringComparison.Ordinal);
+        Assert.Equal(1, Assert.Single(contexts.Select(MetadataBodies)));
+        Assert.Equal(1, Assert.Single(emissions.Select(MetadataBodies)));
+    }
+
+    [Fact]
+    public void ShouldEmitEachContextOwnMetadataGivenTwoJsonContextsSharingARoot()
+    {
+        // Arrange
+        const string source = """
+                              using Cntryl.Portia;
+                              using System.ComponentModel.DataAnnotations;
+                              using System.Text.Json.Serialization;
+                              public sealed record Shared([property: Required] string Name);
+                              public sealed record OnlyFirst([property: Required] string Name);
+                              public sealed record OnlySecond([property: Required] string Name);
+                              [PortiaJsonContext, JsonSerializable(typeof(Shared)), JsonSerializable(typeof(OnlyFirst))]
+                              public partial class FirstContext : JsonSerializerContext;
+                              [PortiaJsonContext, JsonSerializable(typeof(OnlySecond)), JsonSerializable(typeof(Shared))]
+                              public partial class SecondContext : JsonSerializerContext;
+                              """;
+
+        // Act
+        var generated = GeneratorCompilation.GeneratedSource(source, new JsonRootMarkerGenerator());
+
+        // Assert
+        var roots = generated.Split('\n').Where(line => line.StartsWith("[assembly:", StringComparison.Ordinal))
+            .Select(line => line.Split("typeof(")[1].Split(')')[0] + " in " + line.Split("typeof(")[2].Split(')')[0])
+            .ToArray();
+        Assert.Equal(
+        [
+            "global::OnlyFirst in global::FirstContext", "global::OnlySecond in global::SecondContext",
+            "global::Shared in global::FirstContext", "global::Shared in global::SecondContext"
+        ], roots);
+        var factories = generated.Split("public static class PortiaJsonContextFactory_").Skip(1).ToArray();
+        Assert.Equal(2, factories.Length);
+        Assert.Contains("new global::FirstContext(options)", factories[0], StringComparison.Ordinal);
+        Assert.Contains("typeof(global::OnlyFirst)", factories[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("typeof(global::OnlySecond)", factories[0], StringComparison.Ordinal);
+        Assert.Contains("new global::SecondContext(options)", factories[1], StringComparison.Ordinal);
+        Assert.Contains("typeof(global::OnlySecond)", factories[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("typeof(global::OnlyFirst)", factories[1], StringComparison.Ordinal);
+    }
+
+    // How many string slots reachable from a cache model hold generated contract metadata.
+    static int MetadataBodies(object? model)
+    {
+        switch (model)
+        {
+            case null:
+                return 0;
+            case string text:
+                return text.Contains("PortiaContractMetadata(", StringComparison.Ordinal) ? 1 : 0;
+            case System.Collections.IEnumerable items:
+                return items.Cast<object?>().Sum(MetadataBodies);
+        }
+
+        return model.GetType().Assembly != typeof(JsonRootMarkerGenerator).Assembly
+            ? 0
+            : model.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                .Sum(field => MetadataBodies(field.GetValue(model)));
+    }
+
+    [Fact]
     public void ShouldReuseJsonRootEmissionGivenRootAttributeReorderingWhenSemanticRootsChange()
     {
         // Arrange

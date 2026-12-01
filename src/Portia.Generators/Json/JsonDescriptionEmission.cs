@@ -13,14 +13,14 @@ static class JsonDescriptionEmission
     {
         var attributes = symbol.GetAttributes();
         var description = attributes.FirstOrDefault(attribute =>
-                attribute.AttributeClass?.ToDisplayString() == "System.ComponentModel.DescriptionAttribute")
+                SymbolNames.Is(attribute, "System.ComponentModel.DescriptionAttribute"))
             ?.ConstructorArguments.FirstOrDefault().Value as string;
 
         if (!string.IsNullOrWhiteSpace(description))
             return description;
 
         var display = attributes.FirstOrDefault(attribute =>
-            attribute.AttributeClass?.ToDisplayString() == "System.ComponentModel.DataAnnotations.DisplayAttribute");
+            SymbolNames.Is(attribute, "System.ComponentModel.DataAnnotations.DisplayAttribute"));
         // Resource-backed display descriptions require application-owned localization.
 
         if (display?.NamedArguments.Any(argument => argument.Key == "ResourceType" && !argument.Value.IsNull) == true)
@@ -53,6 +53,24 @@ static class JsonDescriptionEmission
 
     internal static string Body(IEnumerable<ITypeSymbol> roots)
     {
+        var (outerNames, outerAttributes) = (TypeNameCache, AttributeCache);
+        var names = new Dictionary<ITypeSymbol, string>(SymbolEqualityComparer.Default);
+        var attributes = new Dictionary<ISymbol, AttributeData[]>(SymbolEqualityComparer.Default);
+        TypeNameCache ??= names;
+        AttributeCache ??= attributes;
+
+        try
+        {
+            return Emit(roots);
+        }
+        finally
+        {
+            (TypeNameCache, AttributeCache) = (outerNames, outerAttributes);
+        }
+    }
+
+    static string Emit(IEnumerable<ITypeSymbol> roots)
+    {
         var nodes = Nodes(roots);
         // Only getters on paths to validation are needed. Editorial metadata must not cause
         // arbitrary getters to execute during dispatch, or inflate generated code for plain DTOs.
@@ -71,6 +89,11 @@ static class JsonDescriptionEmission
         } while (changed);
 
         var blocks = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        // One set of buffers for the whole graph. A buffer per type and per member, each grown from empty and
+        // copied into the next, allocated many times the size of the metadata written.
+        var facts = new StringBuilder();
+        var members = new StringBuilder();
+        var memberFacts = new StringBuilder();
 
         foreach (var node in nodes.Values)
         {
@@ -80,9 +103,9 @@ static class JsonDescriptionEmission
                 continue;
 
             var unsupported = node.Members.FirstOrDefault(member => Attributes(member).Any(attribute =>
-                attribute.AttributeClass?.ToDisplayString() is "System.ComponentModel.DataAnnotations.RangeAttribute"
-                    or "System.ComponentModel.DefaultValueAttribute" &&
-                attribute.ConstructorArguments.FirstOrDefault().Kind == TypedConstantKind.Type));
+                attribute.ConstructorArguments.FirstOrDefault().Kind == TypedConstantKind.Type &&
+                (SymbolNames.Is(attribute, "System.ComponentModel.DataAnnotations.RangeAttribute") ||
+                 SymbolNames.Is(attribute, "System.ComponentModel.DefaultValueAttribute"))));
 
             if (unsupported is not null)
             {
@@ -97,7 +120,7 @@ static class JsonDescriptionEmission
             }
 
 
-            var facts = new StringBuilder();
+            facts.Clear();
             AppendFacts(facts, type);
 
             if (validated.Contains(type))
@@ -108,7 +131,7 @@ static class JsonDescriptionEmission
                 facts.Append("Elements = static value => ").Append(node.Elements).AppendLine(",")
                     .Append("ElementType = typeof(").Append(Type(node.Children[0])).AppendLine("),");
 
-            var members = new StringBuilder();
+            members.Clear();
 
             foreach (var member in node.Members.OrderBy(member => member.Name, StringComparer.Ordinal))
             {
@@ -117,7 +140,7 @@ static class JsonDescriptionEmission
                 if (memberType.IsRefLikeType || memberType.TypeKind is TypeKind.Pointer or TypeKind.FunctionPointer)
                     continue;
 
-                var memberFacts = new StringBuilder();
+                memberFacts.Clear();
                 AppendFacts(memberFacts, member);
                 var rules = ValidationRules(member).ToArray();
 
@@ -168,8 +191,7 @@ static class JsonDescriptionEmission
                     continue;
 
                 var jsonName = Attributes(member).FirstOrDefault(attribute =>
-                        attribute.AttributeClass?.ToDisplayString() ==
-                        "System.Text.Json.Serialization.JsonPropertyNameAttribute")
+                        SymbolNames.Is(attribute, "System.Text.Json.Serialization.JsonPropertyNameAttribute"))
                     ?.ConstructorArguments.FirstOrDefault().Value as string;
 
                 if (jsonName is not null)
@@ -192,13 +214,18 @@ static class JsonDescriptionEmission
                 facts.AppendLine("IsSourceDefinition = true,");
 
             var name = Type(type);
-            blocks[name] = "if (type == typeof(" + name +
-                           ")) { return new global::Cntryl.Portia.PortiaContractMetadata(typeof(" + name + ")) { " +
-                           facts + " }; }\n";
+            blocks[name] = facts.Insert(0, ")) { ").Insert(0, name)
+                .Insert(0, ")) { return new global::Cntryl.Portia.PortiaContractMetadata(typeof(").Insert(0, name)
+                .Insert(0, "if (type == typeof(").Append(" }; }\n").ToString();
         }
 
 
-        return string.Concat(blocks.Values) + "return null;";
+        var body = new StringBuilder(blocks.Values.Sum(block => block.Length) + 12);
+
+        foreach (var block in blocks.Values)
+            body.Append(block);
+
+        return body.Append("return null;").ToString();
     }
 
     internal static string[] ContractTypes(IEnumerable<ITypeSymbol> roots) => Nodes(roots).Keys
@@ -231,9 +258,8 @@ static class JsonDescriptionEmission
             {
                 var interfaces = named.AllInterfaces.Prepend(named).ToArray();
                 var dictionary = interfaces.FirstOrDefault(candidate =>
-                    candidate.OriginalDefinition.ToDisplayString() is
-                        "System.Collections.Generic.IDictionary<TKey, TValue>"
-                        or "System.Collections.Generic.IReadOnlyDictionary<TKey, TValue>");
+                    SymbolNames.Is(candidate, "System.Collections.Generic.IDictionary`2") ||
+                    SymbolNames.Is(candidate, "System.Collections.Generic.IReadOnlyDictionary`2"));
                 var enumerable = interfaces.FirstOrDefault(candidate =>
                     candidate.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T);
 
@@ -255,8 +281,7 @@ static class JsonDescriptionEmission
                     node.Children.Add(named.TypeArguments[0]);
                 else if (named.SpecialType == SpecialType.None &&
                          named.TypeKind is not (TypeKind.Delegate or TypeKind.Error) &&
-                         named.ContainingNamespace.ToDisplayString() != "System" &&
-                         !named.ContainingNamespace.ToDisplayString().StartsWith("System.", StringComparison.Ordinal))
+                         !InSystemNamespace(named))
                 {
                     var names = new HashSet<string>(StringComparer.Ordinal);
 
@@ -283,8 +308,7 @@ static class JsonDescriptionEmission
 
 
                     foreach (var attribute in named.GetAttributes())
-                        if (attribute.AttributeClass?.ToDisplayString() ==
-                            "System.Text.Json.Serialization.JsonDerivedTypeAttribute" &&
+                        if (SymbolNames.Is(attribute, "System.Text.Json.Serialization.JsonDerivedTypeAttribute") &&
                             attribute.ConstructorArguments.FirstOrDefault().Value is ITypeSymbol derived)
                             node.Children.Add(derived);
                 }
@@ -299,6 +323,16 @@ static class JsonDescriptionEmission
         return nodes;
     }
 
+    static bool InSystemNamespace(INamedTypeSymbol type)
+    {
+        var space = type.ContainingNamespace;
+
+        while (space is { IsGlobalNamespace: false, ContainingNamespace.IsGlobalNamespace: false })
+            space = space.ContainingNamespace;
+
+        return space is { IsGlobalNamespace: false, Name: "System" };
+    }
+
     sealed class Node(ITypeSymbol type)
     {
         internal ITypeSymbol Type { get; } = type;
@@ -307,7 +341,23 @@ static class JsonDescriptionEmission
         internal string? Elements { get; set; }
     }
 
-    static string Type(ITypeSymbol type) => type.WithNullableAnnotation(NullableAnnotation.NotAnnotated)
+    // A contract graph names the same few types at every member, and formatting one costs about a kilobyte.
+    // Names are kept for the walk in progress only: symbols must not outlive their compilation.
+    [ThreadStatic] static Dictionary<ITypeSymbol, string>? TypeNameCache;
+
+    static string Type(ITypeSymbol type)
+    {
+        if (TypeNameCache is not { } names)
+            return Format(type);
+
+        if (!names.TryGetValue(type, out var name))
+            names.Add(type, name = Format(type));
+
+        return name;
+    }
+
+    // The fully qualified format writes no nullable annotations, so symbols equal but for those share a name.
+    static string Format(ITypeSymbol type) => type.WithNullableAnnotation(NullableAnnotation.NotAnnotated)
         .ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
     internal static string? CountExpression(ITypeSymbol type)
@@ -325,7 +375,22 @@ static class JsonDescriptionEmission
         return collection is null ? null : "((" + Type(collection) + ")value).Count";
     }
 
+    // Every fact about a member starts from its attributes, including those its constructor parameter and
+    // overridden property supply. They are gathered once per symbol for the walk in progress.
+    [ThreadStatic] static Dictionary<ISymbol, AttributeData[]>? AttributeCache;
+
     static IEnumerable<AttributeData> Attributes(ISymbol symbol)
+    {
+        if (AttributeCache is not { } gathered)
+            return Gather(symbol);
+
+        if (!gathered.TryGetValue(symbol, out var attributes))
+            gathered.Add(symbol, attributes = [.. Gather(symbol)]);
+
+        return attributes;
+    }
+
+    static IEnumerable<AttributeData> Gather(ISymbol symbol)
     {
         var own = symbol.GetAttributes();
 
@@ -337,8 +402,7 @@ static class JsonDescriptionEmission
             var constructors = property.ContainingType.InstanceConstructors
                 .Where(ctor => ctor.DeclaredAccessibility == Accessibility.Public).ToArray();
             var binding = constructors.FirstOrDefault(ctor => ctor.GetAttributes().Any(attribute =>
-                              attribute.AttributeClass?.ToDisplayString() ==
-                              "System.Text.Json.Serialization.JsonConstructorAttribute"))
+                              SymbolNames.Is(attribute, "System.Text.Json.Serialization.JsonConstructorAttribute")))
                           ?? (constructors.Length == 1 ? constructors[0] : null);
             var parameter = binding?.Parameters.FirstOrDefault(candidate =>
                 string.Equals(candidate.Name, property.Name, StringComparison.OrdinalIgnoreCase) &&
@@ -367,7 +431,7 @@ static class JsonDescriptionEmission
     {
         var attributes = Attributes(member).ToArray();
         var defaultValue = attributes.FirstOrDefault(attribute =>
-            attribute.AttributeClass?.ToDisplayString() == "System.ComponentModel.DefaultValueAttribute");
+            SymbolNames.Is(attribute, "System.ComponentModel.DefaultValueAttribute"));
 
         if (defaultValue is { ConstructorArguments.Length: 1 })
         {
@@ -384,8 +448,7 @@ static class JsonDescriptionEmission
         var constructor = contract.InstanceConstructors
             .Where(ctor => ctor.DeclaredAccessibility == Accessibility.Public).ToArray();
         var binding = constructor.FirstOrDefault(ctor => ctor.GetAttributes().Any(attribute =>
-                          attribute.AttributeClass?.ToDisplayString() ==
-                          "System.Text.Json.Serialization.JsonConstructorAttribute"))
+                          SymbolNames.Is(attribute, "System.Text.Json.Serialization.JsonConstructorAttribute")))
                       ?? (constructor.Length == 1 ? constructor[0] : null);
         var parameter = binding?.Parameters.FirstOrDefault(candidate =>
             string.Equals(candidate.Name, member.Name, StringComparison.OrdinalIgnoreCase) &&
@@ -405,7 +468,7 @@ static class JsonDescriptionEmission
             source.Append("HasBindingDefault = true, BindingDefaultValue = ").Append(initializer).AppendLine(",");
 
         var ignore = attributes.FirstOrDefault(attribute =>
-            attribute.AttributeClass?.ToDisplayString() == "System.Text.Json.Serialization.JsonIgnoreAttribute");
+            SymbolNames.Is(attribute, "System.Text.Json.Serialization.JsonIgnoreAttribute"));
         var condition = ignore is null
             ? -1
             : ignore.NamedArguments.FirstOrDefault(argument => argument.Key == "Condition").Value.Value as int? ?? 1;
@@ -455,7 +518,7 @@ static class JsonDescriptionEmission
 
 
         var hasRule = ValidationRules(member).Any() || Attributes(member).Any(attribute =>
-            attribute.AttributeClass?.ToDisplayString() == "System.ComponentModel.DefaultValueAttribute");
+            SymbolNames.Is(attribute, "System.ComponentModel.DefaultValueAttribute"));
 
         if (initializer is null && hasRule && syntax is PropertyDeclarationSyntax { AccessorList: { } accessors } &&
             accessors.Accessors.All(accessor => accessor.Body is null && accessor.ExpressionBody is null))
@@ -475,13 +538,35 @@ static class JsonDescriptionEmission
         "System.ComponentModel.DataAnnotations.UrlAttribute" or
         "Cntryl.Portia.DecimalStringRangeAttribute";
 
+    static readonly string[] ValidationAttributes =
+    [
+        "System.ComponentModel.DataAnnotations.RequiredAttribute",
+        "System.ComponentModel.DataAnnotations.RangeAttribute",
+        "System.ComponentModel.DataAnnotations.MinLengthAttribute",
+        "System.ComponentModel.DataAnnotations.MaxLengthAttribute",
+        "System.ComponentModel.DataAnnotations.StringLengthAttribute",
+        "System.ComponentModel.DataAnnotations.RegularExpressionAttribute",
+        "System.ComponentModel.DataAnnotations.EmailAddressAttribute",
+        "System.ComponentModel.DataAnnotations.UrlAttribute",
+        "Cntryl.Portia.DecimalStringRangeAttribute"
+    ];
+
+    // The validation attribute this is, compared in place: a contract graph has an attribute on nearly every
+    // member, and each is asked about many times while its metadata is written.
+    static string? ValidationAttributeName(AttributeData attribute)
+    {
+        foreach (var name in ValidationAttributes)
+            if (SymbolNames.Is(attribute, name))
+                return name;
+
+        return null;
+    }
+
     static IEnumerable<string> ValidationRules(ISymbol symbol)
     {
         foreach (var attribute in Attributes(symbol))
         {
-            var name = attribute.AttributeClass?.ToDisplayString();
-
-            if (!IsValidationAttribute(name))
+            if (ValidationAttributeName(attribute) is not { } name)
                 continue;
 
             var arguments = string.Join(", ", attribute.ConstructorArguments.Select(Constant));
@@ -555,7 +640,7 @@ static class JsonDescriptionEmission
             source.Append("Title = ").Append(Literal(title)).AppendLine(",");
 
         var obsolete = Attributes(symbol).FirstOrDefault(attribute =>
-            attribute.AttributeClass?.ToDisplayString() == "System.ObsoleteAttribute");
+            SymbolNames.Is(attribute, "System.ObsoleteAttribute"));
 
         if (obsolete is not null)
         {
@@ -569,14 +654,14 @@ static class JsonDescriptionEmission
     static string? Title(ISymbol symbol)
     {
         var display = Attributes(symbol).FirstOrDefault(attribute =>
-            attribute.AttributeClass?.ToDisplayString() == "System.ComponentModel.DataAnnotations.DisplayAttribute");
+            SymbolNames.Is(attribute, "System.ComponentModel.DataAnnotations.DisplayAttribute"));
         var name = display?.NamedArguments.FirstOrDefault(argument => argument.Key == "Name").Value.Value as string;
 
         if (display?.NamedArguments.Any(argument => argument.Key == "ResourceType" && !argument.Value.IsNull) == true)
             name = null;
 
         return name ?? Attributes(symbol).FirstOrDefault(attribute =>
-                attribute.AttributeClass?.ToDisplayString() == "System.ComponentModel.DisplayNameAttribute")
+                SymbolNames.Is(attribute, "System.ComponentModel.DisplayNameAttribute"))
             ?.ConstructorArguments.FirstOrDefault().Value as string;
     }
 

@@ -19,10 +19,9 @@ static class DomainEventDiscovery
     public static IncrementalValueProvider<ImmutableArray<DiscoveredEvent>> ReferencedEvents(
         IncrementalGeneratorInitializationContext context) =>
         context.SyntaxProvider.CreateSyntaxProvider(
-                static (node, _) => SyntaxFilters.IsTypeReference(node),
-                static (ctx, _) => ReferencedEventModel(ctx))
-            .Where(static model => model is not null)
-            .Select(static (model, _) => model!)
+                static (node, _) => node is CompilationUnitSyntax,
+                static (ctx, ct) => ReferencedEventModels(ctx, ct))
+            .SelectMany(static (models, _) => models)
             .Collect();
 
     static DiscoveredEvent? DeclaredEventModel(GeneratorSyntaxContext context)
@@ -37,15 +36,18 @@ static class DomainEventDiscovery
     // Type syntax covers the semantic edges that make an external event part of this application:
     // handler interfaces, aggregate On<TEvent> calls, method signatures, construction, casts, and
     // explicit generic dispatch. A project reference by itself is deliberately not such an edge.
-    static DiscoveredEvent? ReferencedEventModel(GeneratorSyntaxContext context)
+    static ImmutableArray<DiscoveredEvent> ReferencedEventModels(GeneratorSyntaxContext context, CancellationToken ct)
     {
-        return ReferencedEventNames.MayName(context)
-               && context.SemanticModel.GetTypeInfo((TypeSyntax)context.Node).Type is INamedTypeSymbol type
-               && !SymbolEqualityComparer.Default.Equals(type.ContainingAssembly,
-                   context.SemanticModel.Compilation.Assembly)
-               && IsRegistrableEvent(type, false)
-            ? EventModel(type)
-            : null;
+        var models = ImmutableArray.CreateBuilder<DiscoveredEvent>();
+        var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+
+        foreach (var (type, _) in ReferencedEventNames.ExternalTypes(context, ct))
+        {
+            if (seen.Add(type) && IsRegistrableEvent(type, false) && EventModel(type) is { } model)
+                models.Add(model);
+        }
+
+        return models.ToImmutable();
     }
 
     // One discriminator cannot describe every constructed form of a generic event. This also

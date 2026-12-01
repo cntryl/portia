@@ -26,15 +26,18 @@ static class JsonContextDiscovery
             .WithComparer(ContextsComparer.Instance)
             .WithTrackingName("PortiaReferencedJsonContexts");
 
+    // A context with roots gets its metadata from the factory JsonRootMarkerGenerator emits beside it. Building
+    // the body here as well walked the whole contract graph in every project, registering or not, and
+    // doubled the generated metadata in those that register.
     static DiscoveredJsonContext? JsonContextModel(INamedTypeSymbol symbol) =>
         JsonContextShape.UnsupportedReason(symbol) is null
             ? new(symbol.ToDisplayString(), Type(symbol),
-                "static type => { " + JsonDescriptionEmission.Body(symbol.GetAttributes()
-                        .Where(attribute => attribute.AttributeClass?.ToDisplayString() ==
-                                            "System.Text.Json.Serialization.JsonSerializableAttribute")
-                        .Select(attribute => attribute.ConstructorArguments.FirstOrDefault().Value)
-                        .OfType<ITypeSymbol>())
-                    .Replace("\r", string.Empty).Replace("\n", " ") + " }")
+                symbol.GetAttributes().Any(attribute =>
+                    attribute.AttributeClass is { } type &&
+                    SymbolNames.Is(type, "System.Text.Json.Serialization.JsonSerializableAttribute") &&
+                    attribute.ConstructorArguments.FirstOrDefault().Value is ITypeSymbol)
+                    ? "global::Cntryl.Portia.Generated." + JsonContextShape.FactoryName(symbol) + ".GetMetadata"
+                    : "null")
             : null;
 
     static ImmutableArray<DiscoveredJsonContext> ReferencedJsonContexts(Compilation compilation)

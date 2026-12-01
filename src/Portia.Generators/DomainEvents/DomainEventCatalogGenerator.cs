@@ -65,10 +65,9 @@ public sealed class DomainEventCatalogGenerator : IIncrementalGenerator
         var eventModels = events.Collect();
         var referencedEventModels = context.SyntaxProvider
             .CreateSyntaxProvider(
-                static (node, _) => SyntaxFilters.IsTypeReference(node),
-                static (syntaxContext, _) => GetReferencedEventModel(syntaxContext))
-            .Where(static model => model is not null)
-            .Select(static (model, _) => model!)
+                static (node, _) => node is CompilationUnitSyntax,
+                static (syntaxContext, ct) => GetReferencedEventModels(syntaxContext, ct))
+            .SelectMany(static (models, _) => models)
             .Collect();
         var eventRegistrations = events
             .Select(static (model, _) => new EventRegistration(model.TypeName, model.Name, model.Version))
@@ -306,26 +305,24 @@ public sealed class DomainEventCatalogGenerator : IIncrementalGenerator
                 DiagnosticLocation.From(declaration.Identifier.GetLocation()));
     }
 
-    static EventModel? GetReferencedEventModel(GeneratorSyntaxContext context)
+    static ImmutableArray<EventModel> GetReferencedEventModels(GeneratorSyntaxContext context, CancellationToken ct)
     {
-        var syntax = (TypeSyntax)context.Node;
+        var models = ImmutableArray.CreateBuilder<EventModel>();
+        var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
 
-        if (!ReferencedEventNames.MayName(context)
-            || context.SemanticModel.GetTypeInfo(syntax).Type is not INamedTypeSymbol symbol
-            || SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly,
-                context.SemanticModel.Compilation.Assembly)
-            || !IsCatalogable(symbol)
-            || !InheritsFrom(symbol, DomainEventMetadataName))
+        foreach (var (symbol, syntax) in ReferencedEventNames.ExternalTypes(context, ct))
         {
-            return null;
+            if (!seen.Add(symbol) || !IsCatalogable(symbol) || !InheritsFrom(symbol, DomainEventMetadataName))
+                continue;
+
+            var (name, version) = GetSchemaIdentity(symbol);
+
+            if (name is not null)
+                models.Add(new EventModel(GetTypeName(symbol), name, version,
+                    DiagnosticLocation.From(syntax.GetLocation())));
         }
 
-
-        var (name, version) = GetSchemaIdentity(symbol);
-        return name is null
-            ? null
-            : new EventModel(GetTypeName(symbol), name, version,
-                DiagnosticLocation.From(syntax.GetLocation()));
+        return models.ToImmutable();
     }
 
     // Roslyn annotates the type inferred for `var` independently from the same type as written in

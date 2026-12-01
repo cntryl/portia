@@ -1,1 +1,5 @@
 #nullable enable
+Cntryl.Portia.FeatureNamespaceKeywordSuppressor
+Cntryl.Portia.FeatureNamespaceKeywordSuppressor.FeatureNamespaceKeywordSuppressor() -> void
+override Cntryl.Portia.FeatureNamespaceKeywordSuppressor.ReportSuppressions(Microsoft.CodeAnalysis.Diagnostics.SuppressionAnalysisContext context) -> void
+override Cntryl.Portia.FeatureNamespaceKeywordSuppressor.SupportedSuppressions.get -> System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.SuppressionDescriptor!>

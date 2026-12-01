@@ -50,8 +50,8 @@ public sealed class MailAttachmentTests
         var attachments = new List<MailAttachment> { attachment };
         var oversized = new[]
         {
-            new MailAttachment("first.bin", "application/octet-stream", new byte[3 * 1024 * 1024]),
-            new MailAttachment("second.bin", "application/octet-stream", new byte[3 * 1024 * 1024]),
+            new MailAttachment("first.bin", "application/octet-stream", new byte[4 * 1024 * 1024]),
+            new MailAttachment("second.bin", "application/octet-stream", new byte[3 * 1024 * 1024 + 1]),
         };
 
         // Act
@@ -69,6 +69,36 @@ public sealed class MailAttachmentTests
         Assert.IsType<ArgumentException>(tooMany);
         Assert.IsType<ArgumentException>(nullEntry);
         Assert.Empty(new MailMessage(["person@example.com"], "subject", "body").Attachments);
+    }
+
+    /// <summary>
+    ///     A message carries up to 7 MiB of unencoded attachment content, alone or combined: about 9.8 MB once base64
+    ///     encoded, within the 10 MB request Azure Communication Services accepts by default.
+    /// </summary>
+    [Fact]
+    public void ShouldAcceptSevenMebibytesGivenOneOrSeveralAttachments()
+    {
+        // Arrange
+        const int limit = 7 * 1024 * 1024;
+        var halves = new[]
+        {
+            new MailAttachment("first.bin", "application/octet-stream", new byte[limit / 2]),
+            new MailAttachment("second.bin", "application/octet-stream", new byte[limit / 2]),
+        };
+
+        // Act
+        var single = new MailAttachment("statement.pdf", "application/pdf", new byte[limit]);
+        var whole = WithAttachments([single]);
+        var combined = WithAttachments(halves);
+        var oversized = Record.Exception(() => new MailAttachment("statement.pdf", "application/pdf", new byte[limit + 1]));
+
+        // Assert
+        Assert.Equal(limit, MailAttachment.MaximumContentBytes);
+        Assert.Equal(limit, MailMessage.MaximumAttachmentBytes);
+        Assert.Equal(limit, Assert.Single(whole.Attachments).Content.Length);
+        Assert.Equal(2, combined.Attachments.Count);
+        Assert.IsType<ArgumentException>(oversized);
+        Assert.True(4L * ((limit + 2) / 3) < 10_000_000, "The encoded attachment must fit a 10 MB request.");
     }
 
     static MailMessage WithAttachments(IReadOnlyList<MailAttachment> attachments) =>

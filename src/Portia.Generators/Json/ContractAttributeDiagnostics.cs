@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -26,8 +27,7 @@ static class ContractAttributeDiagnostics
         var json = context.SyntaxProvider.ForAttributeWithMetadataName("Cntryl.Portia.PortiaJsonContextAttribute",
                 static (node, _) => node is TypeDeclarationSyntax,
                 static (syntax, _) => JsonDescriptionEmission.ContractTypes(syntax.TargetSymbol.GetAttributes()
-                    .Where(attribute => attribute.AttributeClass?.ToDisplayString() ==
-                                        "System.Text.Json.Serialization.JsonSerializableAttribute")
+                    .Where(attribute => SymbolNames.Is(attribute, "System.Text.Json.Serialization.JsonSerializableAttribute"))
                     .Select(attribute => attribute.ConstructorArguments.FirstOrDefault().Value).OfType<ITypeSymbol>()))
             .Collect();
         var owners = requests.Combine(json).Select(static (input, _) => input.Left.Concat(input.Right)
@@ -45,6 +45,9 @@ static class ContractAttributeDiagnostics
     static Problem? Inspect(GeneratorSyntaxContext context, CancellationToken ct)
     {
         var syntax = (AttributeSyntax)context.Node;
+
+        if (!ContractAttributeNames.MayName(syntax, context.SemanticModel.Compilation))
+            return null;
 
         if (context.SemanticModel.GetSymbolInfo(syntax, ct).Symbol is not IMethodSymbol constructor)
             return null;
@@ -172,4 +175,71 @@ static class ContractAttributeDiagnostics
     }
 
     sealed record Problem(string Name, string Reason, string Owner, DiagnosticLocation Location);
+}
+
+// Contract projects are mostly attributes that are not validation metadata (JSON names, documentation), and
+// binding one costs kilobytes. An attribute is bound only when its written name could be one this generator
+// inspects: the name itself, or an alias, which may stand for anything.
+static class ContractAttributeNames
+{
+    static readonly HashSet<string> Inspected =
+    [
+        "Required", "Range", "MinLength", "MaxLength", "StringLength", "RegularExpression", "EmailAddress", "Url",
+        "DecimalStringRange", "DefaultValue", "RequiredWhen"
+    ];
+
+    // Trees outlive the compilations of an edit session, so each file's aliases are read once.
+    static readonly ConditionalWeakTable<SyntaxTree, Aliases> ByTree = new();
+    static readonly ConditionalWeakTable<Compilation, HashSet<string>> GlobalByCompilation = new();
+
+    public static bool MayName(AttributeSyntax attribute, Compilation compilation)
+    {
+        var name = Simple(attribute.Name switch
+        {
+            QualifiedNameSyntax qualified => qualified.Right.Identifier.ValueText,
+            AliasQualifiedNameSyntax qualified => qualified.Name.Identifier.ValueText,
+            SimpleNameSyntax simple => simple.Identifier.ValueText,
+            _ => null
+        });
+        return name is null || Inspected.Contains(name) ||
+               ByTree.GetValue(attribute.SyntaxTree, Read).Local.Contains(name) ||
+               GlobalByCompilation.GetValue(compilation, Global).Contains(name);
+    }
+
+    static HashSet<string> Global(Compilation compilation)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var tree in compilation.SyntaxTrees)
+            names.UnionWith(ByTree.GetValue(tree, Read).Global);
+
+        return names;
+    }
+
+    static Aliases Read(SyntaxTree tree)
+    {
+        var aliases = new Aliases();
+
+        foreach (var directive in tree.GetRoot()
+                     .DescendantNodes(node => node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax)
+                     .OfType<UsingDirectiveSyntax>())
+        {
+            if (directive.Alias is { } alias && Simple(alias.Name.Identifier.ValueText) is { } name)
+                _ = (directive.GlobalKeyword.RawKind != 0 ? aliases.Global : aliases.Local).Add(name);
+        }
+
+        return aliases;
+    }
+
+    // An attribute may be written with or without its suffix, whatever its declaration or alias is called.
+    static string? Simple(string? name) =>
+        name is not null && name.Length > 9 && name.EndsWith("Attribute", StringComparison.Ordinal)
+            ? name.Substring(0, name.Length - 9)
+            : name;
+
+    sealed class Aliases
+    {
+        public HashSet<string> Local { get; } = [];
+        public HashSet<string> Global { get; } = [];
+    }
 }

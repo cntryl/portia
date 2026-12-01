@@ -28,6 +28,121 @@ public sealed class ContractAttributeDiagnosticTests
         Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PORTIA031");
     }
 
+    [Theory]
+    [InlineData("using Len = System.ComponentModel.DataAnnotations.MinLengthAttribute;", "[Len(-1)]")]
+    [InlineData("global using Len = System.ComponentModel.DataAnnotations.MinLengthAttribute;", "[Len(-1)]")]
+    [InlineData("", "[System.ComponentModel.DataAnnotations.MinLength(-1)]")]
+    [InlineData("", "[global::System.ComponentModel.DataAnnotations.MinLengthAttribute(-1)]")]
+    [InlineData("using System.ComponentModel.DataAnnotations;", "[MinLengthAttribute(-1)]")]
+    [InlineData("using Rules = System.ComponentModel.DataAnnotations;", "[Rules::MinLength(-1)]")]
+    public void ShouldRejectInvalidContractMetadataGivenAttributeWrittenUnderAnotherName(string usings, string attribute)
+    {
+        // Arrange
+        var source = $$"""
+                       {{usings}}
+                       public sealed class Contract : Cntryl.Portia.IRequest { {{attribute}} public string? Name { get; init; } }
+                       """;
+
+        // Act
+        var diagnostics = GeneratorCompilation.Diagnostics(source, new JsonRootMarkerGenerator());
+
+        // Assert
+        Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PORTIA031");
+    }
+
+    [Fact]
+    public void ShouldNotBindAttributesGivenNamesThatCannotBeContractMetadata()
+    {
+        // Arrange
+        const int types = 20, members = 100;
+        var options = new Microsoft.CodeAnalysis.CSharp.CSharpParseOptions(
+            Microsoft.CodeAnalysis.CSharp.LanguageVersion.Preview);
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            .Append(typeof(Aggregate).Assembly.Location).Distinct(StringComparer.Ordinal)
+            .Select(path => (Microsoft.CodeAnalysis.MetadataReference)
+                Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(path)).ToArray();
+
+        // Compilations share the symbols of their references only while one of them is alive; a collected
+        // one would make the next run reload framework metadata inside the measurement.
+        var alive = new List<object>();
+
+        long Allocated(string attribute)
+        {
+            var source = "using System.Text.Json.Serialization;\n" + string.Concat(Enumerable.Range(0, types).Select(
+                type => "public sealed class Model" + type + " { " + string.Concat(Enumerable.Range(0, members).Select(
+                    member => attribute + " public string? P" + member + " { get; init; } ")) + "}\n"));
+            var compilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("Attributes",
+                [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(source, options, "Models.cs",
+                    cancellationToken: TestContext.Current.CancellationToken)],
+                references, new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(
+                    Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary));
+            alive.Add(compilation);
+            return GeneratorCompilation.Allocated(new JsonRootMarkerGenerator(), compilation,
+                TestContext.Current.CancellationToken);
+        }
+
+        _ = Allocated("[JsonPropertyName(\"p\")]");
+        var plain = Allocated(string.Empty);
+
+        // Act
+        var attributed = Allocated("[JsonPropertyName(\"p\")]");
+
+        // Assert
+        // Binding an attribute allocates several kilobytes; a contract project declares tens of thousands
+        // that are not validation metadata, and each one was bound on every from-scratch compile.
+        var perAttribute = (attributed - plain) / (types * members);
+        Assert.True(perAttribute < 1024, $"Each unrelated attribute cost {perAttribute} bytes.");
+        GC.KeepAlive(alive);
+    }
+
+    [Fact]
+    public void ShouldAllocateInProportionToGeneratedMetadataGivenAttributedContractGraph()
+    {
+        // Arrange
+        const int types = 40, members = 30;
+        var options = new Microsoft.CodeAnalysis.CSharp.CSharpParseOptions(
+            Microsoft.CodeAnalysis.CSharp.LanguageVersion.Preview);
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            .Append(typeof(Aggregate).Assembly.Location).Distinct(StringComparer.Ordinal)
+            .Select(path => (Microsoft.CodeAnalysis.MetadataReference)
+                Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(path)).ToArray();
+        const string usings = "using System.ComponentModel; using System.ComponentModel.DataAnnotations;\n" +
+                              "using System.Text.Json.Serialization; using Cntryl.Portia;\n";
+        // One file per contract, as contract projects are laid out.
+        var sources = Enumerable.Range(0, types).Select(type =>
+                usings + "public sealed class Model" + type + " {\n" + string.Concat(Enumerable.Range(0, members)
+                    .Select(member => "[JsonPropertyName(\"p" + member + "\"), Description(\"Text\"), Required, " +
+                                      "StringLength(20)] public string? P" + member + " { get; init; }\n")) +
+                "public Model" + ((type + 1) % types) + "? Next { get; init; } }\n")
+            .Append(usings + "[PortiaJsonContext, JsonSerializable(typeof(Model0))]\n" +
+                    "public partial class Context : JsonSerializerContext;");
+        var compilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("Metadata",
+            sources.Select((source, index) => Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(source,
+                options, "File" + index + ".cs", cancellationToken: TestContext.Current.CancellationToken)),
+            references, new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(
+                Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary));
+        var generated = Microsoft.CodeAnalysis.CSharp.CSharpGeneratorDriver
+            .Create(Microsoft.CodeAnalysis.GeneratorExtensions.AsSourceGenerator(new JsonRootMarkerGenerator()))
+            .RunGenerators(compilation, TestContext.Current.CancellationToken).GetRunResult().GeneratedTrees
+            .Sum(tree => tree.Length);
+        // The first run binds every member and attribute, which reading them requires. A second run over
+        // the same compilation finds them bound and allocates only what the generator itself does.
+        _ = GeneratorCompilation.Allocated(new JsonRootMarkerGenerator(), compilation,
+            TestContext.Current.CancellationToken);
+
+        // Act
+        var allocated = GeneratorCompilation.Allocated(new JsonRootMarkerGenerator(), compilation,
+            TestContext.Current.CancellationToken);
+
+        // Assert
+        // Each fact was built in its own buffer and copied outward through several more, every type name was
+        // formatted again at each use, and a member's attributes were gathered again for each fact read.
+        // What remains is mostly the driver parsing the generated file.
+        Assert.True(generated > types * members * 100, $"Only {generated} characters were generated.");
+        var perCharacter = allocated / generated;
+        Assert.True(perCharacter < 50, $"Each generated character cost {perCharacter} bytes.");
+    }
+
     [Fact]
     public void ShouldIgnoreUnsupportedAttributeGivenUnrelatedModel()
     {
