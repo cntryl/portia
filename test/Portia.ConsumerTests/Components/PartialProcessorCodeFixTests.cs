@@ -200,7 +200,7 @@ public sealed class PartialProcessorCodeFixTests
             .WithCompilationOptions(new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             .AddMetadataReferences(((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
                 .Split(Path.PathSeparator).Append(typeof(Aggregate).Assembly.Location)
-                .Distinct(StringComparer.Ordinal).Select(path => MetadataReference.CreateFromFile(path)));
+                .Distinct(StringComparer.Ordinal).Select(path => TestReferences.For(path)));
         Assert.True(workspace.TryApplyChanges(project.Solution));
         var document = workspace.AddDocument(project.Id, "Processor.cs", SourceText.From(source));
         // Project and solution runs have another document; solution also includes another project.
@@ -312,7 +312,7 @@ public sealed class PartialProcessorCodeFixTests
             .WithCompilationOptions(new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             .AddMetadataReferences(((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
                 .Split(Path.PathSeparator).Append(typeof(Aggregate).Assembly.Location)
-                .Distinct(StringComparer.Ordinal).Select(path => MetadataReference.CreateFromFile(path)));
+                .Distinct(StringComparer.Ordinal).Select(path => TestReferences.For(path)));
         var document = workspace.AddDocument(project.Id, "Processor.cs", SourceText.From(source));
         var diagnostics = GeneratorCompilation.Diagnostics(source,
                 new ProjectorReactorEventDispatcherGenerator())

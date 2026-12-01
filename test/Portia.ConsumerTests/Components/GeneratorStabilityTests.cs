@@ -220,5 +220,5 @@ public sealed class GeneratorStabilityTests
         .Append(typeof(PortiaHttpBinding).Assembly.Location)
         .Append(typeof(RequestScenario).Assembly.Location)
         .Distinct(StringComparer.Ordinal)
-        .Select(static path => MetadataReference.CreateFromFile(path));
+        .Select(static path => TestReferences.For(path));
 }

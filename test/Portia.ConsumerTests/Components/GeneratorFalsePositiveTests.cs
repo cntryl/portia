@@ -388,7 +388,7 @@ public sealed class GeneratorFalsePositiveTests
         var options = new CSharpParseOptions(LanguageVersion.Preview);
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Aggregate).Assembly.Location).Distinct(StringComparer.Ordinal)
-            .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path)).Append(contracts).ToArray();
+            .Select(path => (MetadataReference)TestReferences.For(path)).Append(contracts).ToArray();
 
         // Compilations share the symbols of their references only while one of them is alive; a collected
         // one would make the next run reload framework metadata inside the measurement.
@@ -441,7 +441,7 @@ public sealed class GeneratorFalsePositiveTests
         var options = new CSharpParseOptions(LanguageVersion.Preview);
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Aggregate).Assembly.Location).Distinct(StringComparer.Ordinal)
-            .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path)).Append(contracts).ToArray();
+            .Select(path => (MetadataReference)TestReferences.For(path)).Append(contracts).ToArray();
 
         // Compilations share the symbols of their references only while one of them is alive; a collected
         // one would make the next run reload framework metadata inside the measurement.
@@ -500,7 +500,7 @@ public sealed class GeneratorFalsePositiveTests
                                            """, parseOptions, "b.cs", cancellationToken: TestContext.Current.CancellationToken)
             ], ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Aggregate).Assembly.Location).Append(typeof(PortiaBuilder).Assembly.Location)
-            .Distinct(StringComparer.Ordinal).Select(path => MetadataReference.CreateFromFile(path)),
+            .Distinct(StringComparer.Ordinal).Select(path => TestReferences.For(path)),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
         // Act
@@ -589,7 +589,7 @@ public sealed class GeneratorFalsePositiveTests
             files.Select(file => CSharpSyntaxTree.ParseText(file.Source, FileParseOptions, file.Path)),
             ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Aggregate).Assembly.Location)
-            .Distinct(StringComparer.Ordinal).Select(path => MetadataReference.CreateFromFile(path)),
+            .Distinct(StringComparer.Ordinal).Select(path => TestReferences.For(path)),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
     static void AssertNoCompilerErrors(IReadOnlyList<Diagnostic> diagnostics)

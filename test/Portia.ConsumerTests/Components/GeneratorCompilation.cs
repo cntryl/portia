@@ -31,7 +31,7 @@ static class GeneratorCompilation
             .Append(typeof(Aggregate).Assembly.Location)
             .Append(typeof(IRemoteRequestSender).Assembly.Location)
             .Distinct(StringComparer.Ordinal)
-            .Select(path => MetadataReference.CreateFromFile(path));
+            .Select(path => TestReferences.For(path));
         var compilation = CSharpCompilation.Create(
             "WarningsAsErrors_" + Guid.NewGuid().ToString("N"),
             [CSharpSyntaxTree.ParseText(source, parseOptions, "ConsumerScenario.cs")],
@@ -58,7 +58,7 @@ static class GeneratorCompilation
             .Append(typeof(Aggregate).Assembly.Location)
             .Append(typeof(IRemoteRequestSender).Assembly.Location)
             .Distinct(StringComparer.Ordinal)
-            .Select(path => MetadataReference.CreateFromFile(path))
+            .Select(path => TestReferences.For(path))
             .Concat(additionalReferences);
         var compilation = CSharpCompilation.Create("Diagnostics",
             [CSharpSyntaxTree.ParseText(source, parseOptions, "DiagnosticScenario.cs")], references,
@@ -86,7 +86,7 @@ static class GeneratorCompilation
             .Append(typeof(Aggregate).Assembly.Location)
             .Append(typeof(IRemoteRequestSender).Assembly.Location)
             .Distinct(StringComparer.Ordinal)
-            .Select(path => MetadataReference.CreateFromFile(path));
+            .Select(path => TestReferences.For(path));
         var compilationOptions = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
             specificDiagnosticOptions: new[] { KeyValuePair.Create(diagnosticId, severity) });
         var compilation = CSharpCompilation.Create("Diagnostics", [
@@ -108,7 +108,7 @@ static class GeneratorCompilation
             .Append(typeof(Aggregate).Assembly.Location)
             .Append(typeof(IRemoteRequestSender).Assembly.Location)
             .Distinct(StringComparer.Ordinal)
-            .Select(path => MetadataReference.CreateFromFile(path));
+            .Select(path => TestReferences.For(path));
         var compilationOptions = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
             specificDiagnosticOptions: severities);
         var compilation = CSharpCompilation.Create("Diagnostics", [
@@ -132,7 +132,7 @@ static class GeneratorCompilation
             .Append(typeof(Aggregate).Assembly.Location)
             .Append(typeof(IRemoteRequestSender).Assembly.Location)
             .Distinct(StringComparer.Ordinal)
-            .Select(path => MetadataReference.CreateFromFile(path))
+            .Select(path => TestReferences.For(path))
             .Concat(additionalReferences);
         var compilation = CSharpCompilation.Create("Diagnostics",
             [CSharpSyntaxTree.ParseText(source, parseOptions, "DiagnosticScenario.cs")], references,
@@ -158,7 +158,7 @@ static class GeneratorCompilation
             .Append(typeof(Aggregate).Assembly.Location)
             .Append(typeof(IRemoteRequestSender).Assembly.Location)
             .Distinct(StringComparer.Ordinal)
-            .Select(path => MetadataReference.CreateFromFile(path))
+            .Select(path => TestReferences.For(path))
             .Concat(additionalReferences);
         var compilation = CSharpCompilation.Create("OutputDiagnostics",
             [CSharpSyntaxTree.ParseText(source, parseOptions, "OutputDiagnosticScenario.cs")], references,
@@ -188,7 +188,7 @@ static class GeneratorCompilation
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Aggregate).Assembly.Location)
             .Distinct(StringComparer.Ordinal)
-            .Select(path => MetadataReference.CreateFromFile(path));
+            .Select(path => TestReferences.For(path));
         var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
             nullableContextOptions: NullableContextOptions.Enable);
 
@@ -232,7 +232,7 @@ static class GeneratorCompilation
             .Append(typeof(Aggregate).Assembly.Location)
             .Append(typeof(IRemoteRequestSender).Assembly.Location)
             .Distinct(StringComparer.Ordinal)
-            .Select(path => MetadataReference.CreateFromFile(path))
+            .Select(path => TestReferences.For(path))
             .Concat(additionalReferences);
         var compilation = CSharpCompilation.Create("GeneratedSource",
             [CSharpSyntaxTree.ParseText(source, parseOptions)], references,
@@ -261,7 +261,7 @@ static class GeneratorCompilation
             .Append(typeof(Aggregate).Assembly.Location)
             .Append(typeof(IRemoteRequestSender).Assembly.Location)
             .Distinct(StringComparer.Ordinal)
-            .Select(path => MetadataReference.CreateFromFile(path));
+            .Select(path => TestReferences.For(path));
         var compilation = CSharpCompilation.Create(
             assemblyName,
             [CSharpSyntaxTree.ParseText(source, parseOptions, "ReferenceScenario.cs")],

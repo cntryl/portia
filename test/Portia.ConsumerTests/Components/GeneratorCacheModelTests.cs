@@ -170,7 +170,7 @@ public sealed class GeneratorCacheModelTests
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Aggregate).Assembly.Location)
             .Distinct(StringComparer.Ordinal)
-            .Select(static path => MetadataReference.CreateFromFile(path));
+            .Select(static path => TestReferences.For(path));
         var originalTree = CSharpSyntaxTree.ParseText(source, parseOptions, "CacheEvent.cs", cancellationToken: TestContext.Current.CancellationToken);
         var compilation = CSharpCompilation.Create("GeneratorCache",
             [originalTree], references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
@@ -520,7 +520,7 @@ public sealed class GeneratorCacheModelTests
         .Append(typeof(PortiaHttpBinding).Assembly.Location)
         .Append(typeof(Cntryl.Portia.Testing.RequestScenario).Assembly.Location)
         .Distinct(StringComparer.Ordinal)
-        .Select(static path => MetadataReference.CreateFromFile(path));
+        .Select(static path => TestReferences.For(path));
 
     static bool ContainsCompilerRoot(Type type) => ContainsCompilerRoot(type, []);
 

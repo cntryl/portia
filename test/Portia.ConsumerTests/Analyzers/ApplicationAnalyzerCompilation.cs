@@ -29,7 +29,7 @@ static class ApplicationAnalyzerCompilation
                 ? []
                 : new[] { typeof(PortiaBuilder).Assembly.Location })
             .Distinct(StringComparer.Ordinal)
-            .Select(path => MetadataReference.CreateFromFile(path));
+            .Select(path => TestReferences.For(path));
         var directory = projectDirectory ?? "/workspace/" + projectName;
         var compilation = CSharpCompilation.Create(assemblyName ?? projectName,
             files.Select(file => CSharpSyntaxTree.ParseText(file.Source,

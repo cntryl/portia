@@ -420,7 +420,7 @@ public sealed class LayeredCoreAnalyzerTests
             [CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Preview), directory + "/Money.cs",
                 cancellationToken: TestContext.Current.CancellationToken)],
             ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Select(path => MetadataReference.CreateFromFile(path)),
+            .Select(path => TestReferences.For(path)),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
                 specificDiagnosticOptions: [new("CA1716", ReportDiagnostic.Warn)]));
         return [.. compilation.WithAnalyzers([keywords, new FeatureNamespaceKeywordSuppressor()],

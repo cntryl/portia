@@ -545,7 +545,7 @@ public sealed class ApplicationStructureCodeFixTests
                 .WithCompilationOptions(new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
                 .AddMetadataReferences(((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
                     .Split(Path.PathSeparator)
-                    .Select(file => MetadataReference.CreateFromFile(file)));
+                    .Select(file => TestReferences.For(file)));
             var document = project.AddDocument("Price.cs", SourceText.From(
                     "namespace Shop.Core.Features.Orders.Values; public record Price; public record Currency;"),
                 ["Features", "Orders", "Values"], Path.Combine(directory, "Price.cs"));
@@ -583,7 +583,7 @@ public sealed class ApplicationStructureCodeFixTests
                 .WithCompilationOptions(new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
                 .AddMetadataReferences(((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
                     .Split(Path.PathSeparator)
-                    .Select(file => MetadataReference.CreateFromFile(file)));
+                    .Select(file => TestReferences.For(file)));
             var document = project.AddDocument(filename, SourceText.From(source),
                 ["Features", "Orders", "Values"], Path.Combine(directory, filename));
             Assert.True(workspace.TryApplyChanges(document.Project.Solution));
@@ -719,7 +719,7 @@ public sealed class ApplicationStructureCodeFixTests
             .AddMetadataReferences(((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
                 .Split(Path.PathSeparator)
                 .Append(typeof(Aggregate).Assembly.Location).Distinct(StringComparer.Ordinal)
-                .Select(file => MetadataReference.CreateFromFile(file)));
+                .Select(file => TestReferences.For(file)));
         var parts = path.Split('/');
         var document = project.AddDocument(parts[^1], SourceText.From(source), parts.Take(parts.Length - 1),
             "/workspace/" + projectName + "/" + path);

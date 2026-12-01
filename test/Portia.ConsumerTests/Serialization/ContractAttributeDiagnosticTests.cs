@@ -60,7 +60,7 @@ public sealed class ContractAttributeDiagnosticTests
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Aggregate).Assembly.Location).Distinct(StringComparer.Ordinal)
             .Select(path => (Microsoft.CodeAnalysis.MetadataReference)
-                Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(path)).ToArray();
+                TestReferences.For(path)).ToArray();
 
         // Compilations share the symbols of their references only while one of them is alive; a collected
         // one would make the next run reload framework metadata inside the measurement.
@@ -105,7 +105,7 @@ public sealed class ContractAttributeDiagnosticTests
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Aggregate).Assembly.Location).Distinct(StringComparer.Ordinal)
             .Select(path => (Microsoft.CodeAnalysis.MetadataReference)
-                Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(path)).ToArray();
+                TestReferences.For(path)).ToArray();
         const string usings = "using System.ComponentModel; using System.ComponentModel.DataAnnotations;\n" +
                               "using System.Text.Json.Serialization; using Cntryl.Portia;\n";
         // One file per contract, as contract projects are laid out.

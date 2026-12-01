@@ -285,8 +285,7 @@ public sealed class JsonMetadataGeneratorTests
     public void ShouldRequireRequestAndResultRootsGivenMcpTool()
     {
         // Arrange
-        var mcp = MetadataReference.CreateFromFile(
-            typeof(PortiaMcpApplicationExtensions).Assembly.Location);
+        var mcp = TestReferences.For(typeof(PortiaMcpApplicationExtensions).Assembly.Location);
 
         // Act
         var diagnostics = GeneratorCompilation.Diagnostics("""

@@ -81,7 +81,7 @@ public sealed class JsonContextIncrementalTests
             .Append(typeof(IRemoteRequestSender).Assembly.Location)
             .Append(typeof(PortiaBuilder).Assembly.Location)
             .Distinct(StringComparer.Ordinal)
-            .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path))
+            .Select(path => (MetadataReference)TestReferences.For(path))
             .Append(reference),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
