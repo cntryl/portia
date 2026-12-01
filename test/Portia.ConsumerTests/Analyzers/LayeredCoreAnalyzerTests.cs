@@ -293,6 +293,25 @@ public sealed class LayeredCoreAnalyzerTests
         });
     }
 
+    [Theory]
+    [InlineData("Example.Shop.Common")]
+    [InlineData("Example.Shop.Billing.Abstractions")]
+    [InlineData("Example.Other.Core")]
+    public void ShouldAllowSameFeatureGivenSharedRootNamespaceOutsideCore(string dependency)
+    {
+        // Arrange
+        var reference = GeneratorCompilation.ReferenceNamed(dependency,
+            "namespace Shop.Core.Features.Invoices.Commands { public sealed record Issue; }");
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationBoundaryAnalyzer(),
+            [("Features/Invoices/Values/Amount.cs", "namespace Shop.Core.Features.Invoices.Values; public sealed record Amount;")],
+            assemblyName: "Example.Shop.Core", references: [reference]);
+
+        // Assert
+        Assert.DoesNotContain(diagnostics, item => item.Id == "PORTIA216");
+    }
+
     [Fact]
     public void ShouldAllowSameFeatureGivenCommonProjectReference()
     {

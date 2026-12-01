@@ -123,13 +123,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             return;
 
         var references = context.Compilation.ReferencedAssemblyNames;
-        var assemblyName = context.Compilation.AssemblyName ?? project.Name;
-        var suffix = "." + project.Role;
-        var applicationName = assemblyName.EndsWith(suffix, StringComparison.Ordinal)
-            ? assemblyName.Substring(0, assemblyName.Length - suffix.Length)
-            : project.Role == "Core" && ApplicationProject.CoreLayerApplication(assemblyName) is { } layered
-                ? layered
-                : project.ApplicationName;
+        var applicationName = ApplicationName(context.Compilation, project);
         var cassieApi = references.Any(reference => reference.Name is "Portia.Cassie" or "Cntryl.Portia.Cassie");
         var siblingRoles = project.Role switch
         {
@@ -190,19 +184,23 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    // Each layer owns whole features. A feature folder declared here and in a referenced Core project of the same
-    // root namespace is split, whatever the reference direction.
+    // Each layer owns whole features. A feature folder declared here and in another Core project of this application
+    // with the same root namespace is split, whatever the reference direction. Common and other projects may share the
+    // root namespace without owning Core features.
     static void ReportSplitFeatures(CompilationAnalysisContext context, ApplicationProject project)
     {
         if (Namespace(context.Compilation.Assembly.GlobalNamespace, project.RootNamespace + ".Features") is not
             { } features)
             return;
 
+        var applicationName = ApplicationName(context.Compilation, project);
+
         foreach (var feature in features.GetNamespaceMembers().OrderBy(space => space.Name, StringComparer.Ordinal))
         {
             context.CancellationToken.ThrowIfCancellationRequested();
             var owner = context.Compilation.SourceModule.ReferencedAssemblySymbols.FirstOrDefault(assembly =>
-                Namespace(assembly.GlobalNamespace, project.RootNamespace + ".Features." + feature.Name) is { } other
+                IsCoreLayer(assembly.Name, applicationName)
+                && Namespace(assembly.GlobalNamespace, project.RootNamespace + ".Features." + feature.Name) is { } other
                 && CoreLayers.HasTypes(other));
 
             if (owner is null || FirstSourceType(feature) is not { } first)
@@ -257,6 +255,18 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             var path = string.CompareOrdinal(left.SourceTree!.FilePath, right.SourceTree!.FilePath);
             return path < 0 || path == 0 && left.SourceSpan.Start < right.SourceSpan.Start;
         }
+    }
+
+    // The application identity in assembly names, which can qualify the project name: Example.Shop.Core.
+    static string ApplicationName(Compilation compilation, ApplicationProject project)
+    {
+        var assemblyName = compilation.AssemblyName ?? project.Name;
+        var suffix = "." + project.Role;
+        return assemblyName.EndsWith(suffix, StringComparison.Ordinal)
+            ? assemblyName.Substring(0, assemblyName.Length - suffix.Length)
+            : project.Role == "Core" && ApplicationProject.CoreLayerApplication(assemblyName) is { } layered
+                ? layered
+                : project.ApplicationName;
     }
 
     // Core and the Core layers above it; project references keep the layers acyclic.
