@@ -17,7 +17,7 @@ public sealed class FriendAssemblyGeneratorTests
             .Append(typeof(Aggregate).Assembly.Location)
             .Append(typeof(PortiaBuilder).Assembly.Location)
             .Append(typeof(PortiaEndpointRouteBuilderExtensions).Assembly.Location)
-            .Distinct(StringComparer.Ordinal).Select(path => MetadataReference.CreateFromFile(path)).ToArray();
+            .Distinct(StringComparer.Ordinal).Select(path => TestReferences.For(path)).ToArray();
         var compileOptions = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
             generalDiagnosticOption: ReportDiagnostic.Error);
         var first = CSharpCompilation.Create(sourceAssembly,

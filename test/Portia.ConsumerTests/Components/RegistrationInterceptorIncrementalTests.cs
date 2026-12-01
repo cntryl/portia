@@ -141,7 +141,7 @@ public sealed class RegistrationInterceptorIncrementalTests
         var requestTree = CSharpSyntaxTree.ParseText(initialRequest, parseOptions, "FindAccount.cs", cancellationToken: TestContext.Current.CancellationToken);
         var callSiteTree = CSharpSyntaxTree.ParseText(composition, parseOptions, "Composition.cs", cancellationToken: TestContext.Current.CancellationToken);
         var compilation = CSharpCompilation.Create("McpDescriptionIncremental", [callSiteTree, requestTree],
-            References().Append(MetadataReference.CreateFromFile(typeof(McpToolOptions).Assembly.Location)),
+            References().Append(TestReferences.For(typeof(McpToolOptions).Assembly.Location)),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
                 nullableContextOptions: NullableContextOptions.Enable));
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
@@ -184,8 +184,8 @@ public sealed class RegistrationInterceptorIncrementalTests
         Assert.True(File.Exists(documentationFile), $"Expected XML documentation at {documentationFile}.");
         var references = new MetadataReference[]
         {
-            MetadataReference.CreateFromFile(typeof(McpToolOptions).Assembly.Location),
-            MetadataReference.CreateFromFile(typeof(IRequestBase).Assembly.Location),
+            TestReferences.For(typeof(McpToolOptions).Assembly.Location),
+            TestReferences.For(typeof(IRequestBase).Assembly.Location),
             MetadataReference.CreateFromFile(contractsAssembly,
                 documentation: XmlDocumentationProvider.CreateFromFile(documentationFile))
         };
@@ -329,5 +329,5 @@ public sealed class RegistrationInterceptorIncrementalTests
         .Append(typeof(IRemoteRequestSender).Assembly.Location)
         .Append(typeof(PortiaBuilder).Assembly.Location)
         .Distinct(StringComparer.Ordinal)
-        .Select(path => MetadataReference.CreateFromFile(path));
+        .Select(path => TestReferences.For(path));
 }

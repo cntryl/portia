@@ -17,7 +17,7 @@ public sealed class RegistrationInterceptorSizeTests
             [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Aggregate).Assembly.Location).Append(typeof(PortiaBuilder).Assembly.Location)
-            .Distinct(StringComparer.Ordinal).Select(path => MetadataReference.CreateFromFile(path));
+            .Distinct(StringComparer.Ordinal).Select(path => TestReferences.For(path));
         var compilation = CSharpCompilation.Create("BoundedCatalog",
             [CSharpSyntaxTree.ParseText(Source(3, 1000), options, cancellationToken: TestContext.Current.CancellationToken)],
             references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));

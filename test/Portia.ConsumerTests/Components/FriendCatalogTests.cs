@@ -216,7 +216,7 @@ public sealed class FriendCatalogTests
             [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Aggregate).Assembly.Location).Distinct(StringComparer.Ordinal)
-            .Select(path => MetadataReference.CreateFromFile(path)).Concat(additionalReferences);
+            .Select(path => TestReferences.For(path)).Concat(additionalReferences);
         var compilation = CSharpCompilation.Create(assemblyName,
             [CSharpSyntaxTree.ParseText(source, options, "Catalog.cs")], references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,

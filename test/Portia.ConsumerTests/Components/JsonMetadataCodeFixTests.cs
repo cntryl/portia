@@ -683,7 +683,7 @@ public sealed class JsonMetadataCodeFixTests
         var documentId = DocumentId.CreateNewId(projectId);
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(Path.PathSeparator).Append(typeof(Aggregate).Assembly.Location)
-            .Distinct(StringComparer.Ordinal).Select(path => MetadataReference.CreateFromFile(path));
+            .Distinct(StringComparer.Ordinal).Select(path => TestReferences.For(path));
         var solution = workspace.CurrentSolution
             .AddProject(ProjectInfo.Create(projectId, VersionStamp.Default, projectName, projectName,
                     LanguageNames.CSharp)

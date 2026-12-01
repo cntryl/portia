@@ -683,7 +683,7 @@ public sealed class GeneratorDiagnosticsTests
             LanguageVersion.Preview);
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Aggregate).Assembly.Location).Distinct(StringComparer.Ordinal)
-            .Select(path => MetadataReference.CreateFromFile(path));
+            .Select(path => TestReferences.For(path));
         var tree = CSharpSyntaxTree.ParseText(source, parseOptions, "Requests.cs", cancellationToken: TestContext.Current.CancellationToken);
         var compilation = CSharpCompilation.Create("DiagnosticRelocation", [tree],
             references, new CSharpCompilationOptions(
@@ -1187,7 +1187,7 @@ public sealed class GeneratorDiagnosticsTests
         var compilation = CSharpCompilation.Create("PartialFiles", [handlers, stateTree],
             ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Aggregate).Assembly.Location)
-            .Distinct(StringComparer.Ordinal).Select(path => MetadataReference.CreateFromFile(path)),
+            .Distinct(StringComparer.Ordinal).Select(path => TestReferences.For(path)),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
         var whole = await compilation.WithAnalyzers([new ComponentPracticeAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
