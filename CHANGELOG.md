@@ -4,6 +4,28 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.18.1
+
+### Added
+
+- Mark unary and streaming queries with `IReadOnlyRequest`. PORTIA034 rejects handler dependencies
+  on `IRequestBus` and `IAggregateExecutor`. PORTIA035 requires the marker for HTTP GET mappings. Use
+  `[AllowGetSideEffects]` on a request that intentionally records a side effect through GET.
+- `ReactorScenario.RunFromCheckpointAsync` uses the reactor's conditional checkpoint store to
+  exercise save failures, redelivery, and resume.
+
+### Fixed
+
+- Generate JSON metadata for supported external DTOs used with `PortiaJsonMetadata.For<T>()`.
+- Preserve the original context-bound options in intercepted JSON calls.
+- Generate metadata for parameterized constructors with required members.
+- Inherit configured JSON number handling in generated metadata, including nested and generic
+  integer members in OpenAPI.
+
+### Documentation
+
+- The reactor testing guide shows how to script result-bearing and streaming requests.
+
 ## 0.18.0
 
 JSON needs no boilerplate. Portia generates System.Text.Json metadata for every type an application serializes, so
