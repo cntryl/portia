@@ -142,6 +142,7 @@ public static class Json
         // System.Text.Json applies its normal member, type, and options precedence.
         info.NumberHandling = null;
 
+        // Keep the generated writer eligible when the serving context supports a fast path.
         if (info.Options.TypeInfoResolver is JsonSerializerContext context)
             info.OriginatingResolver = context;
 

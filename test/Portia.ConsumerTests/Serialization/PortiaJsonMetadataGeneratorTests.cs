@@ -633,20 +633,39 @@ public sealed class PortiaJsonMetadataGeneratorTests
     };
 
     [Theory]
-    [InlineData("""{"values":["2"],"counts":{"three":"3"},"child":{"count":4}}""")]
-    [InlineData("""{"values":[2],"counts":{"three":3},"child":{"count":"4"}}""")]
-    public void ShouldPreserveNumberHandlingPrecedenceGivenGeneratedCollections(string json)
+    [InlineData("""{"values":["2"],"counts":{"three":"3"},"child":{"count":4}}""", false, false)]
+    [InlineData("""{"values":["2"],"counts":{"three":"3"},"child":{"count":4}}""", true, false)]
+    [InlineData("""{"values":["2"],"counts":{"three":"3"},"child":{"count":4}}""", false, true)]
+    [InlineData("""{"values":[2],"counts":{"three":3},"child":{"count":"4"}}""", false, false)]
+    public void ShouldPreserveNumberHandlingPrecedenceGivenGeneratedCollections(string json, bool writeAsString, bool strictArray)
     {
         // Arrange
         var target = Load().GetType("Shop.Orders.NumberCollections", throwOnError: true)!;
         var options = Web();
-        var reflection = new JsonSerializerOptions(options) { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
+
+        if (writeAsString)
+            options.NumberHandling |= System.Text.Json.Serialization.JsonNumberHandling.WriteAsString;
+
+        var reflection = new JsonSerializerOptions(options)
+        {
+            TypeInfoResolver = new DefaultJsonTypeInfoResolver().WithAddedModifier(ConfigureArray)
+        };
+        var generated = new JsonSerializerOptions(options)
+        {
+            TypeInfoResolver = PortiaJson.Resolver.WithAddedModifier(ConfigureArray)
+        };
         var expected = RoundTrip(json, reflection.GetTypeInfo(target));
 
         // Act
-        var actual = RoundTrip(json, PortiaOnly(options).GetTypeInfo(target));
+        var actual = RoundTrip(json, generated.GetTypeInfo(target));
 
         // Assert
         Assert.Equal(expected, actual);
+
+        void ConfigureArray(JsonTypeInfo info)
+        {
+            if (strictArray && info.Type == typeof(int[]))
+                info.NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict;
+        }
     }
 }
