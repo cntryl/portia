@@ -29,12 +29,13 @@ public sealed class PortiaJsonMetadataGenerator : IIncrementalGenerator
             .WithTrackingName("PortiaJsonDeclarations");
 
         var calls = context.SyntaxProvider.CreateSyntaxProvider(
-                static (node, _) => JsonCallInterception.Candidate(node),
+                static (node, _) => JsonCallInterception.Candidate(node) || JsonShapeReader.IsMetadataLookup(node),
                 static (syntax, ct) => JsonShapeReader.Called(syntax.SemanticModel, (InvocationExpressionSyntax)syntax.Node, ct))
-            .Where(static called => called.Call is not null)
+            .Where(static called => called.Shapes.Length != 0)
             .Select(static (called, _) => new JsonDeclaration(called.Shapes) { Call = called.Call })
             .WithTrackingName("PortiaJsonCalls");
-        var interceptors = calls.Select(static (called, _) => called.Call!)
+        var interceptors = calls.Where(static called => called.Call is not null)
+            .Select(static (called, _) => called.Call!)
             .Collect()
             .Combine(enabled)
             .WithTrackingName("PortiaJsonInterceptors");
