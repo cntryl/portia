@@ -151,7 +151,7 @@ jobs:
     env:
       PORTIA_S3_TEST_ENDPOINT: http://127.0.0.1:9000
       FITZ_TEST_ENDPOINT: ws://127.0.0.1:4090/ws
-      PORTIA_CASSIE_TEST_CONNECTION_STRING: Host=127.0.0.1;Port=5432;Database=postgres;Username=root;Password=portia-cassie-test;SSL Mode=Disable;Timeout=15
+      CASSIE_TEST_CONNECTION_STRING: Host=127.0.0.1;Port=5432;Database=postgres;Username=root;Password=portia-cassie-test;SSL Mode=Disable;Timeout=15
 
     steps:
       - name: Check out repository

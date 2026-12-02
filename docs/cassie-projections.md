@@ -8,32 +8,75 @@ contract returned by those queries. A projector applies committed events through
 
 ```csharp
 services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(new TenantId("demo")));
-services.AddScoped<AccountRepository>();
 services.AddPortia()
     .AddCassie(connectionString)
-    .AddProjector<AccountProjector>(
-        AccountRepository.ProjectorName, EventStreamPattern.ForTenant("accounts"))
+    .AddCassieSchema("accounts", InitializeAccountsAsync)
+    .AddCassieProjection<AccountProjector, AccountRepository>(
+        AccountRepository.ProjectorName, WorkloadScope.PerTenant, "accounts")
     .AddFitz(configuration.GetSection("Fitz"))
     .AddWorkers();
 ```
 
 `AddCassie` registers one shared native data source and `CassieProjectionDatabase`.
-`AddProjector` resolves the scoped projector and opens its declared store.
+`AddCassieProjection` resolves the scoped projector and opens its declared store.
 Queries can inject `AccountRepository` directly. Forward a query interface to that scoped instance
 when the application needs one; query interfaces need no checkpoint or transaction methods.
+
+Projection transactions use `CassieProjectionWritePolicy.CassieDefault` unless configured
+otherwise. This preserves the Cassie server's configured behavior, which can acknowledge
+cloud writes before background durability completes. Select `Strict` for synchronous local
+or strict cloud acknowledgement, or select `Replayable` only when the source events are
+retained and the application can recover from the Cassie checkpoint. For example:
+
+```csharp
+services.AddPortia().AddCassie(connectionString,
+    writePolicy: CassieProjectionWritePolicy.Replayable);
+```
+
+The same policy is available on `CassieProjectionDatabase` and
+`CassiePasswordProviderOptions.WritePolicy`. Explicit policies are transaction-local and
+declared before projection writes. Cassie can promote mixed effects to strict durability.
+After a loss, reload the recovered Cassie checkpoint and replay from the retained source;
+an external offset that can outlive Cassie is not sufficient recovery authority. Keep the
+projection unavailable if the source cannot be rewound far enough. The test kit does not
+select replayable durability for applications.
 
 The library creates its checkpoint table if it is missing, and a hosted application verifies the table
 while the host starts. An existing table with a different schema stops the host with a
 `NotSupportedException` naming the table, and an unreachable Cassie server also fails startup. Hosting stops when a
-projector is registered under a name other than the one its repository passes to the base constructor. Application migrations own
-application tables and indexes. For the example below, create this native Cassie table before
-starting workers:
+projector is registered under a name other than the one its repository passes to the base constructor.
+Register application-owned initialization with `AddCassieSchema` and associate each Cassie
+projector with its schema name. The initialization callback receives a scoped service provider
+and a cancellation token. It can run the application's migration code through the registered
+`CassieDataSource`; Portia cannot infer the SQL from a projector. List shared schema names as
+dependencies after the callback. Startup rejects missing, duplicate, or cyclic registrations
+before connecting, then initializes dependencies before their dependents. Test provisioning can
+call `InitializeCassieSchemasAsync` on the same application service provider. For example, the
+account initializer creates this native Cassie table:
 
 ```sql
 CREATE TABLE account_balances (
     account_key TEXT PRIMARY KEY,
     balance_cents BIGINT NOT NULL
 );
+```
+
+One initializer for that schema is:
+
+```csharp
+static async ValueTask InitializeAccountsAsync(IServiceProvider services, CancellationToken ct)
+{
+    var source = services.GetRequiredService<CassieDataSource>();
+    await using var connection = await source.OpenConnectionAsync(ct);
+    await using var command = connection.CreateCommand();
+    command.CommandText = """
+        CREATE TABLE IF NOT EXISTS account_balances (
+            account_key TEXT PRIMARY KEY,
+            balance_cents BIGINT NOT NULL
+        )
+        """;
+    await command.ExecuteNonQueryAsync(ct);
+}
 ```
 
 For Cassie AWS IAM authentication, omit `Password` and pass a

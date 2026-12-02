@@ -14,7 +14,7 @@ public sealed class CassieTestPoolIntegrationTests
     public async Task ShouldIsolateAndResetSchemasGivenConcurrentLeases()
     {
         // Arrange
-        var connectionString = Environment.GetEnvironmentVariable("PORTIA_CASSIE_TEST_CONNECTION_STRING")!;
+        var connectionString = Environment.GetEnvironmentVariable("CASSIE_TEST_CONNECTION_STRING")!;
         await using var pool = await CassieTestPool.CreateAsync(connectionString, 2,
             static (source, ct) => ExecuteAsync(source, "CREATE TABLE items (id TEXT PRIMARY KEY)", ct),
             static (source, ct) => ExecuteAsync(source, "DELETE FROM items", ct), TestContext.Current.CancellationToken);
@@ -40,7 +40,7 @@ public sealed class CassieTestPoolIntegrationTests
     public async Task ShouldAllowConcurrentWritesGivenDistinctLeases()
     {
         // Arrange
-        var connectionString = Environment.GetEnvironmentVariable("PORTIA_CASSIE_TEST_CONNECTION_STRING")!;
+        var connectionString = Environment.GetEnvironmentVariable("CASSIE_TEST_CONNECTION_STRING")!;
         await using var pool = await CassieTestPool.CreateAsync(connectionString, 2,
             static (source, ct) => ExecuteAsync(source, "CREATE TABLE items (id TEXT PRIMARY KEY)", ct),
             static (source, ct) => ExecuteAsync(source, "DELETE FROM items", ct), TestContext.Current.CancellationToken);
@@ -62,7 +62,7 @@ public sealed class CassieTestPoolIntegrationTests
     public async Task ShouldRunProjectionConformanceGivenLeasedSchema()
     {
         // Arrange
-        var connectionString = Environment.GetEnvironmentVariable("PORTIA_CASSIE_TEST_CONNECTION_STRING")!;
+        var connectionString = Environment.GetEnvironmentVariable("CASSIE_TEST_CONNECTION_STRING")!;
         await using var pool = await CassieTestPool.CreateAsync(connectionString, 1,
             InitializeProjectionAsync, ResetProjectionAsync, TestContext.Current.CancellationToken);
         await using var lease = await pool.RentAsync(TestContext.Current.CancellationToken);
@@ -82,7 +82,7 @@ public sealed class CassieTestPoolIntegrationTests
     public async Task ShouldRemoveSchemaGivenPropertyGraph()
     {
         // Arrange
-        var connectionString = Environment.GetEnvironmentVariable("PORTIA_CASSIE_TEST_CONNECTION_STRING")!;
+        var connectionString = Environment.GetEnvironmentVariable("CASSIE_TEST_CONNECTION_STRING")!;
         var pool = await CassieTestPool.CreateAsync(connectionString, 1, InitializeGraphAsync,
             static (_, _) => ValueTask.CompletedTask, TestContext.Current.CancellationToken);
         var lease = await pool.RentAsync(TestContext.Current.CancellationToken);

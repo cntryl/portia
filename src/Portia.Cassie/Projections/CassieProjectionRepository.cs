@@ -129,25 +129,42 @@ public abstract class CassieProjectionRepository : IProjectionStore, IProjectorB
         {
             await _database.InitializeAsync(ct).ConfigureAwait(false);
             connection = await _database.DataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using (var create = Command(connection, null,
-                             $"INSERT INTO {_database.CheckpointTable} (identity, cursor, revision) VALUES (@identity, '', 0) ON CONFLICT (identity) DO NOTHING",
-                             ("identity", key)))
-                _ = await create.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct)
                 .ConfigureAwait(false);
-            await using var read = Command(connection, transaction,
-                $"SELECT cursor, revision FROM {_database.CheckpointTable} WHERE identity = @identity",
-                ("identity", key));
-            await using var values = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            var policy = _database.WritePolicy switch
+            {
+                CassieProjectionWritePolicy.CassieDefault => null,
+                CassieProjectionWritePolicy.Strict => "strict",
+                CassieProjectionWritePolicy.Replayable => "replayable",
+                _ => throw new InvalidOperationException("Unsupported Cassie projection write policy.")
+            };
 
-            if (!await values.ReadAsync(ct).ConfigureAwait(false))
-                throw new InvalidOperationException("Cassie projection checkpoint metadata is missing.");
+            if (policy is not null)
+            {
+                await using var declare = Command(connection, transaction,
+                    $"SET LOCAL cassie.projection_write_mode = '{policy}'");
+                _ = await declare.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
 
+            var checkpoint = await ReadCheckpointAsync(connection, transaction, key, ct).ConfigureAwait(false);
 
-            if (values.GetString(0) != (context.Checkpoint.Cursor.Value ?? ""))
+            if (checkpoint is null)
+            {
+                if (context.Checkpoint.Cursor.Value is not null and not "")
+                    throw new ProjectionConcurrencyException("The Cassie projection checkpoint changed; reload progress.");
+
+                await using (var create = Command(connection, transaction,
+                                 $"INSERT INTO {_database.CheckpointTable} (identity, cursor, revision) VALUES (@identity, '', 0) ON CONFLICT (identity) DO NOTHING",
+                                 ("identity", key)))
+                    _ = await create.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                checkpoint = await ReadCheckpointAsync(connection, transaction, key, ct).ConfigureAwait(false)
+                             ?? throw new ProjectionConcurrencyException("Cassie could not initialize the projection checkpoint; reload progress.");
+            }
+
+            if (checkpoint.Value.Cursor != (context.Checkpoint.Cursor.Value ?? ""))
                 throw new ProjectionConcurrencyException("The Cassie projection checkpoint changed; reload progress.");
 
-            var session = new Session(this, connection, transaction, context.Identity, key, values.GetInt64(1));
+            var session = new Session(this, connection, transaction, context.Identity, key, checkpoint.Value.Revision);
             ObjectDisposedException.ThrowIf(_disposed, this);
             _active = session;
             return session;
@@ -165,8 +182,25 @@ public abstract class CassieProjectionRepository : IProjectionStore, IProjectorB
 
             _active = null;
             _activity.ExitBatch();
+
+            if (original is CassieException { SqlState: "40001" or "40P01" } conflict)
+                throw new ProjectionConcurrencyException("Cassie rejected concurrent projection initialization.", conflict);
+
             throw;
         }
+    }
+
+    async ValueTask<(string Cursor, long Revision)?> ReadCheckpointAsync(
+        CassieConnection connection,
+        CassieTransaction transaction,
+        string key,
+        CancellationToken ct
+    )
+    {
+        await using var read = Command(connection, transaction,
+            $"SELECT cursor, revision FROM {_database.CheckpointTable} WHERE identity = @identity", ("identity", key));
+        await using var values = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await values.ReadAsync(ct).ConfigureAwait(false) ? (values.GetString(0), values.GetInt64(1)) : null;
     }
 
     /// <summary>Discards a leaked batch when its repository scope ends.</summary>

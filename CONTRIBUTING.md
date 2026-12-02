@@ -37,7 +37,7 @@ Start both databases and run the complete Fitz event to Portia projector to Cass
 docker compose up -d --wait fitz cassie
 curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-connrefused --max-time 2 http://127.0.0.1:8080/readyz
 FITZ_TEST_ENDPOINT=ws://127.0.0.1:4090/ws \
-PORTIA_CASSIE_TEST_CONNECTION_STRING='Host=127.0.0.1;Port=5432;Database=postgres;Username=root;Password=portia-cassie-test;SSL Mode=Disable;Timeout=15' \
+CASSIE_TEST_CONNECTION_STRING='Host=127.0.0.1;Port=5432;Database=postgres;Username=root;Password=portia-cassie-test;SSL Mode=Disable;Timeout=15' \
 dotnet test --project test/Portia.Tests/Portia.Tests.csproj --configuration Release --no-build --filter-trait "Category=CassieIntegration"
 docker compose down --volumes
 ```

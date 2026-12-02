@@ -13,12 +13,14 @@ public static class CassiePortiaBuilderExtensions
     /// <param name="builder">The application's Portia composition.</param>
     /// <param name="connectionString">The native Cassie connection string.</param>
     /// <param name="checkpointTable">The unqualified metadata table in the application's Cassie database.</param>
+    /// <param name="writePolicy">The transaction durability declaration for projection writes.</param>
     /// <returns>The same builder for further composition.</returns>
     public static PortiaBuilder AddCassie(
         this PortiaBuilder builder,
         string connectionString,
-        string checkpointTable = CassiePasswordProviderOptions.DefaultCheckpointTable
-    ) => RegisterCassie(builder, connectionString, checkpointTable, null);
+        string checkpointTable = CassiePasswordProviderOptions.DefaultCheckpointTable,
+        CassieProjectionWritePolicy writePolicy = CassieProjectionWritePolicy.CassieDefault
+    ) => RegisterCassie(builder, connectionString, checkpointTable, writePolicy, null);
 
     /// <summary>Registers Cassie projections with a password supplied on each new physical connection.</summary>
     /// <param name="builder">The application's Portia composition.</param>
@@ -28,18 +30,22 @@ public static class CassiePortiaBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(options.PasswordProvider);
-        return RegisterCassie(builder, options.ConnectionString, options.CheckpointTable, options.PasswordProvider);
+        return RegisterCassie(builder, options.ConnectionString, options.CheckpointTable, options.WritePolicy, options.PasswordProvider);
     }
 
     static PortiaBuilder RegisterCassie(
         PortiaBuilder builder,
         string connectionString,
         string checkpointTable,
+        CassieProjectionWritePolicy writePolicy,
         Func<IServiceProvider, CancellationToken, ValueTask<string>>? passwordProvider
     )
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+
+        if (!Enum.IsDefined(writePolicy))
+            throw new ArgumentOutOfRangeException(nameof(writePolicy));
 
         if (passwordProvider is not null)
         {
@@ -63,8 +69,33 @@ public static class CassiePortiaBuilderExtensions
                 : new CassieDataSource(connectionString, clock, token => passwordProvider(provider, token));
         });
         builder.Services.AddSingleton(sp =>
-            new CassieProjectionDatabase(sp.GetRequiredService<CassieDataSource>(), checkpointTable));
+            new CassieProjectionDatabase(sp.GetRequiredService<CassieDataSource>(), checkpointTable, writePolicy));
         builder.Services.AddSingleton<IHostedService, CassieProjectionStartup>();
+        return builder;
+    }
+
+    /// <summary>Registers application-owned schema initialization and its dependencies.</summary>
+    /// <param name="builder">The application's Portia composition.</param>
+    /// <param name="name">The stable schema registration name.</param>
+    /// <param name="initialize">Initializes application objects using services from the host scope.</param>
+    /// <param name="dependencies">Schema registrations that must initialize first.</param>
+    /// <returns>The same builder for further composition.</returns>
+    public static PortiaBuilder AddCassieSchema(
+        this PortiaBuilder builder,
+        string name,
+        Func<IServiceProvider, CancellationToken, ValueTask> initialize,
+        params string[] dependencies
+    )
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(initialize);
+        ArgumentNullException.ThrowIfNull(dependencies);
+
+        foreach (var dependency in dependencies)
+            ArgumentException.ThrowIfNullOrWhiteSpace(dependency);
+
+        builder.Services.AddSingleton(new CassieSchemaRegistration(name, initialize, [.. dependencies]));
         return builder;
     }
 
@@ -74,6 +105,7 @@ public static class CassiePortiaBuilderExtensions
     /// <param name="builder">The application's Portia composition.</param>
     /// <param name="name">The stable projector name also supplied to the repository's base constructor.</param>
     /// <param name="scope">Whether this projector runs globally or once per tenant.</param>
+    /// <param name="schemaName">The registered application schema used by this projector.</param>
     /// <param name="configure">Optional processing, polling, and retry settings.</param>
     /// <returns>The same builder for further composition.</returns>
     public static PortiaBuilder AddCassieProjection<
@@ -84,12 +116,15 @@ public static class CassiePortiaBuilderExtensions
         this PortiaBuilder builder,
         string name,
         WorkloadScope scope,
+        string schemaName,
         Action<WorkloadOptions>? configure = null
     )
         where TProjector : Projector
         where TRepository : CassieProjectionRepository
     {
         ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(schemaName);
+        builder.Services.AddSingleton(new CassieSchemaRequirement(schemaName));
         builder.Services.TryAddScoped<TRepository>();
         return builder.AddProjector<TProjector>(name, scope, configure);
     }

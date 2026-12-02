@@ -312,9 +312,9 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
 
         public static async Task<Database> OpenAsync()
         {
-            var connectionString = Environment.GetEnvironmentVariable("PORTIA_CASSIE_TEST_CONNECTION_STRING")
+            var connectionString = Environment.GetEnvironmentVariable("CASSIE_TEST_CONNECTION_STRING")
                                    ?? throw new InvalidOperationException(
-                                       "Start Compose's cassie and fitz services and set PORTIA_CASSIE_TEST_CONNECTION_STRING.");
+                                       "Start Compose's cassie and fitz services and set CASSIE_TEST_CONNECTION_STRING.");
             var database = new Database(new CassieDataSource(connectionString),
                 "portia_" + Guid.NewGuid().ToString("N"));
             await using var connection = await database.Source.OpenConnectionAsync();
@@ -400,6 +400,12 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
                     $"INSERT INTO {accountsTable} (identity, balance, label) VALUES (@identity, 0, @label) ON CONFLICT (identity) DO UPDATE SET label = EXCLUDED.label");
             Bind(command, ("identity", CurrentProjectionKey + "probe"), ("label", value));
             _ = await command.ExecuteNonQueryAsync(ct);
+        }
+
+        public async ValueTask<string?> ReadWriteModeAsync(CancellationToken ct = default)
+        {
+            await using var command = CreateCommand("SELECT current_setting('cassie.projection_write_mode')");
+            return await command.ExecuteScalarAsync(ct) as string;
         }
 
         public async ValueTask<string?> ReadValueAsync(CheckpointIdentity identity, CancellationToken ct = default)
