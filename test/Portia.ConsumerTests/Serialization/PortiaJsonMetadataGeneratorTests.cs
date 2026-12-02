@@ -243,12 +243,42 @@ public sealed class PortiaJsonMetadataGeneratorTests
 
     [Theory]
     [InlineData("QuoteView", """{"status":"draft","version":"v1"}""")]
-    [InlineData("QuoteView", """{"status":"draft"}""")]
     [InlineData("ViewPage", """{"value":{"item":"draft","version":"v1"}}""")]
-    [InlineData("ViewPage", """{"value":{"item":"draft"}}""")]
-    public void ShouldMatchReflectionGivenParameterizedConstructorAndRequiredMember(string type, string json)
+    public void ShouldPopulateRequiredMemberGivenParameterizedConstructor(string type, string json)
     {
         // Arrange
+        var target = RequiredMemberType(type);
+        var options = Web();
+        var reflection = new JsonSerializerOptions(options) { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
+        var expected = RoundTrip(json, reflection.GetTypeInfo(target));
+        var metadata = PortiaOnly(options).GetTypeInfo(target);
+
+        // Act
+        var value = JsonSerializer.Deserialize(json, metadata);
+
+        // Assert
+        Assert.Equal(expected, JsonSerializer.Serialize(value, metadata));
+    }
+
+    [Theory]
+    [InlineData("QuoteView", """{"status":"draft"}""")]
+    [InlineData("ViewPage", """{"value":{"item":"draft"}}""")]
+    public void ShouldRejectMissingRequiredMemberGivenParameterizedConstructor(string type, string json)
+    {
+        // Arrange
+        var target = RequiredMemberType(type);
+        var metadata = PortiaOnly(Web()).GetTypeInfo(target);
+
+        // Act
+        var failure = Record.Exception(() => JsonSerializer.Deserialize(json, metadata));
+
+        // Assert
+        var error = Assert.IsType<JsonException>(failure);
+        Assert.Contains("version", error.Message, StringComparison.Ordinal);
+    }
+
+    static Type RequiredMemberType(string type)
+    {
         const string source = """
                               namespace Shop.Quotes;
                               public sealed record QuoteView(string Status)
@@ -262,18 +292,9 @@ public sealed class PortiaJsonMetadataGeneratorTests
                               public sealed record Page<T>(T Item) : Versioned<T> where T : class;
                               public sealed record ViewPage(Page<string> Value);
                               """;
-        var options = Web();
         var assembly = GeneratorCompilation.Compile(source, new PortiaJsonMetadataGenerator());
         RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle);
-        var target = assembly.GetType("Shop.Quotes." + type, throwOnError: true)!;
-        var reflection = new JsonSerializerOptions(options) { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
-        var expected = RoundTrip(json, reflection.GetTypeInfo(target));
-
-        // Act
-        var actual = RoundTrip(json, PortiaOnly(options).GetTypeInfo(target));
-
-        // Assert
-        Assert.Equal(expected, actual);
+        return assembly.GetType("Shop.Quotes." + type, throwOnError: true)!;
     }
 
     /// <summary>
