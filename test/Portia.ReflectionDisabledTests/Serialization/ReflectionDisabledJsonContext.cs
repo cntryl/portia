@@ -3,7 +3,6 @@ using System.Text.Json.Serialization;
 
 namespace Cntryl.Portia.ReflectionDisabled;
 
-[PortiaJsonContext]
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
 [JsonSerializable(typeof(CreateGreeting))]
 [JsonSerializable(typeof(BodylessCreate))]

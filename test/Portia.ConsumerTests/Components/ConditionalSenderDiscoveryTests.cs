@@ -27,20 +27,6 @@ public sealed class ConditionalSenderDiscoveryTests
         Assert.Contains("RequestTransportId(\"queue\")", generated, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void ShouldRequireRequestJsonMetadataGivenConditionalPublication()
-    {
-        // Arrange
-        var source = Source("conditional");
-
-        // Act
-        var diagnostics = GeneratorCompilation.Diagnostics(source,
-            new JsonMetadataDiagnosticGenerator());
-
-        // Assert
-        Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PORTIA025");
-    }
-
     static string Source(string form)
     {
         var invocation = form switch

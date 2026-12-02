@@ -147,7 +147,7 @@ public sealed class ProcessorStatusRpcTests
             new DiscriminatorAttribute("portia.processor_status", 1),
             static (registrar, ct) => registrar.RegisterAsync<GetProcessorStatus, ProcessorStatus>(ct),
             typeof(ProcessorStatus)));
-        _ = application.AddGeneratedJsonContext(static options => new ProcessorStatusJsonContext(options));
+        _ = application.AddJsonContext(static options => new ProcessorStatusJsonContext(options));
         _ = services.AddSingleton(static provider => new JsonRequestSerializer(
             provider.GetServices<RequestTransportRegistration>(),
             provider.GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json)));
@@ -210,7 +210,7 @@ public sealed class ProcessorStatusRpcTests
             new DiscriminatorAttribute("portia.processor_status", 1),
             static (registrar, ct) => registrar.RegisterAsync<GetProcessorStatus, ProcessorStatus>(ct),
             typeof(ProcessorStatus)));
-        _ = application.AddGeneratedJsonContext(static options => new ProcessorStatusJsonContext(options));
+        _ = application.AddJsonContext(static options => new ProcessorStatusJsonContext(options));
         _ = services.AddSingleton(static provider => new JsonRequestSerializer(
             provider.GetServices<RequestTransportRegistration>(),
             provider.GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json)));
@@ -373,7 +373,7 @@ public sealed class ProcessorStatusRpcTests
             new DiscriminatorAttribute("portia.processor_status", 1),
             static (registrar, ct) => registrar.RegisterAsync<GetProcessorStatus, ProcessorStatus>(ct),
             typeof(ProcessorStatus)));
-        _ = application.AddGeneratedJsonContext(static options => new ProcessorStatusJsonContext(options));
+        _ = application.AddJsonContext(static options => new ProcessorStatusJsonContext(options));
         _ = services.AddSingleton(static provider => new JsonRequestSerializer(
             provider.GetServices<RequestTransportRegistration>(),
             provider.GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json)));

@@ -32,7 +32,7 @@ static class EditorFixture
                 new[]
                     {
                         typeof(DomainEventCatalogGenerator).Assembly, typeof(RequestHttpBindingGenerator).Assembly,
-                        typeof(JsonMetadataCodeFixProvider).Assembly
+                        typeof(ApplicationStructureCodeFixProvider).Assembly
                     }
                     .Select(assembly => new XElement("Analyzer", new XAttribute("Include", assembly.Location)))));
         project.Add(new XElement("ItemGroup",
@@ -64,7 +64,6 @@ static class EditorFixture
                                                                                   public Projection_PORTIA_BENCH_0() : base(null!, EventStreamPattern.ForPattern("events")) { }
                                                                                   public ValueTask<Result> HandleAsync(IProjectorContext<Changed> context, CancellationToken ct) => ValueTask.FromResult(Result.Success);
                                                                               }
-                                                                              [PortiaJsonContext]
                                                                               [System.Text.Json.Serialization.JsonSerializable(typeof(Changed))]
                                                                               [System.Text.Json.Serialization.JsonSerializable(typeof(Query))]
                                                                               internal sealed partial class Context : System.Text.Json.Serialization.JsonSerializerContext;

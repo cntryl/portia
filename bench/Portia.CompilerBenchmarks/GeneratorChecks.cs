@@ -33,7 +33,7 @@ static class GeneratorChecks
         if (result.Results.Any(item => item.Exception is not null))
             throw new InvalidOperationException("Generator diagnostic control threw an exception.");
 
-        Verification.Coverage(["PORTIA015", "PORTIA025", "PORTIA031"],
+        Verification.Coverage(["PORTIA015", "PORTIA031"],
             result.Diagnostics.Where(item => item.Severity == DiagnosticSeverity.Error).Select(item => item.Id)
                 .Distinct());
         var baseline = CompilerHost.Driver(tracking: true).RunGenerators(fixture.Compilation);

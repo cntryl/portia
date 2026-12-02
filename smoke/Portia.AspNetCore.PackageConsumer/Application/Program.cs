@@ -84,9 +84,3 @@ sealed record SmokePayload(
     [property: System.ComponentModel.Description("Display name.")] string DisplayName,
     [property: System.ComponentModel.Description("Next payload.")] SmokePayload? NextNode = null);
 
-[PortiaJsonContext]
-[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
-[JsonSerializable(typeof(SmokeRequest))]
-[JsonSerializable(typeof(string))]
-[JsonSerializable(typeof(SmokePayload))]
-sealed partial class SmokeJsonContext : JsonSerializerContext;

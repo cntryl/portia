@@ -743,8 +743,8 @@ public sealed class GeneratorDiagnosticsTests
     }
 
     /// <summary>
-    ///     PORTIA015 and PORTIA025 are build-soundness errors, so the generators report them: a build that skips
-    ///     analyzers still fails.
+    ///     PORTIA015 is a build-soundness error, so a generator reports it: a build that skips analyzers still fails.
+    ///     An endpoint mapping needs no JSON registration; its contracts carry generated metadata.
     /// </summary>
     [Fact]
     public void ShouldReportBuildSoundnessErrorsGivenGeneratorsAlone()
@@ -778,11 +778,7 @@ public sealed class GeneratorDiagnosticsTests
 
         // Assert
         _ = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PORTIA015");
-        // Reported where the application maps the endpoint, never inside Portia's generated interceptor.
-        var missing = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PORTIA025");
-        Assert.Equal("DiagnosticScenario.cs", missing.Location.GetLineSpan().Path);
-        Assert.Equal("routes.MapPortiaPost<Query>(\"/query\")",
-            source.Substring(missing.Location.SourceSpan.Start, missing.Location.SourceSpan.Length));
+        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Severity == DiagnosticSeverity.Error && diagnostic.Id != "PORTIA015");
     }
 
     [Fact]

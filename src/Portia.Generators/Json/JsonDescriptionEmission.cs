@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -11,7 +13,7 @@ static class JsonDescriptionEmission
 {
     internal static string? Description(ISymbol symbol)
     {
-        var attributes = symbol.GetAttributes();
+        var attributes = Bound(symbol);
         var description = attributes.FirstOrDefault(attribute =>
                 SymbolNames.Is(attribute, "System.ComponentModel.DescriptionAttribute"))
             ?.ConstructorArguments.FirstOrDefault().Value as string;
@@ -69,24 +71,152 @@ static class JsonDescriptionEmission
         }
     }
 
+    // One facts graph per compilation: every declaration asks for its own type's facts, and their subtrees overlap
+    // almost entirely, so each type's node, validation and facts are built once. Symbols live as long as their
+    // compilation, which is what the table is keyed by.
+    static readonly ConditionalWeakTable<Compilation, FactsGraph> Graphs = new();
+
+    /// <summary>The contract facts for <paramref name="type"/> alone, as an expression, or null when it has none.</summary>
+    internal static string? Facts(ITypeSymbol type, Compilation compilation)
+    {
+        var graph = Graphs.GetValue(compilation, static _ => new FactsGraph());
+
+        lock (graph)
+        {
+            var key = type.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+
+            if (graph.Facts.TryGetValue(key, out var known))
+                return known;
+
+            var (outerNames, outerAttributes, outerCompilation) = (TypeNameCache, AttributeCache, CurrentCompilation);
+            TypeNameCache = graph.Names;
+            AttributeCache = graph.Attributes;
+            CurrentCompilation = compilation;
+
+            try
+            {
+                _ = Nodes([type], graph.Nodes);
+                var root = new Dictionary<ITypeSymbol, Node>(SymbolEqualityComparer.Default) { [key] = graph.Nodes[key] };
+                var facts = Blocks(root, type, graph).TryGetValue(Type(type), out var block) ? block : null;
+                graph.Facts[key] = facts;
+                return facts;
+            }
+            finally
+            {
+                (TypeNameCache, AttributeCache, CurrentCompilation) = (outerNames, outerAttributes, outerCompilation);
+            }
+        }
+    }
+
+    // The compilation whose facts are being written, so attributes are bound only when their names could matter.
+    [ThreadStatic] static Compilation? CurrentCompilation;
+
+    static IEnumerable<AttributeData> RequiredWhen(ISymbol member) =>
+        CurrentCompilation is { } compilation && !ContractAttributeNames.MayDescribe(member, compilation)
+            ? []
+            : RequiredWhenShape.Attributes(member);
+
+    static ImmutableArray<AttributeData> Bound(ISymbol symbol) =>
+        CurrentCompilation is { } compilation && !ContractAttributeNames.MayDescribe(symbol, compilation)
+            ? []
+            : symbol.GetAttributes();
+
+    sealed class FactsGraph
+    {
+        readonly HashSet<ITypeSymbol> _open = [with(SymbolEqualityComparer.Default)];
+
+        // A type validates when it or anything it reaches has validation rules. Answers are memoized unless they were
+        // reached through a type still being decided (a cycle); those are recomputed when next asked.
+        internal bool Validates(ITypeSymbol type) => Validates(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), out _);
+
+        bool Validates(ITypeSymbol type, out bool provisional)
+        {
+            provisional = false;
+
+            if (Validated.TryGetValue(type, out var known))
+                return known;
+
+            if (!Nodes.TryGetValue(type, out var node))
+                return false;
+
+            if (!_open.Add(type))
+            {
+                provisional = true;
+                return false;
+            }
+
+            var result = OwnValidation(node, this);
+
+            foreach (var child in node.Children)
+            {
+                if (result)
+                    break;
+
+                result = Validates(child.WithNullableAnnotation(NullableAnnotation.NotAnnotated), out var childProvisional);
+                provisional |= childProvisional;
+            }
+
+            _ = _open.Remove(type);
+
+            if (result || !provisional)
+                Validated[type] = result;
+
+            return result;
+        }
+
+        internal Dictionary<ITypeSymbol, bool> Validated { get; } = [with(SymbolEqualityComparer.Default)];
+        internal Dictionary<ITypeSymbol, Node> Nodes { get; } = [with(SymbolEqualityComparer.Default)];
+        internal Dictionary<ITypeSymbol, bool> OwnValidation { get; } = [with(SymbolEqualityComparer.Default)];
+        internal Dictionary<ITypeSymbol, string?> Facts { get; } = [with(SymbolEqualityComparer.Default)];
+        internal Dictionary<ITypeSymbol, string> Names { get; } = [with(SymbolEqualityComparer.Default)];
+        internal Dictionary<ISymbol, AttributeData[]> Attributes { get; } = [with(SymbolEqualityComparer.Default)];
+    }
+
     static string Emit(IEnumerable<ITypeSymbol> roots)
     {
-        var nodes = Nodes(roots);
+        var blocks = Blocks(Nodes(roots), null, null);
+        var body = new StringBuilder(blocks.Sum(block => block.Key.Length * 2 + block.Value.Length + 40) + 12);
+
+        foreach (var block in blocks)
+        {
+            _ = body.Append("if (type == typeof(").Append(block.Key).Append(block.Value.StartsWith("throw ", StringComparison.Ordinal)
+                ? ")) { " + block.Value + "; }\n"
+                : ")) { return " + block.Value + "; }\n");
+        }
+
+        return body.Append("return null;").ToString();
+    }
+
+    // Each type's facts as an expression: a metadata object, or a throw for a shape that cannot be described.
+    // Validation propagates from every reachable type, so the walk always covers the whole graph; text is built only
+    // for 'only' when given, because building every reachable type's facts per type is quadratic in shared types.
+    static SortedDictionary<string, string> Blocks(Dictionary<ITypeSymbol, Node> nodes, ITypeSymbol? only, FactsGraph? graph)
+    {
         // Only getters on paths to validation are needed. Editorial metadata must not cause
         // arbitrary getters to execute during dispatch, or inflate generated code for plain DTOs.
-        var validated = new HashSet<ITypeSymbol>(nodes.Values
-            .Where(node => node.Members.Any(member => ValidationRules(member).Any() || RequiredWhenShape.Attributes(member).Any()))
-            .Select(node => node.Type), SymbolEqualityComparer.Default);
-        bool changed;
-        do
-        {
-            changed = false;
+        Func<ITypeSymbol, bool> reachesValidation;
 
-            foreach (var node in nodes.Values)
-                if (node.Children.Any(child =>
-                        validated.Contains(child.WithNullableAnnotation(NullableAnnotation.NotAnnotated))))
-                    changed |= validated.Add(node.Type);
-        } while (changed);
+        if (graph is not null)
+        {
+            reachesValidation = type => graph.Validates(type);
+        }
+        else
+        {
+            var validated = new HashSet<ITypeSymbol>(nodes.Values.Where(node => OwnValidation(node, null)).Select(node => node.Type),
+                SymbolEqualityComparer.Default);
+            bool changed;
+            do
+            {
+                changed = false;
+
+                foreach (var node in nodes.Values)
+                    if (node.Children.Any(child =>
+                            validated.Contains(child.WithNullableAnnotation(NullableAnnotation.NotAnnotated))))
+                        changed |= validated.Add(node.Type);
+            } while (changed);
+
+            reachesValidation = type => validated.Contains(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated));
+        }
 
         var blocks = new SortedDictionary<string, string>(StringComparer.Ordinal);
         // One set of buffers for the whole graph. A buffer per type and per member, each grown from empty and
@@ -99,7 +229,8 @@ static class JsonDescriptionEmission
         {
             var type = node.Type;
 
-            if (type is not (INamedTypeSymbol or IArrayTypeSymbol))
+            if (type is not (INamedTypeSymbol or IArrayTypeSymbol) ||
+                only is not null && !SymbolEqualityComparer.Default.Equals(type, only))
                 continue;
 
             var unsupported = node.Members.FirstOrDefault(member => Attributes(member).Any(attribute =>
@@ -109,13 +240,11 @@ static class JsonDescriptionEmission
 
             if (unsupported is not null)
             {
-                var identity = Type(type);
-                blocks[identity] = "if (type == typeof(" + identity +
-                                   ")) { throw new global::System.InvalidOperationException(" +
-                                   Literal("Type-converter attribute on '" + type.ToDisplayString() + "." +
-                                           unsupported.Name +
-                                           "' is unsupported. Use numeric Range bounds or literal DefaultValue.") +
-                                   "); }\n";
+                blocks[Type(type)] = "throw new global::System.InvalidOperationException(" +
+                                     Literal("Type-converter attribute on '" + type.ToDisplayString() + "." +
+                                             unsupported.Name +
+                                             "' is unsupported. Use numeric Range bounds or literal DefaultValue.") +
+                                     ")";
                 continue;
             }
 
@@ -123,11 +252,11 @@ static class JsonDescriptionEmission
             facts.Clear();
             AppendFacts(facts, type);
 
-            if (validated.Contains(type))
+            if (reachesValidation(type))
                 facts.AppendLine("HasValidation = true,");
 
 
-            if (node.Elements is not null && validated.Contains(type))
+            if (node.Elements is not null && reachesValidation(type))
                 facts.Append("Elements = static value => ").Append(node.Elements).AppendLine(",")
                     .Append("ElementType = typeof(").Append(Type(node.Children[0])).AppendLine("),");
 
@@ -153,7 +282,7 @@ static class JsonDescriptionEmission
                 if (rules.Length > 0 && CountExpression(memberType) is { } count)
                     memberFacts.Append("Count = static value => ").Append(count).AppendLine(",");
 
-                var conditions = RequiredWhenShape.Attributes(member)
+                var conditions = RequiredWhen(member)
                     .Select(attribute => RequiredWhenShape.Resolve((INamedTypeSymbol)type, member, attribute))
                     .Where(shape => shape is not null).ToArray();
 
@@ -171,7 +300,7 @@ static class JsonDescriptionEmission
 
 
                 var validates = rules.Length > 0 || conditions.Length > 0 ||
-                                validated.Contains(memberType.WithNullableAnnotation(NullableAnnotation.NotAnnotated));
+                                reachesValidation(memberType);
 
                 if (validates)
                     memberFacts.AppendLine("HasValidation = true,");
@@ -215,26 +344,31 @@ static class JsonDescriptionEmission
 
             var name = Type(type);
             blocks[name] = facts.Insert(0, ")) { ").Insert(0, name)
-                .Insert(0, ")) { return new global::Cntryl.Portia.PortiaContractMetadata(typeof(").Insert(0, name)
-                .Insert(0, "if (type == typeof(").Append(" }; }\n").ToString();
+                .Insert(0, "new global::Cntryl.Portia.PortiaContractMetadata(typeof(").Append(" }").ToString();
         }
 
-
-        var body = new StringBuilder(blocks.Values.Sum(block => block.Length) + 12);
-
-        foreach (var block in blocks.Values)
-            body.Append(block);
-
-        return body.Append("return null;").ToString();
+        return blocks;
     }
 
     internal static string[] ContractTypes(IEnumerable<ITypeSymbol> roots) => Nodes(roots).Keys
         .OfType<INamedTypeSymbol>().Select(type => Type(type.OriginalDefinition)).Distinct(StringComparer.Ordinal)
         .ToArray();
 
-    static Dictionary<ITypeSymbol, Node> Nodes(IEnumerable<ITypeSymbol> roots)
+    static bool OwnValidation(Node node, FactsGraph? graph)
     {
-        var nodes = new Dictionary<ITypeSymbol, Node>(SymbolEqualityComparer.Default);
+        if (graph is not null && graph.OwnValidation.TryGetValue(node.Type, out var known))
+            return known;
+
+        var own = node.Members.Any(member => ValidationRules(member).Any() || RequiredWhen(member).Any());
+
+        graph?.OwnValidation[node.Type] = own;
+
+        return own;
+    }
+
+    static Dictionary<ITypeSymbol, Node> Nodes(IEnumerable<ITypeSymbol> roots, Dictionary<ITypeSymbol, Node>? into = null)
+    {
+        var nodes = into ?? [with(SymbolEqualityComparer.Default)];
         var pending = new Queue<ITypeSymbol>(roots);
 
         while (pending.Count > 0)
@@ -307,7 +441,7 @@ static class JsonDescriptionEmission
                     }
 
 
-                    foreach (var attribute in named.GetAttributes())
+                    foreach (var attribute in Bound(named))
                         if (SymbolNames.Is(attribute, "System.Text.Json.Serialization.JsonDerivedTypeAttribute") &&
                             attribute.ConstructorArguments.FirstOrDefault().Value is ITypeSymbol derived)
                             node.Children.Add(derived);
@@ -392,7 +526,7 @@ static class JsonDescriptionEmission
 
     static IEnumerable<AttributeData> Gather(ISymbol symbol)
     {
-        var own = symbol.GetAttributes();
+        var own = Bound(symbol);
 
         foreach (var attribute in own)
             yield return attribute;
@@ -401,7 +535,7 @@ static class JsonDescriptionEmission
         {
             var constructors = property.ContainingType.InstanceConstructors
                 .Where(ctor => ctor.DeclaredAccessibility == Accessibility.Public).ToArray();
-            var binding = constructors.FirstOrDefault(ctor => ctor.GetAttributes().Any(attribute =>
+            var binding = constructors.FirstOrDefault(ctor => Bound(ctor).Any(attribute =>
                               SymbolNames.Is(attribute, "System.Text.Json.Serialization.JsonConstructorAttribute")))
                           ?? (constructors.Length == 1 ? constructors[0] : null);
             var parameter = binding?.Parameters.FirstOrDefault(candidate =>
@@ -409,7 +543,7 @@ static class JsonDescriptionEmission
                 SymbolEqualityComparer.Default.Equals(candidate.Type, property.Type));
 
             if (parameter is not null)
-                foreach (var attribute in parameter.GetAttributes())
+                foreach (var attribute in Bound(parameter))
                     if (!own.Any(candidate =>
                             SymbolEqualityComparer.Default.Equals(candidate.AttributeClass, attribute.AttributeClass)))
                         yield return attribute;
@@ -447,7 +581,7 @@ static class JsonDescriptionEmission
 
         var constructor = contract.InstanceConstructors
             .Where(ctor => ctor.DeclaredAccessibility == Accessibility.Public).ToArray();
-        var binding = constructor.FirstOrDefault(ctor => ctor.GetAttributes().Any(attribute =>
+        var binding = constructor.FirstOrDefault(ctor => Bound(ctor).Any(attribute =>
                           SymbolNames.Is(attribute, "System.Text.Json.Serialization.JsonConstructorAttribute")))
                       ?? (constructor.Length == 1 ? constructor[0] : null);
         var parameter = binding?.Parameters.FirstOrDefault(candidate =>

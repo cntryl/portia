@@ -163,7 +163,6 @@ static partial class Program
     }
 }
 
-[PortiaJsonContext]
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(Program.Changed))]
 sealed partial class DurabilityJsonContext : JsonSerializerContext;

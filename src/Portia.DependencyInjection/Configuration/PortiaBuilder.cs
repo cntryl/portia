@@ -74,22 +74,10 @@ public sealed class PortiaBuilder
         return this;
     }
 
-    /// <summary>Adds a generated JSON context factory to the application resolver chain.</summary>
-    /// <param name="factory">Creates the context from the composed Portia JSON options.</param>
-    /// <param name="metadata">Optional compile-time metadata for the context contracts.</param>
-    /// <returns>This builder, for chaining.</returns>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public PortiaBuilder AddGeneratedJsonContext(
-        Func<JsonSerializerOptions, JsonSerializerContext> factory,
-        Func<Type, PortiaContractMetadata?>? metadata = null
-    )
+    // Portia's own source-generated contexts; application types need none.
+    internal PortiaBuilder AddJsonContext(Func<JsonSerializerOptions, JsonSerializerContext> factory)
     {
-        ArgumentNullException.ThrowIfNull(factory);
         _json.AddContext(factory);
-
-        if (metadata is not null)
-            AddGeneratedContractMetadata(metadata);
-
         return this;
     }
 
@@ -136,7 +124,7 @@ public sealed class PortiaBuilder
         return this;
     }
 
-    internal PortiaContractMetadataRegistry Contracts => _contracts ??= new([.. _metadataProviders], [.. _examples]);
+    internal PortiaContractMetadataRegistry Contracts => _contracts ??= new([Generated.PortiaJson.Facts, .. _metadataProviders], [.. _examples]);
 
     internal JsonSerializerOptions BuildJsonOptions() => _json.Build(Contracts);
 

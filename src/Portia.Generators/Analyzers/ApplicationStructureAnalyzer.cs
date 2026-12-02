@@ -148,15 +148,12 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
                                                                             declaration,
                                                                             context.CancellationToken) is
                                                                         INamedTypeSymbol type &&
-                                                                        IsPortiaJsonContext(type)
-                                                                        && JsonContextShape.UnsupportedReason(type) is
-                                                                            null);
+                                                                        IsJsonContext(type));
         var sharedCoreFile = project.Role == "Core" && path.Length >= 2
                                                     && Array.IndexOf(CoreSharedFolders, path[0]) >= 0;
         var assemblyContextFile = path.Length == 1 && declarations.All(declaration =>
             context.SemanticModel.GetDeclaredSymbol(declaration, context.CancellationToken) is INamedTypeSymbol type
-            && IsPortiaJsonContext(type)
-            && JsonContextShape.UnsupportedReason(type) is null);
+            && IsJsonContext(type));
 
         if (featureProject && path.Length != 0 && !featureFile && !registrationFile && !featureRegistrationFile
             && !featureJsonContextFile && !sharedCoreFile && !assemblyContextFile)
@@ -316,7 +313,7 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
             "Sources" => plain && symbol.TypeKind == TypeKind.Class && !symbol.IsRecord && IsSourceType(symbol),
             "Actions" => plain && IsActionType(symbol),
             "Errors" => plain && IsErrorType(symbol),
-            "Serialization" => IsPortiaJsonContext(symbol),
+            "Serialization" => IsJsonContext(symbol),
             _ => false
         };
     }
@@ -352,8 +349,17 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
             : "place only child entity instance classes or record classes in Entities";
     }
 
-    static bool IsPortiaJsonContext(INamedTypeSymbol symbol) => symbol.GetAttributes().Any(attribute =>
-        attribute.AttributeClass is { } marker && SymbolNames.Is(marker, "Cntryl.Portia.PortiaJsonContextAttribute"));
+    // Portia generates contract metadata; an application keeps a System.Text.Json context only for its own options.
+    static bool IsJsonContext(INamedTypeSymbol symbol)
+    {
+        for (var current = symbol.BaseType; current is not null; current = current.BaseType)
+        {
+            if (current.Name == "JsonSerializerContext" && SymbolNames.Is(current, "System.Text.Json.Serialization.JsonSerializerContext"))
+                return true;
+        }
+
+        return false;
+    }
 
     static bool IsActionType(INamedTypeSymbol symbol)
     {

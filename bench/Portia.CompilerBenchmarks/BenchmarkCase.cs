@@ -173,9 +173,7 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
 
             if (combined && spec.Operation != "negative")
             {
-                var emitting = CompilerHost.Generators.Where(type => type != typeof(JsonMetadataDiagnosticGenerator)
-                                                                     && type !=
-                                                                     typeof(RequestShapeDiagnosticsGenerator))
+                var emitting = CompilerHost.Generators.Where(type => type != typeof(RequestShapeDiagnosticsGenerator))
                     .Select(type => type.Name);
                 Verification.Coverage(withJson ? emitting.Append(jsonGenerator) : emitting,
                     sources.Keys.Select(key => key.Split('/')[0]).Distinct());
@@ -205,7 +203,7 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
                     throw new InvalidOperationException("Edit failed to invalidate outputs: " + edit);
 
                 if (edit == "metadata" && combined && !sources.Any(pair =>
-                        pair.Key.StartsWith("JsonRootMarkerGenerator/", StringComparison.Ordinal) &&
+                        pair.Key.StartsWith("PortiaJsonMetadataGenerator/", StringComparison.Ordinal) &&
                         pair.Value.Contains("units", StringComparison.Ordinal)))
                     throw new InvalidOperationException("Nested contract description was not emitted.");
 
@@ -214,11 +212,11 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
                     string[] expected = edit switch
                     {
                         "route" => [nameof(RequestHttpBindingGenerator)],
-                        "metadata" => [nameof(JsonRootMarkerGenerator), nameof(RegistrationCallInterceptorGenerator)],
+                        "metadata" => [nameof(PortiaJsonMetadataGenerator)],
                         "location" => [nameof(RequestHttpBindingGenerator)],
                         _ =>
                         [
-                            nameof(DomainEventCatalogGenerator), nameof(JsonRootMarkerGenerator),
+                            nameof(DomainEventCatalogGenerator), nameof(PortiaJsonMetadataGenerator),
                             nameof(RegistrationCallInterceptorGenerator), jsonGenerator
                         ]
                     };

@@ -31,7 +31,6 @@ namespace Cntryl.Portia;
 [JsonSerializable(typeof(RoundTripAudit))]
 [JsonSerializable(typeof(ConfirmAudit))]
 [JsonSerializable(typeof(AuditReply))]
-[PortiaJsonContext]
 [JsonSerializable(typeof(ContractNestedBindingRequest))]
 [JsonSerializable(typeof(ContractQueryRulesRequest))]
 [JsonSerializable(typeof(ContractIgnoredInputRequest))]

@@ -2,11 +2,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-[assembly: Cntryl.Portia.PortiaJsonRoot(typeof(Cntryl.Portia.GetProcessorStatus),
-    typeof(Cntryl.Portia.ProcessorStatusJsonContext), typeof(Cntryl.Portia.ProcessorStatusJsonContextFactory))]
-[assembly: Cntryl.Portia.PortiaJsonRoot(typeof(Cntryl.Portia.ProcessorStatus),
-    typeof(Cntryl.Portia.ProcessorStatusJsonContext), typeof(Cntryl.Portia.ProcessorStatusJsonContextFactory))]
-
 namespace Cntryl.Portia;
 
 static class ProcessorStatusRegistration
@@ -26,7 +21,7 @@ static class ProcessorStatusRegistration
             new DiscriminatorAttribute("portia.processor_status", 1),
             static (registrar, ct) => registrar.RegisterAsync<GetProcessorStatus, ProcessorStatus>(ct),
             typeof(ProcessorStatus)));
-        _ = application.AddGeneratedJsonContext(static options => new ProcessorStatusJsonContext(options));
+        _ = application.AddJsonContext(static options => new ProcessorStatusJsonContext(options));
     });
 }
 

@@ -59,7 +59,6 @@ public sealed class GeneratorStabilityTests
                               public int FromVersion => 1;
                               public System.Text.Json.Nodes.JsonObject Upcast(System.Text.Json.Nodes.JsonObject json) => json;
                           }
-                          [PortiaJsonContext]
                           [System.Text.Json.Serialization.JsonSerializable(typeof(GetThing))]
                           internal sealed partial class AppJsonContext : System.Text.Json.Serialization.JsonSerializerContext;
                           public static class Composition
@@ -104,8 +103,8 @@ public sealed class GeneratorStabilityTests
     public void ShouldCoverEveryGeneratorAndAnalyzerGivenCurrentAssemblies()
     {
         // Arrange
-        const int expectedGenerators = 8;
-        const int expectedAnalyzers = 8;
+        const int expectedGenerators = 7;
+        const int expectedAnalyzers = 9;
 
         // Act
         var generators = AllGenerators();

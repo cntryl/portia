@@ -247,7 +247,6 @@ sealed class HttpLifecycleHandler(HttpLifecycleState state) : IRequestHandler<Ht
     }
 }
 
-[PortiaJsonContext]
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(HttpLifecycleRequest))]
 [JsonSerializable(typeof(HttpCustomLifecycleRequest))]

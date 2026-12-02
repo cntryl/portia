@@ -287,6 +287,5 @@ public sealed class McpTelemetryQualificationTests
     }
 }
 
-[PortiaJsonContext]
 [JsonSerializable(typeof(McpTelemetryQualificationTests.ReadTelemetry))]
 sealed partial class McpTelemetryJsonContext : JsonSerializerContext;

@@ -60,17 +60,14 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
             .Where(static request => request is not null)
             .Select(static (request, _) => request!)
             .Collect();
-        // Events and JSON contexts are properties of the whole compilation, not of any one call
-        // site. Reading them inside the per-call-site transform made every registration re-derive
-        // the compilation and invalidated every call site whenever any event changed, so they get
-        // their own per-node pipelines and are combined once, here.
-        var jsonContexts = JsonContextDiscovery.DeclaredContexts(context);
-        var referencedJsonContexts = JsonContextDiscovery.ReferencedContexts(context);
+        // Events are properties of the whole compilation, not of any one call site. Reading them inside the
+        // per-call-site transform made every registration re-derive the compilation and invalidated every call
+        // site whenever any event changed, so they get their own per-node pipelines and are combined once, here.
+        // JSON metadata registers itself from module initializers and needs nothing here.
         var declaredEvents = DomainEventDiscovery.DeclaredEvents(context);
         var referencedEvents = DomainEventDiscovery.ReferencedEvents(context);
-        var shared = jsonContexts.Combine(referencedJsonContexts).Combine(declaredEvents).Combine(referencedEvents)
-            .Select(static (input, _) => SharedRegistrations(
-                input.Left.Left.Left.AddRange(input.Left.Left.Right), input.Left.Right, input.Right))
+        var shared = declaredEvents.Combine(referencedEvents)
+            .Select(static (input, _) => SharedRegistrations(input.Left, input.Right))
             .WithTrackingName("PortiaSharedRegistrations");
         context.RegisterSourceOutput(calls, static (output, models) => ReportDiagnostics(output, models));
         var assemblyIdentity = context.CompilationProvider.Select(static (compilation, _) =>
@@ -83,7 +80,7 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
             static (output, file) => GeneratedSource.Add(output, file.HintName, file.Source));
     }
 
-    static bool IsDispatchSyntax(SyntaxNode node)
+    internal static bool IsDispatchSyntax(SyntaxNode node)
     {
         if (node is not InvocationExpressionSyntax invocation)
             return false;
@@ -312,12 +309,6 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
                 _ = body.Append(" { StaticPermission = ").Append(SyntaxFactory.Literal(staticPermission).Text).Append(" }");
 
             _ = body.AppendLine(");");
-            var contractMetadata = JsonDescriptionEmission.Body(iface.TypeArguments);
-
-            if (contractMetadata != "return null;")
-                body.Append("_ = builder.AddGeneratedContractMetadata(static type => { ")
-                    .Append(contractMetadata.Replace("\r", string.Empty).Replace("\n", " "))
-                    .AppendLine(" });");
 
             if (RequestTransportDiscovery.GetRequestTransportComponent(request) is { } transport)
             {
@@ -559,7 +550,11 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
         return generic < 0 ? name : name.Substring(0, generic);
     }
 
-    static RequestTransportComponent? DispatchedRequest(GeneratorSyntaxContext context)
+    static RequestTransportComponent? DispatchedRequest(GeneratorSyntaxContext context) =>
+        DispatchedRequestType(context) is { } named ? RequestTransportDiscovery.GetRequestTransportComponent(named) : null;
+
+    /// <summary>The request type a Portia dispatch call sends; JSON metadata and transport registration both need it.</summary>
+    internal static INamedTypeSymbol? DispatchedRequestType(GeneratorSyntaxContext context)
     {
         var invocation = (InvocationExpressionSyntax)context.Node;
 
@@ -602,33 +597,14 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
         }
 
 
-        var type = context.SemanticModel.GetTypeInfo(argument.Expression).Type;
-        return type is INamedTypeSymbol named
-            ? RequestTransportDiscovery.GetRequestTransportComponent(named)
-            : null;
+        return context.SemanticModel.GetTypeInfo(argument.Expression).Type as INamedTypeSymbol;
     }
 
     static SharedRegistrationsModel SharedRegistrations(
-        ImmutableArray<DiscoveredJsonContext> jsonContexts,
         ImmutableArray<DiscoveredEvent> declaredEvents,
         ImmutableArray<DiscoveredEvent> referencedEvents
     )
     {
-        var contexts = new StringBuilder();
-
-        foreach (var context in Unique(jsonContexts, model => model.DisplayName))
-        {
-            _ = contexts.Append("_ = builder.AddGeneratedJsonContext(static options => ");
-
-            if (context.TypeName.EndsWith(".Create", StringComparison.Ordinal))
-                _ = contexts.Append(context.TypeName).Append("(options), ").Append(context.Descriptions)
-                    .AppendLine(");");
-            else
-                _ = contexts.Append("new ").Append(context.TypeName).Append("(options), ").Append(context.Descriptions)
-                    .AppendLine(");");
-        }
-
-
         var events = new StringBuilder();
 
         foreach (var model in Unique(declaredEvents.Concat(referencedEvents), model => model.DisplayName))
@@ -639,7 +615,7 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
         }
 
 
-        return new SharedRegistrationsModel(contexts.ToString(), events.ToString());
+        return new SharedRegistrationsModel(events.ToString());
     }
 
     // One entry per declared type, ordered by its display name — a partial declaration reaches the
@@ -832,7 +808,6 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
         // existing call order, emit each block once, and apply it once per builder/assembly.
         foreach (var (name, body) in new[]
                  {
-                     ("RegisterJsonContexts", shared.JsonContexts),
                      ("RegisterEvents", shared.Events),
                      ("RegisterDispatchedRequests", inferred.ToString())
                  })
@@ -855,9 +830,6 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
         source.AppendLine("}");
         GeneratedSource.Add(context, "PortiaGeneratedRegistrationInterceptors.g.cs", source.ToString());
 
-        var jsonContextsCall = shared.JsonContexts.Length == 0
-            ? ""
-            : "            " + sharedType + ".RegisterJsonContexts(builder);\n";
         var eventsCall = shared.Events.Length == 0 ? "" : "            " + sharedType + ".RegisterEvents(builder);\n";
         var dispatchedRequestsCall = inferred.Length == 0
             ? ""
@@ -893,7 +865,7 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
                         .AppendLine("            global::System.ArgumentNullException.ThrowIfNull(services);")
                         .AppendLine(
                             "            var builder = global::Cntryl.Portia.PortiaApplicationServiceCollectionExtensions.AddPortia(services);")
-                        .Append(jsonContextsCall).Append(Indent(call.Body)).Append(eventsCall)
+                        .Append(Indent(call.Body)).Append(eventsCall)
                         .Append(dispatchedRequestsCall)
                         .AppendLine("            return builder;").AppendLine("        }")
                     : source.Append("        public static global::Cntryl.Portia.PortiaBuilder Register")
@@ -926,7 +898,7 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
         : string.Join("\n", body!.Split(new[] { (char)13, (char)10 }, StringSplitOptions.RemoveEmptyEntries)
             .Select(line => "            " + line)) + "\n";
 
-    sealed record SharedRegistrationsModel(string JsonContexts, string Events);
+    sealed record SharedRegistrationsModel(string Events);
 
     sealed record Call(
         InterceptableLocationModel? Location,

@@ -41,7 +41,6 @@ public sealed record AccountReadModel(Uuid AccountId, long BalanceCents);
 /// <summary>The identity established by opening an account.</summary>
 public sealed record AccountCreated(Uuid AccountId);
 
-[PortiaJsonContext]
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web,
     PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
 [JsonSerializable(typeof(OpenAccount))]

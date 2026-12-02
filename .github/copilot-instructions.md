@@ -59,8 +59,8 @@ runtime compatibility.
   guards, then the handler; transport-specific authentication belongs at the adapter boundary.
 - `Portia.Generators`, `Portia.AspNetCore.Generators`, `Portia.Analyzers`, and `Portia.CodeFixes`
   produce registration/transport wiring and enforce contracts. Keep the supported runtime free of
-  assembly scanning, reflection fallback, and dynamically named generated types. Contracts and
-  events must be represented in application-owned `[PortiaJsonContext]` metadata.
+  assembly scanning, reflection fallback, and dynamically named generated types. Contract and event
+  JSON metadata is generated; applications declare no JSON contexts.
 - Aggregates are authoritative only inside one atomically persisted event stream. Portia hydrates
   and commits that stream with optimistic concurrency. There is no multi-stream transaction,
   snapshot support, or transactional outbox; cross-aggregate workflows use durable events and

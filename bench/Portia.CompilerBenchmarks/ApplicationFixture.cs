@@ -85,7 +85,7 @@ sealed class ApplicationFixture(Dictionary<string, CSharpCompilation> inputs)
 
         for (var i = 0; i < size.Contexts; i++)
         {
-            var context = new StringBuilder("[PortiaJsonContext]\n");
+            var context = new StringBuilder("\n");
 
             for (var j = i; j < size.Requests; j += size.Contexts)
                 context.AppendLine(CultureInfo.InvariantCulture,

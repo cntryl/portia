@@ -22,7 +22,7 @@ public sealed class ContractAttributeDiagnosticTests
                        """;
 
         // Act
-        var diagnostics = GeneratorCompilation.Diagnostics(source, new JsonRootMarkerGenerator());
+        var diagnostics = GeneratorCompilation.Diagnostics(source, new PortiaJsonMetadataGenerator());
 
         // Assert
         Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PORTIA031");
@@ -44,7 +44,7 @@ public sealed class ContractAttributeDiagnosticTests
                        """;
 
         // Act
-        var diagnostics = GeneratorCompilation.Diagnostics(source, new JsonRootMarkerGenerator());
+        var diagnostics = GeneratorCompilation.Diagnostics(source, new PortiaJsonMetadataGenerator());
 
         // Assert
         Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PORTIA031");
@@ -77,15 +77,16 @@ public sealed class ContractAttributeDiagnosticTests
                 references, new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(
                     Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary));
             alive.Add(compilation);
-            return GeneratorCompilation.Allocated(new JsonRootMarkerGenerator(), compilation,
+            return GeneratorCompilation.Allocated(new PortiaJsonMetadataGenerator(), compilation,
                 TestContext.Current.CancellationToken);
         }
 
-        _ = Allocated("[JsonPropertyName(\"p\")]");
+        // An attribute neither System.Text.Json nor contract facts read; JSON attributes do change the metadata.
+        _ = Allocated("[System.ComponentModel.Browsable(false)]");
         var plain = Allocated(string.Empty);
 
         // Act
-        var attributed = Allocated("[JsonPropertyName(\"p\")]");
+        var attributed = Allocated("[System.ComponentModel.Browsable(false)]");
 
         // Assert
         // Binding an attribute allocates several kilobytes; a contract project declares tens of thousands
@@ -114,7 +115,7 @@ public sealed class ContractAttributeDiagnosticTests
                     .Select(member => "[JsonPropertyName(\"p" + member + "\"), Description(\"Text\"), Required, " +
                                       "StringLength(20)] public string? P" + member + " { get; init; }\n")) +
                 "public Model" + ((type + 1) % types) + "? Next { get; init; } }\n")
-            .Append(usings + "[PortiaJsonContext, JsonSerializable(typeof(Model0))]\n" +
+            .Append(usings + "[JsonSerializable(typeof(Model0))]\n" +
                     "public partial class Context : JsonSerializerContext;");
         var compilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("Metadata",
             sources.Select((source, index) => Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(source,
@@ -122,16 +123,16 @@ public sealed class ContractAttributeDiagnosticTests
             references, new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(
                 Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary));
         var generated = Microsoft.CodeAnalysis.CSharp.CSharpGeneratorDriver
-            .Create(Microsoft.CodeAnalysis.GeneratorExtensions.AsSourceGenerator(new JsonRootMarkerGenerator()))
+            .Create(Microsoft.CodeAnalysis.GeneratorExtensions.AsSourceGenerator(new PortiaJsonMetadataGenerator()))
             .RunGenerators(compilation, TestContext.Current.CancellationToken).GetRunResult().GeneratedTrees
             .Sum(tree => tree.Length);
         // The first run binds every member and attribute, which reading them requires. A second run over
         // the same compilation finds them bound and allocates only what the generator itself does.
-        _ = GeneratorCompilation.Allocated(new JsonRootMarkerGenerator(), compilation,
+        _ = GeneratorCompilation.Allocated(new PortiaJsonMetadataGenerator(), compilation,
             TestContext.Current.CancellationToken);
 
         // Act
-        var allocated = GeneratorCompilation.Allocated(new JsonRootMarkerGenerator(), compilation,
+        var allocated = GeneratorCompilation.Allocated(new PortiaJsonMetadataGenerator(), compilation,
             TestContext.Current.CancellationToken);
 
         // Assert
@@ -157,7 +158,7 @@ public sealed class ContractAttributeDiagnosticTests
                               """;
 
         // Act
-        var diagnostics = GeneratorCompilation.Diagnostics(source, new JsonRootMarkerGenerator());
+        var diagnostics = GeneratorCompilation.Diagnostics(source, new PortiaJsonMetadataGenerator());
 
         // Assert
         Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "PORTIA031");
@@ -172,7 +173,7 @@ public sealed class ContractAttributeDiagnosticTests
         var source = ContextSource("public sealed record Model(" + parameter + ");");
 
         // Act
-        var diagnostics = GeneratorCompilation.OutputDiagnostics(source, new JsonRootMarkerGenerator());
+        var diagnostics = GeneratorCompilation.OutputDiagnostics(source, new PortiaJsonMetadataGenerator());
 
         // Assert
         Assert.DoesNotContain(diagnostics,
@@ -187,7 +188,7 @@ public sealed class ContractAttributeDiagnosticTests
         var source = ContextSource("public sealed record Model([Display(Name = \"Value title\")] string Value);");
 
         // Act
-        var generated = GeneratorCompilation.GeneratedSource(source, new JsonRootMarkerGenerator());
+        var generated = GeneratorCompilation.GeneratedSource(source, new PortiaJsonMetadataGenerator());
 
         // Assert
         Assert.Contains("Title = \"Value title\"", generated, StringComparison.Ordinal);
@@ -205,11 +206,8 @@ public sealed class ContractAttributeDiagnosticTests
         var source = ContextSource(model);
 
         // Act
-        var assembly = GeneratorCompilation.Compile(source, new JsonRootMarkerGenerator());
-        var factory = assembly.GetTypes()
-            .Single(type => type.Name.StartsWith("PortiaJsonContextFactory_", StringComparison.Ordinal));
-        var metadata =
-            (PortiaContractMetadata)factory.GetMethod("GetMetadata")!.Invoke(null, [assembly.GetType("Model")!])!;
+        var assembly = GeneratorCompilation.Compile(source, new PortiaJsonMetadataGenerator());
+        var metadata = GeneratorCompilation.Facts(assembly, "Model")!;
         var member = metadata.Members.Single();
 
         // Assert
@@ -230,10 +228,10 @@ public sealed class ContractAttributeDiagnosticTests
         var reference = GeneratorCompilation.Reference(
             "using System.ComponentModel; using System.ComponentModel.DataAnnotations; public sealed class Model { " +
             member + " }");
-        var source = ContextSource(string.Empty);
+        var source = ContextSource("public sealed record Holder(Model Model);");
 
         // Act
-        var generated = GeneratorCompilation.GeneratedSource(source, [reference], new JsonRootMarkerGenerator());
+        var generated = GeneratorCompilation.GeneratedSource(source, [reference], new PortiaJsonMetadataGenerator());
 
         // Assert
         Assert.Contains("throw new global::System.InvalidOperationException", generated, StringComparison.Ordinal);
@@ -251,12 +249,5 @@ public sealed class ContractAttributeDiagnosticTests
                                                    using System.Text.Json.Serialization.Metadata;
                                                    using Cntryl.Portia;
                                                    {{model}}
-                                                   [PortiaJsonContext, JsonSerializable(typeof(Model))]
-                                                   sealed class Context : JsonSerializerContext
-                                                   {
-                                                       public Context(JsonSerializerOptions options) : base(options) { }
-                                                       protected override JsonSerializerOptions? GeneratedSerializerOptions => null;
-                                                       public override JsonTypeInfo? GetTypeInfo(Type type) => null;
-                                                   }
                                                    """;
 }

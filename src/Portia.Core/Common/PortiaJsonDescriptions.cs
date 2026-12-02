@@ -9,26 +9,50 @@ namespace Cntryl.Portia;
 
 // The serializer resolver and its description literals are composed together per application.
 // Copies of serializer options retain this resolver, without static registries or reflection scans.
-sealed class PortiaJsonDescriptionResolver(
-    IJsonTypeInfoResolver inner,
-    PortiaContractMetadataRegistry contracts) : IJsonTypeInfoResolver
+// Portia's contract options are served by this context alone: System.Text.Json uses a type's generated fast-path writer
+// only when a context is the sole resolver and the options match its profile (Web defaults, snake_case names).
+// It reaches every other resolver through the chain it wraps, and carries the application's contract facts.
+sealed class PortiaJsonDescriptionResolver : JsonSerializerContext, IJsonTypeInfoResolver, Generated.IPortiaJsonContext
 {
-    public JsonTypeInfo? GetTypeInfo(Type type, JsonSerializerOptions options) => inner.GetTypeInfo(type, options);
+    static readonly JsonSerializerOptions Profile = new(JsonSerializerDefaults.Web) { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+    readonly IJsonTypeInfoResolver _inner;
+    readonly PortiaContractMetadataRegistry _contracts;
+
+    /// <summary>Binds <paramref name="options"/> to this context, wrapping the resolver they had.</summary>
+    // The chain is copied first: binding replaces the options' live resolver chain with this context.
+    internal PortiaJsonDescriptionResolver(JsonSerializerOptions options, PortiaContractMetadataRegistry contracts)
+        : this(options, JsonTypeInfoResolver.Combine([.. options.TypeInfoResolverChain]), contracts)
+    {
+    }
+
+    PortiaJsonDescriptionResolver(JsonSerializerOptions options, IJsonTypeInfoResolver inner, PortiaContractMetadataRegistry contracts)
+        : base(options)
+    {
+        _inner = inner;
+        _contracts = contracts;
+    }
+
+    protected override JsonSerializerOptions GeneratedSerializerOptions => Profile;
+
+    public override JsonTypeInfo? GetTypeInfo(Type type) => _inner.GetTypeInfo(type, Options);
+
+    // Copies of Portia's options (strict binding, examples) keep this resolver; it serves any options instance.
+    JsonTypeInfo? IJsonTypeInfoResolver.GetTypeInfo(Type type, JsonSerializerOptions options) => _inner.GetTypeInfo(type, options);
 
     internal IReadOnlyList<PortiaResolvedExample> Examples(JsonSerializerOptions options, Type type, bool input) =>
-        contracts.Examples.Resolve(options, type, input);
+        _contracts.Examples.Resolve(options, type, input);
 
-    internal PortiaContractMetadata? Metadata(Type type) => contracts.Type(type);
+    internal PortiaContractMetadata? Metadata(Type type) => _contracts.Type(type);
 
     internal PortiaContractMemberMetadata? Member(Type type, string name, JsonNamingPolicy? policy) =>
-        contracts.Member(type, name, policy);
+        _contracts.Member(type, name, policy);
 
     internal PortiaContractMemberMetadata? WireMember(Type type, string name, JsonNamingPolicy? policy) =>
-        contracts.WireMember(type, name, policy);
+        _contracts.WireMember(type, name, policy);
 
     internal string? Find(Type type, string? member, JsonNamingPolicy? policy) => member is null
-        ? PortiaJsonDescriptions.Description(contracts.Type(type))
-        : PortiaJsonDescriptions.Description(contracts.Member(type, member, policy));
+        ? PortiaJsonDescriptions.Description(_contracts.Type(type))
+        : PortiaJsonDescriptions.Description(_contracts.Member(type, member, policy));
 }
 
 static class PortiaJsonDescriptions

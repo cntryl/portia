@@ -89,7 +89,6 @@ sealed class ConvertedHttpRequestConverter : JsonConverter<ConvertedHttpRequest>
 [JsonSerializable(typeof(ConvertedHttpRequest))]
 sealed partial class ConvertedRequestRootOnlyJsonContext : JsonSerializerContext;
 
-[PortiaJsonContext]
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(ConvertedHttpRequest))]
 [JsonSerializable(typeof(ConvertedHttpBody))]

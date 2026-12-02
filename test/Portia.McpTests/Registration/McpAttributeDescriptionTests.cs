@@ -269,7 +269,6 @@ public sealed class McpAttributeDescriptionTests
     }
 }
 
-[PortiaJsonContext]
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
 [JsonSerializable(typeof(McpAttributeDescriptionTests.ReferenceTool))]
 [JsonSerializable(typeof(McpAttributeDescriptionTests.ReferencePayload))]

@@ -54,28 +54,20 @@ public sealed record DepositAccount(Uuid Id, int Amount) : IRequest, ICallable, 
 public sealed record Deposited(int Amount) : DomainEvent;
 [Discriminator("Declined")]
 public sealed record Declined(string Reason) : DomainEvent;
-
-[PortiaJsonContext]
-[JsonSourceGenerationOptions(JsonSerializerDefaults.Web,
-    PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
-[JsonSerializable(typeof(DepositAccount))]
-[JsonSerializable(typeof(Deposited))]
-[JsonSerializable(typeof(Declined))]
-internal sealed partial class BusinessJsonContext : JsonSerializerContext;
 ```
 
-Portia uses snake_case for application JSON by default, including HTTP. Keep the source-generation
-option aligned with that default. Use `ConfigureJson` only when the whole application deliberately
+There is no JSON context to write. Portia's generator describes every contract and everything it reaches to
+System.Text.Json at compile time, for JIT and NativeAOT alike; see [JSON and NativeAOT](native-aot.md).
+
+Portia uses snake_case for application JSON by default, including HTTP. Use `ConfigureJson` only when the whole
+application deliberately
 chooses a different convention or adds converters. Portia registers its options as a keyed service,
 `PortiaServiceKeys.Json`, so a `JsonSerializerOptions` the application registers for itself never
 changes Portia's wire format; resolve Portia's with
 `GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json)`.
 
-`PORTIA025` catches JSON roots that the generator can discover at compile time, and its code fix
-adds the missing `[JsonSerializable]` entries, for one file or the whole project. A root's members
-need no entries of their own: `System.Text.Json` generates metadata for every type reachable from a
-declared root. Startup validation remains the defensive fallback for roots and resolver combinations
-that cross compilation boundaries or otherwise cannot be proven statically.
+Startup validation remains the defensive fallback: it resolves every registered request, result, event and
+example, and reports together any type generated code cannot reach, such as a private nested type.
 
 Reference `Cntryl.Portia.DependencyInjection` in each assembly that registers handlers, authorizers,
 request guards, pipeline behaviors, or routed requests. Add `Cntryl.Portia.Analyzers` to each project
@@ -429,9 +421,9 @@ builder.Services.AddPortia().AddHttp(options =>
         type == typeof(Money) ? typeof(string) : null);
 ```
 
-Return `null` for ordinary serializer schemas. Register both the converter-backed contract and its
-representation (here `ItemSelection[]`) in the application's `[PortiaJsonContext]` with explicit
-`[JsonSerializable]` attributes. The representation is exported through Portia's configured JSON
+Return `null` for ordinary serializer schemas. Both the converter-backed contract and its representation
+(here `ItemSelection[]`) carry generated metadata: a converter-backed generic type brings its element type and
+the element array with it. The representation is exported through Portia's configured JSON
 metadata, so item property names, converters and recursive references use the same serializer policy.
 Dictionary values, polymorphic derived properties, nested collections and response types receive
 the mapping in both JSON and YAML documents. A nullable value type reuses its underlying type

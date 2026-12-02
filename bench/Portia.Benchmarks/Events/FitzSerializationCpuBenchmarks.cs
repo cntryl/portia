@@ -48,6 +48,5 @@ public class FitzSerializationCpuBenchmarks
 [Discriminator("benchmark.fitz.append")]
 sealed record FitzSerializationEvent(string Payload) : DomainEvent;
 
-[PortiaJsonContext]
 [JsonSerializable(typeof(FitzSerializationEvent))]
 sealed partial class FitzSerializationJsonContext : JsonSerializerContext;

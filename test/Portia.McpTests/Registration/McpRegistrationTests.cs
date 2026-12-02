@@ -1725,27 +1725,3 @@ public sealed class McpRegistrationTests
     sealed record LogEntry(LogLevel Level, Exception? Exception, string Message);
 }
 
-[PortiaJsonContext]
-[JsonSerializable(typeof(McpRegistrationTests.IdentifiedInvocation))]
-[JsonSerializable(typeof(McpRegistrationTests.ReadGreeting))]
-[JsonSerializable(typeof(McpRegistrationTests.DocumentedGreeting))]
-[JsonSerializable(typeof(McpRegistrationTests.InheritedDocumentedGreeting))]
-[JsonSerializable(typeof(McpRegistrationTests.RejectGreeting))]
-[JsonSerializable(typeof(McpRegistrationTests.InspectNestedInput))]
-[JsonSerializable(typeof(McpRegistrationTests.NestedInput))]
-[JsonSerializable(typeof(McpRegistrationTests.CommitGreeting))]
-[JsonSerializable(typeof(McpRegistrationTests.ReadActor))]
-[JsonSerializable(typeof(McpRegistrationTests.WaitForCancellation))]
-[JsonSerializable(typeof(McpPrimitiveTests.ReadTenant))]
-[JsonSerializable(typeof(McpPrimitiveTests.SlowRead))]
-[JsonSerializable(typeof(string))]
-[JsonSerializable(typeof(ExternalGreeting))]
-[JsonSerializable(typeof(UndocumentedGreeting))]
-[JsonSerializable(typeof(McpRegistrationTests.InheritedGreeting))]
-[JsonSerializable(typeof(McpRegistrationTests.MarkupGreeting))]
-[JsonSerializable(typeof(McpRegistrationTests.PostDispatchJsonFailure))]
-[JsonSerializable(typeof(McpRegistrationTests.ArchivedActorFailure))]
-[JsonSerializable(typeof(McpRegistrationTests.InvalidNameGreeting))]
-[JsonSerializable(typeof(McpRegistrationTests.ReadTree))]
-[JsonSerializable(typeof(McpRegistrationTests.TreeNode))]
-public sealed partial class McpTestsJsonContext : JsonSerializerContext;

@@ -174,7 +174,6 @@ sealed class OpenApiCollectionNullabilityHandler
         ValueTask.FromResult(Result<OpenApiMappedCollectionNullability>.Success(context.Request.Payload));
 }
 
-[PortiaJsonContext]
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
 [JsonSerializable(typeof(OpenApiDictionaryTraversalRequest))]
 [JsonSerializable(typeof(Dictionary<string, OpenApiTraversalCollection>))]

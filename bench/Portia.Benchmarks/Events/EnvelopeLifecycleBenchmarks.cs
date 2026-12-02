@@ -105,7 +105,6 @@ sealed class EnvelopeHexConverter : JsonConverter<int>
         writer.WriteStringValue(value.ToString("X", CultureInfo.InvariantCulture));
 }
 
-[PortiaJsonContext]
 [JsonSerializable(typeof(EnvelopeEvent))]
 [JsonSerializable(typeof(JsonObject))]
 sealed partial class EnvelopeJsonContext : JsonSerializerContext;

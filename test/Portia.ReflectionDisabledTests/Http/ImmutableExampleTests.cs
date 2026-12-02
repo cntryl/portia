@@ -79,7 +79,6 @@ sealed class ImmutableExampleHandler : IRequestHandler<ImmutableExampleRequest, 
         ValueTask.FromResult(Result<string>.Success(context.Request.Text));
 }
 
-[PortiaJsonContext]
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(ImmutableExampleRequest))]
 [JsonSerializable(typeof(DefaultedImmutableRequest))]

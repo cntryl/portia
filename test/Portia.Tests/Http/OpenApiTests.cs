@@ -817,4 +817,7 @@ public sealed class OpenApiTests : IAsyncDisposable
                 _app.GetTestClient().GetAsync("/openapi/v1.json", TestContext.Current.CancellationToken));
         Assert.Contains("operationId 'httpGetWidget' is duplicated", exception.Message, StringComparison.Ordinal);
     }
+
+    // Generated code cannot reach a private nested type, so it has no JSON metadata.
+    sealed record OpenApiMissingRepresentation(string Value);
 }

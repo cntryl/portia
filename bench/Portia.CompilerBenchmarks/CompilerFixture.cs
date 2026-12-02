@@ -70,7 +70,7 @@ sealed record CompilerFixture(CSharpCompilation Compilation, FixtureSize Size)
 
             for (var i = 0; i < size.Contexts; i++)
             {
-                var source = new StringBuilder(Header).AppendLine("[PortiaJsonContext]");
+                var source = new StringBuilder(Header).AppendLine("");
 
                 for (var j = i; j < size.Requests; j += size.Contexts)
                     source.AppendLine(CultureInfo.InvariantCulture,
@@ -128,8 +128,8 @@ sealed record CompilerFixture(CSharpCompilation Compilation, FixtureSize Size)
                 CompilerHost.ParseOptions, "/benchmark/Bench.Core/Features/Work/Events/ExtraEvent.cs", Encoding.UTF8);
             return this with
             {
-                Compilation = Replace("JsonContext0.cs", source => source.Replace("[PortiaJsonContext]",
-                    "[PortiaJsonContext][System.Text.Json.Serialization.JsonSerializable(typeof(ExtraEvent))]",
+                Compilation = Replace("JsonContext0.cs", source => source.Replace("",
+                    "[System.Text.Json.Serialization.JsonSerializable(typeof(ExtraEvent))]",
                     StringComparison.Ordinal)).AddSyntaxTrees(added)
             };
         }

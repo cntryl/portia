@@ -12,7 +12,7 @@ public sealed class CompilerCancellationProbeTests
     public async Task ShouldVerifyUnchangedWorkspaceGivenCodeFixCancellationProbe(string stage)
     {
         // Arrange
-        var spec = new CaseSpec("fixes", stage, "json-add");
+        var spec = new CaseSpec("fixes", stage, "split");
         var cancellationToken = TestContext.Current.CancellationToken;
 
         // Act
@@ -33,7 +33,7 @@ public sealed class CompilerCancellationProbeTests
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
-        var spec = new CaseSpec("fixes", stage, "json-add");
+        var spec = new CaseSpec("fixes", stage, "split");
         using var canceled = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var operation = await BenchmarkCase.PrepareAsync(spec, "minimal", canceled.Token);
         using var fresh = await BenchmarkCase.PrepareAsync(spec, "minimal", ct);

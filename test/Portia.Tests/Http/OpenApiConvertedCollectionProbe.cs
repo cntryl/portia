@@ -76,4 +76,3 @@ sealed class OpenApiConvertedHandler : IRequestHandler<OpenApiConvertedRequest, 
         ValueTask.FromResult(Result<OpenApiSelectionList>.Success(context.Request.Payload.Items));
 }
 
-sealed record OpenApiMissingRepresentation(string Value);

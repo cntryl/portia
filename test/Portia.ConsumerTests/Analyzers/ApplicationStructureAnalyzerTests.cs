@@ -171,7 +171,7 @@ public sealed class ApplicationStructureAnalyzerTests
     public void ShouldRejectRootHelperGivenJsonMarkerWithoutContextContract()
     {
         // Arrange
-        const string source = "using Cntryl.Portia; namespace Shop.Core; [PortiaJsonContext] public class Helper;";
+        const string source = "using Cntryl.Portia; namespace Shop.Core; public class Helper;";
 
         // Act
         var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationStructureAnalyzer(),
@@ -251,7 +251,6 @@ public sealed class ApplicationStructureAnalyzerTests
                        using System.Text.Json.Serialization.Metadata;
                        using Cntryl.Portia;
                        namespace Shop.{{role}};
-                       [PortiaJsonContext]
                        public sealed class ContractsJsonContext(JsonSerializerOptions options) : JsonSerializerContext(options)
                        {
                            protected override JsonSerializerOptions? GeneratedSerializerOptions => null;
@@ -517,7 +516,6 @@ public sealed class ApplicationStructureAnalyzerTests
                        using System.Text.Json.Serialization.Metadata;
                        using Cntryl.Portia;
                        namespace {{@namespace}};
-                       [PortiaJsonContext]
                        public sealed class OrderJsonContext(JsonSerializerOptions options) : JsonSerializerContext(options)
                        {
                            protected override JsonSerializerOptions? GeneratedSerializerOptions => null;
@@ -544,7 +542,6 @@ public sealed class ApplicationStructureAnalyzerTests
                                    using Cntryl.Portia;
                                    using Shop.Common.Features.Orders.Models;
                                    namespace Shop.Common.Features.Orders.Serialization;
-                                   [PortiaJsonContext]
                                    [JsonSerializable(typeof(OrderSummary))]
                                    public sealed partial class OrdersJsonContext : JsonSerializerContext;
                                    """;
