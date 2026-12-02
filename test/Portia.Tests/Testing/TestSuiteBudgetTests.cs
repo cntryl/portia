@@ -3,6 +3,26 @@ namespace Cntryl.Portia;
 /// <summary>Checks the suite-wide limit shared by test environments.</summary>
 public sealed class TestSuiteBudgetTests
 {
+    /// <summary>A leaked test lease is named without returning its permit during shutdown.</summary>
+    [Fact]
+    public async Task ShouldReportHolderGivenShutdownTimeout()
+    {
+        // Arrange
+        var budget = new TestSuiteBudget(1);
+        var lease = await budget.AcquireAsync("slow test", TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => budget.ShutdownAsync(TimeSpan.FromMilliseconds(50), TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        var error = Assert.IsType<TimeoutException>(failure);
+        Assert.Contains("slow test", error.Message, StringComparison.Ordinal);
+        var shutdown = budget.DisposeAsync().AsTask();
+        Assert.False(shutdown.IsCompleted);
+        await lease.DisposeAsync();
+        await shutdown;
+    }
+
     /// <summary>Disposal wakes waiters but does not finish while a test still holds a permit.</summary>
     [Fact]
     public async Task ShouldWaitForHolderGivenBudgetDisposal()

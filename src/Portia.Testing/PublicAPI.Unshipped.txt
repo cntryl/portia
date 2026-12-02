@@ -3,6 +3,7 @@ Cntryl.Portia.Testing.TestSuiteBudget
 Cntryl.Portia.Testing.TestSuiteBudget.TestSuiteBudget(int capacity) -> void
 Cntryl.Portia.Testing.TestSuiteBudget.AcquireAsync(string! holder, System.TimeSpan timeout, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.IAsyncDisposable!>
 Cntryl.Portia.Testing.TestSuiteBudget.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.TestSuiteBudget.ShutdownAsync(System.TimeSpan timeout, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.Testing.FakeObjectStorage.FakeObjectStorage(System.TimeProvider! timeProvider) -> void
 Cntryl.Portia.Testing.InMemoryEventStore.GetTailCursorAsync(Cntryl.Portia.EventStreamPattern! pattern, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.EventCursor>
 Cntryl.Portia.Testing.InMemoryEventStore.InMemoryEventStore(System.TimeProvider! timeProvider) -> void

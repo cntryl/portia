@@ -42,9 +42,17 @@ public sealed class FitzBrokerPool : IAsyncDisposable
             lease.Resource.Broker = broker;
             return new FitzBrokerLease(lease, broker.Config);
         }
-        catch
+        catch (Exception original)
         {
-            await lease.DisposeAsync().ConfigureAwait(false);
+            try
+            {
+                await lease.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception cleanup)
+            {
+                original.Data["Portia.CleanupException"] = cleanup;
+            }
+
             throw;
         }
     }

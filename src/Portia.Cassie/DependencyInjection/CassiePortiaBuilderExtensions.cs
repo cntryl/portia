@@ -70,6 +70,7 @@ public static class CassiePortiaBuilderExtensions
         });
         builder.Services.AddSingleton(sp =>
             new CassieProjectionDatabase(sp.GetRequiredService<CassieDataSource>(), checkpointTable, writePolicy));
+        builder.Services.AddSingleton<CassieSchemaInitializer>();
         builder.Services.AddSingleton<IHostedService, CassieProjectionStartup>();
         return builder;
     }

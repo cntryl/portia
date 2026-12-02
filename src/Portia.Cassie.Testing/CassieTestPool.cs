@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Cntryl.Cassie.Connection;
 
 namespace Cntryl.Portia.Cassie.Testing;
@@ -57,7 +58,15 @@ public sealed class CassieTestPool : IAsyncDisposable
                 }
                 catch (Exception ex)
                 {
-                    await database.DataSource.DisposeAsync().ConfigureAwait(false);
+                    try
+                    {
+                        await database.DataSource.DisposeAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception cleanup)
+                    {
+                        ex.Data["Portia.CleanupException"] = cleanup;
+                    }
+
                     var message = $"Could not confirm creation of test schema '{schema}'; its outcome may be unknown.";
 
                     if (ex is OperationCanceledException && ct.IsCancellationRequested)
@@ -91,7 +100,14 @@ public sealed class CassieTestPool : IAsyncDisposable
                 }
             }
 
-            await admin.DisposeAsync().ConfigureAwait(false);
+            try
+            {
+                await admin.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                errors.Add(ex);
+            }
 
             if (errors.Count > 1)
                 throw new AggregateException("Cassie fixture initialization and cleanup failed.", errors);
@@ -114,14 +130,28 @@ public sealed class CassieTestPool : IAsyncDisposable
 
     async Task DisposeCoreAsync()
     {
+        Exception? failure = null;
+
         try
         {
             await _pool.DisposeAsync().ConfigureAwait(false);
         }
-        finally
+        catch (Exception ex)
+        {
+            failure = ex;
+        }
+
+        try
         {
             await _admin.DisposeAsync().ConfigureAwait(false);
         }
+        catch (Exception cleanup) when (failure is not null)
+        {
+            failure.Data["Portia.CleanupException"] = cleanup;
+        }
+
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
     static async ValueTask DropAsync(CassieDataSource admin, CassieTestDatabase database)

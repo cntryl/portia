@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Cntryl.Portia;
@@ -12,12 +13,122 @@ public static class CassieSchemaInitialization
     public static async ValueTask InitializeCassieSchemasAsync(this IServiceProvider services, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(services);
-        var plan = CassieSchemaPlan.Create(services.GetServices<CassieSchemaRegistration>(),
-            services.GetServices<CassieSchemaRequirement>().Select(static requirement => requirement.Name));
-        await services.GetRequiredService<CassieProjectionDatabase>().InitializeAsync(ct).ConfigureAwait(false);
-        await using var scope = services.CreateAsyncScope();
+        await services.GetRequiredService<CassieSchemaInitializer>().InitializeAsync(ct).ConfigureAwait(false);
+    }
+}
 
-        foreach (var schema in plan)
-            await schema.Initialize(scope.ServiceProvider, ct).ConfigureAwait(false);
+// A host and its fixture can both request initialization. Serialize those requests and publish
+// readiness only after every callback and its scope have completed successfully. A failure stays
+// retryable; application initializers must tolerate retry after partial progress.
+sealed class CassieSchemaInitializer(IServiceProvider services, CassieProjectionDatabase database) : IDisposable, IAsyncDisposable
+{
+    readonly object _gate = new();
+    readonly SemaphoreSlim _initialization = new(1, 1);
+    readonly CancellationTokenSource _shutdown = new();
+    readonly TaskCompletionSource _quiescent = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    int _users;
+    bool _initialized;
+    bool _stopping;
+    Task? _disposal;
+
+    public async ValueTask InitializeAsync(CancellationToken ct)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_stopping, this);
+            _users++;
+        }
+
+        try
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdown.Token);
+            await _initialization.WaitAsync(linked.Token).ConfigureAwait(false);
+
+            try
+            {
+                lock (_gate)
+                    ObjectDisposedException.ThrowIf(_stopping, this);
+
+                if (_initialized)
+                    return;
+
+                var plan = CassieSchemaPlan.Create(services.GetServices<CassieSchemaRegistration>(),
+                    services.GetServices<CassieSchemaRequirement>().Select(static requirement => requirement.Name));
+                await database.InitializeAsync(linked.Token).ConfigureAwait(false);
+
+                await using (var scope = services.CreateAsyncScope())
+                {
+                    foreach (var schema in plan)
+                        await schema.Initialize(scope.ServiceProvider, linked.Token).ConfigureAwait(false);
+                }
+
+                _initialized = true;
+            }
+            finally
+            {
+                _initialization.Release();
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && _shutdown.IsCancellationRequested)
+        {
+            throw new ObjectDisposedException(nameof(CassieSchemaInitializer));
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _users--;
+
+                if (_stopping && _users == 0)
+                    _quiescent.TrySetResult();
+            }
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        GC.SuppressFinalize(this);
+
+        lock (_gate)
+        {
+            if (_disposal is null)
+            {
+                _stopping = true;
+
+                if (_users == 0)
+                    _quiescent.TrySetResult();
+
+                _disposal = Task.Run(DisposeCoreAsync);
+            }
+
+            return new ValueTask(_disposal);
+        }
+    }
+
+    public void Dispose()
+    {
+        DisposeAsync().AsTask().GetAwaiter().GetResult();
+        GC.SuppressFinalize(this);
+    }
+
+    async Task DisposeCoreAsync()
+    {
+        Exception? failure = null;
+
+        try
+        {
+            _shutdown.Cancel();
+        }
+        catch (Exception ex)
+        {
+            failure = ex;
+        }
+
+        await _quiescent.Task.ConfigureAwait(false);
+        _shutdown.Dispose();
+        _initialization.Dispose();
+
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
     }
 }

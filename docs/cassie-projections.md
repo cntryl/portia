@@ -51,8 +51,12 @@ and a cancellation token. It can run the application's migration code through th
 `CassieDataSource`; Portia cannot infer the SQL from a projector. List shared schema names as
 dependencies after the callback. Startup rejects missing, duplicate, or cyclic registrations
 before connecting, then initializes dependencies before their dependents. Test provisioning can
-call `InitializeCassieSchemasAsync` on the same application service provider. For example, the
-account initializer creates this native Cassie table:
+call `InitializeCassieSchemasAsync` on the same application service provider. Concurrent calls
+on one provider share initialization, and a successful plan runs only once for that provider.
+If initialization fails, a later call retries the plan, so callbacks must tolerate being run again
+after an earlier callback succeeded. Await initialization and stop application work before disposing
+the host or its service provider. For example, the account initializer creates this native Cassie
+table:
 
 ```sql
 CREATE TABLE account_balances (

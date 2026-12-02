@@ -97,6 +97,30 @@ public sealed class TestSuiteBudget : IAsyncDisposable
             _quiescent.TrySetResult();
     }
 
+    /// <summary>Stops new permits and waits up to the specified time for active tests.</summary>
+    /// <param name="timeout">The maximum time to wait for active test environments.</param>
+    /// <param name="ct">Cancels this wait without canceling shutdown.</param>
+    /// <returns>A task that completes after all permits have been returned.</returns>
+    /// <exception cref="TimeoutException">One or more test environments still hold permits.</exception>
+    /// <remarks>Shutdown continues after a timeout; outstanding permits are never returned on behalf of a test.</remarks>
+    public async ValueTask ShutdownAsync(TimeSpan timeout, CancellationToken ct = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
+
+        try
+        {
+            await DisposeAsync().AsTask().WaitAsync(timeout, ct).ConfigureAwait(false);
+        }
+        catch (TimeoutException ex)
+        {
+            string holders;
+            lock (_gate)
+                holders = string.Join(", ", _holders.Values);
+
+            throw new TimeoutException($"Suite budget shutdown timed out. Current holders: {holders}.", ex);
+        }
+    }
+
     /// <summary>Stops new permits and waits for active tests to return theirs.</summary>
     public ValueTask DisposeAsync()
     {
