@@ -149,6 +149,11 @@ public sealed class PortiaJsonMetadataGeneratorTests
 
                         public readonly record struct Spot(int X, decimal? Y);
 
+                        [JsonNumberHandling(JsonNumberHandling.Strict)]
+                        public sealed record StrictNumber(int Count);
+
+                        public sealed record NumberCollections(int[] Values, Dictionary<string, int> Counts, StrictNumber Child);
+
                         public sealed class Everything
                         {
                             [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int Zero { get; set; }
@@ -626,4 +631,22 @@ public sealed class PortiaJsonMetadataGeneratorTests
         RespectNullableAnnotations = true,
         RespectRequiredConstructorParameters = true
     };
+
+    [Theory]
+    [InlineData("""{"values":["2"],"counts":{"three":"3"},"child":{"count":4}}""")]
+    [InlineData("""{"values":[2],"counts":{"three":3},"child":{"count":"4"}}""")]
+    public void ShouldPreserveNumberHandlingPrecedenceGivenGeneratedCollections(string json)
+    {
+        // Arrange
+        var target = Load().GetType("Shop.Orders.NumberCollections", throwOnError: true)!;
+        var options = Web();
+        var reflection = new JsonSerializerOptions(options) { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
+        var expected = RoundTrip(json, reflection.GetTypeInfo(target));
+
+        // Act
+        var actual = RoundTrip(json, PortiaOnly(options).GetTypeInfo(target));
+
+        // Assert
+        Assert.Equal(expected, actual);
+    }
 }

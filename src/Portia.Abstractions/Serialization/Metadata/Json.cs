@@ -57,6 +57,7 @@ public static class Json
             SerializeHandler = write
         });
 
+        InheritNumberHandling(info);
         configure?.Invoke(info);
 
         return info;
@@ -79,61 +80,73 @@ public static class Json
 
     /// <summary>An array.</summary>
     public static JsonTypeInfo<T[]> Array<T>(JsonSerializerOptions options) =>
-        Custom<T[]>(options) ?? JsonMetadataServices.CreateArrayInfo(options, new JsonCollectionInfoValues<T[]>());
+        Custom<T[]>(options) ?? InheritNumberHandling(JsonMetadataServices.CreateArrayInfo(options, new JsonCollectionInfoValues<T[]>()));
 
     /// <summary>A <see cref="List{T}"/>.</summary>
     public static JsonTypeInfo<List<T>> List<T>(JsonSerializerOptions options) =>
-        Custom<List<T>>(options) ?? JsonMetadataServices.CreateListInfo<List<T>, T>(options,
-            new JsonCollectionInfoValues<List<T>> { ObjectCreator = static () => [] });
+        Custom<List<T>>(options) ?? InheritNumberHandling(JsonMetadataServices.CreateListInfo<List<T>, T>(options,
+            new JsonCollectionInfoValues<List<T>> { ObjectCreator = static () => [] }));
 
     /// <summary>A read-only sequence interface such as <see cref="IReadOnlyList{T}"/> or <see cref="IEnumerable{T}"/>.</summary>
     public static JsonTypeInfo<TCollection> Sequence<TCollection, T>(JsonSerializerOptions options) where TCollection : IEnumerable<T> =>
-        Custom<TCollection>(options) ?? JsonMetadataServices.CreateIEnumerableInfo<TCollection, T>(options, new JsonCollectionInfoValues<TCollection>());
+        Custom<TCollection>(options) ?? InheritNumberHandling(JsonMetadataServices.CreateIEnumerableInfo<TCollection, T>(options, new JsonCollectionInfoValues<TCollection>()));
 
     /// <summary>An <see cref="IAsyncEnumerable{T}"/>, written as a JSON array as it is produced.</summary>
     public static JsonTypeInfo<IAsyncEnumerable<T>> AsyncSequence<T>(JsonSerializerOptions options) =>
-        Custom<IAsyncEnumerable<T>>(options) ?? JsonMetadataServices.CreateIAsyncEnumerableInfo<IAsyncEnumerable<T>, T>(options,
-            new JsonCollectionInfoValues<IAsyncEnumerable<T>>());
+        Custom<IAsyncEnumerable<T>>(options) ?? InheritNumberHandling(JsonMetadataServices.CreateIAsyncEnumerableInfo<IAsyncEnumerable<T>, T>(options,
+            new JsonCollectionInfoValues<IAsyncEnumerable<T>>()));
 
     /// <summary>An <see cref="ICollection{T}"/>; reading creates a <see cref="List{T}"/>.</summary>
     public static JsonTypeInfo<ICollection<T>> Collection<T>(JsonSerializerOptions options) =>
-        Custom<ICollection<T>>(options) ?? JsonMetadataServices.CreateICollectionInfo<ICollection<T>, T>(options,
-            new JsonCollectionInfoValues<ICollection<T>>());
+        Custom<ICollection<T>>(options) ?? InheritNumberHandling(JsonMetadataServices.CreateICollectionInfo<ICollection<T>, T>(options,
+            new JsonCollectionInfoValues<ICollection<T>>()));
 
     /// <summary>An <see cref="IList{T}"/>; reading creates a <see cref="List{T}"/>.</summary>
     public static JsonTypeInfo<IList<T>> IndexedList<T>(JsonSerializerOptions options) =>
-        Custom<IList<T>>(options) ?? JsonMetadataServices.CreateIListInfo<IList<T>, T>(options, new JsonCollectionInfoValues<IList<T>>());
+        Custom<IList<T>>(options) ?? InheritNumberHandling(JsonMetadataServices.CreateIListInfo<IList<T>, T>(options, new JsonCollectionInfoValues<IList<T>>()));
 
     /// <summary>An <see cref="ISet{T}"/>; reading creates a <see cref="HashSet{T}"/>.</summary>
     public static JsonTypeInfo<ISet<T>> SetInterface<T>(JsonSerializerOptions options) =>
-        Custom<ISet<T>>(options) ?? JsonMetadataServices.CreateISetInfo<ISet<T>, T>(options, new JsonCollectionInfoValues<ISet<T>>());
+        Custom<ISet<T>>(options) ?? InheritNumberHandling(JsonMetadataServices.CreateISetInfo<ISet<T>, T>(options, new JsonCollectionInfoValues<ISet<T>>()));
 
     /// <summary>An <see cref="IDictionary{TKey, TValue}"/>; reading creates a <see cref="Dictionary{TKey, TValue}"/>.</summary>
     public static JsonTypeInfo<IDictionary<TKey, TValue>> DictionaryInterface<TKey, TValue>(JsonSerializerOptions options) where TKey : notnull =>
         Custom<IDictionary<TKey, TValue>>(options) ??
-        JsonMetadataServices.CreateIDictionaryInfo<IDictionary<TKey, TValue>, TKey, TValue>(options,
-            new JsonCollectionInfoValues<IDictionary<TKey, TValue>>());
+        InheritNumberHandling(JsonMetadataServices.CreateIDictionaryInfo<IDictionary<TKey, TValue>, TKey, TValue>(options,
+            new JsonCollectionInfoValues<IDictionary<TKey, TValue>>()));
 
     /// <summary>A <see cref="HashSet{T}"/>.</summary>
     public static JsonTypeInfo<HashSet<T>> Set<T>(JsonSerializerOptions options) =>
-        Custom<HashSet<T>>(options) ?? JsonMetadataServices.CreateISetInfo<HashSet<T>, T>(options,
-            new JsonCollectionInfoValues<HashSet<T>> { ObjectCreator = static () => [] });
+        Custom<HashSet<T>>(options) ?? InheritNumberHandling(JsonMetadataServices.CreateISetInfo<HashSet<T>, T>(options,
+            new JsonCollectionInfoValues<HashSet<T>> { ObjectCreator = static () => [] }));
 
     /// <summary>An <see cref="ImmutableArray{T}"/>.</summary>
     public static JsonTypeInfo<ImmutableArray<T>> ImmutableArray<T>(JsonSerializerOptions options) =>
-        Custom<ImmutableArray<T>>(options) ?? JsonMetadataServices.CreateImmutableEnumerableInfo<ImmutableArray<T>, T>(options,
-            new JsonCollectionInfoValues<ImmutableArray<T>>(), static items => System.Collections.Immutable.ImmutableArray.CreateRange(items));
+        Custom<ImmutableArray<T>>(options) ?? InheritNumberHandling(JsonMetadataServices.CreateImmutableEnumerableInfo<ImmutableArray<T>, T>(options,
+            new JsonCollectionInfoValues<ImmutableArray<T>>(), static items => System.Collections.Immutable.ImmutableArray.CreateRange(items)));
 
     /// <summary>A <see cref="Dictionary{TKey, TValue}"/>.</summary>
     public static JsonTypeInfo<Dictionary<TKey, TValue>> Dictionary<TKey, TValue>(JsonSerializerOptions options) where TKey : notnull =>
-        Custom<Dictionary<TKey, TValue>>(options) ?? JsonMetadataServices.CreateDictionaryInfo<Dictionary<TKey, TValue>, TKey, TValue>(options,
-            new JsonCollectionInfoValues<Dictionary<TKey, TValue>> { ObjectCreator = static () => [] });
+        Custom<Dictionary<TKey, TValue>>(options) ?? InheritNumberHandling(JsonMetadataServices.CreateDictionaryInfo<Dictionary<TKey, TValue>, TKey, TValue>(options,
+            new JsonCollectionInfoValues<Dictionary<TKey, TValue>> { ObjectCreator = static () => [] }));
 
     /// <summary>An <see cref="IReadOnlyDictionary{TKey, TValue}"/>.</summary>
     public static JsonTypeInfo<IReadOnlyDictionary<TKey, TValue>> ReadOnlyDictionary<TKey, TValue>(JsonSerializerOptions options) where TKey : notnull =>
         Custom<IReadOnlyDictionary<TKey, TValue>>(options) ??
-        JsonMetadataServices.CreateIReadOnlyDictionaryInfo<IReadOnlyDictionary<TKey, TValue>, TKey, TValue>(options,
-            new JsonCollectionInfoValues<IReadOnlyDictionary<TKey, TValue>>());
+        InheritNumberHandling(JsonMetadataServices.CreateIReadOnlyDictionaryInfo<IReadOnlyDictionary<TKey, TValue>, TKey, TValue>(options,
+            new JsonCollectionInfoValues<IReadOnlyDictionary<TKey, TValue>>()));
+
+    static JsonTypeInfo<T> InheritNumberHandling<T>(JsonTypeInfo<T> info)
+    {
+        // The source-generation builders default to a type-level Strict override. Clear it so
+        // System.Text.Json applies its normal member, type, and options precedence.
+        info.NumberHandling = null;
+
+        if (info.Options.TypeInfoResolver is JsonSerializerContext context)
+            info.OriginatingResolver = context;
+
+        return info;
+    }
 
     /// <summary>
     /// A generated fast-path writer bound to <paramref name="options"/>. <paramref name="names"/> holds, per written member,

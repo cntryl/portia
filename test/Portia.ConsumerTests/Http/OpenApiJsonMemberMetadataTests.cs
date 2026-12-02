@@ -1,9 +1,73 @@
+using System.Reflection;
 using System.Text.Json;
 
 namespace Cntryl.Portia.Consumer;
 
 public sealed class OpenApiJsonMemberMetadataTests
 {
+    [Fact]
+    public async Task ShouldBindQuotedNumbersGivenGeneratedNestedContracts()
+    {
+        // Arrange
+        var assembly = CompileGeneratedNumberHandlingScenario();
+        const string json = """{"top":"5","page":{"total_count":"6","item":{"count":"7"}}}""";
+
+        // Act
+        var (status, body) = await HttpConsumerScenario.RunAsync(assembly, "/binding", json, snake: true);
+
+        // Assert
+        Assert.Equal(200, status);
+        Assert.Equal("\"18\"", body);
+    }
+
+    [Fact]
+    public async Task ShouldDescribeQuotedNumbersGivenGeneratedNestedContracts()
+    {
+        // Arrange
+        var assembly = CompileGeneratedNumberHandlingScenario();
+
+        // Act
+        var (status, body) = await HttpConsumerScenario.RunAsync(assembly, "/openapi/v1.json", snake: true);
+
+        // Assert
+        Assert.Equal(200, status);
+        using var document = JsonDocument.Parse(body);
+        var root = document.RootElement;
+        var properties = root.GetProperty("paths").GetProperty("/binding").GetProperty("post")
+            .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema")
+            .GetProperty("properties");
+        var pageReference = properties.GetProperty("page").GetProperty("$ref").GetString()!.Split('/')[^1];
+        var page = root.GetProperty("components").GetProperty("schemas").GetProperty(pageReference).GetProperty("properties");
+        var count = page.GetProperty("item").GetProperty("properties").GetProperty("count");
+
+        foreach (var member in new[] { properties.GetProperty("top"), page.GetProperty("total_count"), count })
+        {
+            var types = member.GetProperty("type");
+            Assert.Equal(JsonValueKind.Array, types.ValueKind);
+            Assert.Equal(["integer", "string"], types.EnumerateArray().Select(type => type.GetString()));
+        }
+    }
+
+    static Assembly CompileGeneratedNumberHandlingScenario() =>
+        HttpConsumerScenario.Compile(
+            """
+            public sealed record Binding(int Top, Page<Child> Page) : IRequest<string>, ICallable;
+            public sealed record Page<T>(int TotalCount, T Item);
+            public sealed record Child(int Count);
+            """,
+            "(request.Top + request.Page.TotalCount + request.Page.Item.Count).ToString(CultureInfo.InvariantCulture)",
+            """
+            app.MapPortiaPost<Binding, string>("/binding");
+            app.MapPortiaOpenApi();
+            """,
+            """
+            builder.Services.AddPortia().ConfigureJson(options =>
+            {
+                options.TypeInfoResolver = PortiaJsonMetadata.Resolver;
+                options.NumberHandling = JsonNumberHandling.AllowReadingFromString;
+            });
+            """);
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
