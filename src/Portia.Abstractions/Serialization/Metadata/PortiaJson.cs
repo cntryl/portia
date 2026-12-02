@@ -26,9 +26,8 @@ public static class PortiaJson
     static readonly JsonSerializerOptions DefaultOptions = DefaultContext.Compose();
 
     /// <summary>
-    /// Returns options able to resolve generated metadata. As System.Text.Json does, options without a resolver get one
-    /// and are locked on first use; options whose resolver the caller chose keep it, and are served from a composed copy
-    /// in which that resolver keeps precedence and reflection stays the last fallback when enabled.
+    /// Returns options for the generated interceptors. Options bound to a serializer context are used directly.
+    /// Other options are locked on first use and composed with Portia metadata, preserving any explicit resolver's precedence.
     /// </summary>
     public static JsonSerializerOptions Options(JsonSerializerOptions? options)
     {
@@ -41,7 +40,8 @@ public static class PortiaJson
                 Lock(options);
         }
 
-        return options.TypeInfoResolverChain.Contains(Resolver) || options.TypeInfoResolver is IPortiaJsonContext
+        return options.TypeInfoResolver is JsonSerializerContext context && ReferenceEquals(context.Options, options) ||
+               options.TypeInfoResolverChain.Contains(Resolver) || options.TypeInfoResolver is IPortiaJsonContext
             ? options
             : Composed.GetValue(options, static source => Prepare(new JsonSerializerOptions(source)));
     }

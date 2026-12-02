@@ -345,6 +345,45 @@ public sealed class PortiaJsonMetadataGeneratorTests
         Assert.Equal(3, System.Text.RegularExpressions.Regex.Count(generated, "InterceptsLocation\\(\\d"));
     }
 
+    [Fact]
+    public void ShouldHonorOriginalOptionsGivenAnInterceptedCallWithABoundContext()
+    {
+        // Arrange
+        const string source = """
+                              using System;
+                              using System.Text.Json;
+                              using System.Text.Json.Serialization;
+                              using System.Text.Json.Serialization.Metadata;
+
+                              public sealed class BoundContext(JsonSerializerOptions options) : JsonSerializerContext(options)
+                              {
+                                  protected override JsonSerializerOptions? GeneratedSerializerOptions => null;
+
+                                  public override JsonTypeInfo? GetTypeInfo(Type type) => type == typeof(int)
+                                      ? JsonMetadataServices.CreateValueInfo<int>(Options, JsonMetadataServices.Int32Converter)
+                                      : null;
+                              }
+
+                              public static class Scenario
+                              {
+                                  public static int Run()
+                                  {
+                                      var options = new JsonSerializerOptions { NumberHandling = JsonNumberHandling.AllowReadingFromString };
+                                      var context = new BoundContext(options);
+                                      return JsonSerializer.Deserialize<int>("\"7\"", context.Options);
+                                  }
+                              }
+                              """;
+        var assembly = GeneratorCompilation.Compile(source, new PortiaJsonMetadataGenerator());
+        var run = assembly.GetType("Scenario", throwOnError: true)!.GetMethod("Run")!.CreateDelegate<Func<int>>();
+
+        // Act
+        var result = run();
+
+        // Assert
+        Assert.Equal(7, result);
+    }
+
     /// <summary>Streaming APIs are intercepted too, including serializing an async sequence as it is produced.</summary>
     [Fact]
     public async Task ShouldStreamWithGeneratedMetadataGivenStreamingSerializerCalls()
