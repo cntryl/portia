@@ -114,6 +114,39 @@ broker-wide subscriptions, wildcard selectors, or global resources. Scope worker
 and subscriptions to the leased realm, or use a dedicated broker for those tests.
 Never point cleanup at a production service.
 
+### Full hosts and multiple tenants
+
+Use `FitzBrokerPool` when a test starts workers that scan global routes or must
+exercise more than one tenant. Portia tenant IDs conventionally occupy separate
+Fitz realms, and applications can also use fixed global realms. A single generated
+realm cannot isolate that topology. Each broker lease below owns a fresh broker, so
+all of those realms and global streams belong to one test; the broker is destroyed
+on return. The example's factory is application code that starts a dedicated test
+container or process and destroys its data on disposal.
+
+```csharp
+var pool = new FitzBrokerPool(capacity: 2, async ct =>
+{
+    var process = await TestBroker.StartAsync(ct);
+    // The factory must clean up a partially started process if StartAsync throws.
+    return new FitzTestBroker(new ClientConfig(process.Endpoint), process.DisposeAsync);
+});
+
+await using (pool)
+await using (var broker = await pool.RentAsync(TestContext.Current.CancellationToken))
+{
+    // Pass broker.Config.Url to each API and worker host in this test.
+    // Register two real tenants and exercise their isolation and shared/global workflows.
+    // Dispose all hosts before returning the broker lease.
+}
+```
+
+The factory starts a broker for each lease; this favors complete isolation over
+startup speed. Set the capacity to what the machine and its storage can sustain.
+The caller must ensure that every factory result owns an independent broker and
+that its disposal removes the broker's state. The fixture does not provision Docker
+or enforce isolation for a factory that returns a shared broker.
+
 When multiple bounded pools are acquired together, use one consistent acquisition
 order across the suite and a cancellation deadline to avoid deadlocks. Do not cache
 `TestContext.Current` across xUnit lifecycle methods; get its cancellation token in

@@ -77,6 +77,40 @@ public sealed class CassieTestPoolIntegrationTests
         Assert.Null(failure);
     }
 
+    /// <summary>Fixture teardown removes schemas containing property graphs and their mapped tables.</summary>
+    [Fact]
+    public async Task ShouldRemoveSchemaGivenPropertyGraph()
+    {
+        // Arrange
+        var connectionString = Environment.GetEnvironmentVariable("PORTIA_CASSIE_TEST_CONNECTION_STRING")!;
+        var pool = await CassieTestPool.CreateAsync(connectionString, 1, InitializeGraphAsync,
+            static (_, _) => ValueTask.CompletedTask, TestContext.Current.CancellationToken);
+        var lease = await pool.RentAsync(TestContext.Current.CancellationToken);
+        var schema = lease.Resource.Schema;
+        await lease.DisposeAsync();
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => pool.DisposeAsync().AsTask());
+
+        // Assert
+        Assert.Null(failure);
+        await using var admin = new CassieDataSource(connectionString);
+        await using var connection = await admin.OpenConnectionAsync(TestContext.Current.CancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT property_graph_name FROM information_schema.property_graphs WHERE property_graph_schema = '" + schema + "'";
+        Assert.Null(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken));
+    }
+
+    static async ValueTask InitializeGraphAsync(CassieDataSource source, CancellationToken ct)
+    {
+        await ExecuteAsync(source, "CREATE TABLE nodes (id TEXT PRIMARY KEY)", ct);
+        await ExecuteAsync(source, "CREATE TABLE links (id TEXT PRIMARY KEY, src TEXT NOT NULL, dst TEXT NOT NULL)", ct);
+        await ExecuteAsync(source,
+            "CREATE PROPERTY GRAPH test_graph VERTEX TABLES (nodes AS n KEY (id) LABEL node PROPERTIES (id)) " +
+            "EDGE TABLES (links AS l KEY (id) SOURCE KEY (src) REFERENCES n (id) " +
+            "DESTINATION KEY (dst) REFERENCES n (id) LABEL link PROPERTIES (id))", ct);
+    }
+
     static async ValueTask InitializeProjectionAsync(CassieDataSource source, CancellationToken ct)
     {
         using var database = new CassieProjectionDatabase(source);
