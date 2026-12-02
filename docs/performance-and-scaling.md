@@ -54,13 +54,13 @@ bash bench/Portia.Benchmarks/run-runtime-async-process.sh inspect \
 ```
 
 Define and record the host acceptance policy and regression margins before collecting A/A and
-balanced process pairs, and run the same correctness controls for each variant. When the
-campaign resumes, use `run` instead of `inspect` for each timed process. In-process execution
+balanced process pairs, and run the same correctness controls for each variant. Use `run`
+instead of `inspect` for each timed process. In-process execution
 keeps BenchmarkDotNet from rebuilding the measured assembly. The launcher records the source,
 mode, arguments, runtime inventory, and process exit status alongside the raw results. It verifies
 the exact file list and hashes both before and after execution. Keep rejected and interrupted
 runs with the rest of the evidence. The [qualification issue](https://github.com/cntryl/portia/issues/257)
-tracks the remaining work.
+records the attempted calibration and remaining limitations; it was closed without performance qualification.
 
 ## Measured hot paths
 
