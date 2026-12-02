@@ -112,7 +112,8 @@ public abstract class McpToolRegistration
         var input = PortiaJsonSchemaProjection.For(json, json, true).GetTypeInfo(RequestType).GetJsonSchemaAsNode(
             new JsonSchemaExporterOptions
             {
-                TransformSchemaNode = (context, node) => PortiaJsonDescriptions.Apply(context, node, json, input: true)
+                TransformSchemaNode = (context, node) => PortiaJsonDescriptions.Apply(context,
+                    PortiaJsonSchemaProjection.DirectionalSchema(context, node, input: true), json, input: true)
             });
 
         if (input is not JsonObject inputObject)
@@ -146,7 +147,8 @@ public abstract class McpToolRegistration
             : PortiaJsonSchemaProjection.For(json, json, false).GetTypeInfo(ResultType).GetJsonSchemaAsNode(
                 new JsonSchemaExporterOptions
                 {
-                    TransformSchemaNode = (context, node) => PortiaJsonDescriptions.Apply(context, node, json)
+                    TransformSchemaNode = (context, node) => PortiaJsonDescriptions.Apply(context,
+                        PortiaJsonSchemaProjection.DirectionalSchema(context, node, input: false), json)
                 });
 
         if (result is not null)

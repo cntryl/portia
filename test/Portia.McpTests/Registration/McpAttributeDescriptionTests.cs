@@ -11,6 +11,340 @@ namespace Cntryl.Portia.Tests;
 public sealed class McpAttributeDescriptionTests
 {
     [Theory]
+    [InlineData("1", true)]
+    [InlineData("01", true)]
+    [InlineData("+1", false)]
+    [InlineData("-0", false)]
+    public void ShouldMatchUnsignedInputGivenReadFromString(string value, bool valid)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddPortia().ConfigureJson(options => options.NumberHandling = JsonNumberHandling.AllowReadingFromString)
+            .AddRequestHandler<UnsignedNumberToolHandler>().AddMcpTool<UnsignedNumberTool>();
+        using var provider = services.BuildServiceProvider();
+        using var payload = JsonDocument.Parse("{\"value\":" + JsonSerializer.Serialize(value) + "}");
+
+        // Act
+        var tool = provider.GetServices<McpServerTool>().Single().ProtocolTool;
+
+        // Assert
+        var input = JsonSchema.Build(tool.InputSchema, new BuildOptions { Dialect = Dialect.Draft202012 });
+        Assert.Equal(valid, input.Evaluate(payload.RootElement).IsValid);
+    }
+
+    [Theory]
+    [InlineData(" \t+42\r\n")]
+    [InlineData("-0")]
+    public void ShouldAcceptParsedValuesGivenReadable128BitIntegers(string value)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddPortia().ConfigureJson(options => options.NumberHandling = JsonNumberHandling.AllowReadingFromString)
+            .AddRequestHandler<WideIntegerToolHandler>().AddMcpTool<WideIntegerTool>();
+        using var provider = services.BuildServiceProvider();
+        var json = provider.GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json);
+        var encoded = JsonSerializer.Serialize(value);
+        using var payload = JsonDocument.Parse("{\"first\":" + encoded + ",\"second\":" + encoded + "}");
+        var bound = JsonSerializer.Deserialize(payload.RootElement, json.GetTypeInfo<WideIntegerTool>());
+
+        // Act
+        var tool = provider.GetServices<McpServerTool>().Single().ProtocolTool;
+
+        // Assert
+        Assert.NotNull(bound);
+        var input = JsonSchema.Build(tool.InputSchema, new BuildOptions { Dialect = Dialect.Draft202012 });
+        Assert.True(input.Evaluate(payload.RootElement).IsValid);
+    }
+
+    [Theory]
+    [InlineData("1\n")]
+    [InlineData("١")]
+    [InlineData("1e")]
+    [InlineData("+")]
+    public void ShouldRejectInvalidIntegerStringsGivenReadFromString(string value)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddPortia().ConfigureJson(options => options.NumberHandling = JsonNumberHandling.AllowReadingFromString)
+            .AddRequestHandler<NumberToolHandler>().AddMcpTool<NumberTool>();
+        using var provider = services.BuildServiceProvider();
+        using var payload = JsonDocument.Parse("{\"value\":" + JsonSerializer.Serialize(value) + "}");
+
+        // Act
+        var tool = provider.GetServices<McpServerTool>().Single().ProtocolTool;
+
+        // Assert
+        var input = JsonSchema.Build(tool.InputSchema, new BuildOptions { Dialect = Dialect.Draft202012 });
+        Assert.False(input.Evaluate(payload.RootElement).IsValid);
+    }
+
+    [Theory]
+    [InlineData("+1.2")]
+    [InlineData("01.2")]
+    [InlineData(".5")]
+    [InlineData("1.")]
+    [InlineData("1e+2")]
+    public void ShouldAcceptReadableDecimalStringsGivenReadFromString(string value)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddPortia().AddRequestHandler<DecimalReadToolHandler>().AddMcpTool<DecimalReadTool>();
+        using var provider = services.BuildServiceProvider();
+        var json = provider.GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json);
+        using var payload = JsonDocument.Parse("{\"value\":\"" + value + "\"}");
+        var bound = JsonSerializer.Deserialize(payload.RootElement, json.GetTypeInfo<DecimalReadTool>());
+
+        // Act
+        var tool = provider.GetServices<McpServerTool>().Single().ProtocolTool;
+
+        // Assert
+        Assert.NotNull(bound);
+        var input = JsonSchema.Build(tool.InputSchema, new BuildOptions { Dialect = Dialect.Draft202012 });
+        Assert.True(input.Evaluate(payload.RootElement).IsValid);
+    }
+
+    [Theory]
+    [InlineData("+1")]
+    [InlineData("01")]
+    [InlineData("0002")]
+    public void ShouldAcceptReadableIntegerStringsGivenReadFromString(string value)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddPortia().ConfigureJson(options => options.NumberHandling = JsonNumberHandling.AllowReadingFromString)
+            .AddRequestHandler<NumberToolHandler>().AddMcpTool<NumberTool>();
+        using var provider = services.BuildServiceProvider();
+        var json = provider.GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json);
+        using var payload = JsonDocument.Parse("{\"value\":\"" + value + "\"}");
+        var bound = JsonSerializer.Deserialize(payload.RootElement, json.GetTypeInfo<NumberTool>());
+
+        // Act
+        var tool = provider.GetServices<McpServerTool>().Single().ProtocolTool;
+
+        // Assert
+        Assert.NotNull(bound);
+        var input = JsonSchema.Build(tool.InputSchema, new BuildOptions { Dialect = Dialect.Draft202012 });
+        Assert.True(input.Evaluate(payload.RootElement).IsValid);
+    }
+
+    [Theory]
+    [InlineData("+1.2")]
+    [InlineData("01.2")]
+    [InlineData(".5")]
+    [InlineData("1.")]
+    [InlineData("1e+2")]
+    [InlineData("NaN")]
+    [InlineData("Infinity")]
+    [InlineData("-Infinity")]
+    public void ShouldAcceptReadableFloatingPointConstantsGivenReadFromString(string value)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddPortia().AddRequestHandler<FloatReadToolHandler>().AddMcpTool<FloatReadTool>();
+        using var provider = services.BuildServiceProvider();
+        var json = provider.GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json);
+        using var payload = JsonDocument.Parse("{\"value\":\"" + value + "\"}");
+        var bound = JsonSerializer.Deserialize(payload.RootElement, json.GetTypeInfo<FloatReadTool>());
+
+        // Act
+        var tool = provider.GetServices<McpServerTool>().Single().ProtocolTool;
+
+        // Assert
+        Assert.NotNull(bound);
+        var input = JsonSchema.Build(tool.InputSchema, new BuildOptions { Dialect = Dialect.Draft202012 });
+        Assert.True(input.Evaluate(payload.RootElement).IsValid);
+    }
+
+    [Fact]
+    public void ShouldMatchNullableOutputGivenUnderlyingTypeNumberOverride()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddPortia().ConfigureJson(options => options.TypeInfoResolver =
+                new DefaultJsonTypeInfoResolver
+                {
+                    Modifiers = { info => { if (info.Type == typeof(int)) info.NumberHandling = JsonNumberHandling.WriteAsString; } }
+                })
+            .AddRequestHandler<NullableNumberToolHandler>().AddMcpTool<NullableNumberTool>();
+        using var provider = services.BuildServiceProvider();
+        var json = provider.GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json);
+        var payload = JsonSerializer.SerializeToElement(new NullableNumberReply(5), json.GetTypeInfo<NullableNumberReply>());
+
+        // Act
+        var tool = provider.GetServices<McpServerTool>().Single().ProtocolTool;
+
+        // Assert
+        var result = tool.OutputSchema!.Value.GetProperty("properties").GetProperty("result");
+        var schema = JsonSchema.Build(result, new BuildOptions { Dialect = Dialect.Draft202012 });
+        Assert.True(schema.Evaluate(payload).IsValid);
+        using var opposite = JsonDocument.Parse(payload.GetProperty("value").ValueKind == JsonValueKind.String
+            ? "{\"value\":5}"
+            : "{\"value\":\"5\"}");
+        Assert.False(schema.Evaluate(opposite.RootElement).IsValid);
+    }
+
+    [Theory]
+    [InlineData(false, "{\"result\":{\"count\":5,\"missing\":null}}", true)]
+    [InlineData(false, "{\"result\":{\"count\":\"5\"}}", false)]
+    [InlineData(true, "{\"result\":{\"count\":\"5\",\"missing\":null}}", true)]
+    [InlineData(true, "{\"result\":{\"count\":5}}", false)]
+    public void ShouldDescribeDictionaryValuesGivenGlobalWriteHandling(bool writeStrings, string instance, bool valid)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddPortia().ConfigureJson(options => options.NumberHandling =
+                JsonNumberHandling.AllowReadingFromString |
+                (writeStrings ? JsonNumberHandling.WriteAsString : JsonNumberHandling.Strict))
+            .AddRequestHandler<DictionaryToolHandler>().AddMcpTool<DictionaryTool>();
+        using var provider = services.BuildServiceProvider();
+
+        // Act
+        var tool = provider.GetServices<McpServerTool>().Single().ProtocolTool;
+
+        // Assert
+        var output = JsonSchema.Build(tool.OutputSchema!.Value, new BuildOptions { Dialect = Dialect.Draft202012 });
+        using var document = JsonDocument.Parse(instance);
+        Assert.Equal(valid, output.Evaluate(document.RootElement).IsValid);
+    }
+
+    [Fact]
+    public void ShouldProduceValidInputExampleGivenWriteAsStringWithoutStringReads()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddPortia().ConfigureJson(options => options.NumberHandling = JsonNumberHandling.WriteAsString)
+            .AddExample("number", new NumberTool(1), use: PortiaContractUse.Input)
+            .AddRequestHandler<NumberToolHandler>().AddMcpTool<NumberTool>();
+        using var provider = services.BuildServiceProvider();
+
+        // Act
+        var tool = provider.GetServices<McpServerTool>().Single().ProtocolTool;
+
+        // Assert
+        var example = tool.InputSchema.GetProperty("examples")[0];
+        var input = JsonSchema.Build(tool.InputSchema, new BuildOptions { Dialect = Dialect.Draft202012 });
+        Assert.True(input.Evaluate(example).IsValid);
+        Assert.Equal(1, example.GetProperty("value").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(double.NaN, "NaN")]
+    [InlineData(double.PositiveInfinity, "Infinity")]
+    [InlineData(double.NegativeInfinity, "-Infinity")]
+    public void ShouldAcceptSerializedFloatingPointConstantsGivenWriteAsString(double value, string expected)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddPortia().AddRequestHandler<FloatWriteToolHandler>().AddMcpTool<FloatWriteTool>();
+        using var provider = services.BuildServiceProvider();
+        var json = provider.GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json);
+        var payload = JsonSerializer.SerializeToElement(new FloatWriteReply(value), json.GetTypeInfo<FloatWriteReply>());
+
+        // Act
+        var tool = provider.GetServices<McpServerTool>().Single().ProtocolTool;
+
+        // Assert
+        Assert.Equal(expected, payload.GetProperty("value").GetString());
+        var result = tool.OutputSchema!.Value.GetProperty("properties").GetProperty("result");
+        var schema = JsonSchema.Build(result, new BuildOptions { Dialect = Dialect.Draft202012 });
+        Assert.True(schema.Evaluate(payload).IsValid);
+    }
+
+    [Theory]
+    [InlineData("\"1.5\"", true)]
+    [InlineData("\"NaN\"", true)]
+    [InlineData("null", true)]
+    [InlineData("1.5", false)]
+    [InlineData("\"invalid\"", false)]
+    public void ShouldMatchFloatingPointOutputGivenQuotedNamedAndNullableValues(string value, bool valid)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddPortia().AddRequestHandler<FloatToolHandler>().AddMcpTool<FloatTool>();
+        using var provider = services.BuildServiceProvider();
+
+        // Act
+        var tool = provider.GetServices<McpServerTool>().Single().ProtocolTool;
+
+        // Assert
+        var output = JsonSchema.Build(tool.OutputSchema!.Value, new BuildOptions { Dialect = Dialect.Draft202012 });
+        using var instance = JsonDocument.Parse("{\"result\":{\"value\":" + value + "}}");
+        Assert.Equal(valid, output.Evaluate(instance.RootElement).IsValid);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void ShouldMatchNumericWireDirectionGivenGlobalNumberHandling(bool readStrings, bool writeStrings)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddPortia().ConfigureJson(options => options.NumberHandling =
+                (readStrings ? JsonNumberHandling.AllowReadingFromString : JsonNumberHandling.Strict) |
+                (writeStrings ? JsonNumberHandling.WriteAsString : JsonNumberHandling.Strict))
+            .AddRequestHandler<NumberToolHandler>().AddMcpTool<NumberTool>();
+        using var provider = services.BuildServiceProvider();
+
+        // Act
+        var tool = provider.GetServices<McpServerTool>().Single().ProtocolTool;
+
+        // Assert
+        var input = JsonSchema.Build(tool.InputSchema, new BuildOptions { Dialect = Dialect.Draft202012 });
+        var output = JsonSchema.Build(tool.OutputSchema!.Value, new BuildOptions { Dialect = Dialect.Draft202012 });
+        using var numericInput = JsonDocument.Parse("""{"value":1}""");
+        using var stringInput = JsonDocument.Parse("""{"value":"1"}""");
+        using var numericOutput = JsonDocument.Parse("""{"result":{"value":1,"quoted":"2"}}""");
+        using var stringOutput = JsonDocument.Parse("""{"result":{"value":"1","quoted":"2"}}""");
+        Assert.True(input.Evaluate(numericInput.RootElement).IsValid);
+        Assert.Equal(readStrings, input.Evaluate(stringInput.RootElement).IsValid);
+        Assert.Equal(!writeStrings, output.Evaluate(numericOutput.RootElement).IsValid);
+        Assert.Equal(writeStrings, output.Evaluate(stringOutput.RootElement).IsValid);
+    }
+
+    [Fact]
+    public void ShouldPreserveSerializerOptionsGivenCustomOutputExampleConverter()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddPortia().ConfigureJson(options =>
+                options.NumberHandling = JsonNumberHandling.AllowReadingFromString)
+            .AddExample("options", new OptionsSensitiveReply(), use: PortiaContractUse.Output)
+            .AddRequestHandler<OptionsSensitiveToolHandler>().AddMcpTool<OptionsSensitiveTool>();
+        using var provider = services.BuildServiceProvider();
+
+        // Act
+        var tool = provider.GetServices<McpServerTool>().Single().ProtocolTool;
+
+        // Assert
+        var example = tool.OutputSchema!.Value.GetProperty("properties").GetProperty("result").GetProperty("examples")[0];
+        Assert.Equal("configured", example.GetString());
+    }
+
+    [Fact]
+    public void ShouldDescribeNumberDirectionGivenReadAndWriteHandling()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddPortia().ConfigureJson(options =>
+                options.NumberHandling = JsonNumberHandling.AllowReadingFromString)
+            .AddRequestHandler<NumberToolHandler>().AddMcpTool<NumberTool>();
+        using var provider = services.BuildServiceProvider();
+
+        // Act
+        var tool = provider.GetServices<McpServerTool>().Single().ProtocolTool;
+
+        // Assert
+        var input = tool.InputSchema.GetProperty("properties").GetProperty("value").GetProperty("type");
+        Assert.Equal(["integer", "string"], input.EnumerateArray().Select(type => type.GetString())
+            .Order(StringComparer.Ordinal));
+        var output = tool.OutputSchema!.Value.GetProperty("properties").GetProperty("result").GetProperty("properties");
+        Assert.Equal("integer", output.GetProperty("value").GetProperty("type").GetString());
+        Assert.Equal("string", output.GetProperty("quoted").GetProperty("type").GetString());
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void ShouldDescribeBothSchemasGivenStandardModelAttributes(bool overrides)
@@ -157,6 +491,126 @@ public sealed class McpAttributeDescriptionTests
         Assert.Equal("secret", input.GetProperty("secret").GetString());
         Assert.False(output.TryGetProperty("secret", out _));
         Assert.Equal("visible", output.GetProperty("public_value").GetString());
+    }
+
+    [Discriminator("contract.nullable-number")]
+    public sealed record NullableNumberTool : IRequest<NullableNumberReply>, ICallable;
+
+    public sealed record NullableNumberReply(int? Value);
+
+    public sealed class NullableNumberToolHandler : IRequestHandler<NullableNumberTool, NullableNumberReply>
+    {
+        public ValueTask<Result<NullableNumberReply>> HandleAsync(
+            IRequestContext<NullableNumberTool> context,
+            CancellationToken ct
+        ) => ValueTask.FromResult(Result<NullableNumberReply>.Success(new(5)));
+    }
+
+    [Discriminator("contract.dictionary")]
+    public sealed record DictionaryTool : IRequest<Dictionary<string, int?>>, ICallable;
+
+    public sealed class DictionaryToolHandler : IRequestHandler<DictionaryTool, Dictionary<string, int?>>
+    {
+        public ValueTask<Result<Dictionary<string, int?>>> HandleAsync(
+            IRequestContext<DictionaryTool> context,
+            CancellationToken ct
+        ) =>
+            ValueTask.FromResult(Result<Dictionary<string, int?>>.Success(new() { ["count"] = 5 }));
+    }
+
+    [Discriminator("contract.unsigned-number")]
+    public sealed record UnsignedNumberTool(ulong Value) : IRequest, ICallable;
+
+    public sealed class UnsignedNumberToolHandler : IRequestHandler<UnsignedNumberTool>
+    {
+        public ValueTask<Result> HandleAsync(IRequestContext<UnsignedNumberTool> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result.Success);
+    }
+
+    [Discriminator("contract.wide-integer")]
+    public sealed record WideIntegerTool(Int128 First, UInt128 Second) : IRequest, ICallable;
+
+    public sealed class WideIntegerToolHandler : IRequestHandler<WideIntegerTool>
+    {
+        public ValueTask<Result> HandleAsync(IRequestContext<WideIntegerTool> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result.Success);
+    }
+
+    [Discriminator("contract.decimal-read")]
+    public sealed record DecimalReadTool(
+        [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] decimal Value) : IRequest, ICallable;
+
+    public sealed class DecimalReadToolHandler : IRequestHandler<DecimalReadTool>
+    {
+        public ValueTask<Result> HandleAsync(IRequestContext<DecimalReadTool> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result.Success);
+    }
+
+    [Discriminator("contract.float-read")]
+    public sealed record FloatReadTool(
+        [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] double Value) : IRequest, ICallable;
+
+    public sealed class FloatReadToolHandler : IRequestHandler<FloatReadTool>
+    {
+        public ValueTask<Result> HandleAsync(IRequestContext<FloatReadTool> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result.Success);
+    }
+
+    [Discriminator("contract.float-write")]
+    public sealed record FloatWriteTool : IRequest<FloatWriteReply>, ICallable;
+
+    public sealed record FloatWriteReply([property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] double Value);
+
+    public sealed class FloatWriteToolHandler : IRequestHandler<FloatWriteTool, FloatWriteReply>
+    {
+        public ValueTask<Result<FloatWriteReply>> HandleAsync(IRequestContext<FloatWriteTool> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result<FloatWriteReply>.Success(new(1.5)));
+    }
+
+    [Discriminator("contract.float")]
+    public sealed record FloatTool : IRequest<FloatReply>, ICallable;
+
+    public sealed record FloatReply(
+        [property: JsonNumberHandling(JsonNumberHandling.WriteAsString | JsonNumberHandling.AllowNamedFloatingPointLiterals)]
+        double? Value);
+
+    public sealed class FloatToolHandler : IRequestHandler<FloatTool, FloatReply>
+    {
+        public ValueTask<Result<FloatReply>> HandleAsync(IRequestContext<FloatTool> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result<FloatReply>.Success(new(1.5)));
+    }
+
+    [Discriminator("contract.options")]
+    public sealed record OptionsSensitiveTool : IRequest<OptionsSensitiveReply>, ICallable;
+
+    [JsonConverter(typeof(OptionsSensitiveReplyConverter))]
+    public sealed record OptionsSensitiveReply;
+
+    public sealed class OptionsSensitiveReplyConverter : JsonConverter<OptionsSensitiveReply>
+    {
+        public override OptionsSensitiveReply Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => new();
+
+        public override void Write(Utf8JsonWriter writer, OptionsSensitiveReply value, JsonSerializerOptions options) =>
+            writer.WriteStringValue(options.NumberHandling.HasFlag(JsonNumberHandling.AllowReadingFromString)
+                ? "configured" : "changed");
+    }
+
+    public sealed class OptionsSensitiveToolHandler : IRequestHandler<OptionsSensitiveTool, OptionsSensitiveReply>
+    {
+        public ValueTask<Result<OptionsSensitiveReply>> HandleAsync(IRequestContext<OptionsSensitiveTool> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result<OptionsSensitiveReply>.Success(new()));
+    }
+
+    [Discriminator("contract.numbers")]
+    public sealed record NumberTool(int Value) : IRequest<NumberReply>, ICallable;
+
+    public sealed record NumberReply(int Value,
+        [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] int Quoted);
+
+    public sealed class NumberToolHandler : IRequestHandler<NumberTool, NumberReply>
+    {
+        public ValueTask<Result<NumberReply>> HandleAsync(IRequestContext<NumberTool> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result<NumberReply>.Success(new(context.Request.Value, 2)));
     }
 
     [Discriminator("contract.reference")]

@@ -6,6 +6,407 @@ namespace Cntryl.Portia.Consumer;
 public sealed class OpenApiJsonMemberMetadataTests
 {
     [Fact]
+    public async Task ShouldDescribeFormInputGivenJsonMemberNumberOverride()
+    {
+        // Arrange
+        var assembly = HttpConsumerScenario.Compile(
+            """
+            public sealed record Binding([property: JsonNumberHandling(JsonNumberHandling.Strict)] int Count)
+                : IRequest<string>, ICallable;
+            """,
+            "request.Count.ToString(CultureInfo.InvariantCulture)",
+            """
+            app.MapPortiaPost<Binding, string>("/binding").DisableAntiforgery();
+            app.MapPortiaOpenApi();
+            """,
+            """
+            builder.Services.AddPortia().ConfigureJson(options => options.NumberHandling =
+                JsonNumberHandling.AllowReadingFromString | JsonNumberHandling.WriteAsString);
+            """);
+
+        // Act
+        var (status, body) = await HttpConsumerScenario.RunAsync(assembly, "/openapi/v1.json");
+
+        // Assert
+        Assert.Equal(200, status);
+        using var document = JsonDocument.Parse(body);
+        var content = document.RootElement.GetProperty("paths").GetProperty("/binding").GetProperty("post")
+            .GetProperty("requestBody").GetProperty("content");
+        var formTypes = content.GetProperty("application/x-www-form-urlencoded").GetProperty("schema")
+            .GetProperty("properties").GetProperty("count").GetProperty("type");
+        Assert.Equal(["integer", "string"], formTypes.EnumerateArray().Select(type => type.GetString())
+            .Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task ShouldDescribeNamedFloatingPointOutputGivenWriteAsString()
+    {
+        // Arrange
+        var assembly = HttpConsumerScenario.Compile(
+            """
+            public sealed record Binding : IRequest<Page>, ICallable;
+            public sealed record Page([property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] double Value);
+            """,
+            "new Page(double.NaN)",
+            """
+            app.MapPortiaGet<Binding, Page>("/page");
+            app.MapPortiaOpenApi();
+            """,
+            resultType: "Page");
+
+        // Act
+        var (status, body) = await HttpConsumerScenario.RunAsync(assembly, "/openapi/v1.json");
+
+        // Assert
+        Assert.Equal(200, status);
+        using var document = JsonDocument.Parse(body);
+        var root = document.RootElement;
+        var schema = root.GetProperty("paths").GetProperty("/page").GetProperty("get")
+            .GetProperty("responses").GetProperty("200").GetProperty("content")
+            .GetProperty("application/json").GetProperty("schema");
+
+        if (schema.TryGetProperty("$ref", out var reference))
+            schema = root.GetProperty("components").GetProperty("schemas")
+                .GetProperty(reference.GetString()!.Split('/')[^1]);
+
+        var value = schema.GetProperty("properties").GetProperty("value");
+        Assert.Equal("string", value.GetProperty("type").GetString());
+        Assert.Matches(value.GetProperty("pattern").GetString()!, "NaN");
+        Assert.Matches(value.GetProperty("pattern").GetString()!, "-Infinity");
+        Assert.DoesNotMatch(value.GetProperty("pattern").GetString()!, "invalid");
+    }
+
+    [Fact]
+    public async Task ShouldDescribeQueryParameterGivenReadFromString()
+    {
+        // Arrange
+        var assembly = HttpConsumerScenario.Compile(
+            "public sealed record Binding(int Count) : IRequest<string>, ICallable;",
+            "request.Count.ToString(CultureInfo.InvariantCulture)",
+            """
+            app.MapPortiaGet<Binding, string>("/binding");
+            app.MapPortiaOpenApi();
+            """,
+            "builder.Services.AddPortia().ConfigureJson(options => options.NumberHandling = JsonNumberHandling.AllowReadingFromString);");
+
+        // Act
+        var (status, body) = await HttpConsumerScenario.RunAsync(assembly, "/openapi/v1.json");
+
+        // Assert
+        Assert.Equal(200, status);
+        using var document = JsonDocument.Parse(body);
+        var parameters = document.RootElement.GetProperty("paths").GetProperty("/binding").GetProperty("get")
+            .GetProperty("parameters");
+        var count = Assert.Single(parameters.EnumerateArray(), parameter => parameter.GetProperty("name").GetString() == "count");
+        Assert.Equal(["integer", "string"], count.GetProperty("schema").GetProperty("type")
+            .EnumerateArray().Select(type => type.GetString()).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task ShouldSeparateRequestAndResponseGivenTypeAndPropertyOverrides()
+    {
+        // Arrange
+        var assembly = HttpConsumerScenario.Compile(
+            """
+            public sealed record Binding(Page Payload) : IRequest<Page>, ICallable;
+            [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString | JsonNumberHandling.WriteAsString)]
+            public sealed record Page(int Total, [property: JsonNumberHandling(JsonNumberHandling.Strict)] int Version);
+            """,
+            "request.Payload",
+            """
+            app.MapPortiaPost<Binding, Page>("/binding");
+            app.MapPortiaOpenApi();
+            """,
+            """
+            builder.Services.AddPortia().ConfigureJson(options =>
+            {
+                options.TypeInfoResolver = PortiaJsonMetadata.Resolver;
+                options.NumberHandling = JsonNumberHandling.Strict;
+            });
+            """,
+            "Page");
+
+        // Act
+        var (status, body) = await HttpConsumerScenario.RunAsync(assembly, "/openapi/v1.json");
+
+        // Assert
+        Assert.Equal(200, status);
+        using var document = JsonDocument.Parse(body);
+        var root = document.RootElement;
+        var operation = root.GetProperty("paths").GetProperty("/binding").GetProperty("post");
+        var input = operation.GetProperty("requestBody").GetProperty("content").GetProperty("application/json")
+            .GetProperty("schema").GetProperty("properties").GetProperty("payload");
+        var output = operation.GetProperty("responses").GetProperty("200").GetProperty("content")
+            .GetProperty("application/json").GetProperty("schema");
+
+        if (input.TryGetProperty("$ref", out var inputReference))
+            input = root.GetProperty("components").GetProperty("schemas")
+                .GetProperty(inputReference.GetString()!.Split('/')[^1]);
+
+        if (output.TryGetProperty("$ref", out var outputReference))
+            output = root.GetProperty("components").GetProperty("schemas")
+                .GetProperty(outputReference.GetString()!.Split('/')[^1]);
+
+        var inputProperties = input.GetProperty("properties");
+        var outputProperties = output.GetProperty("properties");
+        Assert.Equal(["integer", "string"], inputProperties.GetProperty("total").GetProperty("type")
+            .EnumerateArray().Select(type => type.GetString()).Order(StringComparer.Ordinal));
+        Assert.Equal("integer", inputProperties.GetProperty("version").GetProperty("type").GetString());
+        Assert.Equal("string", outputProperties.GetProperty("total").GetProperty("type").GetString());
+        Assert.Equal("integer", outputProperties.GetProperty("version").GetProperty("type").GetString());
+    }
+
+    [Fact]
+    public async Task ShouldHonorResolverOptionsGivenResponseNumberHandling()
+    {
+        // Arrange
+        var assembly = HttpConsumerScenario.Compile(
+            """
+            public sealed record Binding : IRequest<Page>, ICallable;
+            public sealed record Page(int Total);
+            """,
+            "new Page(42)",
+            """
+            app.MapPortiaGet<Binding, Page>("/page");
+            app.MapPortiaOpenApi();
+            """,
+            """
+            builder.Services.AddPortia().ConfigureJson(options =>
+            {
+                options.NumberHandling = JsonNumberHandling.AllowReadingFromString;
+                options.TypeInfoResolver = new DefaultJsonTypeInfoResolver
+                {
+                    Modifiers = { info =>
+                    {
+                        if (info.Type == typeof(Page) && info.Options.NumberHandling == JsonNumberHandling.AllowReadingFromString)
+                            info.Properties[0].Name = "configured_total";
+                    } }
+                };
+            });
+            """,
+            "Page");
+
+        // Act
+        var (status, body) = await HttpConsumerScenario.RunAsync(assembly, "/openapi/v1.json");
+
+        // Assert
+        Assert.Equal(200, status);
+        using var document = JsonDocument.Parse(body);
+        var root = document.RootElement;
+        var schema = root.GetProperty("paths").GetProperty("/page").GetProperty("get")
+            .GetProperty("responses").GetProperty("200").GetProperty("content")
+            .GetProperty("application/json").GetProperty("schema");
+
+        if (schema.TryGetProperty("$ref", out var reference))
+            schema = root.GetProperty("components").GetProperty("schemas")
+                .GetProperty(reference.GetString()!.Split('/')[^1]);
+
+        Assert.Equal("integer", schema.GetProperty("properties").GetProperty("configured_total").GetProperty("type").GetString());
+    }
+
+    [Fact]
+    public async Task ShouldDescribeRequestNumberAsNumberGivenWriteAsStringOnly()
+    {
+        // Arrange
+        var assembly = HttpConsumerScenario.Compile(
+            """
+            public sealed record Binding(
+                [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] int Value) : IRequest<string>, ICallable;
+            """,
+            "request.Value.ToString(CultureInfo.InvariantCulture)",
+            """
+            app.MapPortiaPost<Binding, string>("/binding");
+            app.MapPortiaOpenApi();
+            """,
+            "builder.Services.AddPortia().ConfigureJson(options => options.NumberHandling = JsonNumberHandling.AllowReadingFromString);");
+
+        // Act
+        var (status, body) = await HttpConsumerScenario.RunAsync(assembly, "/openapi/v1.json");
+
+        // Assert
+        Assert.Equal(200, status);
+        using var document = JsonDocument.Parse(body);
+        var schema = document.RootElement.GetProperty("paths").GetProperty("/binding").GetProperty("post")
+            .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema");
+        Assert.Equal("integer", schema.GetProperty("properties").GetProperty("value").GetProperty("type").GetString());
+    }
+
+    [Fact]
+    public async Task ShouldDescribeResponseNumbersAsNumbersGivenReadFromString()
+    {
+        // Arrange
+        var assembly = HttpConsumerScenario.Compile(
+            """
+            public sealed record Binding : IRequest<Page>, ICallable;
+            public sealed record Page(int TotalCount);
+            """,
+            "new Page(42)",
+            """
+            app.MapPortiaGet<Binding, Page>("/page");
+            app.MapPortiaOpenApi();
+            """,
+            """
+            builder.Services.AddPortia().ConfigureJson(options =>
+            {
+                options.TypeInfoResolver = PortiaJsonMetadata.Resolver;
+                options.NumberHandling = JsonNumberHandling.AllowReadingFromString;
+            });
+            """,
+            "Page");
+
+        // Act
+        var (status, body) = await HttpConsumerScenario.RunAsync(assembly, "/openapi/v1.json", snake: true);
+
+        // Assert
+        Assert.Equal(200, status);
+        using var document = JsonDocument.Parse(body);
+        var root = document.RootElement;
+        var schema = root.GetProperty("paths").GetProperty("/page").GetProperty("get")
+            .GetProperty("responses").GetProperty("200").GetProperty("content")
+            .GetProperty("application/json").GetProperty("schema");
+
+        if (schema.TryGetProperty("$ref", out var reference))
+            schema = root.GetProperty("components").GetProperty("schemas")
+                .GetProperty(reference.GetString()!.Split('/')[^1]);
+
+        var count = schema.GetProperty("properties").GetProperty("total_count");
+        Assert.Equal("integer", count.GetProperty("type").GetString());
+        Assert.False(count.TryGetProperty("pattern", out _));
+    }
+
+    [Fact]
+    public async Task ShouldDescribeResponseNumbersGivenPropertyWriteHandling()
+    {
+        // Arrange
+        var assembly = HttpConsumerScenario.Compile(
+            """
+            public sealed record Binding : IRequest<Page>, ICallable;
+            public sealed record Page(
+                [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] int Number,
+                [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString | JsonNumberHandling.WriteAsString)] int Quoted,
+                [property: JsonNumberHandling(JsonNumberHandling.Strict)] int Strict);
+            """,
+            "new Page(1, 2, 3)",
+            """
+            app.MapPortiaGet<Binding, Page>("/page");
+            app.MapPortiaOpenApi();
+            """,
+            """
+            builder.Services.AddPortia().ConfigureJson(options =>
+            {
+                options.TypeInfoResolver = PortiaJsonMetadata.Resolver;
+                options.NumberHandling = JsonNumberHandling.AllowReadingFromString;
+            });
+            """,
+            "Page");
+
+        // Act
+        var (status, body) = await HttpConsumerScenario.RunAsync(assembly, "/openapi/v1.json");
+
+        // Assert
+        Assert.Equal(200, status);
+        using var document = JsonDocument.Parse(body);
+        var root = document.RootElement;
+        var schema = root.GetProperty("paths").GetProperty("/page").GetProperty("get")
+            .GetProperty("responses").GetProperty("200").GetProperty("content")
+            .GetProperty("application/json").GetProperty("schema");
+
+        if (schema.TryGetProperty("$ref", out var reference))
+            schema = root.GetProperty("components").GetProperty("schemas")
+                .GetProperty(reference.GetString()!.Split('/')[^1]);
+
+        var properties = schema.GetProperty("properties");
+        Assert.Equal("integer", properties.GetProperty("number").GetProperty("type").GetString());
+        Assert.Equal("\"string\"", properties.GetProperty("quoted").GetProperty("type").GetRawText());
+        Assert.Equal("integer", properties.GetProperty("strict").GetProperty("type").GetString());
+    }
+
+    [Fact]
+    public async Task ShouldWriteResponseNumbersGivenPropertyWriteHandling()
+    {
+        // Arrange
+        var assembly = HttpConsumerScenario.Compile(
+            """
+            public sealed record Binding : IRequest<Page>, ICallable;
+            public sealed record Page(
+                [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] int Number,
+                [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString | JsonNumberHandling.WriteAsString)] int Quoted);
+            """,
+            "new Page(1, 2)",
+            "app.MapPortiaGet<Binding, Page>(\"/page\");",
+            """
+            builder.Services.AddPortia().ConfigureJson(options =>
+            {
+                options.TypeInfoResolver = PortiaJsonMetadata.Resolver;
+                options.NumberHandling = JsonNumberHandling.AllowReadingFromString;
+            });
+            """,
+            "Page");
+
+        // Act
+        var (status, body) = await HttpConsumerScenario.RunAsync(assembly, "/page");
+
+        // Assert
+        Assert.Equal(200, status);
+        using var document = JsonDocument.Parse(body);
+        Assert.Equal(JsonValueKind.Number, document.RootElement.GetProperty("number").ValueKind);
+        Assert.Equal("2", document.RootElement.GetProperty("quoted").GetString());
+    }
+
+    [Fact]
+    public async Task ShouldDescribeNestedResponseNumbersGivenCollectionWriteHandling()
+    {
+        // Arrange
+        var assembly = HttpConsumerScenario.Compile(
+            """
+            public sealed record Binding : IRequest<Page>, ICallable;
+            public sealed record Page(
+                int? Total,
+                [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString | JsonNumberHandling.WriteAsString)] int[] Quoted,
+                Detail Nested,
+                [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] int? Optional = null);
+            public sealed record Detail([property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] int Count);
+            """,
+            "new Page(1, new[] { 2 }, new Detail(3))",
+            """
+            app.MapPortiaGet<Binding, Page>("/page");
+            app.MapPortiaOpenApi();
+            """,
+            """
+            builder.Services.AddPortia().ConfigureJson(options =>
+            {
+                options.TypeInfoResolver = PortiaJsonMetadata.Resolver;
+                options.NumberHandling = JsonNumberHandling.AllowReadingFromString;
+            });
+            """,
+            "Page");
+
+        // Act
+        var (status, body) = await HttpConsumerScenario.RunAsync(assembly, "/openapi/v1.json");
+
+        // Assert
+        Assert.Equal(200, status);
+        using var document = JsonDocument.Parse(body);
+        var root = document.RootElement;
+        var schema = root.GetProperty("paths").GetProperty("/page").GetProperty("get")
+            .GetProperty("responses").GetProperty("200").GetProperty("content")
+            .GetProperty("application/json").GetProperty("schema");
+
+        if (schema.TryGetProperty("$ref", out var reference))
+            schema = root.GetProperty("components").GetProperty("schemas")
+                .GetProperty(reference.GetString()!.Split('/')[^1]);
+
+        var properties = schema.GetProperty("properties");
+        Assert.Equal(["integer", "null"], properties.GetProperty("total").GetProperty("type")
+            .EnumerateArray().Select(type => type.GetString()).Order(StringComparer.Ordinal));
+        Assert.Equal("string", properties.GetProperty("quoted").GetProperty("items").GetProperty("type").GetString());
+        Assert.Equal("integer", properties.GetProperty("nested").GetProperty("properties")
+            .GetProperty("count").GetProperty("type").GetString());
+        Assert.Equal(["null", "string"], properties.GetProperty("optional").GetProperty("type")
+            .EnumerateArray().Select(type => type.GetString()).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public async Task ShouldBindQuotedNumbersGivenGeneratedNestedContracts()
     {
         // Arrange
@@ -45,6 +446,8 @@ public sealed class OpenApiJsonMemberMetadataTests
             var types = member.GetProperty("type");
             Assert.Equal(JsonValueKind.Array, types.ValueKind);
             Assert.Equal(["integer", "string"], types.EnumerateArray().Select(type => type.GetString()));
+            Assert.Matches(member.GetProperty("pattern").GetString()!, "+01");
+            Assert.DoesNotMatch(member.GetProperty("pattern").GetString()!, "1\n");
         }
     }
 
