@@ -175,7 +175,8 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
             {
                 var emitting = CompilerHost.Generators.Where(type => type != typeof(RequestShapeDiagnosticsGenerator))
                     .Select(type => type.Name);
-                Verification.Coverage(withJson ? emitting.Append(jsonGenerator) : emitting,
+                // System.Text.Json's generator still runs, but an application without contexts gives it nothing to emit.
+                Verification.Coverage(emitting,
                     sources.Keys.Select(key => key.Split('/')[0]).Distinct());
             }
 
@@ -217,7 +218,7 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
                         _ =>
                         [
                             nameof(DomainEventCatalogGenerator), nameof(PortiaJsonMetadataGenerator),
-                            nameof(RegistrationCallInterceptorGenerator), jsonGenerator
+                            nameof(RegistrationCallInterceptorGenerator)
                         ]
                     };
                     Verification.Coverage(expected, changed.Select(key => key.Split('/')[0]).Distinct());

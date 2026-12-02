@@ -10,15 +10,12 @@ static class GeneratorChecks
     {
         var fixture = CompilerFixture.Create("minimal");
         var compilation = fixture.Compilation;
-        var context =
-            compilation.SyntaxTrees.Single(tree =>
-                tree.FilePath.EndsWith("/JsonContext0.cs", StringComparison.Ordinal));
         var request =
             compilation.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("/Command0.cs", StringComparison.Ordinal));
         var invalid = CSharpSyntaxTree.ParseText(request.GetText().ToString().Replace("Range(0, 100)",
                 "Range(typeof(int), \"0\", \"100\")", StringComparison.Ordinal), CompilerHost.ParseOptions,
             request.FilePath, Encoding.UTF8);
-        compilation = compilation.RemoveSyntaxTrees(context).ReplaceSyntaxTree(request, invalid).AddSyntaxTrees(
+        compilation = compilation.ReplaceSyntaxTree(request, invalid).AddSyntaxTrees(
             CSharpSyntaxTree.ParseText("""
                                        using System.Threading; using System.Threading.Tasks; using Cntryl.Portia;
                                        namespace Bench.Core.Features.Work;

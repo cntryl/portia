@@ -83,25 +83,6 @@ sealed class ApplicationFixture(Dictionary<string, CSharpCompilation> inputs)
             Add("Common", $"Features/Feature{i % features}/Models/Unrelated{i}.cs",
                 $"public sealed record Unrelated{i}(int Value);");
 
-        for (var i = 0; i < size.Contexts; i++)
-        {
-            var context = new StringBuilder("\n");
-
-            for (var j = i; j < size.Requests; j += size.Contexts)
-                context.AppendLine(CultureInfo.InvariantCulture,
-                    $"[System.Text.Json.Serialization.JsonSerializable(typeof(Bench.Common.Features.Feature{j % features}.Commands.Change{j}))]");
-
-
-            for (var j = i; j < size.Events; j += size.Contexts)
-                context.AppendLine(CultureInfo.InvariantCulture,
-                    $"[System.Text.Json.Serialization.JsonSerializable(typeof(Bench.Common.Features.Feature{j % features}.Events.Changed{j}))]");
-
-            context.AppendLine(CultureInfo.InvariantCulture,
-                $"public sealed partial class ContractsJsonContext{i} : System.Text.Json.Serialization.JsonSerializerContext;");
-            Add("Common", $"ContractsJsonContext{i}.cs", context.ToString());
-        }
-
-
         for (var i = 0; i < features; i++)
         {
             var registration = new StringBuilder($"public static class Feature{i}PortiaExtensions {{ public static PortiaBuilder AddFeature{i}(this PortiaBuilder builder) {{\n");
