@@ -12,6 +12,8 @@
 
  Rule ID   | Category | Severity | Notes
 -----------|----------|----------|------
+ PORTIA034 | Portia | Error | Read-only request handlers cannot hold write dependencies.
+ PORTIA035 | Portia | Error | GET mappings require a read-only request or an explicit side-effect allowance.
  PORTIA215 | PortiaStructure | Warning | A host calls the hosting extensions of every Core layer it references.
  PORTIA216 | PortiaStructure | Warning | A feature belongs to one Core project; layers do not split a feature.
 

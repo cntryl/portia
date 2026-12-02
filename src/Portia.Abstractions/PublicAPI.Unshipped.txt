@@ -60,3 +60,6 @@ static Cntryl.Portia.Generated.Json.Value<T>(System.Text.Json.Utf8JsonWriter! wr
 static Cntryl.Portia.Generated.Json.Writer<T>(System.Text.Json.JsonSerializerOptions! options, System.Action<System.Text.Json.Utf8JsonWriter!, T, System.Text.Json.JsonEncodedText[]!, System.Text.Json.JsonSerializerOptions!>! write, params string?[]! names) -> System.Action<System.Text.Json.Utf8JsonWriter!, T>!
 static Cntryl.Portia.PortiaJsonMetadata.Resolver.get -> System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver!
 static Cntryl.Portia.Generated.Json.Member<T>(System.Text.Json.Utf8JsonWriter! writer, System.Text.Json.JsonEncodedText name, T value, System.Text.Json.JsonSerializerOptions! options) -> void
+Cntryl.Portia.AllowGetSideEffectsAttribute
+Cntryl.Portia.AllowGetSideEffectsAttribute.AllowGetSideEffectsAttribute() -> void
+Cntryl.Portia.IReadOnlyRequest

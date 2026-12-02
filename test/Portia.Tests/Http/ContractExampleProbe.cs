@@ -38,7 +38,7 @@ interface IExampleModeScoped
     ExampleMode Mode { get; }
 }
 
-sealed record EnumExampleRequest(ExampleMode Mode) : IRequest<string>, ICallable, IExampleModeScoped;
+sealed record EnumExampleRequest(ExampleMode Mode) : IRequest<string>, ICallable, IReadOnlyRequest, IExampleModeScoped;
 
 sealed class EnumExampleHandler : IRequestHandler<EnumExampleRequest, string>
 {

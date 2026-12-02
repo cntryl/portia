@@ -23,7 +23,7 @@ sealed record ContractMetadataModel(
     public string? Secret { get; init; }
 }
 
-sealed record ContractMetadataRequest : IRequest<ContractMetadataModel>, ICallable;
+sealed record ContractMetadataRequest : IRequest<ContractMetadataModel>, ICallable, IReadOnlyRequest;
 
 sealed class ContractMetadataHandler : IRequestHandler<ContractMetadataRequest, ContractMetadataModel>
 {
