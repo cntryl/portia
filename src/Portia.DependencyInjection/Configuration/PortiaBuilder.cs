@@ -17,7 +17,6 @@ public sealed class PortiaBuilder
     readonly HashSet<object> _generatedRegistrations = [with(ReferenceEqualityComparer.Instance)];
     readonly List<PortiaContractExample> _examples = [];
     readonly PortiaJsonComposer _json = new();
-    readonly List<Func<Type, PortiaContractMetadata?>> _metadataProviders = [];
     PortiaContractMetadataRegistry? _contracts;
     bool _requestActorAuthorization;
 
@@ -109,22 +108,7 @@ public sealed class PortiaBuilder
         return this;
     }
 
-    /// <summary>Adds transport-neutral metadata emitted by the compiler.</summary>
-    /// <param name="provider">Resolves compile-time facts and typed accessors.</param>
-    /// <returns>This builder, for chaining.</returns>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public PortiaBuilder AddGeneratedContractMetadata(Func<Type, PortiaContractMetadata?> provider)
-    {
-        ArgumentNullException.ThrowIfNull(provider);
-
-        if (_contracts is not null)
-            throw new InvalidOperationException("Contract metadata cannot change after application composition.");
-
-        _metadataProviders.Add(provider);
-        return this;
-    }
-
-    internal PortiaContractMetadataRegistry Contracts => _contracts ??= new([Generated.PortiaJson.Facts, .. _metadataProviders], [.. _examples]);
+    internal PortiaContractMetadataRegistry Contracts => _contracts ??= new([Generated.PortiaJson.Facts], [.. _examples]);
 
     internal JsonSerializerOptions BuildJsonOptions() => _json.Build(Contracts);
 

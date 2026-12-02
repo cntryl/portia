@@ -43,7 +43,7 @@ metadata serves JIT and NativeAOT. See [JSON and NativeAOT](docs/native-aot.md).
 
 ### Removed
 
-- `[PortiaJsonContext]`, `PortiaJsonRootAttribute`, `PortiaBuilder.AddGeneratedJsonContext`, `PORTIA025` (unregistered
+- `[PortiaJsonContext]`, `PortiaJsonRootAttribute`, `PortiaBuilder.AddGeneratedJsonContext`, `PortiaBuilder.AddGeneratedContractMetadata`, `PORTIA025` (unregistered
   JSON root), `PORTIA030` (unsupported JSON context) and the code fix that added `[JsonSerializable]` entries. Delete
   application JSON contexts that existed for Portia; a `JsonSerializerContext` kept for the application's own options
   still works, and calls that pass it are not intercepted.
