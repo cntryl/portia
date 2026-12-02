@@ -95,6 +95,11 @@ if (JsonSerializer.IsReflectionEnabledByDefault)
     throw new InvalidOperationException("JSON reflection must be disabled in the NativeAOT consumer.");
 
 var jsonOptions = app.Services.GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json);
+
+var versioned = JsonSerializer.Deserialize<SmokeVersioned<string>>(
+    """{"item":"quote","version":"v1"}""", jsonOptions);
+if (versioned is not { Item: "quote", Version: "v1" })
+    throw new InvalidOperationException("Native JSON metadata lost a required member on a generic record.");
 var firstType = jsonOptions.GetTypeInfo<App_A.FirstPayload>();
 var secondType = jsonOptions.GetTypeInfo<App.SecondPayload>();
 
@@ -639,4 +644,9 @@ sealed class SmokeProjector(IProjectionStore store) : IProjectorHandler<SmokeCat
         Events += "C";
         return ValueTask.FromResult(Result.Success);
     }
+}
+
+sealed record SmokeVersioned<T>(T Item) where T : class
+{
+    public required T Version { get; init; }
 }

@@ -241,6 +241,39 @@ public sealed class PortiaJsonMetadataGeneratorTests
         Assert.Equal(expected, actual);
     }
 
+    [Theory]
+    [InlineData("QuoteView", """{"status":"draft","version":"v1"}""")]
+    [InlineData("QuoteView", """{"status":"draft"}""")]
+    [InlineData("ViewPage", """{"value":{"item":"draft","version":"v1"}}""")]
+    public void ShouldMatchReflectionGivenParameterizedConstructorAndRequiredMember(string type, string json)
+    {
+        // Arrange
+        const string source = """
+                              namespace Shop.Quotes;
+                              public sealed record QuoteView(string Status)
+                              {
+                                  public required string Version { get; init; }
+                              }
+                              public sealed record Page<T>(T Item) where T : class
+                              {
+                                  public required T Version { get; init; }
+                              }
+                              public sealed record ViewPage(Page<string> Value);
+                              """;
+        var options = Web();
+        var assembly = GeneratorCompilation.Compile(source, new PortiaJsonMetadataGenerator());
+        RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle);
+        var target = assembly.GetType("Shop.Quotes." + type, throwOnError: true)!;
+        var reflection = new JsonSerializerOptions(options) { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
+        var expected = RoundTrip(json, reflection.GetTypeInfo(target));
+
+        // Act
+        var actual = RoundTrip(json, PortiaOnly(options).GetTypeInfo(target));
+
+        // Assert
+        Assert.Equal(expected, actual);
+    }
+
     /// <summary>
     /// Reflection-based serializer calls on a closed type are redirected to generated metadata: a plain class that no
     /// contract reaches gets metadata because a call serializes it, and the JSON matches each API's default options.

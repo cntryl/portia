@@ -516,7 +516,7 @@ static class JsonShapeReader
                     _ = arguments.Append(", configure: p => { ").Append(configure).Append('}');
 
                 _ = adds.Append(".Add(").Append(SymbolDisplay.FormatLiteral(member.Symbol.Name, true)).Append(", ")
-                    .Append(member.Readable ? Getter(type, name, member, accessors) : "null");
+                    .Append(member.Readable ? Getter(type, member, accessors) : "null");
 
                 if (flags != 0 || arguments.Length != 0)
                     _ = adds.Append(", (JsonMember)").Append(flags.ToString(CultureInfo.InvariantCulture));
@@ -530,21 +530,21 @@ static class JsonShapeReader
             if (Writer(type, name, members, accessors) is { } writer)
                 configured += ", write: " + writer;
 
+            // System.Text.Json checks required members and assigns them from the JSON after construction.
+            var hasRequiredMembers = members.Any(member => member.Symbol is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true });
             string registration;
 
-            if (creatable && parameters.Length > 0)
+            if (creatable && constructor is { Parameters.Length: > 0 })
             {
                 var casts = string.Join(", ", parameters.Select((parameter, index) =>
                     "(" + Name(parameter.Type) + ")a[" + index.ToString(CultureInfo.InvariantCulture) + "]"));
-                registration = "Json.Shape(o, a => new " + name + "(" + casts + "), " + body + configured + ")";
+                var create = hasRequiredMembers ? Construct(type, constructor, accessors) : "new " + name;
+                registration = "Json.Shape(o, a => " + create + "(" + casts + "), " + body + configured + ")";
             }
             else if (constructor is { Parameters.Length: 0 } && !type.IsAbstract && type.TypeKind != TypeKind.Interface)
             {
-                // C# required members make 'new T()' a compile error; System.Text.Json enforces them instead.
-                var create = members.Any(member => member.Symbol is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true })
-                    ? Construct(type, name, accessors) + "()"
-                    : "new " + name + "()";
-                registration = "Json.Shape<" + name + ">(o, null, " + body + ", () => " + create + configured + ")";
+                var create = hasRequiredMembers ? Construct(type, constructor, accessors) : "new " + name;
+                registration = "Json.Shape<" + name + ">(o, null, " + body + ", () => " + create + "()" + configured + ")";
             }
             else
             {
@@ -843,16 +843,16 @@ static class JsonShapeReader
         static bool Reachable(Accessibility accessibility) =>
             accessibility is Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal;
 
-        static string Getter(INamedTypeSymbol type, string typeName, Member member, List<string> accessors)
+        static string Getter(INamedTypeSymbol type, Member member, List<string> accessors)
         {
             var target = type.IsValueType ? "ref x" : "x";
 
             switch (member.Symbol)
             {
                 case IPropertySymbol { GetMethod: { } getter } when !Reachable(getter.DeclaredAccessibility):
-                    return "x => " + Accessor(accessors, type, typeName, member, "Method", getter.Name, Name(member.Type), "") + "(" + target + ")";
+                    return "x => " + Accessor(accessors, member, "Method", getter.Name) + "(" + target + ")";
                 case IFieldSymbol field when !Reachable(field.DeclaredAccessibility):
-                    return "x => " + Accessor(accessors, type, typeName, member, "Field", field.Name, "ref " + Name(member.Type), "") + "(" + target + ")";
+                    return "x => " + Accessor(accessors, member, "Field", field.Name) + "(" + target + ")";
                 default:
                     return "x => x." + Identifier(member.Symbol.Name);
             }
@@ -875,13 +875,13 @@ static class JsonShapeReader
                     assignment = self + "." + Identifier(member.Symbol.Name) + " = v";
                     break;
                 case IPropertySymbol { SetMethod: { } setter }:
-                    assignment = Accessor(accessors, type, typeName, member, "Method", setter.Name, "void", ", " + Name(member.Type) + " v") + "(" + reference + ", v)";
+                    assignment = Accessor(accessors, member, "Method", setter.Name, setter: true) + "(" + reference + ", v)";
                     break;
                 case IFieldSymbol field when Reachable(field.DeclaredAccessibility):
                     assignment = self + "." + Identifier(field.Name) + " = v";
                     break;
                 case IFieldSymbol field:
-                    assignment = Accessor(accessors, type, typeName, member, "Field", field.Name, "ref " + Name(member.Type), "") + "(" + reference + ") = v";
+                    assignment = Accessor(accessors, member, "Field", field.Name) + "(" + reference + ") = v";
                     break;
                 default:
                     return null;
@@ -890,33 +890,76 @@ static class JsonShapeReader
             return (boxed ? ", setBoxed: " : ", set: ") + "(x, v) => " + assignment;
         }
 
-        static string Construct(INamedTypeSymbol type, string typeName, List<string> accessors)
+        static string Construct(INamedTypeSymbol type, IMethodSymbol constructor, List<string> accessors)
         {
-            var accessor = "C" + Hash(typeName);
-            accessors.Add("[global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Constructor)] static extern " +
-                          typeName + " " + accessor + "();");
-            return accessor;
+            var accessor = "C" + Hash(Name(type));
+            var signature = string.Join(", ", constructor.OriginalDefinition.Parameters.Select((parameter, index) =>
+                Name(parameter.Type) + " p" + index.ToString(CultureInfo.InvariantCulture)));
+            var declaration = "[global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Constructor)] " +
+                              "public static extern " + Name(type.OriginalDefinition) + " Create(" + signature + ");";
+            return AddAccessor(accessors, type, accessor, declaration, "Create");
         }
 
-        static string Accessor(
-            List<string> accessors,
-            INamedTypeSymbol type,
-            string typeName,
-            Member member,
-            string kind,
-            string name,
-            string returns,
-            string parameters
-        )
+        // The runtime matches generic accessor signatures against the open declaring type, including its constraints.
+        static string AddAccessor(List<string> accessors, INamedTypeSymbol type, string accessor, string declaration, string method)
         {
-            // An accessor finds members on the type it names, so it names the type that declares the member.
-            var declaring = member.Symbol.ContainingType is { } owner && !SymbolEqualityComparer.Default.Equals(owner, type) ? Name(owner) : typeName;
-            var accessor = (kind == "Field" ? "F" : name.StartsWith("get_", StringComparison.Ordinal) ? "G" : "S") +
-                           Hash(declaring + "." + member.Symbol.Name);
-            accessors.Add("[global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind." + kind +
-                          ", Name = " + SymbolDisplay.FormatLiteral(name, true) + ")] static extern " + returns + " " + accessor + "(" +
-                          (type.IsValueType ? "ref " : "") + declaring + " x" + parameters + ");");
-            return accessor;
+            var owners = new Stack<INamedTypeSymbol>();
+
+            for (var owner = type; owner is not null; owner = owner.ContainingType)
+                owners.Push(owner);
+
+            var parameters = owners.SelectMany(owner => owner.OriginalDefinition.TypeParameters).ToArray();
+            var arguments = owners.SelectMany(owner => owner.TypeArguments).ToArray();
+            var generic = parameters.Length == 0 ? "" : "<" + string.Join(", ", parameters.Select(Name)) + ">";
+            var closed = arguments.Length == 0 ? "" : "<" + string.Join(", ", arguments.Select(Name)) + ">";
+            accessors.Add("static class " + accessor + generic + string.Concat(parameters.Select(Constraints)) +
+                          " { " + declaration + " }");
+            return accessor + closed + "." + method;
+        }
+
+        static string Constraints(ITypeParameterSymbol parameter)
+        {
+            var constraints = new List<string>();
+
+            if (parameter.HasUnmanagedTypeConstraint)
+                constraints.Add("unmanaged");
+            else if (parameter.HasValueTypeConstraint)
+                constraints.Add("struct");
+            else if (parameter.HasReferenceTypeConstraint)
+                constraints.Add(parameter.ReferenceTypeConstraintNullableAnnotation == NullableAnnotation.Annotated ? "class?" : "class");
+            else if (parameter.HasNotNullConstraint)
+                constraints.Add("notnull");
+
+            constraints.AddRange(parameter.ConstraintTypes.Select(Name));
+
+            if (parameter.HasConstructorConstraint)
+                constraints.Add("new()");
+
+            if (parameter.AllowsRefLikeType)
+                constraints.Add("allows ref struct");
+
+            return constraints.Count == 0 ? "" : " where " + Name(parameter) + " : " + string.Join(", ", constraints);
+        }
+
+        static string Accessor(List<string> accessors, Member member, string kind, string name, bool setter = false)
+        {
+            var declaring = member.Symbol.ContainingType;
+            var original = declaring.OriginalDefinition;
+            var memberType = member.Symbol.OriginalDefinition switch
+            {
+                IPropertySymbol property => property.Type,
+                IFieldSymbol field => field.Type,
+                _ => member.Type
+            };
+            var isField = kind == "Field";
+            var accessor = (isField ? "F" : setter ? "S" : "G") + Hash(Name(declaring) + "." + member.Symbol.Name);
+            var returns = isField ? "ref " + Name(memberType) : setter ? "void" : Name(memberType);
+            var parameters = (declaring.IsValueType ? "ref " : "") + Name(original) + " x" +
+                             (setter ? ", " + Name(memberType) + " v" : "");
+            var declaration = "[global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind." +
+                              kind + ", Name = " + SymbolDisplay.FormatLiteral(name, true) + ")] public static extern " +
+                              returns + " Access(" + parameters + ");";
+            return AddAccessor(accessors, declaring, accessor, declaration, "Access");
         }
 
         // Type-level attributes System.Text.Json reads from the declared type, applied to its metadata.
