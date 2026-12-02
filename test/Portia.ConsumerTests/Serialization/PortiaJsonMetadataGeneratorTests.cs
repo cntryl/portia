@@ -241,6 +241,62 @@ public sealed class PortiaJsonMetadataGeneratorTests
         Assert.Equal(expected, actual);
     }
 
+    [Theory]
+    [InlineData("QuoteView", """{"status":"draft","version":"v1"}""")]
+    [InlineData("ViewPage", """{"value":{"item":"draft","version":"v1"}}""")]
+    public void ShouldPopulateRequiredMemberGivenParameterizedConstructor(string type, string json)
+    {
+        // Arrange
+        var target = RequiredMemberType(type);
+        var options = Web();
+        var reflection = new JsonSerializerOptions(options) { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
+        var expected = RoundTrip(json, reflection.GetTypeInfo(target));
+        var metadata = PortiaOnly(options).GetTypeInfo(target);
+
+        // Act
+        var value = JsonSerializer.Deserialize(json, metadata);
+
+        // Assert
+        Assert.Equal(expected, JsonSerializer.Serialize(value, metadata));
+    }
+
+    [Theory]
+    [InlineData("QuoteView", """{"status":"draft"}""")]
+    [InlineData("ViewPage", """{"value":{"item":"draft"}}""")]
+    public void ShouldRejectMissingRequiredMemberGivenParameterizedConstructor(string type, string json)
+    {
+        // Arrange
+        var target = RequiredMemberType(type);
+        var metadata = PortiaOnly(Web()).GetTypeInfo(target);
+
+        // Act
+        var failure = Record.Exception(() => JsonSerializer.Deserialize(json, metadata));
+
+        // Assert
+        var error = Assert.IsType<JsonException>(failure);
+        Assert.Contains("version", error.Message, StringComparison.Ordinal);
+    }
+
+    static Type RequiredMemberType(string type)
+    {
+        const string source = """
+                              namespace Shop.Quotes;
+                              public sealed record QuoteView(string Status)
+                              {
+                                  public required string Version { get; init; }
+                              }
+                              public abstract record Versioned<T> where T : class
+                              {
+                                  public required T Version { get; init; }
+                              }
+                              public sealed record Page<T>(T Item) : Versioned<T> where T : class;
+                              public sealed record ViewPage(Page<string> Value);
+                              """;
+        var assembly = GeneratorCompilation.Compile(source, new PortiaJsonMetadataGenerator());
+        RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle);
+        return assembly.GetType("Shop.Quotes." + type, throwOnError: true)!;
+    }
+
     /// <summary>
     /// Reflection-based serializer calls on a closed type are redirected to generated metadata: a plain class that no
     /// contract reaches gets metadata because a call serializes it, and the JSON matches each API's default options.
