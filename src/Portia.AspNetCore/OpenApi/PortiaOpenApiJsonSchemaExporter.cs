@@ -35,7 +35,8 @@ sealed class PortiaOpenApiJsonSchemaExporter(
                     var contractType = context.Path.IsEmpty ? type
                         : context.BaseTypeInfo is not null ? context.TypeInfo.Type
                         : context.PropertyInfo?.PropertyType ?? context.TypeInfo.Type;
-                    var normalized = Normalize(schema, contractType);
+                    var normalized = Normalize(PortiaJsonSchemaProjection.DirectionalSchema(context, schema, input),
+                        contractType);
 
                     if (normalized is JsonObject reference && reference["$ref"] is JsonValue value &&
                         value.TryGetValue<string>(out var target) && target.StartsWith('#'))

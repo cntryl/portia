@@ -40,7 +40,7 @@ sealed class PortiaContractExamples(
             if (error is not null)
                 throw new InvalidOperationException(error.Message);
 
-            var options = PortiaJsonSchemaProjection.For(json, json, input);
+            var options = PortiaJsonSchemaProjection.ForExamples(json, json, input);
             var info = options.GetTypeInfo(example.Type);
             var value = JsonSerializer.SerializeToNode(example.Value, info);
             // Snapshot input CLR values for adapters whose scalar binding intentionally bypasses

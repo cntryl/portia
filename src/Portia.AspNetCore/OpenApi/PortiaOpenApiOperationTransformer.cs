@@ -289,7 +289,7 @@ sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
                 formProperties[fallbackName] = ReferenceEquals(member.Options, jsonOptions)
                     ? memberSchema
                     : PortiaOpenApiSchemaGenerator.Create(parameter.Type, jsonOptions, context.Document!, schemaType,
-                        parameter.IsNullable, schemaCollectionElementIsNullable, descriptions);
+                        parameter.IsNullable, schemaCollectionElementIsNullable, descriptions, input: true);
                 formProperties[fallbackName] = PortiaOpenApiDescriptions.Annotate(formProperties[fallbackName],
                     MemberDescription(parameter, fallbackName, requestType));
 

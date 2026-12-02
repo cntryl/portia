@@ -29,6 +29,12 @@ configuration. Attribute text is emitted as generated metadata; no runtime assem
 or expression compilation are needed. Existing JSON naming policies, `[JsonPropertyName]`, resolver
 renames, converters, nullability, defaults, and requiredness retain their usual meaning.
 
+OpenAPI and MCP schemas describe number handling in the direction of the data. Input schemas
+allow numeric strings when the JSON contract permits reading them; output schemas describe numeric
+strings when the contract writes them. Type and property overrides apply, including within nested
+objects and collections. These schema projections do not change the application's wire serializer.
+Numeric string patterns describe syntax; the serializer enforces each CLR type's numeric range.
+
 ## Shared defaults and overrides
 
 No fluent registration is needed for an attributed model. Shared wire-name defaults are useful
