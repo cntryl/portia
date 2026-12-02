@@ -1,8 +1,8 @@
+using System.Diagnostics;
 using Cntryl.Cassie.Connection;
 using Cntryl.Fitz;
 using Cntryl.Fitz.Domains.Kv;
 using Cntryl.Portia.Testing.Xunit;
-using System.Diagnostics;
 using Microsoft.Extensions.Hosting;
 
 namespace Cntryl.Portia;

@@ -1,5 +1,5 @@
-using Microsoft.Extensions.Hosting;
 using global::Xunit;
+using Microsoft.Extensions.Hosting;
 
 namespace Cntryl.Portia.Testing.Xunit;
 
