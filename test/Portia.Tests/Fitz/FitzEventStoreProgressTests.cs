@@ -6,6 +6,37 @@ namespace Cntryl.Portia;
 /// <summary>Verifies bounded source-progress observations without replaying business payloads.</summary>
 public sealed class FitzEventStoreProgressTests
 {
+    /// <summary>Fitz orders bound cursors by their positions rather than their text.</summary>
+    [Fact]
+    public void ShouldComparePositionsGivenBoundCursors()
+    {
+        // Arrange
+        var store = Store(new ProgressClient(Page(false)));
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders");
+
+        // Act
+        var ordering = ((IDomainEventCursorComparer)store).Compare(pattern, Cursor(pattern, 9), Cursor(pattern, 10));
+
+        // Assert
+        Assert.True(ordering < 0);
+    }
+
+    /// <summary>Cursor ordering rejects a cursor issued for a different source.</summary>
+    [Fact]
+    public void ShouldRejectCursorGivenDifferentPatternForComparison()
+    {
+        // Arrange
+        var store = Store(new ProgressClient(Page(false)));
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders");
+        var other = Cursor(EventStreamPattern.ForPattern("tenant", "accounts"), 1);
+
+        // Act
+        var error = Record.Exception(() => ((IDomainEventCursorComparer)store).Compare(pattern, other, EventCursor.Start));
+
+        // Assert
+        _ = Assert.IsType<InvalidEventCursorException>(error);
+    }
+
     /// <summary>Pattern reads reject malformed cursors before they return the async sequence.</summary>
     [Fact]
     public void ShouldExposeTypedCursorRejectionBeforeEnumerationGivenMalformedCursor()

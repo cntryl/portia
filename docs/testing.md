@@ -36,6 +36,20 @@ The event limit counts source events processed by each workload. A processor fai
 instead of advancing progress on its behalf. The timeout depends on processors honoring cancellation;
 this helper does not manufacture a business outcome for an unresolved operation.
 
+For running hosted workers, capture a fence after the events to be observed have been committed,
+then wait for their registered checkpoints:
+
+```csharp
+var fence = await services.CaptureFenceAsync([new TenantId("acme")], cancellationToken);
+await fence.WaitForAsync(TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(100), cancellationToken);
+```
+
+The event reader must implement `IDomainEventCursorComparer`; Fitz and the in-memory reader do.
+The wait validates the captured target and checkpoint against the current source tail and uses the
+provider's cursor ordering. Its timeout relies on cooperative cancellation by the source and checkpoint
+providers. A fence covers events present at capture, not later events or the business outcomes of
+cross-aggregate choreography. Assert the authoritative outcome separately.
+
 ## Aggregates
 
 Give history as plain events and run an operation the way a handler would. Portia attaches metadata to bare

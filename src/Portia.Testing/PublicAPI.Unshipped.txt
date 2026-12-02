@@ -28,3 +28,9 @@ Cntryl.Portia.Testing.TestResourcePool<T>
 Cntryl.Portia.Testing.TestResourcePool<T>.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.Testing.TestResourcePool<T>.RentAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.TestResourceLease<T!>!>
 Cntryl.Portia.Testing.TestResourcePool<T>.TestResourcePool(System.Collections.Generic.IEnumerable<T!>! resources, System.Func<T!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! reset, System.Func<T!, System.Threading.Tasks.ValueTask>! dispose) -> void
+Cntryl.Portia.Testing.InMemoryEventStore.Compare(Cntryl.Portia.EventStreamPattern! pattern, Cntryl.Portia.EventCursor left, Cntryl.Portia.EventCursor right) -> int
+Cntryl.Portia.Testing.TestProcessorFence
+Cntryl.Portia.Testing.TestProcessorFenceExtensions
+static Cntryl.Portia.Testing.TestProcessorFence.CaptureAsync(System.IServiceProvider! services, System.Collections.Generic.IReadOnlyCollection<Cntryl.Portia.TenantId>! tenants, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.TestProcessorFence!>
+static Cntryl.Portia.Testing.TestProcessorFenceExtensions.CaptureFenceAsync(this System.IServiceProvider! services, System.Collections.Generic.IReadOnlyCollection<Cntryl.Portia.TenantId>! tenants, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.TestProcessorFence!>
+Cntryl.Portia.Testing.TestProcessorFence.WaitForAsync(System.TimeSpan timeout, System.TimeSpan pollInterval, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask

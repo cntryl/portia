@@ -3,6 +3,93 @@ namespace Cntryl.Portia;
 /// <summary>Checks registered processors run through their durable checkpoints until idle.</summary>
 public sealed class RunUntilIdleTests
 {
+    /// <summary>A checkpoint ahead of the source cannot prove that a fence was reached.</summary>
+    [Fact]
+    public async Task ShouldNotCompleteGivenCheckpointBeyondSourceTail()
+    {
+        // Arrange
+        var store = new InMemoryEventStore();
+        var target = new RecordingProjectionTarget();
+        var aggregate = Uuid.CreateVersion4();
+        var pattern = EventStreamPattern.ForPattern("test", "projectors");
+        await store.AppendAsync(new EventStreamAddress("test", "projectors", aggregate.ToString()), 0,
+            [Committed(new ValueChanged(1), aggregate, 1)], TestContext.Current.CancellationToken);
+        await using (var batch = await target.BeginAsync(new ProjectionBatchContext(
+            new CheckpointIdentity("test-projector", pattern), ProjectionCheckpoint.Start), TestContext.Current.CancellationToken))
+            await batch.CommitAsync(new ProjectionCheckpoint(store.CursorAt(pattern, 2)), TestContext.Current.CancellationToken);
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IDomainEventReader>(store);
+        _ = services.AddSingleton(new TestProjector(target));
+        _ = services.AddPortia().AddProjector<TestProjector>("test-projector", WorkloadScope.Global);
+        await using var provider = services.BuildServiceProvider();
+        var fence = await provider.CaptureFenceAsync([], TestContext.Current.CancellationToken);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => fence.WaitForAsync(TimeSpan.FromMilliseconds(100),
+            TimeSpan.FromMilliseconds(10), TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        var timeout = Assert.IsType<TimeoutException>(error);
+        Assert.Contains("source", timeout.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>A captured fence waits for the processor's committed checkpoint.</summary>
+    [Fact]
+    public async Task ShouldWaitForCheckpointGivenCapturedFence()
+    {
+        // Arrange
+        var store = new InMemoryEventStore();
+        var target = new RecordingProjectionTarget();
+        var aggregate = Uuid.CreateVersion4();
+        await store.AppendAsync(new EventStreamAddress("test", "projectors", aggregate.ToString()), 0,
+            [Committed(new ValueChanged(42), aggregate, 1)], TestContext.Current.CancellationToken);
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IDomainEventReader>(store);
+        _ = services.AddSingleton(new TestProjector(target));
+        _ = services.AddPortia().AddProjector<TestProjector>("test-projector", WorkloadScope.Global);
+        await using var provider = services.BuildServiceProvider();
+        var fence = await provider.CaptureFenceAsync([], TestContext.Current.CancellationToken);
+
+        // Act
+        var waiting = fence.WaitForAsync(TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(10),
+            TestContext.Current.CancellationToken).AsTask();
+        var completedBeforeProcessing = waiting.IsCompleted;
+        _ = await provider.RunUntilIdleAsync([], new TestProcessorRunOptions(), TestContext.Current.CancellationToken);
+        await waiting;
+
+        // Assert
+        Assert.False(completedBeforeProcessing);
+        Assert.Equal(42, target.Projection.Value);
+    }
+
+    /// <summary>A fence timeout identifies the workload whose checkpoint did not reach the target.</summary>
+    [Fact]
+    public async Task ShouldReportUnreachedCheckpointGivenFenceTimeout()
+    {
+        // Arrange
+        var store = new InMemoryEventStore();
+        var target = new RecordingProjectionTarget();
+        var aggregate = Uuid.CreateVersion4();
+        await store.AppendAsync(new EventStreamAddress("test", "projectors", aggregate.ToString()), 0,
+            [Committed(new ValueChanged(1), aggregate, 1)], TestContext.Current.CancellationToken);
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IDomainEventReader>(store);
+        _ = services.AddSingleton(new TestProjector(target));
+        _ = services.AddPortia().AddProjector<TestProjector>("test-projector", WorkloadScope.Global);
+        await using var provider = services.BuildServiceProvider();
+        var fence = await provider.CaptureFenceAsync([], TestContext.Current.CancellationToken);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => fence.WaitForAsync(TimeSpan.FromMilliseconds(100),
+            TimeSpan.FromMilliseconds(10), TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        var timeout = Assert.IsType<TimeoutException>(error);
+        Assert.Contains("test-projector", timeout.Message, StringComparison.Ordinal);
+        Assert.Contains("checkpoint", timeout.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("stream://test/projectors", timeout.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>Tenant workloads execute only for the tenants selected by the caller.</summary>
     [Fact]
     public async Task ShouldRunOnlySelectedTenantWorkloadsGivenSelectedTenants()

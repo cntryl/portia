@@ -7,3 +7,4 @@ Cntryl.Portia.FleetRunOptions.MaxAcquisitionsPerReconciliation.init -> void
 Cntryl.Portia.FleetRunOptions.ShardCount.get -> int
 Cntryl.Portia.FleetRunOptions.ShardCount.init -> void
 Cntryl.Portia.PortiaFitzBuilder.UseCoordinationClient(Cntryl.Fitz.FitzClient! client) -> Cntryl.Portia.PortiaFitzBuilder!
+Cntryl.Portia.FitzEventStore.Compare(Cntryl.Portia.EventStreamPattern! pattern, Cntryl.Portia.EventCursor left, Cntryl.Portia.EventCursor right) -> int
