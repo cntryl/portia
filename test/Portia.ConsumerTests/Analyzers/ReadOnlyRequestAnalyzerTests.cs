@@ -135,6 +135,39 @@ public sealed class ReadOnlyRequestAnalyzerTests
         Assert.Contains("'IRequestBus'", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ShouldRejectWriteDependencyGivenClosedGenericReadHandlerRegistration()
+    {
+        // Arrange
+        const string source = """
+                              using Cntryl.Portia;
+                              using System.Threading;
+                              using System.Threading.Tasks;
+                              namespace App;
+                              public record Read : IRequest, IReadOnlyRequest;
+                              public record Command : IRequest;
+                              public sealed class Handler<T>(IRequestBus bus) : IRequestHandler<T> where T : IRequest
+                              {
+                                  public ValueTask<Result> HandleAsync(IRequestContext<T> context, CancellationToken ct) => throw null!;
+                              }
+                              public static class Bootstrap
+                              {
+                                  public static void Register(PortiaBuilder portia)
+                                  {
+                                      portia.AddRequestHandler<Handler<Read>>();
+                                      portia.AddRequestHandler<Handler<Command>>();
+                                  }
+                              }
+                              """;
+
+        // Act
+        var diagnostics = Analyze(source);
+
+        // Assert
+        var error = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PORTIA034");
+        Assert.Contains("'IRequestBus'", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
     static IReadOnlyList<Diagnostic> Analyze(string source) =>
         GeneratorCompilation.Diagnostics(source, new ReadOnlyRequestAnalyzer());
 }

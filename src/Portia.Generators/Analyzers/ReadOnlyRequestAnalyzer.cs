@@ -1,7 +1,8 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
-using Microsoft.CodeAnalysis.Operations;
 
 namespace Cntryl.Portia;
 
@@ -44,11 +45,14 @@ public sealed class ReadOnlyRequestAnalyzer : DiagnosticAnalyzer
             };
             start.RegisterSymbolAction(symbol => AnalyzeHandler(symbol, marker, handlers, dependencies), SymbolKind.NamedType);
 
-            if (compilation.GetTypeByMetadataName("Cntryl.Portia.PortiaEndpointRouteBuilderExtensions") is { } mappings &&
-                compilation.GetTypeByMetadataName("Cntryl.Portia.AllowGetSideEffectsAttribute") is { } optOut)
+            var mappings = compilation.GetTypeByMetadataName("Cntryl.Portia.PortiaEndpointRouteBuilderExtensions");
+            var optOut = compilation.GetTypeByMetadataName("Cntryl.Portia.AllowGetSideEffectsAttribute");
+            var builder = compilation.GetTypeByMetadataName("Cntryl.Portia.PortiaBuilder");
+
+            if (mappings is not null || builder is not null)
             {
-                start.RegisterOperationAction(operation => AnalyzeMapping(operation, marker, mappings, optOut),
-                    OperationKind.Invocation, OperationKind.MethodReference);
+                start.RegisterSyntaxNodeAction(node => AnalyzeCallSite(node, marker, handlers, dependencies, mappings, optOut, builder),
+                    SyntaxKind.GenericName);
             }
         });
     }
@@ -62,12 +66,17 @@ public sealed class ReadOnlyRequestAnalyzer : DiagnosticAnalyzer
     {
         var type = (INamedTypeSymbol)context.Symbol;
 
-        if (type.TypeKind is not (TypeKind.Class or TypeKind.Struct) ||
-            !type.AllInterfaces.Any(handler =>
-                handlers.Any(definition => SymbolEqualityComparer.Default.Equals(handler.OriginalDefinition, definition)) &&
-                Implements(handler.TypeArguments[0], marker)))
+        if (type.TypeKind is not (TypeKind.Class or TypeKind.Struct) || !HandlesReadOnly(type, marker, handlers))
             return;
 
+        var location = type.Locations.FirstOrDefault(location => location.IsInSource);
+
+        foreach (var dependency in WriteDependencies(type, dependencies))
+            context.ReportDiagnostic(Diagnostic.Create(Dependency, location, type.Name, dependency.Name));
+    }
+
+    static IEnumerable<INamedTypeSymbol> WriteDependencies(INamedTypeSymbol type, INamedTypeSymbol?[] dependencies)
+    {
         var memberTypes = new List<ITypeSymbol>();
 
         for (var declaring = type; declaring is not null; declaring = declaring.BaseType)
@@ -83,7 +92,8 @@ public sealed class ReadOnlyRequestAnalyzer : DiagnosticAnalyzer
                         memberTypes.Add(property.Type);
                         memberTypes.AddRange(property.Parameters.Select(parameter => parameter.Type));
                         break;
-                    case IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.Ordinary } method:
+                    case IMethodSymbol method when method.MethodKind == MethodKind.Ordinary ||
+                                                   (method.MethodKind == MethodKind.Constructor && ReferenceEquals(declaring, type)):
                         memberTypes.AddRange(method.Parameters.Select(parameter => parameter.Type));
                         break;
                 }
@@ -94,38 +104,60 @@ public sealed class ReadOnlyRequestAnalyzer : DiagnosticAnalyzer
         {
             if (dependency is not null && memberTypes.Any(member => Implements(member, dependency)))
             {
-                context.ReportDiagnostic(Diagnostic.Create(Dependency, type.Locations.FirstOrDefault(location => location.IsInSource),
-                    type.Name, dependency.Name));
+                yield return dependency;
             }
         }
     }
 
-    static void AnalyzeMapping(
-        OperationAnalysisContext context,
+    static void AnalyzeCallSite(
+        SyntaxNodeAnalysisContext context,
         INamedTypeSymbol marker,
-        INamedTypeSymbol mappings,
-        INamedTypeSymbol optOut
+        INamedTypeSymbol?[] handlers,
+        INamedTypeSymbol?[] dependencies,
+        INamedTypeSymbol? mappings,
+        INamedTypeSymbol? optOut,
+        INamedTypeSymbol? builder
     )
     {
-        var method = context.Operation switch
+        var name = (GenericNameSyntax)context.Node;
+
+        // Filter by name before binding to avoid inspecting unrelated calls and types.
+        if (name.Identifier.ValueText is not ("MapPortiaGet" or "MapPortiaGetStream" or "MapPortiaGetSse" or "AddRequestHandler"))
+            return;
+
+        if (context.SemanticModel.GetSymbolInfo(name, context.CancellationToken).Symbol is not IMethodSymbol { TypeArguments.Length: > 0 } method)
+            return;
+
+        var argument = method.TypeArguments[0];
+
+        if (method.Name == "AddRequestHandler" && SymbolEqualityComparer.Default.Equals(method.ContainingType, builder))
         {
-            IInvocationOperation invocation => invocation.TargetMethod,
-            IMethodReferenceOperation reference => reference.Method,
-            _ => null
-        };
+            if (argument is INamedTypeSymbol { IsGenericType: true } handler && HandlesReadOnly(handler, marker, handlers))
+            {
+                var definition = handler.OriginalDefinition;
+                var declared = definition.Locations.Any(location => location.IsInSource) && HandlesReadOnly(definition, marker, handlers)
+                    ? WriteDependencies(definition, dependencies)
+                    : [];
 
-        if (method is not { Name: "MapPortiaGet" or "MapPortiaGetStream" or "MapPortiaGetSse", TypeArguments.Length: > 0 } ||
-            !SymbolEqualityComparer.Default.Equals(method.ContainingType, mappings))
+                foreach (var dependency in WriteDependencies(handler, dependencies).Except<INamedTypeSymbol>(declared, SymbolEqualityComparer.Default))
+                    context.ReportDiagnostic(Diagnostic.Create(Dependency, name.GetLocation(), handler.Name, dependency.Name));
+            }
+
+            return;
+        }
+
+        if (!SymbolEqualityComparer.Default.Equals(method.ContainingType, mappings) || argument.TypeKind == TypeKind.Error ||
+            Implements(argument, marker) || argument.GetAttributes().Any(attribute =>
+                SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, optOut)))
             return;
 
-        var request = method.TypeArguments[0];
-
-        if (request.TypeKind == TypeKind.Error || Implements(request, marker) ||
-            request.GetAttributes().Any(attribute => SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, optOut)))
-            return;
-
-        context.ReportDiagnostic(Diagnostic.Create(GetMapping, context.Operation.Syntax.GetLocation(), request.Name, method.Name));
+        context.ReportDiagnostic(Diagnostic.Create(GetMapping, name.GetLocation(), argument.Name, method.Name));
     }
+
+    static bool HandlesReadOnly(INamedTypeSymbol type, INamedTypeSymbol marker, INamedTypeSymbol?[] handlers) =>
+        type.AllInterfaces.Any(handler =>
+            handlers.Any(definition => SymbolEqualityComparer.Default.Equals(handler.OriginalDefinition, definition)) &&
+            Implements(handler.TypeArguments[0], marker));
 
     static bool Implements(ITypeSymbol type, INamedTypeSymbol contract) =>
         SymbolEqualityComparer.Default.Equals(type, contract) ||
