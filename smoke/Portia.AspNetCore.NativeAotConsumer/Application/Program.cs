@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Cntryl.Portia;
 using Cntryl.Portia.Testing;
+using PortiaSmoke.ExternalContracts;
 
 var generatedCatalog = new DomainEventTypeCatalog().AddPortiaGeneratedDomainEvents();
 if (!generatedCatalog.TryResolve("smoke.catalog.changed", 1, out var catalogEvent)
@@ -93,6 +94,10 @@ _ = app.MapPortiaPost<SmokeUpload, int>("/smoke-upload", endpoint => endpoint
 // Referenced internal contexts are composed through public factory metadata, with reflection disabled.
 if (JsonSerializer.IsReflectionEnabledByDefault)
     throw new InvalidOperationException("JSON reflection must be disabled in the NativeAOT consumer.");
+
+var externalMetadata = PortiaJsonMetadata.For<ExternalValue>();
+if (JsonSerializer.Deserialize("""{"DisplayName":"Acme"}""", externalMetadata) is not { DisplayName: "Acme" })
+    throw new InvalidOperationException("Explicit metadata lookup did not describe the external DTO.");
 
 var jsonOptions = app.Services.GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json);
 

@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Cntryl.Portia;
 
@@ -67,23 +68,39 @@ static class JsonShapeReader
         return name is null && roots.Count == 0 ? JsonDeclaration.Empty : new JsonDeclaration([.. reader.Shapes]);
     }
 
-    /// <summary>
-    /// The interceptor for a reflection-based serializer call and the metadata its type arguments need; the serialized
-    /// types become roots so even a class no contract reaches is described.
-    /// </summary>
+    internal static bool IsMetadataLookup(SyntaxNode node) =>
+        node is InvocationExpressionSyntax
+        {
+            Expression: GenericNameSyntax { Identifier.ValueText: "For", Arity: 1 } or
+                MemberAccessExpressionSyntax { Name: GenericNameSyntax { Identifier.ValueText: "For", Arity: 1 } }
+        };
+
+    /// <summary>Metadata roots from serializer calls and explicit metadata lookups, with an interceptor when needed.</summary>
     public static (JsonCall? Call, JsonShape[] Shapes) Called(
         SemanticModel model,
-        Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax invocation,
+        InvocationExpressionSyntax invocation,
         CancellationToken ct
     ) => WithNames(model.Compilation, () => Call(model, invocation, ct));
 
     static (JsonCall? Call, JsonShape[] Shapes) Call(
         SemanticModel model,
-        Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax invocation,
+        InvocationExpressionSyntax invocation,
         CancellationToken ct
     )
     {
         var reader = new Reader(model.Compilation, ct);
+
+        if (IsMetadataLookup(invocation))
+        {
+            if (model.GetSymbolInfo(invocation, ct).Symbol is not IMethodSymbol { Name: "For", Arity: 1 } lookup ||
+                !SymbolEqualityComparer.Default.Equals(lookup.ContainingType, model.Compilation.GetTypeByMetadataName("Cntryl.Portia.PortiaJsonMetadata")) ||
+                reader.Visit(lookup.TypeArguments[0]) is not { } name)
+                return (null, []);
+
+            reader.Shapes.Add(new JsonShape("roots:lookup:" + name, "", "", [], [name], true));
+            return (null, [.. reader.Shapes]);
+        }
+
         var call = JsonCallInterception.Interceptor(model, invocation, type =>
             type is INamedTypeSymbol { TypeArguments.Length: 0 } named &&
             SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, model.Compilation.Assembly) && !Describable(named)
