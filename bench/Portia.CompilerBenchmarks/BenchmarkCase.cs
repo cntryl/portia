@@ -246,7 +246,7 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
         var control = CSharpSyntaxTree.ParseText("""
                                                  using System; using System.Threading; using System.Threading.Tasks; using Cntryl.Portia; using Bench.Core.Features.Work.Commands;
                                                  namespace Bench.Core.Features.Work.Models;
-                                                 public sealed record Unclassified : IRequest; public record Extra; public record Behavior { public int Compute() => 1; }
+                                                 public sealed record Unclassified : IRequest; public sealed record ReadOnly : IRequest, IReadOnlyRequest; public record Extra; public record Behavior { public int Compute() => 1; }
                                                  public sealed class ServiceAggregate(Uuid id, IServiceProvider services) : Aggregate(id, new EventStreamAddress("r", "a", id.ToString()));
                                                  public sealed record ReplayEvent : DomainEvent;
                                                  public sealed class ReplayAggregate : Aggregate
@@ -257,6 +257,7 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
                                                      }
                                                  }
                                                  public sealed class StubHandler : IRequestHandler<StubRequest> { public ValueTask<Result> HandleAsync(IRequestContext<StubRequest> context, CancellationToken ct) => throw new NotImplementedException(); }
+                                                 public sealed class ReadOnlyHandler(IAggregateExecutor executor) : IRequestHandler<ReadOnly> { public ValueTask<Result> HandleAsync(IRequestContext<ReadOnly> context, CancellationToken ct) => throw new NotImplementedException(); }
                                                  public static class Observation { public static void Run(IServiceProvider services) { Cntryl.Portia.Testing.RequestScenario.For(services).When(new StubRequest()); } }
                                                  """, CompilerHost.ParseOptions,
             "/benchmark/Bench." + role + "/Features/Work/Models/Controls.cs", cancellationToken: ct);
@@ -302,6 +303,7 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
                 nameof(ApplicationContractAnalyzer) => "PORTIA209",
                 nameof(ApplicationBoundaryAnalyzer) => "PORTIA211",
                 nameof(RequestActorAnalyzer) => "PORTIA033",
+                nameof(ReadOnlyRequestAnalyzer) => "PORTIA034",
                 nameof(ComponentPracticeAnalyzer) => "PORTIA102",
                 nameof(ScenarioObservationAnalyzer) => "PORTIA107",
                 nameof(AggregateOnHandlerAnalyzer) => "PORTIA108",

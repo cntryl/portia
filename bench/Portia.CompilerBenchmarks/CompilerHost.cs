@@ -33,7 +33,7 @@ static class CompilerHost
     [
         typeof(ApplicationStructureAnalyzer), typeof(ApplicationBoundaryAnalyzer), typeof(ApplicationContractAnalyzer),
         typeof(ComponentPracticeAnalyzer), typeof(ScenarioObservationAnalyzer), typeof(AggregateOnHandlerAnalyzer),
-        typeof(RequestActorAnalyzer)
+        typeof(RequestActorAnalyzer), typeof(ReadOnlyRequestAnalyzer)
     ];
 
     public static readonly Type[] CodeFixes =

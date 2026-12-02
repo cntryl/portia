@@ -45,7 +45,7 @@ sealed class ContractLiteralDefaultHandler : IRequestHandler<ContractLiteralDefa
 sealed record ContractQueryRulesRequest(
     [property: Required] string? Name = null,
     [property: System.Text.Json.Serialization.JsonRequired]
-    string? Marker = null) : IRequest<string>, ICallable;
+    string? Marker = null) : IRequest<string>, ICallable, IReadOnlyRequest;
 
 sealed class ContractQueryRulesHandler : IRequestHandler<ContractQueryRulesRequest, string>
 {

@@ -1,4 +1,4 @@
 namespace Cntryl.Portia;
 
 [RequestRoute("*", "http-binding-tests", "widgets", "list")]
-sealed record HttpListWidgets : IStreamRequest<string>, ICallable;
+sealed record HttpListWidgets : IStreamRequest<string>, ICallable, IReadOnlyRequest;

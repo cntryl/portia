@@ -408,7 +408,7 @@ static bool HasSchemaType(JsonElement schema, string expected)
 
 [Discriminator("portia.smoke.native-aot.request")]
 [RequestRoute("portia-smoke", "requests", "native-aot", "get")]
-sealed record SmokeRequest([System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.StringLength(64, MinimumLength = 1)] string Name) : IRequest<SmokePayload>, ICallable, ISmokeRequest;
+sealed record SmokeRequest([System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.StringLength(64, MinimumLength = 1)] string Name) : IRequest<SmokePayload>, ICallable, IReadOnlyRequest, ISmokeRequest;
 
 sealed class SmokeRequestHandler : IRequestHandler<SmokeRequest, SmokePayload>
 {
@@ -498,7 +498,7 @@ sealed class SmokeUploadHandler : IRequestHandler<SmokeUpload, int>
 [Discriminator("portia.smoke.native-aot.quote")]
 [RequestRoute("portia-smoke", "requests", "native-aot", "quote")]
 sealed record SmokeQuote([property: DecimalStringRange("1", "2", MinimumIsExclusive = true)] DecimalString Amount)
-    : IRequest<DecimalString>, ICallable;
+    : IRequest<DecimalString>, ICallable, IReadOnlyRequest;
 
 sealed class SmokeQuoteHandler : IRequestHandler<SmokeQuote, DecimalString>
 {
@@ -615,7 +615,7 @@ sealed class SmokeBindingHandler : IRequestHandler<SmokeBinding, string>
 
 [Discriminator("portia.smoke.external")]
 [RequestRoute("portia-smoke", "requests", "external", "get")]
-sealed record SmokeExternalRequest : IRequest<App_A.FirstPayload>, ICallable;
+sealed record SmokeExternalRequest : IRequest<App_A.FirstPayload>, ICallable, IReadOnlyRequest;
 
 sealed class SmokeExternalHandler : IRequestHandler<SmokeExternalRequest, App_A.FirstPayload>
 {

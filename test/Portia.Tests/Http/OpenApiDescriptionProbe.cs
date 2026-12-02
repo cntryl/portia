@@ -67,7 +67,7 @@ sealed record OpenApiTitleView(
 
 [Discriminator("test.openapi.titles")]
 [RequestRoute("test", "openapi", "titles", "get")]
-sealed record OpenApiTitleRequest : IRequest<OpenApiTitleView>, ICallable;
+sealed record OpenApiTitleRequest : IRequest<OpenApiTitleView>, ICallable, IReadOnlyRequest;
 
 sealed class OpenApiTitleHandler : IRequestHandler<OpenApiTitleRequest, OpenApiTitleView>
 {

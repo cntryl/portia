@@ -16,3 +16,7 @@ override Cntryl.Portia.JsonCallSuppressor.SupportedSuppressions.get -> System.Co
 *REMOVED*Cntryl.Portia.JsonRootMarkerGenerator
 *REMOVED*Cntryl.Portia.JsonRootMarkerGenerator.Initialize(Microsoft.CodeAnalysis.IncrementalGeneratorInitializationContext context) -> void
 *REMOVED*Cntryl.Portia.JsonRootMarkerGenerator.JsonRootMarkerGenerator() -> void
+Cntryl.Portia.ReadOnlyRequestAnalyzer
+Cntryl.Portia.ReadOnlyRequestAnalyzer.ReadOnlyRequestAnalyzer() -> void
+override Cntryl.Portia.ReadOnlyRequestAnalyzer.Initialize(Microsoft.CodeAnalysis.Diagnostics.AnalysisContext! context) -> void
+override Cntryl.Portia.ReadOnlyRequestAnalyzer.SupportedDiagnostics.get -> System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.DiagnosticDescriptor!>

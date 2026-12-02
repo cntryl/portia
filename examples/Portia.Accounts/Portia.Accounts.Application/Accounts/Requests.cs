@@ -31,7 +31,7 @@ public sealed record DepositFunds(TenantId Tenant, Uuid AccountId, long AmountCe
 [Discriminator("accounts.get")]
 [RequestRoute("accounts", "account", "*", "get")]
 public sealed record GetAccount(TenantId Tenant, Uuid AccountId)
-    : IRequest<AccountReadModel>, ICallable, IAccountRequest;
+    : IRequest<AccountReadModel>, ICallable, IReadOnlyRequest, IAccountRequest;
 
 /// <summary>The simple account data contract returned by repository queries.</summary>
 /// <param name="AccountId">The account identity.</param>

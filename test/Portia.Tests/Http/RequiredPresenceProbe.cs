@@ -9,7 +9,7 @@ sealed record RequiredPresenceRequest(
     [property: Required] int Count = 0) : IRequest<string>, ICallable;
 
 sealed record RequiredHeaderPresenceRequest([property: Required] string? Region = null)
-    : IRequest<string>, ICallable;
+    : IRequest<string>, ICallable, IReadOnlyRequest;
 
 sealed class RequiredHeaderPresenceHandler : IRequestHandler<RequiredHeaderPresenceRequest, string>
 {

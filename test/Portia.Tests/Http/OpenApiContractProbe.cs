@@ -32,7 +32,7 @@ sealed class OpenApiContractHandler : IRequestHandler<OpenApiContractRequest, Op
 
 [Discriminator("test.openapi.stream")]
 [RequestRoute("test", "openapi", "contract", "stream")]
-sealed record OpenApiContractStream : IStreamRequest<OpenApiContractNode>, ICallable;
+sealed record OpenApiContractStream : IStreamRequest<OpenApiContractNode>, ICallable, IReadOnlyRequest;
 
 sealed class OpenApiContractStreamHandler : IStreamRequestHandler<OpenApiContractStream, OpenApiContractNode>
 {
