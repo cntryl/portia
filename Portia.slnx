@@ -18,6 +18,7 @@
     <Project Path="src/Portia.Cassie/Portia.Cassie.csproj"/>
     <Project Path="src/Portia.Cassie.Testing/Portia.Cassie.Testing.csproj"/>
     <Project Path="src/Portia.Testing/Portia.Testing.csproj"/>
+    <Project Path="src/Portia.Xunit/Portia.Xunit.csproj"/>
     <Project Path="src/Portia.Telemetry/Portia.Telemetry.csproj"/>
     <Project Path="src/Portia.DependencyInjection/Portia.DependencyInjection.csproj"/>
     <Project Path="src/Portia.Fitz/Portia.Fitz.csproj"/>

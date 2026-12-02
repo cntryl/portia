@@ -5,6 +5,25 @@ namespace Cntryl.Portia;
 /// <summary>Checks ownership and host lifecycle in the test fixture.</summary>
 public sealed class PortiaTestFixtureTests
 {
+    /// <summary>A test context exposes the endpoints of its own isolated environment.</summary>
+    [Fact]
+    public async Task ShouldExposeEndpointsGivenIsolatedEnvironment()
+    {
+        // Arrange
+        var host = new RecordingHost([]);
+        var endpoints = new Dictionary<string, string> { ["cassie"] = "test-connection" };
+        await using var fixture = new PortiaTestFixture(1, TimeSpan.FromSeconds(5), _ =>
+            ValueTask.FromResult(new PortiaTestEnvironment(host, () => ValueTask.CompletedTask, endpoints)));
+
+        // Act
+        var test = await fixture.CreateTestAsync("first", TestContext.Current.CancellationToken);
+        var connection = test.Endpoints["cassie"];
+        await test.DisposeAsync();
+
+        // Assert
+        Assert.Equal("test-connection", connection);
+    }
+
     /// <summary>Timed-out startup does not release resources while cancellation callbacks are active.</summary>
     [Fact]
     public async Task ShouldRetainResourcesGivenCancellationCallbackStillRunning()

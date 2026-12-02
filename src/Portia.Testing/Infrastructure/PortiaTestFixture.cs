@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
@@ -13,13 +14,18 @@ public sealed class PortiaTestEnvironment
     /// <summary>Transfers an unstarted host and its owned infrastructure to the fixture.</summary>
     /// <param name="host">The normally composed, unstarted application host.</param>
     /// <param name="release">Releases or destroys its test-owned infrastructure after the host stops.</param>
-    public PortiaTestEnvironment(IHost host, Func<ValueTask> release)
+    /// <param name="endpoints">Named connection information for this isolated environment.</param>
+    public PortiaTestEnvironment(IHost host, Func<ValueTask> release, IReadOnlyDictionary<string, string>? endpoints = null)
     {
         Host = host ?? throw new ArgumentNullException(nameof(host));
         _release = release ?? throw new ArgumentNullException(nameof(release));
+        Endpoints = new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(
+            endpoints ?? new Dictionary<string, string>(), StringComparer.Ordinal));
     }
 
     internal IHost Host { get; }
+
+    internal IReadOnlyDictionary<string, string> Endpoints { get; }
 
     internal ValueTask ReleaseAsync() => _release();
 }
@@ -215,6 +221,9 @@ public sealed class PortiaTestContext : IAsyncDisposable
 
     /// <summary>Gets the scoped application services for this test.</summary>
     public IServiceProvider Services => _scope.ServiceProvider;
+
+    /// <summary>Gets the named connection information for this isolated environment.</summary>
+    public IReadOnlyDictionary<string, string> Endpoints => _environment.Endpoints;
 
     /// <summary>Stops the host before releasing the environment and its concurrency permit.</summary>
     public ValueTask DisposeAsync()

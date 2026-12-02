@@ -176,6 +176,10 @@ jobs:
               --retry-connrefused --retry-all-errors --max-time 2 --output /dev/null "$url"
           done
 
+      - name: Authenticate test container pulls
+        shell: bash
+        run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
       - name: Test S3 storage integration
         run: >-
           dotnet test --project test/Portia.Tests/Portia.Tests.csproj
@@ -190,8 +194,8 @@ jobs:
           dotnet test --project test/Portia.ConsumerTests/Portia.ConsumerTests.csproj \
             --configuration Release --no-build --filter-trait "Category=BrokerIntegration"
 
-      # This lane starts its own isolated, persistent Fitz container on a random port.
-      - name: Test operational crash durability with isolated persistent Fitz
+      # These tests start and clean up their own isolated service containers.
+      - name: Test isolated services and operational crash durability
         run: >-
           dotnet test --project test/Portia.Tests/Portia.Tests.csproj
           --configuration Release
@@ -267,6 +271,14 @@ jobs:
         run: |
           portia_version="$(dotnet msbuild src/Portia.Cassie/Portia.Cassie.csproj -getProperty:PackageVersion -nologo)"
           dotnet run --project smoke/Portia.Cassie.PackageConsumer/Portia.Cassie.PackageConsumer.csproj \
+            --configuration Release -p:PortiaSmokePackageVersion="$portia_version"
+
+      - name: Test packed xUnit fixture against isolated services
+        shell: bash
+        run: |
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          portia_version="$(dotnet msbuild src/Portia.Xunit/Portia.Xunit.csproj -getProperty:PackageVersion -nologo)"
+          dotnet run --project smoke/Portia.Xunit.PackageConsumer/Portia.Xunit.PackageConsumer.csproj \
             --configuration Release -p:PortiaSmokePackageVersion="$portia_version"
 
       - name: Publish and test packed NativeAOT HTTP consumer

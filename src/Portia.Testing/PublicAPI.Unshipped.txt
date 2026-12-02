@@ -35,10 +35,11 @@ static Cntryl.Portia.Testing.TestProcessorFence.CaptureAsync(System.IServiceProv
 static Cntryl.Portia.Testing.TestProcessorFenceExtensions.CaptureFenceAsync(this System.IServiceProvider! services, System.Collections.Generic.IReadOnlyCollection<Cntryl.Portia.TenantId>! tenants, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.TestProcessorFence!>
 Cntryl.Portia.Testing.TestProcessorFence.WaitForAsync(System.TimeSpan timeout, System.TimeSpan pollInterval, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.Testing.PortiaTestEnvironment
-Cntryl.Portia.Testing.PortiaTestEnvironment.PortiaTestEnvironment(Microsoft.Extensions.Hosting.IHost! host, System.Func<System.Threading.Tasks.ValueTask>! release) -> void
+Cntryl.Portia.Testing.PortiaTestEnvironment.PortiaTestEnvironment(Microsoft.Extensions.Hosting.IHost! host, System.Func<System.Threading.Tasks.ValueTask>! release, System.Collections.Generic.IReadOnlyDictionary<string!, string!>? endpoints = null) -> void
 Cntryl.Portia.Testing.PortiaTestContext
 Cntryl.Portia.Testing.PortiaTestContext.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.Testing.PortiaTestContext.Services.get -> System.IServiceProvider!
+Cntryl.Portia.Testing.PortiaTestContext.Endpoints.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>!
 Cntryl.Portia.Testing.PortiaTestFixture
 Cntryl.Portia.Testing.PortiaTestFixture.PortiaTestFixture(int capacity, System.TimeSpan timeout, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.PortiaTestEnvironment!>>! create) -> void
 Cntryl.Portia.Testing.PortiaTestFixture.CreateTestAsync(string! holder, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.PortiaTestContext!>

@@ -1,5 +1,60 @@
 # Parallel integration tests with xUnit v3
 
+The `Cntryl.Portia.Xunit` package provides a managed xUnit v3 assembly fixture. Derive from
+`PortiaXunitFixture` and call the same application composition used by your host:
+
+```csharp
+using Cntryl.Portia.Testing.Xunit;
+using Microsoft.Extensions.Hosting;
+using Xunit;
+
+[assembly: AssemblyFixture(typeof(ApplicationServices))]
+
+public sealed class ApplicationServices : PortiaXunitFixture
+{
+    protected override int Capacity => 4;
+
+    protected override IHost CreateHost(ManagedTestEndpoints endpoints) =>
+        Host.CreateDefaultBuilder()
+            .UseDefaultServiceProvider(options =>
+            {
+                options.ValidateScopes = true;
+                options.ValidateOnBuild = true;
+            })
+            .ConfigureServices(services =>
+                MyApplication.Configure(services, endpoints.CassieConnectionString, endpoints.FitzEndpoint))
+            .Build();
+}
+
+public sealed class AccountTests(ApplicationServices fixture)
+{
+    [Fact]
+    public async Task SavesAnAccount()
+    {
+        // Arrange
+        await using var test = await fixture.CreateTestAsync(nameof(SavesAnAccount),
+            TestContext.Current.CancellationToken);
+
+        // Act
+        var result = await ExerciseApplicationAsync(test.Services);
+
+        // Assert
+        Assert.True(result);
+    }
+}
+```
+
+`MyApplication.Configure` and `ExerciseApplicationAsync` are application code. The fixture
+prestarts `Capacity` pairs, each with a memory-backed Cassie server and a separate Fitz broker.
+It waits for both protocols, starts the application host, and exposes the scoped services and named
+endpoints. Returning a test stops its host and destroys both services before replacing the pair.
+Container ports are bound to loopback on the Docker host; the default images are pinned by digest.
+Override `Timeout`, `CassieImage`, and `FitzImage` when the test environment requires different
+settings. This managed profile uses fresh whole servers; it does not implement persistent restart
+or automatic schema-level reuse.
+
+## Low-level resource pools
+
 `Cntryl.Portia.Cassie.Testing` and `Cntryl.Portia.Fitz.Testing` give each test an
 exclusive, async-disposable lease. Reference the packages in the test project, start
 a dedicated Cassie service, supply a factory for independently owned Fitz brokers,

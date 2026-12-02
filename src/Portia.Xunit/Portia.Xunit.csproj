@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>xUnit v3 integration fixtures with isolated Cassie and Fitz services.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Testcontainers"/>
+    <PackageReference Include="xunit.v3.extensibility.core"/>
+    <PackageReference Include="Cntryl.Fitz.Core"/>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Portia.Cassie/Portia.Cassie.csproj"/>
+    <ProjectReference Include="../Portia.Testing/Portia.Testing.csproj"/>
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Portia.Tests"/>
+  </ItemGroup>
+</Project>
