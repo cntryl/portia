@@ -194,7 +194,7 @@ code-fix cache retention and callback-level cancellation, SDK build measurements
 profiling orchestration, and controlled qualification of the new session/first-load/editor paths. Analyzer workloads currently include explicit
 diagnostic controls and generated/prebound input; their totals are not a clean application's IDE
 latency. Until those remaining paths are implemented, use these results to investigate
-individual operations and retain the broader qualification as open.
+individual operations; the broader qualification remains incomplete.
 
 A [VS Code host pilot](vscode/README.md) now covers diagnostic feedback and the partial-processor
 code fix in both Automatic and Balanced generator execution modes. Broader editor completion

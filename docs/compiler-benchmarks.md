@@ -3,8 +3,9 @@
 Qualify Portia's analyzers, code fixes, and source generators by measuring the work a developer
 causes: opening a project, editing a file, requesting a fix, previewing it, and applying it.
 Use focused measurements to find a cause and complete compiler workloads to check the benefit.
-This is the proposed benchmark contract for [issue #175](https://github.com/cntryl/portia/issues/175).
-The separate [Runtime Async comparison](https://github.com/cntryl/portia/issues/257) remains paused.
+This is the proposed benchmark contract developed for [issue #175](https://github.com/cntryl/portia/issues/175).
+The separate [Runtime Async comparison](https://github.com/cntryl/portia/issues/257) was closed
+without performance qualification; its evidence and limitations remain in the issue.
 
 Implement a small maintained `bench/Portia.CompilerBenchmarks` executable with deterministic
 fixtures and a process controller. Keep fixture definitions, correctness expectations, and budgets
