@@ -7,6 +7,16 @@ and register an xUnit v3 assembly fixture. An assembly fixture is shared by
 concurrent test classes; it does not itself serialize them. Set the pool capacities
 from measurements on your own CI machines and services.
 
+`PortiaTestFixture` provides runner-neutral host and permit ownership when an application already
+has an environment factory. The factory supplies an unstarted host and a release callback in a
+`PortiaTestEnvironment`; it remains responsible for cleaning up a partially provisioned environment
+if the factory itself fails. `CreateTestAsync` starts the host and returns a scoped service provider.
+Disposing the context disposes the scope, stops and disposes the host, releases the infrastructure,
+and returns the suite permit, in that order. A failed cleanup retains the permit and quarantines the
+environment. A startup timeout reports the stalled stage and retains the permit until the late startup,
+cancellation callbacks, and cleanup have completed. `ShutdownAsync` reports the holders if a test has
+not returned its permit. The factory still supplies service provisioning and isolation.
+
 ```csharp
 using Cntryl.Cassie.Connection;
 using Cntryl.Fitz;
