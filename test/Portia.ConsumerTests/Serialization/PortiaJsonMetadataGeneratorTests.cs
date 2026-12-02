@@ -245,6 +245,7 @@ public sealed class PortiaJsonMetadataGeneratorTests
     [InlineData("QuoteView", """{"status":"draft","version":"v1"}""")]
     [InlineData("QuoteView", """{"status":"draft"}""")]
     [InlineData("ViewPage", """{"value":{"item":"draft","version":"v1"}}""")]
+    [InlineData("ViewPage", """{"value":{"item":"draft"}}""")]
     public void ShouldMatchReflectionGivenParameterizedConstructorAndRequiredMember(string type, string json)
     {
         // Arrange
@@ -254,10 +255,11 @@ public sealed class PortiaJsonMetadataGeneratorTests
                               {
                                   public required string Version { get; init; }
                               }
-                              public sealed record Page<T>(T Item) where T : class
+                              public abstract record Versioned<T> where T : class
                               {
                                   public required T Version { get; init; }
                               }
+                              public sealed record Page<T>(T Item) : Versioned<T> where T : class;
                               public sealed record ViewPage(Page<string> Value);
                               """;
         var options = Web();
