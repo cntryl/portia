@@ -633,39 +633,50 @@ public sealed class PortiaJsonMetadataGeneratorTests
     };
 
     [Theory]
-    [InlineData("""{"values":["2"],"counts":{"three":"3"},"child":{"count":4}}""", false, false)]
-    [InlineData("""{"values":["2"],"counts":{"three":"3"},"child":{"count":4}}""", true, false)]
-    [InlineData("""{"values":["2"],"counts":{"three":"3"},"child":{"count":4}}""", false, true)]
-    [InlineData("""{"values":[2],"counts":{"three":3},"child":{"count":"4"}}""", false, false)]
-    public void ShouldPreserveNumberHandlingPrecedenceGivenGeneratedCollections(string json, bool writeAsString, bool strictArray)
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShouldHonorNumberHandlingOptionsGivenGeneratedCollections(bool writeAsString)
     {
         // Arrange
+        const string json = """{"values":["2"],"counts":{"three":"3"},"child":{"count":4}}""";
         var target = Load().GetType("Shop.Orders.NumberCollections", throwOnError: true)!;
         var options = Web();
 
         if (writeAsString)
             options.NumberHandling |= System.Text.Json.Serialization.JsonNumberHandling.WriteAsString;
 
-        var reflection = new JsonSerializerOptions(options)
-        {
-            TypeInfoResolver = new DefaultJsonTypeInfoResolver().WithAddedModifier(ConfigureArray)
-        };
-        var generated = new JsonSerializerOptions(options)
-        {
-            TypeInfoResolver = PortiaJson.Resolver.WithAddedModifier(ConfigureArray)
-        };
+        var reflection = new JsonSerializerOptions(options) { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
         var expected = RoundTrip(json, reflection.GetTypeInfo(target));
+        var metadata = PortiaOnly(options).GetTypeInfo(target);
 
         // Act
-        var actual = RoundTrip(json, generated.GetTypeInfo(target));
+        var value = JsonSerializer.Deserialize(json, metadata);
 
         // Assert
-        Assert.Equal(expected, actual);
+        Assert.Equal(expected, JsonSerializer.Serialize(value, metadata));
+    }
 
-        void ConfigureArray(JsonTypeInfo info)
+    [Theory]
+    [InlineData("""{"values":[2],"counts":{"three":3},"child":{"count":"4"}}""", false, "$.child.count")]
+    [InlineData("""{"values":["2"],"counts":{"three":3},"child":{"count":4}}""", true, "$.values[0]")]
+    public void ShouldRejectQuotedNumberGivenExplicitStrictMetadata(string json, bool strictArray, string path)
+    {
+        // Arrange
+        var target = Load().GetType("Shop.Orders.NumberCollections", throwOnError: true)!;
+        var options = new JsonSerializerOptions(Web())
         {
-            if (strictArray && info.Type == typeof(int[]))
-                info.NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict;
-        }
+            TypeInfoResolver = PortiaJson.Resolver.WithAddedModifier(info =>
+            {
+                if (strictArray && info.Type == typeof(int[]))
+                    info.NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict;
+            })
+        };
+        var metadata = options.GetTypeInfo(target);
+
+        // Act
+        var failure = Record.Exception(() => JsonSerializer.Deserialize(json, metadata));
+
+        // Assert
+        Assert.Equal(path, Assert.IsType<JsonException>(failure).Path);
     }
 }
