@@ -111,6 +111,10 @@ A `JsonSerializerContext` remains an ordinary System.Text.Json feature, for exam
 defaults do not express. Calls that pass a context or a `JsonTypeInfo` are never intercepted, and the structure
 analyzer accepts contexts in a feature's `Serialization` folder.
 
+When an intercepted call receives a context's own `Options` and the context resolves the requested
+type, the call uses that metadata with the original options. A composable context can still supply
+nested metadata when Portia resolves the requested type.
+
 ## Proof
 
 Portia's runtime packages set `IsAotCompatible=true` and are built with the trim and AOT analyzers. Tests compare

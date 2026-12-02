@@ -58,7 +58,15 @@ public static class PortiaJson
     }
 
     /// <summary>The metadata for <typeparamref name="T"/> under <paramref name="options"/>, as generated interceptors request it.</summary>
-    public static JsonTypeInfo<T> Info<T>(JsonSerializerOptions? options) => Options(options).GetTypeInfo<T>();
+    public static JsonTypeInfo<T> Info<T>(JsonSerializerOptions? options)
+    {
+        // A context may only resolve metadata against its own options. Reuse that metadata when available.
+        if (options?.TypeInfoResolver is JsonSerializerContext context && ReferenceEquals(context.Options, options) &&
+            options.TryGetTypeInfo(typeof(T), out var metadata))
+            return (JsonTypeInfo<T>)metadata;
+
+        return Options(options).GetTypeInfo<T>();
+    }
 
     internal static void Add(Type type, Func<JsonSerializerOptions, JsonTypeInfo> factory) => _ = Factories.TryAdd(type, factory);
 
