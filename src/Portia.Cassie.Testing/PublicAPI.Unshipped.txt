@@ -1,0 +1,8 @@
+#nullable enable
+Cntryl.Portia.Cassie.Testing.CassieTestDatabase
+Cntryl.Portia.Cassie.Testing.CassieTestDatabase.DataSource.get -> Cntryl.Cassie.Connection.CassieDataSource!
+Cntryl.Portia.Cassie.Testing.CassieTestDatabase.Schema.get -> string!
+Cntryl.Portia.Cassie.Testing.CassieTestPool
+Cntryl.Portia.Cassie.Testing.CassieTestPool.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Cassie.Testing.CassieTestPool.RentAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.TestResourceLease<Cntryl.Portia.Cassie.Testing.CassieTestDatabase!>!>
+static Cntryl.Portia.Cassie.Testing.CassieTestPool.CreateAsync(string! connectionString, int capacity, System.Func<Cntryl.Cassie.Connection.CassieDataSource!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! initialize, System.Func<Cntryl.Cassie.Connection.CassieDataSource!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! reset, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Cntryl.Portia.Cassie.Testing.CassieTestPool!>!

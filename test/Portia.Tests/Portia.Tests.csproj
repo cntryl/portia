@@ -34,6 +34,7 @@
     <ProjectReference Include="../../src/Portia.DataProtection.Aws/Portia.DataProtection.Aws.csproj"/>
     <ProjectReference Include="../../src/Portia.Secrets.Aws/Portia.Secrets.Aws.csproj"/>
     <ProjectReference Include="../../src/Portia.Cassie/Portia.Cassie.csproj"/>
+    <ProjectReference Include="../../src/Portia.Cassie.Testing/Portia.Cassie.Testing.csproj"/>
     <ProjectReference Include="../../src/Portia.Testing/Portia.Testing.csproj"/>
     <ProjectReference Include="../../src/Portia.Storage.Aws/Portia.Storage.Aws.csproj"/>
     <ProjectReference Include="../../src/Portia.Storage.Azure/Portia.Storage.Azure.csproj"/>
@@ -45,6 +46,7 @@
     <ProjectReference Include="../../src/Portia.DependencyInjection/Portia.DependencyInjection.csproj"/>
     <ProjectReference Include="../../src/Portia.AspNetCore/Portia.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Portia.Fitz/Portia.Fitz.csproj"/>
+    <ProjectReference Include="../../src/Portia.Fitz.Testing/Portia.Fitz.Testing.csproj"/>
     <ProjectReference Include="../../eng/Portia.RepositoryTools/Portia.RepositoryTools.csproj"/>
     <ProjectReference Include="../../src/Portia.Jwt/Portia.Jwt.csproj"/>
     <ProjectReference Include="../../src/Portia.Generators/Portia.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>

@@ -18,6 +18,9 @@ EventAssert.Equal([new CriteriaRevised(["a", "b"])], scenario.PendingEvents);
 | A reactor | `ReactorScenario` | `ReactorRunner` over the given events, recording the requests it sends |
 | A store adapter | The conformance suites | See [Projectors and reactors](projectors-and-reactors.md#storage-implementations) |
 
+For real Cassie and Fitz services, see [parallel integration testing with xUnit v3](parallel-integration-testing.md)
+for shared fixtures, bounded leases, isolation, and cleanup.
+
 ## Aggregates
 
 Give history as plain events and run an operation the way a handler would. Portia attaches metadata to bare

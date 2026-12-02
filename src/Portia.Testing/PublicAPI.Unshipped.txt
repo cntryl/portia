@@ -3,3 +3,10 @@ Cntryl.Portia.Testing.FakeObjectStorage.FakeObjectStorage(System.TimeProvider! t
 Cntryl.Portia.Testing.InMemoryEventStore.GetTailCursorAsync(Cntryl.Portia.EventStreamPattern! pattern, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.EventCursor>
 Cntryl.Portia.Testing.InMemoryEventStore.InMemoryEventStore(System.TimeProvider! timeProvider) -> void
 Cntryl.Portia.Testing.ReactorScenario.RunFromCheckpointAsync(Cntryl.Portia.Reactor! reactor, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+Cntryl.Portia.Testing.TestResourceLease<T>
+Cntryl.Portia.Testing.TestResourceLease<T>.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.TestResourceLease<T>.Resource.get -> T!
+Cntryl.Portia.Testing.TestResourcePool<T>
+Cntryl.Portia.Testing.TestResourcePool<T>.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.TestResourcePool<T>.RentAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.TestResourceLease<T!>!>
+Cntryl.Portia.Testing.TestResourcePool<T>.TestResourcePool(System.Collections.Generic.IEnumerable<T!>! resources, System.Func<T!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! reset, System.Func<T!, System.Threading.Tasks.ValueTask>! dispose) -> void
