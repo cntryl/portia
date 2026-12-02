@@ -26,8 +26,9 @@ public static class PortiaJson
     static readonly JsonSerializerOptions DefaultOptions = DefaultContext.Compose();
 
     /// <summary>
-    /// Returns options for the generated interceptors. Options bound to a serializer context are used directly.
-    /// Other options are locked on first use and composed with Portia metadata, preserving any explicit resolver's precedence.
+    /// Returns options able to resolve generated metadata. As System.Text.Json does, options without a resolver get one
+    /// and are locked on first use; options whose resolver the caller chose keep it, and are served from a composed copy
+    /// in which that resolver keeps precedence and reflection stays the last fallback when enabled.
     /// </summary>
     public static JsonSerializerOptions Options(JsonSerializerOptions? options)
     {
@@ -40,8 +41,7 @@ public static class PortiaJson
                 Lock(options);
         }
 
-        return options.TypeInfoResolver is JsonSerializerContext context && ReferenceEquals(context.Options, options) ||
-               options.TypeInfoResolverChain.Contains(Resolver) || options.TypeInfoResolver is IPortiaJsonContext
+        return options.TypeInfoResolverChain.Contains(Resolver) || options.TypeInfoResolver is IPortiaJsonContext
             ? options
             : Composed.GetValue(options, static source => Prepare(new JsonSerializerOptions(source)));
     }
@@ -58,7 +58,15 @@ public static class PortiaJson
     }
 
     /// <summary>The metadata for <typeparamref name="T"/> under <paramref name="options"/>, as generated interceptors request it.</summary>
-    public static JsonTypeInfo<T> Info<T>(JsonSerializerOptions? options) => Options(options).GetTypeInfo<T>();
+    public static JsonTypeInfo<T> Info<T>(JsonSerializerOptions? options)
+    {
+        // A context may only resolve metadata against its own options. Reuse that metadata when available.
+        if (options?.TypeInfoResolver is JsonSerializerContext context && ReferenceEquals(context.Options, options) &&
+            options.TryGetTypeInfo(typeof(T), out var metadata))
+            return (JsonTypeInfo<T>)metadata;
+
+        return Options(options).GetTypeInfo<T>();
+    }
 
     internal static void Add(Type type, Func<JsonSerializerOptions, JsonTypeInfo> factory) => _ = Factories.TryAdd(type, factory);
 
