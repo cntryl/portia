@@ -3,6 +3,9 @@
     <Description>Isolated Fitz resources for parallel Portia integration tests.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Portia.Tests"/>
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Portia.Fitz/Portia.Fitz.csproj"/>
     <ProjectReference Include="../Portia.Testing/Portia.Testing.csproj"/>
   </ItemGroup>

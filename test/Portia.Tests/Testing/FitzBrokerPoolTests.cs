@@ -5,6 +5,71 @@ namespace Cntryl.Portia;
 /// <summary>Exercises test-owned broker isolation without requiring a process runner.</summary>
 public sealed class FitzBrokerPoolTests
 {
+    /// <summary>The broker stop error does not replace the client failure that caused quarantine.</summary>
+    [Fact]
+    public async Task ShouldPreserveClientFailureGivenBrokerStopFailure()
+    {
+        // Arrange
+        var clientFailure = new IOException("client shutdown failed");
+        var stopFailure = new IOException("broker shutdown failed");
+        await using var pool = new FitzBrokerPool(1, _ => ValueTask.FromResult(new FitzTestBroker(
+            new ClientConfig(new Uri("ws://127.0.0.1:4001/ws")), () => ValueTask.FromException(stopFailure))));
+        var lease = await pool.RentAsync(TestContext.Current.CancellationToken);
+        lease.Quarantine(clientFailure);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => lease.DisposeAsync().AsTask());
+
+        // Assert
+        Assert.Same(clientFailure, failure);
+        Assert.Same(stopFailure, clientFailure.Data["Portia.CleanupException"]);
+    }
+
+    /// <summary>A broker returned by a factory after cancellation is destroyed instead of leased.</summary>
+    [Fact]
+    public async Task ShouldDestroyBrokerGivenCancellationDuringStartup()
+    {
+        // Arrange
+        using var canceled = new CancellationTokenSource();
+        var stopped = 0;
+        await using var pool = new FitzBrokerPool(1, _ =>
+        {
+            canceled.Cancel();
+            return ValueTask.FromResult(new FitzTestBroker(new ClientConfig(new Uri("ws://127.0.0.1:4001/ws")),
+                () => { stopped++; return ValueTask.CompletedTask; }));
+        });
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => pool.RentAsync(canceled.Token).AsTask());
+
+        // Assert
+        Assert.IsAssignableFrom<OperationCanceledException>(failure);
+        Assert.Equal(1, stopped);
+    }
+
+    /// <summary>A broker whose client could not be closed is destroyed and the pool is quarantined.</summary>
+    [Fact]
+    public async Task ShouldQuarantinePoolGivenUnclosedClient()
+    {
+        // Arrange
+        var failure = new IOException("client shutdown failed");
+        var stopped = 0;
+        await using var pool = new FitzBrokerPool(1, _ => ValueTask.FromResult(new FitzTestBroker(
+            new ClientConfig(new Uri("ws://127.0.0.1:4001/ws")),
+            () => { stopped++; return ValueTask.CompletedTask; })));
+        var lease = await pool.RentAsync(TestContext.Current.CancellationToken);
+        lease.Quarantine(failure);
+
+        // Act
+        var actual = await Record.ExceptionAsync(() => lease.DisposeAsync().AsTask());
+        var rentFailure = await Record.ExceptionAsync(() => pool.RentAsync(TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        Assert.Same(failure, actual);
+        Assert.Equal(1, stopped);
+        Assert.Same(failure, Assert.IsType<InvalidOperationException>(rentFailure).InnerException);
+    }
+
     /// <summary>A returned broker is destroyed and the next lease gets a fresh broker.</summary>
     [Fact]
     public async Task ShouldReplaceBrokerGivenReturnedLease()

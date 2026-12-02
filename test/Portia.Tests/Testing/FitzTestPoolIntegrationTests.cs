@@ -4,9 +4,31 @@ using Cntryl.Portia.Fitz.Testing;
 namespace Cntryl.Portia;
 
 /// <summary>Exercises isolated Fitz realms against a real broker.</summary>
-[Trait("Category", "BrokerIntegration")]
+[Trait("Category", "DurabilityIntegration")]
 public sealed class FitzTestPoolIntegrationTests(FitzPoolFixture services) : IClassFixture<FitzPoolFixture>
 {
+    /// <summary>A schedule left by one test cannot survive into the next test's broker.</summary>
+    [Fact]
+    public async Task ShouldDiscardSchedulesGivenReturnedRealmLease()
+    {
+        // Arrange
+        await using var pool = new FitzTestPool(1, FitzBrokerPoolIntegrationTests.StartBrokerAsync);
+        var first = await pool.RentAsync(TestContext.Current.CancellationToken);
+        var route = $"schedule://{first.Realm}/tests/work/run";
+        _ = await first.Client.Schedule.CreateAsync(route, "*/5 * * * *", ScheduleDeliveryMode.Broadcast,
+            ReadOnlyMemory<byte>.Empty, TestContext.Current.CancellationToken);
+        var before = await first.Client.Schedule.ListAsync(ct: TestContext.Current.CancellationToken);
+
+        // Act
+        await first.DisposeAsync();
+        await using var next = await pool.RentAsync(TestContext.Current.CancellationToken);
+        var after = await next.Client.Schedule.ListAsync(ct: TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Contains(before.Entries, entry => entry.Route == route);
+        Assert.Empty(after.Entries);
+    }
+
     /// <summary>Parallel leases have distinct realms and disposal removes the leased KV data.</summary>
     [Fact]
     public async Task ShouldIsolateAndCleanRealmsGivenConcurrentLeases()
@@ -68,8 +90,7 @@ public sealed class FitzTestPoolIntegrationTests(FitzPoolFixture services) : ICl
 public sealed class FitzPoolFixture : IAsyncLifetime
 {
     /// <summary>The bounded pool used by individual tests.</summary>
-    public FitzTestPool Pool { get; } = new(new ClientConfig(new Uri(
-        Environment.GetEnvironmentVariable("FITZ_TEST_ENDPOINT") ?? "ws://127.0.0.1:4090/ws")), 2);
+    public FitzTestPool Pool { get; } = new(2, FitzBrokerPoolIntegrationTests.StartBrokerAsync);
 
     /// <inheritdoc />
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;

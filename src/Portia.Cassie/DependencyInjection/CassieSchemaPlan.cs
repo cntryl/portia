@@ -4,6 +4,7 @@ namespace Cntryl.Portia;
 
 sealed record CassieSchemaRegistration(
     string Name,
+    string Contract,
     Func<IServiceProvider, CancellationToken, ValueTask> Initialize,
     string[] Dependencies);
 

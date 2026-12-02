@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Cntryl.Fitz;
 
 namespace Cntryl.Portia.Fitz.Testing;
@@ -40,6 +41,7 @@ public sealed class FitzBrokerPool : IAsyncDisposable
             var broker = await _start(ct).ConfigureAwait(false)
                          ?? throw new InvalidOperationException("The broker factory returned null.");
             lease.Resource.Broker = broker;
+            ct.ThrowIfCancellationRequested();
             return new FitzBrokerLease(lease, broker.Config);
         }
         catch (Exception original)
@@ -63,14 +65,29 @@ public sealed class FitzBrokerPool : IAsyncDisposable
     internal sealed class Slot
     {
         internal FitzTestBroker? Broker { get; set; }
+        internal Exception? Failure { get; set; }
 
         internal async ValueTask ClearAsync()
         {
             var broker = Broker;
+            var failure = Failure;
             Broker = null;
+            Failure = null;
 
             if (broker is not null)
-                await broker.DisposeAsync().ConfigureAwait(false);
+            {
+                try
+                {
+                    await broker.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception cleanup) when (failure is not null)
+                {
+                    failure.Data["Portia.CleanupException"] = cleanup;
+                }
+            }
+
+            if (failure is not null)
+                ExceptionDispatchInfo.Capture(failure).Throw();
         }
     }
 }
@@ -123,6 +140,8 @@ public sealed class FitzBrokerLease : IAsyncDisposable
 
     /// <summary>Gets the configuration shared by this test's hosts and clients.</summary>
     public ClientConfig Config { get; }
+
+    internal void Quarantine(Exception failure) => _lease.Resource.Failure ??= failure;
 
     /// <summary>Destroys the broker and returns the concurrency slot.</summary>
     public ValueTask DisposeAsync() => _lease.DisposeAsync();

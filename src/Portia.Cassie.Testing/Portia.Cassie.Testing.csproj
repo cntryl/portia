@@ -3,6 +3,9 @@
     <Description>Isolated Cassie resources for parallel Portia integration tests.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Portia.Tests"/>
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Portia.Cassie/Portia.Cassie.csproj"/>
     <ProjectReference Include="../Portia.Testing/Portia.Testing.csproj"/>
   </ItemGroup>

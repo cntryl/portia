@@ -85,7 +85,7 @@ public sealed class FitzBrokerPoolIntegrationTests
         return result switch { KvFound found => found.Value.ToArray(), _ => [] };
     }
 
-    static async ValueTask<FitzTestBroker> StartBrokerAsync(CancellationToken ct)
+    internal static async ValueTask<FitzTestBroker> StartBrokerAsync(CancellationToken ct)
     {
         var name = "portia-test-broker-" + Guid.NewGuid().ToString("N");
         var started = false;

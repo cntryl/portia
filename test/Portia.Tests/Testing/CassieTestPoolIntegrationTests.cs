@@ -9,6 +9,29 @@ namespace Cntryl.Portia;
 [Collection(FitzBrokerCollectionDefinition.Name)]
 public sealed class CassieTestPoolIntegrationTests
 {
+    /// <summary>A preinitialized pool schema can be shared with a later host without rerunning its DDL.</summary>
+    [Fact]
+    public async Task ShouldReuseSchemaPlanGivenNewProviderForLeasedDatabase()
+    {
+        // Arrange
+        var connectionString = Environment.GetEnvironmentVariable("CASSIE_TEST_CONNECTION_STRING")!;
+        await using var pool = await CassieTestPool.CreateAsync(connectionString, 1,
+            InitializeHostSchemaAsync, static (_, _) => ValueTask.CompletedTask, InvalidateExternalServerAsync,
+            TestContext.Current.CancellationToken);
+        await using var lease = await pool.RentAsync(TestContext.Current.CancellationToken);
+        var services = new ServiceCollection();
+        _ = services.AddSingleton(lease.Resource.SchemaCoordinator).AddPortia()
+            .AddCassie(lease.Resource.DataSource.ConnectionString).AddCassieSchema("items", "v1", CreateItemsAsync);
+        await using var provider = services.BuildServiceProvider();
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => provider.InitializeCassieSchemasAsync(TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        Assert.Null(failure);
+        Assert.Equal(0, await CountAsync(lease.Resource.DataSource, TestContext.Current.CancellationToken));
+    }
+
     /// <summary>Each lease has its own schema and returned data is reset before reuse.</summary>
     [Fact]
     public async Task ShouldIsolateAndResetSchemasGivenConcurrentLeases()
@@ -16,8 +39,9 @@ public sealed class CassieTestPoolIntegrationTests
         // Arrange
         var connectionString = Environment.GetEnvironmentVariable("CASSIE_TEST_CONNECTION_STRING")!;
         await using var pool = await CassieTestPool.CreateAsync(connectionString, 2,
-            static (source, ct) => ExecuteAsync(source, "CREATE TABLE items (id TEXT PRIMARY KEY)", ct),
-            static (source, ct) => ExecuteAsync(source, "DELETE FROM items", ct), TestContext.Current.CancellationToken);
+            static (database, ct) => ExecuteAsync(database.DataSource, "CREATE TABLE items (id TEXT PRIMARY KEY)", ct),
+            static (source, ct) => ExecuteAsync(source, "DELETE FROM items", ct), InvalidateExternalServerAsync,
+            TestContext.Current.CancellationToken);
         await using var first = await pool.RentAsync(TestContext.Current.CancellationToken);
         await using var second = await pool.RentAsync(TestContext.Current.CancellationToken);
         await ExecuteAsync(first.Resource.DataSource, "INSERT INTO items (id) VALUES ('first')", TestContext.Current.CancellationToken);
@@ -42,8 +66,9 @@ public sealed class CassieTestPoolIntegrationTests
         // Arrange
         var connectionString = Environment.GetEnvironmentVariable("CASSIE_TEST_CONNECTION_STRING")!;
         await using var pool = await CassieTestPool.CreateAsync(connectionString, 2,
-            static (source, ct) => ExecuteAsync(source, "CREATE TABLE items (id TEXT PRIMARY KEY)", ct),
-            static (source, ct) => ExecuteAsync(source, "DELETE FROM items", ct), TestContext.Current.CancellationToken);
+            static (database, ct) => ExecuteAsync(database.DataSource, "CREATE TABLE items (id TEXT PRIMARY KEY)", ct),
+            static (source, ct) => ExecuteAsync(source, "DELETE FROM items", ct), InvalidateExternalServerAsync,
+            TestContext.Current.CancellationToken);
         await using var first = await pool.RentAsync(TestContext.Current.CancellationToken);
         await using var second = await pool.RentAsync(TestContext.Current.CancellationToken);
 
@@ -64,7 +89,8 @@ public sealed class CassieTestPoolIntegrationTests
         // Arrange
         var connectionString = Environment.GetEnvironmentVariable("CASSIE_TEST_CONNECTION_STRING")!;
         await using var pool = await CassieTestPool.CreateAsync(connectionString, 1,
-            InitializeProjectionAsync, ResetProjectionAsync, TestContext.Current.CancellationToken);
+            static (database, ct) => InitializeProjectionAsync(database.DataSource, ct), ResetProjectionAsync,
+            InvalidateExternalServerAsync, TestContext.Current.CancellationToken);
         await using var lease = await pool.RentAsync(TestContext.Current.CancellationToken);
         using var database = new CassieProjectionDatabase(lease.Resource.DataSource);
         var probe = new ProjectionProbe(database);
@@ -83,8 +109,9 @@ public sealed class CassieTestPoolIntegrationTests
     {
         // Arrange
         var connectionString = Environment.GetEnvironmentVariable("CASSIE_TEST_CONNECTION_STRING")!;
-        var pool = await CassieTestPool.CreateAsync(connectionString, 1, InitializeGraphAsync,
-            static (_, _) => ValueTask.CompletedTask, TestContext.Current.CancellationToken);
+        var pool = await CassieTestPool.CreateAsync(connectionString, 1,
+            static (database, ct) => InitializeGraphAsync(database.DataSource, ct),
+            static (_, _) => ValueTask.CompletedTask, InvalidateExternalServerAsync, TestContext.Current.CancellationToken);
         var lease = await pool.RentAsync(TestContext.Current.CancellationToken);
         var schema = lease.Resource.Schema;
         await lease.DisposeAsync();
@@ -110,6 +137,21 @@ public sealed class CassieTestPoolIntegrationTests
             "EDGE TABLES (links AS l KEY (id) SOURCE KEY (src) REFERENCES n (id) " +
             "DESTINATION KEY (dst) REFERENCES n (id) LABEL link PROPERTIES (id))", ct);
     }
+
+    static async ValueTask InitializeHostSchemaAsync(CassieTestDatabase database, CancellationToken ct)
+    {
+        var services = new ServiceCollection();
+        _ = services.AddSingleton(database.SchemaCoordinator).AddPortia()
+            .AddCassie(database.DataSource.ConnectionString).AddCassieSchema("items", "v1", CreateItemsAsync);
+        await using var provider = services.BuildServiceProvider();
+        await provider.InitializeCassieSchemasAsync(ct);
+    }
+
+    static ValueTask CreateItemsAsync(IServiceProvider services, CancellationToken ct) =>
+        ExecuteAsync(services.GetRequiredService<CassieDataSource>(), "CREATE TABLE items (id TEXT PRIMARY KEY)", ct);
+
+    static ValueTask InvalidateExternalServerAsync(CancellationToken ct) => ValueTask.FromException(
+        new InvalidOperationException("The externally managed Cassie test server must be destroyed before reuse."));
 
     static async ValueTask InitializeProjectionAsync(CassieDataSource source, CancellationToken ct)
     {

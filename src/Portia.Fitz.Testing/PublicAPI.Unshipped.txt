@@ -5,7 +5,7 @@ Cntryl.Portia.Fitz.Testing.FitzTestLease.DisposeAsync() -> System.Threading.Task
 Cntryl.Portia.Fitz.Testing.FitzTestLease.Realm.get -> string!
 Cntryl.Portia.Fitz.Testing.FitzTestPool
 Cntryl.Portia.Fitz.Testing.FitzTestPool.DisposeAsync() -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.Fitz.Testing.FitzTestPool.FitzTestPool(Cntryl.Fitz.ClientConfig! config, int capacity) -> void
+Cntryl.Portia.Fitz.Testing.FitzTestPool.FitzTestPool(int capacity, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Fitz.Testing.FitzTestBroker!>>! start) -> void
 Cntryl.Portia.Fitz.Testing.FitzTestPool.RentAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Fitz.Testing.FitzTestLease!>
 Cntryl.Portia.Fitz.Testing.FitzBrokerLease
 Cntryl.Portia.Fitz.Testing.FitzBrokerLease.Config.get -> Cntryl.Fitz.ClientConfig!

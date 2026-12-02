@@ -1,8 +1,12 @@
 #nullable enable
 *REMOVED*static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassieProjection<TProjector, TRepository>(this Cntryl.Portia.PortiaBuilder! builder, string! name, Cntryl.Portia.WorkloadScope scope, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.CassieSchemaInitialization
+Cntryl.Portia.CassieSchemaInitializationCoordinator
+Cntryl.Portia.CassieSchemaInitializationCoordinator.CassieSchemaInitializationCoordinator() -> void
+Cntryl.Portia.CassieSchemaInitializationCoordinator.Dispose() -> void
+Cntryl.Portia.CassieSchemaInitializationCoordinator.DisposeAsync() -> System.Threading.Tasks.ValueTask
 static Cntryl.Portia.CassieSchemaInitialization.InitializeCassieSchemasAsync(this System.IServiceProvider! services, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassieSchema(this Cntryl.Portia.PortiaBuilder! builder, string! name, System.Func<System.IServiceProvider!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! initialize, params string![]! dependencies) -> Cntryl.Portia.PortiaBuilder!
+static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassieSchema(this Cntryl.Portia.PortiaBuilder! builder, string! name, string! contract, System.Func<System.IServiceProvider!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! initialize, params string![]! dependencies) -> Cntryl.Portia.PortiaBuilder!
 static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassieProjection<TProjector, TRepository>(this Cntryl.Portia.PortiaBuilder! builder, string! name, Cntryl.Portia.WorkloadScope scope, string! schemaName, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
 *REMOVED*Cntryl.Portia.CassieProjectionDatabase.CassieProjectionDatabase(Cntryl.Cassie.Connection.CassieDataSource! dataSource, string! checkpointTable = "portia_projection_checkpoints") -> void
 *REMOVED*static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassie(this Cntryl.Portia.PortiaBuilder! builder, string! connectionString, string! checkpointTable = "portia_projection_checkpoints") -> Cntryl.Portia.PortiaBuilder!

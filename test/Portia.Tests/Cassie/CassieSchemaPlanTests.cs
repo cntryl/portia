@@ -13,7 +13,7 @@ public sealed class CassieSchemaPlanTests
         var services = new ServiceCollection();
         _ = services.AddPortia()
             .AddCassie("Host=127.0.0.1;Port=1;Database=postgres;Username=root")
-            .AddCassieSchema("orders", NoOp, "shared");
+            .AddCassieSchema("orders", "v1", NoOp, "shared");
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -31,8 +31,8 @@ public sealed class CassieSchemaPlanTests
         // Arrange
         CassieSchemaRegistration[] registrations =
         [
-            new("orders", NoOp, ["shared"]),
-            new("shared", NoOp, [])
+            new("orders", "v1", NoOp, ["shared"]),
+            new("shared", "v1", NoOp, [])
         ];
 
         // Act
@@ -62,7 +62,7 @@ public sealed class CassieSchemaPlanTests
     public void ShouldRejectCycleGivenSchemaDependencies()
     {
         // Arrange
-        CassieSchemaRegistration[] registrations = [new("orders", NoOp, ["shared"]), new("shared", NoOp, ["orders"])];
+        CassieSchemaRegistration[] registrations = [new("orders", "v1", NoOp, ["shared"]), new("shared", "v1", NoOp, ["orders"])];
 
         // Act
         var failure = Record.Exception(() => CassieSchemaPlan.Create(registrations, ["orders"]));
@@ -77,7 +77,7 @@ public sealed class CassieSchemaPlanTests
     public void ShouldRejectDuplicateSchemaGivenRegistrations()
     {
         // Arrange
-        CassieSchemaRegistration[] registrations = [new("orders", NoOp, []), new("orders", NoOp, [])];
+        CassieSchemaRegistration[] registrations = [new("orders", "v1", NoOp, []), new("orders", "v1", NoOp, [])];
 
         // Act
         var failure = Record.Exception(() => CassieSchemaPlan.Create(registrations, ["orders"]));

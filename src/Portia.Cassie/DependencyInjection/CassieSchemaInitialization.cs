@@ -13,14 +13,16 @@ public static class CassieSchemaInitialization
     public static async ValueTask InitializeCassieSchemasAsync(this IServiceProvider services, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(services);
-        await services.GetRequiredService<CassieSchemaInitializer>().InitializeAsync(ct).ConfigureAwait(false);
+        var database = services.GetRequiredService<CassieProjectionDatabase>();
+        var coordinator = services.GetRequiredService<CassieSchemaInitializationCoordinator>();
+        await coordinator.InitializeAsync(services, database, ct).ConfigureAwait(false);
     }
 }
 
-// A host and its fixture can both request initialization. Serialize those requests and publish
-// readiness only after every callback and its scope have completed successfully. A failure stays
-// retryable; application initializers must tolerate retry after partial progress.
-sealed class CassieSchemaInitializer(IServiceProvider services, CassieProjectionDatabase database) : IDisposable, IAsyncDisposable
+/// <summary>Shares one initialized Cassie schema plan across host service providers.</summary>
+/// <remarks>Share an instance only among providers for the same database, checkpoint table,
+/// and schema registrations. The owner must keep it alive until every provider has stopped.</remarks>
+public sealed class CassieSchemaInitializationCoordinator : IDisposable, IAsyncDisposable
 {
     readonly object _gate = new();
     readonly SemaphoreSlim _initialization = new(1, 1);
@@ -30,8 +32,16 @@ sealed class CassieSchemaInitializer(IServiceProvider services, CassieProjection
     bool _initialized;
     bool _stopping;
     Task? _disposal;
+    string? _connectionString;
+    string? _checkpointTable;
+    CassieSchemaRegistration[]? _registrations;
 
-    public async ValueTask InitializeAsync(CancellationToken ct)
+    /// <summary>Creates an unbound schema initialization coordinator.</summary>
+    public CassieSchemaInitializationCoordinator()
+    {
+    }
+
+    internal async ValueTask InitializeAsync(IServiceProvider services, CassieProjectionDatabase database, CancellationToken ct)
     {
         lock (_gate)
         {
@@ -49,11 +59,18 @@ sealed class CassieSchemaInitializer(IServiceProvider services, CassieProjection
                 lock (_gate)
                     ObjectDisposedException.ThrowIf(_stopping, this);
 
-                if (_initialized)
-                    return;
-
                 var plan = CassieSchemaPlan.Create(services.GetServices<CassieSchemaRegistration>(),
                     services.GetServices<CassieSchemaRequirement>().Select(static requirement => requirement.Name));
+
+                var registrations = plan.OrderBy(static registration => registration.Name, StringComparer.Ordinal).ToArray();
+                Bind(database, registrations);
+
+                if (_initialized)
+                {
+                    await database.UseInitializedMetadataAsync(linked.Token).ConfigureAwait(false);
+                    return;
+                }
+
                 await database.InitializeAsync(linked.Token).ConfigureAwait(false);
 
                 await using (var scope = services.CreateAsyncScope())
@@ -71,7 +88,7 @@ sealed class CassieSchemaInitializer(IServiceProvider services, CassieProjection
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && _shutdown.IsCancellationRequested)
         {
-            throw new ObjectDisposedException(nameof(CassieSchemaInitializer));
+            throw new ObjectDisposedException(nameof(CassieSchemaInitializationCoordinator));
         }
         finally
         {
@@ -85,6 +102,36 @@ sealed class CassieSchemaInitializer(IServiceProvider services, CassieProjection
         }
     }
 
+    void Bind(CassieProjectionDatabase database, CassieSchemaRegistration[] registrations)
+    {
+        if (_registrations is null)
+        {
+            _connectionString = database.DataSource.ConnectionString;
+            _checkpointTable = database.CheckpointTable;
+            _registrations = registrations;
+            return;
+        }
+
+        if (!string.Equals(_connectionString, database.DataSource.ConnectionString, StringComparison.Ordinal)
+            || !string.Equals(_checkpointTable, database.CheckpointTable, StringComparison.Ordinal)
+            || _registrations.Length != registrations.Length)
+            throw new InvalidOperationException("The Cassie schema coordinator is already bound to a different database or schema plan.");
+
+        for (var index = 0; index < registrations.Length; index++)
+        {
+            var previous = _registrations[index];
+            var current = registrations[index];
+
+            if (!string.Equals(previous.Name, current.Name, StringComparison.Ordinal)
+                || !string.Equals(previous.Contract, current.Contract, StringComparison.Ordinal)
+                || !previous.Initialize.Equals(current.Initialize)
+                || !previous.Dependencies.SequenceEqual(current.Dependencies, StringComparer.Ordinal))
+                throw new InvalidOperationException("The Cassie schema coordinator is already bound to a different database or schema plan.");
+        }
+    }
+
+    /// <summary>Cancels new initialization and waits for active callers to finish.</summary>
+    /// <returns>A task that completes when the coordinator is no longer in use.</returns>
     public ValueTask DisposeAsync()
     {
         GC.SuppressFinalize(this);
@@ -105,6 +152,7 @@ sealed class CassieSchemaInitializer(IServiceProvider services, CassieProjection
         }
     }
 
+    /// <summary>Cancels new initialization and waits for active callers to finish.</summary>
     public void Dispose()
     {
         DisposeAsync().AsTask().GetAwaiter().GetResult();
