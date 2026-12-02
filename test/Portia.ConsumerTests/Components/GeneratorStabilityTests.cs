@@ -27,7 +27,7 @@ public sealed class GeneratorStabilityTests
                           public sealed record Changed(int Value) : DomainEvent;
                           public sealed class Account(Uuid id) : Aggregate(id, new EventStreamAddress("r", "a", id.ToString()));
                           [RequestRoute("*", "app", "thing", "get")][Discriminator("app.get", 1)]
-                          public sealed record GetThing(Guid Id, decimal Limit = 1.5m) : IRequest<List<Changed>>, ICallable;
+                          public sealed record GetThing(Guid Id, decimal Limit = 1.5m) : IRequest<List<Changed>>, ICallable, IReadOnlyRequest;
                           public sealed class GetThingHandler : IRequestHandler<GetThing, List<Changed>>
                           {
                               public async ValueTask<Result<List<Changed>>> HandleAsync(IRequestContext<GetThing> context, CancellationToken ct)
@@ -96,15 +96,14 @@ public sealed class GeneratorStabilityTests
     ];
 
     /// <summary>
-    ///     Generators report every error the build needs to be sound, so a build that skips analyzers still fails;
-    ///     analyzers report only the design warnings.
+    ///     The stability corpus runs every shipped generator, analyzer, and suppressor.
     /// </summary>
     [Fact]
     public void ShouldCoverEveryGeneratorAndAnalyzerGivenCurrentAssemblies()
     {
         // Arrange
         const int expectedGenerators = 7;
-        const int expectedAnalyzers = 9;
+        const int expectedAnalyzers = 10;
 
         // Act
         var generators = AllGenerators();

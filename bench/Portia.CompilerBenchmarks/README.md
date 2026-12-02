@@ -12,7 +12,7 @@ dotnet bench/Portia.CompilerBenchmarks/bin/Release/net11.0/Portia.CompilerBenchm
 dotnet bench/Portia.CompilerBenchmarks/bin/Release/net11.0/Portia.CompilerBenchmarks.dll verify --size small
 ```
 
-Verification covers the shipped eight generators, seven analyzers and three code-fix providers.
+Verification covers seven Portia generators, eight analyzers and two code-fix providers.
 The manifest includes representative application requests, generator edits and isolated generators, analyzer compilation
 and document requests, nine code-fix actions with six stages each, and eight project Fix All cases.
 The newer contract metadata path has a description edit and a `PORTIA031` activation control.
