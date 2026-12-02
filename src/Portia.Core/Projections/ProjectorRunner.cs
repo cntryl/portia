@@ -95,7 +95,7 @@ public sealed class ProjectorRunner(IDomainEventReader reader)
 
             source.Checkpoint = checkpoint;
             session?.EnsureRecoveryCompleted(checkpoint);
-            return new ProjectionPassResult(checkpoint, budgetExhausted && checkpoint != startingCheckpoint);
+            return new ProjectionPassResult(checkpoint, budgetExhausted && checkpoint != startingCheckpoint, processed);
         }
         catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
         {

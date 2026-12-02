@@ -1,4 +1,17 @@
 #nullable enable
+Cntryl.Portia.Testing.TestProcessorRunner
+Cntryl.Portia.Testing.TestProcessorRunOptions
+Cntryl.Portia.Testing.TestProcessorRunOptions.TestProcessorRunOptions() -> void
+Cntryl.Portia.Testing.TestProcessorRunOptions.MaxPasses.get -> int
+Cntryl.Portia.Testing.TestProcessorRunOptions.MaxPasses.set -> void
+Cntryl.Portia.Testing.TestProcessorRunOptions.MaxEvents.get -> int
+Cntryl.Portia.Testing.TestProcessorRunOptions.MaxEvents.set -> void
+Cntryl.Portia.Testing.TestProcessorRunOptions.Timeout.get -> System.TimeSpan
+Cntryl.Portia.Testing.TestProcessorRunOptions.Timeout.set -> void
+Cntryl.Portia.Testing.TestProcessorRunResult
+Cntryl.Portia.Testing.TestProcessorRunResult.Passes.get -> int
+Cntryl.Portia.Testing.TestProcessorRunResult.EventsProcessed.get -> int
+static Cntryl.Portia.Testing.TestProcessorRunner.RunUntilIdleAsync(this System.IServiceProvider! services, System.Collections.Generic.IReadOnlyCollection<Cntryl.Portia.TenantId>! tenants, Cntryl.Portia.Testing.TestProcessorRunOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.TestProcessorRunResult!>
 Cntryl.Portia.Testing.TestSuiteBudget
 Cntryl.Portia.Testing.TestSuiteBudget.TestSuiteBudget(int capacity) -> void
 Cntryl.Portia.Testing.TestSuiteBudget.AcquireAsync(string! holder, System.TimeSpan timeout, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.IAsyncDisposable!>

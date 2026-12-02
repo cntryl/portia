@@ -21,6 +21,21 @@ EventAssert.Equal([new CriteriaRevised(["a", "b"])], scenario.PendingEvents);
 For real Cassie and Fitz services, see [parallel integration testing with xUnit v3](parallel-integration-testing.md)
 for shared fixtures, bounded leases, isolation, and cleanup.
 
+For a composition using `InMemoryEventStore`, `RunUntilIdleAsync` runs registered global workloads
+and the selected tenant workloads through their actual checkpoints until a full round processes no
+events. Stop hosted workers before using it:
+
+```csharp
+var result = await services.RunUntilIdleAsync(
+    [new TenantId("acme")],
+    new TestProcessorRunOptions { MaxPasses = 100, MaxEvents = 10_000 },
+    cancellationToken);
+```
+
+The event limit counts source events processed by each workload. A processor failure is surfaced
+instead of advancing progress on its behalf. The timeout depends on processors honoring cancellation;
+this helper does not manufacture a business outcome for an unresolved operation.
+
 ## Aggregates
 
 Give history as plain events and run an operation the way a handler would. Portia attaches metadata to bare
