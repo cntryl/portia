@@ -186,6 +186,7 @@ public sealed partial class CassieProjectionIntegrationTests
         var disposal = provider.DisposeAsync().AsTask();
         var disposedWhileActive = disposal.IsCompleted;
         Exception? waitingFailure;
+
         try
         {
             waitingFailure = await Record.ExceptionAsync(() => waiting);
