@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace Cntryl.Portia;
 
 /// <summary>Revocation observes terminal faults and cancels dependent siblings together.</summary>
@@ -240,8 +242,10 @@ public sealed class FleetLifecycleTests
         var c = new WorkloadIdentity("c");
         var terminalFailure = new WorkloadFailureException(a, 1, new IOException("terminal"));
         WorkloadIdentity[] snapshot = terminal ? [a, b, c] : [b, c];
-        var tokens = new Dictionary<WorkloadIdentity, CancellationToken>();
-        var registrations = new List<CancellationTokenRegistration>();
+        var tokens = new ConcurrentDictionary<WorkloadIdentity, CancellationToken>();
+        var registrations = new ConcurrentBag<CancellationTokenRegistration>();
+        var firstReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var firstCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var secondCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // The next reconciliation must observe the completed fault, not race its queued continuation.
@@ -261,6 +265,7 @@ public sealed class FleetLifecycleTests
             // before CancelAsync invokes the application's callback.
 
             registrations.Add(ct.Register(() => (id == b ? firstCancelled : secondCancelled).TrySetResult()));
+            _ = (id == b ? firstReady : secondReady).TrySetResult();
 
             try
             {
@@ -275,6 +280,8 @@ public sealed class FleetLifecycleTests
                 await secondCancelled.Task;
         }, lifetime.Token);
         var openingDelay = await clock.WaitForDelayAsync(lifetime.Token);
+        await Task.WhenAll(firstReady.Task, secondReady.Task)
+            .WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
         var bothCancelled = false;
         Exception? failure = null;
 
