@@ -209,6 +209,43 @@ jobs:
           --no-build
           --filter-trait "Category=CassieIntegration"
 
+  cassie_projection_qualification:
+    name: Cassie projection qualification (Linux arm64)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Authenticate test container pulls
+        shell: bash
+        run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Prepare the exact probe and server image
+        shell: bash
+        run: |
+          docker pull ghcr.io/cntryl/cassie@sha256:b1c45d2d5d24f8362281f8880f4f20756ccd66debe5117973bf5c90e0f6b8eb9
+          dotnet publish bench/Portia.CassieQualification/Portia.CassieQualification.csproj \
+            --configuration Release --output artifacts/cassie-qualification-probe
+
+      - name: Run matched cases and A/A calibration
+        shell: bash
+        run: bash scripts/qualify-cassie-projection.sh "$PWD/artifacts/cassie-qualification-probe" "$PWD/artifacts/cassie-qualification"
+
+      - name: Preserve qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: cassie-projection-${{ github.sha }}
+          path: artifacts/cassie-qualification
+          if-no-files-found: warn
+
   packed_consumers:
     name: Packed consumer smoke
     runs-on: ubuntu-latest

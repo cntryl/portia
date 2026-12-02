@@ -408,6 +408,12 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
             return await command.ExecuteScalarAsync(ct) as string;
         }
 
+        public async ValueTask<long> ReadBackendIdAsync(CancellationToken ct = default)
+        {
+            await using var command = CreateCommand("SELECT pg_backend_pid()");
+            return Convert.ToInt64(await command.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
+        }
+
         public async ValueTask<string?> ReadValueAsync(CheckpointIdentity identity, CancellationToken ct = default)
         {
             await using var read = await OpenReadAsync(ct);

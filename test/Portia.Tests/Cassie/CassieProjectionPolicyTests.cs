@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using Cntryl.Cassie.Connection;
 using Cntryl.Cassie.Diagnostics;
 
 namespace Cntryl.Portia;
@@ -8,6 +9,108 @@ namespace Cntryl.Portia;
 /// <summary>Tests the Cassie provider's per-batch write behavior.</summary>
 public sealed partial class CassieProjectionIntegrationTests
 {
+    /// <summary>The replayable declaration does not leak to the next use of the same pooled connection.</summary>
+    /// <param name="commit">Whether the first batch commits instead of rolling back.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ShouldRestoreDefaultModeGivenReusedReplayableConnection(bool commit)
+    {
+        // Arrange
+        await using var database = await Database.OpenAsync();
+        var settings = new CassieConnectionStringBuilder(database.Source.ConnectionString) { MaxPoolSize = 1 };
+        await using var source = new CassieDataSource(settings.ConnectionString);
+        using var replayable = new CassieProjectionDatabase(source, database.Checkpoints, CassieProjectionWritePolicy.Replayable);
+        using var defaultPolicy = new CassieProjectionDatabase(source, database.Checkpoints, CassieProjectionWritePolicy.CassieDefault);
+        var identity = Identity("pooled-" + Uuid.CreateVersion4());
+        var next = new ProjectionCheckpoint(new EventCursor("1"));
+        string? firstMode;
+        string? secondMode;
+        long firstBackend;
+        long secondBackend;
+
+        // Act
+        await using (var repository = new AccountRepository(replayable, database.Accounts))
+        await using (var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start),
+                         TestContext.Current.CancellationToken))
+        {
+            firstMode = await repository.ReadWriteModeAsync(TestContext.Current.CancellationToken);
+            firstBackend = await repository.ReadBackendIdAsync(TestContext.Current.CancellationToken);
+
+            if (commit)
+                await batch.CommitAsync(next, TestContext.Current.CancellationToken);
+        }
+
+        await using (var repository = new AccountRepository(defaultPolicy, database.Accounts))
+        await using (var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, commit ? next : ProjectionCheckpoint.Start),
+                         TestContext.Current.CancellationToken))
+        {
+            secondMode = await repository.ReadWriteModeAsync(TestContext.Current.CancellationToken);
+            secondBackend = await repository.ReadBackendIdAsync(TestContext.Current.CancellationToken);
+        }
+
+        // Assert
+        Assert.Equal(firstBackend, secondBackend);
+        Assert.Equal("replayable", firstMode);
+        Assert.Equal("default", secondMode);
+    }
+
+    /// <summary>Retained Fitz events rebuild replayable projection rows and checkpoints after total projection loss.</summary>
+    [Fact]
+    public async Task ShouldRebuildReplayableProjectionGivenRetainedEventsAfterLoss()
+    {
+        // Arrange
+        await using var client = await broker.CreateClientAsync();
+        var events = new FitzEventStore(client.Stream, TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueChanged>(1, "test.value.changed").Register<ValueIncremented>(1, "test.value.incremented")));
+        var realm = "replay-loss-" + Uuid.CreateVersion4();
+        var identity = Identity(realm);
+        var account = Uuid.CreateVersion4();
+        DomainEvent[] changes = [new ValueChanged(500), new ValueIncremented(125)];
+
+        for (var index = 0; index < changes.Length; index++)
+            changes[index].AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), account, (ulong)index + 1,
+                DateTimeOffset.UtcNow));
+
+        await events.AppendAsync(new EventStreamAddress(realm, "accounts", account.ToString()), 0, changes,
+            TestContext.Current.CancellationToken);
+        var sourceTail = await events.GetTailCursorAsync(identity.Pattern, TestContext.Current.CancellationToken);
+        ProjectionCheckpoint originalCheckpoint;
+        AccountReadModel? originalRow;
+
+        await using (var original = await Database.OpenAsync())
+        {
+            using var persistence = new CassieProjectionDatabase(original.Source, original.Checkpoints, CassieProjectionWritePolicy.Replayable);
+            await using var repository = new AccountRepository(persistence, original.Accounts);
+            originalCheckpoint = await new ProjectorRunner(events).RunAsync(Adapt(repository, identity), ProjectionCheckpoint.Start,
+                ct: TestContext.Current.CancellationToken);
+            originalRow = await repository.GetAsync(identity, account.ToString(), TestContext.Current.CancellationToken);
+        }
+
+        // Act
+        await using var recovered = await Database.OpenAsync();
+        using var recoveredPersistence = new CassieProjectionDatabase(recovered.Source, recovered.Checkpoints, CassieProjectionWritePolicy.Replayable);
+        await using var recoveredRepository = new AccountRepository(recoveredPersistence, recovered.Accounts);
+        var beforeCheckpoint = await recoveredRepository.LoadCheckpointAsync(identity, TestContext.Current.CancellationToken);
+        var beforeRow = await recoveredRepository.GetAsync(identity, account.ToString(), TestContext.Current.CancellationToken);
+        var replayed = await new ProjectorRunner(events).RunAsync(Adapt(recoveredRepository, identity), beforeCheckpoint,
+            ct: TestContext.Current.CancellationToken);
+        var resumed = await new ProjectorRunner(events).RunAsync(Adapt(recoveredRepository, identity), replayed,
+            ct: TestContext.Current.CancellationToken);
+        var recoveredCheckpoint = await recoveredRepository.LoadCheckpointAsync(identity, TestContext.Current.CancellationToken);
+        var recoveredRow = await recoveredRepository.GetAsync(identity, account.ToString(), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(sourceTail, originalCheckpoint.Cursor);
+        Assert.Equal(new AccountReadModel(account.ToString(), 625), originalRow);
+        Assert.Equal(ProjectionCheckpoint.Start, beforeCheckpoint);
+        Assert.Null(beforeRow);
+        Assert.Equal(sourceTail, replayed.Cursor);
+        Assert.Equal(replayed, resumed);
+        Assert.Equal(replayed, recoveredCheckpoint);
+        Assert.Equal(originalRow, recoveredRow);
+    }
+
     /// <summary>Concurrent first batches cannot both publish the same starting checkpoint.</summary>
     [Fact]
     public async Task ShouldFenceConcurrentFirstBatchesGivenSameCheckpoint()
