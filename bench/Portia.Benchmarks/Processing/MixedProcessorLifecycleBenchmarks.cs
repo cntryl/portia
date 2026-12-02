@@ -352,7 +352,6 @@ sealed partial class MixedBatchProjector(MixedProjectionStore store)
     }
 }
 
-[PortiaJsonContext]
 [JsonSerializable(typeof(MixedMatched))]
 [JsonSerializable(typeof(MixedDerived))]
 [JsonSerializable(typeof(MixedUnmatched))]

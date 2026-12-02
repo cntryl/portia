@@ -10,15 +10,12 @@ static class GeneratorChecks
     {
         var fixture = CompilerFixture.Create("minimal");
         var compilation = fixture.Compilation;
-        var context =
-            compilation.SyntaxTrees.Single(tree =>
-                tree.FilePath.EndsWith("/JsonContext0.cs", StringComparison.Ordinal));
         var request =
             compilation.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("/Command0.cs", StringComparison.Ordinal));
         var invalid = CSharpSyntaxTree.ParseText(request.GetText().ToString().Replace("Range(0, 100)",
                 "Range(typeof(int), \"0\", \"100\")", StringComparison.Ordinal), CompilerHost.ParseOptions,
             request.FilePath, Encoding.UTF8);
-        compilation = compilation.RemoveSyntaxTrees(context).ReplaceSyntaxTree(request, invalid).AddSyntaxTrees(
+        compilation = compilation.ReplaceSyntaxTree(request, invalid).AddSyntaxTrees(
             CSharpSyntaxTree.ParseText("""
                                        using System.Threading; using System.Threading.Tasks; using Cntryl.Portia;
                                        namespace Bench.Core.Features.Work;
@@ -33,7 +30,7 @@ static class GeneratorChecks
         if (result.Results.Any(item => item.Exception is not null))
             throw new InvalidOperationException("Generator diagnostic control threw an exception.");
 
-        Verification.Coverage(["PORTIA015", "PORTIA025", "PORTIA031"],
+        Verification.Coverage(["PORTIA015", "PORTIA031"],
             result.Diagnostics.Where(item => item.Severity == DiagnosticSeverity.Error).Select(item => item.Id)
                 .Distinct());
         var baseline = CompilerHost.Driver(tracking: true).RunGenerators(fixture.Compilation);

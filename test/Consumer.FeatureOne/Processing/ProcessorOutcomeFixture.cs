@@ -187,6 +187,5 @@ public static partial class ProcessorOutcomeFixture
     }
 }
 
-[PortiaJsonContext]
 [JsonSerializable(typeof(ProcessorOutcomeFixture.Changed))]
 sealed partial class ProcessorOutcomeJson : JsonSerializerContext;

@@ -4,6 +4,50 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.18.0
+
+JSON needs no boilerplate. Portia generates System.Text.Json metadata for every type an application serializes, so
+applications declare no `JsonSerializerContext`, no `[JsonSerializable]` list and no JSON registration, and the same
+metadata serves JIT and NativeAOT. See [JSON and NativeAOT](docs/native-aot.md).
+
+### Added
+
+- Every record, record struct, enum, Portia contract (requests, results, stream items, `[Discriminator]` types) and
+  data-shaped class an assembly declares gets generated metadata, with everything its members reach: nested types,
+  arrays, nullable values, closed generics, standard collections and their interfaces, `IAsyncEnumerable<T>`, and
+  converter-backed types with their element arrays. Requests an application dispatches and contracts it references
+  from assemblies without Portia's generator are described by the referencing assembly.
+- Every System.Text.Json attribute is honored, and the metadata behaves as reflection-based System.Text.Json does with
+  the same options, down to byte-identical output and identical error messages: names, every ignore condition,
+  `required` and `[JsonRequired]`, constructors, public and non-public `[JsonInclude]`, type and member converters
+  (factories and nullable members included), polymorphism, property order, number handling, populate, extension data,
+  unmapped-member handling, nullable annotations with `[AllowNull]`/`[DisallowNull]`/`[MaybeNull]`/`[NotNull]`,
+  constructor defaults, init-only and private setters, fields and structs.
+- Reflection-based `JsonSerializer` calls on a type known at compile time (`Serialize`, `Deserialize`, the stream,
+  `Utf8JsonWriter`/`Utf8JsonReader` and `IAsyncEnumerable<T>` overloads, `JsonElement.Deserialize<T>()`) and the
+  `System.Net.Http.Json` helpers are redirected to generated metadata, keeping each API's defaults; their IL2026 and
+  IL3050 warnings are suppressed at exactly those calls.
+- Generated fast-path writers: with Portia's contract options, or System.Text.Json's defaults, serialization performs
+  and allocates like System.Text.Json's own generated fast path. Other options write from the metadata with the same
+  output.
+- `PortiaJsonMetadata.For<T>(options)` returns generated metadata for APIs that take a `JsonTypeInfo<T>`, and
+  `PortiaJsonMetadata.Resolver` composes generated metadata into an application's own options (for example with
+  `WithAddedModifier`).
+
+### Changed
+
+- Portia's contract options are served by one Portia `JsonSerializerContext`, which carries contract facts for
+  validation, OpenAPI and MCP. Contract facts are generated once, beside each type's metadata.
+- A contracts project of about 4,500 types compiles in about a third of the time it took with source-generated
+  contexts, with less than a tenth of the generated code.
+
+### Removed
+
+- `[PortiaJsonContext]`, `PortiaJsonRootAttribute`, `PortiaBuilder.AddGeneratedJsonContext`, `PortiaBuilder.AddGeneratedContractMetadata`, `PORTIA025` (unregistered
+  JSON root), `PORTIA030` (unsupported JSON context) and the code fix that added `[JsonSerializable]` entries. Delete
+  application JSON contexts that existed for Portia; a `JsonSerializerContext` kept for the application's own options
+  still works, and calls that pass it are not intercepted.
+
 ## 0.17.4
 
 ### Added

@@ -27,7 +27,10 @@ sealed class PortiaJsonComposer
         foreach (var factory in _contexts)
             options.TypeInfoResolverChain.Add(factory(new JsonSerializerOptions(options)));
 
-        options.TypeInfoResolver = new PortiaJsonDescriptionResolver(options.TypeInfoResolver!, contracts);
+        // Every assembly's generated metadata registers itself when the assembly loads.
+        options.TypeInfoResolverChain.Add(Generated.PortiaJson.Resolver);
+
+        _ = new PortiaJsonDescriptionResolver(options, contracts);
         options.MakeReadOnly();
 
         var missing = _roots.Where(type => !options.TryGetTypeInfo(type, out _))

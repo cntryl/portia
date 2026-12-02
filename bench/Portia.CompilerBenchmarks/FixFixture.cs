@@ -12,7 +12,7 @@ namespace Cntryl.Portia.CompilerBenchmarks;
 sealed class FixFixture : IDisposable
 {
     public static readonly string[] Names =
-        ["split", "rename", "namespace", "version", "json-create", "json-add", "partial", "reactor", "containers"];
+        ["split", "rename", "namespace", "version", "partial", "reactor", "containers"];
 
     public AdhocWorkspace Workspace { get; } = new();
     public Document Document { get; private set; } = null!;
@@ -41,8 +41,6 @@ sealed class FixFixture : IDisposable
                 "namespace" => "namespace Old; public record Price(int Amount);",
                 "version" =>
                     "using Cntryl.Portia; namespace Bench.Core.Features.Work.Models; [Discriminator(\"work.price\")] public sealed record Price : DomainEvent;",
-                "json-create" or "json-add" =>
-                    "using Cntryl.Portia; using Microsoft.Extensions.DependencyInjection; namespace App; [RequestRoute(\"app\", \"bench\", \"query\", \"run\")][Discriminator(\"bench.query\", 1)] public sealed record Query : IRequest, ICallable; public static class Composition { public static void Add(IServiceCollection services) => services.AddPortia().RegisterDynamicRequest<Query>(); }",
                 "partial" or "reactor" =>
                     "using Cntryl.Portia; public sealed class Projection : Projector, IProjectorHandler<Changed> { public Projection() : base(null!, EventStreamPattern.ForPattern(\"events\")) { } public System.Threading.Tasks.ValueTask<Result> HandleAsync(IProjectorContext<Changed> context, System.Threading.CancellationToken ct) => System.Threading.Tasks.ValueTask.FromResult(Result.Success); } [Discriminator(\"bench.changed\", 1)] public sealed record Changed : DomainEvent;",
                 "containers" =>
@@ -54,8 +52,7 @@ sealed class FixFixture : IDisposable
                 source = source.Replace("Projection", "Reaction", StringComparison.Ordinal)
                     .Replace("Projector", "Reactor", StringComparison.Ordinal);
 
-            fixture.Provider = name.StartsWith("json-", StringComparison.Ordinal) ? new JsonMetadataCodeFixProvider()
-                : name is "partial" or "reactor" or "containers" ? new PartialProcessorCodeFixProvider()
+            fixture.Provider = name is "partial" or "reactor" or "containers" ? new PartialProcessorCodeFixProvider()
                 : new ApplicationStructureCodeFixProvider();
             fixture.ExpectedKey = name switch
             {
@@ -63,8 +60,6 @@ sealed class FixFixture : IDisposable
                 "rename" => "Portia.RenameApplicationFile",
                 "namespace" => "Portia.SyncApplicationNamespace",
                 "version" => "Portia.ExplicitSchemaVersion",
-                "json-create" => "Portia.CreateJsonContext",
-                "json-add" => "json-add",
                 "partial" or "reactor" => "Portia.MakeProcessorPartial",
                 "containers" => "Portia.MakeContainersPartial",
                 _ => throw new InvalidOperationException()
@@ -102,24 +97,6 @@ sealed class FixFixture : IDisposable
                 }
             }
 
-
-            if (name is "version" or "partial" or "reactor" or "containers")
-            {
-                var rootType = name == "version" ? "Bench.Core.Features.Work.Models.Price" : "Changed";
-                var roots = string.Concat(Enumerable.Range(0, fixAll ? count : 1).Select(i =>
-                    $"[JsonSerializable(typeof(global::{rootType}{(i == 0 ? "" : i.ToString(System.Globalization.CultureInfo.InvariantCulture))}))]"));
-                project = project.AddDocument("FixtureJsonContext.cs",
-                        SourceText.From(
-                            $"using Cntryl.Portia; using System.Text.Json.Serialization; [PortiaJsonContext]{roots} internal sealed partial class FixtureJsonContext : JsonSerializerContext;"))
-                    .Project;
-            }
-
-
-            if (name == "json-add")
-                project = project.AddDocument("AppJsonContext.cs",
-                        SourceText.From(
-                            "using Cntryl.Portia; using System.Text.Json.Serialization; namespace App; [PortiaJsonContext][JsonSerializable(typeof(int))] internal sealed partial class AppJsonContext : JsonSerializerContext;"))
-                    .Project;
 
             if (name == "namespace")
             {
@@ -163,7 +140,6 @@ sealed class FixFixture : IDisposable
             "rename" => "PORTIA201",
             "namespace" => "PORTIA202",
             "version" => "PORTIA210",
-            "json-create" or "json-add" => "PORTIA025",
             "partial" => "PORTIA002",
             "reactor" => "PORTIA005",
             "containers" => "PORTIA015",
@@ -198,14 +174,12 @@ sealed class FixFixture : IDisposable
 
     public async Task<CodeAction> DiscoverAsync(CancellationToken ct = default)
     {
+        // A canceled request must not run, whether or not the provider happens to observe the token itself.
+        ct.ThrowIfCancellationRequested();
         var actions = new List<CodeAction>();
         await Provider.RegisterCodeFixesAsync(new CodeFixContext(Document, Diagnostic,
             (action, _) => actions.Add(action), ct)).ConfigureAwait(false);
-        var keys = actions.Select(action =>
-            Name == "json-add" && action.EquivalenceKey?.StartsWith("Portia.AddJsonRoot.", StringComparison.Ordinal) ==
-            true
-                ? "json-add"
-                : action.EquivalenceKey ?? "");
+        var keys = actions.Select(action => action.EquivalenceKey ?? "");
         Verification.Actions([ExpectedKey], keys);
         return actions.Single();
     }
@@ -231,7 +205,6 @@ sealed class FixFixture : IDisposable
             "namespace" => !text.Contains("Old.Price", StringComparison.Ordinal) &&
                            text.Contains("namespace Bench.Core.Features.Work.Models", StringComparison.Ordinal),
             "version" => text.Contains("\"work.price\", version: 1", StringComparison.Ordinal),
-            "json-create" or "json-add" => text.Contains("typeof(global::App.Query)", StringComparison.Ordinal),
             "partial" => text.Contains("partial class Projection", StringComparison.Ordinal),
             "reactor" => text.Contains("partial class Reaction", StringComparison.Ordinal),
             "containers" => text.Contains("partial class Outer", StringComparison.Ordinal),
@@ -259,7 +232,7 @@ sealed class FixFixture : IDisposable
     {
         var targetCompilation =
             (await changed.GetProject(Document.Project.Id)!.GetCompilationAsync(ct).ConfigureAwait(false))!;
-        return Name.StartsWith("json-", StringComparison.Ordinal) || Name is "partial" or "reactor" or "containers"
+        return Name is "partial" or "reactor" or "containers"
             ? CompilerHost.Driver().RunGenerators(targetCompilation, ct).GetRunResult().Diagnostics
             : await targetCompilation.WithAnalyzers(
                     [Name == "version" ? new ApplicationContractAnalyzer() : new ApplicationStructureAnalyzer()],

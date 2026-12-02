@@ -76,8 +76,6 @@ public sealed class CompilerBenchmarkHarnessTests
     }
 
     [Theory]
-    [InlineData("json-create")]
-    [InlineData("json-add")]
     [InlineData("partial")]
     [InlineData("reactor")]
     [InlineData("containers")]
@@ -132,7 +130,7 @@ public sealed class CompilerBenchmarkHarnessTests
 
         // Assert
         Assert.Null(exception);
-        Assert.Equal(18, components.Length);
+        Assert.Equal(16, components.Length);
     }
 
     [Theory]
@@ -175,8 +173,6 @@ public sealed class CompilerBenchmarkHarnessTests
     [InlineData("rename")]
     [InlineData("namespace")]
     [InlineData("version")]
-    [InlineData("json-create")]
-    [InlineData("json-add")]
     [InlineData("partial")]
     [InlineData("reactor")]
     [InlineData("containers")]

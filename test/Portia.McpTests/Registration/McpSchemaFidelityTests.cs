@@ -338,7 +338,6 @@ public sealed class McpSchemaFidelityTests
     }
 }
 
-[PortiaJsonContext]
 [JsonSerializable(typeof(McpSchemaFidelityTests.SchemaProbe))]
 [JsonSerializable(typeof(McpSchemaFidelityTests.SchemaReply))]
 [JsonSerializable(typeof(McpSchemaFidelityTests.ResolverRenamedGreeting))]

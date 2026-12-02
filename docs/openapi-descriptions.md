@@ -17,8 +17,8 @@ public sealed record ThingView(
     [property: Description("Display name.")] string Name);
 ```
 
-Portia reads literal `[Description]` text at compile time and carries it through the configured
-`[PortiaJsonContext]` contracts, including nested models and referenced context assemblies. The
+Portia reads literal `[Description]` text at compile time and carries it with each contract's generated JSON
+metadata, including nested models and contracts from referenced assemblies. The
 same attributes describe OpenAPI schemas and MCP input/output schemas. On a request type,
 `[Description]` also supplies the MCP tool description and the default OpenAPI operation description.
 

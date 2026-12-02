@@ -196,209 +196,6 @@ public sealed class GeneratorCacheModelTests
     }
 
     [Fact]
-    public void ShouldReuseJsonRootEmissionGivenDiagnosticLocationChanges()
-    {
-        // Arrange
-        const string source = """
-                              using Cntryl.Portia;
-                              using System.Text.Json.Serialization;
-                              [PortiaJsonContext]
-                              [JsonSerializable(typeof(string))]
-                              public partial class ExampleContext : JsonSerializerContext;
-                              """;
-        var options = new CSharpParseOptions(LanguageVersion.Preview);
-        var tree = CSharpSyntaxTree.ParseText(source, options, "Example.cs", cancellationToken: TestContext.Current.CancellationToken);
-        var compilation = CSharpCompilation.Create("GeneratorCache", [tree], References(),
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        GeneratorDriver driver = CSharpGeneratorDriver.Create([new JsonRootMarkerGenerator().AsSourceGenerator()],
-            parseOptions: options, driverOptions: new GeneratorDriverOptions(default, true));
-        driver = driver.RunGenerators(compilation, TestContext.Current.CancellationToken);
-        var moved = CSharpSyntaxTree.ParseText(Environment.NewLine + source, options, "Example.cs", cancellationToken: TestContext.Current.CancellationToken);
-        driver = driver.RunGenerators(compilation.ReplaceSyntaxTree(tree, moved), TestContext.Current.CancellationToken);
-
-        // Act
-        var outputs = driver.GetRunResult().Results.Single().TrackedSteps["PortiaJsonRootEmission"]
-            .SelectMany(step => step.Outputs).ToArray();
-
-        // Assert
-        Assert.NotEmpty(outputs);
-        Assert.All(outputs,
-            output => Assert.True(
-                output.Reason is IncrementalStepRunReason.Unchanged or IncrementalStepRunReason.Cached));
-
-        var changedRoot = CSharpSyntaxTree.ParseText(
-            (Environment.NewLine + source).Replace("typeof(string)", "typeof(int)", StringComparison.Ordinal),
-            options, "Example.cs", cancellationToken: TestContext.Current.CancellationToken);
-        driver = driver.RunGenerators(compilation.ReplaceSyntaxTree(tree, changedRoot), TestContext.Current.CancellationToken);
-        outputs = driver.GetRunResult().Results.Single().TrackedSteps["PortiaJsonRootEmission"]
-            .SelectMany(step => step.Outputs).ToArray();
-        Assert.Contains(outputs, output => output.Reason == IncrementalStepRunReason.Modified);
-        Assert.Contains("typeof(int)", driver.GetRunResult().GeneratedTrees.Single().ToString(),
-            StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void ShouldHoldContractMetadataOncePerContextGivenSeveralJsonRoots()
-    {
-        // Arrange
-        const string source = """
-                              using Cntryl.Portia;
-                              using System.ComponentModel.DataAnnotations;
-                              using System.Text.Json.Serialization;
-                              public sealed record First([property: Required] string Name);
-                              public sealed record Second([property: Required] string Name);
-                              public sealed record Third([property: Required] string Name);
-                              [PortiaJsonContext]
-                              [JsonSerializable(typeof(First))]
-                              [JsonSerializable(typeof(Second))]
-                              [JsonSerializable(typeof(Third))]
-                              public partial class ExampleContext : JsonSerializerContext;
-                              """;
-        var options = new CSharpParseOptions(LanguageVersion.Preview);
-        var tree = CSharpSyntaxTree.ParseText(source, options, "Example.cs",
-            cancellationToken: TestContext.Current.CancellationToken);
-        var compilation = CSharpCompilation.Create("GeneratorCache", [tree], References(),
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        GeneratorDriver driver = CSharpGeneratorDriver.Create([new JsonRootMarkerGenerator().AsSourceGenerator()],
-            parseOptions: options, driverOptions: new GeneratorDriverOptions(default, true));
-
-        // Act
-        driver = driver.RunGenerators(compilation, TestContext.Current.CancellationToken);
-        var result = driver.GetRunResult().Results.Single();
-        var contexts = result.TrackedSteps["PortiaJsonRootContexts"].SelectMany(step => step.Outputs)
-            .Select(output => output.Value).ToArray();
-        var emissions = result.TrackedSteps["PortiaJsonRootEmission"].SelectMany(step => step.Outputs)
-            .Select(output => output.Value).ToArray();
-
-        // Assert
-        // Record equality hashes every string a cache model holds, so a metadata body repeated on each
-        // root is hashed once per root: quadratic in the size of a contract project.
-        var generated = result.GeneratedSources.Single().SourceText.ToString();
-        Assert.Equal(3, generated.Split("PortiaJsonRootAttribute(").Length - 1);
-        Assert.Contains("typeof(global::Third)", generated, StringComparison.Ordinal);
-        Assert.Equal(1, Assert.Single(contexts.Select(MetadataBodies)));
-        Assert.Equal(1, Assert.Single(emissions.Select(MetadataBodies)));
-    }
-
-    [Fact]
-    public void ShouldEmitEachContextOwnMetadataGivenTwoJsonContextsSharingARoot()
-    {
-        // Arrange
-        const string source = """
-                              using Cntryl.Portia;
-                              using System.ComponentModel.DataAnnotations;
-                              using System.Text.Json.Serialization;
-                              public sealed record Shared([property: Required] string Name);
-                              public sealed record OnlyFirst([property: Required] string Name);
-                              public sealed record OnlySecond([property: Required] string Name);
-                              [PortiaJsonContext, JsonSerializable(typeof(Shared)), JsonSerializable(typeof(OnlyFirst))]
-                              public partial class FirstContext : JsonSerializerContext;
-                              [PortiaJsonContext, JsonSerializable(typeof(OnlySecond)), JsonSerializable(typeof(Shared))]
-                              public partial class SecondContext : JsonSerializerContext;
-                              """;
-
-        // Act
-        var generated = GeneratorCompilation.GeneratedSource(source, new JsonRootMarkerGenerator());
-
-        // Assert
-        var roots = generated.Split('\n').Where(line => line.StartsWith("[assembly:", StringComparison.Ordinal))
-            .Select(line => line.Split("typeof(")[1].Split(')')[0] + " in " + line.Split("typeof(")[2].Split(')')[0])
-            .ToArray();
-        Assert.Equal(
-        [
-            "global::OnlyFirst in global::FirstContext", "global::OnlySecond in global::SecondContext",
-            "global::Shared in global::FirstContext", "global::Shared in global::SecondContext"
-        ], roots);
-        var factories = generated.Split("public static class PortiaJsonContextFactory_").Skip(1).ToArray();
-        Assert.Equal(2, factories.Length);
-        Assert.Contains("new global::FirstContext(options)", factories[0], StringComparison.Ordinal);
-        Assert.Contains("typeof(global::OnlyFirst)", factories[0], StringComparison.Ordinal);
-        Assert.DoesNotContain("typeof(global::OnlySecond)", factories[0], StringComparison.Ordinal);
-        Assert.Contains("new global::SecondContext(options)", factories[1], StringComparison.Ordinal);
-        Assert.Contains("typeof(global::OnlySecond)", factories[1], StringComparison.Ordinal);
-        Assert.DoesNotContain("typeof(global::OnlyFirst)", factories[1], StringComparison.Ordinal);
-    }
-
-    // How many string slots reachable from a cache model hold generated contract metadata.
-    static int MetadataBodies(object? model)
-    {
-        switch (model)
-        {
-            case null:
-                return 0;
-            case string text:
-                return text.Contains("PortiaContractMetadata(", StringComparison.Ordinal) ? 1 : 0;
-            case System.Collections.IEnumerable items:
-                return items.Cast<object?>().Sum(MetadataBodies);
-        }
-
-        return model.GetType().Assembly != typeof(JsonRootMarkerGenerator).Assembly
-            ? 0
-            : model.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-                .Sum(field => MetadataBodies(field.GetValue(model)));
-    }
-
-    [Fact]
-    public void ShouldReuseJsonRootEmissionGivenRootAttributeReorderingWhenSemanticRootsChange()
-    {
-        // Arrange
-        const string original = """
-                                using Cntryl.Portia;
-                                using System.Text.Json.Serialization;
-                                [PortiaJsonContext]
-                                [JsonSerializable(typeof(string))]
-                                [JsonSerializable(typeof(int))]
-                                public partial class ExampleContext : JsonSerializerContext;
-                                """;
-        const string reordered = """
-                                 using Cntryl.Portia;
-                                 using System.Text.Json.Serialization;
-                                 [PortiaJsonContext]
-                                 [JsonSerializable(typeof(int))]
-                                 [JsonSerializable(typeof(string))]
-                                 public partial class ExampleContext : JsonSerializerContext;
-                                 """;
-        const string changed = """
-                               using Cntryl.Portia;
-                               using System.Text.Json.Serialization;
-                               [PortiaJsonContext]
-                               [JsonSerializable(typeof(decimal))]
-                               [JsonSerializable(typeof(string))]
-                               public partial class ExampleContext : JsonSerializerContext;
-                               """;
-        var options = new CSharpParseOptions(LanguageVersion.Preview);
-        var tree = CSharpSyntaxTree.ParseText(original, options, "Example.cs",
-            cancellationToken: TestContext.Current.CancellationToken);
-        var compilation = CSharpCompilation.Create("GeneratorCache", [tree], References(),
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        GeneratorDriver driver = CSharpGeneratorDriver.Create(
-            [new JsonRootMarkerGenerator().AsSourceGenerator()], parseOptions: options,
-            driverOptions: new GeneratorDriverOptions(default, true));
-        driver = driver.RunGenerators(compilation, TestContext.Current.CancellationToken);
-
-        // Act
-        var reorderedTree = CSharpSyntaxTree.ParseText(reordered, options, "Example.cs",
-            cancellationToken: TestContext.Current.CancellationToken);
-        driver = driver.RunGenerators(compilation.ReplaceSyntaxTree(tree, reorderedTree),
-            TestContext.Current.CancellationToken);
-        var reorderReasons = driver.GetRunResult().Results.Single().TrackedSteps["PortiaJsonRootEmission"]
-            .SelectMany(step => step.Outputs).Select(output => output.Reason).ToArray();
-        var changedTree = CSharpSyntaxTree.ParseText(changed, options, "Example.cs",
-            cancellationToken: TestContext.Current.CancellationToken);
-        driver = driver.RunGenerators(compilation.ReplaceSyntaxTree(tree, changedTree),
-            TestContext.Current.CancellationToken);
-        var changeReasons = driver.GetRunResult().Results.Single().TrackedSteps["PortiaJsonRootEmission"]
-            .SelectMany(step => step.Outputs).Select(output => output.Reason).ToArray();
-
-        // Assert
-        Assert.NotEmpty(reorderReasons);
-        Assert.All(reorderReasons, reason =>
-            Assert.True(reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged,
-                $"Semantically equivalent roots were {reason} after attribute reordering."));
-        Assert.Contains(IncrementalStepRunReason.Modified, changeReasons);
-    }
-
-    [Fact]
     public void ShouldKeepPortableGeneratorModelsCachedGivenChangedSuppressionState()
     {
         // Arrange
@@ -429,9 +226,7 @@ public sealed class GeneratorCacheModelTests
         const string jsonRoot = """
                                 using Cntryl.Portia;
                                 using System.Text.Json.Serialization;
-                                [PortiaJsonContext]
-                                [JsonSerializable(typeof(string))]
-                                public partial class ExampleContext : JsonSerializerContext;
+                                public sealed record Example(string Name);
                                 """;
 
         // Act
@@ -443,11 +238,40 @@ public sealed class GeneratorCacheModelTests
                 new RegistrationCallInterceptorGenerator(), "PortiaRegistrationCalls", registration);
             AssertModifiedAfterUnrelatedPragmaEdit(
                 new RequestHttpBindingGenerator(), "PortiaHttpBindings", source);
-            AssertCachedAfterUnrelatedPragmaEdit(new JsonRootMarkerGenerator(), "PortiaJsonRootContexts", jsonRoot);
+            AssertCachedAfterUnrelatedPragmaEdit(new PortiaJsonMetadataGenerator(), "PortiaJsonDeclarations", jsonRoot);
         });
 
         // Assert
         Assert.Null(failure);
+    }
+
+    /// <summary>Editing one contract regenerates its namespace's metadata only; every other file stays cached.</summary>
+    [Fact]
+    public void ShouldRegenerateOnlyChangedNamespaceGivenOneContractEdit()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
+        var orders = CSharpSyntaxTree.ParseText("namespace Shop.Orders; public sealed record Order(string Id, int Lines);", parseOptions, "Order.cs", cancellationToken: ct);
+        var billing = CSharpSyntaxTree.ParseText("namespace Shop.Billing; public sealed record Invoice(string Id, decimal Total);", parseOptions, "Invoice.cs", cancellationToken: ct);
+        var compilation = CSharpCompilation.Create("GeneratorCache", [orders, billing], References(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create([new PortiaJsonMetadataGenerator().AsSourceGenerator()],
+            parseOptions: parseOptions, driverOptions: new GeneratorDriverOptions(default, true));
+        driver = driver.RunGenerators(compilation, ct);
+        var edited = orders.WithChangedText(SourceText.From("namespace Shop.Orders; public sealed record Order(string Id, int Lines, string? Note);"));
+
+        // Act
+        driver = driver.RunGenerators(compilation.ReplaceSyntaxTree(orders, edited), ct);
+
+        // Assert
+        var files = driver.GetRunResult().Results.Single().TrackedSteps["PortiaJsonFiles"]
+            .SelectMany(static step => step.Outputs)
+            .Select(static output => (File: (string?)output.Value.GetType().GetProperty("Group")!.GetValue(output.Value), output.Reason))
+            .ToArray();
+        Assert.Contains(("Shop.Orders", IncrementalStepRunReason.Modified), files);
+        Assert.Contains(files, file => file.File == "Shop.Billing" &&
+                                       file.Reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged);
     }
 
     static void AssertCachedAfterUnrelatedPragmaEdit(

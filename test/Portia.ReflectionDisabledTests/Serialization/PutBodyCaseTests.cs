@@ -254,7 +254,6 @@ sealed class PreviewRevisionHandler : IRequestHandler<PreviewRevision, int>
         ValueTask.FromResult(Result<int>.Success(context.Request.Id + context.Request.Additional.GetValueOrDefault()));
 }
 
-[PortiaJsonContext]
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(int))]
 [JsonSerializable(typeof(string))]

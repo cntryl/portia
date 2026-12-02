@@ -5,63 +5,19 @@ namespace Cntryl.Portia.Consumer;
 
 public sealed class GeneratedRegistrationTests
 {
+    /// <summary>
+    /// Contract facts are generated once, beside the type's JSON metadata; registration code never repeats them, which
+    /// once doubled the generated source of a contracts project.
+    /// </summary>
     [Fact]
-    public void ShouldCreateOneContextGivenRepeatedGeneratedApplicationEntry()
-    {
-        // Arrange
-        var assembly = GeneratorCompilation.Compile("""
-                                                    using System;
-                                                    using System.Text.Json;
-                                                    using System.Text.Json.Serialization;
-                                                    using System.Text.Json.Serialization.Metadata;
-                                                    using Cntryl.Portia;
-                                                    using Microsoft.Extensions.DependencyInjection;
-                                                    [PortiaJsonContext]
-                                                    public partial class CountingContext : JsonSerializerContext
-                                                    {
-                                                        public static int Instances;
-                                                        public CountingContext(JsonSerializerOptions options) : base(options) { Instances++; }
-                                                        protected override JsonSerializerOptions GeneratedSerializerOptions => new();
-                                                        public override JsonTypeInfo GetTypeInfo(Type type) => null;
-                                                    }
-                                                    public static class Composition
-                                                    {
-                                                        public static PortiaBuilder Compose(IServiceCollection services) => services.AddPortia();
-                                                    }
-                                                    """, new RegistrationCallInterceptorGenerator());
-        var services = new ServiceCollection();
-        var compose = assembly.GetType("Composition")!.GetMethod("Compose")!;
-
-        // Act
-        _ = compose.Invoke(null, [services]);
-        _ = compose.Invoke(null, [services]);
-        using var provider = services.BuildServiceProvider();
-        _ = provider.GetRequiredKeyedService<System.Text.Json.JsonSerializerOptions>(PortiaServiceKeys.Json);
-
-        // Assert
-        Assert.Equal(1, assembly.GetType("CountingContext")!.GetField("Instances")!.GetValue(null));
-    }
-
-    [Fact]
-    public void ShouldReuseContextMetadataFactoryGivenDeclaredJsonContextWhenAddingPortia()
+    public void ShouldRegisterFactsOnceGivenValidatedRecordWhenAddingPortia()
     {
         // Arrange
         const string source = """
-                              using System;
                               using System.ComponentModel.DataAnnotations;
-                              using System.Text.Json;
-                              using System.Text.Json.Serialization;
-                              using System.Text.Json.Serialization.Metadata;
                               using Cntryl.Portia;
                               using Microsoft.Extensions.DependencyInjection;
                               public sealed record Payload([property: Required] string Name);
-                              [PortiaJsonContext, JsonSerializable(typeof(Payload))]
-                              public partial class PayloadContext : JsonSerializerContext
-                              {
-                                  public PayloadContext(JsonSerializerOptions options) : base(options) { }
-                                  protected override JsonSerializerOptions GeneratedSerializerOptions => new();
-                                  public override JsonTypeInfo GetTypeInfo(Type type) => null!;
-                              }
                               public static class Composition
                               {
                                   public static PortiaBuilder Compose(IServiceCollection services) => services.AddPortia();
@@ -70,19 +26,12 @@ public sealed class GeneratedRegistrationTests
 
         // Act
         var registration = GeneratorCompilation.GeneratedSource(source, new RegistrationCallInterceptorGenerator());
-        var assembly = GeneratorCompilation.Compile(source, new JsonRootMarkerGenerator(),
+        var assembly = GeneratorCompilation.Compile(source, new PortiaJsonMetadataGenerator(),
             new RegistrationCallInterceptorGenerator());
 
         // Assert
-        // The metadata body covers the whole contract graph. Emitting it again for the registration doubled
-        // the generated source, and building it cost a contract project seconds without any registration.
         Assert.DoesNotContain("PortiaContractMetadata(", registration, StringComparison.Ordinal);
-        Assert.Contains(".GetMetadata);", registration, StringComparison.Ordinal);
-        var factory = Assert.Single(assembly.GetTypes(),
-            type => type.Name.StartsWith("PortiaJsonContextFactory_", StringComparison.Ordinal));
-        var metadata = Assert.IsType<PortiaContractMetadata>(
-            factory.GetMethod("GetMetadata")!.Invoke(null, [assembly.GetType("Payload")!]));
-        Assert.True(metadata.HasValidation);
+        Assert.True(GeneratorCompilation.Facts(assembly, "Payload")!.HasValidation);
     }
 
     [Fact]

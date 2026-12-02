@@ -283,4 +283,67 @@ static class GeneratorCompilation
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
         return MetadataReference.CreateFromImage(stream.ToArray());
     }
+
+    // Generated contract facts for a type in a compiled scenario, as the runtime registry resolves them.
+    public static PortiaContractMetadata? Facts(Assembly assembly, string typeName)
+    {
+        System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle);
+        var facts = typeof(Cntryl.Portia.Generated.PortiaJson).GetMethod("Facts",
+            BindingFlags.Static | BindingFlags.NonPublic)!;
+        return (PortiaContractMetadata?)facts.Invoke(null, [assembly.GetType(typeName, throwOnError: true)!]);
+    }
+
+    // The SDK's trim analyzer is not loaded here; TrimWarningAnalyzer stands in for it on JsonSerializer calls.
+    public static IReadOnlyList<(string Id, int Line, bool Suppressed)> SuppressedTrimWarnings(
+        string source,
+        IIncrementalGenerator generator,
+        DiagnosticSuppressor suppressor
+    )
+    {
+        var parseOptions = new CSharpParseOptions(LanguageVersion.Latest).WithFeatures(
+            [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            .Append(typeof(Aggregate).Assembly.Location)
+            .Distinct(StringComparer.Ordinal)
+            .Select(path => TestReferences.For(path));
+        var compilation = CSharpCompilation.Create("TrimWarnings",
+            [CSharpSyntaxTree.ParseText(source, parseOptions, "TrimScenario.cs")], references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        CSharpGeneratorDriver.Create([generator.AsSourceGenerator()], parseOptions: parseOptions)
+            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
+        var diagnostics = output.WithAnalyzers([new TrimWarningAnalyzer(), suppressor],
+                new CompilationWithAnalyzersOptions(new AnalyzerOptions([]), null, true, false, reportSuppressedDiagnostics: true))
+            .GetAnalyzerDiagnosticsAsync().GetAwaiter().GetResult();
+        return [.. diagnostics.Where(diagnostic => diagnostic.Id is "IL2026" or "IL3050")
+            .Select(diagnostic => (diagnostic.Id, diagnostic.Location.GetLineSpan().StartLinePosition.Line, diagnostic.IsSuppressed))];
+    }
+}
+
+// Passed to the compilation directly, never loaded as a compiler extension.
+#pragma warning disable RS1001
+sealed class TrimWarningAnalyzer : DiagnosticAnalyzer
+#pragma warning restore RS1001
+{
+#pragma warning disable RS2008 // A stand-in for the SDK's own rules; nothing ships here.
+    static readonly DiagnosticDescriptor Trim = new("IL2026", "Trim", "Requires unreferenced code", "Trimming", DiagnosticSeverity.Warning, true);
+    static readonly DiagnosticDescriptor Aot = new("IL3050", "Aot", "Requires dynamic code", "AOT", DiagnosticSeverity.Warning, true);
+#pragma warning restore RS2008
+
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Trim, Aot];
+
+    public override void Initialize(AnalysisContext context)
+    {
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
+        context.EnableConcurrentExecution();
+        context.RegisterOperationAction(operation =>
+        {
+            var invocation = (Microsoft.CodeAnalysis.Operations.IInvocationOperation)operation.Operation;
+
+            if (invocation.TargetMethod.GetAttributes().Any(attribute => attribute.AttributeClass?.Name == "RequiresUnreferencedCodeAttribute"))
+            {
+                operation.ReportDiagnostic(Diagnostic.Create(Trim, operation.Operation.Syntax.GetLocation()));
+                operation.ReportDiagnostic(Diagnostic.Create(Aot, operation.Operation.Syntax.GetLocation()));
+            }
+        }, OperationKind.Invocation);
+    }
 }

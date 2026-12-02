@@ -552,7 +552,6 @@ sealed class RuntimeLogger(bool enabled) : ILogger<RuntimeOutcomeBehavior>
     ) => GC.KeepAlive(state);
 }
 
-[PortiaJsonContext]
 [JsonSerializable(typeof(RuntimeCommand))]
 [JsonSerializable(typeof(RuntimeQuery))]
 [JsonSerializable(typeof(RuntimeStream))]

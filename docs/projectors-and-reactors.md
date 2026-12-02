@@ -524,7 +524,6 @@ so it composes with both halves of the repository: the projector writes through 
 queries read through `BeginTenantReadAsync`. The directory can use the same name in each isolated resource.
 
 ```csharp
-// Like every domain event, both are also [JsonSerializable] roots on the application's [PortiaJsonContext].
 [Discriminator("team.created")]
 public sealed record TeamCreated(string Name) : DomainEvent;
 
@@ -532,9 +531,6 @@ public sealed record TeamCreated(string Name) : DomainEvent;
 public sealed record TeamRenamed(string Name) : DomainEvent;
 
 public sealed record Team(Uuid Id, string Name);
-
-[JsonSerializable(typeof(Team))]
-sealed partial class TeamJsonContext : JsonSerializerContext;
 
 public interface ITeamDirectory
 {
@@ -551,7 +547,7 @@ public sealed class TeamRepository(IKvClient kv)
         "by_name", 1, static team => [team.Name.ToUpperInvariant()]);
 
     static readonly KvDirectory<Team, Uuid> Teams = new(
-        "teams", TeamJsonContext.Default.Team, static team => team.Id, static id => [id.ToGuid()], [ByName]);
+        "teams", PortiaJsonMetadata.For<Team>(), static team => team.Id, static id => [id.ToGuid()], [ByName]);
 
     // Projector side: every write joins the batch's transaction, so it commits with the checkpoint.
     public ValueTask AddAsync(Team team, CancellationToken ct) => Teams.InsertAsync(Transaction, team, ct);

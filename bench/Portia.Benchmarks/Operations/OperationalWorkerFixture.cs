@@ -16,7 +16,6 @@ namespace Cntryl.Portia;
 [Discriminator("benchmark.journal_event", 1)]
 sealed record JournalBenchmarkEvent(int Sequence) : DomainEvent;
 
-[PortiaJsonContext]
 [JsonSerializable(typeof(JournalBenchmarkEvent))]
 sealed partial class JournalBenchmarkJsonContext : JsonSerializerContext;
 

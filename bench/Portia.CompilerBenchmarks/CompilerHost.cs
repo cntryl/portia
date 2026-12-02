@@ -23,10 +23,10 @@ static class CompilerHost
 
     public static readonly Type[] Generators =
     [
-        typeof(DomainEventCatalogGenerator), typeof(JsonMetadataDiagnosticGenerator), typeof(JsonRootMarkerGenerator),
+        typeof(DomainEventCatalogGenerator),
         typeof(PortiaServiceRegistrationGenerator), typeof(ProjectorReactorEventDispatcherGenerator),
         typeof(RegistrationCallInterceptorGenerator), typeof(RequestHttpBindingGenerator),
-        typeof(RequestShapeDiagnosticsGenerator)
+        typeof(RequestShapeDiagnosticsGenerator), typeof(PortiaJsonMetadataGenerator)
     ];
 
     public static readonly Type[] Analyzers =
@@ -38,7 +38,7 @@ static class CompilerHost
 
     public static readonly Type[] CodeFixes =
     [
-        typeof(ApplicationStructureCodeFixProvider), typeof(JsonMetadataCodeFixProvider),
+        typeof(ApplicationStructureCodeFixProvider),
         typeof(PartialProcessorCodeFixProvider)
     ];
 
@@ -90,7 +90,7 @@ static class CompilerHost
         var assemblies = new[]
         {
             typeof(DomainEventCatalogGenerator).Assembly, typeof(RequestHttpBindingGenerator).Assembly,
-            typeof(JsonMetadataCodeFixProvider).Assembly
+            typeof(ApplicationStructureCodeFixProvider).Assembly
         };
         // A suppressor only acts on another analyzer's diagnostics, such as the SDK's CA1716, which these
         // fixtures do not load; measured alone it would time an empty pass.

@@ -85,7 +85,7 @@ static class HttpConsumerScenario
                                               public override void Write(Utf8JsonWriter writer, int value, JsonSerializerOptions options) => writer.WriteNumberValue(value);
                                           }
                                           """, new RegistrationCallInterceptorGenerator(),
-            new RequestHttpBindingGenerator());
+            new RequestHttpBindingGenerator(), new PortiaJsonMetadataGenerator());
 
     public static Task<(int Status, string Body)> RunAsync(
         Assembly assembly,

@@ -59,7 +59,3 @@ sealed class ReadGreetingHandler : IRequestHandler<ReadGreeting, string>
         ValueTask.FromResult(Result<string>.Success($"Hello, {context.Request.Name}."));
 }
 
-[PortiaJsonContext]
-[JsonSerializable(typeof(ReadGreeting))]
-[JsonSerializable(typeof(string))]
-sealed partial class SmokeJsonContext : JsonSerializerContext;

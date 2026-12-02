@@ -6,14 +6,14 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace Cntryl.Portia.CompilerBenchmarks;
 
-sealed record FixtureSize(int Requests, int Events, int Processors, int Mappings, int Contexts, int Unrelated)
+sealed record FixtureSize(int Requests, int Events, int Processors, int Mappings, int Unrelated)
 {
     public static FixtureSize Named(string name) => name switch
     {
-        "minimal" => new(2, 2, 2, 2, 1, 2),
-        "small" => new(20, 20, 10, 10, 2, 100),
-        "standard" => new(200, 200, 50, 40, 5, 2000),
-        "large" => new(1000, 1000, 200, 100, 10, 10000),
+        "minimal" => new(2, 2, 2, 2, 2),
+        "small" => new(20, 20, 10, 10, 100),
+        "standard" => new(200, 200, 50, 40, 2000),
+        "large" => new(1000, 1000, 200, 100, 10000),
         _ => throw new ArgumentException("Fixture must be minimal, small, standard, or large.", nameof(name))
     };
 }
@@ -68,25 +68,6 @@ sealed record CompilerFixture(CSharpCompilation Compilation, FixtureSize Size)
                                                                              public ValueTask<Result> HandleAsync(IProjectorContext<Event0> context, CancellationToken ct) => ValueTask.FromResult(Result.Success); }
                                                                              """);
 
-            for (var i = 0; i < size.Contexts; i++)
-            {
-                var source = new StringBuilder(Header).AppendLine("[PortiaJsonContext]");
-
-                for (var j = i; j < size.Requests; j += size.Contexts)
-                    source.AppendLine(CultureInfo.InvariantCulture,
-                        $"[System.Text.Json.Serialization.JsonSerializable(typeof(Command{j}))]");
-
-
-                for (var j = i; j < size.Events; j += size.Contexts)
-                    source.AppendLine(CultureInfo.InvariantCulture,
-                        $"[System.Text.Json.Serialization.JsonSerializable(typeof(Event{j}))]");
-
-                source.AppendLine(CultureInfo.InvariantCulture,
-                    $"internal sealed partial class JsonContext{i} : System.Text.Json.Serialization.JsonSerializerContext;");
-                Add($"Features/Work/Serialization/JsonContext{i}.cs", source.ToString());
-            }
-
-
             var composition =
                 new StringBuilder(
                         "using Cntryl.Portia; using Microsoft.Extensions.DependencyInjection; using Microsoft.AspNetCore.Routing; namespace Bench.Core.Features.Work;\n")
@@ -128,9 +109,7 @@ sealed record CompilerFixture(CSharpCompilation Compilation, FixtureSize Size)
                 CompilerHost.ParseOptions, "/benchmark/Bench.Core/Features/Work/Events/ExtraEvent.cs", Encoding.UTF8);
             return this with
             {
-                Compilation = Replace("JsonContext0.cs", source => source.Replace("[PortiaJsonContext]",
-                    "[PortiaJsonContext][System.Text.Json.Serialization.JsonSerializable(typeof(ExtraEvent))]",
-                    StringComparison.Ordinal)).AddSyntaxTrees(added)
+                Compilation = Compilation.AddSyntaxTrees(added)
             };
         }
 

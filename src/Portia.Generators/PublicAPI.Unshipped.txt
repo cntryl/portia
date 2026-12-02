@@ -3,3 +3,16 @@ Cntryl.Portia.FeatureNamespaceKeywordSuppressor
 Cntryl.Portia.FeatureNamespaceKeywordSuppressor.FeatureNamespaceKeywordSuppressor() -> void
 override Cntryl.Portia.FeatureNamespaceKeywordSuppressor.ReportSuppressions(Microsoft.CodeAnalysis.Diagnostics.SuppressionAnalysisContext context) -> void
 override Cntryl.Portia.FeatureNamespaceKeywordSuppressor.SupportedSuppressions.get -> System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.SuppressionDescriptor!>
+Cntryl.Portia.PortiaJsonMetadataGenerator
+Cntryl.Portia.PortiaJsonMetadataGenerator.Initialize(Microsoft.CodeAnalysis.IncrementalGeneratorInitializationContext context) -> void
+Cntryl.Portia.PortiaJsonMetadataGenerator.PortiaJsonMetadataGenerator() -> void
+Cntryl.Portia.JsonCallSuppressor
+Cntryl.Portia.JsonCallSuppressor.JsonCallSuppressor() -> void
+override Cntryl.Portia.JsonCallSuppressor.ReportSuppressions(Microsoft.CodeAnalysis.Diagnostics.SuppressionAnalysisContext context) -> void
+override Cntryl.Portia.JsonCallSuppressor.SupportedSuppressions.get -> System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.SuppressionDescriptor!>
+*REMOVED*Cntryl.Portia.JsonMetadataDiagnosticGenerator
+*REMOVED*Cntryl.Portia.JsonMetadataDiagnosticGenerator.Initialize(Microsoft.CodeAnalysis.IncrementalGeneratorInitializationContext context) -> void
+*REMOVED*Cntryl.Portia.JsonMetadataDiagnosticGenerator.JsonMetadataDiagnosticGenerator() -> void
+*REMOVED*Cntryl.Portia.JsonRootMarkerGenerator
+*REMOVED*Cntryl.Portia.JsonRootMarkerGenerator.Initialize(Microsoft.CodeAnalysis.IncrementalGeneratorInitializationContext context) -> void
+*REMOVED*Cntryl.Portia.JsonRootMarkerGenerator.JsonRootMarkerGenerator() -> void

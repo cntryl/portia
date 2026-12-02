@@ -1,78 +1,122 @@
-# NativeAOT and trimming
+# JSON and NativeAOT
 
-Portia-owned runtime paths use generated catalogs and `System.Text.Json` metadata rather than
-runtime reflection. Each application or feature module owns a small JSON context for the public
-contracts it defines:
-
-```csharp
-[PortiaJsonContext]
-[JsonSourceGenerationOptions(JsonSerializerDefaults.Web,
-    PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
-[JsonSerializable(typeof(DepositAccount))]
-[JsonSerializable(typeof(Deposited))]
-internal sealed partial class AccountsJsonContext : JsonSerializerContext;
-```
-
-Transported requests and durable events use stable discriminators independent of CLR names.
-Request routing is a separate concern:
+Portia generates the JSON metadata for your types at compile time. You write no `JsonSerializerContext`, no
+`[JsonSerializable]` list and no registration, and the same metadata serves JIT and NativeAOT builds without
+reflection.
 
 ```csharp
-[Discriminator("accounts.deposit")]
-[RequestRoute("banking", "accounts", "*", "deposit")]
-public sealed record DepositAccount(Uuid Id, int Amount) : IRequest, IQueuable;
+[Discriminator("shop.orders.place")]
+[RequestRoute("shop", "orders", "*", "place")]
+public sealed record PlaceOrder(Uuid OrderId, string Customer, Line[] Lines) : IRequest<OrderView>;
 
-[Discriminator("accounts.deposited", 2)]
-public sealed record Deposited(int Amount, string Currency) : DomainEvent;
+[Discriminator("shop.orders.placed")]
+public sealed record OrderPlaced([property: JsonRequired] Uuid OrderId, DecimalString Total) : DomainEvent;
 ```
 
-Configure shared JSON behavior before building the service provider:
+That is the whole contract. Portia's generator describes it, and everything it reaches, to System.Text.Json.
+
+## What gets metadata
+
+Each assembly that references Portia's analyzers describes:
+
+- every record, record struct and enum it declares;
+- every Portia contract: requests, request results, stream items and `[Discriminator]` types;
+- every plain class or struct that looks like data, meaning it has a System.Text.Json attribute, or it has a
+  public parameterless constructor and a public settable property. Services take constructor dependencies and
+  are left alone;
+- every type those members reach: nested types, arrays, nullable values, closed generics, the standard
+  collections (lists, sets, dictionaries, immutable arrays, the read-only and mutable collection interfaces,
+  `IAsyncEnumerable<T>`), converter-backed types with their element types, and types used through
+  `JsonSerializer` calls (below).
+
+The metadata registers itself when the assembly loads. A referencing assembly resolves those types from the
+declaring assembly instead of generating them again. Contracts from a library that does not run Portia's
+generator are described by the assembly that references them.
+
+## System.Text.Json does the work
+
+Portia only supplies `JsonTypeInfo` metadata through System.Text.Json's public metadata API. Reading, writing,
+converters, naming policies, required and nullable checks, polymorphism and error messages all come from
+System.Text.Json itself. The output is the JSON reflection-based System.Text.Json produces with the same options.
+
+All System.Text.Json attributes work: `[JsonPropertyName]`, `[JsonIgnore]` (every condition), `[JsonRequired]`
+and `required`, `[JsonConstructor]`, `[JsonInclude]` (public or not), `[JsonConverter]` on types and members
+(including factories and nullable members), `[JsonPolymorphic]`/`[JsonDerivedType]`, `[JsonPropertyOrder]`,
+`[JsonNumberHandling]`, `[JsonObjectCreationHandling]`, `[JsonExtensionData]` and
+`[JsonUnmappedMemberHandling]`. Nullable annotations and `[AllowNull]`, `[DisallowNull]`, `[MaybeNull]` and
+`[NotNull]` are honored, as are constructor parameter defaults, init-only and private setters, fields
+(`IncludeFields`) and structs.
+
+## Your own `JsonSerializer` calls
+
+Calls such as `JsonSerializer.Serialize(order)`, `JsonSerializer.Deserialize<Order>(json, options)`,
+`element.Deserialize<Order>()`, the stream and `IAsyncEnumerable<T>` overloads, and the
+`System.Net.Http.Json` helpers (`GetFromJsonAsync`, `PostAsJsonAsync`, `ReadFromJsonAsync`,
+`JsonContent.Create`) are redirected at compile time to the overload that takes generated metadata:
+
+- the serialized type gets metadata even if nothing else reaches it;
+- the call keeps its own defaults: `JsonSerializer` uses System.Text.Json's defaults, and the HTTP helpers use
+  `JsonSerializerOptions.Web`;
+- options you pass keep their settings and converters, and are locked on first use, as System.Text.Json
+  locks them;
+- the trimming and AOT warnings (IL2026, IL3050) disappear from exactly those calls.
+
+Metadata comes from what the compiler can see. A type declared in another assembly is described from its public
+surface (or its internal one, with `InternalsVisibleTo`); internal constructors and `[JsonInclude]` members hidden
+from the referencing assembly are invisible to it, exactly as for System.Text.Json's own source generator. Declare
+such types in an assembly that references Portia's analyzers, and it describes them completely.
+
+A call whose type is not known at compile time (an open generic `T`, an anonymous type or a runtime `Type`) is
+left alone and keeps its warnings.
+
+An API that takes a `JsonTypeInfo<T>` directly gets it from `PortiaJsonMetadata.For<T>()`, with System.Text.Json's
+defaults, or `PortiaJsonMetadata.For<T>(options)` for your own options:
+
+```csharp
+static readonly KvDirectory<Team, Uuid> Teams = new(
+    "teams", PortiaJsonMetadata.For<Team>(), static team => team.Id, static id => [id.ToGuid()]);
+```
+
+## Contract options
+
+Portia's own transports (the request bus, events, HTTP and MCP) use Portia's composed options: Web defaults with
+`SnakeCaseLower`, adjusted with `ConfigureJson`:
 
 ```csharp
 services.AddPortia()
-    .ConfigureJson(options => options.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower)
-    .AddRequestHandler<DepositAccountHandler>();
+    .ConfigureJson(options => options.Converters.Add(new MoneyConverter()));
 ```
 
-Portia composes generated module contexts with its built-in context and freezes the options. Do
-not replace the generated resolver chain or depend on reflection fallback. `PORTIA025` requires
-every request, unary result, streaming item, generated HTTP body-member, and domain-event root to
-appear explicitly in `[JsonSerializable]`; nested object-graph types remain System.Text.Json's
-responsibility. Its code fix adds the attribute to the only context, prefers a unique context in
-the root's namespace, or asks which context owns the root; when none exists it creates
-`PortiaJsonContext.cs` with Web defaults and `SnakeCaseLower`.
+Portia composes the generated metadata with its built-in types and freezes the options. At host startup it
+resolves metadata for every registered request, result, event and example; any it cannot resolve (for example a
+private nested type) is reported together, sorted by name.
 
-`PORTIA030` diagnoses contexts that generated code cannot use: private/file-local contexts or enclosing
-types, generic shapes, abstract/wrong-base types, or inaccessible/missing options constructors. Public
-and internal contexts remain supported, including roots across partial files. A source-generated partial
-context needs a `JsonSerializable` root; a manually implemented context needs an accessible constructor
-accepting `JsonSerializerOptions`. Code fixes select usable hand-written contexts, including an empty
-partial context that becomes usable when the fix adds its first root.
+## Performance
 
-JSON factory identifiers now encode the full assembly and context identity injectively. Generated names
-change when recompiling a module; reference composition continues to use its advertised
-`PortiaJsonRootAttribute` factory, so already compiled factory metadata remains supported. Applications
-should use generated registration rather than naming generated factory classes themselves.
+Generated code is metadata plus, for each object type, a fast-path writer:
 
-HTTP mappings need concrete direct calls. `PORTIA016` diagnoses mapping method groups and expression
-trees before startup. Valid extension calls with static imports remain supported; bare unqualified
-extension-method groups are rejected by C# itself. HTTP generator assets ship in `Cntryl.Portia.AspNetCore`.
+- **Writing** with Portia's contract options, or with System.Text.Json's defaults, uses the generated writer:
+  strings, numbers, booleans, `Guid` and dates are written directly, collections are looped inline, and
+  everything else is written through its own metadata. It performs and allocates like System.Text.Json's own
+  generated fast path. When `ConfigureJson` or your own options differ from those profiles (another naming policy,
+  added converters), System.Text.Json writes from the metadata instead, with the same output.
+- **Reading** uses System.Text.Json's metadata-driven reader, exactly as System.Text.Json's own source generator
+  does; there is no faster read path to generate.
+- **Compiling** costs a fraction of System.Text.Json's source generator: the metadata is table-shaped, written
+  once per type in the declaring assembly, with no per-context duplication.
 
-The Microsoft OpenAPI schema generator receives the same frozen options, resolver chain,
-converters, property metadata, and naming policy. Document generation does not add a
-Portia-owned resolver or require reflection fallback; the reflection-disabled consumer exercises
-automatic application interception without manual OpenAPI calls.
-The asynchronous `v1` document endpoints use the same Microsoft pipeline and frozen metadata for
-the served JSON and YAML; document-generation failures do not block application startup.
+## When you still want a context
 
-At host startup Portia freezes the configured options and resolves metadata for every generated
-registration before a Fitz hosted service can connect. All missing roots are reported together,
-sorted by full name. A non-hosted DI consumer receives the same check when it first resolves the
-JSON options. Portia does not emit metadata or take serialization ownership from the application.
-Portia's runtime packages set `IsAotCompatible=true`, are built with the resulting trim/AOT
-analyzers, and are exercised by CoreCLR tests with JSON reflection disabled. CI also packs the
-shipping packages, restores them into an external consumer, publishes that consumer as a native
-`linux-x64` executable with `PublishAot=true`, and executes the binary. This is the supported
-runtime proof for the Portia ASP.NET Core path; applications must still prove AOT compatibility of
-their own dependencies and platform-specific deployment choices.
+A `JsonSerializerContext` remains an ordinary System.Text.Json feature, for example for options Portia's
+defaults do not express. Calls that pass a context or a `JsonTypeInfo` are never intercepted, and the structure
+analyzer accepts contexts in a feature's `Serialization` folder.
+
+## Proof
+
+Portia's runtime packages set `IsAotCompatible=true` and are built with the trim and AOT analyzers. Tests compare
+generated metadata with reflection-based System.Text.Json for every supported shape, including byte-identical
+output and identical error messages, and run with JSON reflection disabled. CI packs the shipping packages,
+publishes an external consumer with `PublishAot=true` for `linux-x64`, and runs the binary. Applications still
+prove AOT compatibility of their own dependencies.
 
 See [scope](scope.md).

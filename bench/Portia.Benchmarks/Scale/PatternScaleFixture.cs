@@ -12,7 +12,6 @@ namespace Cntryl.Portia;
 [Discriminator("benchmark.scale_event", 1)]
 sealed record ScaleBenchmarkEvent(Guid Probe) : DomainEvent;
 
-[PortiaJsonContext]
 [JsonSerializable(typeof(ScaleBenchmarkEvent))]
 sealed partial class ScaleBenchmarkJsonContext : JsonSerializerContext;
 

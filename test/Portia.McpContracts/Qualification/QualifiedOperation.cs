@@ -207,12 +207,3 @@ sealed class QualifiedAggregate : Aggregate
     internal static EventStreamAddress Address(string tenant) => new("qualification", "values", tenant);
 }
 
-[PortiaJsonContext]
-[JsonSerializable(typeof(QualifiedChange))]
-[JsonSerializable(typeof(QualifiedRead))]
-[JsonSerializable(typeof(QualifiedReply))]
-[JsonSerializable(typeof(QualifiedState))]
-[JsonSerializable(typeof(QualifiedChanged))]
-[JsonSerializable(typeof(int))]
-[JsonSerializable(typeof(bool))]
-sealed partial class QualifiedJsonContext : JsonSerializerContext;

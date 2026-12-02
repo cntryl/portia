@@ -24,11 +24,13 @@ static class ContractAttributeDiagnostics
                                        contract.ToDisplayString() == "Cntryl.Portia.IRequestBase")
                 ? JsonDescriptionEmission.ContractTypes([type])
                 : []).Collect();
-        var json = context.SyntaxProvider.ForAttributeWithMetadataName("Cntryl.Portia.PortiaJsonContextAttribute",
+        // Discriminated contracts (events and transported requests) own the attributes of their graphs. Other types get
+        // metadata too, but their facts throw only if Portia is ever asked for them, so they never fail a build.
+        var json = context.SyntaxProvider.ForAttributeWithMetadataName("Cntryl.Portia.DiscriminatorAttribute",
                 static (node, _) => node is TypeDeclarationSyntax,
-                static (syntax, _) => JsonDescriptionEmission.ContractTypes(syntax.TargetSymbol.GetAttributes()
-                    .Where(attribute => SymbolNames.Is(attribute, "System.Text.Json.Serialization.JsonSerializableAttribute"))
-                    .Select(attribute => attribute.ConstructorArguments.FirstOrDefault().Value).OfType<ITypeSymbol>()))
+                static (syntax, _) => syntax.TargetSymbol is INamedTypeSymbol type && JsonShapeReader.Contract(type, syntax.SemanticModel.Compilation)
+                    ? JsonDescriptionEmission.ContractTypes([type])
+                    : [])
             .Collect();
         var owners = requests.Combine(json).Select(static (input, _) => input.Left.Concat(input.Right)
             .SelectMany(types => types).ToImmutableHashSet(StringComparer.Ordinal));
@@ -191,6 +193,61 @@ static class ContractAttributeNames
     // Trees outlive the compilations of an edit session, so each file's aliases are read once.
     static readonly ConditionalWeakTable<SyntaxTree, Aliases> ByTree = new();
     static readonly ConditionalWeakTable<Compilation, HashSet<string>> GlobalByCompilation = new();
+
+    // Names JSON metadata and contract facts read beyond the validation set: anything System.Text.Json declares
+    // starts with "Json".
+    static readonly HashSet<string> Described =
+    [
+        "Description", "Display", "DisplayName", "Obsolete", "Discriminator", "Required", "Range", "MinLength", "MaxLength",
+        "StringLength", "RegularExpression", "EmailAddress", "Url", "DecimalStringRange", "DefaultValue", "RequiredWhen",
+        "AllowNull", "DisallowNull", "MaybeNull", "NotNull"
+    ];
+
+    /// <summary>
+    /// Whether binding <paramref name="symbol"/>'s attributes can matter to generated JSON metadata or facts. Binding
+    /// costs kilobytes per attribute and the final compile does not reuse it, so attributes are read by written name
+    /// first; a symbol from metadata, or one whose attributes might be aliased, is always bound.
+    /// </summary>
+    public static bool MayDescribe(ISymbol symbol, Compilation compilation)
+    {
+        if (symbol.DeclaringSyntaxReferences.IsEmpty)
+            return true;
+
+        foreach (var reference in symbol.DeclaringSyntaxReferences)
+        {
+            var node = reference.GetSyntax();
+            var lists = node switch
+            {
+                MemberDeclarationSyntax member => member.AttributeLists,
+                ParameterSyntax parameter => parameter.AttributeLists,
+                VariableDeclaratorSyntax { Parent.Parent: MemberDeclarationSyntax field } => field.AttributeLists,
+                _ => default
+            };
+
+            foreach (var list in lists)
+            {
+                foreach (var attribute in list.Attributes)
+                {
+                    var name = Simple(Written(attribute));
+
+                    if (name is null || name.StartsWith("Json", StringComparison.Ordinal) || Described.Contains(name) ||
+                        ByTree.GetValue(attribute.SyntaxTree, Read).Local.Contains(name) ||
+                        GlobalByCompilation.GetValue(compilation, Global).Contains(name))
+                        return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    static string? Written(AttributeSyntax attribute) => attribute.Name switch
+    {
+        QualifiedNameSyntax qualified => qualified.Right.Identifier.ValueText,
+        AliasQualifiedNameSyntax qualified => qualified.Name.Identifier.ValueText,
+        SimpleNameSyntax simple => simple.Identifier.ValueText,
+        _ => null
+    };
 
     public static bool MayName(AttributeSyntax attribute, Compilation compilation)
     {

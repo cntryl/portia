@@ -232,6 +232,12 @@ public sealed class ReflectionDisabledConsumerTests
         return app;
     }
 
+    // Portia describes every type generated code can reach; private nested types are the ones it cannot, so the
+    // startup check still has something to report.
+    sealed record MissingFirst : IRequest;
+
+    sealed record MissingSecond : IRequest;
+
     static RequestTransportRegistration Registration<T>() where T : IRequest => new(typeof(T),
         [RequestTransportId.Callable],
         new RequestRouteAttribute("test", "missing", "roots", typeof(T).Name),

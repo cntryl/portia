@@ -21,7 +21,7 @@ _ = builder.Services.AddSingleton<SmokeContinuationProbe>();
 _ = builder.Services.AddPortia().ConfigureJson(options =>
     {
         options.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
-        options.TypeInfoResolver = SmokeJsonContext.Default.WithAddedModifier(static info =>
+        options.TypeInfoResolver = PortiaJsonMetadata.Resolver.WithAddedModifier(static info =>
         {
             if (info.Type == typeof(SmokeBinding))
                 foreach (var property in info.Properties)
@@ -592,32 +592,6 @@ sealed class SmokeGuardProbe
 
     public void Record() => _ = Interlocked.Increment(ref _calls);
 }
-
-[PortiaJsonContext]
-[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
-[JsonSerializable(typeof(SmokeExternalRequest))]
-[JsonSerializable(typeof(SmokeRequest))]
-[JsonSerializable(typeof(string))]
-[JsonSerializable(typeof(int))]
-[JsonSerializable(typeof(SmokePayload))]
-[JsonSerializable(typeof(SmokeNames))]
-[JsonSerializable(typeof(string[]))]
-[JsonSerializable(typeof(Dictionary<string, SmokeNames>))]
-[JsonSerializable(typeof(SmokeCount))]
-[JsonSerializable(typeof(SmokeVariant))]
-[JsonSerializable(typeof(SmokeUpload))]
-[JsonSerializable(typeof(SmokeQuote))]
-[JsonSerializable(typeof(DecimalString))]
-[JsonSerializable(typeof(SmokeSchedule))]
-[JsonSerializable(typeof(SmokeRename))]
-[JsonSerializable(typeof(SmokeArchive))]
-[JsonSerializable(typeof(SmokeCreate))]
-[JsonSerializable(typeof(SmokeReplace))]
-[JsonSerializable(typeof(PortiaCreateOutcome<SmokeResource>))]
-[JsonSerializable(typeof(SmokeBinding))]
-[JsonSerializable(typeof(SmokeCatalogChanged))]
-[JsonSerializable(typeof(SmokeCatalogConfirmed))]
-sealed partial class SmokeJsonContext : JsonSerializerContext;
 
 [Discriminator("smoke.catalog.changed", 1)]
 sealed record SmokeCatalogChanged : DomainEvent;

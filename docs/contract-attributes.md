@@ -49,8 +49,7 @@ A failed rule produces a non-transient `Validation` outcome. A stream fails with
 `RequestGuardException` before producing an item. These structural checks do not replace aggregate
 invariants or authoritative participant outcomes; see [validation authority](validation-authority.md).
 
-Purely local requests do not require JSON roots. Requests that cross a JSON boundary still require
-explicit serializer roots on a `[PortiaJsonContext]`.
+Every contract carries generated JSON metadata; no request needs a serializer root or context.
 
 ## Conditional input requirements
 

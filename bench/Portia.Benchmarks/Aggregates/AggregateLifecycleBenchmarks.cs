@@ -259,7 +259,6 @@ sealed class AggregateRecordingStore : IEventStore
     }
 }
 
-[PortiaJsonContext]
 [JsonSerializable(typeof(AggregateEmit))]
 [JsonSerializable(typeof(LifecycleChanged))]
 sealed partial class AggregateLifecycleJsonContext : JsonSerializerContext;
