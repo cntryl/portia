@@ -352,6 +352,90 @@ public sealed class ReactorScenarioTests
         // Assert
         Assert.Equal(advanced, await checkpoints.LoadAsync(identity, TestContext.Current.CancellationToken));
     }
+
+    /// <summary>A retry reloads the store and only redelivers the failed event when its save did not commit.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldResumeFromCommittedProgressGivenCheckpointSaveFailure(bool commitBeforeFailure)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var first = Uuid.CreateVersion4();
+        var second = Uuid.CreateVersion4();
+        var third = Uuid.CreateVersion4();
+        var scenario = new ReactorScenario(new TenantId("resume"))
+            .Given(new UserCreated(first), new UserCreated(second), new UserCreated(third));
+        var checkpoints = new FaultingCheckpointStore(commitBeforeFailure);
+        var reactor = new WelcomeReactor(scenario.Requests, EventStreamPattern.ForTenant("users"), checkpoints);
+        var expected = commitBeforeFailure ? new[] { first, second, third } : [first, second, second, third];
+
+        // Act
+        var exception = await Record.ExceptionAsync(() => scenario.RunFromCheckpointAsync(reactor, ct));
+        await scenario.RunFromCheckpointAsync(reactor, ct);
+
+        // Assert
+        var failure = Assert.IsType<ProcessorFailureException>(exception);
+        Assert.Equal(ProcessorFailureStage.Committing, failure.Stage);
+        Assert.True(failure.CommitOutcomeUnknown);
+        Assert.Same(checkpoints.Failure, failure.InnerException);
+        Assert.Equal(expected.Select(id => (IRequestBase)new SendWelcomeEmail(id)), scenario.SentRequests);
+    }
+
+    /// <summary>Running another reactor pattern preserves the event store that issued the first pattern's cursor.</summary>
+    [Fact]
+    public async Task ShouldRetainCursorGivenRunsForDifferentPatterns()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var first = Uuid.CreateVersion4();
+        var second = Uuid.CreateVersion4();
+        var scenario = new ReactorScenario().Given(new UserCreated(first));
+        var checkpoints = new InMemoryProjectionCheckpointStore();
+        var reactor = new WelcomeReactor(scenario.Requests, checkpoints: checkpoints);
+        var alternate = new WelcomeReactor(scenario.Requests, EventStreamPattern.ForPattern("test", "alternate"), checkpoints);
+        await scenario.RunFromCheckpointAsync(reactor, ct);
+        await scenario.RunFromCheckpointAsync(alternate, ct);
+        _ = scenario.Given(new UserCreated(second));
+
+        // Act
+        await scenario.RunFromCheckpointAsync(reactor, ct);
+
+        // Assert
+        Assert.Equal<IRequestBase>([new SendWelcomeEmail(first), new SendWelcomeEmail(first), new SendWelcomeEmail(second)],
+            scenario.SentRequests);
+    }
+
+    sealed class FaultingCheckpointStore(bool commitBeforeFailure)
+        : IProjectionCheckpointStore, IConditionalProjectionCheckpointStore
+    {
+        readonly InMemoryProjectionCheckpointStore _inner = new();
+        int _attempts;
+
+        public IOException Failure { get; } = new("Checkpoint save did not acknowledge completion.");
+
+        public ValueTask<ProjectionCheckpoint> LoadAsync(CheckpointIdentity identity, CancellationToken ct = default) =>
+            _inner.LoadAsync(identity, ct);
+
+        public ValueTask SaveAsync(CheckpointIdentity identity, ProjectionCheckpoint checkpoint, CancellationToken ct = default) =>
+            throw new InvalidOperationException("Reactor progress must be saved conditionally.");
+
+        public async ValueTask SaveAsync(
+            CheckpointIdentity identity,
+            ProjectionCheckpoint expected,
+            ProjectionCheckpoint checkpoint,
+            CancellationToken ct = default
+        )
+        {
+            var fail = ++_attempts == 2;
+
+            if (!fail || commitBeforeFailure)
+                await ((IConditionalProjectionCheckpointStore)_inner).SaveAsync(identity, expected, checkpoint, ct);
+
+            if (fail)
+                throw Failure;
+        }
+    }
 }
 
 sealed class ScenarioCheckpointReactor(IProjectionCheckpointStore checkpoints)

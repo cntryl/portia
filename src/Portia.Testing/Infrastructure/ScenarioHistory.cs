@@ -8,7 +8,7 @@ sealed class ScenarioHistory
     readonly TenantId _tenant;
     readonly Dictionary<string, (Uuid AggregateId, ulong Version)> _aggregates = [];
     readonly List<(DomainEvent Event, string? Resource)> _events = [];
-    Delivery? _delivery;
+    readonly Dictionary<EventStreamPattern, Delivery> _deliveries = [];
 
     public ScenarioHistory(TenantId tenant)
     {
@@ -58,8 +58,8 @@ sealed class ScenarioHistory
     // committed checkpoint keeps resolving against the store that issued it.
     public async ValueTask<InMemoryEventStore> ToStoreAsync(EventStreamPattern pattern, CancellationToken ct)
     {
-        if (_delivery is not { } delivery || delivery.Pattern != pattern)
-            _delivery = delivery = new Delivery(pattern);
+        if (!_deliveries.TryGetValue(pattern, out var delivery))
+            _deliveries.Add(pattern, delivery = new Delivery());
 
         for (; delivery.Delivered < _events.Count; delivery.Delivered++)
         {
@@ -83,10 +83,8 @@ sealed class ScenarioHistory
         return delivery.Store;
     }
 
-    sealed class Delivery(EventStreamPattern pattern)
+    sealed class Delivery
     {
-        public EventStreamPattern Pattern { get; } = pattern;
-
         public InMemoryEventStore Store { get; } = new();
 
         public Dictionary<EventStreamAddress, ulong> Positions { get; } = [];

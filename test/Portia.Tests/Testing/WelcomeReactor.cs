@@ -1,7 +1,10 @@
 namespace Cntryl.Portia;
 
-sealed partial class WelcomeReactor(IRequestBus bus, EventStreamPattern? pattern = null)
-    : Reactor(new InMemoryProjectionCheckpointStore(), pattern ?? EventStreamPattern.ForPattern("test", "users")),
+sealed partial class WelcomeReactor(
+    IRequestBus bus,
+    EventStreamPattern? pattern = null,
+    IProjectionCheckpointStore? checkpoints = null)
+    : Reactor(checkpoints ?? new InMemoryProjectionCheckpointStore(), pattern ?? EventStreamPattern.ForPattern("test", "users")),
         IReactorHandler<UserCreated>
 {
     public Uuid? LastEventId { get; private set; }

@@ -164,10 +164,17 @@ collections and cycles retain their existing comparison behavior. Use an applica
 comparer for payload state outside those supported members. Mismatches identify event/member/index paths.
 
 Projector and reactor scenarios drain finite histories through bounded production passes, including
-histories larger than 4,096 events. A projector resumes its committed checkpoint across calls;
-a reactor starts at the beginning on each separate run, while continuing its checkpoint between
-passes within that run. Cancellation and suffix failures propagate and preserve the last successful
-checkpoint. A fake application repository does not gain rollback semantics from the scenario helper.
+histories larger than 4,096 events. A projector resumes its committed checkpoint across calls. A
+reactor using `RunAsync` starts at the beginning on each separate run.
+
+To test reactor recovery, inject a store implementing both `IProjectionCheckpointStore` and
+`IConditionalProjectionCheckpointStore` into the reactor and call `RunFromCheckpointAsync`. The runner
+uses conditional saves from that store. If a save throws, the error reaches the test. On the next
+call on the same scenario with the same reactor identity and store, a failure before the write
+causes redelivery, while a write that committed before its acknowledgement was lost resumes after
+the committed event. The scenario's event cursors belong to that scenario's in-memory streams.
+Cancellation and processing failures propagate. A fake application repository does not gain rollback
+semantics from the scenario helper.
 
 Event-store conformance compares the original appended concrete payload and complete metadata
 against stream reads, stream-offset resumes, pattern reads, and every issued cursor resume. It also
