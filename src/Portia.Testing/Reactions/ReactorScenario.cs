@@ -119,19 +119,39 @@ public sealed class ReactorScenario
     ///     Events were given on a stream resource the reactor's pattern excludes.
     /// </exception>
     /// <returns>A task that completes once every event has been reacted to.</returns>
-    public async Task RunAsync(Reactor reactor, CancellationToken ct = default)
+    public Task RunAsync(Reactor reactor, CancellationToken ct = default) => RunCoreAsync(reactor, false, ct);
+
+    /// <summary>
+    ///     Delivers events after the checkpoint in the reactor's constructor-injected store. Reuse this scenario
+    ///     to append events or retry after a failed save, using the same store and reactor identity.
+    /// </summary>
+    /// <param name="reactor">A reactor constructed with <see cref="Requests" /> and a conditional checkpoint store.</param>
+    /// <param name="ct">A token that can cancel the run.</param>
+    /// <returns>A task that completes once the remaining events have been reacted to.</returns>
+    /// <exception cref="InvalidOperationException">
+    ///     The store does not support conditional saves, or an event's stream resource is outside the pattern.
+    /// </exception>
+    public Task RunFromCheckpointAsync(Reactor reactor, CancellationToken ct = default) => RunCoreAsync(reactor, true, ct);
+
+    async Task RunCoreAsync(Reactor reactor, bool resume, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(reactor);
+
+        var checkpoints = resume ? reactor.Checkpoints : new InMemoryProjectionCheckpointStore();
+
+        if (checkpoints is not IConditionalProjectionCheckpointStore)
+            throw new InvalidOperationException($"Reactor scenario checkpoint store must implement {nameof(IConditionalProjectionCheckpointStore)}.");
+
+        ct.ThrowIfCancellationRequested();
 
         if (reactor.Pattern.IsTenantTemplate)
             reactor.BindWorkload(_history.Workload(reactor.Name), null);
 
         var store = await _history.ToStoreAsync(reactor.Pattern, ct).ConfigureAwait(false);
         var runner = new ReactorRunner(store);
-        // Scenarios intentionally replay their complete history on every RunAsync call. Keep that
-        // replay checkpoint private so a caller-owned store is neither reset nor advanced.
-        var checkpoints = new InMemoryProjectionCheckpointStore();
-        var checkpoint = ProjectionCheckpoint.Start;
+        var checkpoint = resume
+            ? await checkpoints.LoadAsync(new CheckpointIdentity(reactor.Name, reactor.Pattern), ct).ConfigureAwait(false)
+            : ProjectionCheckpoint.Start;
 
         while (true)
         {
