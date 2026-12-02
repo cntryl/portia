@@ -96,9 +96,9 @@ against the real repository with the projection-store conformance suite.
 
 ## Reactors
 
-Construct the reactor with `scenario.Requests` as its `IRequestBus` and a `new InMemoryProjectionCheckpointStore()`
-for its progress. Every command it sends is recorded and
-succeeds unless scripted with `RespondTo<TRequest>`.
+Construct the reactor with `scenario.Requests` as its `IRequestBus`. The bus records requests in
+`SentRequests`. Commands without a result succeed by default. Use `RespondTo<TRequest>` to script a
+different outcome.
 
 ```csharp
 var scenario = new ReactorScenario()
@@ -111,9 +111,29 @@ await Assert.ThrowsAsync<ProcessorFailureException>(() =>
 Assert.Equal<IRequestBase>([new SendWelcomeEmail(userId)], scenario.SentRequests);
 ```
 
-`RunAsync` always delivers from the start of the streams, so running twice shows what the reactor does when an
-event is redelivered after a failed checkpoint. The recorded bus handles commands only; a reactor that sends a
-request with a result or a stream request should be tested through `RequestScenario` against a real provider.
+Script the response to a result-bearing request with `RespondTo<TRequest, TOut>`. The bus records the
+request and returns the supplied `Result<TOut>` each time the reactor sends that concrete request type.
+
+```csharp
+var scenario = new ReactorScenario()
+    .RespondTo<GetAccountStatus, AccountStatus>(Result<AccountStatus>.Success(AccountStatus.Active));
+```
+
+Use `RespondToStream<TRequest, TOut>` to supply the items for a stream request. The bus records the
+request and yields the items in order.
+
+```csharp
+var scenario = new ReactorScenario()
+    .RespondToStream<ListRecipients, string>("ops@example.com", "support@example.com");
+```
+
+For a result-bearing request, `RespondByDefault<TOut>` supplies a fallback when there is no exact
+script. A result or stream request without an applicable script fails with an error naming the
+missing script.
+
+Use `RunAsync` twice to exercise event redelivery. Each run reads from the start of the streams.
+The recorded bus returns scripted responses. To exercise the real request handler, authorizers,
+guards, and pipeline behaviors, use `RequestScenario` with the application's configured service provider.
 
 `Given` attaches metadata to the event instances you pass, as raising them would. Construct events per test
 rather than sharing one instance across scenarios.
