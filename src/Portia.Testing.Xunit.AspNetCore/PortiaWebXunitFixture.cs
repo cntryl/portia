@@ -22,9 +22,6 @@ public abstract class PortiaWebXunitFixture<TProgram> : PortiaXunitFixture<TProg
             services.AddSingleton<IServer, TestServer>();
             services.AddSingleton<TestUsers>();
 
-            if (!services.Any(static service => service.ServiceType == typeof(IAuthenticationHandlerProvider)))
-                services.AddAuthentication();
-
             services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, AnonymousHandler>(TestUsers.Scheme, null);
             services.PostConfigure<AuthenticationOptions>(static options =>
             {
