@@ -155,9 +155,11 @@ public sealed class PortiaAssemblyFixtureTests
 
     /// <summary>Partial startup cancellation keeps the environment owned until already-started background work drains.</summary>
     [Theory]
-    [InlineData(ServiceLifetime.Singleton)]
-    [InlineData(ServiceLifetime.Transient)]
-    public async Task ShouldRetainEnvironmentGivenCanceledStartupWithBackgroundDrain(ServiceLifetime lifetime)
+    [InlineData(typeof(DrainingBackgroundService), ServiceLifetime.Singleton)]
+    [InlineData(typeof(DrainingBackgroundService), ServiceLifetime.Transient)]
+    [InlineData(typeof(ClearingBackgroundService), ServiceLifetime.Singleton)]
+    [InlineData(typeof(DrainingHostedService), ServiceLifetime.Singleton)]
+    public async Task ShouldRetainEnvironmentGivenCanceledStartupWithBackgroundDrain(Type service, ServiceLifetime lifetime)
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -171,8 +173,11 @@ public sealed class PortiaAssemblyFixtureTests
             ConfigureServices = services =>
             {
                 services.AddSingleton(state);
-                services.Add(ServiceDescriptor.Describe(typeof(IHostedService), typeof(DrainingBackgroundService), lifetime));
+                services.Add(ServiceDescriptor.Describe(typeof(IHostedService), service, lifetime));
                 services.AddHostedService<PendingStartup>();
+
+                if (service == typeof(ClearingBackgroundService))
+                    services.Configure<HostOptions>(host => host.ShutdownTimeout = TimeSpan.FromMilliseconds(1));
             }
         };
         var starting = test.StartHostAsync<Program>("worker", options, cancel.Token).AsTask();
@@ -206,6 +211,9 @@ public sealed class PortiaAssemblyFixtureTests
         _ = Assert.IsAssignableFrom<OperationCanceledException>(startup);
         _ = Assert.IsType<TimeoutException>(disposal);
         Assert.True(permitHeld);
+
+        if (service == typeof(DrainingHostedService))
+            Assert.Equal(1, state.StopCalls);
     }
 
     /// <summary>An independently stopped entry point reports its failure after relinquishing its host name.</summary>
@@ -257,13 +265,11 @@ public sealed class PortiaAssemblyFixtureTests
         internal TaskCompletionSource Draining { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource ReleaseDrain { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Drained { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    }
+        internal int StopCalls { get; set; }
 
-    sealed class DrainingBackgroundService(BackgroundDrainState state) : BackgroundService
-    {
-        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        internal async Task RunAsync(CancellationToken stoppingToken)
         {
-            state.BackgroundStarted.TrySetResult();
+            BackgroundStarted.TrySetResult();
 
             try
             {
@@ -271,10 +277,45 @@ public sealed class PortiaAssemblyFixtureTests
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
-                state.Draining.TrySetResult();
-                await state.ReleaseDrain.Task;
-                state.Drained.TrySetResult();
+                Draining.TrySetResult();
+                await ReleaseDrain.Task;
+                Drained.TrySetResult();
             }
+        }
+    }
+
+    class DrainingBackgroundService(BackgroundDrainState state) : BackgroundService
+    {
+        protected override Task ExecuteAsync(CancellationToken stoppingToken) => state.RunAsync(stoppingToken);
+    }
+
+    sealed class ClearingBackgroundService(BackgroundDrainState state) : DrainingBackgroundService(state)
+    {
+        bool _disposed;
+
+        public override Task? ExecuteTask => _disposed ? null : base.ExecuteTask;
+
+        public override void Dispose()
+        {
+            _disposed = true;
+            base.Dispose();
+        }
+    }
+
+    sealed class DrainingHostedService(BackgroundDrainState state) : IHostedService
+    {
+        Task? _run;
+
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            _run = state.RunAsync(cancellationToken);
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken)
+        {
+            state.StopCalls++;
+            return (_run ?? Task.CompletedTask).WaitAsync(cancellationToken);
         }
     }
 

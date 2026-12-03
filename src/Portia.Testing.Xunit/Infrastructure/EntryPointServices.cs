@@ -5,11 +5,16 @@ namespace Cntryl.Portia.Testing;
 
 // Observe the hosted services the runtime actually starts. Resolving the collection again
 // would miss the running instances when an application registers transient hosted services.
-sealed class EntryPointServices : IServiceProviderFactory<IServiceCollection>
+sealed class EntryPointServices : IServiceProviderFactory<IServiceCollection>, IHostedLifecycleService
 {
     readonly Lock _gate = new();
     readonly HashSet<BackgroundService> _backgroundServices = [with(ReferenceEqualityComparer.Instance)];
     Task _scopeDisposal = Task.CompletedTask;
+    Task? _backgroundDrain;
+    volatile bool _abandoned;
+    bool _hostedStartupAllowed;
+
+    internal Exception? StartupCleanupFailure { get; private set; }
 
     public IServiceCollection CreateBuilder(IServiceCollection services) => services;
 
@@ -22,24 +27,45 @@ sealed class EntryPointServices : IServiceProviderFactory<IServiceCollection>
 
     internal void HoldRootUntilScopeDisposes(Task scopeDisposal) => Volatile.Write(ref _scopeDisposal, scopeDisposal);
 
-    internal async Task WaitForBackgroundServicesAsync()
-    {
-        BackgroundService[] services;
-        lock (_gate)
-            services = [.. _backgroundServices];
+    internal void AbandonStartup() => _abandoned = true;
 
-        var executions = services.Select(static service => service.ExecuteTask).OfType<Task>();
-        // The host owns background fault reporting. Here we wait for execution to end before
-        // releasing providers, even when RunAsync skipped StopAsync after a startup failure.
-        await Task.WhenAll(executions).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+    public Task StartingAsync(CancellationToken cancellationToken)
+    {
+        if (_abandoned)
+            return Task.FromException(new OperationCanceledException("The test abandoned this application before it started."));
+
+        _hostedStartupAllowed = true;
+        return Task.CompletedTask;
     }
+
+    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    // Preserve the task handles before application cleanup can clear them. The host owns
+    // reporting task faults, while the fixture needs proof that execution has ended.
+    Task CaptureBackgroundDrain()
+    {
+        lock (_gate)
+            return _backgroundDrain ??= Task.WhenAll(_backgroundServices.Select(static service => service.ExecuteTask).OfType<Task>());
+    }
+
+    internal async Task WaitForBackgroundServicesAsync() =>
+        await CaptureBackgroundDrain().ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
     sealed class ObservedProvider(ServiceProvider provider, EntryPointServices owner)
         : IKeyedServiceProvider, IDisposable, IAsyncDisposable
     {
+        IHost? _host;
+
         public object? GetService(Type serviceType)
         {
             var service = provider.GetService(serviceType);
+
+            if (serviceType == typeof(IHost) && service is IHost host)
+                return LazyInitializer.EnsureInitialized(ref _host, () => new ObservedHost(host, owner));
 
             if (serviceType == typeof(IEnumerable<IHostedService>) && service is IEnumerable<IHostedService> hosted)
             {
@@ -59,13 +85,69 @@ sealed class EntryPointServices : IServiceProviderFactory<IServiceCollection>
         public void Dispose()
         {
             Volatile.Read(ref owner._scopeDisposal).GetAwaiter().GetResult();
+            _ = owner.CaptureBackgroundDrain();
             provider.Dispose();
         }
 
         public async ValueTask DisposeAsync()
         {
             await Volatile.Read(ref owner._scopeDisposal).ConfigureAwait(false);
+            _ = owner.CaptureBackgroundDrain();
             await provider.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    sealed class ObservedHost(IHost host, EntryPointServices owner) : IHost, IAsyncDisposable
+    {
+        public IServiceProvider Services => host.Services;
+
+        public async Task StartAsync(CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                await host.StartAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception) when (owner._hostedStartupAllowed)
+            {
+                // RunAsync goes straight to Dispose after a start failure. Stop through
+                // the real host first so hosted services get their usual shutdown hooks.
+                try
+                {
+                    await StopAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception cleanup)
+                {
+                    owner.StartupCleanupFailure = cleanup;
+                }
+
+                throw;
+            }
+        }
+
+        public async Task StopAsync(CancellationToken cancellationToken = default)
+        {
+            var drain = owner.CaptureBackgroundDrain();
+
+            try
+            {
+                await host.StopAsync(cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                // An application shutdown deadline can end the host's own wait. It cannot
+                // end the fixture's ownership of providers while workers are still active.
+                await drain.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
+        }
+
+        public void Dispose() => host.Dispose();
+
+        public async ValueTask DisposeAsync()
+        {
+            if (host is IAsyncDisposable asyncDisposable)
+                await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+            else
+                host.Dispose();
         }
     }
 }

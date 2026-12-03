@@ -7,7 +7,6 @@ namespace Cntryl.Portia.Testing;
 /// <summary>Runs the real entry point and tracks its lifetime even if startup is canceled.</summary>
 sealed class EntryPointHost
 {
-    readonly AbandonmentGuard _guard = new();
     readonly EntryPointServices _services = new();
     readonly Task<IHost> _building;
     readonly Task _entryPoint;
@@ -27,7 +26,7 @@ sealed class EntryPointHost
                               var host = (IHostBuilder)builder;
                               configure(host);
                               _ = host.UseServiceProviderFactory(_services);
-                              _ = host.ConfigureServices(services => services.AddSingleton<IHostedService>(_guard));
+                              _ = host.ConfigureServices(services => services.AddSingleton<IHostedService>(_services));
                           },
                           entrypointCompleted: error =>
                           {
@@ -57,7 +56,7 @@ sealed class EntryPointHost
         throw new InvalidOperationException("The application's entry point returned before its host became available.");
     }
 
-    internal void AbandonStartup() => _guard.Abandon();
+    internal void AbandonStartup() => _services.AbandonStartup();
 
     internal async Task StopAsync(AsyncServiceScope? scope)
     {
@@ -124,27 +123,12 @@ sealed class EntryPointHost
 
         await _services.WaitForBackgroundServicesAsync().ConfigureAwait(false);
 
+        if (_services.StartupCleanupFailure is { } cleanup)
+            failures.Add(new InvalidOperationException("The application failed while stopping after a startup failure.", cleanup));
+
         if (started && stoppedOnItsOwn && failures.Count == 0)
             failures.Add(new InvalidOperationException("The application stopped before the test ended."));
 
         TestCleanup.ThrowIfFailed(failures);
-    }
-
-    sealed class AbandonmentGuard : IHostedLifecycleService
-    {
-        volatile bool _abandoned;
-
-        internal void Abandon() => _abandoned = true;
-
-        public Task StartingAsync(CancellationToken cancellationToken) =>
-            _abandoned
-                ? Task.FromException(new OperationCanceledException("The test abandoned this application before it started."))
-                : Task.CompletedTask;
-
-        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }
