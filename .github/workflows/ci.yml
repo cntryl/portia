@@ -277,8 +277,8 @@ jobs:
         shell: bash
         run: |
           printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          portia_version="$(dotnet msbuild src/Portia.Xunit/Portia.Xunit.csproj -getProperty:PackageVersion -nologo)"
-          dotnet run --project smoke/Portia.Xunit.PackageConsumer/Portia.Xunit.PackageConsumer.csproj \
+          portia_version="$(dotnet msbuild src/Portia.Testing.Xunit/Portia.Testing.Xunit.csproj -getProperty:PackageVersion -nologo)"
+          dotnet run --project smoke/Portia.Testing.Xunit.PackageConsumer/Portia.Testing.Xunit.PackageConsumer.csproj \
             --configuration Release -p:PortiaSmokePackageVersion="$portia_version"
 
       - name: Publish and test packed NativeAOT HTTP consumer
