@@ -1,11 +1,10 @@
-# Accounts CQRS and OpenTelemetry example
+# Accounts business application example
 
-This example puts one Account feature composition in `Portia.Accounts.Application`. The API,
-worker, and application tests all use it. The feature opens accounts and deposits funds through an
-aggregate repository, projects committed events with a pure reducer into an ordinary Fitz KV
-repository, and serves a read query from that projection. The request pipeline applies Portia's tenant authorization
-and the feature's account authorization, a behavior, a configured-tenant guard, an operational guard,
-and then the handler.
+Accounts enforces who can operate an account and what may change its balance. The API can take a
+deposit with the worker stopped. When the worker returns, the query balance catches up from its last
+committed checkpoint. The API, worker, and tests use the same feature composition in
+`Portia.Accounts.Application`. Follow the [developer journey](../docs/getting-started.md) to see
+the rules and their tests before running the demo below.
 
 The names describe distinct roles:
 

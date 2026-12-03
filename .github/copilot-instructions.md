@@ -1,5 +1,9 @@
 # Portia repository instructions
 
+For application changes, start with the business rule and follow the
+[application recipes](../docs/agent-recipes.md). The
+[developer journey](../docs/getting-started.md) traces a working Accounts feature and its tests.
+
 ## Build, test, and lint
 
 Portia targets .NET 11 and uses the `Microsoft.Testing.Platform` runner. `global.json` requires

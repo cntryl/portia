@@ -1,21 +1,17 @@
 # Portia
 
-Portia is a .NET 11 application framework for event-sourced decisions and
-durable work. Register a handler once and expose it through the entry points
-your application supports, including HTTP, MCP, RPC, queues, and local dispatch.
-Entry points share the authorization and guard pipeline. Portia carries actor
-identity and causation across delivery boundaries.
+Portia is a .NET 11 framework for business applications that need to enforce rules,
+explain decisions, and recover interrupted work.
 
-Aggregates record decisions with optimistic concurrency. Projectors update
-read models and commit their checkpoints with the updates. Reactors handle
-follow-up work and can replay, so applications make those effects idempotent.
-For work spanning aggregates, a guard can catch predictable failures early.
-Completion depends on the participants' committed outcomes.
+A typed handler can serve HTTP, MCP, RPC, queues, and local dispatch through the
+same authorization and guard pipeline. Aggregates commit authoritative decisions
+with optimistic concurrency. Projectors update read models with atomic checkpoints.
+Reactors coordinate follow-up work using committed outcomes and stable identities.
 
 ## Install
 
 Packages are available from the Cntryl GitHub Packages feed. Follow the
-[feed and credential setup](docs/getting-started.md) before installing.
+[feed and credential setup](docs/getting-started.md#configure-package-access) before installing.
 
 ```sh
 dotnet add package Cntryl.Portia.AspNetCore
@@ -28,23 +24,23 @@ HTTP, `Cntryl.Portia.Fitz` for Fitz persistence and transports, and
 `Cntryl.Portia.Cassie` for Cassie projection repositories. Keep the Portia
 packages on the same version.
 
-## Quick start
+## Start with a business rule
 
-Follow the [getting-started guide](docs/getting-started.md) to define a request,
-register its handler, and expose it through a host. The
-[Accounts example](example/README.md) runs the complete flow
-locally, from opening an account and depositing funds to reading its projected
-balance. It includes a separate worker and OpenTelemetry setup.
+Run the [Accounts tests](docs/getting-started.md#1-make-the-rule-executable) to see a deposit
+accepted or rejected, then trace the command and its balance query through the
+[Accounts example](example/README.md). Use the [coding agent recipes](docs/agent-recipes.md)
+to extend the feature with clear boundaries and tests.
 
 ## Guides
 
 | Task | Guide |
 | --- | --- |
+| Decide and save a business change | [Aggregate decisions](docs/aggregates.md) · [Agent recipes](docs/agent-recipes.md) |
 | Compose an API or worker | [Application setup](docs/application-setup.md) · [Project structure](docs/project-structure.md) |
 | Define a request and authorize its actor | [Contracts](docs/contract-attributes.md) · [Request pipeline](docs/request-pipeline.md) · [Request identities](docs/request-identities.md) |
 | Apply events and coordinate decisions across aggregates | [Projectors and reactors](docs/projectors-and-reactors.md) · [Validation authority](docs/validation-authority.md) |
 | Use a backend for projections | [Cassie repositories](docs/cassie-projections.md) · [Projection store contract](docs/projectors-and-reactors.md) |
-| Expose tools or generate API descriptions | [MCP](docs/mcp.md) · [OpenAPI](docs/openapi-descriptions.md) |
+| Expose requests and describe contracts | [HTTP](docs/http.md) · [MCP](docs/mcp.md) · [OpenAPI](docs/openapi-descriptions.md) |
 | Connect application services | [Data protection](docs/data-protection.md) · [Secrets](docs/secrets.md) · [Object storage](docs/object-storage.md) · [Mail and SMS](docs/communications.md) |
 | Test, deploy, or troubleshoot | [Testing](docs/testing.md) · [Operations](docs/operations.md) · [Observability](docs/observability.md) · [Native AOT](docs/native-aot.md) |
 | Understand framework boundaries | [Scope](docs/scope.md) · [Design decisions](docs/design-decisions.md) |

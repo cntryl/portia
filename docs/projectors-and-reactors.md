@@ -89,7 +89,7 @@ public sealed class AccountProjector(AccountRepository accounts)
 services.AddScoped<AccountRepository>();
 services.AddScoped<IAccountQueries>(sp => sp.GetRequiredService<AccountRepository>());
 services.AddPortia()
-    .AddProjector<AccountProjector>("AccountProjector", EventStreamPattern.ForTenant("balances"));
+    .AddProjector<AccountProjector>("AccountProjector", WorkloadScope.PerTenant);
 ```
 
 The projector receives one repository instance for data writes and progress. Query callers receive
@@ -450,7 +450,7 @@ services.AddScoped<AccountRepository>();
 services.AddScoped<IAccountQueries>(sp => sp.GetRequiredService<AccountRepository>());
 services.AddPortia()
     .AddFitz(configuration, fitz => fitz.UseKvCheckpoints("kv://accounts/progress/checkpoints"))
-    .AddProjector<AccountProjector>(AccountRepository.Projector, EventStreamPattern.ForTenant("balances"))
+    .AddProjector<AccountProjector>(AccountRepository.Projector, WorkloadScope.PerTenant)
     .AddReactor<WelcomeMailer>("WelcomeMailer", WorkloadScope.PerTenant);
 ```
 

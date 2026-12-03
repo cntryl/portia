@@ -596,6 +596,51 @@ Every direct dispatch is a fresh attempt. Queue retry or redelivery creates a fr
 injection delivery scope, resolves scoped guards again, and reruns them; guard outcomes are never
 cached across attempts.
 
+## Require authorization by default
+
+Authorization is opt-in per request by default. To make it fail closed, require it at the
+composition root and name the requests — or request families — that are deliberately public:
+
+```csharp
+services.AddPortia()
+    .RequireAuthorization(options => options
+        .AllowAnonymous<PublicCatalogQuery>()
+        .AllowAnonymous<IHealthRequest>());
+```
+
+Every registered request, including streamed requests, then needs an applicable
+`IRequestAuthorizer<T>`, a `[RequiresPermission]`, or an anonymous allowance. Hosted startup lists
+every unprotected request type in stable order before serving work, and dispatch refuses an
+unprotected request with an exception that names the fix, so a missing allowance is never mistaken
+for a real denial. Requests using the standard actor markers additionally require their principal policy.
+See [Classifying request actors](application-setup.md#classifying-request-actors).
+
+A request that acts within one tenant implements `ITenantRequest`, directly or through a request-family
+interface, and the application selects `TenantRequestAuthorizer` once. Every such request is then
+denied unless the actor's own tenant, resolved by the application's `IActorTenantResolver`, is the
+tenant the request names; `ClaimTenantResolver` covers the common case of one tenant claim. A system
+actor is exempt, so reactions and schedules act in any tenant. Hosted startup fails when the
+authorizer is selected without a resolver.
+
+```csharp
+public interface IAccountRequest : ITenantRequest { Uuid AccountId { get; } }
+
+[Discriminator("accounts.deposit")]
+[RequestRoute("accounts", "account", "*", "deposit")]
+public sealed record DepositFunds(TenantId Tenant, Uuid AccountId, long AmountCents)
+    : IRequest, ICallable, IAccountRequest;
+
+services.AddSingleton<IActorTenantResolver>(new ClaimTenantResolver("tenant_id"));
+services.AddPortia()
+    .RequireAuthorization()
+    .AddRequestHandler<DepositFundsHandler>()
+    .AddRequestAuthorizer<TenantRequestAuthorizer>()
+    .AddRequestAuthorizer<AccountRequestAuthorizer>();
+```
+
+`TenantRequestAuthorizer` decides tenant membership only. Object-level access within the tenant,
+such as whether the actor may touch this account, stays with the application's own authorizer.
+
 ## Testing the lifecycle
 
 `RequestScenario` in `Cntryl.Portia.Testing` runs a request through the application's real

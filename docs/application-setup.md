@@ -2,7 +2,21 @@
 
 The application is configured once in a shared project. The HTTP deployment and
 worker deployment call that same setup; only the worker calls `AddWorkers()`.
-These APIs are implemented in the current source checkout.
+
+## Choose packages
+
+Follow the [feed setup](getting-started.md#configure-package-access). Select the runtime
+packages for the application and keep their versions aligned.
+
+| Application need | Package |
+| --- | --- |
+| Compose a host | `Cntryl.Portia.DependencyInjection` |
+| Map HTTP endpoints | `Cntryl.Portia.AspNetCore` |
+| Generate contracts and find composition errors at build time | `Cntryl.Portia.Analyzers` |
+| Store event streams and use Fitz transports | `Cntryl.Portia.Fitz` |
+| Keep read models in native SQL | `Cntryl.Portia.Cassie` |
+| Validate delivered JWT actors | `Cntryl.Portia.Jwt` |
+| Register framework traces, metrics, and logs | `Cntryl.Portia.Telemetry` |
 
 ## Shared application project
 
@@ -77,6 +91,47 @@ For JWT actors, `Cntryl.Portia.Jwt` supplies `JwtRequestActorValidator`. Give it
 pass `mapInboundClaims: false` when the API turns that mapping off, whether through
 `MapInboundClaims = false` or globally through `JwtSecurityTokenHandler.DefaultMapInboundClaims = false`.
 
+## Compile-time registration
+
+Registration calls are rewritten at the call site, so each one must keep its component type concrete.
+Group registrations in ordinary, feature-local extension methods when that keeps application setup
+clear. Inside the method, make each call explicitly, such as
+`builder.AddRequestHandler<DepositAccountHandler>()`. Do not forward the type through a generic helper,
+method group, or delegate; the generator cannot emit a typed descriptor for those forms. `PORTIA019`
+reports unsupported call-site shapes that it can see at compile time. Calls hidden behind reflection
+cannot be diagnosed at their call site.
+
+Select handlers, authorizers, guards, and pipeline behaviors through the stable generic methods
+`AddRequestHandler<T>()`, `AddRequestAuthorizer<T>()`, `AddRequestGuard<T>()`, and
+`AddRequestPipelineBehavior<T>(order)`.
+The generator replaces each call
+with its typed descriptor and reports a compile error when the type does not implement that role.
+Select projectors with `AddProjector<T>("T", ...)`. Select an ordinary single-event reactor with
+`AddReactor<THandler, TEvent>(name, source)`, where the source selects global or per-tenant execution.
+
+Registering a handler also registers its request's transport descriptor. A contract used only
+by a sending application is inferred from strongly typed `SendAsync`, `StreamAsync`,
+`EnqueueAsync`, `PublishAsync`, and `ScheduleAsync` calls.
+Use `RegisterDynamicRequest<T>()` only when dynamic dispatch hides the concrete request type
+from the compiler. The generator contributes domain events declared by the registering assembly
+and external event types that assembly actually uses. Merely referencing a package does not add
+all of its events to the application catalog. `AddEvent<T>()` remains a low-level escape hatch for
+a type hidden from compile-time analysis.
+
+A dispatch-only application therefore needs no component lambda:
+
+```csharp
+services.AddPortia();
+```
+
+Repeated identical registrations are idempotent; conflicting selected handlers or conflicting
+stages for the same authorizer fail during registration. Multiple applicable authorizers and guards
+each compose as an all-of pipeline. Unselected types are not added to the application.
+
+Generated descriptors retain typed dispatch and permission expressions. There is no runtime
+assembly scanning or reflection—the call-site generator emits concrete generic descriptors, so
+the whole registration path is visible to the compiler and to trimming.
+
 ## Protecting application data
 
 When an API and a worker share protected records, register the protector, hasher, and chosen
@@ -147,10 +202,10 @@ accepts only handlers that return
 route is configured.
 
 `AddHttp()` registers the HTTP services every `MapPortia*` endpoint requires, including the CORS
-integration behind [cross-origin protection](getting-started.md#cross-origin-requests), and
+integration behind [cross-origin protection](http.md#cross-origin-requests), and
 explicitly registers Microsoft's `v1` OpenAPI 3.1 document before the provider is built. `MapPortiaOpenApi()` explicitly maps `/openapi/v1.json` and `/openapi/v1.yml`; omit it or map
 ASP.NET Core's document on another path when the schema should not be public. See
-[getting started](getting-started.md#choosing-where-the-document-is-served).
+[choosing where the document is served](http.md#choosing-where-the-document-is-served).
 Registration and mapping are idempotent across
 route groups and multiple Portia endpoints and add no hosted service. `AddPortia()` itself adds
 only the host-neutral startup validator described below; it does not activate transport or
@@ -257,21 +312,12 @@ received. Work that requires crash recovery needs a queue provider with that gua
 application intent and a recovery mechanism. Fitz queue acceptance has best-effort persistence;
 see [queue acceptance and crash recovery](fitz.md#queue-acceptance-and-crash-recovery).
 
-## Construct and hydrate aggregates directly
+## Aggregate repository and startup validation
 
-```csharp
-var account = await repository.HydrateAsync(new Account(id), ct);
-account.Deposit(amount);
-await repository.SaveAsync(account, context, ct);
-
-// Later, reuse the same instance and read only events committed since its last position.
-await repository.HydrateAsync(account, ct);
-```
-
-No aggregate factory registration or generated constructor wiring is needed.
-The developer owns ordinary construction, including constructor dependencies.
-`AddPortia()` registers the scoped repository once, together with `IAggregateReader` and
-`IAggregateWriter` views of that same instance and a scoped `IAggregateExecutor`.
+`AddPortia()` registers the scoped aggregate repository once, together with
+`IAggregateReader` and `IAggregateWriter` views of that same instance and a scoped
+`IAggregateExecutor`. The application constructs its aggregates and supplies their
+constructor dependencies. [Aggregate decisions](aggregates.md)
 
 It also registers a startup validator in every host. Resolving the configured JSON options and
 `IDomainEventSerializer` at startup validates the default serializer's upcaster identities,
@@ -285,15 +331,6 @@ When `RequireAuthorization()` is enabled, hosted startup also lists every regist
 that has no applicable authorizer, permission, or anonymous allowance, and rejects a custom
 `RequestRegistry` that would bypass the requirement. Dispatch enforces the same requirement in
 non-hosted compositions.
-
-Hydration returns the same instance. It starts at `CommittedStreamPosition`, checks
-contiguous offsets, identities, event versions, and duplicate event IDs, and applies
-only raised events. A missing or caught-up stream leaves the instance unchanged.
-Pending events or audits must be saved first; refresh cannot overwrite them. The
-instance cannot be mutated, saved, or hydrated concurrently while a read is pending.
-Read/validation failure does not apply the fetched batch. If a domain event handler
-throws while applying the batch, discard the instance; arbitrary application state
-cannot be rolled back by the framework.
 
 ## Classifying request actors
 

@@ -171,7 +171,7 @@ prompt visibility and Portia request authorization still apply. `AddMcpHttp()` r
 Core authorization services, while the host supplies its authentication scheme.
 The endpoint also honors `PortiaHttpOptions.MaxJsonBodyBytes`. As with generated HTTP endpoints, a
 `POST` or `DELETE` from another browser origin returns 403 unless the CORS pipeline allows that
-origin; see [cross-origin requests](getting-started.md#cross-origin-requests).
+origin; see [cross-origin requests](http.md#cross-origin-requests).
 
 That check does not stop DNS rebinding. A page on a host name an attacker points at your server's
 address is same-origin with the endpoint it reaches: the browser sends `Sec-Fetch-Site: same-origin`,

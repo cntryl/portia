@@ -1,3 +1,10 @@
+# Application work
+
+Start from the business promise, the owner of the decision, and how to verify the outcome.
+Use the [developer journey](docs/getting-started.md) to trace the runnable Accounts feature
+and the [agent recipes](docs/agent-recipes.md) to add a rule, query, or cross-aggregate workflow.
+Explain what commits, what can be replayed, and what the caller sees on failure.
+
 # Validation authority
 
 Apply the user's validation model in design, implementation, review, tests, and examples. The
