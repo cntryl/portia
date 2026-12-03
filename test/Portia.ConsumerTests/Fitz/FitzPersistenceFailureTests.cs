@@ -121,11 +121,13 @@ public sealed class FitzPersistenceFailureTests
         Assert.Equal(2, session.Appended.Count);
     }
 
-    [Fact]
-    public async Task ShouldReportNotCommittedWithoutConfirmationGivenCommitRejectedBeforeSending()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ShouldReportNotCommittedWithoutConfirmationGivenCommitRejectedBeforeSending(bool queueFull)
     {
         // Arrange
-        var rejected = new RequestQueueFullException("The Fitz request queue is full.");
+        FitzException rejected = queueFull ? new RequestQueueFullException() : new PreSendFailure();
         var session = new Session("commit", false) { Failure = rejected };
         var streams = new Streams(session);
         var store = new FitzEventStore(streams,
@@ -142,6 +144,8 @@ public sealed class FitzPersistenceFailureTests
         Assert.Same(rejected, error);
         Assert.Empty(streams.SuccessfulReads);
         Assert.Equal(1, session.Rollbacks);
+        Assert.Equal(0UL, account.CommittedStreamPosition);
+        _ = Assert.Single(new AggregateScenario<Account>(account).PendingEvents);
     }
 
     [Fact]
@@ -295,6 +299,11 @@ public sealed class FitzPersistenceFailureTests
         });
         listener.Start();
         return listener;
+    }
+
+    sealed class PreSendFailure : FitzException
+    {
+        public PreSendFailure() : base("The Fitz connection closed before the commit was sent.") => RequestWasNotSent = true;
     }
 
     sealed class Session(string failureAt, bool cleanupFails) : IStreamSession

@@ -628,13 +628,12 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             }
 
 
-            // The request gate refuses before sending, so a refused commit was never applied. Reporting
-            // it as unknown would also issue a confirmation read into the same full queue.
-            if (writeFailure is RequestQueueFullException)
-                ExceptionDispatchInfo.Throw(writeFailure);
-
             if (writeFailure is not null)
             {
+                // A pre-send failure rules out a commit from this attempt.
+                if (FitzRequestOutcome.WasNotSent(writeFailure))
+                    ExceptionDispatchInfo.Throw(writeFailure);
+
                 var conflict = writeFailure is StreamException { DomainCode: FitzErrorCodes.StreamConcurrencyConflict };
                 var confirmed = !ct.IsCancellationRequested && (conflict || commitRequested) &&
                                 await ConfirmsBatchAsync(route, streamMetadata, expectedStreamPosition, batch, ct)
