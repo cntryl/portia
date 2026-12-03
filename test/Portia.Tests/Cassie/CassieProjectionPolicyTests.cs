@@ -256,7 +256,6 @@ public sealed partial class CassieProjectionIntegrationTests
     /// <param name="expectedMode">The mode reported inside the transaction.</param>
     [Theory]
     [InlineData(CassieProjectionWritePolicy.CassieDefault, "default")]
-    [InlineData(CassieProjectionWritePolicy.Strict, "strict")]
     [InlineData(CassieProjectionWritePolicy.Replayable, "replayable")]
     public async Task ShouldCommitRowsAndCheckpointGivenWritePolicy(CassieProjectionWritePolicy policy, string expectedMode)
     {

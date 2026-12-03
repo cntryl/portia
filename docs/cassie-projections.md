@@ -23,10 +23,9 @@ Queries can inject `AccountRepository` directly. Forward a query interface to th
 when the application needs one; query interfaces need no checkpoint or transaction methods.
 
 Projection transactions use `CassieProjectionWritePolicy.CassieDefault` unless configured
-otherwise. This preserves the Cassie server's configured behavior, which can acknowledge
-cloud writes before background durability completes. Select `Strict` for synchronous local
-or strict cloud acknowledgement, or select `Replayable` only when the source events are
-retained and the application can recover from the Cassie checkpoint. For example:
+otherwise. Cassie's write-ahead log is buffered, so a commit can be acknowledged before it is
+durable; Cassie has no strict per-transaction durability. Select `Replayable` only when the source
+events are retained and the application can recover from the Cassie checkpoint. For example:
 
 ```csharp
 services.AddPortia().AddCassie(connectionString,
@@ -34,8 +33,8 @@ services.AddPortia().AddCassie(connectionString,
 ```
 
 The same policy is available on `CassieProjectionDatabase` and
-`CassiePasswordProviderOptions.WritePolicy`. Explicit policies are transaction-local and
-declared before projection writes. Cassie can promote mixed effects to strict durability.
+`CassiePasswordProviderOptions.WritePolicy`. An explicit policy is transaction-local and
+declared before projection writes.
 After a loss, reload the recovered Cassie checkpoint and replay from the retained source;
 an external offset that can outlive Cassie is not sufficient recovery authority. Keep the
 projection unavailable if the source cannot be rewound far enough. The test kit does not
