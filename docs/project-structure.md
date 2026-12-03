@@ -251,22 +251,8 @@ Fix All supports document, project, and solution scopes for these actions. File 
 for collisions among solution documents and existing files or directories on disk.
 In the tested .NET 10 MSBuild workspace, adding documents also adds explicit `Compile` items that
 conflict with SDK default globs, while replacement renames did not take effect. PORTIA200 and
-PORTIA201 file fixes are therefore unavailable in that workspace; PORTIA202 can still be applied by
-`dotnet format`. The Portia source checkout includes a separate CLI for the file operations:
-
-```sh
-dotnet restore App.slnx
-dotnet run --project /path/to/portia/eng/Portia.RepositoryTools/Portia.RepositoryTools.csproj \
-  -- fix-application-structure --solution App.slnx
-```
-
-The command applies file writes and moves itself, then reloads the solution and checks that each
-destination is included exactly once. It does not add explicit `Compile` items. If an explicit
-Compile rule excludes a destination, a collision exists, the reloaded solution differs, or the build
-fails, the CLI restores the original files and reports the failure. It builds with `--no-restore`,
-checks that PORTIA200/201 are clear, and repeats the diagnostic pass to confirm idempotence. Projects
-with custom Compile rules must be updated manually before rerunning the command. The normal Roslyn
-code actions remain available in hosts that support safe file operations.
+PORTIA201 file fixes are therefore unavailable in that workspace; apply them in an IDE that supports
+safe file operations. PORTIA202 can still be applied by `dotnet format`.
 
 Analyzer tests compile small application samples and exercise the diagnostics and code actions.
 They are not repository structure tests. They do not establish business semantics, absence of
