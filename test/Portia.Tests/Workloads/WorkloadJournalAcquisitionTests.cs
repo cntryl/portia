@@ -7,6 +7,369 @@ namespace Cntryl.Portia;
 public sealed class WorkloadJournalAcquisitionTests
 {
     static readonly EventStreamPattern Source = EventStreamPattern.ForPattern("test", "projectors");
+    static readonly OperationalTarget FirstTarget = new("first", Source.ToString(), OperationalScope.Global);
+    static readonly TimeSpan JournalRetryDelay = TimeSpan.FromSeconds(5);
+
+    /// <summary>An acquisition attempt uses the only permit during I/O and yields it while retrying.</summary>
+    [Fact]
+    public async Task ShouldReleaseScopeAndPermitGivenAcquisitionBackoff()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        var acquisitionEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishAcquisition = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = new ScopedDescriptor();
+        var peer = new ScopedDescriptor();
+        var probeDisposedAtAcquisition = false;
+        var journal = new CountingJournal
+        {
+            BeforeExchange = async (state, token) =>
+            {
+                if (state.Target.Processor != "first")
+                    return;
+
+                probeDisposedAtAcquisition = first.ProbeScope?.Disposed == true;
+                acquisitionEntered.SetResult();
+                await finishAcquisition.Task.WaitAsync(token);
+                throw new IOException("journal unavailable");
+            }
+        };
+        var coordinator = new PeerCoordinator(acquisitionEntered.Task);
+        await using var provider = await ScopedHostAsync(journal, ct);
+        using var worker = ScopedWorker(provider, journal, clock, coordinator, first, peer);
+
+        // Act
+        await worker.StartAsync(ct);
+        bool peerStartedDuringAcquisition;
+        bool probeDisposedDuringBackoff;
+        bool firstRanDuringBackoff;
+        TimeSpan delay;
+
+        try
+        {
+            await coordinator.PeerInvoked.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            peerStartedDuringAcquisition = peer.ProbeScope is not null;
+            finishAcquisition.SetResult();
+            do
+            {
+                delay = await clock.WaitForDelayAsync(ct);
+            } while (delay == TimeSpan.FromMinutes(1));
+            await peer.Ran.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            probeDisposedDuringBackoff = first.ProbeScope?.Disposed == true;
+            firstRanDuringBackoff = first.Ran.Task.IsCompleted;
+        }
+        finally
+        {
+            await worker.StopAsync(ct);
+        }
+
+        // Assert
+        Assert.False(peerStartedDuringAcquisition);
+        Assert.True(probeDisposedAtAcquisition);
+        Assert.Equal(JournalRetryDelay, delay);
+        Assert.True(probeDisposedDuringBackoff);
+        Assert.False(firstRanDuringBackoff);
+    }
+
+    /// <summary>The acquisition request survives native progress advancing past the probe's events.</summary>
+    [Fact]
+    public async Task ShouldUseFreshScopeAndNativeProgressGivenAcquisitionRetries()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        var first = new ScopedDescriptor();
+        var failed = false;
+        var journal = new CountingJournal
+        {
+            BeforeExchange = (_, _) =>
+            {
+                if (failed)
+                    return ValueTask.CompletedTask;
+
+                failed = true;
+                return ValueTask.FromException(new IOException("journal unavailable"));
+            }
+        };
+        await using var provider = await ScopedHostAsync(journal, ct);
+        var native = new ProjectionCheckpoint(
+            await provider.GetRequiredService<IDomainEventReader>().GetTailCursorAsync(Source, ct));
+        using var worker = ScopedWorker(provider, journal, clock, new WorkloadLifecycleCoordinator(), first);
+        await worker.StartAsync(ct);
+
+        // Act
+        (PassScope Scope, ProjectionCheckpoint Checkpoint, OperationalSession? Session) run;
+
+        try
+        {
+            var delay = await clock.WaitForDelayAsync(ct);
+            first.NativeCheckpoint = native;
+            clock.Advance(delay);
+            run = await first.Ran.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            // Stop only after the pass has released its scope and scheduled the next poll.
+            _ = await clock.WaitForDelayAsync(ct);
+        }
+        finally
+        {
+            await worker.StopAsync(ct);
+        }
+
+        // Assert
+        Assert.True(first.ProbeScope?.Disposed);
+        Assert.NotSame(first.ProbeScope, run.Scope);
+        Assert.True(run.Scope.Disposed);
+        Assert.Equal(native, run.Checkpoint);
+        Assert.Equal(native.Cursor.Value, run.Session!.State.Checkpoint);
+    }
+
+    /// <summary>Revocation cancels the acquisition backoff and ends the ownership without a fresh pass.</summary>
+    [Fact]
+    public async Task ShouldStopAcquiringGivenRevocationDuringBackoff()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        var first = new ScopedDescriptor();
+        var journal = new CountingJournal
+        {
+            BeforeExchange = (_, _) => ValueTask.FromException(new IOException("journal unavailable"))
+        };
+        await using var provider = await ScopedHostAsync(journal, ct);
+        using var worker = ScopedWorker(provider, journal, clock, new WorkloadLifecycleCoordinator(), first);
+        await worker.StartAsync(ct);
+        var delay = await clock.WaitForDelayAsync(ct);
+
+        // Act
+        await worker.StopAsync(ct);
+        clock.Advance(delay);
+
+        // Assert
+        Assert.Equal(JournalRetryDelay, delay);
+        Assert.True(first.ProbeScope?.Disposed);
+        Assert.Equal(1, journal.Exchanges);
+        Assert.False(first.Ran.Task.IsCompleted);
+    }
+
+    /// <summary>A journal read that ignores cancellation cannot grant permission to write after revocation.</summary>
+    [Fact]
+    public async Task ShouldSkipOwnershipWriteGivenRevocationDuringJournalRead()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var reading = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        var first = new ScopedDescriptor();
+        var journal = new CountingJournal
+        {
+            BeforeRead = async (_, token) =>
+            {
+                if (++reads == 2)
+                {
+                    reading.SetResult(token);
+                    await finishRead.Task;
+                }
+            }
+        };
+        await using var provider = await ScopedHostAsync(journal, ct);
+        using var worker = ScopedWorker(provider, journal, new ManualTestClock(), new WorkloadLifecycleCoordinator(), first);
+        await worker.StartAsync(ct);
+        var ownership = await reading.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // Act
+        var stopping = worker.StopAsync(ct);
+        var revoked = ownership.IsCancellationRequested;
+        finishRead.SetResult();
+        await stopping;
+
+        // Assert
+        Assert.True(revoked);
+        Assert.True(first.ProbeScope?.Disposed);
+        Assert.Equal(0, journal.Exchanges);
+        Assert.Null(await journal.Inner.ReadAsync(FirstTarget, ct));
+        Assert.False(first.Ran.Task.IsCompleted);
+    }
+
+    /// <summary>A lost response adopts the same ownership row and its original recovery sources.</summary>
+    /// <param name="retryInSession">Whether the provider error uses journal backoff or the workload's retry policy.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ShouldAdoptPersistedOwnershipGivenLostAcquisitionAcknowledgement(bool retryInSession)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        var first = new ScopedDescriptor();
+        var acknowledgements = 0;
+        var journal = new CountingJournal
+        {
+            AfterExchange = _ =>
+            {
+                if (++acknowledgements == 1)
+                {
+                    throw retryInSession
+                        ? new IOException("ownership acknowledgement lost")
+                        : new InvalidOperationException("ownership acknowledgement lost");
+                }
+            }
+        };
+        await using var provider = await ScopedHostAsync(journal, ct);
+        var previousOwner = new OperationalSession(journal.Inner, new OperationalOptions(),
+            new EmptyApplicationTopology(), clock);
+        var settings = new OperationalProcessingSettings(1, 1, 1, TimeSpan.TicksPerSecond, TimeSpan.TicksPerSecond);
+        await previousOwner.AcquireAsync(FirstTarget, ProcessorKinds.Projector, settings, null, ct);
+        var events = provider.GetRequiredService<IDomainEventReader>();
+        List<DomainEventRecord> records = [];
+
+        await foreach (var record in events.ReadAsync(Source, ct: ct))
+            records.Add(record);
+
+        _ = await previousOwner.BeginAsync(records, ProjectionCheckpoint.Start, ct);
+        using var worker = ScopedWorker(provider, journal, clock, new WorkloadLifecycleCoordinator(), first);
+        await worker.StartAsync(ct);
+        var delay = await clock.WaitForDelayAsync(ct);
+        var acquired = await journal.Inner.ReadAsync(FirstTarget, ct);
+
+        // Act
+        (PassScope Scope, ProjectionCheckpoint Checkpoint, OperationalSession? Session) run;
+
+        try
+        {
+            clock.Advance(delay);
+            run = await first.Ran.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            _ = await clock.WaitForDelayAsync(ct);
+        }
+        finally
+        {
+            await worker.StopAsync(ct);
+        }
+
+        // Assert
+        Assert.Equal(retryInSession ? JournalRetryDelay : TimeSpan.FromSeconds(1), delay);
+        Assert.Equal(1, journal.Exchanges);
+        Assert.NotNull(acquired);
+        Assert.NotEqual(previousOwner.State.OwnerSession, acquired.OwnerSession);
+        Assert.Equal(acquired.OwnerSession, run.Session!.State.OwnerSession);
+        Assert.Equal(acquired.Revision, run.Session.State.Revision);
+        Assert.Equal(records.Select(OperationalSource.From), run.Session.InterruptedSources);
+        Assert.Equal(OperationalAttemptOutcomes.Interrupted, Assert.Single(acquired.Attempts).Outcome);
+    }
+
+    /// <summary>Admission stays occupied until the pass scope finishes disposing.</summary>
+    [Fact]
+    public async Task ShouldFinishProbeDisposalGivenPeerWaitingForPermit()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var disposing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishDisposal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = new ScopedDescriptor
+        {
+            DisposeProbe = async () =>
+            {
+                disposing.SetResult();
+                await finishDisposal.Task.WaitAsync(ct);
+            }
+        };
+        var peer = new ScopedDescriptor();
+        var journal = new CountingJournal();
+        var coordinator = new PeerCoordinator(disposing.Task);
+        await using var provider = await ScopedHostAsync(journal, ct);
+        using var worker = ScopedWorker(provider, journal, new ManualTestClock(), coordinator, first, peer);
+        await worker.StartAsync(ct);
+
+        // Act
+        bool peerEnteredDuringDisposal;
+        int exchangesDuringDisposal;
+
+        try
+        {
+            await coordinator.PeerInvoked.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            peerEnteredDuringDisposal = peer.ProbeScope is not null;
+            exchangesDuringDisposal = journal.Exchanges;
+            finishDisposal.SetResult();
+            _ = await first.Ran.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            _ = await peer.Ran.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+        finally
+        {
+            _ = finishDisposal.TrySetResult();
+            await worker.StopAsync(ct);
+        }
+
+        // Assert
+        Assert.False(peerEnteredDuringDisposal);
+        Assert.Equal(0, exchangesDuringDisposal);
+        Assert.True(first.ProbeScope?.Disposed);
+    }
+
+    /// <summary>Scope cleanup preserves the original processing exception.</summary>
+    [Fact]
+    public async Task ShouldRetainPrimaryFailureGivenScopeDisposalFails()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var processing = new IOException("processing failed");
+        var cleanup = new IOException("scope disposal failed");
+        var first = new ScopedDescriptor
+        {
+            Run = () => throw processing,
+            DisposePass = () => ValueTask.FromException(cleanup)
+        };
+        await using var provider = await ScopedHostAsync(new CountingJournal(), ct);
+        using var worker = ScopedWorker(provider, null, new ManualTestClock(), new WorkloadLifecycleCoordinator(), first);
+        await worker.StartAsync(ct);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(5), ct));
+
+        // Assert
+        var terminal = Assert.IsType<WorkloadFailureException>(failure);
+        Assert.Same(processing, terminal.InnerException);
+        Assert.Same(cleanup, processing.Data["Portia.CleanupException"]);
+    }
+
+    /// <summary>Scope disposal after the pass returns confirmed progress records that progress on failure.</summary>
+    [Fact]
+    public async Task ShouldRecordConfirmedProgressGivenCompletedPassAndScopeDisposalFailure()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        var journal = new CountingJournal();
+        await using var provider = await ScopedHostAsync(journal, ct);
+        var native = new ProjectionCheckpoint(
+            await provider.GetRequiredService<IDomainEventReader>().GetTailCursorAsync(Source, ct));
+        var first = new ScopedDescriptor
+        {
+            Run = () => new ProjectionPassResult(native, false),
+            DisposePass = () => ValueTask.FromException(new IOException("scope disposal failed"))
+        };
+        using var worker = ScopedWorker(provider, journal, clock, new WorkloadLifecycleCoordinator(), first);
+
+        // Act
+        await worker.StartAsync(ct);
+
+        try
+        {
+            _ = await clock.WaitForDelayAsync(ct);
+        }
+        finally
+        {
+            await worker.StopAsync(ct);
+        }
+
+        // Assert
+        var state = await journal.Inner.ReadAsync(FirstTarget, ct);
+        Assert.NotNull(state);
+        var attempt = Assert.Single(state.Attempts);
+        Assert.Equal(OperationalAttemptOutcomes.CommittedCleanupFailed, attempt.Outcome);
+        Assert.Equal(nameof(ProcessorFailureStage.Disposing), attempt.FailureStage);
+        Assert.Equal(native.Cursor.Value, attempt.NextCheckpoint);
+        Assert.Equal(native.Cursor.Value, state.Checkpoint);
+    }
 
     /// <summary>A healthy workload with nothing to read leaves the journal untouched.</summary>
     [Fact]
@@ -107,6 +470,145 @@ public sealed class WorkloadJournalAcquisitionTests
             await Task.Delay(10, deadline.Token);
     }
 
+    static async Task<ServiceProvider> ScopedHostAsync(CountingJournal journal, CancellationToken ct)
+    {
+        var events = new InMemoryEventStore();
+        var id = Uuid.CreateVersion4();
+        await events.AppendAsync(new EventStreamAddress("test", "projectors", id.ToString()), 0,
+            [DomainEventSeed.Attach(new ValueChanged(42), id, 1)], ct);
+        var services = new ServiceCollection();
+        _ = services.AddPortia();
+        _ = services.AddSingleton<IDomainEventReader>(events);
+        _ = services.AddSingleton<IProjectionCheckpointStore>(journal.Inner);
+        _ = services.AddSingleton<IOperationalReactionCheckpointStore>(journal.Inner);
+        _ = services.AddScoped<OperationalExecution>();
+        _ = services.AddScoped<PassScope>();
+        return services.BuildServiceProvider();
+    }
+
+    static PortiaWorkloadService ScopedWorker(
+        ServiceProvider provider,
+        CountingJournal? journal,
+        ManualTestClock clock,
+        IWorkloadCoordinator coordinator,
+        ScopedDescriptor first,
+        ScopedDescriptor? peer = null
+    )
+    {
+        List<WorkloadRegistration> registrations =
+        [
+            new(first, "first", WorkloadScope.Global, options =>
+            {
+                if (journal is null)
+                    options.FailureAttemptLimit = 1;
+            })
+        ];
+
+        if (peer is not null)
+        {
+            registrations.Add(new WorkloadRegistration(peer, "peer", WorkloadScope.Global,
+                options => options.PollInterval = TimeSpan.FromMinutes(1)));
+        }
+
+        return new PortiaWorkloadService(provider.GetRequiredService<IServiceScopeFactory>(), registrations,
+            provider.GetRequiredService<IServiceProviderIsService>(), [coordinator], timeProvider: clock,
+            operationalStore: journal, operationalOptions: new OperationalOptions { JournalRetryDelay = JournalRetryDelay },
+            topology: new EmptyApplicationTopology(), workerOptions: new PortiaWorkerOptions { MaxConcurrentPasses = 1 });
+    }
+
+    sealed class PeerCoordinator(Task acquisitionEntered) : IWorkloadCoordinator
+    {
+        internal TaskCompletionSource PeerInvoked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task RunAsync(
+            Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
+            Func<WorkloadIdentity, CancellationToken, Task> run,
+            CancellationToken ct = default
+        )
+        {
+            var first = run(workloads().Single(identity => identity.Name == "first"), ct);
+
+            try
+            {
+                await acquisitionEntered.WaitAsync(ct);
+                var peer = run(workloads().Single(identity => identity.Name == "peer"), ct);
+                PeerInvoked.SetResult();
+                await peer;
+            }
+            finally
+            {
+                await first;
+            }
+        }
+    }
+
+    sealed class PassScope : IAsyncDisposable
+    {
+        public bool Disposed { get; private set; }
+        internal Func<ValueTask>? BeforeDispose { get; set; }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (BeforeDispose is not null)
+                await BeforeDispose();
+
+            Disposed = true;
+        }
+    }
+
+    sealed class ScopedDescriptor : IWorkloadDescriptor
+    {
+        internal PassScope? ProbeScope { get; private set; }
+        internal Func<ValueTask>? DisposeProbe { get; init; }
+        internal Func<ValueTask>? DisposePass { get; init; }
+        internal Func<ProjectionPassResult>? Run { get; init; }
+        internal ProjectionCheckpoint NativeCheckpoint { get; set; }
+        internal TaskCompletionSource<(PassScope Scope, ProjectionCheckpoint Checkpoint, OperationalSession? Session)> Ran { get; }
+            = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Type ComponentType => typeof(ScopedDescriptor);
+        public bool SupportsRebuild => true;
+        public string Kind => ProcessorKinds.Projector;
+
+        public void Bind(IServiceProvider services, WorkloadIdentity identity, string? componentName)
+        {
+            if (ProbeScope is null)
+            {
+                ProbeScope = services.GetRequiredService<PassScope>();
+                ProbeScope.BeforeDispose = DisposeProbe;
+            }
+        }
+
+        public EventStreamPattern Pattern(IServiceProvider services) => Source;
+
+        public void Validate(IServiceProvider services, string componentName)
+        {
+        }
+
+        public ValueTask<ProjectionCheckpoint> LoadCheckpoint(
+            IServiceProvider services,
+            ProjectionRunOptions options,
+            CancellationToken ct
+        ) => ValueTask.FromResult(NativeCheckpoint);
+
+        public ValueTask<ProjectionPassResult> RunPass(
+            IServiceProvider services,
+            ProjectionRunOptions options,
+            ProjectionCheckpoint? checkpoint,
+            CancellationToken ct
+        )
+        {
+            var scope = services.GetRequiredService<PassScope>();
+            scope.BeforeDispose = DisposePass;
+            _ = Ran.TrySetResult((scope, checkpoint!.Value, services.GetService<OperationalExecution>()?.Session));
+            return ValueTask.FromResult(Run?.Invoke() ?? new ProjectionPassResult(checkpoint.Value, false));
+        }
+
+        public void Register(IServiceCollection services)
+        {
+        }
+    }
+
     // Counts durable journal writes and whether the first one precedes the first projection commit.
     sealed class CountingJournal : IOperationalStore
     {
@@ -118,14 +620,23 @@ public sealed class WorkloadJournalAcquisitionTests
         internal int Exchanges => Volatile.Read(ref _exchanges);
         internal bool FirstExchangeBeforeCommit { get; private set; }
         internal RecordingProjectionTarget? Target { get; set; }
+        internal Func<OperationalTarget, CancellationToken, ValueTask>? BeforeRead { get; init; }
+        internal Func<OperationalProcessorState, CancellationToken, ValueTask>? BeforeExchange { get; init; }
+        internal Action<OperationalProcessorState>? AfterExchange { get; init; }
 
-        public ValueTask<OperationalProcessorState?> ReadAsync(OperationalTarget target, CancellationToken ct = default) =>
-            _inner.ReadAsync(target, ct);
+        public async ValueTask<OperationalProcessorState?> ReadAsync(OperationalTarget target, CancellationToken ct = default)
+        {
+            if (BeforeRead is not null)
+                await BeforeRead(target, ct);
+
+            // Deliberately allow the test provider to finish a read after revocation.
+            return await _inner.ReadAsync(target, CancellationToken.None);
+        }
 
         public ValueTask<IReadOnlyList<OperationalProcessorState>> ListAsync(OperationalScope scope, CancellationToken ct = default) =>
             _inner.ListAsync(scope, ct);
 
-        public ValueTask<bool> CompareExchangeAsync(
+        public async ValueTask<bool> CompareExchangeAsync(
             OperationalProcessorState replacement,
             long expectedRevision,
             Guid expectedOwner,
@@ -135,7 +646,17 @@ public sealed class WorkloadJournalAcquisitionTests
             if (Interlocked.Increment(ref _exchanges) == 1 && Target is { } target)
                 FirstExchangeBeforeCommit = target.CommittedCursors.Count == 0;
 
-            return _inner.CompareExchangeAsync(replacement, expectedRevision, expectedOwner, ct);
+            if (BeforeExchange is not null)
+                await BeforeExchange(replacement, ct);
+
+            // Model providers that can write despite a cancellation request delivered just before the call.
+            var exchanged = await _inner.CompareExchangeAsync(replacement, expectedRevision, expectedOwner,
+                CancellationToken.None);
+
+            if (exchanged)
+                AfterExchange?.Invoke(replacement);
+
+            return exchanged;
         }
 
         public ValueTask<bool> CommitAsync(

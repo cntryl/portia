@@ -1,0 +1,183 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Cntryl.Portia;
+
+// One executor per ownership callback, with a fresh scope for each admitted pass.
+sealed class WorkloadPass(
+    IServiceScopeFactory scopes,
+    PassGate gate,
+    WorkloadRegistration registration,
+    WorkloadIdentity identity,
+    IOperationalStore? journal,
+    WorkloadNotifications? notifications,
+    ProcessorRuntimeStatus? observation,
+    ILogger? logger)
+{
+    EventStreamPattern? _boundPattern;
+
+    internal async ValueTask<Result> RunAsync(OperationalSession? session, bool woken, CancellationToken ct)
+    {
+        await gate.EnterAsync(woken, ct).ConfigureAwait(false);
+        var result = default(Result);
+        AsyncServiceScope? scope = null;
+        Exception? disposalFailure = null;
+
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            observation?.Set("loading", "checkpoint", next: "load_progress");
+            scope = scopes.CreateAsyncScope();
+            result = await RunScopedAsync(scope.Value.ServiceProvider, session, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            result = new Result(Disposition.Failed, Failure: exception);
+        }
+        finally
+        {
+            try
+            {
+                if (scope is { } owned)
+                    await owned.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                disposalFailure = exception;
+            }
+            finally
+            {
+                gate.Exit();
+            }
+        }
+
+        if (disposalFailure is not null)
+        {
+            if (result.Failure is { } failure)
+            {
+                ProcessorFailureException.RecordCleanup(failure, disposalFailure);
+
+                if (failure is OperationCanceledException && ct.IsCancellationRequested)
+                {
+                    PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Cleanup,
+                        disposalFailure, logger);
+                }
+
+                return result;
+            }
+
+            return result with
+            {
+                Next = Disposition.Failed,
+                Failure = new ProcessorFailureException(
+                    new CheckpointIdentity(identity.Name, _boundPattern!, registration.Processing.RebuildId),
+                    result.ConfirmedCheckpoint, ProcessorFailureStage.Disposing, innerException: disposalFailure)
+            };
+        }
+
+        // Finalize a successful pass only once its scope has disposed successfully. Native commits and
+        // their receipts were already handled in the scope, so this transition needs no pass permit.
+        if (session is not null && result.Next is Disposition.Continue or Disposition.WaitForEvents)
+        {
+            try
+            {
+                await session.PassSucceededAsync(ct).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                return new Result(Disposition.Failed, Failure: exception);
+            }
+        }
+
+        return result;
+    }
+
+    async ValueTask<Result> RunScopedAsync(IServiceProvider provider, OperationalSession? session, CancellationToken ct)
+    {
+        provider.GetRequiredService<WorkloadContext>().Initialize(identity, registration.Name);
+        var descriptor = registration.Descriptor;
+        descriptor.Bind(provider, identity, registration.Name);
+        var pattern = descriptor.Pattern(provider);
+
+        if (_boundPattern is not null && pattern != _boundPattern)
+        {
+            throw new InvalidOperationException(
+                $"Workload '{identity.Name}' ({registration.Scope}) changed its event-stream pattern from area '{_boundPattern.Area ?? "*"}' to area '{pattern.Area ?? "*"}' across dependency-injection scopes.");
+        }
+
+        _boundPattern = pattern;
+
+        if (notifications is not null)
+            await notifications.RefreshAsync(pattern).ConfigureAwait(false);
+
+        ct.ThrowIfCancellationRequested();
+        var processing = registration.Processing;
+
+        if (journal is not null && session is null)
+        {
+            var target = new OperationalTarget(registration.Name, pattern.ToString(),
+                new OperationalScope(identity.Tenant?.Value), processing.RebuildId);
+            var recorded = await journal.ReadAsync(target, ct).ConfigureAwait(false);
+            var probe = await descriptor.LoadCheckpoint(provider, processing, ct).ConfigureAwait(false);
+            var needsJournal = recorded is not null && !IsQuiet(recorded, probe)
+                               || await HasEventsAsync(provider, pattern, probe, ct).ConfigureAwait(false);
+            return needsJournal ? new Result(Disposition.AcquireJournal, target) : new Result(Disposition.WaitForEvents);
+        }
+
+        session?.BeginPass();
+        var checkpoint = await descriptor.LoadCheckpoint(provider, processing, ct).ConfigureAwait(false);
+
+        if (session is not null)
+        {
+            if (!await session.PrepareAsync(checkpoint, ct).ConfigureAwait(false))
+                return new Result(Disposition.Deferred);
+
+            provider.GetRequiredService<OperationalExecution>().Session = session;
+            processing = session.BoundOptions(processing);
+        }
+
+        ct.ThrowIfCancellationRequested();
+        observation?.Set("processing", "pass", next: "continue_processing");
+        var pass = await descriptor.RunPass(provider, processing, checkpoint, ct).ConfigureAwait(false);
+        return new Result(pass.ContinueImmediately ? Disposition.Continue : Disposition.WaitForEvents,
+            ConfirmedCheckpoint: pass.Checkpoint != checkpoint ? pass.Checkpoint : null);
+    }
+
+    static bool IsQuiet(OperationalProcessorState state, ProjectionCheckpoint checkpoint) =>
+        state.Block is null && state.ConsecutiveFailures == 0 && state.Plans.Count == 0
+        && state.Checkpoint == checkpoint.Cursor.Value
+        && !state.Repairs.Any(repair => repair.Status is OperationalRepairStatuses.Queued or OperationalRepairStatuses.Running)
+        && !state.Attempts.Any(attempt =>
+            attempt.Outcome is OperationalAttemptOutcomes.Running or OperationalAttemptOutcomes.Interrupted);
+
+    static async ValueTask<bool> HasEventsAsync(
+        IServiceProvider provider,
+        EventStreamPattern pattern,
+        ProjectionCheckpoint checkpoint,
+        CancellationToken ct
+    )
+    {
+        await foreach (var _ in provider.GetRequiredService<IDomainEventReader>()
+                           .ReadAsync(pattern, checkpoint.Cursor, ct).ConfigureAwait(false))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    internal enum Disposition
+    {
+        WaitForEvents,
+        Continue,
+        Deferred,
+        AcquireJournal,
+        Failed
+    }
+
+    internal readonly record struct Result(
+        Disposition Next,
+        OperationalTarget? JournalTarget = null,
+        Exception? Failure = null,
+        ProjectionCheckpoint? ConfirmedCheckpoint = null);
+}

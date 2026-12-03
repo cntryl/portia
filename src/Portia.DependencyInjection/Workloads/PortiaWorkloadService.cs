@@ -39,7 +39,7 @@ sealed class PortiaWorkloadService(
     readonly WorkloadRegistration[] _registrations = [.. registrations];
     readonly Lock _startingGate = new();
 
-    // Bounds concurrent passes across every workload this worker owns; waits hold no permit.
+    // Bounds concurrent passes and journal acquisition attempts; waits hold no permit.
     readonly PassGate _passes = new((workerOptions ?? new PortiaWorkerOptions()).MaxConcurrentPasses);
     IWorkloadCoordinator? _coordinator;
     Task? _starting;
@@ -309,11 +309,11 @@ sealed class PortiaWorkloadService(
         var notifications = notifier is null ? null : new WorkloadNotifications(notifier, registration, _clock, _logger, ct);
         using var statusLifetime = statusRpc is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
         var statusTask = Task.CompletedTask;
-        EventStreamPattern? boundPattern = null;
+        var pass = new WorkloadPass(scopes, _passes, registration, identity, operationalStore, notifications,
+            observation, _logger);
         Exception? failure = null;
         var ready = false;
-        // Whether this ownership needs the operational journal: it has work, or the journal needs attention.
-        var journalNeeded = false;
+        (OperationalTarget Target, OperationalSession Session)? pendingJournal = null;
         // Whether the next pass was woken by events (or continues a full pass) rather than polling. The
         // first pass catches up from the checkpoint, so it queues behind wakeups that carry new events.
         var woken = false;
@@ -328,150 +328,56 @@ sealed class PortiaWorkloadService(
 
             while (!ct.IsCancellationRequested)
             {
-                var failed = false;
-                WorkloadFailureException? terminalFailure = null;
-                Exception? passFailure = null;
-                Exception? scopeCleanupFailure = null;
-                var pass = default(ProjectionPassResult);
-                var processing = registration.Processing;
-                EventStreamPattern? passPattern = null;
-                ProjectionCheckpoint? startingCheckpoint = null;
-                var skipPass = false;
-                AsyncServiceScope? scope = null;
+                WorkloadPass.Result result;
 
-                try
-                {
-                    await _passes.EnterAsync(woken, ct).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    break;
-                }
-
-                try
-                {
-                    observation?.Set("loading", "checkpoint", next: "load_progress");
-                    scope = scopes.CreateAsyncScope();
-                    var provider = scope.Value.ServiceProvider;
-                    provider.GetRequiredService<WorkloadContext>().Initialize(identity, registration.Name);
-                    registration.Descriptor.Bind(provider, identity, registration.Name);
-                    passPattern = registration.Descriptor.Pattern(provider);
-
-                    if (boundPattern is not null && passPattern != boundPattern)
-                    {
-                        throw new InvalidOperationException(
-                            $"Workload '{identity.Name}' ({registration.Scope}) changed its event-stream pattern from area '{boundPattern.Area ?? "*"}' to area '{passPattern.Area ?? "*"}' across dependency-injection scopes.");
-                    }
-
-                    boundPattern = passPattern;
-
-                    if (notifications is not null)
-                        await notifications.RefreshAsync(passPattern).ConfigureAwait(false);
-
-                    ct.ThrowIfCancellationRequested();
-                    var idleWithoutJournal = false;
-
-                    if (operationalStore is not null && operationalSession is null && !journalNeeded)
-                    {
-                        // Acquiring commits durably, so an idle healthy workload does not acquire. One with
-                        // events, or whose journal records failures, a block, an interrupted attempt or a
-                        // repair, acquires now: before any batch, and so that repair binds to a live owner.
-                        var recorded = await operationalStore.ReadAsync(new OperationalTarget(registration.Name,
-                            passPattern.ToString(), new OperationalScope(identity.Tenant?.Value), processing.RebuildId),
-                            ct).ConfigureAwait(false);
-                        var idleCheckpoint = await registration.Descriptor.LoadCheckpoint(provider, processing, ct)
-                            .ConfigureAwait(false);
-                        journalNeeded = recorded is not null && !IsQuiet(recorded, idleCheckpoint)
-                                        || await HasEventsAsync(provider, passPattern, idleCheckpoint, ct)
-                                            .ConfigureAwait(false);
-
-                        if (!journalNeeded)
-                        {
-                            idleWithoutJournal = true;
-                            pass = new ProjectionPassResult(idleCheckpoint, false);
-                        }
-                    }
-
-                    if (operationalStore is not null && !idleWithoutJournal)
-                    {
-                        if (operationalSession is null)
-                        {
-                            var session = new OperationalSession(operationalStore, operationalOptions!,
-                                topology!, _clock, ObserveJournalWait);
-                            var target = new OperationalTarget(registration.Name, passPattern.ToString(),
-                                new OperationalScope(identity.Tenant?.Value), processing.RebuildId);
-                            await session.AcquireAsync(target,
-                                registration.Descriptor.Kind,
-                                new OperationalProcessingSettings(processing.MaxBatchSize, processing.MaxEventsPerPass,
-                                    registration.FailureAttemptLimit, registration.PollInterval.Ticks,
-                                    registration.MaximumFailureDelay.Ticks), null, ct).ConfigureAwait(false);
-                            operationalSession = session;
-                        }
-
-                        operationalSession!.BeginPass();
-                        var checkpoint = await registration.Descriptor.LoadCheckpoint(provider, processing, ct)
-                            .ConfigureAwait(false);
-                        startingCheckpoint = checkpoint;
-
-                        if (!await operationalSession.PrepareAsync(checkpoint, ct).ConfigureAwait(false))
-                            skipPass = true;
-
-
-                        if (!skipPass)
-                        {
-                            provider.GetRequiredService<OperationalExecution>().Session = operationalSession;
-                            processing = operationalSession.BoundOptions(processing);
-                            consecutiveFailures = operationalSession.State.ConsecutiveFailures;
-                        }
-                    }
-
-                    if (!skipPass && !idleWithoutJournal)
-                    {
-                        observation?.Set("processing", "pass", next: "continue_processing");
-                        // The journal path already loaded the checkpoint it prepared against.
-                        pass = await registration.Descriptor.RunPass(provider, processing,
-                                operationalSession is null ? null : startingCheckpoint, ct)
-                            .ConfigureAwait(false);
-                    }
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    passFailure = new OperationCanceledException(ct);
-                }
-                catch (Exception ex)
-                {
-                    passFailure = ex;
-                }
-                finally
+                if (pendingJournal is { } acquisition)
                 {
                     try
                     {
-                        if (scope is { } owned)
-                            await owned.DisposeAsync().ConfigureAwait(false);
+                        var processing = registration.Processing;
+                        await acquisition.Session.AcquireAsync(acquisition.Target, registration.Descriptor.Kind,
+                            new OperationalProcessingSettings(processing.MaxBatchSize, processing.MaxEventsPerPass,
+                                registration.FailureAttemptLimit, registration.PollInterval.Ticks,
+                                registration.MaximumFailureDelay.Ticks),
+                            null, ct, RunAcquisitionAttemptAsync).ConfigureAwait(false);
+                        operationalSession = acquisition.Session;
+                        pendingJournal = null;
+                        // The fresh pass retains the priority that brought the probe into the gate.
+                        continue;
                     }
-                    catch (Exception ex)
+                    catch (Exception exception)
                     {
-                        scopeCleanupFailure = ex;
-                    }
-                    finally
-                    {
-                        _passes.Exit();
+                        result = new WorkloadPass.Result(WorkloadPass.Disposition.Failed, Failure: exception);
                     }
                 }
+                else
+                {
+                    try
+                    {
+                        result = await pass.RunAsync(operationalSession, woken, ct).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        break;
+                    }
 
+                    if (result.JournalTarget is { } target)
+                    {
+                        // Demand survives probe cleanup failures, and retries keep the same owner ID.
+                        pendingJournal = (target, new OperationalSession(operationalStore!, operationalOptions!,
+                            topology!, _clock, ObserveJournalWait));
+                    }
+
+                    if (result.Next == WorkloadPass.Disposition.AcquireJournal)
+                        continue;
+                }
+
+                var passFailure = result.Failure;
 
                 if (passFailure is OperationCanceledException && ct.IsCancellationRequested)
-                {
-                    if (scopeCleanupFailure is not null)
-                    {
-                        PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Cleanup,
-                            scopeCleanupFailure, _logger);
-                    }
-
                     break;
-                }
 
-                if (skipPass && passFailure is null && scopeCleanupFailure is null)
+                if (result.Next == WorkloadPass.Disposition.Deferred)
                 {
                     if (operationalSession!.RetryAt is { } retryAt)
                     {
@@ -497,46 +403,18 @@ sealed class PortiaWorkloadService(
                     continue;
                 }
 
-                if (passFailure is null && scopeCleanupFailure is null)
-                {
-                    try
-                    {
-                        if (operationalSession is not null)
-                            await operationalSession.PassSucceededAsync(ct).ConfigureAwait(false);
+                WorkloadFailureException? terminalFailure = null;
 
-                        consecutiveFailures = 0;
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-                    {
-                        passFailure = ex;
-                    }
+                if (passFailure is null)
+                {
+                    consecutiveFailures = 0;
                 }
-
-                ProjectionCheckpoint? confirmedCleanupCheckpoint = null;
-
-                if (passFailure is null && scopeCleanupFailure is not null)
+                else
                 {
-                    if (!skipPass && startingCheckpoint is { } start && pass.Checkpoint != start)
-                        confirmedCleanupCheckpoint = pass.Checkpoint;
-
-                    passFailure = new ProcessorFailureException(
-                        new CheckpointIdentity(identity.Name, passPattern!, processing.RebuildId),
-                        confirmedCleanupCheckpoint,
-                        ProcessorFailureStage.Disposing, innerException: scopeCleanupFailure);
-                }
-
-
-                if (passFailure is not null)
-                {
-                    failed = true;
-
-                    if (scopeCleanupFailure is not null && !ReferenceEquals(passFailure.InnerException, scopeCleanupFailure))
-                        ProcessorFailureException.RecordCleanup(passFailure, scopeCleanupFailure);
-
                     if (operationalSession is not null)
                     {
                         await operationalSession.RecordFailureAsync(passFailure,
-                            confirmedCleanupCheckpoint, ct).ConfigureAwait(false);
+                            result.ConfirmedCheckpoint, ct).ConfigureAwait(false);
                         consecutiveFailures = operationalSession.State.ConsecutiveFailures;
                     }
                     else
@@ -593,7 +471,7 @@ sealed class PortiaWorkloadService(
                 // Delays below re-enter as polls; a full pass and a notification re-enter as woken.
                 woken = false;
 
-                if (passFailure is null && pass.ContinueImmediately)
+                if (result.Next == WorkloadPass.Disposition.Continue)
                 {
                     woken = true;
                     continue;
@@ -608,7 +486,7 @@ sealed class PortiaWorkloadService(
                     continue;
                 }
 
-                if (failed)
+                if (passFailure is not null)
                 {
                     try
                     {
@@ -779,27 +657,17 @@ sealed class PortiaWorkloadService(
         || consecutiveFailures >= registration.FailureAttemptLimit
         || session is { State.Block: { } block } && session.State.Attempts[^1].Id == block.AttemptId;
 
-    // Whether a recorded journal needs no operator or recovery attention at this native checkpoint.
-    static bool IsQuiet(OperationalProcessorState state, ProjectionCheckpoint checkpoint) =>
-        state.Block is null && state.ConsecutiveFailures == 0 && state.Plans.Count == 0
-        && state.Checkpoint == checkpoint.Cursor.Value
-        && !state.Repairs.Any(repair => repair.Status is OperationalRepairStatuses.Queued or OperationalRepairStatuses.Running)
-        && !state.Attempts.Any(attempt =>
-            attempt.Outcome is OperationalAttemptOutcomes.Running or OperationalAttemptOutcomes.Interrupted);
-
-    static async ValueTask<bool> HasEventsAsync(
-        IServiceProvider provider,
-        EventStreamPattern pattern,
-        ProjectionCheckpoint checkpoint,
-        CancellationToken ct
-    )
+    async ValueTask<bool> RunAcquisitionAttemptAsync(Func<ValueTask<bool>> attempt, CancellationToken ct)
     {
-        await foreach (var _ in provider.GetRequiredService<IDomainEventReader>()
-                           .ReadAsync(pattern, checkpoint.Cursor, ct).ConfigureAwait(false))
-        {
-            return true;
-        }
+        await _passes.EnterAsync(priority: false, ct).ConfigureAwait(false);
 
-        return false;
+        try
+        {
+            return await attempt().ConfigureAwait(false);
+        }
+        finally
+        {
+            _passes.Exit();
+        }
     }
 }
