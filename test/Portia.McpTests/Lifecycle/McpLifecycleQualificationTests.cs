@@ -136,16 +136,13 @@ public sealed class McpLifecycleQualificationTests
         Directory.CreateDirectory(evidence);
         using var logs = LoggerFactory.Create(logging =>
             logging.SetMinimumLevel(LogLevel.Trace).AddProvider(new ProtocolEvidenceLogger(evidence)));
-        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
-        var host = Path.GetFullPath(
-            $"../../../../../smoke/Portia.McpStdioHost/bin/{configuration}/net11.0/Portia.McpStdioHost.dll",
-            AppContext.BaseDirectory);
+        var host = StdioTestHost.AssemblyPath;
         await using var client = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
         {
             Command = "dotnet",
             Arguments = [host, "--sdk-cancellation", "--evidence-dir", evidence],
             ShutdownTimeout = TimeSpan.FromSeconds(1)
-        }), StdioClientOptions.Create(revision), loggerFactory: logs, cancellationToken: timeout.Token);
+        }), StdioTestHost.CreateClientOptions(revision), loggerFactory: logs, cancellationToken: timeout.Token);
         using var cancellation = new CancellationTokenSource();
         var operation = InvokeAsync();
         await PollAsync("started");
@@ -431,10 +428,7 @@ public sealed class McpLifecycleQualificationTests
                     cancellationToken: token);
             }
 
-            var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
-            var host = Path.GetFullPath(
-                $"../../../../../smoke/Portia.McpStdioHost/bin/{configuration}/net11.0/Portia.McpStdioHost.dll",
-                AppContext.BaseDirectory);
+            var host = StdioTestHost.AssemblyPath;
             var arguments = new List<string> { host, "--qualification", "--evidence-dir", evidence };
 
             if (deadline)
@@ -447,7 +441,7 @@ public sealed class McpLifecycleQualificationTests
                 Name = "MCP lifecycle qualification",
                 ShutdownTimeout = TimeSpan.FromSeconds(1)
             }),
-                StdioClientOptions.Create(revision), loggerFactory: protocolLogs, cancellationToken: token);
+                StdioTestHost.CreateClientOptions(revision), loggerFactory: protocolLogs, cancellationToken: token);
         }
 
         // Under the short deadline, a loaded host can expire the wait before dispatch so its handler never

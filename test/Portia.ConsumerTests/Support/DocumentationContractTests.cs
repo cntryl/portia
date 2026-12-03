@@ -10,12 +10,7 @@ public sealed partial class DocumentationContractTests
         ["src/Portia.Generators", "src/Portia.AspNetCore.Generators"];
 
     static readonly string[] DiagnosticReleaseManifests =
-    [
-        "docs/AnalyzerReleases.Shipped.md",
-        "docs/AnalyzerReleases.Unshipped.md",
-        "src/Portia.AspNetCore.Generators/AnalyzerReleases.Shipped.md",
-        "src/Portia.AspNetCore.Generators/AnalyzerReleases.Unshipped.md"
-    ];
+        ["AnalyzerReleases.Shipped.md", "AnalyzerReleases.Unshipped.md"];
 
     static readonly string[] Maintained =
     [
@@ -98,8 +93,9 @@ public sealed partial class DocumentationContractTests
             .ToHashSet(StringComparer.Ordinal);
 
         // Act
-        var documented = DiagnosticReleaseManifests
-            .SelectMany(path => DiagnosticId().Matches(File.ReadAllText(Path.Combine(Root, path))))
+        var documented = DiagnosticSourceDirectories
+            .SelectMany(directory => DiagnosticReleaseManifests.Select(file => Path.Combine(Root, directory, file)))
+            .SelectMany(path => DiagnosticId().Matches(File.ReadAllText(path)))
             .Select(match => match.Value).ToHashSet(StringComparer.Ordinal);
 
         // Assert
@@ -131,39 +127,18 @@ public sealed partial class DocumentationContractTests
     }
 
     [Fact]
-    public void ShouldGenerateXmlDocumentationGivenEveryProductProject()
-    {
-        // Arrange
-        var projects = Directory.EnumerateDirectories(Path.Combine(Root, "src"), "Portia.*")
-            .Where(path => !path.EndsWith(".Generators", StringComparison.Ordinal)
-                           && !path.EndsWith("Portia.Analyzers", StringComparison.Ordinal)
-                           && !path.EndsWith("Portia.CodeFixes", StringComparison.Ordinal))
-            .ToArray();
-
-        // Act
-        var missing = projects
-            .Select(project => (Project: project, Name: Path.GetFileName(project)))
-            .Where(item => !File.Exists(Path.Combine(item.Project, "bin/Release/net11.0", item.Name + ".xml")))
-            .Select(item => $"Generated XML documentation is missing for {item.Name}.")
-            .ToArray();
-
-        // Assert
-        Assert.Empty(missing);
-    }
-
-    [Fact]
     public void ShouldContainPublicSafetyContractsGivenGeneratedXml()
     {
         // Arrange
-        (string Project, string[] Members)[] expected =
+        (Type Contract, string[] Members)[] expected =
         [
-            ("Portia.Abstractions", ["T:Cntryl.Portia.ProjectionConcurrencyException"]),
-            ("Portia.Fitz",
+            (typeof(ProjectionConcurrencyException), ["T:Cntryl.Portia.ProjectionConcurrencyException"]),
+            (typeof(FleetRunOptions),
             [
                 "T:Cntryl.Portia.FleetPartitionTerminationTimeoutException",
                 "P:Cntryl.Portia.FleetRunOptions.PartitionStopTimeout"
             ]),
-            ("Portia.Testing",
+            (typeof(ProjectionStoreConformance),
             [
                 "T:Cntryl.Portia.Testing.ProjectionStoreConformance",
                 "T:Cntryl.Portia.Testing.ReactionDeduplicationConformance",
@@ -176,7 +151,7 @@ public sealed partial class DocumentationContractTests
 
         // Act
         var documentation = expected.Select(item => (item.Members, Xml: File.ReadAllText(
-            Path.Combine(Root, "src", item.Project, "bin/Release/net11.0", item.Project + ".xml")))).ToArray();
+            Path.ChangeExtension(item.Contract.Assembly.Location, ".xml")))).ToArray();
 
         // Assert
         foreach (var (members, xml) in documentation)

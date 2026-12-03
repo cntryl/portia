@@ -3,8 +3,6 @@
     <OutputType>Exe</OutputType>
     <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
-    <InterceptorsNamespaces>$(InterceptorsNamespaces);Cntryl.Portia.Generated</InterceptorsNamespaces>
-    <LangVersion>15</LangVersion>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../bench/Portia.CompilerBenchmarks/Portia.CompilerBenchmarks.csproj"/>

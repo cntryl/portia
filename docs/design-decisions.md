@@ -137,6 +137,9 @@ queues-as-tasks, and schedules-as-tools remain unsupported until they have nativ
 
 ## Fitz owns distributed workload leases
 
+See [workload execution design](workload-execution-design.md) for the worker boundaries and the
+order in which to refactor them.
+
 Portia uses Fitz lease inventory to assign work across the fleet. Workloads are owned through a
 fixed set of `FleetRunOptions.ShardCount` shard leases (256 by default), so lease traffic does not
 grow with tenants or processors. A shard runs all its workloads; one failing workload restarts on

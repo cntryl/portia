@@ -16,7 +16,7 @@ public sealed class McpScenarioTests
     public async Task ShouldTerminateStdioChildGivenScenarioDisposal()
     {
         // Arrange
-        var host = GetStdioHostPath();
+        var host = StdioTestHost.AssemblyPath;
         var processId = 0;
         var options = new StdioClientTransportOptions
         {
@@ -49,7 +49,7 @@ public sealed class McpScenarioTests
         var options = new StdioClientTransportOptions
         {
             Command = "dotnet",
-            Arguments = [GetStdioHostPath(), "--hang-before-mcp"],
+            Arguments = [StdioTestHost.AssemblyPath, "--hang-before-mcp"],
             Name = "Portia stdio canceled connection test",
             StandardErrorLines = line =>
             {
@@ -81,7 +81,7 @@ public sealed class McpScenarioTests
         var options = new StdioClientTransportOptions
         {
             Command = "dotnet",
-            Arguments = [GetStdioHostPath(), "--fail-initialization"],
+            Arguments = [StdioTestHost.AssemblyPath, "--fail-initialization"],
             Name = "Portia stdio failed initialization test",
             ShutdownTimeout = TimeSpan.FromMilliseconds(500),
             EnvironmentVariables = new Dictionary<string, string?>
@@ -171,11 +171,7 @@ public sealed class McpScenarioTests
     public async Task ShouldExerciseToolsResourcesAndPromptsGivenOwnedStdioScenario()
     {
         // Arrange
-        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Name
-                            ?? throw new InvalidOperationException("Missing test configuration.");
-        var host = Path.GetFullPath(
-            $"../../../../../smoke/Portia.McpStdioHost/bin/{configuration}/net11.0/Portia.McpStdioHost.dll",
-            AppContext.BaseDirectory);
+        var host = StdioTestHost.AssemblyPath;
 
         // Act
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -340,15 +336,6 @@ public sealed class McpScenarioTests
 
         using var response = await http.GetAsync("/not-found", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-    }
-
-    static string GetStdioHostPath()
-    {
-        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Name
-                            ?? throw new InvalidOperationException("Missing test configuration.");
-        return Path.GetFullPath(
-            $"../../../../../smoke/Portia.McpStdioHost/bin/{configuration}/net11.0/Portia.McpStdioHost.dll",
-            AppContext.BaseDirectory);
     }
 
     static async Task<bool> WaitForProcessExitAsync(int processId, TimeSpan timeout)

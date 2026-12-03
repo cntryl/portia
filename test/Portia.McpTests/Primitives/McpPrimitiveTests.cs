@@ -23,11 +23,7 @@ public sealed class McpPrimitiveTests
     )
     {
         // Arrange
-        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Name
-                            ?? throw new InvalidOperationException("Missing test configuration.");
-        var host = Path.GetFullPath(
-            $"../../../../../smoke/Portia.McpStdioHost/bin/{configuration}/net11.0/Portia.McpStdioHost.dll",
-            AppContext.BaseDirectory);
+        var host = StdioTestHost.AssemblyPath;
         using var process = new Process
         {
             StartInfo = new ProcessStartInfo("dotnet")
@@ -96,11 +92,7 @@ public sealed class McpPrimitiveTests
     public async Task ShouldServeSinglePrimitiveGivenStdioHost(string mode)
     {
         // Arrange
-        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Name
-                            ?? throw new InvalidOperationException("Missing test configuration.");
-        var host = Path.GetFullPath(
-            $"../../../../../smoke/Portia.McpStdioHost/bin/{configuration}/net11.0/Portia.McpStdioHost.dll",
-            AppContext.BaseDirectory);
+        var host = StdioTestHost.AssemblyPath;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var transport = new StdioClientTransport(new StdioClientTransportOptions
         {
@@ -110,7 +102,7 @@ public sealed class McpPrimitiveTests
         }, NullLoggerFactory.Instance);
 
         // Act
-        await using var client = await McpClient.CreateAsync(transport, StdioClientOptions.Create(),
+        await using var client = await McpClient.CreateAsync(transport, StdioTestHost.CreateClientOptions(),
             cancellationToken: timeout.Token);
 
         // Assert

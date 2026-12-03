@@ -7,17 +7,10 @@
     <IncludeBuildOutput>false</IncludeBuildOutput>
     <!-- Shipped inside Cntryl.Portia.Analyzers under analyzers/dotnet/cs. -->
     <IsPackable>false</IsPackable>
-    <LangVersion>15</LangVersion>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" PrivateAssets="all"/>
-    <Compile Remove="Http/RequestHttpBindingGenerator.cs"/>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all"/>
-  </ItemGroup>
-
-  <ItemGroup>
-    <AdditionalFiles Include="../../docs/AnalyzerReleases.Shipped.md"/>
-    <AdditionalFiles Include="../../docs/AnalyzerReleases.Unshipped.md"/>
   </ItemGroup>
 </Project>

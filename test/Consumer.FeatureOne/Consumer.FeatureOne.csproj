@@ -2,7 +2,6 @@
   <PropertyGroup>
     <IsTestProject>false</IsTestProject>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
-    <LangVersion>15</LangVersion>
   </PropertyGroup>
   <ItemGroup>
     <Using Remove="Xunit"/>

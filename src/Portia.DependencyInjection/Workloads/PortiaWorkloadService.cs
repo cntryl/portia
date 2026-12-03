@@ -306,9 +306,7 @@ sealed class PortiaWorkloadService(
         var consecutiveFailures = 0;
         OperationalSession? operationalSession = null;
         OperationalJournalWait? journalWait = null;
-        var subscribeFailures = 0;
-        var resubscribeAt = DateTimeOffset.MinValue;
-        IDomainEventSubscription? subscription = null;
+        var notifications = notifier is null ? null : new WorkloadNotifications(notifier, registration, _clock, _logger, ct);
         using var statusLifetime = statusRpc is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
         var statusTask = Task.CompletedTask;
         EventStreamPattern? boundPattern = null;
@@ -323,7 +321,10 @@ sealed class PortiaWorkloadService(
         try
         {
             if (statusLifetime is not null)
-                statusTask = MaintainStatusRpcAsync(registration, identity, statusLifetime.Token);
+            {
+                statusTask = ProcessorStatusEndpoint.RunAsync(statusRpc!, identity, registration, _clock, _logger,
+                    statusLifetime.Token);
+            }
 
             while (!ct.IsCancellationRequested)
             {
@@ -364,23 +365,10 @@ sealed class PortiaWorkloadService(
 
                     boundPattern = passPattern;
 
-                    if (subscription is null)
-                    {
-                        // A failed subscription is retried with the same backoff as a failed pass, so a
-                        // notifier that stays down is reported at a falling rate instead of every poll.
-                        if (notifier is not null && _clock.GetUtcNow() >= resubscribeAt)
-                        {
-                            subscription = await TrySubscribeAsync(notifier, passPattern, _logger, ct)
-                                .ConfigureAwait(false);
+                    if (notifications is not null)
+                        await notifications.RefreshAsync(passPattern).ConfigureAwait(false);
 
-                            if (subscription is null)
-                                resubscribeAt = _clock.GetUtcNow() + GetFailureDelay(registration, ++subscribeFailures);
-                            else
-                                subscribeFailures = 0;
-                        }
-                    }
-
-
+                    ct.ThrowIfCancellationRequested();
                     var idleWithoutJournal = false;
 
                     if (operationalStore is not null && operationalSession is null && !journalNeeded)
@@ -578,7 +566,7 @@ sealed class PortiaWorkloadService(
                     if (terminalFailure is null)
                     {
                         observation?.Set("retry_wait", stage, reason, "retry_processing",
-                            _clock.GetUtcNow() + GetFailureDelay(registration, consecutiveFailures), consecutiveFailures);
+                            _clock.GetUtcNow() + registration.GetFailureDelay(consecutiveFailures), consecutiveFailures);
                     }
                     else
                     {
@@ -593,7 +581,7 @@ sealed class PortiaWorkloadService(
                             passFailure is ProcessorFailureException diagnostic ? diagnostic.Stage.ToString() : "Pass",
                             consecutiveFailures, terminalFailure is null ? "retry" : "stop",
                             terminalFailure is null
-                                ? GetFailureDelay(registration, consecutiveFailures)
+                                ? registration.GetFailureDelay(consecutiveFailures)
                                 : TimeSpan.Zero,
                             passFailure is ProcessorFailureException { Error: { } error }
                                 ? error.Kind.ToString()
@@ -624,7 +612,7 @@ sealed class PortiaWorkloadService(
                 {
                     try
                     {
-                        await Task.Delay(GetFailureDelay(registration, consecutiveFailures), _clock, ct)
+                        await Task.Delay(registration.GetFailureDelay(consecutiveFailures), _clock, ct)
                             .ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -635,7 +623,9 @@ sealed class PortiaWorkloadService(
                     continue;
                 }
 
-                if (!ready && (notifier is null || subscription is not null))
+                var subscription = notifications?.Subscription;
+
+                if (!ready && (notifications is null || subscription is not null))
                 {
                     ready = true;
                     PortiaTelemetry.RecordWorkloadReady(registration.Name, telemetryScope, true);
@@ -686,7 +676,7 @@ sealed class PortiaWorkloadService(
                 {
                     PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Notification, ex,
                         _logger);
-                    await ReleaseSubscriptionAsync().ConfigureAwait(false);
+                    await notifications!.ReleaseAsync().ConfigureAwait(false);
 
                     try
                     {
@@ -737,7 +727,8 @@ sealed class PortiaWorkloadService(
             {
                 try
                 {
-                    await ReleaseSubscriptionAsync().ConfigureAwait(false);
+                    if (notifications is not null)
+                        await notifications.StopAsync(failure).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -773,107 +764,6 @@ sealed class PortiaWorkloadService(
 
 
             journalWait = wait;
-        }
-
-        async ValueTask ReleaseSubscriptionAsync()
-        {
-            var owned = subscription;
-            subscription = null;
-
-            if (owned is null)
-                return;
-
-            try
-            {
-                await owned.DisposeAsync().ConfigureAwait(false);
-            }
-            catch (Exception exception)
-            {
-                if (failure is not null)
-                    ProcessorFailureException.RecordCleanup(failure, exception);
-
-                PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Cleanup, exception,
-                    _logger);
-            }
-        }
-
-        // A notification is only a wakeup, so failing to subscribe is handled like a failed wait:
-        // recorded, then polled through until a later pass subscribes again. It never counts
-        // against the workload's own failure limit.
-        static async ValueTask<IDomainEventSubscription?> TrySubscribeAsync(
-            IDomainEventNotifier notifier,
-            EventStreamPattern pattern,
-            ILogger? logger,
-            CancellationToken token
-        )
-        {
-            try
-            {
-                return await notifier.SubscribeAsync(pattern, token).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (!token.IsCancellationRequested)
-            {
-                PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Notification, ex,
-                    logger);
-                return null;
-            }
-        }
-    }
-
-    async Task MaintainStatusRpcAsync(
-        WorkloadRegistration registration,
-        WorkloadIdentity identity,
-        CancellationToken ct
-    )
-    {
-        IAsyncDisposable? endpoint = null;
-        var failures = 0;
-
-        try
-        {
-            while (endpoint is null)
-            {
-                ct.ThrowIfCancellationRequested();
-
-                try
-                {
-                    endpoint = await statusRpc!.RegisterAsync(identity, ct).ConfigureAwait(false)
-                               ?? throw new InvalidOperationException(
-                                   "Processor status registration returned no endpoint.");
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception exception)
-                {
-                    PortiaTelemetry.RecordRunnerFault(nameof(IProcessorStatusRpcRegistrar),
-                        RunnerFaultStage.Acquisition,
-                        exception, _logger);
-                    failures = Math.Min(failures, 30) + 1;
-                    await Task.Delay(GetFailureDelay(registration, failures), _clock, ct).ConfigureAwait(false);
-                }
-            }
-
-            await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-        }
-        finally
-        {
-            if (endpoint is not null)
-            {
-                try
-                {
-                    await endpoint.DisposeAsync().ConfigureAwait(false);
-                }
-                catch (Exception exception)
-                {
-                    PortiaTelemetry.RecordRunnerFault(nameof(IProcessorStatusRpcRegistrar), RunnerFaultStage.Cleanup,
-                        exception, _logger);
-                }
-            }
         }
     }
 
@@ -912,7 +802,4 @@ sealed class PortiaWorkloadService(
 
         return false;
     }
-
-    static TimeSpan GetFailureDelay(WorkloadRegistration registration, int consecutiveFailures) =>
-        WorkloadFailureBackoff.Delay(registration.PollInterval, registration.MaximumFailureDelay, consecutiveFailures);
 }

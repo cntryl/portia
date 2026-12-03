@@ -22,12 +22,14 @@
   </Target>
 
   <!-- PackageId is owned centrally by src/Directory.Build.props. -->
-  <Target Name="ValidatePackageMetadata" BeforeTargets="Pack" Condition="'$(IsPackable)' == 'true'">
+  <Target Name="ValidatePackageMetadata" BeforeTargets="GenerateNuspec" Condition="'$(IsPackable)' == 'true'">
     <Error Condition="'$(Description)' == ''" Text="Packable projects must define Description."/>
     <Error Condition="'$(Authors)' == ''" Text="Packable projects must define Authors."/>
     <Error Condition="'$(RepositoryUrl)' == ''" Text="Packable projects must define RepositoryUrl."/>
     <Error Condition="'$(PackageLicenseExpression)' == '' and '$(PackageLicenseFile)' == ''"
            Text="Packable projects must declare a license."/>
+    <Error Condition="'$(IncludeBuildOutput)' == 'true' and ('$(GenerateDocumentationFile)' != 'true' or !Exists('$(TargetDir)$(AssemblyName).xml'))"
+           Text="Packages that include an assembly must include its generated XML documentation."/>
   </Target>
 
   <Target Name="ValidatePortiaRootNamespace" BeforeTargets="PrepareForBuild">

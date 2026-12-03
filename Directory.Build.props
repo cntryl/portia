@@ -1,10 +1,11 @@
 <Project>
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
-    <LangVersion>latest</LangVersion>
+    <LangVersion>15</LangVersion>
     <RootNamespace>Cntryl.Portia</RootNamespace>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <AnalysisLevel>latest-recommended</AnalysisLevel>
@@ -21,7 +22,7 @@
     <PackageReference Include="Cntryl.Conventions.CodeFixes" PrivateAssets="all"/>
   </ItemGroup>
   <ItemGroup Condition="'$(ManagePackageVersionsCentrally)' != 'true'">
-    <PackageReference Include="Cntryl.Conventions.Analyzers" Version="1.0.5" PrivateAssets="all"/>
-    <PackageReference Include="Cntryl.Conventions.CodeFixes" Version="1.0.5" PrivateAssets="all"/>
+    <PackageReference Include="Cntryl.Conventions.Analyzers" Version="$(ConventionsPackageVersion)" PrivateAssets="all"/>
+    <PackageReference Include="Cntryl.Conventions.CodeFixes" Version="$(ConventionsPackageVersion)" PrivateAssets="all"/>
   </ItemGroup>
 </Project>

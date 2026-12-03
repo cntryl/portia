@@ -30,7 +30,8 @@ The Compose broker listens on `127.0.0.1:4090` with authentication disabled. Set
 substitute, and the broker keeps state between runs, so bring it down with `--volumes` rather than
 reusing it across suites.
 
-Cassie integration tests use `cassie:latest` from `compose.yaml` and `Cntryl.Cassie` 0.2.1.
+Cassie integration tests use `cassie:latest` from `compose.yaml` and the `Cntryl.Cassie` version in
+[`Directory.Packages.props`](Directory.Packages.props).
 Start both databases and run the complete Fitz event to Portia projector to Cassie query path:
 
 ```shell
@@ -61,16 +62,13 @@ dotnet test --project test/Portia.Tests/Portia.Tests.csproj -c Release --no-buil
 
 See [processor operations](docs/operations.md) for the recovery and approval contract.
 
-`dotnet format` is the only tool that decides formatting. Rider's formatter disagrees with it on one
-construct — the brace of an initializer that wrapped onto its own line, which Rider indents one
-level further than Roslyn does — so turn off **Settings → Tools → Actions on Save → Reformat code**
-and clear **Reformat code** in the commit dialog. `IDE0055` is an error here, so Rider's version of
-that brace fails the build outright — `dotnet format Portia.slnx` is the fix if you hit it.
+Run `dotnet format Portia.slnx` before committing. The build enforces formatting through `IDE0055`.
 
-Every packable project under `src/` participates in public API tracking. When adding one, create
-`PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` beside the project file, each initially
-containing `#nullable enable`. Add new, unreleased symbols to `PublicAPI.Unshipped.txt`; move them
-to `PublicAPI.Shipped.txt` only as part of release preparation.
+Product projects under `src/` opt into packaging. Projects that ship runtime assemblies track their
+public APIs and include generated XML documentation in their packages. Create `PublicAPI.Shipped.txt`
+and `PublicAPI.Unshipped.txt` beside each project file, each initially containing `#nullable enable`.
+Add new symbols to `PublicAPI.Unshipped.txt` and move them to `PublicAPI.Shipped.txt` as part of
+release preparation.
 
 Application conventions and their opt-in compiler diagnostics are documented in
 [application project structure](docs/project-structure.md). Keep enforcement in analyzers and

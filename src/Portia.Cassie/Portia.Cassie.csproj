@@ -2,7 +2,6 @@
 
   <PropertyGroup>
     <Description>Cassie integration for Portia read-model projections.</Description>
-    <LangVersion>15</LangVersion>
   </PropertyGroup>
 
   <ItemGroup>
