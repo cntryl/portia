@@ -17,8 +17,8 @@
     <Project Path="src/Portia.DataProtection/Portia.DataProtection.csproj"/>
     <Project Path="src/Portia.Cassie/Portia.Cassie.csproj"/>
     <Project Path="src/Portia.Testing/Portia.Testing.csproj"/>
-    <Project Path="src/Portia.Xunit/Portia.Xunit.csproj"/>
-    <Project Path="src/Portia.Xunit.AspNetCore/Portia.Xunit.AspNetCore.csproj"/>
+    <Project Path="src/Portia.Testing.Xunit/Portia.Testing.Xunit.csproj"/>
+    <Project Path="src/Portia.Testing.Xunit.AspNetCore/Portia.Testing.Xunit.AspNetCore.csproj"/>
     <Project Path="src/Portia.Telemetry/Portia.Telemetry.csproj"/>
     <Project Path="src/Portia.DependencyInjection/Portia.DependencyInjection.csproj"/>
     <Project Path="src/Portia.Fitz/Portia.Fitz.csproj"/>
@@ -49,8 +49,8 @@
     <Project Path="test/Portia.Abstractions.ReflectionDisabledTests/Portia.Abstractions.ReflectionDisabledTests.csproj"/>
     <Project Path="test/Portia.McpTests/Portia.McpTests.csproj"/>
     <Project Path="test/Portia.McpContracts/Portia.McpContracts.csproj"/>
-    <Project Path="test/Portia.Xunit.TestApp/Portia.Xunit.TestApp.csproj"/>
-    <Project Path="test/Portia.Xunit.TestWorker/Portia.Xunit.TestWorker.csproj"/>
+    <Project Path="test/Portia.Testing.Xunit.TestApp/Portia.Testing.Xunit.TestApp.csproj"/>
+    <Project Path="test/Portia.Testing.Xunit.TestWorker/Portia.Testing.Xunit.TestWorker.csproj"/>
   </Folder>
   <Folder Name="/smoke/">
     <Project Path="smoke/Portia.McpStdioHost/Portia.McpStdioHost.csproj"/>

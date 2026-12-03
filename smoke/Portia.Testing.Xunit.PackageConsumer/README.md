@@ -5,10 +5,10 @@ with Fitz event streams, Cassie projections, and two authorized HTTP routes. Doc
 and able to pull the pinned images. From the repository root:
 
 ```sh
-dotnet run --project smoke/Portia.Xunit.PackageConsumer -- graph
-dotnet run --project smoke/Portia.Xunit.PackageConsumer -- compliance
-dotnet run --project smoke/Portia.Xunit.PackageConsumer -- http
-dotnet run --project smoke/Portia.Xunit.PackageConsumer -- database
+dotnet run --project smoke/Portia.Testing.Xunit.PackageConsumer -- graph
+dotnet run --project smoke/Portia.Testing.Xunit.PackageConsumer -- compliance
+dotnet run --project smoke/Portia.Testing.Xunit.PackageConsumer -- http
+dotnet run --project smoke/Portia.Testing.Xunit.PackageConsumer -- database
 ```
 
 - `graph` boots the application's real `Program`, projects a global directory stream into vertex and

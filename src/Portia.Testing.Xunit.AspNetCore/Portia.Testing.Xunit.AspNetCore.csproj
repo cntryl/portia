@@ -7,7 +7,7 @@
     <PackageReference Include="Microsoft.AspNetCore.TestHost"/>
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="../Portia.Xunit/Portia.Xunit.csproj"/>
+    <ProjectReference Include="../Portia.Testing.Xunit/Portia.Testing.Xunit.csproj"/>
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Portia.Tests"/>

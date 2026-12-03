@@ -8,8 +8,8 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App"/>
-    <PackageReference Include="Cntryl.Portia.Xunit.AspNetCore" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''"/>
-    <ProjectReference Include="../../src/Portia.Xunit.AspNetCore/Portia.Xunit.AspNetCore.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''"/>
+    <PackageReference Include="Cntryl.Portia.Testing.Xunit.AspNetCore" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''"/>
+    <ProjectReference Include="../../src/Portia.Testing.Xunit.AspNetCore/Portia.Testing.Xunit.AspNetCore.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''"/>
     <ProjectReference Include="App/Example.App.csproj"/>
   </ItemGroup>
 </Project>

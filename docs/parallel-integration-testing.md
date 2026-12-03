@@ -4,9 +4,9 @@ Portia's xUnit v3 fixtures run tests against real Cassie and Fitz, in parallel, 
 
 | Fixture | Package | Each test gets | Use for |
 |---|---|---|---|
-| `CassieXunitFixture` | `Cntryl.Portia.Xunit` | Its own database on a shared Cassie server, in milliseconds | Repositories, queries, projection SQL, graphs |
-| `PortiaXunitFixture<TProgram>` | `Cntryl.Portia.Xunit` | Your real application, started from its `Program`, against its own Cassie server and Fitz broker | Workers, processors, end-to-end flows |
-| `PortiaWebXunitFixture<TProgram>` | `Cntryl.Portia.Xunit.AspNetCore` | The same, served on TestServer, with an `HttpClient` that can act as any user | HTTP routes, authorization |
+| `CassieXunitFixture` | `Cntryl.Portia.Testing.Xunit` | Its own database on a shared Cassie server, in milliseconds | Repositories, queries, projection SQL, graphs |
+| `PortiaXunitFixture<TProgram>` | `Cntryl.Portia.Testing.Xunit` | Your real application, started from its `Program`, against its own Cassie server and Fitz broker | Workers, processors, end-to-end flows |
+| `PortiaWebXunitFixture<TProgram>` | `Cntryl.Portia.Testing.Xunit.AspNetCore` | The same, served on TestServer, with an `HttpClient` that can act as any user | HTTP routes, authorization |
 
 All three need Docker; images are pinned by digest and ports bind to loopback only. For logic that
 needs no infrastructure, use the in-memory scenarios in [Testing applications](testing.md).
