@@ -158,17 +158,22 @@ public sealed class WorkloadLifecycleTests
         var ct = TestContext.Current.CancellationToken;
         await using var provider = WorkloadLifecycleTestHost.Create();
         var notifier = new PendingNotifier();
-        var passesAfterRevocation = 0;
-        var descriptor = new WorkloadLifecycleDescriptor(token =>
+        var checkpointStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var checkpoint = new TaskCompletionSource<ProjectionCheckpoint>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var passes = 0;
+        var descriptor = new WorkloadLifecycleDescriptor(_ =>
         {
-            if (token.IsCancellationRequested)
-                Interlocked.Increment(ref passesAfterRevocation);
-
+            Interlocked.Increment(ref passes);
             return ValueTask.FromResult(default(ProjectionPassResult));
-        }, () => EventStreamPattern.ForPattern("test", "pending"));
+        }, () => EventStreamPattern.ForPattern("test", "pending"), loadCheckpoint: _ =>
+        {
+            checkpointStarted.SetResult();
+            // A provider may return progress after revocation. The pass checks again before invoking a handler.
+            return new ValueTask<ProjectionCheckpoint>(checkpoint.Task);
+        });
         using var worker = WorkloadLifecycleTestHost.Worker(provider, descriptor, notifier);
         await worker.StartAsync(ct);
-        await notifier.Started.Task.WaitAsync(TimeSpan.FromSeconds(3), ct);
+        await checkpointStarted.Task.WaitAsync(TimeSpan.FromSeconds(3), ct);
 
         // Act
         var stop = worker.StopAsync(ct);
@@ -177,10 +182,12 @@ public sealed class WorkloadLifecycleTests
         try
         {
             await notifier.Canceled.Task.WaitAsync(TimeSpan.FromSeconds(3), ct);
+            checkpoint.SetResult(ProjectionCheckpoint.Start);
             stoppedBeforeAttachment = stop.IsCompleted;
         }
         finally
         {
+            _ = checkpoint.TrySetResult(ProjectionCheckpoint.Start);
             notifier.Complete();
             await stop.WaitAsync(TimeSpan.FromSeconds(3), ct);
         }
@@ -188,7 +195,7 @@ public sealed class WorkloadLifecycleTests
         // Assert
         Assert.False(stoppedBeforeAttachment);
         Assert.Equal(1, notifier.Disposals);
-        Assert.Equal(0, Volatile.Read(ref passesAfterRevocation));
+        Assert.Equal(0, Volatile.Read(ref passes));
     }
 
     /// <summary>A failing notification attachment during revocation does not fail the processor.</summary>
