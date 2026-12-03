@@ -28,6 +28,9 @@ public sealed record FleetRunOptions
     /// </summary>
     public int MaxAcquisitionsPerReconciliation { get; init; } = 256;
 
+    /// <summary>Gets the most lease acquisition requests one worker can have in flight. Defaults to four.</summary>
+    internal int MaxConcurrentAcquisitions { get; init; } = 4;
+
     /// <summary>
     ///     Gets the number of tenant-affine shards workloads are owned through; defaults to 256. One lease
     ///     is held per shard, so lease traffic is independent of how many tenants and processors exist.
@@ -51,6 +54,7 @@ public sealed record FleetRunOptions
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ReconciliationInterval, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(PartitionStopTimeout, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxAcquisitionsPerReconciliation, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxConcurrentAcquisitions, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(ShardCount, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(ShardCount, 65_536);
         // Both are waited on with timers, which cannot represent a longer interval.

@@ -127,7 +127,8 @@ and `M` per-tenant processors there are `N x M` workloads, but the broker cost d
 that product:
 
 - Ownership uses `ShardCount` shard leases (256 by default), not one lease per workload, and new
-  shard acquisitions are spread over reconciliations (`MaxAcquisitionsPerReconciliation`).
+  shard acquisitions are spread over reconciliations (`MaxAcquisitionsPerReconciliation`). Each
+  worker keeps at most four acquisition requests in flight, leaving capacity for lease renewals.
 - Each worker limits concurrent workload starts across its shards to its available processor count.
   A start returns its slot as soon as the workload enters asynchronous execution, keeping large
   ownership changes from queueing every workload callback ahead of lease renewal work.
