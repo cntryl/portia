@@ -80,15 +80,22 @@ public sealed partial class OperationalProjectionTests
         Assert.Equal("indeterminate", Assert.Single(resumed.State.Attempts).Outcome);
     }
 
-    /// <summary>A native commit that loses its acknowledgement is immediately indeterminate.</summary>
-    [Fact]
-    public async Task ShouldRecordIndeterminateImmediatelyGivenCommittedProjectionAcknowledgementLoss()
+    /// <summary>A failing native commit reports its observed outcome and preserves confirmed progress.</summary>
+    /// <param name="reportEvidence">Whether the store reports commit evidence to the runner.</param>
+    /// <param name="confirmed">Whether the native commit was acknowledged.</param>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ShouldRecordKnownOutcomeGivenFailureAfterNativeProjectionWrite(bool reportEvidence, bool confirmed)
     {
         // Arrange
         var journal = new MemoryOperationalStore();
+        var reportedOutcome = confirmed ? ProjectionCommitOutcome.Committed : ProjectionCommitOutcome.Unconfirmed;
         var native = new NativeStore
         {
-            AfterCommit = () => throw new IOException("projection acknowledgement lost")
+            AfterCommit = () => throw new IOException("projection completion failed"),
+            ReportedOutcome = reportEvidence ? reportedOutcome : null
         };
         var session = await SessionAsync(journal, ProjectionCheckpoint.Start);
         var events = await OperationalExecutionTests.EventsAsync();
@@ -99,9 +106,13 @@ public sealed partial class OperationalProjectionTests
                 ct: TestContext.Current.CancellationToken).AsTask());
 
         // Assert
-        Assert.IsType<ProcessorFailureException>(exception);
+        var diagnostic = Assert.IsType<ProcessorFailureException>(exception);
+        Assert.Equal(!confirmed, diagnostic.CommitOutcomeUnknown);
+        Assert.Equal(confirmed ? native.Checkpoint : ProjectionCheckpoint.Start, diagnostic.Checkpoint);
         var attempt = Assert.Single(session.State.Attempts);
-        Assert.Equal(OperationalAttemptOutcomes.Indeterminate, attempt.Outcome);
+        Assert.Equal(confirmed ? OperationalAttemptOutcomes.CommittedCleanupFailed : OperationalAttemptOutcomes.Indeterminate,
+            attempt.Outcome);
+        Assert.Equal(confirmed ? native.Checkpoint.Cursor.Value : ProjectionCheckpoint.Start.Cursor.Value, session.State.Checkpoint);
         Assert.Equal(ProjectionCheckpoint.Start.Cursor.Value, attempt.ExpectedCheckpoint);
         Assert.Equal(await OperationalExecutionTests.TailAsync(events), attempt.NextCheckpoint);
         Assert.Equal(await OperationalExecutionTests.TailAsync(events), native.Checkpoint.Cursor.Value);
@@ -198,6 +209,7 @@ public sealed partial class OperationalProjectionTests
     internal sealed class NativeStore : IProjectionStore
     {
         internal bool FailDispose { get; init; }
+        internal ProjectionCommitOutcome? ReportedOutcome { get; init; }
         internal Action? AfterCommit { get; set; }
         internal ProjectionCheckpoint Checkpoint { get; private set; }
         internal int Staged { get; set; }
@@ -213,7 +225,20 @@ public sealed partial class OperationalProjectionTests
         {
             Assert.Equal(Checkpoint, context.Checkpoint);
             OpenTransactions++;
-            return ValueTask.FromResult<IProjectionBatch>(new Batch(this));
+            var batch = new Batch(this);
+            return ValueTask.FromResult<IProjectionBatch>(ReportedOutcome is { } outcome
+                ? new ReportingBatch(batch, outcome)
+                : batch);
+        }
+
+        sealed class ReportingBatch(Batch batch, ProjectionCommitOutcome outcome) : IProjectionBatch, IProjectionCommitEvidence
+        {
+            public ProjectionCommitOutcome CommitOutcome => outcome;
+
+            public ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default) =>
+                batch.CommitAsync(checkpoint, ct);
+
+            public ValueTask DisposeAsync() => batch.DisposeAsync();
         }
 
         sealed class Batch(NativeStore store) : IProjectionBatch

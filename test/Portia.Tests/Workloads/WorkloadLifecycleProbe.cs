@@ -3,7 +3,8 @@ namespace Cntryl.Portia;
 sealed class WorkloadLifecycleDescriptor(
     Func<CancellationToken, ValueTask<ProjectionPassResult>> pass,
     Func<EventStreamPattern>? pattern = null,
-    Action? validate = null) : IWorkloadDescriptor
+    Action? validate = null,
+    Func<CancellationToken, ValueTask<ProjectionCheckpoint>>? loadCheckpoint = null) : IWorkloadDescriptor
 {
     public Type ComponentType => typeof(WorkloadLifecycleDescriptor);
     public bool SupportsRebuild => true;
@@ -22,7 +23,7 @@ sealed class WorkloadLifecycleDescriptor(
         IServiceProvider services,
         ProjectionRunOptions options,
         CancellationToken ct
-    ) => ValueTask.FromResult(default(ProjectionCheckpoint));
+    ) => loadCheckpoint?.Invoke(ct) ?? ValueTask.FromResult(ProjectionCheckpoint.Start);
 
     public ValueTask<ProjectionPassResult> RunPass(
         IServiceProvider services,

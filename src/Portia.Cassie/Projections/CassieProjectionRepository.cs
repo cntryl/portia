@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Data;
 using System.Globalization;
 using System.Runtime.ExceptionServices;
@@ -52,6 +53,40 @@ public abstract class CassieProjectionRepository : IProjectionStore, IProjectorB
         command.Transaction = session.Transaction;
         return command;
     }
+
+    /// <summary>Copies typed rows into a native table within the active projection transaction.</summary>
+    /// <param name="table">The destination table name, optionally qualified by schema.</param>
+    /// <param name="rows">The rows to copy.</param>
+    /// <param name="columns">Destination columns and value selectors. Include the projection key in scoped rows.</param>
+    /// <param name="ct">Cancels row enumeration and COPY.</param>
+    /// <returns>The number of rows Cassie reports copied.</returns>
+    protected Task<int> BulkCopyAsync<T>(
+        string table,
+        IEnumerable<T> rows,
+        IReadOnlyList<(string ColumnName, Func<T, object?> Value)> columns,
+        CancellationToken ct
+    ) => Active.Connection.BulkCopyAsync(table, rows, columns, ct);
+
+    /// <summary>Copies asynchronously supplied typed rows within the active projection transaction.</summary>
+    /// <param name="table">The destination table name, optionally qualified by schema.</param>
+    /// <param name="rows">The rows to copy.</param>
+    /// <param name="columns">Destination columns and value selectors. Include the projection key in scoped rows.</param>
+    /// <param name="ct">Cancels row enumeration and COPY.</param>
+    /// <returns>The number of rows Cassie reports copied.</returns>
+    protected Task<int> BulkCopyAsync<T>(
+        string table,
+        IAsyncEnumerable<T> rows,
+        IReadOnlyList<(string ColumnName, Func<T, object?> Value)> columns,
+        CancellationToken ct
+    ) => Active.Connection.BulkCopyAsync(table, rows, columns, ct);
+
+    /// <summary>Copies the current rows of a data table within the active projection transaction.</summary>
+    /// <param name="table">The destination table name, optionally qualified by schema.</param>
+    /// <param name="rows">The rows with destination column names and any required projection keys.</param>
+    /// <param name="ct">Cancels row iteration and COPY.</param>
+    /// <returns>The number of rows Cassie reports copied.</returns>
+    protected Task<int> BulkCopyAsync(string table, DataTable rows, CancellationToken ct) =>
+        Active.Connection.BulkCopyAsync(table, rows, ct);
 
     /// <summary>Starts a committed query-side read outside an active batch.</summary>
     /// <param name="ct">Cancels opening the read's connection.</param>
@@ -176,7 +211,7 @@ public abstract class CassieProjectionRepository : IProjectionStore, IProjectorB
         {
             try
             {
-                await ReleaseAsync(connection, transaction, committed: false).ConfigureAwait(false);
+                await ReleaseAsync(connection, transaction).ConfigureAwait(false);
             }
             catch (Exception cleanup)
             {
@@ -186,7 +221,7 @@ public abstract class CassieProjectionRepository : IProjectionStore, IProjectorB
             _active = null;
             _activity.ExitBatch();
 
-            if (original is CassieException { SqlState: "40001" or "40P01" } conflict)
+            if (original is CassieException { Kind: CassieFailureKind.TransactionConflict } conflict)
                 throw new ProjectionConcurrencyException("Cassie rejected concurrent projection initialization.", conflict);
 
             throw;
@@ -265,13 +300,13 @@ public abstract class CassieProjectionRepository : IProjectionStore, IProjectorB
         return command;
     }
 
-    static async ValueTask ReleaseAsync(CassieConnection? connection, CassieTransaction? transaction, bool committed)
+    static async ValueTask ReleaseAsync(CassieConnection? connection, CassieTransaction? transaction)
     {
         Exception? failure = null;
 
         if (transaction is not null)
         {
-            if (!committed)
+            if (transaction.Outcome == CassieTransactionOutcome.Active)
             {
                 try
                 {
@@ -316,14 +351,20 @@ public abstract class CassieProjectionRepository : IProjectionStore, IProjectorB
         CassieTransaction transaction,
         CheckpointIdentity identity,
         string key,
-        long revision) : IProjectionBatch
+        long revision) : IProjectionBatch, IProjectionCommitEvidence
     {
         int _disposed;
-        bool _committed;
+        bool _commitStarted;
         public CassieConnection Connection { get; } = connection;
         public CassieTransaction Transaction { get; } = transaction;
         public CheckpointIdentity Identity { get; } = identity;
         public bool Finished { get; private set; }
+        public ProjectionCommitOutcome CommitOutcome => Transaction.Outcome switch
+        {
+            CassieTransactionOutcome.Committed => ProjectionCommitOutcome.Committed,
+            CassieTransactionOutcome.Unconfirmed when _commitStarted => ProjectionCommitOutcome.Unconfirmed,
+            _ => ProjectionCommitOutcome.NotCommitted
+        };
 
         public async ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
         {
@@ -342,10 +383,11 @@ public abstract class CassieProjectionRepository : IProjectionStore, IProjectorB
                         "The Cassie projection checkpoint changed; reload progress.");
                 }
 
+                _commitStarted = true;
                 await Transaction.CommitAsync(ct).ConfigureAwait(false);
-                _committed = true;
             }
-            catch (CassieException ex) when (ex.SqlState is "40001" or "40P01")
+            catch (CassieException ex) when (ex.Kind == CassieFailureKind.TransactionConflict &&
+                                             CommitOutcome == ProjectionCommitOutcome.NotCommitted)
             {
                 throw new ProjectionConcurrencyException("Cassie rejected a concurrent projection commit.", ex);
             }
@@ -364,7 +406,7 @@ public abstract class CassieProjectionRepository : IProjectionStore, IProjectorB
 
             try
             {
-                await ReleaseAsync(Connection, Transaction, _committed).ConfigureAwait(false);
+                await ReleaseAsync(Connection, Transaction).ConfigureAwait(false);
             }
             finally
             {
