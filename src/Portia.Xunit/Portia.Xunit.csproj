@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>xUnit v3 integration fixtures with isolated Cassie and Fitz services.</Description>
+    <Description>xUnit v3 fixtures for Portia: a fresh Cassie database per test, or the real application against isolated Cassie and Fitz services.</Description>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Testcontainers"/>

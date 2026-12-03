@@ -20,3 +20,15 @@ Cntryl.Portia.Testing.Xunit.PortiaTest.WaitForProcessorsAsync(System.Collections
 Cntryl.Portia.Testing.Xunit.PortiaTest.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.Testing.Xunit.PortiaTest
 Cntryl.Portia.Testing.Xunit.PortiaXunitFixture.CreateTestAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.Xunit.PortiaTest!>
+abstract Cntryl.Portia.Testing.Xunit.CassieXunitFixture.ConfigureServices(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! connectionString) -> void
+Cntryl.Portia.Testing.Xunit.CassieTestDatabase
+Cntryl.Portia.Testing.Xunit.CassieTestDatabase.ConnectionString.get -> string!
+Cntryl.Portia.Testing.Xunit.CassieTestDatabase.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.Xunit.CassieTestDatabase.Services.get -> System.IServiceProvider!
+Cntryl.Portia.Testing.Xunit.CassieXunitFixture
+Cntryl.Portia.Testing.Xunit.CassieXunitFixture.CassieXunitFixture() -> void
+Cntryl.Portia.Testing.Xunit.CassieXunitFixture.CreateDatabaseAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.Xunit.CassieTestDatabase!>
+Cntryl.Portia.Testing.Xunit.CassieXunitFixture.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.Xunit.CassieXunitFixture.InitializeAsync() -> System.Threading.Tasks.ValueTask
+virtual Cntryl.Portia.Testing.Xunit.CassieXunitFixture.CassieImage.get -> string!
+virtual Cntryl.Portia.Testing.Xunit.CassieXunitFixture.Timeout.get -> System.TimeSpan

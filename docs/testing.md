@@ -18,7 +18,8 @@ EventAssert.Equal([new CriteriaRevised(["a", "b"])], scenario.PendingEvents);
 | A reactor | `ReactorScenario` | `ReactorRunner` over the given events, recording the requests it sends |
 | A store adapter | The conformance suites | See [Projectors and reactors](projectors-and-reactors.md#storage-implementations) |
 
-For real Cassie and Fitz, see [integration tests with xUnit v3](parallel-integration-testing.md).
+For tests against real Cassie, either a fresh database per test or a full host with Fitz, see
+[integration tests with xUnit v3](parallel-integration-testing.md).
 
 ### Waiting for processors
 

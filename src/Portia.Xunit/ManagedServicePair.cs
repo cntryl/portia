@@ -269,14 +269,14 @@ sealed class ManagedServicePair : IAsyncDisposable
             throw new AggregateException("Could not destroy all managed test services.", errors);
     }
 
-    static void BindLoopback(CreateContainerParameters parameters, string port)
+    internal static void BindLoopback(CreateContainerParameters parameters, string port)
     {
         parameters.HostConfig ??= new HostConfig();
         parameters.HostConfig.PortBindings ??= new Dictionary<string, IList<PortBinding>>(StringComparer.Ordinal);
         parameters.HostConfig.PortBindings[port] = [new PortBinding { HostIP = "127.0.0.1", HostPort = "" }];
     }
 
-    static async ValueTask WaitForCassieAsync(string connectionString, CancellationToken ct)
+    internal static async ValueTask WaitForCassieAsync(string connectionString, CancellationToken ct)
     {
         await using var source = new CassieDataSource(connectionString);
 

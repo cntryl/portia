@@ -1,7 +1,68 @@
 # Integration tests with xUnit v3
 
-`Cntryl.Portia.Xunit` runs your real application host against real Cassie and Fitz. Each test gets
-its own Cassie server and Fitz broker, so tests run in parallel without sharing state.
+`Cntryl.Portia.Xunit` provides two assembly fixtures:
+
+| Fixture | Each test gets | Use for |
+|---|---|---|
+| `CassieXunitFixture` | Its own database on a shared Cassie server, in milliseconds | Repositories, queries, projections' SQL, graphs |
+| `PortiaXunitFixture` | Its own Cassie server and Fitz broker, with the application host running | End-to-end flows through requests, workers, and processors |
+
+Both need Docker. Ports bind to loopback only.
+
+## Database tests
+
+```csharp
+using Cntryl.Portia.Testing.Xunit;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+[assembly: AssemblyFixture(typeof(ShopDatabase))]
+
+public sealed class ShopDatabase : CassieXunitFixture
+{
+    protected override void ConfigureServices(IServiceCollection services, string connectionString) =>
+        services.AddPortia()
+            .AddCassie(connectionString)
+            .AddCassieSchema("orders", OrdersSchema.InitializeAsync)
+            .Services.AddSingleton<OrderRepository>();
+}
+
+public sealed class OrderRepositoryTests(ShopDatabase shop)
+{
+    [Fact]
+    public async Task ShouldFindOrderGivenSavedOrder()
+    {
+        // Arrange
+        await using var database = await shop.CreateDatabaseAsync(TestContext.Current.CancellationToken);
+        var orders = database.Services.GetRequiredService<OrderRepository>();
+        await orders.SaveAsync(new Order(OrderId), TestContext.Current.CancellationToken);
+
+        // Act
+        var found = await orders.FindAsync(OrderId, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.NotNull(found);
+    }
+}
+```
+
+`CreateDatabaseAsync` creates an empty database, builds the services you registered against it, and
+runs every `AddCassieSchema` callback and Portia's checkpoint table setup. The returned database has:
+
+| Member | Use |
+|---|---|
+| `Services` | The services registered in `ConfigureServices`; no host or workers run |
+| `ConnectionString` | This test's database, for direct access |
+
+Disposing it drops the database. Tests never share data, so they run in parallel and need no reset
+code. A database costs about 30 ms, including a small schema; one server starts per test assembly in
+about two seconds. Override `Timeout` (default 2 minutes) or `CassieImage` (pinned by digest) on the
+fixture if needed.
+
+## End-to-end tests
+
+`PortiaXunitFixture` runs your real application host against a dedicated Cassie server and Fitz
+broker per test, so tests run in parallel without sharing state.
 
 ```csharp
 using Cntryl.Portia.Testing.Xunit;
@@ -51,7 +112,7 @@ Disposing the test stops the host and destroys both services; a fresh pair repla
 background. `WaitForProcessorsAsync` waits for checkpoints, not for business outcomes that a
 reactor resolves later; assert those directly.
 
-## Settings
+### Settings
 
 Override these on the fixture when the defaults don't fit:
 
@@ -61,8 +122,6 @@ Override these on the fixture when the defaults don't fit:
 | `Timeout` | 2 minutes for startup and shutdown |
 | `PersistentCassie` | `false`: Cassie keeps data in memory and loses it on restart. Set `true` for recovery tests |
 | `CassieImage`, `FitzImage` | Public images pinned by digest |
-
-Docker must be available. Ports bind to loopback only.
 
 ## Without Docker
 

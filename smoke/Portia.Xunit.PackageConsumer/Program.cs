@@ -17,8 +17,10 @@ if (args.Length == 0 || args[0] == "graph")
     await Examples.RunAsync(graph: true);
 if (args.Length == 0 || args[0] == "compliance")
     await Examples.RunAsync(graph: false);
-if (args.Length > 0 && args[0] is not ("graph" or "compliance"))
-    throw new ArgumentException("Choose graph or compliance.");
+if (args.Length == 0 || args[0] == "database")
+    await Examples.RunDatabaseAsync();
+if (args.Length > 0 && args[0] is not ("graph" or "compliance" or "database"))
+    throw new ArgumentException("Choose graph, compliance, or database.");
 
 static class Examples
 {
@@ -66,6 +68,33 @@ static class Examples
         Console.WriteLine($"{(graph ? "Graph" : "Global and per-tenant")} packed consumer passed.");
     }
 
+    public static async Task RunDatabaseAsync()
+    {
+        await using var fixture = new DatabaseFixture();
+        await fixture.InitializeAsync();
+        await using var first = await fixture.CreateDatabaseAsync();
+        await using var second = await fixture.CreateDatabaseAsync();
+
+        await using (var connection = await first.Services.GetRequiredService<CassieDataSource>().OpenConnectionAsync())
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "INSERT INTO example_rows (id, value) VALUES ('a', 'first')";
+            _ = await command.ExecuteNonQueryAsync();
+        }
+
+        await using (var connection = await second.Services.GetRequiredService<CassieDataSource>().OpenConnectionAsync())
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT COUNT(*) FROM example_rows";
+            var count = Convert.ToInt64(await command.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
+
+            if (count != 0)
+                throw new InvalidOperationException($"Expected an isolated database; found {count} rows.");
+        }
+
+        Console.WriteLine("Per-test database packed consumer passed.");
+    }
+
     static async Task AppendAsync(IEventStore store, string realm, string area, ExampleEvent ev)
     {
         var id = Uuid.CreateVersion4();
@@ -99,7 +128,7 @@ sealed class ConsumerFixture(bool graph) : PortiaXunitFixture
             portia.AddWorkers();
         });
 
-    static async ValueTask InitializeAsync(IServiceProvider services, CancellationToken ct)
+    internal static async ValueTask InitializeAsync(IServiceProvider services, CancellationToken ct)
     {
         var source = services.GetRequiredService<CassieDataSource>();
         await using var connection = await source.OpenConnectionAsync(ct);
@@ -174,4 +203,10 @@ sealed class TenantProjector(TenantRepository repository) : BatchProjector(repos
 
         return Result.Success;
     }
+}
+
+sealed class DatabaseFixture : CassieXunitFixture
+{
+    protected override void ConfigureServices(IServiceCollection services, string connectionString) =>
+        services.AddPortia().AddCassie(connectionString).AddCassieSchema("example", ConsumerFixture.InitializeAsync);
 }
