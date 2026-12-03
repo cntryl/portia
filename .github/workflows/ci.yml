@@ -76,9 +76,6 @@ jobs:
           PORTIA_COMPILER_ACCOUNTS="$PWD/artifacts/compiler/accounts-ci" \
             dotnet bench/Portia.CompilerBenchmarks/bin/Release/net11.0/Portia.CompilerBenchmarks.dll verify --corpus accounts
 
-      - name: Verify editor benchmark policies
-        run: node --test bench/Portia.CompilerBenchmarks/vscode/state.test.cjs
-
       - name: Test solution
         run: >-
           dotnet test --solution Portia.slnx

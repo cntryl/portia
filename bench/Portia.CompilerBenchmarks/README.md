@@ -112,7 +112,7 @@ The current report protocol is `portia-compiler-benchmarks-4`; prior reports are
 
 Use the same size and worker settings for `generators/all/cold` and `generators/portia-only/cold`,
 or for the matching `body` cases, to inspect the effect of running the pinned System.Text.Json
-generator alongside Portia. The `portia-only` timer covers the eight Portia generators. Its
+generator alongside Portia. The `portia-only` timer covers the seven Portia generators. Its
 verification then enables System.Text.Json, emits the consumer and checks every Portia output
 for identical content. The two modes produce different output sets, so collect separate reports
 and compare only like modes across revisions.
@@ -195,7 +195,3 @@ profiling orchestration, and controlled qualification of the new session/first-l
 diagnostic controls and generated/prebound input; their totals are not a clean application's IDE
 latency. Until those remaining paths are implemented, use these results to investigate
 individual operations; the broader qualification remains incomplete.
-
-A [VS Code host pilot](vscode/README.md) now covers diagnostic feedback and the partial-processor
-code fix in both Automatic and Balanced generator execution modes. Broader editor completion
-and workload qualification remain as specified in the design.
