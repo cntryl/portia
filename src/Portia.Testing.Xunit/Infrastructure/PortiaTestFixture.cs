@@ -259,5 +259,9 @@ sealed class PortiaTestContext : IAsyncDisposable
             _fixture.Quarantine(_environment, _permit, failure);
             throw;
         }
+
+        // Reported only after the services and permit are released, so an application crash cannot hold them.
+        if (_environment.Host is EntryPointHost { UnexpectedExit: { } exit })
+            throw exit;
     }
 }

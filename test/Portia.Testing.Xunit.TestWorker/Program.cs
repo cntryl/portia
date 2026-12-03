@@ -16,18 +16,57 @@ public sealed class Program
     public static async Task Main(string[] args)
     {
         var builder = Host.CreateApplicationBuilder(args);
-        builder.Services.AddSingleton(new WorkerState(builder.Configuration["ConnectionStrings:Cassie"]));
+        var buildDelay = builder.Configuration.GetValue<int>("TestWorker:BuildDelaySeconds");
+        builder.Services.AddSingleton(new WorkerState(builder.Configuration["ConnectionStrings:Cassie"],
+            builder.Configuration.GetValue<bool>("TestWorker:FailAfterStart"), buildDelay > 0));
         builder.Services.AddHostedService<Worker>();
-        await builder.Build().RunAsync();
+
+        try
+        {
+            if (buildDelay > 0)
+                await Task.Delay(TimeSpan.FromSeconds(buildDelay));
+
+            await builder.Build().RunAsync();
+        }
+        finally
+        {
+            if (buildDelay > 0)
+                DelayedBuild.Exited.TrySetResult();
+        }
     }
+}
+
+/// <summary>Observes the run whose host is built after a delay.</summary>
+public static class DelayedBuild
+{
+    static int starts;
+
+    /// <summary>Gets a task that completes when the delayed entry point returns.</summary>
+    public static TaskCompletionSource Exited { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Gets how many times the delayed run's worker started.</summary>
+    public static int Starts => Volatile.Read(ref starts);
+
+    internal static void Started() => Interlocked.Increment(ref starts);
 }
 
 /// <summary>Observes the worker's lifetime.</summary>
 /// <param name="cassieConnectionString">The configured Cassie connection string.</param>
-public sealed class WorkerState(string? cassieConnectionString)
+/// <param name="failAfterStart">Whether the worker throws once it has started.</param>
+/// <param name="delayed">Whether this run built its host after a delay.</param>
+public sealed class WorkerState(string? cassieConnectionString, bool failAfterStart = false, bool delayed = false)
 {
+    /// <summary>Gets the message of the failure thrown after start.</summary>
+    public const string FailureMessage = "The test worker failed after it started.";
+
     /// <summary>Gets the configured Cassie connection string.</summary>
     public string? CassieConnectionString { get; } = cassieConnectionString;
+
+    /// <summary>Gets whether the worker throws once it has started.</summary>
+    public bool FailAfterStart { get; } = failAfterStart;
+
+    /// <summary>Gets whether this run built its host after a delay.</summary>
+    public bool Delayed { get; } = delayed;
 
     /// <summary>Gets a task that completes when the worker runs.</summary>
     public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -40,7 +79,13 @@ sealed class Worker(WorkerState state) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (state.Delayed)
+            DelayedBuild.Started();
+
         state.Started.TrySetResult();
+
+        if (state.FailAfterStart)
+            throw new InvalidOperationException(WorkerState.FailureMessage);
 
         try
         {

@@ -264,6 +264,47 @@ public sealed class PortiaXunitFixtureIntegrationTests
         Assert.True(state.Stopped.Task.IsCompletedSuccessfully);
     }
 
+    /// <summary>An application that stops on its own during a test fails the test's disposal, after its services are released.</summary>
+    [Fact]
+    public async Task ShouldReportApplicationExitGivenCrashAfterStart()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = new WorkerFixture("TestWorker:FailAfterStart=true");
+        await fixture.InitializeAsync();
+        var test = await fixture.CreateTestAsync(ct);
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = test.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopped
+            .Register(() => stopped.TrySetResult());
+        await stopped.Task.WaitAsync(ct);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => test.DisposeAsync().AsTask());
+
+        // Assert
+        var exit = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains("stopped before the test ended", exit.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>An application that builds its host only after startup timed out is never started.</summary>
+    [Fact]
+    public async Task ShouldNotStartApplicationGivenBuildAfterStartupTimeout()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = new WorkerFixture("TestWorker:BuildDelaySeconds=15", TimeSpan.FromSeconds(10));
+        await fixture.InitializeAsync();
+
+        // Act
+        var startup = await Record.ExceptionAsync(() => fixture.CreateTestAsync(ct).AsTask());
+        var exit = await Record.ExceptionAsync(() => Cntryl.Portia.Testing.FixtureWorker.DelayedBuild.Exited.Task.WaitAsync(TimeSpan.FromSeconds(30), ct));
+
+        // Assert
+        Assert.NotNull(startup);
+        Assert.Null(exit);
+        Assert.Equal(0, Cntryl.Portia.Testing.FixtureWorker.DelayedBuild.Starts);
+    }
+
     /// <summary>Fixture service overrides replace the application's own registrations.</summary>
     [Fact]
     public async Task ShouldOverrideServiceGivenConfigureHost()
@@ -368,12 +409,22 @@ public sealed class PortiaXunitFixtureIntegrationTests
 
     sealed class FixedTime : TimeProvider;
 
-    sealed class WorkerFixture : PortiaXunitFixture<Cntryl.Portia.Testing.FixtureWorker.Program>
+    sealed class WorkerFixture(string? setting = null, TimeSpan? timeout = null)
+        : PortiaXunitFixture<Cntryl.Portia.Testing.FixtureWorker.Program>
     {
         protected override int Capacity => 1;
 
-        protected override IReadOnlyDictionary<string, string> GetSettings(ManagedTestEndpoints endpoints) =>
-            new Dictionary<string, string>(StringComparer.Ordinal) { ["ConnectionStrings:Cassie"] = endpoints.CassieConnectionString };
+        protected override TimeSpan Timeout => timeout ?? base.Timeout;
+
+        protected override IReadOnlyDictionary<string, string> GetSettings(ManagedTestEndpoints endpoints)
+        {
+            var settings = new Dictionary<string, string>(StringComparer.Ordinal) { ["ConnectionStrings:Cassie"] = endpoints.CassieConnectionString };
+
+            if (setting?.Split('=') is [var key, var value])
+                settings[key] = value;
+
+            return settings;
+        }
     }
 
     static async Task<long> CreateGraphAndCountAsync(string connectionString, bool seed, CancellationToken ct)
