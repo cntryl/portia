@@ -1120,7 +1120,7 @@ public sealed class McpRegistrationTests
     public async Task ShouldDiscoverAndInvokeToolGivenExternalStdioHost()
     {
         // Arrange
-        var host = StdioHostPath();
+        var host = StdioTestHost.AssemblyPath;
         Assert.True(File.Exists(host), $"The stdio test host was not built: {host}");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var transport = new StdioClientTransport(new StdioClientTransportOptions
@@ -1130,7 +1130,7 @@ public sealed class McpRegistrationTests
             Name = "Portia stdio integration test",
             ShutdownTimeout = TimeSpan.FromSeconds(5)
         }, NullLoggerFactory.Instance);
-        await using var client = await McpClient.CreateAsync(transport, StdioClientOptions.Create(),
+        await using var client = await McpClient.CreateAsync(transport, StdioTestHost.CreateClientOptions(),
             cancellationToken: timeout.Token);
 
         // Act
@@ -1150,7 +1150,7 @@ public sealed class McpRegistrationTests
     public async Task ShouldKeepStdoutFreeOfLogLinesGivenStdioProtocol()
     {
         // Arrange
-        var host = StdioHostPath();
+        var host = StdioTestHost.AssemblyPath;
         Assert.True(File.Exists(host), $"The stdio test host was not built: {host}");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var process = new Process
@@ -1336,15 +1336,6 @@ public sealed class McpRegistrationTests
         var execute = Assert.Single(stopped, activity => activity.OperationName == PortiaTelemetry.ExecuteActivityName);
         Assert.Equal("actors.read", receive.GetTagItem("portia.request.name"));
         Assert.Equal("actors.read", execute.GetTagItem("portia.request.name"));
-    }
-
-    static string StdioHostPath()
-    {
-        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Name
-                            ?? throw new InvalidOperationException("The test configuration could not be determined.");
-        return Path.GetFullPath(
-            $"../../../../../smoke/Portia.McpStdioHost/bin/{configuration}/net11.0/Portia.McpStdioHost.dll",
-            AppContext.BaseDirectory);
     }
 
     static ActivityListener Listen(ConcurrentQueue<Activity> stopped)

@@ -70,4 +70,7 @@ public sealed record WorkloadRegistration
 
     /// <summary>Gets batch processing settings.</summary>
     public ProjectionRunOptions Processing { get; }
+
+    internal TimeSpan GetFailureDelay(int consecutiveFailures) =>
+        WorkloadFailureBackoff.Delay(PollInterval, MaximumFailureDelay, consecutiveFailures);
 }

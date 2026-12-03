@@ -77,13 +77,10 @@ public sealed class TransportParityTests
         }
         else if (transportName == "mcp-stdio")
         {
-            var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
-            var host = Path.GetFullPath(
-                $"../../../../../smoke/Portia.McpStdioHost/bin/{configuration}/net11.0/Portia.McpStdioHost.dll",
-                AppContext.BaseDirectory);
+            var host = StdioTestHost.AssemblyPath;
             client = await McpClient.CreateAsync(new StdioClientTransport(new StdioClientTransportOptions
             { Command = "dotnet", Arguments = [host, "--qualification"], Name = "Application parity" }),
-                StdioClientOptions.Create(), cancellationToken: TestContext.Current.CancellationToken);
+                StdioTestHost.CreateClientOptions(), cancellationToken: TestContext.Current.CancellationToken);
         }
 
 

@@ -3,14 +3,11 @@
     <OutputType>Exe</OutputType>
     <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
-    <InterceptorsNamespaces>$(InterceptorsNamespaces);Cntryl.Portia.Generated</InterceptorsNamespaces>
-    <LangVersion>15</LangVersion>
   </PropertyGroup>
 
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App"/>
     <Compile Include="../Portia.Tests/Support/ManualTestClock.cs" Link="Support/ManualTestClock.cs"/>
-    <Compile Include="../../smoke/Portia.McpStdioHost/Application/SdkCancellationProbe.cs" Link="Fixtures/SdkCancellationProbe.cs"/>
   </ItemGroup>
 
   <ItemGroup>
@@ -28,7 +25,7 @@
     <ProjectReference Include="../../src/Portia.Mcp.AspNetCore/Portia.Mcp.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Portia.Mcp.Testing/Portia.Mcp.Testing.csproj"/>
     <ProjectReference Include="../Portia.McpContracts/Portia.McpContracts.csproj"/>
-    <ProjectReference Include="../../smoke/Portia.McpStdioHost/Portia.McpStdioHost.csproj" ReferenceOutputAssembly="false"/>
+    <ProjectReference Include="../Portia.McpStdioHost/Portia.McpStdioHost.csproj"/>
     <ProjectReference Include="../../src/Portia.Generators/Portia.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
   </ItemGroup>
 </Project>

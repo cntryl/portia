@@ -104,6 +104,143 @@ public sealed class WorkloadLifecycleTests
         Assert.Equal(2, notifier.Subscriptions);
     }
 
+    /// <summary>Optional notification setup leaves the worker's only permit available for event processing.</summary>
+    [Fact]
+    public async Task ShouldKeepPassesRunningGivenPendingNotificationAttachment()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var provider = WorkloadLifecycleTestHost.Create();
+        var notifier = new PendingNotifier();
+        var firstPassed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondPassed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = new WorkloadLifecycleDescriptor(_ =>
+        {
+            firstPassed.TrySetResult();
+            return ValueTask.FromResult(default(ProjectionPassResult));
+        }, () => EventStreamPattern.ForPattern("test", "pending"));
+        var second = new WorkloadLifecycleDescriptor(_ =>
+        {
+            secondPassed.TrySetResult();
+            return ValueTask.FromResult(default(ProjectionPassResult));
+        }, () => EventStreamPattern.ForPattern("test", "healthy"));
+        var scopeFactory = provider.GetRequiredService<IServiceScopeFactory>();
+        using var worker = new PortiaWorkloadService(scopeFactory,
+            [new(first, "first", WorkloadScope.Global, null), new(second, "second", WorkloadScope.Global, null)],
+            provider.GetRequiredService<IServiceProviderIsService>(), [new OrderedCoordinator(notifier.Started.Task)],
+            notifier: notifier, workerOptions: new PortiaWorkerOptions { MaxConcurrentPasses = 1 });
+        await worker.StartAsync(ct);
+
+        // Act
+        Exception? stalled;
+
+        try
+        {
+            stalled = await Record.ExceptionAsync(() =>
+                Task.WhenAll(firstPassed.Task, secondPassed.Task).WaitAsync(TimeSpan.FromSeconds(3), ct));
+        }
+        finally
+        {
+            notifier.Complete();
+            await worker.StopAsync(ct);
+        }
+
+        // Assert
+        Assert.True(notifier.Started.Task.IsCompletedSuccessfully);
+        Assert.Null(stalled);
+    }
+
+    /// <summary>Ownership shutdown joins a pending attach and disposes a subscription that arrives during shutdown.</summary>
+    [Fact]
+    public async Task ShouldDisposeLateNotificationSubscriptionGivenOwnershipStopsDuringAttachment()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var provider = WorkloadLifecycleTestHost.Create();
+        var notifier = new PendingNotifier();
+        var passesAfterRevocation = 0;
+        var descriptor = new WorkloadLifecycleDescriptor(token =>
+        {
+            if (token.IsCancellationRequested)
+                Interlocked.Increment(ref passesAfterRevocation);
+
+            return ValueTask.FromResult(default(ProjectionPassResult));
+        }, () => EventStreamPattern.ForPattern("test", "pending"));
+        using var worker = WorkloadLifecycleTestHost.Worker(provider, descriptor, notifier);
+        await worker.StartAsync(ct);
+        await notifier.Started.Task.WaitAsync(TimeSpan.FromSeconds(3), ct);
+
+        // Act
+        var stop = worker.StopAsync(ct);
+        bool stoppedBeforeAttachment;
+
+        try
+        {
+            await notifier.Canceled.Task.WaitAsync(TimeSpan.FromSeconds(3), ct);
+            stoppedBeforeAttachment = stop.IsCompleted;
+        }
+        finally
+        {
+            notifier.Complete();
+            await stop.WaitAsync(TimeSpan.FromSeconds(3), ct);
+        }
+
+        // Assert
+        Assert.False(stoppedBeforeAttachment);
+        Assert.Equal(1, notifier.Disposals);
+        Assert.Equal(0, Volatile.Read(ref passesAfterRevocation));
+    }
+
+    sealed class OrderedCoordinator(Task firstAttaching) : IWorkloadCoordinator
+    {
+        public async Task RunAsync(
+            Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
+            Func<WorkloadIdentity, CancellationToken, Task> run,
+            CancellationToken ct = default
+        )
+        {
+            var owned = workloads();
+            var first = run(owned.Single(identity => identity.Name == "first"), ct);
+            await firstAttaching.WaitAsync(ct);
+            await Task.WhenAll(first, run(owned.Single(identity => identity.Name == "second"), ct));
+        }
+    }
+
+    sealed class PendingNotifier : IDomainEventNotifier
+    {
+        readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Canceled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int Disposals { get; private set; }
+
+        internal void Complete() => _ = _release.TrySetResult();
+
+        public async ValueTask<IDomainEventSubscription> SubscribeAsync(EventStreamPattern pattern, CancellationToken ct = default)
+        {
+            if (pattern.Area != "pending")
+                return new Subscription(null);
+
+            using var registration = ct.Register(() => _ = Canceled.TrySetResult());
+            _ = Started.TrySetResult();
+            await _release.Task;
+            return new Subscription(this);
+        }
+
+        sealed class Subscription(PendingNotifier? owner) : IDomainEventSubscription
+        {
+            public ValueTask WaitAsync(CancellationToken ct = default) => new(Task.Delay(Timeout.InfiniteTimeSpan, ct));
+
+            public ValueTask DisposeAsync()
+            {
+                if (owner is not null)
+                    owner.Disposals++;
+
+                return ValueTask.CompletedTask;
+            }
+        }
+    }
+
     sealed class RecoveringNotifier : IDomainEventNotifier
     {
         internal int Subscriptions { get; private set; }

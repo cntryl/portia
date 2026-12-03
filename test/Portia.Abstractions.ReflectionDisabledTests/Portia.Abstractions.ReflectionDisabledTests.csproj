@@ -4,7 +4,6 @@
     <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
-    <LangVersion>15</LangVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Cntryl.Conventions.Testing.Analyzers"/>

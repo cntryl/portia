@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <Description>Framework-independent real-client testing helpers for Portia Streamable HTTP MCP tools.</Description>
-    <LangVersion>15</LangVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="ModelContextProtocol"/>

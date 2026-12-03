@@ -20,21 +20,23 @@ await using var database = await fixture.CreateDatabaseAsync(
 var orders = database.Services.GetRequiredService<IOrderRepository>();
 ```
 
-The AssemblyFixture starts one shared Cassie server on the first database request. Each test gets a
-unique database. Disposal closes its scoped services, removes graphs and tables, and verifies the
-database was dropped. The default write policy uses Cassie's configured policy. Specify
+The assembly fixture starts one shared in-memory Cassie server on the first database request. Each
+test gets a unique database. Disposal closes its scoped services, removes graphs and tables, and
+verifies the database was dropped. The default write policy uses Cassie's configured policy. Specify
 `CassieProjectionWritePolicy.Replayable` when the application intentionally uses replayable writes.
 
-Set `CASSIE_TEST_CONNECTION_STRING` to use a dedicated CI server instead of the managed one. The
+Set `CASSIE_TEST_CONNECTION_STRING` to use an existing server with its configured storage mode. The
 connection must point at an administrative database and have permission to create and drop databases
 and initialize schemas. The fixture reports an unconfirmed create or cleanup with the test database name.
 
 ## Hosted tests
 
 `CreateTestAsync` starts one isolated Fitz broker by default. Set `UseFitz = false` for a host
-without Fitz. Choose `PortiaTestCassie.Database` to add a fresh database on the shared Cassie server,
-or `DedicatedMemory` or `DedicatedPersistent` for a restart test. A dedicated Cassie server and Fitz
-can restart at stable endpoints. Persistent Cassie and Fitz retain data across controlled restarts.
+without Fitz. Choose `PortiaTestCassie.Database` to add a fresh database on the shared Cassie server.
+For restart tests, `DedicatedMemory` starts a server that clears its data on restart and
+`DedicatedPersistent` starts a local-disk server that retains its data. Dedicated Cassie and Fitz
+servers can restart at stable endpoints. Fitz retains its data across a controlled restart. The
+fixture removes the dedicated containers during environment disposal.
 
 ```csharp
 var ct = TestContext.Current.CancellationToken;

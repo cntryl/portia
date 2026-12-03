@@ -23,12 +23,22 @@ packages/
 *.suo
 *.userosscache
 *.sln.docstates
-*.DotSettings.user
 .vs/
 .vscode/
+.ionide/
+
+# JetBrains IDE and solution settings
 .idea/
 .fleet/
-.ionide/
+.resharper/
+.run/
+_ReSharper*/
+*.DotSettings
+*.DotSettings.*
+*.iml
+*.ipr
+*.iws
+*.dcvr
 
 # Local configuration and logs
 .env

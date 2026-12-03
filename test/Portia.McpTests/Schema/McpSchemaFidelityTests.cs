@@ -205,10 +205,7 @@ public sealed class McpSchemaFidelityTests
     public async Task ShouldAdvertiseAndEnforceInputContractGivenStdioTransport()
     {
         // Arrange
-        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
-        var host = Path.GetFullPath(
-            $"../../../../../smoke/Portia.McpStdioHost/bin/{configuration}/net11.0/Portia.McpStdioHost.dll",
-            AppContext.BaseDirectory);
+        var host = StdioTestHost.AssemblyPath;
 
         // Act
         await using var client = await McpClient.CreateAsync(new StdioClientTransport(
@@ -218,7 +215,7 @@ public sealed class McpSchemaFidelityTests
                 Arguments = [host],
                 Name = "MCP schema qualification",
                 ShutdownTimeout = TimeSpan.FromSeconds(1)
-            }), StdioClientOptions.Create(), cancellationToken: TestContext.Current.CancellationToken);
+            }), StdioTestHost.CreateClientOptions(), cancellationToken: TestContext.Current.CancellationToken);
 
         // Assert
         var tool = Assert.Single(await client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken));
