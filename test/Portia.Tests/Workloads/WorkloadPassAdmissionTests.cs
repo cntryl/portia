@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Cntryl.Portia;
@@ -5,6 +6,71 @@ namespace Cntryl.Portia;
 /// <summary>A worker bounds how many workload passes run at once, so idle fan-out cannot flood the broker.</summary>
 public sealed class WorkloadPassAdmissionTests
 {
+    /// <summary>A workload becomes ready after its initial catch-up and leaves readiness on stop.</summary>
+    [Fact]
+    public async Task ShouldCountReadinessOnlyAfterFirstCatchUpGivenAnActiveWorkload()
+    {
+        // Arrange
+        const string component = "readiness-after-catch-up";
+        var ct = TestContext.Current.CancellationToken;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completePass = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var becameReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ready = 0L;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, owner) =>
+        {
+            if (instrument.Meter.Name == PortiaTelemetry.SourceName && instrument.Name == "portia.workload.ready")
+                owner.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((_, value, tags, _) =>
+        {
+            foreach (var tag in tags)
+            {
+                if (tag.Key != "portia.component.name" || tag.Value as string != component)
+                    continue;
+
+                if (Interlocked.Add(ref ready, value) == 1)
+                    _ = becameReady.TrySetResult();
+            }
+        });
+        listener.Start();
+        await using var provider = WorkloadLifecycleTestHost.Create();
+        var passes = 0;
+        var descriptor = new WorkloadLifecycleDescriptor(async token =>
+        {
+            if (Interlocked.Increment(ref passes) == 1)
+                return new ProjectionPassResult(default, true);
+
+            _ = entered.TrySetResult();
+            await completePass.Task.WaitAsync(token);
+            return default;
+        });
+        var registration = new WorkloadRegistration(descriptor, component, WorkloadScope.Global, null);
+        using var worker = new PortiaWorkloadService(provider.GetRequiredService<IServiceScopeFactory>(), [registration],
+            provider.GetRequiredService<IServiceProviderIsService>(), [new WorkloadLifecycleCoordinator()]);
+
+        // Act
+        await worker.StartAsync(ct);
+        long readyDuringCatchUp;
+
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            readyDuringCatchUp = Volatile.Read(ref ready);
+            _ = completePass.TrySetResult();
+            await becameReady.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+        finally
+        {
+            await worker.StopAsync(ct);
+        }
+
+        // Assert
+        Assert.Equal(0, readyDuringCatchUp);
+        Assert.Equal(0, Volatile.Read(ref ready));
+    }
+
     /// <summary>Many owned workloads never run more passes concurrently than the configured limit.</summary>
     [Fact]
     public async Task ShouldRunAtMostTheLimitGivenMoreWorkloadsThanPermits()

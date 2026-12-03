@@ -307,6 +307,7 @@ sealed class PortiaWorkloadService(
         var statusTask = Task.CompletedTask;
         EventStreamPattern? boundPattern = null;
         Exception? failure = null;
+        var ready = false;
         // Whether this ownership needs the operational journal: it has work, or the journal needs attention.
         var journalNeeded = false;
         // Whether the next pass was woken by events (or continues a full pass) rather than polling. The
@@ -615,6 +616,12 @@ sealed class PortiaWorkloadService(
                     continue;
                 }
 
+                if (!ready && (notifier is null || subscription is not null))
+                {
+                    ready = true;
+                    PortiaTelemetry.RecordWorkloadReady(registration.Name, telemetryScope, true);
+                }
+
                 observation?.Set("idle", next: "wait_for_source");
 
                 if (subscription is null)
@@ -717,6 +724,9 @@ sealed class PortiaWorkloadService(
                 {
                     if (observation is not null)
                         processorRuntime!.End(identity, observation);
+
+                    if (ready)
+                        PortiaTelemetry.RecordWorkloadReady(registration.Name, telemetryScope, false);
 
                     PortiaTelemetry.RecordWorkload(registration.Name, telemetryScope, false, _logger);
                 }
