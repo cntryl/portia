@@ -84,6 +84,39 @@ public sealed class TestResourcePoolTests
         Assert.True(disposed);
     }
 
+    /// <summary>A stuck lease does not keep idle resources alive after pool shutdown begins.</summary>
+    [Fact]
+    public async Task ShouldDisposeIdleResourcesGivenHeldLease()
+    {
+        // Arrange
+        var held = new object();
+        var idle = new object();
+        var idleDisposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposed = new List<object>();
+        var pool = new TestResourcePool<object>([held, idle], static (_, _) => ValueTask.CompletedTask, resource =>
+        {
+            lock (disposed)
+                disposed.Add(resource);
+
+            if (ReferenceEquals(resource, idle))
+                idleDisposed.TrySetResult();
+
+            return ValueTask.CompletedTask;
+        });
+        var lease = await pool.RentAsync(TestContext.Current.CancellationToken);
+
+        // Act
+        var disposal = pool.DisposeAsync().AsTask();
+        await idleDisposed.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        var disposedWhileHeld = disposed.ToArray();
+        await lease.DisposeAsync();
+        await disposal;
+
+        // Assert
+        Assert.Equal([idle], disposedWhileHeld);
+        Assert.Equal([idle, held], disposed);
+    }
+
     /// <summary>A resource is unavailable until its reset has completed.</summary>
     [Fact]
     public async Task ShouldWaitForResetGivenReturnedLease()

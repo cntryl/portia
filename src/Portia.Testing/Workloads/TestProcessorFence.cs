@@ -53,6 +53,10 @@ public sealed class TestProcessorFence
             }
         }
 
+        if (entries.Count == 0)
+            throw new InvalidOperationException(
+                "The fence selects no processor identity; register a global workload or pass the tenants whose workloads it must wait for.");
+
         return new TestProcessorFence(services, [.. entries]);
     }
 

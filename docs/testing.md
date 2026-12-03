@@ -48,7 +48,9 @@ The event reader must implement `IDomainEventCursorComparer`; Fitz and the in-me
 The wait validates the captured target and checkpoint against the current source tail and uses the
 provider's cursor ordering. Its timeout relies on cooperative cancellation by the source and checkpoint
 providers. A fence covers events present at capture, not later events or the business outcomes of
-cross-aggregate choreography. Assert the authoritative outcome separately.
+cross-aggregate choreography. Assert the authoritative outcome separately. Capture fails when it
+selects no processor identity, such as tenant workloads with no tenant passed, because an empty
+fence would complete without waiting.
 
 ## Aggregates
 

@@ -70,7 +70,8 @@ Disposing the context disposes the scope, stops and disposes the host, releases 
 and returns the suite permit, in that order. A failed cleanup retains the permit and quarantines the
 environment. A startup timeout reports the stalled stage and retains the permit until the late startup,
 cancellation callbacks, and cleanup have completed. `ShutdownAsync` reports the holders if a test has
-not returned its permit. The factory still supplies service provisioning and isolation.
+not returned its permit. `PortiaXunitFixture` still destroys every idle service pair
+when shutdown times out; only the stuck test keeps its pair. The factory still supplies service provisioning and isolation.
 
 ```csharp
 using Cntryl.Cassie.Connection;
@@ -163,8 +164,9 @@ must cover all configuration that affects schema creation.
 Initialize all schema objects once and reset all mutable state before reuse; Portia
 cannot infer the application's tables, checkpoints, graph state, or reset order. A
 reset failure faults the pool and fails waiting tests instead of reusing dirty data.
-The pool creates and drops only its generated schemas. It waits for outstanding
-leases before disposing them, so return every lease even when test setup fails.
+The pool creates and drops only its generated schemas. Disposal destroys idle resources at
+once and waits for outstanding leases before destroying theirs, so return every lease even
+when test setup fails.
 If a connection fails during schema creation and the outcome is unknown, the pool
 invokes `invalidateServer` to destroy the dedicated test server and all its state.
 It never drops a schema whose ownership cannot be established. If invalidation fails,

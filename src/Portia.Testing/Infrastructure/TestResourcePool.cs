@@ -5,12 +5,14 @@ namespace Cntryl.Portia.Testing;
 /// <summary>Shares a bounded set of isolated resources between concurrent tests.</summary>
 /// <remarks>Stop all work using a resource before returning its lease. A failed reset faults the
 /// whole pool, so no subsequent test can observe potentially contaminated state. Dispose the pool
-/// after every lease has been returned; disposal waits for outstanding leases.</remarks>
+/// after every lease has been returned; disposal destroys idle resources at once and waits for
+/// outstanding leases before destroying theirs.</remarks>
 /// <typeparam name="T">The type of resource owned by the pool.</typeparam>
 public sealed class TestResourcePool<T> : IAsyncDisposable where T : class
 {
     readonly object _gate = new();
     readonly T[] _resources;
+    readonly HashSet<T> _leased = [with(ReferenceEqualityComparer.Instance)];
     readonly Channel<T> _available = Channel.CreateUnbounded<T>();
     readonly Func<T, CancellationToken, ValueTask> _reset;
     readonly Func<T, ValueTask> _dispose;
@@ -73,6 +75,7 @@ public sealed class TestResourcePool<T> : IAsyncDisposable where T : class
             {
                 ThrowIfUnavailable();
                 _leases++;
+                _ = _leased.Add(resource);
                 return new TestResourceLease<T>(resource, ReturnAsync);
             }
         }
@@ -120,6 +123,7 @@ public sealed class TestResourcePool<T> : IAsyncDisposable where T : class
             lock (_gate)
             {
                 _leases--;
+                _ = _leased.Remove(resource);
                 SignalQuiescence();
             }
         }
@@ -159,23 +163,34 @@ public sealed class TestResourcePool<T> : IAsyncDisposable where T : class
     async Task DisposeResourcesAsync()
     {
         await Task.Yield();
-        await _quiescent.Task.ConfigureAwait(false);
-        List<Exception>? errors = null;
+        T[] idle;
 
-        foreach (var resource in _resources)
-        {
-            try
-            {
-                await _dispose(resource).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                (errors ??= []).Add(ex);
-            }
-        }
+        lock (_gate)
+            idle = [.. _resources.Where(resource => !_leased.Contains(resource))];
+
+        // No test can observe an idle resource, so a stuck lease must not keep it alive.
+        List<Exception>? errors = null;
+        await DisposeEachAsync(idle).ConfigureAwait(false);
+        await _quiescent.Task.ConfigureAwait(false);
+        await DisposeEachAsync([.. _resources.Where(resource => !idle.Contains(resource))]).ConfigureAwait(false);
 
         if (errors is not null)
             throw new AggregateException("Failed to dispose test resources.", errors);
+
+        async Task DisposeEachAsync(T[] resources)
+        {
+            foreach (var resource in resources)
+            {
+                try
+                {
+                    await _dispose(resource).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    (errors ??= []).Add(ex);
+                }
+            }
+        }
     }
 }
 

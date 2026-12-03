@@ -181,6 +181,54 @@ public sealed partial class CassieProjectionIntegrationTests
         Assert.Equal(new ProjectionCheckpoint(new EventCursor(winner.Value)), await reader.LoadCheckpointAsync(identity, TestContext.Current.CancellationToken));
     }
 
+    /// <summary>Writers that both start from an existing checkpoint cannot both advance it.</summary>
+    [Fact]
+    public async Task ShouldRejectStaleWriterGivenExistingCheckpoint()
+    {
+        // Arrange
+        await using var database = await Database.OpenAsync();
+        var identity = Identity("stale-" + Uuid.CreateVersion4());
+        var existing = new ProjectionCheckpoint(new EventCursor("1"));
+        await using (var seed = new AccountRepository(database))
+        {
+            await using var batch = await seed.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start),
+                TestContext.Current.CancellationToken);
+            await seed.StageValueAsync("1", TestContext.Current.CancellationToken);
+            await batch.CommitAsync(existing, TestContext.Current.CancellationToken);
+        }
+
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+
+        async Task<(string Value, Exception? Failure)> AttemptAsync(string value)
+        {
+            await using var repository = new AccountRepository(database);
+            await start.Task.WaitAsync(timeout.Token);
+            var failure = await Record.ExceptionAsync(async () =>
+            {
+                await using var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, existing), timeout.Token);
+                await repository.StageValueAsync(value, timeout.Token);
+                await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor(value)), timeout.Token);
+            });
+            return (value, failure);
+        }
+
+        var first = AttemptAsync("2");
+        var second = AttemptAsync("3");
+
+        // Act
+        start.SetResult();
+        var outcomes = await Task.WhenAll(first, second);
+
+        // Assert
+        var winner = Assert.Single(outcomes, outcome => outcome.Failure is null);
+        var loser = Assert.Single(outcomes, outcome => outcome.Failure is not null);
+        Assert.IsType<ProjectionConcurrencyException>(loser.Failure);
+        await using var reader = new AccountRepository(database);
+        Assert.Equal(winner.Value, await reader.ReadValueAsync(identity, TestContext.Current.CancellationToken));
+        Assert.Equal(new ProjectionCheckpoint(new EventCursor(winner.Value)), await reader.LoadCheckpointAsync(identity, TestContext.Current.CancellationToken));
+    }
+
     /// <summary>A discarded first batch leaves neither its rows nor checkpoint metadata behind.</summary>
     [Fact]
     public async Task ShouldRollBackFirstCheckpointGivenDiscardedBatch()

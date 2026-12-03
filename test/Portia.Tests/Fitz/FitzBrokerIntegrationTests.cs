@@ -148,21 +148,21 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         var first = new FitzKvCheckpointStore(firstClient.Kv, route);
         var second = new FitzKvCheckpointStore(secondClient.Kv, route);
         var expected = ProjectionCheckpoint.Start;
-        var winner = new ProjectionCheckpoint(new EventCursor("winner"));
-        var stale = new ProjectionCheckpoint(new EventCursor("stale"));
+        var firstCheckpoint = new ProjectionCheckpoint(new EventCursor("first"));
+        var secondCheckpoint = new ProjectionCheckpoint(new EventCursor("second"));
 
         // Act
         var outcomes = await Task.WhenAll(
             CaptureAsync(() => ((IConditionalProjectionCheckpointStore)first)
-                .SaveAsync(identity, expected, winner, TestContext.Current.CancellationToken).AsTask()),
+                .SaveAsync(identity, expected, firstCheckpoint, TestContext.Current.CancellationToken).AsTask()),
             CaptureAsync(() => ((IConditionalProjectionCheckpointStore)second)
-                .SaveAsync(identity, expected, stale, TestContext.Current.CancellationToken).AsTask()));
+                .SaveAsync(identity, expected, secondCheckpoint, TestContext.Current.CancellationToken).AsTask()));
 
         // Assert
         Assert.Single(outcomes, exception => exception is null);
         Assert.Single(outcomes, exception => exception is ProjectionConcurrencyException);
-        var actual = await first.LoadAsync(identity, TestContext.Current.CancellationToken);
-        Assert.Equal(winner, actual);
+        var committed = outcomes[0] is null ? firstCheckpoint : secondCheckpoint;
+        Assert.Equal(committed, await first.LoadAsync(identity, TestContext.Current.CancellationToken));
     }
 
     static async Task<Exception?> CaptureAsync(Func<Task> action)

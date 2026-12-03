@@ -63,7 +63,7 @@ public sealed class CassieSchemaInitializationCoordinator : IDisposable, IAsyncD
                     services.GetServices<CassieSchemaRequirement>().Select(static requirement => requirement.Name));
 
                 var registrations = plan.OrderBy(static registration => registration.Name, StringComparer.Ordinal).ToArray();
-                Bind(database, registrations);
+                EnsureBoundTo(database, registrations);
 
                 if (_initialized)
                 {
@@ -79,6 +79,9 @@ public sealed class CassieSchemaInitializationCoordinator : IDisposable, IAsyncD
                         await schema.Initialize(scope.ServiceProvider, linked.Token).ConfigureAwait(false);
                 }
 
+                _connectionString = database.DataSource.ConnectionString;
+                _checkpointTable = database.CheckpointTable;
+                _registrations = registrations;
                 _initialized = true;
             }
             finally
@@ -102,15 +105,11 @@ public sealed class CassieSchemaInitializationCoordinator : IDisposable, IAsyncD
         }
     }
 
-    void Bind(CassieProjectionDatabase database, CassieSchemaRegistration[] registrations)
+    // Only a successful initialization binds the coordinator; a failed plan must not block a later valid one.
+    void EnsureBoundTo(CassieProjectionDatabase database, CassieSchemaRegistration[] registrations)
     {
         if (_registrations is null)
-        {
-            _connectionString = database.DataSource.ConnectionString;
-            _checkpointTable = database.CheckpointTable;
-            _registrations = registrations;
             return;
-        }
 
         if (!string.Equals(_connectionString, database.DataSource.ConnectionString, StringComparison.Ordinal)
             || !string.Equals(_checkpointTable, database.CheckpointTable, StringComparison.Ordinal)

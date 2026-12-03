@@ -33,7 +33,7 @@ static class Examples
 
         if (graph)
         {
-            await AppendAsync(events, "coco", "directory", new ExampleEvent("relationship"));
+            await AppendAsync(events, "example", "directory", new ExampleEvent("relationship"));
         }
         else
         {
@@ -149,7 +149,7 @@ sealed class GraphRepository(CassieProjectionDatabase db) : ExampleRepository(db
     }
 }
 
-sealed class GraphProjector(GraphRepository repository) : BatchProjector(repository, EventStreamPattern.ForPattern("coco", "directory"), "graph")
+sealed class GraphProjector(GraphRepository repository) : BatchProjector(repository, EventStreamPattern.ForPattern("example", "directory"), "graph")
 {
     protected override async ValueTask<Result> ProjectBatchAsync(System.Collections.Generic.IReadOnlyList<DomainEventRecord> records, IProjectorContext context, CancellationToken ct)
     {

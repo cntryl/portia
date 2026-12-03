@@ -266,6 +266,53 @@ public sealed class RunUntilIdleTests
         Assert.Equal(2, target.Projection.HandlerCount);
     }
 
+    /// <summary>A runner limit is reported once, not as a processor failure that wraps itself.</summary>
+    [Fact]
+    public async Task ShouldReportLimitUnwrappedGivenEventLimit()
+    {
+        // Arrange
+        var store = new InMemoryEventStore();
+        var target = new RecordingProjectionTarget();
+        var aggregate = Uuid.CreateVersion4();
+        await store.AppendAsync(new EventStreamAddress("test", "projectors", aggregate.ToString()), 0,
+            [Committed(new ValueChanged(1), aggregate, 1), Committed(new ValueIncremented(1), aggregate, 2)],
+            TestContext.Current.CancellationToken);
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IDomainEventReader>(store);
+        _ = services.AddSingleton(new TestProjector(target));
+        _ = services.AddPortia().AddProjector<TestProjector>("test-projector", WorkloadScope.Global);
+        await using var provider = services.BuildServiceProvider();
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => provider.RunUntilIdleAsync([], new TestProcessorRunOptions { MaxEvents = 1 },
+            TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        var error = Assert.IsType<InvalidOperationException>(failure);
+        Assert.Equal("Processor 'test-projector (global)' exceeded the event limit of 1.", error.Message);
+        Assert.Null(error.InnerException);
+    }
+
+    /// <summary>A fence that selects no processor identity would complete without waiting, so capture rejects it.</summary>
+    [Fact]
+    public async Task ShouldRejectCaptureGivenNoSelectedWorkloads()
+    {
+        // Arrange
+        var store = new InMemoryEventStore();
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IDomainEventReader>(store);
+        _ = services.AddScoped(_ => new TenantProjector(new ScenarioProjectionStore(), []));
+        _ = services.AddPortia().AddProjector<TenantProjector>("tenant-projector", WorkloadScope.PerTenant);
+        await using var provider = services.BuildServiceProvider();
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => provider.CaptureFenceAsync([], TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        var error = Assert.IsType<InvalidOperationException>(failure);
+        Assert.Contains("no processor", error.Message, StringComparison.Ordinal);
+    }
+
     static T Committed<T>(T ev, Uuid aggregate, ulong version) where T : DomainEvent
     {
         ev.AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), aggregate, version, DateTimeOffset.UtcNow));

@@ -160,14 +160,38 @@ public abstract class PortiaXunitFixture : IAsyncLifetime
     }
 
     /// <summary>Stops active tests and destroys the owned service pairs.</summary>
+    /// <remarks>A test that does not stop within the timeout keeps its own service pair; every idle
+    /// pair is still destroyed, and the shutdown failure names the holder.</remarks>
     public async ValueTask DisposeAsync()
     {
-        if (_fixture is not null)
-            await _fixture.ShutdownAsync(_shutdownTimeout).ConfigureAwait(false);
-
-        if (_pool is not null)
-            await _pool.DisposeAsync().ConfigureAwait(false);
-
         GC.SuppressFinalize(this);
+        Exception? shutdownFailure = null;
+
+        try
+        {
+            if (_fixture is not null)
+                await _fixture.ShutdownAsync(_shutdownTimeout).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            shutdownFailure = ex;
+        }
+
+        try
+        {
+            if (_pool is not null)
+                await _pool.DisposeAsync().AsTask().WaitAsync(_shutdownTimeout).ConfigureAwait(false);
+        }
+        catch (TimeoutException) when (shutdownFailure is not null)
+        {
+            // The stuck holder reported by the shutdown failure still owns its pair.
+        }
+        catch (Exception ex) when (shutdownFailure is not null)
+        {
+            throw new AggregateException("Managed fixture shutdown and service disposal failed.", shutdownFailure, ex);
+        }
+
+        if (shutdownFailure is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(shutdownFailure);
     }
 }

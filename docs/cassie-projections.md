@@ -58,7 +58,8 @@ share initialization through `CassieSchemaInitializationCoordinator`. A successf
 only once for that coordinator, including across providers that explicitly register the same
 coordinator instance. Each provider must use the same connection string, checkpoint table,
 schema contract identities, callback delegates, and dependencies; a mismatch fails instead of
-reusing the result.
+reusing the result. Only a successful plan binds the coordinator; after a failed attempt a
+corrected plan can initialize through it.
 The coordinator is valid only while the initialized schema remains intact. After recreating
 the database, restoring different state, or otherwise losing that guarantee, stop its users,
 create a new coordinator, and initialize the schema again before starting workers.

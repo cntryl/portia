@@ -136,6 +136,39 @@ public sealed partial class CassieProjectionIntegrationTests
         Assert.Equal(0, unexpectedCalls);
     }
 
+    /// <summary>A failed initialization does not bind the coordinator to the plan that failed.</summary>
+    [Fact]
+    public async Task ShouldInitializeOtherPlanGivenEarlierFailedInitialization()
+    {
+        // Arrange
+        await using var database = await Database.OpenAsync();
+        await using var coordinator = new CassieSchemaInitializationCoordinator();
+        var calls = 0;
+        Func<IServiceProvider, CancellationToken, ValueTask> failing = static (_, _) =>
+            ValueTask.FromException(new InvalidOperationException("schema callback failed"));
+        Func<IServiceProvider, CancellationToken, ValueTask> succeeding = (_, _) =>
+        {
+            Interlocked.Increment(ref calls);
+            return ValueTask.CompletedTask;
+        };
+        var failedServices = new ServiceCollection();
+        var services = new ServiceCollection();
+        _ = failedServices.AddSingleton(coordinator).AddPortia()
+            .AddCassie(database.Source.ConnectionString, database.Checkpoints).AddCassieSchema("accounts", "v1", failing);
+        _ = services.AddSingleton(coordinator).AddPortia()
+            .AddCassie(database.Source.ConnectionString, database.Checkpoints).AddCassieSchema("accounts", "v2", succeeding);
+        await using var failed = failedServices.BuildServiceProvider();
+        await using var provider = services.BuildServiceProvider();
+        _ = await Record.ExceptionAsync(() => failed.InitializeCassieSchemasAsync(TestContext.Current.CancellationToken).AsTask());
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => provider.InitializeCassieSchemasAsync(TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        Assert.Null(failure);
+        Assert.Equal(1, calls);
+    }
+
     /// <summary>A changed schema contract is not skipped just because the callback is identical.</summary>
     [Fact]
     public async Task ShouldRejectDifferentSchemaContractGivenSharedCoordinator()

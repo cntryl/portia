@@ -35,7 +35,19 @@ sealed class TestPortForwarder : IAsyncDisposable
         {
             while (true)
             {
-                var client = await _listener.AcceptTcpClientAsync(_stop.Token).ConfigureAwait(false);
+                TcpClient client;
+
+                try
+                {
+                    client = await _listener.AcceptTcpClientAsync(_stop.Token).ConfigureAwait(false);
+                }
+                catch (SocketException) when (!_stop.IsCancellationRequested)
+                {
+                    // An aborted or refused accept affects one connection; keep the endpoint serving.
+                    await Task.Delay(TimeSpan.FromMilliseconds(10), _stop.Token).ConfigureAwait(false);
+                    continue;
+                }
+
                 var id = Interlocked.Increment(ref _nextId);
                 var connection = RelayAsync(client, _stop.Token);
                 _connections[id] = connection;

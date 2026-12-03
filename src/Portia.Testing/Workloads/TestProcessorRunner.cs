@@ -60,6 +60,7 @@ public static class TestProcessorRunner
         var passes = 0;
         var eventsProcessed = 0;
         string? current = null;
+        Exception? runnerError = null;
         using var timeout = new CancellationTokenSource(options.Timeout);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
 
@@ -83,14 +84,14 @@ public static class TestProcessorRunner
                         cancellation.Token.ThrowIfCancellationRequested();
 
                         if (passes >= options.MaxPasses)
-                            throw new InvalidOperationException($"Processor '{current}' exceeded the pass limit of {options.MaxPasses}.");
+                            throw runnerError = new InvalidOperationException($"Processor '{current}' exceeded the pass limit of {options.MaxPasses}.");
 
                         await using var scope = services.CreateAsyncScope();
                         var provider = scope.ServiceProvider;
                         var reader = provider.GetRequiredService<IDomainEventReader>();
 
                         if (reader is not InMemoryEventStore)
-                            throw new InvalidOperationException("RunUntilIdleAsync requires an InMemoryEventStore as the event reader.");
+                            throw runnerError = new InvalidOperationException("RunUntilIdleAsync requires an InMemoryEventStore as the event reader.");
 
                         provider.GetRequiredService<WorkloadContext>().Initialize(identity, registration.Name);
                         registration.Descriptor.Bind(provider, identity, registration.Name);
@@ -103,7 +104,7 @@ public static class TestProcessorRunner
                         if (remaining == 0)
                         {
                             await foreach (var _ in reader.ReadAsync(pattern, checkpoint.Cursor, cancellation.Token).ConfigureAwait(false))
-                                throw new InvalidOperationException($"Processor '{current}' exceeded the event limit of {options.MaxEvents}.");
+                                throw runnerError = new InvalidOperationException($"Processor '{current}' exceeded the event limit of {options.MaxEvents}.");
 
                             continue;
                         }
@@ -127,7 +128,7 @@ public static class TestProcessorRunner
         {
             throw new TimeoutException($"Processor run timed out while executing '{current ?? "startup"}'.", ex);
         }
-        catch (Exception ex) when (current is not null && ex is not ProcessorFailureException and not OperationCanceledException)
+        catch (Exception ex) when (current is not null && ex is not ProcessorFailureException and not OperationCanceledException && !ReferenceEquals(ex, runnerError))
         {
             throw new InvalidOperationException($"Processor '{current}' failed: {ex.Message}", ex);
         }
