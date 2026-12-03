@@ -112,7 +112,7 @@ The current report protocol is `portia-compiler-benchmarks-4`; prior reports are
 
 Use the same size and worker settings for `generators/all/cold` and `generators/portia-only/cold`,
 or for the matching `body` cases, to inspect the effect of running the pinned System.Text.Json
-generator alongside Portia. The `portia-only` timer covers the eight Portia generators. Its
+generator alongside Portia. The `portia-only` timer covers the seven Portia generators. Its
 verification then enables System.Text.Json, emits the consumer and checks every Portia output
 for identical content. The two modes produce different output sets, so collect separate reports
 and compare only like modes across revisions.

@@ -32,36 +32,6 @@ into xUnit timing assertions.
 For analyzer, code-fix, and source-generator qualification, see the proposed
 [compiler tooling benchmark design](compiler-benchmarks.md).
 
-### Runtime Async comparison
-
-From a clean checkout, build the two variants with the same resolved dependencies and SDK.
-Use a new evidence directory outside the repository with an existing parent:
-
-```sh
-bash bench/Portia.Benchmarks/build-runtime-async-comparison.sh /absolute/path/runtime-async
-```
-
-The build records the source commit, SDK and runtime inventory, compiler invocations, and a
-SHA-256 manifest for each variant. The explicit flags apply to the benchmark project and its
-Portia project references. Normal builds enable Runtime Async.
-
-Check the frozen inputs and discover the selected benchmark methods without collecting timings.
-Use a new process directory on each invocation:
-
-```sh
-bash bench/Portia.Benchmarks/run-runtime-async-process.sh inspect \
-  /absolute/path/runtime-async off /absolute/path/inspect-off
-```
-
-Define and record the host acceptance policy and regression margins before collecting A/A and
-balanced process pairs, and run the same correctness controls for each variant. Use `run`
-instead of `inspect` for each timed process. In-process execution
-keeps BenchmarkDotNet from rebuilding the measured assembly. The launcher records the source,
-mode, arguments, runtime inventory, and process exit status alongside the raw results. It verifies
-the exact file list and hashes both before and after execution. Keep rejected and interrupted
-runs with the rest of the evidence. The [qualification issue](https://github.com/cntryl/portia/issues/257)
-records the attempted calibration and remaining limitations; it was closed without performance qualification.
-
 ## Measured hot paths
 
 Request dispatch now reuses one typed request context and a cached pipeline plan while enforcing
