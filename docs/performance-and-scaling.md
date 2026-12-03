@@ -127,7 +127,11 @@ and `M` per-tenant processors there are `N x M` workloads, but the broker cost d
 that product:
 
 - Ownership uses `ShardCount` shard leases (256 by default), not one lease per workload, and new
-  shard acquisitions are spread over reconciliations (`MaxAcquisitionsPerReconciliation`).
+  shard acquisitions are spread over reconciliations (`MaxAcquisitionsPerReconciliation`). Each
+  worker keeps at most four acquisition requests in flight, leaving capacity for lease renewals.
+- Each worker limits concurrent workload starts across its shards to its available processor count.
+  A start returns its slot as soon as the workload enters asynchronous execution, keeping large
+  ownership changes from queueing every workload callback ahead of lease renewal work.
 - Each worker holds one event subscription per owned tenant realm. A subscribed workload passes
   only when woken, after a reconnect or overflow gap, or on its jittered `BackstopInterval` sweep
   (10 minutes by default); `PollInterval` applies only without a subscription.
@@ -145,6 +149,9 @@ latency of p50 53 ms and p95 93 ms; killing a worker moves its shards in about 2
 one pass per workload (about four requests, mostly the checkpoint's read-only KV transaction), so a
 large fleet's first minutes are bounded by broker throughput, and events for a workload whose first
 pass has not run yet wait for it. Every pass still gets a fresh dependency-injection scope.
+The fleet benchmark reports time to all workloads owned and time to all workloads ready. Its
+append-to-handler probes begin after readiness, and its lease expiration delta covers launch,
+catch-up, idle, and wakeups before worker shutdown or an intentional kill.
 
 Each queue runner reserves and dispatches one delivery at a time, acknowledging successful work
 and leaving failures unacknowledged for the transport. Scale queue throughput with additional

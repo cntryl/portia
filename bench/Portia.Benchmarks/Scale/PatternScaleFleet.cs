@@ -15,6 +15,7 @@ namespace Cntryl.Portia;
 static class PatternScaleFleet
 {
     const string WorkerCommand = "pattern-scale-worker";
+    const string LeaseExpirations = "fitz_lease_forced_releases_total";
 
     internal static async Task RunAsync(
         PatternScaleOptions options,
@@ -39,6 +40,8 @@ static class PatternScaleFleet
             leaseTtlSeconds = options.LeaseTtl.TotalSeconds
         });
 
+        var startupBroker = metrics is null ? empty : await metrics.ScrapeAsync(ct);
+        var started = Stopwatch.GetTimestamp();
         var probes = new ConcurrentDictionary<Guid, ProbeState>();
         var workers = Enumerable.Range(0, options.Workers!.Value)
             .Select(index => Worker.Start(index, shape, endpoint, options, probes)).ToList();
@@ -46,8 +49,6 @@ static class PatternScaleFleet
         try
         {
             // Startup: until the workers' active workloads cover the shape.
-            var startupBroker = metrics is null ? empty : await metrics.ScrapeAsync(ct);
-            var started = Stopwatch.GetTimestamp();
             var peak = 0L;
 
             while (Stopwatch.GetElapsedTime(started) < options.Startup)
@@ -71,6 +72,27 @@ static class PatternScaleFleet
                 broker = metrics is null ? null
                     : BrokerMetrics.Delta(startupBroker, await metrics.ScrapeAsync(ct), Stopwatch.GetElapsedTime(started).TotalSeconds)
             });
+
+            // Ownership is visible before a workload can enter its first bounded pass. Only start
+            // append-to-handler probes once the fleet has caught up and can receive wakeups.
+            while (Stopwatch.GetElapsedTime(started) < options.Startup && !AllReady(workers, shape.Workloads))
+                await Task.Delay(TimeSpan.FromMilliseconds(250), ct);
+
+            var allReady = AllReady(workers, shape.Workloads);
+            await log.WriteAsync("readiness", new
+            {
+                reachedAllReady = allReady,
+                active = Active(workers),
+                ready = Ready(workers),
+                expected = shape.Workloads,
+                seconds = Seconds(started),
+                perWorker = workers.Select(worker => worker.Describe()),
+                broker = metrics is null ? null
+                    : BrokerMetrics.Delta(startupBroker, await metrics.ScrapeAsync(ct), Stopwatch.GetElapsedTime(started).TotalSeconds)
+            });
+
+            if (!allReady)
+                throw new TimeoutException("The fleet did not complete its initial catch-up within the startup limit.");
 
             // Idle: the standing cost across the fleet.
             var idleBroker = metrics is null ? empty : await metrics.ScrapeAsync(ct);
@@ -124,9 +146,19 @@ static class PatternScaleFleet
                 null, ScaleBenchmarkJsonContext.Default.Options));
             await ProbeAsync("wakeup", shape, options, events, probes, log, ct);
 
+            if (metrics is not null)
+            {
+                var afterLoad = await metrics.ScrapeAsync(ct);
+                double? leaseExpirations = startupBroker.TryGetValue(LeaseExpirations, out var before) &&
+                                           afterLoad.TryGetValue(LeaseExpirations, out var after)
+                    ? after.Value - before.Value
+                    : null;
+                await log.WriteAsync("load", new { leaseExpirations });
+            }
+
             if (options.KillWorker && workers.Count > 1)
             {
-                // Recovery: the survivors must re-own the killed worker's shards after its leases expire.
+                // Recovery: the survivors must re-own the killed worker's shards and catch them up.
                 // Kill the worker owning the most work, so recovery moves real shards.
                 var victim = workers.OrderByDescending(worker => worker.Active).First();
                 var killed = Stopwatch.GetTimestamp();
@@ -139,7 +171,7 @@ static class PatternScaleFleet
                 {
                     survivorPeak = Math.Max(survivorPeak, Active(survivors));
 
-                    if (Active(survivors) >= shape.Workloads)
+                    if (AllReady(survivors, shape.Workloads))
                     {
                         recovered = true;
                         break;
@@ -153,6 +185,7 @@ static class PatternScaleFleet
                     recovered,
                     seconds = Seconds(killed),
                     active = Active(survivors),
+                    ready = Ready(survivors),
                     expected = shape.Workloads,
                     peakActive = survivorPeak,
                     perWorker = survivors.Select(worker => worker.Describe())
@@ -170,9 +203,11 @@ static class PatternScaleFleet
             {
                 seconds = Seconds(stopping),
                 exitCodes = workers.Select(worker => worker.ExitCode).ToArray(),
+                leaseLossReports = workers.Select(worker => worker.LeaseLossReports).ToArray(),
                 errors = workers.Select(worker => worker.LastError).ToArray()
             });
         }
+
     }
 
     static async Task ProbeAsync(
@@ -267,7 +302,7 @@ static class PatternScaleFleet
         await coordination.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(15)), stop.Token);
         var observations = new ScaleObservations(id => Write(new { kind = "handled", worker, probe = id, at = DateTimeOffset.UtcNow.UtcTicks }));
         var exceptions = new ExceptionCountingLoggerProvider();
-        using var meters = new ActiveWorkloads();
+        using var meters = new WorkloadCounts();
         await using var host = new ScaleHost(client, shape, observations, new ScaleCounters(), exceptions,
             TimeSpan.FromSeconds(Int("lease-ttl")), values["operations"] == "true", coordination);
         await host.StartAsync(stop.Token);
@@ -282,7 +317,8 @@ static class PatternScaleFleet
                 {
                     kind = "status",
                     worker,
-                    active = meters.Count,
+                    active = meters.Active,
+                    ready = meters.Ready,
                     cpuSeconds = process.TotalProcessorTime.TotalSeconds,
                     workingSetMegabytes = process.WorkingSet64 / 1_048_576,
                     exceptions = exceptions.Top(5),
@@ -295,6 +331,7 @@ static class PatternScaleFleet
         {
         }
 
+        Write(new { kind = "lease-losses", count = exceptions.LeaseLosses });
         _ = await host.StopAsync();
         return 0;
 
@@ -302,6 +339,11 @@ static class PatternScaleFleet
     }
 
     static long Active(IEnumerable<Worker> workers) => workers.Where(worker => !worker.Killed).Sum(worker => worker.Active);
+
+    static long Ready(IEnumerable<Worker> workers) => workers.Where(worker => !worker.Killed).Sum(worker => worker.Ready);
+
+    static bool AllReady(IReadOnlyCollection<Worker> workers, int expected) =>
+        Active(workers) == expected && Ready(workers) == expected;
 
     static double Seconds(long started) => Math.Round(Stopwatch.GetElapsedTime(started).TotalSeconds, 1);
 
@@ -316,6 +358,7 @@ static class PatternScaleFleet
             count = values.Count,
             p50 = Math.Round(values[(values.Count - 1) / 2], 1),
             p95 = Math.Round(values[Math.Min(values.Count - 1, (int)Math.Ceiling(0.95 * values.Count) - 1)], 1),
+            p99 = Math.Round(values[Math.Min(values.Count - 1, (int)Math.Ceiling(0.99 * values.Count) - 1)], 1),
             max = Math.Round(values[^1], 1)
         };
     }
@@ -351,6 +394,7 @@ static class PatternScaleFleet
         readonly Process _process;
         readonly Task _reader;
         long _active;
+        long _ready;
         double _cpu;
         long _workingSet;
         string? _exceptions;
@@ -369,10 +413,12 @@ static class PatternScaleFleet
 
         internal int Index { get; }
         internal long Active => Interlocked.Read(ref _active);
+        internal long Ready => Interlocked.Read(ref _ready);
         internal double CpuSeconds => Volatile.Read(ref _cpu);
         internal bool Killed { get; private set; }
         internal string? LastError { get; private set; }
         internal int? ExitCode { get; private set; }
+        internal long? LeaseLossReports { get; private set; }
 
         internal static Worker Start(
             int index,
@@ -411,6 +457,7 @@ static class PatternScaleFleet
         {
             worker = Index,
             active = Active,
+            ready = Ready,
             killed = Killed,
             workingSetMegabytes = Interlocked.Read(ref _workingSet),
             exceptions = _exceptions
@@ -458,6 +505,7 @@ static class PatternScaleFleet
                 {
                     case "status":
                         Interlocked.Exchange(ref _active, root.GetProperty("active").GetInt64());
+                        Interlocked.Exchange(ref _ready, root.GetProperty("ready").GetInt64());
                         Volatile.Write(ref _cpu, root.GetProperty("cpuSeconds").GetDouble());
                         Interlocked.Exchange(ref _workingSet, root.GetProperty("workingSetMegabytes").GetInt64());
                         _exceptions = root.GetProperty("exceptions").GetRawText() + " " +
@@ -466,29 +514,43 @@ static class PatternScaleFleet
                     case "handled" when probes.TryGetValue(root.GetProperty("probe").GetGuid(), out var probe):
                         probe.Record(root.GetProperty("at").GetInt64());
                         break;
+                    case "lease-losses":
+                        LeaseLossReports = root.GetProperty("count").GetInt64();
+                        break;
                 }
             }
         }
     }
 
-    /// <summary>Counts this process's active workloads from Portia's own instrument.</summary>
-    sealed class ActiveWorkloads : IDisposable
+    /// <summary>Counts ownership and initial catch-up from Portia's workload instruments.</summary>
+    sealed class WorkloadCounts : IDisposable
     {
         readonly System.Diagnostics.Metrics.MeterListener _listener = new();
-        long _count;
+        long _active;
+        long _ready;
 
-        internal ActiveWorkloads()
+        internal WorkloadCounts()
         {
             _listener.InstrumentPublished = (instrument, listener) =>
             {
-                if (instrument.Meter.Name == PortiaTelemetry.SourceName && instrument.Name == "portia.workload.active")
+                if (instrument.Meter.Name == PortiaTelemetry.SourceName &&
+                    instrument.Name is "portia.workload.active" or "portia.workload.ready")
+                {
                     listener.EnableMeasurementEvents(instrument);
+                }
             };
-            _listener.SetMeasurementEventCallback<long>((_, value, _, _) => Interlocked.Add(ref _count, value));
+            _listener.SetMeasurementEventCallback<long>((instrument, value, _, _) =>
+            {
+                if (instrument.Name == "portia.workload.active")
+                    Interlocked.Add(ref _active, value);
+                else
+                    Interlocked.Add(ref _ready, value);
+            });
             _listener.Start();
         }
 
-        internal long Count => Interlocked.Read(ref _count);
+        internal long Active => Interlocked.Read(ref _active);
+        internal long Ready => Interlocked.Read(ref _ready);
 
         public void Dispose() => _listener.Dispose();
     }

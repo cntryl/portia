@@ -82,6 +82,7 @@ public sealed partial class FleetPartitionRunner(
     )
     {
         var attempt = 0;
+        var acquisitions = new PassGate(options.MaxConcurrentAcquisitions);
 
         while (!ct.IsCancellationRequested)
         {
@@ -90,7 +91,7 @@ public sealed partial class FleetPartitionRunner(
             try
             {
                 await _membership.RunAsync(options, (observer, membershipCt) =>
-                        ReconcileAsync(partitions, callback, options, observer, session, membershipCt), ct)
+                        ReconcileAsync(partitions, callback, options, observer, session, acquisitions, membershipCt), ct)
                     .ConfigureAwait(false);
 
                 if (!ct.IsCancellationRequested)
@@ -133,6 +134,7 @@ public sealed partial class FleetPartitionRunner(
         FleetRunOptions options,
         ILeaseInventoryObserver observer,
         MembershipSession session,
+        PassGate acquisitions,
         CancellationToken ct
     )
     {
@@ -199,7 +201,7 @@ public sealed partial class FleetPartitionRunner(
 
                     ct.ThrowIfCancellationRequested();
                     active.Add(partition, new PartitionRun(
-                        token => CompeteAsync(partition, callback, options.TtlSeconds, token), CancelAsync, ct));
+                        token => CompeteAsync(partition, callback, options.TtlSeconds, acquisitions, token), CancelAsync, ct));
                     PortiaTelemetry.RecordFleetAssignment(options.WorkerId!, partition, true, _logger);
                 }
 
@@ -241,6 +243,7 @@ public sealed partial class FleetPartitionRunner(
         string partition,
         Func<string, CancellationToken, Task> callback,
         ulong ttl,
+        PassGate acquisitions,
         CancellationToken ct
     )
     {
@@ -255,11 +258,24 @@ public sealed partial class FleetPartitionRunner(
 
             try
             {
-                await _leases.WithLeaseAsync(partition, ttl, leaseCt =>
+                await acquisitions.EnterAsync(priority: false, ct).ConfigureAwait(false);
+
+                try
                 {
-                    acquired = true;
-                    return new ValueTask(callback(partition, leaseCt));
-                }, execution, ct).ConfigureAwait(false);
+                    await _leases.WithLeaseAsync(partition, ttl, leaseCt =>
+                    {
+                        // Keep the coordination connection available for renewals. Only the request
+                        // through grant or failure occupies a slot, independent of the lease lifetime.
+                        acquired = true;
+                        acquisitions.Exit();
+                        return new ValueTask(callback(partition, leaseCt));
+                    }, execution, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    if (!acquired)
+                        acquisitions.Exit();
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {

@@ -102,6 +102,9 @@ public static partial class PortiaTelemetry
 
     static readonly UpDownCounter<long> WorkloadActive =
         Meter.CreateUpDownCounter<long>("portia.workload.active", "{workload}");
+    static readonly UpDownCounter<long> WorkloadReady =
+        Meter.CreateUpDownCounter<long>("portia.workload.ready", "{workload}",
+            "Active workload ownerships that have completed their initial catch-up.");
 
     static readonly Counter<long> WorkerFailure = Meter.CreateCounter<long>("portia.worker.failure", "{failure}");
     static readonly Counter<long> WorkerRestart = Meter.CreateCounter<long>("portia.worker.restart", "{restart}");
@@ -483,6 +486,11 @@ public static partial class PortiaTelemetry
             LogWorkload(logger, component, scope, active);
         }
     }
+
+    internal static void RecordWorkloadReady(string component, string scope, bool ready) =>
+        WorkloadReady.Add(ready ? 1 : -1,
+            new KeyValuePair<string, object?>("portia.component.name", component),
+            new KeyValuePair<string, object?>("portia.scope", scope));
 
     /// <summary>Increments the worker-restart counter.</summary>
     /// <param name="runner">The stable runner name.</param>

@@ -52,7 +52,8 @@ public sealed class ObservabilityContractTests
             ("portia.transport.trace_context.invalid", "{request}"),
             ("portia.worker.failure", "{failure}"),
             ("portia.worker.restart", "{restart}"),
-            ("portia.workload.active", "{workload}")
+            ("portia.workload.active", "{workload}"),
+            ("portia.workload.ready", "{workload}")
         ], units.OrderBy(item => item.Key).Select(item => (item.Key, item.Value)));
     }
 
