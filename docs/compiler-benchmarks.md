@@ -18,16 +18,15 @@ the remaining host, workload and qualification requirements explicit.
 
 The implementation now includes a valid four-project application graph, captured Accounts SDK
 inputs, strict host monitoring and A/A calibration, process-first-request notification, retention
-and cancellation probes, and a two-project VS Code replay. These are implemented measurement paths;
+and cancellation probes. These are implemented measurement paths;
 their existence does not satisfy the qualification criteria below. Reports reject prior protocols
 and incompatible harness bytes. Ordinary CI verifies correctness without accepting timings.
 
 The November 18 reference-host calibration attempt stopped at its idle preflight: background CPU
-was 18.2%, above the declared 10% limit. No measurement worker ran. Controlled timing campaigns and
-the expanded editor replay await an idle-host window; implementation and correctness checks can
+was 18.2%, above the declared 10% limit. No measurement worker ran. Controlled timing campaigns
+await an idle-host window; implementation and correctness checks can
 continue independently. The next evidence sequence is accepted-host A/A, representative warm and
-first-load comparisons, long retention and in-flight cancellation observations, then Automatic and
-Balanced editor replay. Profile missed budgets, change only confirmed causes, and repeat matched
+first-load comparisons, long retention and in-flight cancellation observations. Profile missed budgets, change only confirmed causes, and repeat matched
 measurements before publishing an acceptance matrix. More reference/metadata variants, code-fix
 cache retention, cancellation retry checks and SDK build timing remain explicit gaps in the
 full design.
@@ -185,8 +184,9 @@ document versions so stale diagnostics cannot count as fast completion. Replay a
 edit, an incomplete request followed by repair, and a four-project contract change; observe generated
 documents and diagnostic refresh. Record first feedback and complete requested diagnostics separately.
 If the host cannot expose a reliable completion boundary, record that limitation and qualify only
-the public API probes until an adapter can measure it. Later expand the replay for broader editor
-claims; background scheduling and analysis scope can change the result substantially.
+the public API probes until an adapter can measure it. The repository has no editor adapter; one
+would need to be written in C#. Background scheduling and analysis scope can change the result
+substantially.
 
 ## Code fix stages and actions
 

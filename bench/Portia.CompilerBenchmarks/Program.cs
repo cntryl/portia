@@ -18,7 +18,7 @@ static class Program
             if (args.Length == 0 || args[0] is "help" or "--help")
             {
                 Console.WriteLine(
-                    "list | host | references | editor-fixture | capture-accounts | verify | run | compare | calibrate | first-load | retention | cancellation; options: --corpus core|accounts --case ID|all --size minimal|small|standard|large|captured --output PATH --pairs N --samples N --warmup N --seconds N --baseline DLL --candidate DLL --root PATH --edits N --delay-ms N");
+                    "list | host | references | capture-accounts | verify | run | compare | calibrate | first-load | retention | cancellation; options: --corpus core|accounts --case ID|all --size minimal|small|standard|large|captured --output PATH --pairs N --samples N --warmup N --seconds N --baseline DLL --candidate DLL --root PATH --edits N --delay-ms N");
                 return 0;
             }
 
@@ -74,11 +74,6 @@ static class Program
                     return 0;
                 case "host":
                     Console.WriteLine(JsonSerializer.Serialize(HostCounters.Capture(), Campaign.Json));
-                    return 0;
-                case "editor-fixture":
-                    await EditorFixture
-                        .ExportAsync(Get(options, "output", "artifacts/compiler/editor-workspace"), cancellation.Token)
-                        .ConfigureAwait(false);
                     return 0;
                 case "references":
                     var referencePath = Path.GetFullPath(Get(options, "output", "artifacts/compiler/references.json"));
