@@ -129,6 +129,7 @@ public sealed class ProjectorRunner(IDomainEventReader reader)
         var count = records.Count;
         var first = records[0];
         var last = records[^1];
+        var nextCheckpoint = new ProjectionCheckpoint(last.NextCursor);
         var outcome = "success";
         var stage = ProcessorFailureStage.Beginning;
         var confirmed = checkpoint;
@@ -156,29 +157,42 @@ public sealed class ProjectorRunner(IDomainEventReader reader)
 
 
             stage = ProcessorFailureStage.Committing;
-            var nextCheckpoint = new ProjectionCheckpoint(last.NextCursor);
             await batch.CommitAsync(nextCheckpoint, ct).ConfigureAwait(false);
             committed = true;
             confirmed = nextCheckpoint;
             records.Clear();
         }
-        catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
-        {
-            outcome = stage == ProcessorFailureStage.Committing ? "commit_unknown" : "canceled";
-            failure = ex;
-        }
         catch (Exception ex)
         {
-            var diagnostic = ex as ProcessorFailureException
-                             ?? new ProcessorFailureException(identity, checkpoint, stage, first, last,
-                                 UninitializedResult.Is(ex)
-                                     ? UninitializedResult.ReturnedBy("projector", projector.ApplicationType ?? projector.GetType(), ex)
-                                     : ex);
+            var commitOutcome = (batch as IProjectionCommitEvidence)?.CommitOutcome;
+
+            if (stage == ProcessorFailureStage.Committing && commitOutcome == ProjectionCommitOutcome.Committed)
+            {
+                committed = true;
+                confirmed = nextCheckpoint;
+            }
+
             outcomeUnknown = stage == ProcessorFailureStage.Committing &&
-                             diagnostic.InnerException is not ProjectionConcurrencyException;
-            diagnostic.CommitOutcomeUnknown = outcomeUnknown;
-            outcome = outcomeUnknown ? "commit_unknown" : "fault";
-            failure = diagnostic;
+                             commitOutcome is null or ProjectionCommitOutcome.Unconfirmed &&
+                             ex is not (ProjectionConcurrencyException or
+                                 ProcessorFailureException { InnerException: ProjectionConcurrencyException });
+
+            if (ex is OperationCanceledException && ct.IsCancellationRequested)
+            {
+                outcome = outcomeUnknown ? "commit_unknown" : "canceled";
+                failure = ex;
+            }
+            else
+            {
+                var diagnostic = ex as ProcessorFailureException
+                                 ?? new ProcessorFailureException(identity, confirmed, stage, first, last,
+                                     UninitializedResult.Is(ex)
+                                         ? UninitializedResult.ReturnedBy("projector", projector.ApplicationType ?? projector.GetType(), ex)
+                                         : ex);
+                diagnostic.CommitOutcomeUnknown = outcomeUnknown;
+                outcome = outcomeUnknown ? "commit_unknown" : "fault";
+                failure = diagnostic;
+            }
         }
 
 

@@ -40,6 +40,10 @@ an external offset that can outlive Cassie is not sufficient recovery authority.
 projection unavailable if the source cannot be rewound far enough. The test kit does not
 select replayable durability for applications.
 
+Cassie's transaction outcome tells Portia whether a failed commit was rejected, acknowledged, or
+unconfirmed. A retry reloads the native checkpoint before it runs any handlers. An acknowledged
+commit establishes the progress Cassie reported under its configured durability policy.
+
 The library creates its checkpoint table if it is missing, and a hosted application verifies the table
 while the host starts. An existing table with a different schema stops the host with a
 `NotSupportedException` naming the table, and an unreachable Cassie server also fails startup. Hosting stops when a
@@ -145,6 +149,40 @@ repository waits until the read is disposed, and opening a read while a batch is
 Misuse of this kind (reading through `OpenReadAsync` or writing through `CreateCommand` outside the
 batch's lifetime, or overlapping batches on one repository) throws `NotSupportedException`, which stops
 the hosted worker without retries.
+
+## Bulk writes
+
+Use the repository's protected `BulkCopyAsync` for batches of inserts. It accepts typed sequences,
+asynchronous sequences, and `DataTable` rows. COPY uses the active projection transaction, so Cassie
+commits or rolls back the rows and the checkpoint together. Include `CurrentProjectionKey` in each
+scoped row, as for individual writes.
+
+```csharp
+public Task<int> InsertBalancesAsync(IEnumerable<AccountReadModel> rows, CancellationToken ct)
+{
+    var key = CurrentProjectionKey;
+    return BulkCopyAsync("account_balances", rows,
+        [("account_key", row => key + row.AccountId), ("balance_cents", row => row.BalanceCents)], ct);
+}
+```
+
+## Diagnostics and connection options
+
+For database spans and metrics, reference `Cntryl.Cassie.DependencyInjection` and import its
+namespace. Register Cassie's instrumentation alongside Portia's and configure exporters in the
+application host.
+
+```csharp
+services.AddOpenTelemetry()
+    .WithPortia()
+    .WithTracing(tracing => tracing.AddCassieInstrumentation())
+    .WithMetrics(metrics => metrics.AddCassieInstrumentation());
+```
+
+The connection string passed to `AddCassie` accepts `Trace Context=true` for W3C propagation and
+`Include Query Text=true` for sanitized SQL on sampled spans. Use `Protocol Version=3.2` when the
+server supports pgwire 3.2. Cassie defaults to pgwire 3.0 and leaves propagation and query text off
+unless enabled.
 
 ## Typed projector
 

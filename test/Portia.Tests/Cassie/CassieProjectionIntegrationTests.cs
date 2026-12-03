@@ -1,4 +1,6 @@
+using System.Data;
 using System.Globalization;
+using Cntryl.Cassie;
 using Cntryl.Cassie.Commands;
 using Cntryl.Cassie.Connection;
 using Microsoft.Extensions.Hosting;
@@ -10,6 +12,79 @@ namespace Cntryl.Portia;
 [Trait("Category", "CassieIntegration")]
 public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture broker)
 {
+    /// <summary>Each COPY input shares the transaction that publishes the projection checkpoint.</summary>
+    /// <param name="input">The shape of the COPY source.</param>
+    /// <param name="commit">Whether to publish or discard the projection batch.</param>
+    [Theory]
+    [InlineData("sequence", true)]
+    [InlineData("async", true)]
+    [InlineData("table", true)]
+    [InlineData("sequence", false)]
+    public async Task ShouldShareCheckpointTransactionGivenBulkCopy(string input, bool commit)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+        await using var repository = new AccountRepository(database);
+        await using var reader = new AccountRepository(database);
+        var identity = Identity("bulk-copy");
+        var checkpoint = new ProjectionCheckpoint(new EventCursor("1"));
+        AccountReadModel[] rows = [new("a", 500), new("b", 600)];
+        await using var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), ct);
+
+        // Act
+        var copied = await repository.BulkAddAsync(rows, input, ct);
+        var visibleBeforeCommit = await reader.GetAsync(identity, "a", ct);
+
+        if (commit)
+            await batch.CommitAsync(checkpoint, ct);
+
+        await batch.DisposeAsync();
+
+        // Assert
+        Assert.Equal(rows.Length, copied);
+        Assert.Null(visibleBeforeCommit);
+        Assert.Equal(commit ? rows[0] : null, await reader.GetAsync(identity, "a", ct));
+        Assert.Equal(commit ? rows[1] : null, await reader.GetAsync(identity, "b", ct));
+        Assert.Equal(commit ? checkpoint : ProjectionCheckpoint.Start, await reader.LoadCheckpointAsync(identity, ct));
+    }
+
+    /// <summary>A rejected checkpoint update rolls back the projection without reporting an uncertain commit.</summary>
+    [Fact]
+    public async Task ShouldReportRejectedCommitGivenCheckpointUpdateFails()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+
+        await using (var connection = await database.Source.OpenConnectionAsync(ct))
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText =
+                $"ALTER TABLE {database.Checkpoints} ADD CONSTRAINT reject_advance CHECK (revision = 0)";
+            _ = await command.ExecuteNonQueryAsync(ct);
+        }
+
+        await using var repository = new AccountRepository(database);
+        var identity = Identity("checkpoint-rejected");
+        var account = Uuid.CreateVersion4();
+        var events = new InMemoryEventStore();
+        await events.AppendAsync(new EventStreamAddress(identity.Pattern.Realm, "accounts", account.ToString()), 0,
+            [DomainEventSeed.Attach(new ValueChanged(500), account, 1)], ct);
+
+        // Act
+        var exception = await Record.ExceptionAsync(async () =>
+            await new ProjectorRunner(events).RunAsync(Adapt(repository, identity), ProjectionCheckpoint.Start, ct: ct));
+
+        // Assert
+        var failure = Assert.IsType<ProcessorFailureException>(exception);
+        Assert.Equal(ProcessorFailureStage.Committing, failure.Stage);
+        Assert.IsType<CassieException>(failure.InnerException);
+        Assert.False(failure.CommitOutcomeUnknown);
+        Assert.Null(await repository.GetAsync(identity, account.ToString(), ct));
+        Assert.Equal(ProjectionCheckpoint.Start, await repository.LoadCheckpointAsync(identity, ct));
+    }
+
     /// <summary>Application data and checkpoint operations satisfy the shared backend contract.</summary>
     [Fact]
     public async Task ShouldSatisfyProjectionConformanceGivenCassieStore()
@@ -381,6 +456,34 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
             _ = await command.ExecuteNonQueryAsync(ct);
         }
 
+        public async Task<int> BulkAddAsync(AccountReadModel[] rows, string input, CancellationToken ct)
+        {
+            var key = CurrentProjectionKey;
+            (string, Func<AccountReadModel, object?>)[] columns =
+            [
+                ("identity", row => key + row.AccountId),
+                ("balance", row => row.BalanceCents),
+                ("label", _ => "")
+            ];
+
+            if (input == "table")
+            {
+                using var table = new DataTable();
+                _ = table.Columns.Add("identity", typeof(string));
+                _ = table.Columns.Add("balance", typeof(long));
+                _ = table.Columns.Add("label", typeof(string));
+
+                foreach (var row in rows)
+                    _ = table.Rows.Add(key + row.AccountId, row.BalanceCents, "");
+
+                return await BulkCopyAsync(accountsTable, table, ct);
+            }
+
+            return input == "async"
+                ? await BulkCopyAsync(accountsTable, rows.ToAsyncEnumerable(), columns, ct)
+                : await BulkCopyAsync(accountsTable, rows, columns, ct);
+        }
+
         public async ValueTask<AccountReadModel?> GetAsync(
             CheckpointIdentity identity,
             string accountId,
@@ -451,8 +554,12 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
             }
         }
 
-        sealed class ObservedBatch(IProjectionBatch batch, AccountRepository repository) : IProjectionBatch
+        sealed class ObservedBatch(IProjectionBatch batch, AccountRepository repository)
+            : IProjectionBatch, IProjectionCommitEvidence
         {
+            public ProjectionCommitOutcome CommitOutcome =>
+                ((IProjectionCommitEvidence)batch).CommitOutcome;
+
             public async ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
             {
                 if (repository._failCommit)
