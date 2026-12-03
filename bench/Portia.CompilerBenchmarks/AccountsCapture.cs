@@ -66,7 +66,7 @@ static class AccountsCapture
 
         foreach (var name in Projects)
         {
-            var project = Path.Combine(repository, "examples", "Portia.Accounts", "Portia.Accounts." + name,
+            var project = Path.Combine(repository, "example", "src", "Portia.Accounts." + name,
                 "Portia.Accounts." + name + ".csproj");
             _ = await DotnetAsync(["build", project, "--configuration", "Release", "--nologo"], repository, ct)
                 .ConfigureAwait(false);

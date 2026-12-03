@@ -1,4 +1,4 @@
-# Packed Account CQRS and OpenTelemetry example
+# Accounts CQRS and OpenTelemetry example
 
 This example puts one Account feature composition in `Portia.Accounts.Application`. The API,
 worker, and application tests all use it. The feature opens accounts and deposits funds through an
@@ -24,7 +24,7 @@ The account's balance rules are local aggregate invariants. Features that add cr
 checks, such as credit eligibility or a reservation in another aggregate, may use repository reads
 advisorially. They must still obtain authoritative participant outcomes through choreography and
 explicitly reject, compensate, or flag failed operations. A successful read alone cannot complete
-that business requirement; see [validation authority](../../docs/validation-authority.md).
+that business requirement; see [validation authority](../docs/validation-authority.md).
 
 The API enables its demo header authentication only in Development. Send both `X-Demo-Tenant` and
 `X-Demo-Account`; the account grant is scoped to that tenant. Configure real authentication and
@@ -32,18 +32,39 @@ account authorization for other environments. The `Accounts:Tenant` setting defa
 in Development and must be set explicitly in every other environment. Fitz and the OTLP collector
 are local demo services; Fitz queue/KV/event state uses a disposable local filesystem.
 
-## Run from a checkout
+## Build and test
 
-Build and test the source projects, then start the local broker and collector:
+From the repository root, build the standalone Accounts solution and run the Docker-free unit tests.
 
 ```sh
-NUGET_PACKAGES=/tmp/portia-account-nuget dotnet restore \
-  examples/Portia.Accounts/Portia.Accounts.Tests/Portia.Accounts.Tests.csproj \
-  --configfile examples/Portia.Accounts/NuGet.Config
-NUGET_PACKAGES=/tmp/portia-account-nuget dotnet test \
-  --project examples/Portia.Accounts/Portia.Accounts.Tests/Portia.Accounts.Tests.csproj \
-  --configuration Release
-docker compose -f examples/Portia.Accounts/compose.yaml up -d --wait
+dotnet build example/Account.slnx --configuration Release
+dotnet test --project example/test/Portia.Accounts.Tests --configuration Release --no-build
+```
+
+Run the API, Worker, and rebuild integration tests with Docker available.
+
+```sh
+dotnet test --project example/test/Portia.Accounts.IntegrationTests --configuration Release --no-build
+```
+
+The HTTP tests use the API's demo credentials. They open an account before starting the Worker,
+wait for the tenant's projector, and assert the balance over HTTP. They also exercise a deposit
+during Worker downtime, authorization denial, and a second broker with the same account ID.
+
+To exercise the same solution as a package consumer, pack Portia into the local feed and choose the
+packed version when building Accounts. The following commands use the repository's current package version.
+
+```sh
+dotnet pack Portia.slnx --configuration Release --output artifacts/packages
+portia_version="$(dotnet msbuild src/Portia.Abstractions -getProperty:PackageVersion -nologo)"
+dotnet build example/Account.slnx --configuration Release -p:PortiaSmokePackageVersion="$portia_version"
+dotnet test --solution example/Account.slnx --configuration Release --no-build
+```
+
+## Run the telemetry demo
+
+```sh
+docker compose -f example/compose.yaml up -d --wait
 ```
 
 Run the worker in one terminal:
@@ -54,7 +75,7 @@ Fitz__Endpoint=ws://127.0.0.1:4090/ws \
 Fitz__ApplicationName=portia-accounts \
 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 \
 OTEL_EXPORTER_OTLP_PROTOCOL=grpc \
-dotnet run --project examples/Portia.Accounts/Portia.Accounts.Worker \
+dotnet run --project example/src/Portia.Accounts.Worker \
   --configuration Release
 ```
 
@@ -68,7 +89,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 \
 OTEL_EXPORTER_OTLP_PROTOCOL=grpc \
 ASPNETCORE_URLS=http://127.0.0.1:5088 \
 ASPNETCORE_ENVIRONMENT=Development \
-dotnet run --project examples/Portia.Accounts/Portia.Accounts.Api \
+dotnet run --project example/src/Portia.Accounts.Api \
   --configuration Release
 ```
 
@@ -92,8 +113,8 @@ The query should return `balance_cents: 625` after the worker projects both even
 hosts with Ctrl+C so they flush telemetry, inspect the receiver output, and stop the local services:
 
 ```sh
-docker compose -f examples/Portia.Accounts/compose.yaml logs --no-color otel-collector
-docker compose -f examples/Portia.Accounts/compose.yaml down
+docker compose -f example/compose.yaml logs --no-color otel-collector
+docker compose -f example/compose.yaml down
 ```
 
 The shared `AccountsTelemetry.AddAccountsTelemetry` setup configures both executable hosts with
@@ -102,6 +123,5 @@ host-specific `OpenTelemetry.Instrumentation.AspNetCore` package and instrumenta
 same setup helper, so HTTP server spans provide the sampling parent for Portia request spans. The
 worker exports its structured startup log and worker metrics under its own service name. The
 collector receives all three signal types and prints service resources, trace/span IDs, metrics,
-and structured log attributes. Both executable hosts use `await using` so their telemetry providers
-are disposed after the graceful host shutdown. Portia telemetry tests in the solution separately
+and structured log attributes. Both executable hosts dispose their telemetry providers after graceful shutdown. Portia telemetry tests in the solution separately
 exercise the fast in-memory exporter controls.

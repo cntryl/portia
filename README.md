@@ -32,7 +32,7 @@ packages on the same version.
 
 Follow the [getting-started guide](docs/getting-started.md) to define a request,
 register its handler, and expose it through a host. The
-[Accounts example](examples/Portia.Accounts/README.md) runs the complete flow
+[Accounts example](example/README.md) runs the complete flow
 locally, from opening an account and depositing funds to reading its projected
 balance. It includes a separate worker and OpenTelemetry setup.
 

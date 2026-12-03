@@ -3,17 +3,17 @@ using Cntryl.Fitz;
 namespace Portia.Accounts.Tests;
 
 /// <summary>Exercises the account reducer and repository on isolated Fitz resources.</summary>
-public sealed class AccountRebuildTests
+[Trait("Category", "DockerIntegration")]
+public sealed class AccountRebuildTests(PortiaXunitFixture fixture)
 {
     /// <summary>Candidate replay starts empty and resumes independently from its durable checkpoint.</summary>
     [Fact]
-    [Trait("Category", "BrokerIntegration")]
     public async Task ShouldResumeCandidateGivenCommittedLiveAccount()
     {
         // Arrange
         var cancellationToken = TestContext.Current.CancellationToken;
-        var endpoint = Environment.GetEnvironmentVariable("FITZ_TEST_ENDPOINT") ?? "ws://127.0.0.1:4090/ws";
-        await using var client = new FitzClient(new ClientConfig(new Uri(endpoint)));
+        await using var environment = await fixture.CreateTestAsync(ct: cancellationToken);
+        await using var client = new FitzClient(new ClientConfig(environment.Endpoints.FitzEndpoint!));
         await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(15)), cancellationToken);
         var route = "kv://portia/accounts/test-" + Uuid.CreateVersion4();
         var account = Uuid.CreateVersion4();
@@ -66,8 +66,8 @@ public sealed class AccountRebuildTests
     {
         // Arrange
         var cancellationToken = TestContext.Current.CancellationToken;
-        var endpoint = Environment.GetEnvironmentVariable("FITZ_TEST_ENDPOINT") ?? "ws://127.0.0.1:4090/ws";
-        await using var client = new FitzClient(new ClientConfig(new Uri(endpoint)));
+        await using var environment = await fixture.CreateTestAsync(ct: cancellationToken);
+        await using var client = new FitzClient(new ClientConfig(environment.Endpoints.FitzEndpoint!));
         await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(15)), cancellationToken);
         var route = "kv://portia/accounts/test-" + Uuid.CreateVersion4();
         var account = Uuid.CreateVersion4();
@@ -84,6 +84,7 @@ public sealed class AccountRebuildTests
         {
             if (!failDeposit)
                 return;
+
             if (cancel)
             {
                 cancellation.Cancel();
@@ -121,6 +122,7 @@ public sealed class AccountRebuildTests
             Assert.IsAssignableFrom<OperationCanceledException>(exception);
         else
             Assert.Equal(ProcessorFailureStage.Handling, Assert.IsType<ProcessorFailureException>(exception).Stage);
+
         Assert.Equal(batchSize == 1 ? new AccountReadModel(account, 500) : null, afterFailure);
         Assert.Equal(batchSize != 1, progress == ProjectionCheckpoint.Start);
         Assert.Equal(new AccountReadModel(account, 625), await fresh.GetAsync(identity, account, cancellationToken));
@@ -140,6 +142,7 @@ public sealed class AccountRebuildTests
         public async ValueTask SaveAsync(AccountReadModel account, CancellationToken ct)
         {
             await repository.SaveAsync(account, ct);
+
             if (account.BalanceCents == 625)
                 onDeposit();
         }

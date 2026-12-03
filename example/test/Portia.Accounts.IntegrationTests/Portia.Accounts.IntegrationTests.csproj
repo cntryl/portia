@@ -9,9 +9,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../Portia.Accounts.Application/Portia.Accounts.Application.csproj" />
-    <PackageReference Include="Cntryl.Portia.Testing" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
-    <ProjectReference Include="../../../src/Portia.Testing/Portia.Testing.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+    <ProjectReference Include="../../src/Portia.Accounts.Api/Portia.Accounts.Api.csproj" />
+    <ProjectReference Include="../../src/Portia.Accounts.Worker/Portia.Accounts.Worker.csproj" />
+    <PackageReference Include="Cntryl.Portia.Testing.Xunit.AspNetCore" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
+    <ProjectReference Include="../../../src/Portia.Testing.Xunit.AspNetCore/Portia.Testing.Xunit.AspNetCore.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
     <PackageReference Include="Cntryl.Conventions.Testing.Analyzers" Version="1.0.5" PrivateAssets="all" />
     <PackageReference Include="Cntryl.Conventions.Testing.CodeFixes" Version="1.0.5" PrivateAssets="all" />
     <PackageReference Include="xunit.v3" Version="4.0.3" />

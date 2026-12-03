@@ -60,6 +60,38 @@ public sealed class RunUntilIdleTests
         Assert.Equal(42, target.Projection.Value);
     }
 
+    /// <summary>A captured workload fence completes before a later downstream event is projected.</summary>
+    [Fact]
+    public async Task ShouldKeepCapturedTargetGivenLaterDownstreamAppend()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = new InMemoryEventStore();
+        var target = new RecordingProjectionTarget();
+        var aggregate = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress("test", "projectors", aggregate.ToString());
+        await store.AppendAsync(stream, 0, [Committed(new ValueChanged(40), aggregate, 1)], ct);
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IDomainEventReader>(store);
+        var projector = new TestProjector(target);
+        _ = services.AddSingleton(projector);
+        _ = services.AddPortia().AddProjector<TestProjector>("test-projector", WorkloadScope.Global);
+        await using var provider = services.BuildServiceProvider();
+        var identity = new WorkloadIdentity("test-projector");
+        var fence = await TestProcessorFence.CaptureWorkloadAsync(provider, identity, ct);
+        await store.AppendAsync(stream, 1, [Committed(new ValueIncremented(2), aggregate, 2)], ct);
+        _ = await new ProjectorRunner(store).RunAsync(projector, ProjectionCheckpoint.Start,
+            new ProjectionRunOptions { MaxEventsPerPass = 1 }, ct);
+
+        // Act
+        await fence.WaitForAsync(TimeSpan.FromSeconds(2), ct);
+
+        // Assert
+        Assert.Equal(40, target.Projection.Value);
+        var sourceTail = await store.GetTailCursorAsync(EventStreamPattern.ForPattern("test", "projectors"), ct);
+        Assert.NotEqual(sourceTail, Assert.Single(target.CommittedCursors));
+    }
+
     /// <summary>A fence timeout identifies the workload whose checkpoint did not reach the target.</summary>
     [Fact]
     public async Task ShouldReportUnreachedCheckpointGivenFenceTimeout()

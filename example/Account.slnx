@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Portia.Accounts.Api/Portia.Accounts.Api.csproj" />
+    <Project Path="src/Portia.Accounts.Application/Portia.Accounts.Application.csproj" />
+    <Project Path="src/Portia.Accounts.Worker/Portia.Accounts.Worker.csproj" />
+  </Folder>
+  <Folder Name="/test/">
+    <Project Path="test/Portia.Accounts.IntegrationTests/Portia.Accounts.IntegrationTests.csproj" />
+    <Project Path="test/Portia.Accounts.Tests/Portia.Accounts.Tests.csproj" />
+  </Folder>
+</Solution>

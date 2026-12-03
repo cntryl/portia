@@ -26,8 +26,8 @@ public sealed partial class Program
     {
         var builder = WebApplication.CreateBuilder(args);
         var settings = new TestAppSettings(
-            builder.Configuration["ConnectionStrings:Cassie"] ?? throw new InvalidOperationException("Cassie is not configured."),
-            builder.Configuration["Fitz:Endpoint"] ?? throw new InvalidOperationException("Fitz is not configured."));
+            builder.Configuration["ConnectionStrings:Cassie"],
+            builder.Configuration["Fitz:Endpoint"]);
         builder.Services.AddSingleton(settings);
         builder.Services.AddSingleton(TimeProvider.System);
 
@@ -35,12 +35,15 @@ public sealed partial class Program
             builder.Services.AddSingleton<RequiresMissingDependency>();
 
         builder.Services.AddAuthentication(AppAuthenticationHandler.SchemeName)
-            .AddScheme<AuthenticationSchemeOptions, AppAuthenticationHandler>(AppAuthenticationHandler.SchemeName, null);
+            .AddScheme<AuthenticationSchemeOptions, AppAuthenticationHandler>(AppAuthenticationHandler.SchemeName, null)
+            .AddScheme<AuthenticationSchemeOptions, AppAuthenticationHandler>("Other", null);
         builder.Services.AddAuthorization();
         var app = builder.Build();
         app.MapGet("/settings", (TestAppSettings current) => current.CassieConnectionString);
         app.MapGet("/me", (ClaimsPrincipal user) => user.Identity?.Name ?? string.Empty)
             .RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = AppAuthenticationHandler.SchemeName });
+        app.MapGet("/other", (ClaimsPrincipal user) => user.Identity?.Name ?? string.Empty)
+            .RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = "Other" });
         LogComposed(app.Logger);
         await app.RunAsync();
     }
@@ -52,7 +55,7 @@ public sealed partial class Program
 /// <summary>The endpoints the application read from configuration.</summary>
 /// <param name="CassieConnectionString">The configured Cassie connection string.</param>
 /// <param name="FitzEndpoint">The configured Fitz endpoint.</param>
-public sealed record TestAppSettings(string CassieConnectionString, string FitzEndpoint);
+public sealed record TestAppSettings(string? CassieConnectionString, string? FitzEndpoint);
 
 /// <summary>A dependency the application never registers.</summary>
 public interface IMissingDependency;

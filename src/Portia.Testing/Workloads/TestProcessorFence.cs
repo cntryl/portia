@@ -39,18 +39,7 @@ public sealed class TestProcessorFence
                 : tenantList.Select(tenant => new WorkloadIdentity(registration.Name, tenant)).ToArray();
 
             foreach (var identity in identities)
-            {
-                await using var scope = services.CreateAsyncScope();
-                var provider = scope.ServiceProvider;
-                provider.GetRequiredService<WorkloadContext>().Initialize(identity, registration.Name);
-                registration.Descriptor.Bind(provider, identity, registration.Name);
-                var pattern = registration.Descriptor.Pattern(provider);
-                var reader = provider.GetRequiredService<IDomainEventReader>();
-                _ = reader as IDomainEventCursorComparer ?? throw new InvalidOperationException(
-                    $"The source for processor '{registration.Name}' does not provide cursor ordering.");
-                var target = await reader.GetTailCursorAsync(pattern, ct).ConfigureAwait(false);
-                entries.Add(new Entry(registration, identity, pattern, target));
-            }
+                entries.Add(await CaptureEntryAsync(services, registration, identity, ct).ConfigureAwait(false));
         }
 
         if (entries.Count == 0)
@@ -58,6 +47,78 @@ public sealed class TestProcessorFence
                 "The fence selects no processor identity; register a global workload or pass the tenants whose workloads it must wait for.");
 
         return new TestProcessorFence(services, [.. entries]);
+    }
+
+    /// <summary>Captures the source tail for exactly one registered processor identity.</summary>
+    /// <param name="services">The root provider of the host that runs the workload.</param>
+    /// <param name="identity">The workload name and tenant for per-tenant workloads.</param>
+    /// <param name="ct">Cancels capture.</param>
+    public static async ValueTask<TestProcessorFence> CaptureWorkloadAsync(
+        IServiceProvider services,
+        WorkloadIdentity identity,
+        CancellationToken ct = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(identity);
+        var expectedScope = identity.Tenant is null ? WorkloadScope.Global : WorkloadScope.PerTenant;
+        var registration = services.GetServices<WorkloadRegistration>()
+            .SingleOrDefault(registration => registration.Name == identity.Name && registration.Scope == expectedScope)
+            ?? throw new InvalidOperationException(
+                $"Workload '{identity.Name}' with scope '{expectedScope}' is not registered on this host.");
+        return new TestProcessorFence(services,
+            [await CaptureEntryAsync(services, registration, identity, ct).ConfigureAwait(false)]);
+    }
+
+    /// <summary>Captures and waits for one workload with a single timeout for both operations.</summary>
+    /// <param name="services">The root provider of the host that runs the workload.</param>
+    /// <param name="identity">The workload to wait for.</param>
+    /// <param name="timeout">The overall limit. Defaults to 30 seconds.</param>
+    /// <param name="ct">Cancels the operation.</param>
+    public static async ValueTask WaitForWorkloadAsync(
+        IServiceProvider services,
+        WorkloadIdentity identity,
+        TimeSpan? timeout = null,
+        CancellationToken ct = default
+    )
+    {
+        var limit = timeout ?? TimeSpan.FromSeconds(30);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(limit, TimeSpan.Zero);
+        using var deadline = new CancellationTokenSource(limit);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+        TestProcessorFence fence;
+
+        try
+        {
+            fence = await CaptureWorkloadAsync(services, identity, cancellation.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException error) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Timed out capturing the source position for workload '{identity}'.", error);
+        }
+
+        await fence.WaitCoreAsync(ct, deadline.Token, cancellation.Token).ConfigureAwait(false);
+    }
+
+    static async ValueTask<Entry> CaptureEntryAsync(
+        IServiceProvider services,
+        WorkloadRegistration registration,
+        WorkloadIdentity identity,
+        CancellationToken ct
+    )
+    {
+        ct.ThrowIfCancellationRequested();
+        await using var scope = services.CreateAsyncScope();
+        var provider = scope.ServiceProvider;
+        provider.GetRequiredService<WorkloadContext>().Initialize(identity, registration.Name);
+        registration.Descriptor.Bind(provider, identity, registration.Name);
+        var pattern = registration.Descriptor.Pattern(provider);
+        var reader = provider.GetRequiredService<IDomainEventReader>();
+        _ = reader as IDomainEventCursorComparer ?? throw new InvalidOperationException(
+            $"The source for processor '{registration.Name}' does not provide cursor ordering.");
+        var target = await reader.GetTailCursorAsync(pattern, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return new Entry(registration, identity, pattern, target);
     }
 
     /// <summary>Waits until every captured processor checkpoint reaches its source target.</summary>
@@ -71,7 +132,12 @@ public sealed class TestProcessorFence
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(limit, TimeSpan.Zero);
         using var deadline = new CancellationTokenSource(limit);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
-        var pending = "no processor observation";
+        await WaitCoreAsync(ct, deadline.Token, cancellation.Token).ConfigureAwait(false);
+    }
+
+    async ValueTask WaitCoreAsync(CancellationToken caller, CancellationToken deadline, CancellationToken ct)
+    {
+        var pending = $"processor='{_entries[0].Identity}', checkpoint='unknown'";
 
         try
         {
@@ -81,7 +147,7 @@ public sealed class TestProcessorFence
 
                 foreach (var entry in _entries)
                 {
-                    cancellation.Token.ThrowIfCancellationRequested();
+                    ct.ThrowIfCancellationRequested();
                     var previousPending = pending;
                     var tenant = entry.Identity.Tenant?.Value ?? "global";
                     pending = $"processor='{entry.Registration.Name}', tenant='{tenant}', source='{entry.Pattern}', " +
@@ -96,12 +162,12 @@ public sealed class TestProcessorFence
                         throw new InvalidOperationException($"Processor '{entry.Registration.Name}' changed its source pattern after capture.");
 
                     var checkpoint = await entry.Registration.Descriptor.LoadCheckpoint(provider,
-                        entry.Registration.Processing, cancellation.Token).ConfigureAwait(false);
+                        entry.Registration.Processing, ct).ConfigureAwait(false);
                     var reader = provider.GetRequiredService<IDomainEventReader>();
                     var comparer = reader as IDomainEventCursorComparer ?? throw new InvalidOperationException(
                         $"The source for processor '{entry.Registration.Name}' does not provide cursor ordering.");
 
-                    var sourceTail = await reader.GetTailCursorAsync(pattern, cancellation.Token).ConfigureAwait(false);
+                    var sourceTail = await reader.GetTailCursorAsync(pattern, ct).ConfigureAwait(false);
                     var sourceContainsCheckpoint = comparer.Compare(pattern, sourceTail, checkpoint.Cursor) >= 0;
                     var sourceContainsTarget = comparer.Compare(pattern, sourceTail, entry.Target) >= 0;
 
@@ -123,7 +189,7 @@ public sealed class TestProcessorFence
                     {
                         if (provider.GetService<IProcessorOwnerProbe>() is { } owner)
                         {
-                            var observed = await owner.ObserveAsync(entry.Identity, cancellation.Token).ConfigureAwait(false);
+                            var observed = await owner.ObserveAsync(entry.Identity, ct).ConfigureAwait(false);
                             ownerEvidence = observed.Error ?? observed.HasOwner?.ToString() ?? "unknown";
                         }
                     }
@@ -138,7 +204,7 @@ public sealed class TestProcessorFence
                         {
                             var state = await journal.ReadAsync(new OperationalTarget(entry.Registration.Name,
                                 pattern.ToString(), new OperationalScope(entry.Identity.Tenant?.Value),
-                                entry.Registration.Processing.RebuildId), cancellation.Token).ConfigureAwait(false);
+                                entry.Registration.Processing.RebuildId), ct).ConfigureAwait(false);
                             failureEvidence = state?.Attempts.LastOrDefault(attempt => attempt.FailureKind is not null)?.FailureKind
                                               ?? "unknown";
                         }
@@ -154,13 +220,16 @@ public sealed class TestProcessorFence
                               $"owner='{ownerEvidence}', failure='{failureEvidence}'";
                 }
 
+                ct.ThrowIfCancellationRequested();
+
                 if (complete)
                     return;
 
-                await Task.Delay(PollInterval, cancellation.Token).ConfigureAwait(false);
+
+                await Task.Delay(PollInterval, ct).ConfigureAwait(false);
             }
         }
-        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (!caller.IsCancellationRequested && deadline.IsCancellationRequested)
         {
             throw new TimeoutException($"Processor fence timed out: {pending}.", ex);
         }

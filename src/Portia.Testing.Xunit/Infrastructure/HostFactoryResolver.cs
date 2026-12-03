@@ -309,6 +309,11 @@ namespace Microsoft.Extensions.Hosting
                     // Lets this propagate out of the call to GetAwaiter().GetResult()
                 }
 
+                finally
+                {
+                    _disposable?.Dispose();
+                }
+
                 Debug.Assert(_hostTcs.Task.IsCompleted);
 
                 return _hostTcs.Task.GetAwaiter().GetResult();

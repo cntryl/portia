@@ -283,8 +283,11 @@ public sealed class AccountFeatureTests
         Assert.Equal(new AccountReadModel(AccountId, 625), projected);
     }
 
-    static ServiceProvider CreateServices(RecordingAccountLifecycle trace, bool available,
-        AccountReadModel? readModel = null)
+    static ServiceProvider CreateServices(
+        RecordingAccountLifecycle trace,
+        bool available,
+        AccountReadModel? readModel = null
+    )
     {
         var services = new ServiceCollection();
         _ = services.AddSingleton<IEventStore>(new InMemoryEventStore());
