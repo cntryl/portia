@@ -39,15 +39,15 @@ public sealed class Program
 /// <summary>Observes the run whose host is built after a delay.</summary>
 public static class DelayedBuild
 {
-    static int starts;
+    static int StartCount;
 
     /// <summary>Gets a task that completes when the delayed entry point returns.</summary>
     public static TaskCompletionSource Exited { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>Gets how many times the delayed run's worker started.</summary>
-    public static int Starts => Volatile.Read(ref starts);
+    public static int Starts => Volatile.Read(ref StartCount);
 
-    internal static void Started() => Interlocked.Increment(ref starts);
+    internal static void Started() => Interlocked.Increment(ref StartCount);
 }
 
 /// <summary>Observes the worker's lifetime.</summary>
