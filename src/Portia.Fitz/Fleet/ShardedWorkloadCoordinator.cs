@@ -18,9 +18,11 @@ sealed class ShardedWorkloadCoordinator(
     IFleetMembership membership,
     FleetRunOptions options,
     ILogger<FleetPartitionRunner>? logger = null,
-    TimeProvider? clock = null)
+    TimeProvider? clock = null,
+    int? startConcurrency = null)
 {
     readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    readonly PassGate _starts = new(startConcurrency ?? Environment.ProcessorCount);
 
     internal Task RunAsync(
         Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
@@ -99,12 +101,13 @@ sealed class ShardedWorkloadCoordinator(
                         if (current.RestartAt > now)
                             continue;
 
+                        var restarted = await StartAsync(identity, run, current.Attempt + 1, ct).ConfigureAwait(false);
                         current.Dispose();
-                        running[identity] = Start(identity, run, current.Attempt + 1, ct);
+                        running[identity] = restarted;
                         continue;
                     }
 
-                    running[identity] = Start(identity, run, 1, ct);
+                    running[identity] = await StartAsync(identity, run, 1, ct).ConfigureAwait(false);
                 }
 
 
@@ -194,16 +197,29 @@ sealed class ShardedWorkloadCoordinator(
         }
     }
 
-    static Running Start(
+    async ValueTask<Running> StartAsync(
         WorkloadIdentity identity,
         Func<WorkloadIdentity, CancellationToken, Task> run,
         int attempt,
         CancellationToken shard
     )
     {
+        // Admit only a bounded number of startup callbacks per worker. The permit covers queueing
+        // and the callback's synchronous portion, so lease renewals can run while shards fan out.
+        await _starts.EnterAsync(priority: false, shard).ConfigureAwait(false);
         var lifetime = CancellationTokenSource.CreateLinkedTokenSource(shard);
-        return new Running(identity, Task.Run(() => run(identity, lifetime.Token), CancellationToken.None), lifetime,
-            attempt);
+        var execution = Task.Run(() =>
+        {
+            try
+            {
+                return run(identity, lifetime.Token);
+            }
+            finally
+            {
+                _starts.Exit();
+            }
+        }, CancellationToken.None);
+        return new Running(identity, execution, lifetime, attempt);
     }
 
     // Restarts back off like lease competition: doubling to a ceiling with the upper half randomized.

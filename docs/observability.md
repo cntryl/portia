@@ -86,12 +86,17 @@ dimensions.
 | `portia.tenant_directory.event.count` | Counter | `{event}` | `portia.operation`, `portia.phase`, `portia.outcome` |
 | `portia.tenant_directory.active.count` | Histogram | `{tenant}` | `portia.operation`, `portia.phase`, `portia.outcome` |
 | `portia.workload.active` | UpDownCounter | `{workload}` | `portia.component.name`, `portia.scope` |
+| `portia.workload.ready` | UpDownCounter | `{workload}` | `portia.component.name`, `portia.scope` |
 | `portia.worker.failure` | Counter | `{failure}` | `portia.runner.name`, `portia.stage` |
 | `portia.worker.restart` | Counter | `{restart}` | `portia.runner.name`, `portia.stage` |
 | `portia.fleet.assignment.active` | UpDownCounter | `{assignment}` | `portia.scope` |
 
 Fitz append duration uses `portia.outcome=unknown` when Portia cannot confirm a requested commit.
 An append confirmed by readback contributes to the successful duration and event count.
+
+An owned workload contributes to `portia.workload.ready` after its initial catch-up reaches idle
+and its wakeup subscription is established, when a notifier is configured. It leaves both workload
+counts when ownership ends.
 
 Delivery outcomes are closed by transport. RPC records `completed` only after the response is
 written. Queue records exactly one of `completed`, `abandoned`, `terminal`, `canceled`, or `fault`

@@ -5,6 +5,59 @@ namespace Cntryl.Portia;
 /// <summary>Workloads are owned through a fixed set of tenant-affine shard leases, not one lease per workload.</summary>
 public sealed class ShardedWorkloadCoordinatorTests
 {
+    /// <summary>Starting one workload holds startup admission until its callback has yielded.</summary>
+    [Fact]
+    public async Task ShouldBoundSynchronousStartupGivenWorkloadsOnDifferentShards()
+    {
+        // Arrange
+        var options = SingleWorkerMembership.Options(TimeSpan.FromSeconds(30)) with { ShardCount = 2 };
+        var coordinator = new ShardedWorkloadCoordinator(new InMemoryLeaseClient(), new SingleWorkerMembership(), options,
+            startConcurrency: 1);
+        var workloads = Identities(tenants: 20, processors: 1)
+            .GroupBy(identity => FitzWorkloadShards.Shard(identity, options.ShardCount))
+            .Select(group => group.First()).ToArray();
+        using var lifetime = new CancellationTokenSource();
+        using var allowFirstToYield = new ManualResetEventSlim();
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = 0;
+        var ct = TestContext.Current.CancellationToken;
+
+        // Act
+        var run = coordinator.RunAsync(() => workloads, (identity, token) =>
+        {
+            if (Interlocked.Increment(ref started) == 1)
+            {
+                _ = firstStarted.TrySetResult();
+                allowFirstToYield.Wait(token);
+            }
+            else
+                _ = secondStarted.TrySetResult();
+
+            return Task.Delay(Timeout.InfiniteTimeSpan, token);
+        }, lifetime.Token);
+        bool enteredWhileBlocked;
+
+        try
+        {
+            await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            enteredWhileBlocked = await Task.WhenAny(secondStarted.Task, Task.Delay(TimeSpan.FromSeconds(1), ct)) ==
+                                  secondStarted.Task;
+            allowFirstToYield.Set();
+            await secondStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+        finally
+        {
+            allowFirstToYield.Set();
+            await lifetime.CancelAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+
+        // Assert
+        Assert.False(enteredWhileBlocked);
+        Assert.Equal(2, Volatile.Read(ref started));
+    }
+
     /// <summary>Every workload of a tenant lands on one shard, and placement is stable.</summary>
     [Fact]
     public void ShouldPlaceTenantWorkloadsOnOneShardGivenSameTenant()

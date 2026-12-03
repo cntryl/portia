@@ -14,7 +14,8 @@ public sealed class FleetAcquisitionRateTests
         var options = SingleWorkerMembership.Options(TimeSpan.FromSeconds(30)) with
         {
             ReconciliationInterval = TimeSpan.FromMinutes(5),
-            MaxAcquisitionsPerReconciliation = 50
+            MaxAcquisitionsPerReconciliation = 50,
+            MaxConcurrentAcquisitions = 120
         };
         var partitions = Enumerable.Range(0, 120).Select(index => $"lease://portia/rate/p{index}").ToArray();
         using var lifetime = new CancellationTokenSource();
@@ -34,6 +35,44 @@ public sealed class FleetAcquisitionRateTests
         Assert.Equal(100, afterSecond);
         await lifetime.CancelAsync();
         _ = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken));
+    }
+
+    /// <summary>An acquired partition returns its request slot while retaining its lease.</summary>
+    [Fact]
+    public async Task ShouldAdmitNextAcquisitionGivenAnExistingLeaseIsHeld()
+    {
+        // Arrange
+        var leases = new ControlledLeaseCompetitor();
+        var runner = new FleetPartitionRunner(leases, new SingleWorkerMembership());
+        var options = SingleWorkerMembership.Options(TimeSpan.FromSeconds(30)) with { MaxConcurrentAcquisitions = 1 };
+        var ct = TestContext.Current.CancellationToken;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // Act
+        var fleet = runner.RunAsync(["lease://portia/rate/p0", "lease://portia/rate/p1"], (partition, token) =>
+        {
+            _ = running.TrySetResult();
+            return Task.Delay(Timeout.InfiniteTimeSpan, token);
+        }, options, lifetime.Token);
+        bool attemptedWhilePending;
+
+        try
+        {
+            await leases.FirstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            attemptedWhilePending = await Task.WhenAny(leases.SecondStarted.Task, Task.Delay(TimeSpan.FromSeconds(1), ct)) ==
+                                    leases.SecondStarted.Task;
+            leases.Grant.SetResult();
+            await Task.WhenAll(running.Task, leases.SecondStarted.Task).WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+        finally
+        {
+            await lifetime.CancelAsync();
+            await fleet.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+
+        // Assert
+        Assert.False(attemptedWhilePending);
     }
 
     /// <summary>The limit must allow at least one competition per reconciliation.</summary>
@@ -78,6 +117,32 @@ public sealed class FleetAcquisitionRateTests
 
             while (Started < count)
                 await Task.Delay(10, deadline.Token);
+        }
+    }
+
+    sealed class ControlledLeaseCompetitor : IPartitionLeaseCompetitor
+    {
+        int _attempts;
+
+        internal TaskCompletionSource FirstStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource SecondStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Grant { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task WithLeaseAsync(
+            string route,
+            ulong ttlSecs,
+            Func<CancellationToken, ValueTask> callback,
+            LeaseExecutionOptions? options = null,
+            CancellationToken ct = default
+        )
+        {
+            if (Interlocked.Increment(ref _attempts) == 1)
+                FirstStarted.SetResult();
+            else
+                SecondStarted.SetResult();
+
+            await Grant.Task.WaitAsync(ct);
+            await callback(ct);
         }
     }
 }
