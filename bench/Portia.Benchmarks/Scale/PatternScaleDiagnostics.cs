@@ -62,6 +62,9 @@ sealed class ExceptionCountingLoggerProvider : ILoggerProvider
 {
     readonly ConcurrentDictionary<string, long> _counts = new(StringComparer.Ordinal);
     readonly ConcurrentDictionary<string, string> _messages = new(StringComparer.Ordinal);
+    long _leaseLosses;
+
+    internal long LeaseLosses => Interlocked.Read(ref _leaseLosses);
 
     internal IReadOnlyDictionary<string, long> Top(int count) => _counts
         .OrderByDescending(pair => pair.Value).Take(count).ToDictionary(pair => pair.Key, pair => pair.Value);
@@ -93,6 +96,9 @@ sealed class ExceptionCountingLoggerProvider : ILoggerProvider
         {
             if (exception is null)
                 return;
+
+            if (exception is LeaseException { Code: "LEASE_LOST" })
+                Interlocked.Increment(ref owner._leaseLosses);
 
             var inner = exception;
 

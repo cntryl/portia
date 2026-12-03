@@ -203,6 +203,7 @@ static class PatternScaleFleet
             {
                 seconds = Seconds(stopping),
                 exitCodes = workers.Select(worker => worker.ExitCode).ToArray(),
+                leaseLossReports = workers.Select(worker => worker.LeaseLossReports).ToArray(),
                 errors = workers.Select(worker => worker.LastError).ToArray()
             });
         }
@@ -330,6 +331,7 @@ static class PatternScaleFleet
         {
         }
 
+        Write(new { kind = "lease-losses", count = exceptions.LeaseLosses });
         _ = await host.StopAsync();
         return 0;
 
@@ -416,6 +418,7 @@ static class PatternScaleFleet
         internal bool Killed { get; private set; }
         internal string? LastError { get; private set; }
         internal int? ExitCode { get; private set; }
+        internal long? LeaseLossReports { get; private set; }
 
         internal static Worker Start(
             int index,
@@ -508,6 +511,9 @@ static class PatternScaleFleet
                         break;
                     case "handled" when probes.TryGetValue(root.GetProperty("probe").GetGuid(), out var probe):
                         probe.Record(root.GetProperty("at").GetInt64());
+                        break;
+                    case "lease-losses":
+                        LeaseLossReports = root.GetProperty("count").GetInt64();
                         break;
                 }
             }
