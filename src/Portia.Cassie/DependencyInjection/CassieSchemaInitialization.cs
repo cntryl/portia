@@ -19,10 +19,8 @@ public static class CassieSchemaInitialization
     }
 }
 
-/// <summary>Shares one initialized Cassie schema plan across host service providers.</summary>
-/// <remarks>Share an instance only among providers for the same database, checkpoint table,
-/// and schema registrations. The owner must keep it alive until every provider has stopped.</remarks>
-public sealed class CassieSchemaInitializationCoordinator : IDisposable, IAsyncDisposable
+/// <summary>Initializes a provider's Cassie schema plan once, and waits for an active initialization on disposal.</summary>
+sealed class CassieSchemaInitializationCoordinator : IDisposable, IAsyncDisposable
 {
     readonly object _gate = new();
     readonly SemaphoreSlim _initialization = new(1, 1);
@@ -32,14 +30,6 @@ public sealed class CassieSchemaInitializationCoordinator : IDisposable, IAsyncD
     bool _initialized;
     bool _stopping;
     Task? _disposal;
-    string? _connectionString;
-    string? _checkpointTable;
-    CassieSchemaRegistration[]? _registrations;
-
-    /// <summary>Creates an unbound schema initialization coordinator.</summary>
-    public CassieSchemaInitializationCoordinator()
-    {
-    }
 
     internal async ValueTask InitializeAsync(IServiceProvider services, CassieProjectionDatabase database, CancellationToken ct)
     {
@@ -59,18 +49,11 @@ public sealed class CassieSchemaInitializationCoordinator : IDisposable, IAsyncD
                 lock (_gate)
                     ObjectDisposedException.ThrowIf(_stopping, this);
 
+                if (_initialized)
+                    return;
+
                 var plan = CassieSchemaPlan.Create(services.GetServices<CassieSchemaRegistration>(),
                     services.GetServices<CassieSchemaRequirement>().Select(static requirement => requirement.Name));
-
-                var registrations = plan.OrderBy(static registration => registration.Name, StringComparer.Ordinal).ToArray();
-                EnsureBoundTo(database, registrations);
-
-                if (_initialized)
-                {
-                    await database.UseInitializedMetadataAsync(linked.Token).ConfigureAwait(false);
-                    return;
-                }
-
                 await database.InitializeAsync(linked.Token).ConfigureAwait(false);
 
                 await using (var scope = services.CreateAsyncScope())
@@ -79,9 +62,6 @@ public sealed class CassieSchemaInitializationCoordinator : IDisposable, IAsyncD
                         await schema.Initialize(scope.ServiceProvider, linked.Token).ConfigureAwait(false);
                 }
 
-                _connectionString = database.DataSource.ConnectionString;
-                _checkpointTable = database.CheckpointTable;
-                _registrations = registrations;
                 _initialized = true;
             }
             finally
@@ -102,30 +82,6 @@ public sealed class CassieSchemaInitializationCoordinator : IDisposable, IAsyncD
                 if (_stopping && _users == 0)
                     _quiescent.TrySetResult();
             }
-        }
-    }
-
-    // Only a successful initialization binds the coordinator; a failed plan must not block a later valid one.
-    void EnsureBoundTo(CassieProjectionDatabase database, CassieSchemaRegistration[] registrations)
-    {
-        if (_registrations is null)
-            return;
-
-        if (!string.Equals(_connectionString, database.DataSource.ConnectionString, StringComparison.Ordinal)
-            || !string.Equals(_checkpointTable, database.CheckpointTable, StringComparison.Ordinal)
-            || _registrations.Length != registrations.Length)
-            throw new InvalidOperationException("The Cassie schema coordinator is already bound to a different database or schema plan.");
-
-        for (var index = 0; index < registrations.Length; index++)
-        {
-            var previous = _registrations[index];
-            var current = registrations[index];
-
-            if (!string.Equals(previous.Name, current.Name, StringComparison.Ordinal)
-                || !string.Equals(previous.Contract, current.Contract, StringComparison.Ordinal)
-                || !previous.Initialize.Equals(current.Initialize)
-                || !previous.Dependencies.SequenceEqual(current.Dependencies, StringComparer.Ordinal))
-                throw new InvalidOperationException("The Cassie schema coordinator is already bound to a different database or schema plan.");
         }
     }
 

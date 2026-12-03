@@ -36,27 +36,26 @@ public static class TestProcessorRunner
 {
     /// <summary>Runs global workloads and the selected tenant workloads until a full round does no work.</summary>
     /// <param name="services">The application's root service provider, with hosted workers stopped.</param>
-    /// <param name="tenants">The tenant workloads to include.</param>
-    /// <param name="options">The pass, event, and time limits.</param>
+    /// <param name="tenants">Tenants whose workloads to include; global workloads are always included.</param>
+    /// <param name="options">The pass, event, and time limits; defaults apply when omitted.</param>
     /// <param name="ct">Cancels processing.</param>
     /// <returns>The number of passes and events processed.</returns>
     /// <remarks>Processors must honor cancellation. This helper uses their actual checkpoints and propagates
     /// processing failures; it does not treat a failed result as a completed business outcome.</remarks>
     public static async ValueTask<TestProcessorRunResult> RunUntilIdleAsync(
         this IServiceProvider services,
-        IReadOnlyCollection<TenantId> tenants,
-        TestProcessorRunOptions options,
+        IReadOnlyCollection<TenantId>? tenants = null,
+        TestProcessorRunOptions? options = null,
         CancellationToken ct = default
     )
     {
         ArgumentNullException.ThrowIfNull(services);
-        ArgumentNullException.ThrowIfNull(tenants);
-        ArgumentNullException.ThrowIfNull(options);
+        options ??= new TestProcessorRunOptions();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxPasses);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxEvents);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.Timeout, TimeSpan.Zero);
         var registrations = services.GetServices<WorkloadRegistration>().ToArray();
-        var tenantList = tenants.Distinct().ToArray();
+        var tenantList = (tenants ?? []).Distinct().ToArray();
         var passes = 0;
         var eventsProcessed = 0;
         string? current = null;

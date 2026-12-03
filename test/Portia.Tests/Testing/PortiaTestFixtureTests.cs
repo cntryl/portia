@@ -1,3 +1,4 @@
+using Cntryl.Portia.Testing.Xunit;
 using Microsoft.Extensions.Hosting;
 
 namespace Cntryl.Portia;
@@ -11,13 +12,13 @@ public sealed class PortiaTestFixtureTests
     {
         // Arrange
         var host = new RecordingHost([]);
-        var endpoints = new Dictionary<string, string> { ["cassie"] = "test-connection" };
+        var endpoints = new ManagedTestEndpoints("test-connection", new Uri("ws://127.0.0.1:1/ws"));
         await using var fixture = new PortiaTestFixture(1, TimeSpan.FromSeconds(5), _ =>
             ValueTask.FromResult(new PortiaTestEnvironment(host, () => ValueTask.CompletedTask, endpoints)));
 
         // Act
         var test = await fixture.CreateTestAsync("first", TestContext.Current.CancellationToken);
-        var connection = test.Endpoints["cassie"];
+        var connection = test.Endpoints!.CassieConnectionString;
         await test.DisposeAsync();
 
         // Assert

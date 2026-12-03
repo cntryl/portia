@@ -26,9 +26,8 @@ static class Examples
     {
         await using var fixture = new ConsumerFixture(graph);
         await fixture.InitializeAsync();
-        await using var test = await fixture.CreateTestAsync(graph ? "graph" : "compliance");
+        await using var test = await fixture.CreateTestAsync();
         var services = test.Services;
-        await services.InitializeCassieSchemasAsync();
         var events = services.GetRequiredService<IEventStore>();
 
         if (graph)
@@ -43,9 +42,8 @@ static class Examples
         }
 
         TenantId[] tenants = graph ? [] : [new("tenant-a"), new("tenant-b")];
-        var fence = await services.CaptureFenceAsync(tenants);
-        await fence.WaitForAsync(TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(50));
-        await using var source = new CassieDataSource(test.Endpoints[ManagedTestEndpoints.Cassie]);
+        await test.WaitForProcessorsAsync(tenants);
+        await using var source = new CassieDataSource(test.Endpoints.CassieConnectionString);
         await using var connection = await source.OpenConnectionAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = graph
@@ -86,7 +84,7 @@ sealed class ConsumerFixture(bool graph) : PortiaXunitFixture
             services.AddSingleton<IDomainEventSerializer>(new JsonDomainEventSerializer(catalog, null, options));
             services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(new TenantId("tenant-a"), new TenantId("tenant-b")));
             var portia = services.AddPortia().AddCassie(endpoints.CassieConnectionString)
-                .AddCassieSchema("example", "v1", InitializeAsync)
+                .AddCassieSchema("example", InitializeAsync)
                 .AddFitz(new ClientConfig(endpoints.FitzEndpoint), fitz =>
                     fitz.DisableRequestWorkers().UseFleet(new FleetRunOptions { MembershipSelector = "lease://example/members/*" }));
 

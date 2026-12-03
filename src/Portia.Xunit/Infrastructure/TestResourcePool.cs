@@ -1,6 +1,6 @@
 using System.Threading.Channels;
 
-namespace Cntryl.Portia.Testing;
+namespace Cntryl.Portia.Testing.Xunit;
 
 /// <summary>Shares a bounded set of isolated resources between concurrent tests.</summary>
 /// <remarks>Stop all work using a resource before returning its lease. A failed reset faults the
@@ -8,7 +8,7 @@ namespace Cntryl.Portia.Testing;
 /// after every lease has been returned; disposal destroys idle resources at once and waits for
 /// outstanding leases before destroying theirs.</remarks>
 /// <typeparam name="T">The type of resource owned by the pool.</typeparam>
-public sealed class TestResourcePool<T> : IAsyncDisposable where T : class
+sealed class TestResourcePool<T> : IAsyncDisposable where T : class
 {
     readonly object _gate = new();
     readonly T[] _resources;
@@ -196,7 +196,7 @@ public sealed class TestResourcePool<T> : IAsyncDisposable where T : class
 
 /// <summary>An exclusive resource borrowed from a <see cref="TestResourcePool{T}" />.</summary>
 /// <typeparam name="T">The type of resource.</typeparam>
-public sealed class TestResourceLease<T> : IAsyncDisposable where T : class
+sealed class TestResourceLease<T> : IAsyncDisposable where T : class
 {
     readonly object _gate = new();
     readonly Func<T, Task> _return;

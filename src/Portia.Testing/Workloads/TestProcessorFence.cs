@@ -8,6 +8,7 @@ namespace Cntryl.Portia.Testing;
 public sealed class TestProcessorFence
 {
     readonly IServiceProvider _services;
+    static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(25);
     readonly Entry[] _entries;
 
     TestProcessorFence(IServiceProvider services, Entry[] entries)
@@ -18,18 +19,17 @@ public sealed class TestProcessorFence
 
     /// <summary>Captures the tail of each registered global and selected tenant workload.</summary>
     /// <param name="services">The host's root provider.</param>
-    /// <param name="tenants">Tenant workload identities to include.</param>
+    /// <param name="tenants">Tenants whose workloads to include; global workloads are always included.</param>
     /// <param name="ct">Cancels capture.</param>
     /// <returns>A fence bound to the host and captured source positions.</returns>
     public static async ValueTask<TestProcessorFence> CaptureAsync(
         IServiceProvider services,
-        IReadOnlyCollection<TenantId> tenants,
+        IReadOnlyCollection<TenantId>? tenants = null,
         CancellationToken ct = default
     )
     {
         ArgumentNullException.ThrowIfNull(services);
-        ArgumentNullException.ThrowIfNull(tenants);
-        var tenantList = tenants.Distinct().ToArray();
+        var tenantList = (tenants ?? []).Distinct().ToArray();
         var entries = new List<Entry>();
 
         foreach (var registration in services.GetServices<WorkloadRegistration>())
@@ -61,16 +61,15 @@ public sealed class TestProcessorFence
     }
 
     /// <summary>Waits until every captured processor checkpoint reaches its source target.</summary>
-    /// <param name="timeout">The maximum cooperative wait time.</param>
-    /// <param name="pollInterval">The delay between observations.</param>
+    /// <param name="timeout">The maximum wait; defaults to 30 seconds.</param>
     /// <param name="ct">Cancels the wait.</param>
     /// <remarks>Checkpoint and diagnostic providers must honor cancellation. A fence is not proof
     /// that later choreography has resolved its authoritative business outcomes.</remarks>
-    public async ValueTask WaitForAsync(TimeSpan timeout, TimeSpan pollInterval, CancellationToken ct = default)
+    public async ValueTask WaitForAsync(TimeSpan? timeout = null, CancellationToken ct = default)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(pollInterval, TimeSpan.Zero);
-        using var deadline = new CancellationTokenSource(timeout);
+        var limit = timeout ?? TimeSpan.FromSeconds(30);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(limit, TimeSpan.Zero);
+        using var deadline = new CancellationTokenSource(limit);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         var pending = "no processor observation";
 
@@ -158,7 +157,7 @@ public sealed class TestProcessorFence
                 if (complete)
                     return;
 
-                await Task.Delay(pollInterval, cancellation.Token).ConfigureAwait(false);
+                await Task.Delay(PollInterval, cancellation.Token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
@@ -176,12 +175,12 @@ public static class TestProcessorFenceExtensions
 {
     /// <summary>Captures source positions for registered global and selected tenant workloads.</summary>
     /// <param name="services">The host's root provider.</param>
-    /// <param name="tenants">Tenant workload identities to include.</param>
+    /// <param name="tenants">Tenants whose workloads to include; global workloads are always included.</param>
     /// <param name="ct">Cancels capture.</param>
     /// <returns>A fence bound to this host.</returns>
     public static ValueTask<TestProcessorFence> CaptureFenceAsync(
         this IServiceProvider services,
-        IReadOnlyCollection<TenantId> tenants,
+        IReadOnlyCollection<TenantId>? tenants = null,
         CancellationToken ct = default
     ) =>
         TestProcessorFence.CaptureAsync(services, tenants, ct);

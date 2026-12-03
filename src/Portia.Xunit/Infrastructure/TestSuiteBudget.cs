@@ -1,8 +1,8 @@
-namespace Cntryl.Portia.Testing;
+namespace Cntryl.Portia.Testing.Xunit;
 
 /// <summary>Limits the number of active test environments across all provider pools.</summary>
 /// <remarks>Hold one permit for the entire test, including worker shutdown and resource reset.</remarks>
-public sealed class TestSuiteBudget : IAsyncDisposable
+sealed class TestSuiteBudget : IAsyncDisposable
 {
     readonly object _gate = new();
     readonly SemaphoreSlim _available;

@@ -12,11 +12,8 @@ public sealed class ManagedTestEndpoints
         FitzEndpoint = fitzEndpoint;
     }
 
-    /// <summary>The key used for the Cassie connection string in a test context.</summary>
-    public const string Cassie = "cassie";
-
-    /// <summary>The key used for the Fitz endpoint in a test context.</summary>
-    public const string Fitz = "fitz";
+    internal const string Cassie = "cassie";
+    internal const string Fitz = "fitz";
 
     /// <summary>Gets the Cassie connection string.</summary>
     public string CassieConnectionString { get; }
@@ -37,8 +34,9 @@ public abstract class PortiaXunitFixture : IAsyncLifetime
 
     internal string InstanceId { get; } = Guid.NewGuid().ToString("N");
 
-    /// <summary>Gets the maximum number of concurrently leased service pairs.</summary>
-    protected virtual int Capacity => 1;
+    /// <summary>Gets the number of tests that can run at once, each with its own Cassie and Fitz pair.</summary>
+    /// <remarks>Defaults to half the processor count, between 1 and 4.</remarks>
+    protected virtual int Capacity => Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
 
     /// <summary>Gets whether Cassie retains its local storage across a controlled restart.</summary>
     protected virtual bool PersistentCassie => false;
@@ -75,13 +73,23 @@ public abstract class PortiaXunitFixture : IAsyncLifetime
         ArgumentOutOfRangeException.ThrowIfGreaterThan(timeout, TimeSpan.FromMilliseconds(int.MaxValue));
         ArgumentException.ThrowIfNullOrWhiteSpace(cassieImage);
         ArgumentException.ThrowIfNullOrWhiteSpace(fitzImage);
+        var starting = Enumerable.Range(0, capacity)
+            .Select(_ => ManagedServicePair.StartAsync(cassieImage, fitzImage, InstanceId, persistentCassie, timeout,
+                TestContext.Current.CancellationToken).AsTask())
+            .ToArray();
         var pairs = new List<ManagedServicePair>();
 
         try
         {
-            for (var index = 0; index < capacity; index++)
-                pairs.Add(await ManagedServicePair.StartAsync(cassieImage, fitzImage, InstanceId, persistentCassie, timeout,
-                    TestContext.Current.CancellationToken).ConfigureAwait(false));
+            try
+            {
+                await Task.WhenAll(starting).ConfigureAwait(false);
+            }
+            finally
+            {
+                // WhenAll has observed every start, so successful pairs are owned here even when another failed.
+                pairs.AddRange(starting.Where(static task => task.IsCompletedSuccessfully).Select(static task => task.Result));
+            }
 
             _pool = new TestResourcePool<ManagedServicePair>(pairs,
                 (pair, ct) => pair.ReplaceAsync(cassieImage, fitzImage, InstanceId, persistentCassie, timeout, ct),
@@ -112,13 +120,16 @@ public abstract class PortiaXunitFixture : IAsyncLifetime
         }
     }
 
-    /// <summary>Starts a test host using an isolated prestarted service pair.</summary>
-    /// <param name="holder">The diagnostic name of the test.</param>
-    /// <param name="ct">Cancels acquisition and startup.</param>
-    /// <returns>An isolated host scope and its endpoints.</returns>
-    public ValueTask<PortiaTestContext> CreateTestAsync(string holder, CancellationToken ct = default) =>
-        (_fixture ?? throw new InvalidOperationException("Initialize the fixture before creating a test."))
-        .CreateTestAsync(holder, ct);
+    /// <summary>Starts the application host on a dedicated Cassie and Fitz pair for the current test.</summary>
+    /// <param name="ct">Cancels acquisition and startup; defaults to the current xUnit test's token.</param>
+    /// <returns>The started test; dispose it when the test ends.</returns>
+    public async ValueTask<PortiaTest> CreateTestAsync(CancellationToken ct = default)
+    {
+        var fixture = _fixture ?? throw new InvalidOperationException("Initialize the fixture before creating a test.");
+        var holder = TestContext.Current.Test?.TestDisplayName ?? "test";
+        var cancellation = ct.CanBeCanceled ? ct : TestContext.Current.CancellationToken;
+        return new PortiaTest(await fixture.CreateTestAsync(holder, cancellation).ConfigureAwait(false));
+    }
 
     async ValueTask<PortiaTestEnvironment> CreateEnvironmentAsync(CancellationToken ct)
     {
@@ -137,12 +148,7 @@ public abstract class PortiaXunitFixture : IAsyncLifetime
             });
             var host = builder.Build();
             var control = new ManagedServiceLeaseControl(lease, _shutdownTimeout);
-            var values = new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                [ManagedTestEndpoints.Cassie] = endpoints.CassieConnectionString,
-                [ManagedTestEndpoints.Fitz] = endpoints.FitzEndpoint.ToString()
-            };
-            return new PortiaTestEnvironment(host, control.ReleaseAsync, values, control);
+            return new PortiaTestEnvironment(host, control.ReleaseAsync, endpoints, control);
         }
         catch (Exception original)
         {

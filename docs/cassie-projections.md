@@ -10,7 +10,7 @@ contract returned by those queries. A projector applies committed events through
 services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(new TenantId("demo")));
 services.AddPortia()
     .AddCassie(connectionString)
-    .AddCassieSchema("accounts", "v1", InitializeAccountsAsync)
+    .AddCassieSchema("accounts", InitializeAccountsAsync)
     .AddCassieProjection<AccountProjector, AccountRepository>(
         AccountRepository.ProjectorName, WorkloadScope.PerTenant, "accounts")
     .AddFitz(configuration.GetSection("Fitz"))
@@ -49,21 +49,9 @@ Register application-owned initialization with `AddCassieSchema` and associate e
 projector with its schema name. The initialization callback receives a scoped service provider
 and a cancellation token. It can run the application's migration code through the registered
 `CassieDataSource`; Portia cannot infer the SQL from a projector. List shared schema names as
-dependencies after the callback. The explicit contract identity must change when the schema or
-any configuration used by the callback changes; the framework cannot infer configuration read
-from the service provider. Startup rejects missing, duplicate, or cyclic registrations
-before connecting, then initializes dependencies before their dependents. Test provisioning can
-call `InitializeCassieSchemasAsync` on the same application service provider. Concurrent calls
-share initialization through `CassieSchemaInitializationCoordinator`. A successful plan runs
-only once for that coordinator, including across providers that explicitly register the same
-coordinator instance. Each provider must use the same connection string, checkpoint table,
-schema contract identities, callback delegates, and dependencies; a mismatch fails instead of
-reusing the result. Only a successful plan binds the coordinator; after a failed attempt a
-corrected plan can initialize through it.
-The coordinator is valid only while the initialized schema remains intact. After recreating
-the database, restoring different state, or otherwise losing that guarantee, stop its users,
-create a new coordinator, and initialize the schema again before starting workers.
-If initialization fails, a later call retries the plan, so callbacks must tolerate being run again
+dependencies after the callback. Startup rejects missing, duplicate, or cyclic registrations
+before connecting, then initializes dependencies before their dependents, once per service
+provider. If initialization fails, a later call retries the plan, so callbacks must tolerate being run again
 after an earlier callback succeeded. Await initialization and stop application work before disposing
 the host or its service provider. For example, the account initializer creates this native Cassie
 table:

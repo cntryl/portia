@@ -25,8 +25,7 @@ public sealed class RunUntilIdleTests
         var fence = await provider.CaptureFenceAsync([], TestContext.Current.CancellationToken);
 
         // Act
-        var error = await Record.ExceptionAsync(() => fence.WaitForAsync(TimeSpan.FromMilliseconds(100),
-            TimeSpan.FromMilliseconds(10), TestContext.Current.CancellationToken).AsTask());
+        var error = await Record.ExceptionAsync(() => fence.WaitForAsync(TimeSpan.FromMilliseconds(100), TestContext.Current.CancellationToken).AsTask());
 
         // Assert
         var timeout = Assert.IsType<TimeoutException>(error);
@@ -51,8 +50,7 @@ public sealed class RunUntilIdleTests
         var fence = await provider.CaptureFenceAsync([], TestContext.Current.CancellationToken);
 
         // Act
-        var waiting = fence.WaitForAsync(TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(10),
-            TestContext.Current.CancellationToken).AsTask();
+        var waiting = fence.WaitForAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken).AsTask();
         var completedBeforeProcessing = waiting.IsCompleted;
         _ = await provider.RunUntilIdleAsync([], new TestProcessorRunOptions(), TestContext.Current.CancellationToken);
         await waiting;
@@ -80,8 +78,7 @@ public sealed class RunUntilIdleTests
         var fence = await provider.CaptureFenceAsync([], TestContext.Current.CancellationToken);
 
         // Act
-        var error = await Record.ExceptionAsync(() => fence.WaitForAsync(TimeSpan.FromMilliseconds(100),
-            TimeSpan.FromMilliseconds(10), TestContext.Current.CancellationToken).AsTask());
+        var error = await Record.ExceptionAsync(() => fence.WaitForAsync(TimeSpan.FromMilliseconds(100), TestContext.Current.CancellationToken).AsTask());
 
         // Assert
         var timeout = Assert.IsType<TimeoutException>(error);

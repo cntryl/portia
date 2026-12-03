@@ -18,14 +18,14 @@ public sealed class PortiaXunitFixtureIntegrationTests
         // Arrange
         await using var fixture = new SingleFixture();
         await fixture.InitializeAsync();
-        await using var first = await fixture.CreateTestAsync("first-graph", TestContext.Current.CancellationToken);
-        var original = await CreateGraphAndCountAsync(first.Endpoints[ManagedTestEndpoints.Cassie], true,
+        await using var first = await fixture.CreateTestAsync(TestContext.Current.CancellationToken);
+        var original = await CreateGraphAndCountAsync(first.Endpoints.CassieConnectionString, true,
             TestContext.Current.CancellationToken);
 
         // Act
         await first.DisposeAsync();
-        await using var next = await fixture.CreateTestAsync("next-graph", TestContext.Current.CancellationToken);
-        var afterReturn = await CreateGraphAndCountAsync(next.Endpoints[ManagedTestEndpoints.Cassie], false,
+        await using var next = await fixture.CreateTestAsync(TestContext.Current.CancellationToken);
+        var afterReturn = await CreateGraphAndCountAsync(next.Endpoints.CassieConnectionString, false,
             TestContext.Current.CancellationToken);
 
         // Assert
@@ -42,8 +42,7 @@ public sealed class PortiaXunitFixtureIntegrationTests
         await fixture.InitializeAsync();
 
         // Act
-        var error = await Record.ExceptionAsync(() => fixture.CreateTestAsync("missing-service",
-            TestContext.Current.CancellationToken).AsTask());
+        var error = await Record.ExceptionAsync(() => fixture.CreateTestAsync(TestContext.Current.CancellationToken).AsTask());
 
         // Assert
         Assert.NotNull(error);
@@ -57,10 +56,9 @@ public sealed class PortiaXunitFixtureIntegrationTests
         // Arrange
         await using var fixture = new PersistentFixture();
         await fixture.InitializeAsync();
-        await using var test = await fixture.CreateTestAsync("recovery", TestContext.Current.CancellationToken);
-        var control = test.ServiceControl ?? throw new InvalidOperationException("The managed fixture did not supply service controls.");
-        var cassieEndpoint = test.Endpoints[ManagedTestEndpoints.Cassie];
-        var fitzEndpoint = test.Endpoints[ManagedTestEndpoints.Fitz];
+        await using var test = await fixture.CreateTestAsync(TestContext.Current.CancellationToken);
+        var cassieEndpoint = test.Endpoints.CassieConnectionString;
+        var fitzEndpoint = test.Endpoints.FitzEndpoint;
 
         await using (var source = new CassieDataSource(cassieEndpoint))
         await using (var connection = await source.OpenConnectionAsync(TestContext.Current.CancellationToken))
@@ -72,7 +70,7 @@ public sealed class PortiaXunitFixtureIntegrationTests
             _ = await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
         }
 
-        await using (var client = new FitzClient(new ClientConfig(new Uri(fitzEndpoint))))
+        await using (var client = new FitzClient(new ClientConfig(fitzEndpoint)))
         {
             await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(15)), TestContext.Current.CancellationToken);
             await using var write = await client.Kv.BeginAsync("kv://global/test/recovery", ct: TestContext.Current.CancellationToken);
@@ -81,8 +79,8 @@ public sealed class PortiaXunitFixtureIntegrationTests
         }
 
         // Act
-        await control.RestartAsync(ManagedTestEndpoints.Cassie, TestContext.Current.CancellationToken);
-        await control.RestartAsync(ManagedTestEndpoints.Fitz, TestContext.Current.CancellationToken);
+        await test.RestartCassieAsync(TestContext.Current.CancellationToken);
+        await test.RestartFitzAsync(TestContext.Current.CancellationToken);
         long count;
 
         await using (var source = new CassieDataSource(cassieEndpoint))
@@ -95,7 +93,7 @@ public sealed class PortiaXunitFixtureIntegrationTests
         }
 
         KvGetResult value;
-        await using (var client = new FitzClient(new ClientConfig(new Uri(fitzEndpoint))))
+        await using (var client = new FitzClient(new ClientConfig(fitzEndpoint)))
         {
             await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(15)), TestContext.Current.CancellationToken);
             await using var read = await client.Kv.BeginAsync("kv://global/test/recovery", ct: TestContext.Current.CancellationToken);
@@ -103,8 +101,7 @@ public sealed class PortiaXunitFixtureIntegrationTests
         }
 
         await test.DisposeAsync();
-        var afterReturn = await Record.ExceptionAsync(() => control.RestartAsync(ManagedTestEndpoints.Cassie,
-            TestContext.Current.CancellationToken).AsTask());
+        var afterReturn = await Record.ExceptionAsync(() => test.RestartCassieAsync(TestContext.Current.CancellationToken).AsTask());
 
         // Assert
         Assert.Equal(1L, count);
@@ -119,9 +116,9 @@ public sealed class PortiaXunitFixtureIntegrationTests
         // Arrange
         await using var fixture = new SingleFixture();
         await fixture.InitializeAsync();
-        await using var first = await fixture.CreateTestAsync("first", TestContext.Current.CancellationToken);
+        await using var first = await fixture.CreateTestAsync(TestContext.Current.CancellationToken);
 
-        await using (var source = new CassieDataSource(first.Endpoints[ManagedTestEndpoints.Cassie]))
+        await using (var source = new CassieDataSource(first.Endpoints.CassieConnectionString))
         await using (var connection = await source.OpenConnectionAsync(TestContext.Current.CancellationToken))
         await using (var command = connection.CreateCommand())
         {
@@ -131,7 +128,7 @@ public sealed class PortiaXunitFixtureIntegrationTests
             _ = await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
         }
 
-        await using (var client = new FitzClient(new ClientConfig(new Uri(first.Endpoints[ManagedTestEndpoints.Fitz]))))
+        await using (var client = new FitzClient(new ClientConfig(first.Endpoints.FitzEndpoint)))
         {
             await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(15)), TestContext.Current.CancellationToken);
             await using var write = await client.Kv.BeginAsync("kv://global/test/reuse", ct: TestContext.Current.CancellationToken);
@@ -141,15 +138,15 @@ public sealed class PortiaXunitFixtureIntegrationTests
 
         // Act
         await first.DisposeAsync();
-        await using var next = await fixture.CreateTestAsync("next", TestContext.Current.CancellationToken);
-        await using var nextSource = new CassieDataSource(next.Endpoints[ManagedTestEndpoints.Cassie]);
+        await using var next = await fixture.CreateTestAsync(TestContext.Current.CancellationToken);
+        await using var nextSource = new CassieDataSource(next.Endpoints.CassieConnectionString);
         await using var nextConnection = await nextSource.OpenConnectionAsync(TestContext.Current.CancellationToken);
         await using var nextCommand = nextConnection.CreateCommand();
         nextCommand.CommandText = "CREATE TABLE fixture_reuse (id BIGINT PRIMARY KEY)";
         _ = await nextCommand.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
         nextCommand.CommandText = "SELECT COUNT(*) FROM fixture_reuse";
         var count = await nextCommand.ExecuteScalarAsync(TestContext.Current.CancellationToken);
-        await using var nextClient = new FitzClient(new ClientConfig(new Uri(next.Endpoints[ManagedTestEndpoints.Fitz])));
+        await using var nextClient = new FitzClient(new ClientConfig(next.Endpoints.FitzEndpoint));
         await nextClient.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(15)), TestContext.Current.CancellationToken);
         await using var read = await nextClient.Kv.BeginAsync("kv://global/test/reuse", ct: TestContext.Current.CancellationToken);
         var value = await read.GetAsync(new byte[] { 1 }, TestContext.Current.CancellationToken);
@@ -192,9 +189,9 @@ public sealed class PortiaXunitFixtureIntegrationTests
         await fixture.InitializeAsync();
 
         // Act
-        await using var first = await fixture.CreateTestAsync("first", TestContext.Current.CancellationToken);
-        await using var second = await fixture.CreateTestAsync("second", TestContext.Current.CancellationToken);
-        await using var cassie = new CassieDataSource(first.Endpoints[ManagedTestEndpoints.Cassie]);
+        await using var first = await fixture.CreateTestAsync(TestContext.Current.CancellationToken);
+        await using var second = await fixture.CreateTestAsync(TestContext.Current.CancellationToken);
+        await using var cassie = new CassieDataSource(first.Endpoints.CassieConnectionString);
         await using var connection = await cassie.OpenConnectionAsync(TestContext.Current.CancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT 1";
@@ -203,7 +200,7 @@ public sealed class PortiaXunitFixtureIntegrationTests
         _ = await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
         command.CommandText = "INSERT INTO fixture_probe (id) VALUES (1)";
         _ = await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
-        await using var fitz = new FitzClient(new ClientConfig(new Uri(first.Endpoints[ManagedTestEndpoints.Fitz])));
+        await using var fitz = new FitzClient(new ClientConfig(first.Endpoints.FitzEndpoint));
         await fitz.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(15)), TestContext.Current.CancellationToken);
         await using (var write = await fitz.Kv.BeginAsync("kv://global/test/probe", ct: TestContext.Current.CancellationToken))
         {
@@ -211,22 +208,22 @@ public sealed class PortiaXunitFixtureIntegrationTests
             await write.CommitAsync(KvDurability.Sync, TestContext.Current.CancellationToken);
         }
 
-        await using var otherCassie = new CassieDataSource(second.Endpoints[ManagedTestEndpoints.Cassie]);
+        await using var otherCassie = new CassieDataSource(second.Endpoints.CassieConnectionString);
         await using var otherConnection = await otherCassie.OpenConnectionAsync(TestContext.Current.CancellationToken);
         await using var otherCommand = otherConnection.CreateCommand();
         otherCommand.CommandText = "CREATE TABLE fixture_probe (id BIGINT PRIMARY KEY)";
         _ = await otherCommand.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
         otherCommand.CommandText = "SELECT COUNT(*) FROM fixture_probe";
         var otherCount = await otherCommand.ExecuteScalarAsync(TestContext.Current.CancellationToken);
-        await using var otherFitz = new FitzClient(new ClientConfig(new Uri(second.Endpoints[ManagedTestEndpoints.Fitz])));
+        await using var otherFitz = new FitzClient(new ClientConfig(second.Endpoints.FitzEndpoint));
         await otherFitz.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(15)), TestContext.Current.CancellationToken);
         await using var read = await otherFitz.Kv.BeginAsync("kv://global/test/probe", ct: TestContext.Current.CancellationToken);
         var otherValue = await read.GetAsync(new byte[] { 1 }, TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal(1, Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture));
-        Assert.NotEqual(first.Endpoints[ManagedTestEndpoints.Cassie], second.Endpoints[ManagedTestEndpoints.Cassie]);
-        Assert.NotEqual(first.Endpoints[ManagedTestEndpoints.Fitz], second.Endpoints[ManagedTestEndpoints.Fitz]);
+        Assert.NotEqual(first.Endpoints.CassieConnectionString, second.Endpoints.CassieConnectionString);
+        Assert.NotEqual(first.Endpoints.FitzEndpoint, second.Endpoints.FitzEndpoint);
         Assert.Equal(0L, Convert.ToInt64(otherCount, System.Globalization.CultureInfo.InvariantCulture));
         Assert.Equal(KvNotFound.Instance, otherValue);
     }

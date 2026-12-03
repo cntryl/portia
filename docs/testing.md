@@ -18,39 +18,31 @@ EventAssert.Equal([new CriteriaRevised(["a", "b"])], scenario.PendingEvents);
 | A reactor | `ReactorScenario` | `ReactorRunner` over the given events, recording the requests it sends |
 | A store adapter | The conformance suites | See [Projectors and reactors](projectors-and-reactors.md#storage-implementations) |
 
-For real Cassie and Fitz services, see [parallel integration testing with xUnit v3](parallel-integration-testing.md)
-for shared fixtures, bounded leases, isolation, and cleanup.
+For real Cassie and Fitz, see [integration tests with xUnit v3](parallel-integration-testing.md).
 
-For a composition using `InMemoryEventStore`, `RunUntilIdleAsync` runs registered global workloads
-and the selected tenant workloads through their actual checkpoints until a full round processes no
-events. Stop hosted workers before using it:
+### Waiting for processors
+
+With an `InMemoryEventStore` composition and hosted workers stopped, run every global workload and
+the listed tenants' workloads until a full round processes nothing:
 
 ```csharp
-var result = await services.RunUntilIdleAsync(
-    [new TenantId("acme")],
-    new TestProcessorRunOptions { MaxPasses = 100, MaxEvents = 10_000 },
-    cancellationToken);
+await services.RunUntilIdleAsync([new TenantId("acme")], ct: cancellationToken);
 ```
 
-The event limit counts source events processed by each workload. A processor failure is surfaced
-instead of advancing progress on its behalf. The timeout depends on processors honoring cancellation;
-this helper does not manufacture a business outcome for an unresolved operation.
+A processor failure is thrown rather than skipped. `TestProcessorRunOptions` bounds passes, events,
+and time.
 
-For running hosted workers, capture a fence after the events to be observed have been committed,
-then wait for their registered checkpoints:
+With hosted workers running, capture a fence after committing the events, then wait for the
+checkpoints to reach it:
 
 ```csharp
 var fence = await services.CaptureFenceAsync([new TenantId("acme")], cancellationToken);
-await fence.WaitForAsync(TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(100), cancellationToken);
+await fence.WaitForAsync(ct: cancellationToken);
 ```
 
-The event reader must implement `IDomainEventCursorComparer`; Fitz and the in-memory reader do.
-The wait validates the captured target and checkpoint against the current source tail and uses the
-provider's cursor ordering. Its timeout relies on cooperative cancellation by the source and checkpoint
-providers. A fence covers events present at capture, not later events or the business outcomes of
-cross-aggregate choreography. Assert the authoritative outcome separately. Capture fails when it
-selects no processor identity, such as tenant workloads with no tenant passed, because an empty
-fence would complete without waiting.
+The wait defaults to 30 seconds. A fence covers events committed before capture, not business
+outcomes that a reactor resolves later; assert those directly. Capture fails if it selects no
+workload, because an empty fence would never wait.
 
 ## Aggregates
 
@@ -210,15 +202,6 @@ the committed event. The scenario's event cursors belong to that scenario's in-m
 Cancellation and processing failures propagate. A fake application repository does not gain rollback
 semantics from the scenario helper.
 
-Event-store conformance compares the original appended concrete payload and complete metadata
-against stream reads, stream-offset resumes, pattern reads, and every issued cursor resume. It also
-requires `InvalidEventCursorException`, and no other failure, for a malformed cursor, an unbound
-offset, a cursor issued for another area or scope, and a cursor issued by another store. When the
-probe's reset discards history, it requires the same failure for a cursor issued before the reset. Seeds
-include UTC timestamps, identities, correlation/causation, execution/actor attribution, and an audit
-record. These exercised round-trip, ordering, isolation, and append-conflict checks do not establish
-crash durability or atomicity under untested failure injection.
-
 ### Cancellation and finite request streams
 
 Pass a caller token to `When(request, cancellationToken)` for commands, queries, or streams.
@@ -244,21 +227,3 @@ The compiled [manual example](../smoke/Portia.ProjectionStore.PackageConsumer/Ma
 seeds 4,097 events, resumes both processors after the first 4,096, checks the final event, verifies
 an empty pass, and exercises cancellation. Run it with
 `dotnet run -c Release --project smoke/Portia.ProjectionStore.PackageConsumer`.
-CI also runs this example against freshly packed packages. Returned checkpoints are sufficient
-for this catch-up loop; no public pass-result API is needed.
-
-## Fitz Portia and Cassie integration
-
-Run the `CassieIntegration` category with both Compose services available, following
-[the integration setup](../CONTRIBUTING.md). The tests use the published `Cntryl.Cassie` 0.2.1 client
-against the `cassie:latest` image from `compose.yaml`. An application-owned `AccountRepository` derives from the library's
-`CassieProjectionRepository`, implements the public `IProjectionStore` contract, and returns simple
-`AccountReadModel` data. Hosted cases use `AddCassie` and `AddCassieProjection`.
-
-The shared `ProjectionStoreConformance` suite checks disposal rollback, atomic model/checkpoint
-commit, failed-commit rollback, stale writers, and generation/pattern isolation. The complete path
-appends real events to Fitz, projects them into Cassie, and queries through a new repository scope.
-It proves failed-handler rollback, resume without double increments, tenant and rebuild isolation,
-automatic hosted retry of transient results, and immediate terminal failure for permanent results.
-These are single-server SQL integration checks; crash durability, generation promotion, and graph,
-time-series, or vector index visibility require their own qualification.

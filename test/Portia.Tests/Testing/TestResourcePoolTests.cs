@@ -1,3 +1,5 @@
+using Cntryl.Portia.Testing.Xunit;
+
 namespace Cntryl.Portia;
 
 /// <summary>Verifies isolated resources can be shared by parallel test fixtures safely.</summary>

@@ -1,7 +1,5 @@
 #nullable enable
 Cntryl.Portia.Testing.Xunit.ManagedTestEndpoints
-const Cntryl.Portia.Testing.Xunit.ManagedTestEndpoints.Cassie = "cassie" -> string!
-const Cntryl.Portia.Testing.Xunit.ManagedTestEndpoints.Fitz = "fitz" -> string!
 Cntryl.Portia.Testing.Xunit.ManagedTestEndpoints.CassieConnectionString.get -> string!
 Cntryl.Portia.Testing.Xunit.ManagedTestEndpoints.FitzEndpoint.get -> System.Uri!
 Cntryl.Portia.Testing.Xunit.PortiaXunitFixture
@@ -13,5 +11,12 @@ virtual Cntryl.Portia.Testing.Xunit.PortiaXunitFixture.CassieImage.get -> string
 virtual Cntryl.Portia.Testing.Xunit.PortiaXunitFixture.FitzImage.get -> string!
 abstract Cntryl.Portia.Testing.Xunit.PortiaXunitFixture.ConfigureHost(Microsoft.Extensions.Hosting.IHostBuilder! builder, Cntryl.Portia.Testing.Xunit.ManagedTestEndpoints! endpoints) -> void
 Cntryl.Portia.Testing.Xunit.PortiaXunitFixture.InitializeAsync() -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.Testing.Xunit.PortiaXunitFixture.CreateTestAsync(string! holder, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.PortiaTestContext!>
 Cntryl.Portia.Testing.Xunit.PortiaXunitFixture.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.Xunit.PortiaTest.Services.get -> System.IServiceProvider!
+Cntryl.Portia.Testing.Xunit.PortiaTest.Endpoints.get -> Cntryl.Portia.Testing.Xunit.ManagedTestEndpoints!
+Cntryl.Portia.Testing.Xunit.PortiaTest.RestartCassieAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.Xunit.PortiaTest.RestartFitzAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.Xunit.PortiaTest.WaitForProcessorsAsync(System.Collections.Generic.IReadOnlyCollection<Cntryl.Portia.TenantId>? tenants = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.Xunit.PortiaTest.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.Xunit.PortiaTest
+Cntryl.Portia.Testing.Xunit.PortiaXunitFixture.CreateTestAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.Xunit.PortiaTest!>

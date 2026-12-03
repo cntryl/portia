@@ -1,40 +1,38 @@
-using System.Collections.ObjectModel;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
-namespace Cntryl.Portia.Testing;
+namespace Cntryl.Portia.Testing.Xunit;
 
 /// <summary>Owns the host and infrastructure provisioned for one test.</summary>
 /// <remarks>The factory creating an environment must clean up partial provisioning if it throws.
 /// The release callback must quarantine resources if reset or destruction fails.</remarks>
-public sealed class PortiaTestEnvironment
+sealed class PortiaTestEnvironment
 {
     readonly Func<ValueTask> _release;
 
     /// <summary>Transfers an unstarted host and its owned infrastructure to the fixture.</summary>
     /// <param name="host">The normally composed, unstarted application host.</param>
     /// <param name="release">Releases or destroys its test-owned infrastructure after the host stops.</param>
-    /// <param name="endpoints">Named connection information for this isolated environment.</param>
-    /// <param name="serviceControl">Optional controls for the test-owned services.</param>
+    /// <param name="endpoints">Connection information for this isolated environment.</param>
+    /// <param name="control">Restarts the services owned by this environment.</param>
     public PortiaTestEnvironment(
         IHost host,
         Func<ValueTask> release,
-        IReadOnlyDictionary<string, string>? endpoints = null,
-        ITestServiceControl? serviceControl = null
+        ManagedTestEndpoints? endpoints = null,
+        ManagedServiceLeaseControl? control = null
     )
     {
         Host = host ?? throw new ArgumentNullException(nameof(host));
         _release = release ?? throw new ArgumentNullException(nameof(release));
-        Endpoints = new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(
-            endpoints ?? new Dictionary<string, string>(), StringComparer.Ordinal));
-        ServiceControl = serviceControl;
+        Endpoints = endpoints;
+        Control = control;
     }
 
     internal IHost Host { get; }
 
-    internal IReadOnlyDictionary<string, string> Endpoints { get; }
+    internal ManagedTestEndpoints? Endpoints { get; }
 
-    internal ITestServiceControl? ServiceControl { get; }
+    internal ManagedServiceLeaseControl? Control { get; }
 
     internal ValueTask ReleaseAsync() => _release();
 }
@@ -43,7 +41,7 @@ public sealed class PortiaTestEnvironment
 /// <remarks>The environment factory configures the application's normal host and must clean up
 /// partial provisioning before throwing. Stop failures retain the resource and budget permit rather
 /// than returning a resource that may still have active workers.</remarks>
-public sealed class PortiaTestFixture : IAsyncDisposable
+sealed class PortiaTestFixture : IAsyncDisposable
 {
     readonly TestSuiteBudget _budget;
     readonly TimeSpan _timeout;
@@ -211,7 +209,7 @@ public sealed class PortiaTestFixture : IAsyncDisposable
 }
 
 /// <summary>A host service scope and its exclusive isolated test environment.</summary>
-public sealed class PortiaTestContext : IAsyncDisposable
+sealed class PortiaTestContext : IAsyncDisposable
 {
     readonly PortiaTestFixture _fixture;
     readonly PortiaTestEnvironment _environment;
@@ -231,11 +229,11 @@ public sealed class PortiaTestContext : IAsyncDisposable
     /// <summary>Gets the scoped application services for this test.</summary>
     public IServiceProvider Services => _scope.ServiceProvider;
 
-    /// <summary>Gets the named connection information for this isolated environment.</summary>
-    public IReadOnlyDictionary<string, string> Endpoints => _environment.Endpoints;
+    /// <summary>Gets the connection information for this isolated environment.</summary>
+    public ManagedTestEndpoints? Endpoints => _environment.Endpoints;
 
-    /// <summary>Gets the optional controls for the services owned by this test.</summary>
-    public ITestServiceControl? ServiceControl => _environment.ServiceControl;
+    /// <summary>Gets the restart control for the services owned by this test.</summary>
+    public ManagedServiceLeaseControl? Control => _environment.Control;
 
     /// <summary>Stops the host before releasing the environment and its concurrency permit.</summary>
     public ValueTask DisposeAsync()

@@ -78,28 +78,25 @@ public static class CassiePortiaBuilderExtensions
     /// <summary>Registers application-owned schema initialization and its dependencies.</summary>
     /// <param name="builder">The application's Portia composition.</param>
     /// <param name="name">The stable schema registration name.</param>
-    /// <param name="contract">A stable identity for the schema and all configuration that affects it.</param>
     /// <param name="initialize">Initializes application objects using services from the host scope.</param>
     /// <param name="dependencies">Schema registrations that must initialize first.</param>
     /// <returns>The same builder for further composition.</returns>
     public static PortiaBuilder AddCassieSchema(
         this PortiaBuilder builder,
         string name,
-        string contract,
         Func<IServiceProvider, CancellationToken, ValueTask> initialize,
         params string[] dependencies
     )
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        ArgumentException.ThrowIfNullOrWhiteSpace(contract);
         ArgumentNullException.ThrowIfNull(initialize);
         ArgumentNullException.ThrowIfNull(dependencies);
 
         foreach (var dependency in dependencies)
             ArgumentException.ThrowIfNullOrWhiteSpace(dependency);
 
-        builder.Services.AddSingleton(new CassieSchemaRegistration(name, contract, initialize, [.. dependencies]));
+        builder.Services.AddSingleton(new CassieSchemaRegistration(name, initialize, [.. dependencies]));
         return builder;
     }
 

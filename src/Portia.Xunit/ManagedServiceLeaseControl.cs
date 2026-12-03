@@ -1,6 +1,6 @@
 namespace Cntryl.Portia.Testing.Xunit;
 
-sealed class ManagedServiceLeaseControl(TestResourceLease<ManagedServicePair> lease, TimeSpan timeout) : ITestServiceControl
+sealed class ManagedServiceLeaseControl(TestResourceLease<ManagedServicePair> lease, TimeSpan timeout)
 {
     readonly Lock _gate = new();
     Task _tail = Task.CompletedTask;

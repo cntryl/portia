@@ -46,21 +46,6 @@ public sealed class CassieProjectionDatabase : IDisposable
 
     internal string CheckpointTable { get; }
 
-    internal async ValueTask UseInitializedMetadataAsync(CancellationToken ct)
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        await _initialization.WaitAsync(ct).ConfigureAwait(false);
-
-        try
-        {
-            _initialized = true;
-        }
-        finally
-        {
-            _initialization.Release();
-        }
-    }
-
     /// <summary>Creates the metadata table once and verifies that an existing table can hold Portia's metadata.</summary>
     /// <param name="ct">Cancels initialization or waiting for another initializer.</param>
     /// <returns>A task that completes once metadata can be used.</returns>
