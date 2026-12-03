@@ -15,13 +15,18 @@ public sealed class CassieProjectionDatabase : IDisposable
     /// <summary>Creates a shared projection database.</summary>
     /// <param name="dataSource">The application's Cassie data source.</param>
     /// <param name="checkpointTable">An unqualified metadata table name, using ASCII letters, digits, and underscores.</param>
+    /// <param name="writePolicy">The transaction durability declaration for projection writes.</param>
     public CassieProjectionDatabase(
         CassieDataSource dataSource,
-        string checkpointTable = "portia_projection_checkpoints"
+        string checkpointTable = "portia_projection_checkpoints",
+        CassieProjectionWritePolicy writePolicy = CassieProjectionWritePolicy.CassieDefault
     )
     {
         ArgumentNullException.ThrowIfNull(dataSource);
         ArgumentException.ThrowIfNullOrWhiteSpace(checkpointTable);
+
+        if (!Enum.IsDefined(writePolicy))
+            throw new ArgumentOutOfRangeException(nameof(writePolicy));
 
         if (checkpointTable.Length > 63 || !(char.IsAsciiLetter(checkpointTable[0]) || checkpointTable[0] == '_')
                                         || checkpointTable.Any(static c => !(char.IsAsciiLetterOrDigit(c) || c == '_')))
@@ -29,11 +34,15 @@ public sealed class CassieProjectionDatabase : IDisposable
                 nameof(checkpointTable));
 
         DataSource = dataSource;
+        WritePolicy = writePolicy;
         CheckpointTable = "\"" + checkpointTable + "\"";
     }
 
     /// <summary>Gets the borrowed native Cassie data source.</summary>
     public CassieDataSource DataSource { get; }
+
+    /// <summary>Gets the durability declaration used by projection transactions.</summary>
+    public CassieProjectionWritePolicy WritePolicy { get; }
 
     internal string CheckpointTable { get; }
 

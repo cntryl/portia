@@ -8,7 +8,7 @@ namespace Cntryl.Portia.Testing;
 ///     Stores ordered aggregate event histories in memory for tests.
 /// </summary>
 /// <param name="timeProvider">Provides the observation time for stream progress.</param>
-public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore, IDomainEventProgressReader
+public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore, IDomainEventProgressReader, IDomainEventCursorComparer
 {
     readonly TimeProvider _clock = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
     readonly Dictionary<(string Realm, string Area), ulong> _areaOffsets = [];
@@ -90,6 +90,17 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
         }
 
         return new BufferedAsyncEnumerable<DomainEventRecord>(readBuffer, ct);
+    }
+
+    /// <inheritdoc />
+    public int Compare(EventStreamPattern pattern, EventCursor left, EventCursor right)
+    {
+        ArgumentNullException.ThrowIfNull(pattern);
+
+        if (pattern.IsTenantTemplate)
+            throw new ArgumentException("Bind the source pattern's tenant before comparing cursors.", nameof(pattern));
+
+        return Decode(left, pattern.ToString()).CompareTo(Decode(right, pattern.ToString()));
     }
 
     /// <inheritdoc />

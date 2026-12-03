@@ -13,4 +13,7 @@ public sealed class CassiePasswordProviderOptions
 
     /// <summary>Gets the unqualified metadata table in the application's Cassie database.</summary>
     public string CheckpointTable { get; init; } = DefaultCheckpointTable;
+
+    /// <summary>Gets the transaction durability declaration for projection writes.</summary>
+    public CassieProjectionWritePolicy WritePolicy { get; init; } = CassieProjectionWritePolicy.CassieDefault;
 }

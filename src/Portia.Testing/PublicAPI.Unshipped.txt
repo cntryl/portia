@@ -1,5 +1,24 @@
 #nullable enable
+Cntryl.Portia.Testing.TestProcessorRunner
+Cntryl.Portia.Testing.TestProcessorRunOptions
+Cntryl.Portia.Testing.TestProcessorRunOptions.TestProcessorRunOptions() -> void
+Cntryl.Portia.Testing.TestProcessorRunOptions.MaxPasses.get -> int
+Cntryl.Portia.Testing.TestProcessorRunOptions.MaxPasses.set -> void
+Cntryl.Portia.Testing.TestProcessorRunOptions.MaxEvents.get -> int
+Cntryl.Portia.Testing.TestProcessorRunOptions.MaxEvents.set -> void
+Cntryl.Portia.Testing.TestProcessorRunOptions.Timeout.get -> System.TimeSpan
+Cntryl.Portia.Testing.TestProcessorRunOptions.Timeout.set -> void
+Cntryl.Portia.Testing.TestProcessorRunResult
+Cntryl.Portia.Testing.TestProcessorRunResult.Passes.get -> int
+Cntryl.Portia.Testing.TestProcessorRunResult.EventsProcessed.get -> int
 Cntryl.Portia.Testing.FakeObjectStorage.FakeObjectStorage(System.TimeProvider! timeProvider) -> void
 Cntryl.Portia.Testing.InMemoryEventStore.GetTailCursorAsync(Cntryl.Portia.EventStreamPattern! pattern, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.EventCursor>
 Cntryl.Portia.Testing.InMemoryEventStore.InMemoryEventStore(System.TimeProvider! timeProvider) -> void
 Cntryl.Portia.Testing.ReactorScenario.RunFromCheckpointAsync(Cntryl.Portia.Reactor! reactor, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+Cntryl.Portia.Testing.InMemoryEventStore.Compare(Cntryl.Portia.EventStreamPattern! pattern, Cntryl.Portia.EventCursor left, Cntryl.Portia.EventCursor right) -> int
+Cntryl.Portia.Testing.TestProcessorFence
+Cntryl.Portia.Testing.TestProcessorFenceExtensions
+static Cntryl.Portia.Testing.TestProcessorFenceExtensions.CaptureFenceAsync(this System.IServiceProvider! services, System.Collections.Generic.IReadOnlyCollection<Cntryl.Portia.TenantId>? tenants = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.TestProcessorFence!>
+static Cntryl.Portia.Testing.TestProcessorFence.CaptureAsync(System.IServiceProvider! services, System.Collections.Generic.IReadOnlyCollection<Cntryl.Portia.TenantId>? tenants = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.TestProcessorFence!>
+Cntryl.Portia.Testing.TestProcessorFence.WaitForAsync(System.TimeSpan? timeout = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+static Cntryl.Portia.Testing.TestProcessorRunner.RunUntilIdleAsync(this System.IServiceProvider! services, System.Collections.Generic.IReadOnlyCollection<Cntryl.Portia.TenantId>? tenants = null, Cntryl.Portia.Testing.TestProcessorRunOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.TestProcessorRunResult!>

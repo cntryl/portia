@@ -3,6 +3,39 @@ namespace Cntryl.Portia;
 /// <summary>Verifies that progress observations use the same scope counters as event reads.</summary>
 public sealed class InMemoryEventStoreProgressTests
 {
+    /// <summary>In-memory cursor ordering is numeric and scoped to the issuing store.</summary>
+    [Fact]
+    public void ShouldComparePositionsGivenBoundInMemoryCursors()
+    {
+        // Arrange
+        var store = new InMemoryEventStore();
+        var pattern = EventStreamPattern.ForPattern("test", "orders");
+        var earlier = store.CursorAt(pattern, 9);
+        var later = store.CursorAt(pattern, 10);
+
+        // Act
+        var ordering = ((IDomainEventCursorComparer)store).Compare(pattern, earlier, later);
+
+        // Assert
+        Assert.True(ordering < 0);
+    }
+
+    /// <summary>In-memory cursors from another store cannot be used to compare progress.</summary>
+    [Fact]
+    public void ShouldRejectForeignCursorGivenInMemoryComparison()
+    {
+        // Arrange
+        var store = new InMemoryEventStore();
+        var pattern = EventStreamPattern.ForPattern("test", "orders");
+        var foreign = new InMemoryEventStore().CursorAt(pattern, 1);
+
+        // Act
+        var error = Record.Exception(() => ((IDomainEventCursorComparer)store).Compare(pattern, foreign, EventCursor.Start));
+
+        // Assert
+        _ = Assert.IsType<InvalidEventCursorException>(error);
+    }
+
     /// <summary>Progress includes audits and other matching streams, while excluding other scopes.</summary>
     [Theory]
     [InlineData("orders", "one", 3UL)]

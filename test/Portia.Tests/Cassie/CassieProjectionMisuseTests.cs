@@ -68,7 +68,8 @@ public sealed partial class CassieProjectionMisuseTests
         _ = services.AddScoped(sp =>
             new ProbeRepository(sp.GetRequiredService<CassieProjectionDatabase>(), "SomethingElse"));
         _ = services.AddPortia().AddCassie(UnreachableServer)
-            .AddCassieProjection<ProbeProjector, ProbeRepository>("Probe", WorkloadScope.Global)
+            .AddCassieSchema("Probe", static (_, _) => ValueTask.CompletedTask)
+            .AddCassieProjection<ProbeProjector, ProbeRepository>("Probe", WorkloadScope.Global, "Probe")
             .AddWorkers().UseSingleProcessWorkloads();
 
         // Act

@@ -8,7 +8,7 @@ namespace Cntryl.Portia;
 /// <summary>
 ///     Persists aggregate event histories in Fitz streams.
 /// </summary>
-public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainEventProgressReader
+public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainEventProgressReader, IDomainEventCursorComparer
 {
     const ulong ReadPageSize = 1024;
     const ulong ProgressReadByteBudget = 256 * 1024;
@@ -255,6 +255,17 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                 return new DomainEventRecord(stream, ev, record.Offset, Cursor(pattern, checked(scopeOffset + 1)));
             },
             ct);
+    }
+
+    /// <inheritdoc />
+    public int Compare(EventStreamPattern pattern, EventCursor left, EventCursor right)
+    {
+        ArgumentNullException.ThrowIfNull(pattern);
+
+        if (pattern.IsTenantTemplate)
+            throw new ArgumentException("Bind the source pattern's tenant before comparing cursors.", nameof(pattern));
+
+        return FitzEventCursor.Decode(left, pattern.ToString()).CompareTo(FitzEventCursor.Decode(right, pattern.ToString()));
     }
 
     /// <inheritdoc />

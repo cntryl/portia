@@ -35,6 +35,10 @@
     <ProjectReference Include="../../src/Portia.Secrets.Aws/Portia.Secrets.Aws.csproj"/>
     <ProjectReference Include="../../src/Portia.Cassie/Portia.Cassie.csproj"/>
     <ProjectReference Include="../../src/Portia.Testing/Portia.Testing.csproj"/>
+    <ProjectReference Include="../../src/Portia.Testing.Xunit/Portia.Testing.Xunit.csproj"/>
+    <ProjectReference Include="../../src/Portia.Testing.Xunit.AspNetCore/Portia.Testing.Xunit.AspNetCore.csproj"/>
+    <ProjectReference Include="../Portia.Testing.Xunit.TestApp/Portia.Testing.Xunit.TestApp.csproj"/>
+    <ProjectReference Include="../Portia.Testing.Xunit.TestWorker/Portia.Testing.Xunit.TestWorker.csproj"/>
     <ProjectReference Include="../../src/Portia.Storage.Aws/Portia.Storage.Aws.csproj"/>
     <ProjectReference Include="../../src/Portia.Storage.Azure/Portia.Storage.Azure.csproj"/>
     <ProjectReference Include="../../src/Portia.Storage.Gcp/Portia.Storage.Gcp.csproj"/>

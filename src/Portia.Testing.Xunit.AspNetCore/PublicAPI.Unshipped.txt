@@ -1,0 +1,5 @@
+#nullable enable
+Cntryl.Portia.Testing.PortiaWebXunitFixture<TProgram>.PortiaWebXunitFixture() -> void
+Cntryl.Portia.Testing.PortiaWebXunitFixture<TProgram>
+Cntryl.Portia.Testing.PortiaWebTestExtensions
+static Cntryl.Portia.Testing.PortiaWebTestExtensions.CreateClient(this Cntryl.Portia.Testing.PortiaTest! test, System.Security.Claims.ClaimsPrincipal? user = null) -> System.Net.Http.HttpClient!

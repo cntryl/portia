@@ -63,3 +63,5 @@ static Cntryl.Portia.Generated.Json.Member<T>(System.Text.Json.Utf8JsonWriter! w
 Cntryl.Portia.AllowGetSideEffectsAttribute
 Cntryl.Portia.AllowGetSideEffectsAttribute.AllowGetSideEffectsAttribute() -> void
 Cntryl.Portia.IReadOnlyRequest
+Cntryl.Portia.IDomainEventCursorComparer
+Cntryl.Portia.IDomainEventCursorComparer.Compare(Cntryl.Portia.EventStreamPattern! pattern, Cntryl.Portia.EventCursor left, Cntryl.Portia.EventCursor right) -> int

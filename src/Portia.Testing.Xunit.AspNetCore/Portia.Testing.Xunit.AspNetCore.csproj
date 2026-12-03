@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>xUnit v3 HTTP testing for Portia: boots the real application on TestServer and sends requests as any user.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App"/>
+    <PackageReference Include="Microsoft.AspNetCore.TestHost"/>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Portia.Testing.Xunit/Portia.Testing.Xunit.csproj"/>
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Portia.Tests"/>
+  </ItemGroup>
+</Project>

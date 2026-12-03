@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>xUnit v3 fixtures for Portia: a fresh Cassie database per test, or the real application against isolated Cassie and Fitz services.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Testcontainers"/>
+    <PackageReference Include="xunit.v3.extensibility.core"/>
+    <PackageReference Include="Cntryl.Fitz.Core"/>
+    <PackageReference Include="Microsoft.Extensions.Hosting"/>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Portia.Cassie/Portia.Cassie.csproj"/>
+    <ProjectReference Include="../Portia.Testing/Portia.Testing.csproj"/>
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Portia.Tests"/>
+    <InternalsVisibleTo Include="Portia.Testing.Xunit.AspNetCore"/>
+  </ItemGroup>
+</Project>
