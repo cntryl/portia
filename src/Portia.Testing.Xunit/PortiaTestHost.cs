@@ -76,27 +76,26 @@ public sealed class PortiaTestHost : IAsyncDisposable
         try
         {
             await _shutdown.CancelAsync().ConfigureAwait(false);
-
-            // A startup failure is reported by StartHostAsync. Dispose the scope only if it was opened.
-            try
-            {
-                _ = await _starting.ConfigureAwait(false);
-            }
-            catch (Exception)
-            {
-            }
-
-            if (_starting.IsCompletedSuccessfully)
-                await _starting.Result.DisposeAsync().ConfigureAwait(false);
         }
         catch (Exception error)
         {
             failures.Add(error);
         }
 
+        AsyncServiceScope? scope = null;
+
         try
         {
-            await _entryPoint.StopAsync(_starting.IsCompletedSuccessfully).ConfigureAwait(false);
+            scope = await _starting.ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // StartHostAsync reports startup failures. There is no test scope to dispose.
+        }
+
+        try
+        {
+            await _entryPoint.StopAsync(scope).ConfigureAwait(false);
         }
         catch (Exception error)
         {

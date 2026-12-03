@@ -8,6 +8,7 @@ namespace Cntryl.Portia.Testing;
 sealed class EntryPointHost
 {
     readonly AbandonmentGuard _guard = new();
+    readonly EntryPointServices _services = new();
     readonly Task<IHost> _building;
     readonly Task _entryPoint;
     IHostApplicationLifetime? _lifetime;
@@ -25,6 +26,7 @@ sealed class EntryPointHost
                           {
                               var host = (IHostBuilder)builder;
                               configure(host);
+                              _ = host.UseServiceProviderFactory(_services);
                               _ = host.ConfigureServices(services => services.AddSingleton<IHostedService>(_guard));
                           },
                           entrypointCompleted: error =>
@@ -57,10 +59,15 @@ sealed class EntryPointHost
 
     internal void AbandonStartup() => _guard.Abandon();
 
-    internal async Task StopAsync(bool started)
+    internal async Task StopAsync(AsyncServiceScope? scope)
     {
+        var started = scope.HasValue;
         List<Exception> failures = [];
         var stoppedOnItsOwn = _entryPoint.IsCompleted || _applicationStopping.IsCancellationRequested;
+        var scopeDisposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        if (started)
+            _services.HoldRootUntilScopeDisposes(scopeDisposed.Task);
 
         try
         {
@@ -83,6 +90,24 @@ sealed class EntryPointHost
                 failures.Add(error);
         }
 
+        if (scope is { } opened)
+        {
+            try
+            {
+                // Scoped cleanup can depend on ApplicationStopping. Keep the root provider alive
+                // until the scope has drained, while allowing application shutdown to proceed.
+                await opened.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                failures.Add(error);
+            }
+            finally
+            {
+                scopeDisposed.TrySetResult();
+            }
+        }
+
         // Run/RunAsync disposes the host before the entry point returns. Never release the
         // environment before that return, including builds or hosted starts that ignored cancellation.
         try
@@ -96,6 +121,8 @@ sealed class EntryPointHost
                     ? "The application stopped before the test ended."
                     : "The application failed while stopping.", error));
         }
+
+        await _services.WaitForBackgroundServicesAsync().ConfigureAwait(false);
 
         if (started && stoppedOnItsOwn && failures.Count == 0)
             failures.Add(new InvalidOperationException("The application stopped before the test ended."));

@@ -1,4 +1,5 @@
 using Cntryl.Portia.Testing.FixtureWorker;
+using Microsoft.Extensions.Hosting;
 
 namespace Cntryl.Portia;
 
@@ -121,6 +122,92 @@ public sealed class PortiaAssemblyFixtureTests
         Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
+    /// <summary>The application receives its shutdown signal before the fixture waits for scoped disposal.</summary>
+    [Fact]
+    public async Task ShouldSignalShutdownGivenScopeWaitingForApplicationStopping()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = new PortiaXunitFixture();
+        await using var test = await fixture.CreateTestAsync(new PortiaTestOptions { UseFitz = false }, ct);
+        await using var worker = await test.StartHostAsync<Program>("worker", new PortiaHostOptions
+        {
+            ConfigureServices = services => services.AddScoped<StopAwareScope>()
+        }, ct);
+        var scope = worker.Services.GetRequiredService<StopAwareScope>();
+
+        // Act
+        Exception? error;
+
+        try
+        {
+            error = await Record.ExceptionAsync(() => worker.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2), ct));
+        }
+        finally
+        {
+            scope.Release.TrySetResult();
+        }
+
+        // Assert
+        Assert.Null(error);
+        Assert.True(scope.SawApplicationStopping);
+    }
+
+    /// <summary>Partial startup cancellation keeps the environment owned until already-started background work drains.</summary>
+    [Theory]
+    [InlineData(ServiceLifetime.Singleton)]
+    [InlineData(ServiceLifetime.Transient)]
+    public async Task ShouldRetainEnvironmentGivenCanceledStartupWithBackgroundDrain(ServiceLifetime lifetime)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var state = new BackgroundDrainState();
+        await using var fixture = new PortiaXunitFixture(1, TimeSpan.FromMinutes(1));
+        var selection = new PortiaTestOptions { UseFitz = false };
+        await using var test = await fixture.CreateTestAsync(selection, ct);
+        var options = new PortiaHostOptions
+        {
+            ConfigureServices = services =>
+            {
+                services.AddSingleton(state);
+                services.Add(ServiceDescriptor.Describe(typeof(IHostedService), typeof(DrainingBackgroundService), lifetime));
+                services.AddHostedService<PendingStartup>();
+            }
+        };
+        var starting = test.StartHostAsync<Program>("worker", options, cancel.Token).AsTask();
+
+        // Act
+        Exception? startup;
+        Exception? disposal;
+        Task<PortiaTest> next;
+        bool permitHeld;
+
+        try
+        {
+            await state.StartupPending.Task.WaitAsync(ct);
+            await state.BackgroundStarted.Task.WaitAsync(ct);
+            await cancel.CancelAsync();
+            startup = await Record.ExceptionAsync(() => starting.WaitAsync(ct));
+            await state.Draining.Task.WaitAsync(ct);
+            disposal = await Record.ExceptionAsync(() => test.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2), ct));
+            next = fixture.CreateTestAsync(selection, ct).AsTask();
+            permitHeld = !next.IsCompleted;
+        }
+        finally
+        {
+            state.ReleaseDrain.TrySetResult();
+        }
+
+        await state.Drained.Task.WaitAsync(ct);
+        await using var recovered = await next.WaitAsync(ct);
+
+        // Assert
+        _ = Assert.IsAssignableFrom<OperationCanceledException>(startup);
+        _ = Assert.IsType<TimeoutException>(disposal);
+        Assert.True(permitHeld);
+    }
+
     /// <summary>An independently stopped entry point reports its failure after relinquishing its host name.</summary>
     [Fact]
     public async Task ShouldReportExitGivenWorkerCrash()
@@ -134,7 +221,7 @@ public sealed class PortiaAssemblyFixtureTests
             Settings = new Dictionary<string, string> { ["TestWorker:FailAfterStart"] = "true" }
         }, ct);
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var registration = worker.Services.GetRequiredService<Microsoft.Extensions.Hosting.IHostApplicationLifetime>()
+        using var registration = worker.Services.GetRequiredService<IHostApplicationLifetime>()
             .ApplicationStopped.Register(() => stopped.TrySetResult());
         FailureTrigger.Fail.TrySetResult();
         await stopped.Task.WaitAsync(ct);
@@ -147,5 +234,58 @@ public sealed class PortiaAssemblyFixtureTests
         Assert.True(error is InvalidOperationException, error.ToString());
         Assert.Contains("stopped before the test ended", error.Message, StringComparison.Ordinal);
         await using var recovered = await test.StartHostAsync<Program>("worker", ct: ct);
+    }
+
+    sealed class StopAwareScope(IHostApplicationLifetime lifetime) : IAsyncDisposable
+    {
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal bool SawApplicationStopping { get; private set; }
+
+        public async ValueTask DisposeAsync()
+        {
+            var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var registration = lifetime.ApplicationStopping.Register(() => stopping.TrySetResult());
+            _ = await Task.WhenAny(stopping.Task, Release.Task);
+            SawApplicationStopping = lifetime.ApplicationStopping.IsCancellationRequested;
+        }
+    }
+
+    sealed class BackgroundDrainState
+    {
+        internal TaskCompletionSource StartupPending { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource BackgroundStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Draining { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource ReleaseDrain { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Drained { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    sealed class DrainingBackgroundService(BackgroundDrainState state) : BackgroundService
+    {
+        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        {
+            state.BackgroundStarted.TrySetResult();
+
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                state.Draining.TrySetResult();
+                await state.ReleaseDrain.Task;
+                state.Drained.TrySetResult();
+            }
+        }
+    }
+
+    sealed class PendingStartup(BackgroundDrainState state) : IHostedService
+    {
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            state.StartupPending.TrySetResult();
+            return Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }

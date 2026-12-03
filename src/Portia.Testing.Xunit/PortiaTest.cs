@@ -103,12 +103,6 @@ public sealed class PortiaTest : IAsyncDisposable
             var entryPoint = new EntryPointHost(assembly, settings.Select(static setting => $"--{setting.Key}={setting.Value}").ToArray(),
                 builder =>
                 {
-                    _ = builder.UseDefaultServiceProvider(provider =>
-                    {
-                        provider.ValidateScopes = true;
-                        provider.ValidateOnBuild = true;
-                    });
-
                     if (output is not null)
                         _ = builder.ConfigureLogging(logging => logging.AddProvider(new TestOutputLoggerProvider(output)));
 
