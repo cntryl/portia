@@ -1,7 +1,6 @@
 <Solution>
   <Folder Name="/bench/">
     <Project Path="bench/Portia.Benchmarks/Portia.Benchmarks.csproj"/>
-    <Project Path="bench/Portia.CassieQualification/Portia.CassieQualification.csproj"/>
     <Project Path="bench/Portia.CompilerBenchmarks/Portia.CompilerBenchmarks.csproj"/>
     <Project Path="bench/Portia.JsonCorpus/Portia.JsonCorpus.csproj"/>
   </Folder>
