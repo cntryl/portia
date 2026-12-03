@@ -92,13 +92,30 @@ sealed class OperationalSession(
         string kind,
         OperationalProcessingSettings settings,
         ProjectionCheckpoint? checkpoint,
-        CancellationToken ct
+        CancellationToken ct,
+        Func<Func<ValueTask<bool>>, CancellationToken, ValueTask<bool>>? runAttempt = null
     )
     {
         _target = target;
-        await RequiredAsync("ownership-acquisition", async () =>
+        Func<ValueTask<bool>> attempt = AcquireOnceAsync;
+        await RequiredAsync("ownership-acquisition", runAttempt is null ? attempt : () => runAttempt(attempt, ct), ct)
+            .ConfigureAwait(false);
+
+        async ValueTask<bool> AcquireOnceAsync()
         {
+            // The hosted caller might have queued for admission since RequiredAsync checked revocation.
+            ct.ThrowIfCancellationRequested();
             var prior = await store.ReadAsync(target, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+
+            // A previous exchange may have committed even though the provider lost its response.
+            // Keep the recovery sources captured before that exchange.
+            if (prior?.OwnerSession == _owner)
+            {
+                _state = prior;
+                return true;
+            }
+
             var cursor = checkpoint is { } loaded ? loaded.Cursor.Value : prior?.Checkpoint;
             var latest = prior is { Attempts.Count: > 0 } ? prior.Attempts[^1] : null;
             InterruptedSources = latest is { Outcome: OperationalAttemptOutcomes.Running or OperationalAttemptOutcomes.Interrupted }
@@ -150,7 +167,7 @@ sealed class OperationalSession(
 
             _state = next;
             return true;
-        }, ct).ConfigureAwait(false);
+        }
     }
 
     // Always reload native progress, including after commit acknowledgement or confirmation loss.
