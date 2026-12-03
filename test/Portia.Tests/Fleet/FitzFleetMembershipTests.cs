@@ -1,5 +1,3 @@
-using System.Reflection;
-
 namespace Cntryl.Portia;
 
 /// <summary>Verifies the argument contract of direct Fitz fleet membership.</summary>

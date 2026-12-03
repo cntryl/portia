@@ -551,9 +551,10 @@ public sealed partial class ComponentHostingTests
             _ = Interlocked.Increment(ref _subscriptionCount);
 
             if (FailSubscriptions)
+            {
                 return ValueTask.FromException<IDomainEventSubscription>(
                     new InvalidOperationException("Notification subscription failed."));
-
+            }
 
             _ = Subscribed.TrySetResult();
             return ValueTask.FromResult<IDomainEventSubscription>(new Subscription(this, _signals.Reader));

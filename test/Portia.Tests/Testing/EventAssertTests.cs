@@ -1,5 +1,3 @@
-using Cntryl.Portia.Testing;
-
 namespace Cntryl.Portia;
 
 /// <summary>Verifies structural comparisons for event payloads in aggregate scenarios.</summary>

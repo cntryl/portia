@@ -244,8 +244,10 @@ public sealed class FitzRequestQueueConsumer(
         void BeginDisposition()
         {
             if (Interlocked.CompareExchange(ref _dispositionStarted, 1, 0) != 0)
+            {
                 throw new InvalidOperationException(
                     "This reservation already has an acknowledgment or retry outcome in progress.");
+            }
         }
 
         static IRequest Validate(IRequestBase requestBase, RequestTransportCatalog catalog)

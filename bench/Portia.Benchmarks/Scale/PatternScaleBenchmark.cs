@@ -74,7 +74,9 @@ static class PatternScaleBenchmark
             await fitz.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(15)), stop.Token);
 
             if (options.Workers is not null)
+            {
                 await PatternScaleFleet.RunAsync(options, endpoint, broker, log, stop.Token);
+            }
             else if (options.Quota is { } quota)
             {
                 // A second connection shows whether the quota is per session or shared by the domain.
@@ -85,8 +87,10 @@ static class PatternScaleBenchmark
                 await log.WriteAsync("quota.second", await SubscriptionQuotaProbe.MeasureAsync(second, quota, stop.Token));
             }
             else
+            {
                 await MeasureAsync(fitz, meter, options, broker?.Container,
                     (options.Metrics ?? broker?.Metrics) is { } metrics ? new BrokerMetrics(metrics) : null, log, stop.Token);
+            }
 
             await log.WriteAsync("complete", new { });
             return 0;
@@ -320,7 +324,9 @@ static class PatternScaleBenchmark
             {
                 if (instrument.Meter.Name == PortiaTelemetry.SourceName && instrument.Name is
                         "portia.event_store.operation.duration" or "portia.workload.active" or "portia.worker.failure")
+                {
                     listener.EnableMeasurementEvents(instrument);
+                }
             };
             _listener.SetMeasurementEventCallback<double>((_, _, tags, _) =>
             {
@@ -436,7 +442,9 @@ sealed record PatternScaleOptions(
 
         if (options.Projectors is < 0 or > 1000 || options.Reactors is < 0 or > 1000 || options.Areas < 1 ||
             options.Tenants < 1)
+        {
             throw new ArgumentException("Use 0-1,000 projectors and reactors, at least one area and one tenant.");
+        }
 
         return options;
 

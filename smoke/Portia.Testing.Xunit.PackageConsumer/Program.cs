@@ -36,7 +36,9 @@ static class Examples
         var events = worker.Services.GetRequiredService<IEventStore>();
 
         if (graph)
+        {
             await ExampleEvents.AppendAsync(events, "example", "directory", new ExampleEvent("relationship"));
+        }
         else
         {
             await ExampleEvents.AppendAsync(events, "global", "rules", new ExampleEvent("global-rule"));
@@ -45,7 +47,9 @@ static class Examples
         }
 
         if (graph)
+        {
             await worker.WaitForProcessorAsync(new WorkloadIdentity("graph"));
+        }
         else
         {
             await worker.WaitForProcessorAsync(new WorkloadIdentity("global"));
@@ -90,8 +94,10 @@ static class Examples
         var count = await ada.GetStringAsync("/cases/count");
 
         if (rejected.StatusCode != HttpStatusCode.Unauthorized || accepted.StatusCode != HttpStatusCode.Accepted || count != "1")
+        {
             throw new InvalidOperationException(
                 $"Unexpected HTTP results: anonymous {rejected.StatusCode}, user {accepted.StatusCode}, projected {count}.");
+        }
 
         Console.WriteLine("HTTP packed consumer passed.");
     }

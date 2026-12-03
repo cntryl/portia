@@ -56,7 +56,9 @@ static class ScenarioExpectations
         if (observation.Lifecycle.Skip(index + 1)
                 .Any(entry => entry.Phase is LifecyclePhase.Guard or LifecyclePhase.Handler)
             || observation.Outcome.IsSuccess)
+        {
             return $"expected guard {guard.Name} to fail, but it passed";
+        }
 
         return kind is { } expected && observation.Outcome.Error!.Kind != expected
             ? $"expected guard {guard.Name} to fail with {expected}, but it failed with {observation.Outcome.Error.Kind}"

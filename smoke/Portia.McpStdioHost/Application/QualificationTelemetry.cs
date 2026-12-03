@@ -42,6 +42,7 @@ sealed class QualificationTelemetry(string directory)
             var measurements = new List<string>();
 
             foreach (var metric in _metrics)
+            {
                 foreach (ref readonly var point in metric.GetMetricPoints())
                 {
                     if (metric.Name is not ("portia.request.duration" or "portia.worker.failure"))
@@ -56,7 +57,7 @@ sealed class QualificationTelemetry(string directory)
                     measurements.Add(string.Join('\t', metric.Name, count.ToString(CultureInfo.InvariantCulture),
                         string.Join(',', tags)));
                 }
-
+            }
 
             await WriteAsync("metrics.tsv", measurements, ct);
         }

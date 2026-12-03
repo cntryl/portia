@@ -81,13 +81,17 @@ sealed class CassieTestCatalog(string connectionString, TimeSpan timeout) : IAsy
                     foreach (var graph in await ListAsync(source,
                                  "SELECT property_graph_schema, property_graph_name FROM information_schema.property_graphs", ct)
                                  .ConfigureAwait(false))
+                    {
                         await ExecuteAsync(source, "DROP PROPERTY GRAPH " + graph, ct).ConfigureAwait(false);
+                    }
 
                     foreach (var table in await ListAsync(source,
                                  "SELECT table_schema, table_name FROM information_schema.tables " +
                                  "WHERE table_schema NOT IN ('pg_catalog', 'information_schema') AND table_type = 'BASE TABLE'", ct)
                                  .ConfigureAwait(false))
+                    {
                         await ExecuteAsync(source, "DROP TABLE IF EXISTS " + table + " CASCADE", ct).ConfigureAwait(false);
+                    }
                 }
 
                 await ExecuteAsync(_admin, "DROP DATABASE " + name, ct).ConfigureAwait(false);

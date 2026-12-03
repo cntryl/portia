@@ -65,7 +65,9 @@ public static class PortiaHttpExtensions
 
                 if (context.ApplicationServices.GetRequiredService<IOptions<PortiaHttpOptions>>().Value.OpenApi
                     .RequireDescriptions)
+                {
                     PortiaOpenApiDescriptionCoverage.Validate(document);
+                }
 
                 return Task.CompletedTask;
             });
@@ -105,9 +107,10 @@ public static class PortiaHttpExtensions
         ArgumentNullException.ThrowIfNull(app);
 
         if (app.Services.GetService<PortiaOpenApiMarker>() is null)
+        {
             throw new InvalidOperationException(
                 "Writing Portia's OpenAPI YAML requires AddHttp() in the shared Portia application composition.");
-
+        }
 
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         var destination = Path.GetFullPath(path);

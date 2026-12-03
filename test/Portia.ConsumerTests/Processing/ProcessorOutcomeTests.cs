@@ -401,10 +401,14 @@ public sealed partial class ProcessorOutcomeTests
         Assert.Equal(ProjectionCheckpoint.Start, state.Checkpoint);
 
         if (projection)
+        {
             Assert.Equal([transactionCleanup, cleanup],
                 Assert.IsType<AggregateException>(failure.CleanupException).InnerExceptions);
+        }
         else
+        {
             Assert.Same(cleanup, failure.CleanupException);
+        }
     }
 
     [Theory]

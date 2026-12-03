@@ -21,7 +21,9 @@ public static partial class PortiaHttpBinding
 
         if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } feature &&
             (feature.MaxRequestBodySize is null || feature.MaxRequestBodySize > maximum))
+        {
             feature.MaxRequestBodySize = maximum;
+        }
 
         if (context.Items.ContainsKey(BodyLimitAppliedKey))
             return;
@@ -42,7 +44,9 @@ public static partial class PortiaHttpBinding
         {
             if (cause is HttpPayloadTooLargeException ||
                 cause is BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge })
+            {
                 return true;
+            }
         }
 
         return false;

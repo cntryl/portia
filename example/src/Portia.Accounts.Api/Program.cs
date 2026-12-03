@@ -2,7 +2,6 @@ using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Cntryl.Portia;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
 using OpenTelemetry.Trace;
 using Portia.Accounts;
@@ -18,8 +17,11 @@ var authentication = builder.Services.AddAuthentication(options =>
         options.DefaultScheme = AccountDemoAuthenticationHandler.SchemeName;
 });
 if (useDemoAuthentication)
+{
     authentication.AddScheme<AuthenticationSchemeOptions, AccountDemoAuthenticationHandler>(
         AccountDemoAuthenticationHandler.SchemeName, _ => { });
+}
+
 builder.Services.AddAuthorization();
 _ = builder.Services.AddPortia().AddHttp();
 

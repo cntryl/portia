@@ -5,7 +5,6 @@ using Cntryl.Portia.McpContracts;
 using Cntryl.Portia.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -60,6 +59,7 @@ if (args.Contains("--qualification", StringComparer.Ordinal))
     var ingressGate = new object();
 
     if (evidenceIndex >= 0)
+    {
         builder.Services.Configure<McpServerOptions>(options => options.Filters.Message.IncomingFilters.Add(next =>
             async (message, ct) =>
             {
@@ -73,6 +73,7 @@ if (args.Contains("--qualification", StringComparer.Ordinal))
                     File.AppendAllText(Path.Combine(args[evidenceIndex + 1], "ingress.tsv"), line + "\n");
                 await next(message, ct);
             }));
+    }
 
     _ = builder.Services.AddSingleton<IEventStore, InMemoryEventStore>();
     var qualification = QualifiedApplication.Add(builder.Services)
@@ -152,6 +153,7 @@ if (args.Contains("--qualification", StringComparer.Ordinal))
 
 var application = builder.Services.AddPortia().AddRequestHandler<StdioGreetingHandler>();
 if (args.Contains("--resource-only", StringComparer.Ordinal))
+{
     _ = application.AddMcpResource<StdioGreeting, string>("greetings://stdio/{name}",
         values => new StdioGreeting(values["name"]),
         options =>
@@ -159,7 +161,9 @@ if (args.Contains("--resource-only", StringComparer.Ordinal))
             options.Authenticated();
             options.AsText("text/plain", value => value);
         });
+}
 else if (args.Contains("--prompt-only", StringComparer.Ordinal))
+{
     _ = application.AddMcpPrompt<StdioGreeting, string>("stdio-greeting",
         values => new StdioGreeting(values["name"]),
         value => [new McpPromptMessage("user", value)],
@@ -168,8 +172,12 @@ else if (args.Contains("--prompt-only", StringComparer.Ordinal))
             options.Authenticated();
             options.Required("name");
         });
+}
 else
+{
     _ = application.AddMcpTool<StdioGreeting>();
+}
+
 _ = application.AddMcpStdio(options => options.UseLocalDevelopmentActor("stdio-test-actor"));
 await builder.Build().RunAsync();
 

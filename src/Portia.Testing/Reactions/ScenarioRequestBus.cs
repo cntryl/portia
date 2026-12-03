@@ -88,8 +88,9 @@ sealed class ScenarioRequestBus : IRequestBus
 
             if (_responses.TryGetValue(request.GetType(), out var response) ||
                 _defaultResponses.TryGetValue(typeof(TOut), out response))
+            {
                 return ValueTask.FromResult((Result<TOut>)response);
-
+            }
 
             throw Unscripted(request, nameof(ReactorScenario.RespondTo));
         }

@@ -218,8 +218,10 @@ public sealed class PortiaXunitFixture : IAsyncDisposable
     public ValueTask DisposeAsync()
     {
         lock (_gate)
+        {
             return new ValueTask((_disposal ??= DisposeCoreAsync(
                 Task.WhenAll(_hosted.DisposeAsync().AsTask(), _databases.DisposeAsync().AsTask()))).WaitAsync(_timeout));
+        }
     }
 
     async Task DisposeCoreAsync(Task quiescence)

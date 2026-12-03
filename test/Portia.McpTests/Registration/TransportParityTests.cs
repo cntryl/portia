@@ -4,7 +4,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Cntryl.Portia.McpContracts;
-using Cntryl.Portia.Testing;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
@@ -72,8 +71,10 @@ public sealed class TransportParityTests
         McpClient? client = null;
 
         if (transportName == "mcp-http")
+        {
             client = await McpClient.CreateAsync(new HttpClientTransport(new HttpClientTransportOptions
             { Endpoint = new Uri("http://localhost/mcp") }, http), cancellationToken: TestContext.Current.CancellationToken);
+        }
         else if (transportName == "mcp-stdio")
         {
             var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
@@ -204,8 +205,10 @@ public sealed class TransportParityTests
             var call = await client!.CallToolAsync("qualification.change", input, cancellationToken: token);
 
             if (call.IsError != true)
+            {
                 return (200,
                     call.StructuredContent!.Value.GetProperty("result").Deserialize(TypeInfo<QualifiedReply>()));
+            }
 
             Assert.DoesNotContain(call.Content.OfType<TextContentBlock>(),
                 content => content.Text.Contains("sensitive", StringComparison.Ordinal));
@@ -225,9 +228,11 @@ public sealed class TransportParityTests
 
 
             if (transportName == "rest")
+            {
                 return JsonSerializer.Deserialize(
                     await http.GetStringAsync($"/qualification?tenant={QualifiedObservations.Tenant}", token),
                     TypeInfo<QualifiedState>())!;
+            }
 
             var result = await client!.CallToolAsync("qualification.read", new Dictionary<string, object?>
             { ["tenant"] = QualifiedObservations.Tenant }, cancellationToken: token);

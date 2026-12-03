@@ -1,5 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-
 namespace Cntryl.Portia;
 
 /// <summary>A worker bounds how many workload passes run at once, so idle fan-out cannot flood the broker.</summary>

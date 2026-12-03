@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OpenApi;
 using Microsoft.OpenApi.Reader;
 
@@ -329,8 +328,10 @@ public sealed class OpenApiDescriptionTests
             options.OpenApi.DescribeMember("limit", "Shared limit.");
 
             if (scope is "type" or "endpoint")
+            {
                 options.OpenApi.DescribeSchema<OpenApiAnnotatedRequest>("Application request.",
                     d => d.Property(x => x.Limit, "Application limit."));
+            }
         }).AddRequestHandler<OpenApiAnnotatedHandler>();
         await using var app = builder.Build();
         _ = app.MapPortiaOpenApi();

@@ -16,7 +16,10 @@ public sealed class RunUntilIdleTests
             [Committed(new ValueChanged(1), aggregate, 1)], TestContext.Current.CancellationToken);
         await using (var batch = await target.BeginAsync(new ProjectionBatchContext(
             new CheckpointIdentity("test-projector", pattern), ProjectionCheckpoint.Start), TestContext.Current.CancellationToken))
+        {
             await batch.CommitAsync(new ProjectionCheckpoint(store.CursorAt(pattern, 2)), TestContext.Current.CancellationToken);
+        }
+
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
         _ = services.AddSingleton(new TestProjector(target));

@@ -1,5 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-
 namespace Cntryl.Portia;
 
 /// <summary>Exercises the hosted retry boundary when pass-scope cleanup throws.</summary>
@@ -84,13 +82,17 @@ public sealed class RetryAuditTests
 
         // Act
         if (operations)
+        {
             await WaitAsync(async () =>
                     descriptor.Runs >= 2 &&
                     (await journal!.ReadAsync(Target, TestContext.Current.CancellationToken)) is
                     { ConsecutiveFailures: 0 },
                 TestContext.Current.CancellationToken);
+        }
         else
+        {
             await WaitAsync(() => descriptor.Runs >= 2, TestContext.Current.CancellationToken);
+        }
 
         await worker.StopAsync(TestContext.Current.CancellationToken);
 

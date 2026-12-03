@@ -18,8 +18,9 @@ static class PortiaCrossOrigin
 
         if (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method) ||
             HttpMethods.IsOptions(request.Method) || HttpMethods.IsTrace(request.Method))
+        {
             return true;
-
+        }
 
         var fetchSite = request.Headers["Sec-Fetch-Site"];
 

@@ -130,7 +130,9 @@ public sealed class FitzOperationalStore : IOperationalStore, IOperationalReacti
                 || actual!.Attempts.SingleOrDefault(a => a.Id == attemptId) is not
                 { Outcome: OperationalAttemptOutcomes.Running } attempt
                 || attempt.OwnerSession != ownerSession || attempt.ExpectedCheckpoint != expectedCheckpoint)
+            {
                 return false;
+            }
 
             var stored = await tx.GetAsync(FitzKvCheckpoints.Key(identity), ct).ConfigureAwait(false);
             var checkpoint = stored is KvFound { Value: var storedBytes }
@@ -151,8 +153,10 @@ public sealed class FitzOperationalStore : IOperationalStore, IOperationalReacti
                                                          || receipt.ExpectedCheckpoint != expectedCheckpoint ||
                                                          !receipt.Sources.SequenceEqual(attempt.Sources)
                                                          || replacement.Settings != actual.Settings)
+            {
                 throw new ArgumentException("A reactor commit requires its matching completion receipt.",
                     nameof(replacement));
+            }
 
             await tx.PutAsync(FitzKvCheckpoints.Key(identity), FitzKvCheckpoints.Encode(
                     nextCheckpoint is null ? EventCursor.Start : new EventCursor(nextCheckpoint)), ct)
@@ -165,8 +169,10 @@ public sealed class FitzOperationalStore : IOperationalStore, IOperationalReacti
     static void ValidateRevision(OperationalProcessorState replacement, long expectedRevision)
     {
         if (replacement.Revision != checked(expectedRevision + 1))
+        {
             throw new ArgumentException("An operational transition must advance the revision exactly once.",
                 nameof(replacement));
+        }
     }
 
     static bool Matches(OperationalProcessorState? actual, long revision, Guid owner)

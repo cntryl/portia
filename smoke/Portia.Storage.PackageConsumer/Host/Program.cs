@@ -1,4 +1,3 @@
-using System.Reflection;
 using StorageSmoke.Contracts;
 
 using var s3 = new AmazonS3Client(

@@ -63,7 +63,9 @@ sealed class OperationalSession(
                     Outcome: OperationalAttemptOutcomes.Failed or OperationalAttemptOutcomes.Indeterminate,
                     CompletedAt: { } completed
                 } latest || latest.ExpectedCheckpoint != _state.Checkpoint)
+            {
                 return null;
+            }
 
             var settings = _state.Settings;
             return completed + WorkloadFailureBackoff.Delay(TimeSpan.FromTicks(settings.PollIntervalTicks),
@@ -79,8 +81,10 @@ sealed class OperationalSession(
         if (InterruptedSources is { Count: > 0 }
             || ActivePlan is { Action: RepairActions.Retry } retry &&
             _state.Repairs.Any(r => r.PlanId == retry.Id && r.Status == OperationalRepairStatuses.Running))
+        {
             throw new ProcessorFailureException(_target.Identity, checkpoint, ProcessorFailureStage.Reading,
                 error: RequestError.Validation("The original recovery source set is unavailable."));
+        }
     }
 
     internal async ValueTask AcquireAsync(
@@ -140,7 +144,9 @@ sealed class OperationalSession(
 
             if (!await store.CompareExchangeAsync(next, prior?.Revision ?? 0, prior?.OwnerSession ?? Guid.Empty, ct)
                     .ConfigureAwait(false))
+            {
                 return false;
+            }
 
             _state = next;
             return true;
@@ -186,7 +192,9 @@ sealed class OperationalSession(
 
         if (_repairPlan is { } active &&
             !_state.Repairs.Any(r => r.PlanId == active && r.Status == OperationalRepairStatuses.Running))
+        {
             _repairPlan = null;
+        }
 
         if (_repairPlan is { } running && !_state.Approvals.Any(a => a.PlanId == running
                                                                      && !a.Revoked && a.ExpiresAt > clock.GetUtcNow()))
@@ -276,8 +284,10 @@ sealed class OperationalSession(
         var expected = ActivePlan?.Sources ?? InterruptedSources;
 
         if (expected is { Count: > 0 } && !expected.SequenceEqual(sources))
+        {
             throw new ProcessorFailureException(_target.Identity, checkpoint, ProcessorFailureStage.Handling,
                 error: RequestError.Validation("The original recovery source set changed before invocation."));
+        }
 
         var id = Guid.NewGuid();
         var started = clock.GetUtcNow();
@@ -290,7 +300,9 @@ sealed class OperationalSession(
                 PortiaOperations.RequireApproval(state, planId, clock.GetUtcNow());
             }
             else if (state.Block is not null)
+            {
                 throw new InvalidOperationException("The processor is durably blocked.");
+            }
 
             // A durable start whose acknowledgement was lost is this same pending invocation.
             // Reconfirm it after reloading instead of appending its identity a second time.
@@ -301,7 +313,9 @@ sealed class OperationalSession(
                                                     existing.ExpectedCheckpoint != checkpoint.Cursor.Value
                                                     || existing.NextCheckpoint != sources[^1].NextCursor ||
                                                     !existing.Sources.SequenceEqual(sources))
+                {
                     throw new InvalidDataException("The persisted attempt start does not match this invocation.");
+                }
 
                 return state;
             }
@@ -347,7 +361,9 @@ sealed class OperationalSession(
 
             if (!await checkpoints.CommitAsync(replacement, state.Revision, _owner, id, expected.Cursor.Value,
                     next.Cursor.Value, ct).ConfigureAwait(false))
+            {
                 return false;
+            }
 
             _state = replacement;
             return true;

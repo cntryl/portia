@@ -31,8 +31,10 @@ sealed class UserlandSession(UserlandTarget target) : IProjectionStoreConformanc
 
     public IProjectionStore Store => this;
 
-    public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(CheckpointIdentity identity,
-        CancellationToken ct = default)
+    public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(
+        CheckpointIdentity identity,
+        CancellationToken ct = default
+    )
     {
         ct.ThrowIfCancellationRequested();
         return ValueTask.FromResult(target.Read(identity).Checkpoint);
@@ -42,10 +44,12 @@ sealed class UserlandSession(UserlandTarget target) : IProjectionStoreConformanc
     {
         ArgumentNullException.ThrowIfNull(context);
         ct.ThrowIfCancellationRequested();
+
         if (_active is not null)
         {
             throw new InvalidOperationException("Only one projection batch may be active in a repository session.");
         }
+
 
         _active = new UserlandBatch(this, target, context);
         return ValueTask.FromResult<IProjectionBatch>(_active);
@@ -131,17 +135,24 @@ sealed class UserlandTarget
     readonly object _gate = new();
     readonly Dictionary<CheckpointIdentity, State> _states = [];
 
-    internal void Commit(CheckpointIdentity identity, ProjectionCheckpoint expected,
-        ProjectionCheckpoint checkpoint, string? value, bool fail)
+    internal void Commit(
+        CheckpointIdentity identity,
+        ProjectionCheckpoint expected,
+        ProjectionCheckpoint checkpoint,
+        string? value,
+        bool fail
+    )
     {
         lock (_gate)
         {
             var current = _states.GetValueOrDefault(identity, State.Empty);
+
             if (current.Checkpoint != expected)
             {
                 throw new ProjectionConcurrencyException(
                     $"Projection '{identity.ComponentName}' no longer has checkpoint {expected.Cursor}.");
             }
+
 
             if (fail)
             {

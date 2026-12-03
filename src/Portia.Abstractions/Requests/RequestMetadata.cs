@@ -43,8 +43,10 @@ public sealed record RequestMetadata(Uuid RequestId, Uuid CorrelationId, Uuid? C
 
 
         if (identified.RequestId == Uuid.Empty)
+        {
             return new RequestError(RequestErrorKind.Validation,
                 "A typed operation identity is required and cannot be empty.");
+        }
 
         return metadata is not null && metadata.RequestId != identified.RequestId
             ? new RequestError(RequestErrorKind.Validation,

@@ -82,7 +82,9 @@ sealed record PortiaOpenApiEnrichment(
 
         if (metadata.ResultType is { } resultType && !metadata.JsonStream && !metadata.ServerSentEvents &&
             !metadata.NoContent && !endpoint.OfType<PortiaCreatedResponseMetadata>().Any())
+        {
             _ = responseTypes.TryAdd(200, resultType);
+        }
 
         foreach (var (status, type) in responseTypes)
         {
@@ -95,8 +97,10 @@ sealed record PortiaOpenApiEnrichment(
 
             foreach (var contentType in response.Content.Keys.Where(name =>
                          name == "application/json" || name.EndsWith("+json", StringComparison.OrdinalIgnoreCase)))
+            {
                 foreach (var example in examples)
                     Add(Response(status).Content![contentType], example);
+            }
         }
 
         foreach (var example in Responses)
@@ -110,14 +114,18 @@ sealed record PortiaOpenApiEnrichment(
                     : null;
 
             if (declared != example.Example.Type)
+            {
                 throw new InvalidOperationException(
                     $"Response example '{example.Example.Name}' must use the declared response type '{declared}'.");
+            }
 
             var response = Response(example.Status!.Value);
 
             if (response.Content?.TryGetValue(example.ContentType, out var media) != true || media is null)
+            {
                 throw new InvalidOperationException(
                     $"Response example '{example.Example.Name}' refers to undeclared content type '{example.ContentType}'.");
+            }
 
             Add(media, PortiaContractExamples.Resolve(json, contracts, example.Example, input: false));
         }
@@ -133,8 +141,10 @@ sealed record PortiaOpenApiEnrichment(
         foreach (var example in Requests)
         {
             if (requestType != example.Example.Type)
+            {
                 throw new InvalidOperationException(
                     $"Request example '{example.Example.Name}' must use the declared request type '{requestType}'.");
+            }
 
             AddRequest(PortiaContractExamples.Resolve(json, contracts, example.Example, input: true),
                 example.ContentType);
@@ -147,8 +157,10 @@ sealed record PortiaOpenApiEnrichment(
             if (!custom)
             {
                 if (value is not JsonObject obj)
+                {
                     throw new InvalidOperationException(
                         $"Request example '{example.Name}' requires an object for generated member binding.");
+                }
 
                 var body = new JsonObject();
                 var queries = endpoint.OfType<PortiaQueryMembers>().SingleOrDefault()?.Names ?? [];
@@ -200,8 +212,10 @@ sealed record PortiaOpenApiEnrichment(
 
 
             if (operation.RequestBody?.Content?.TryGetValue(contentType, out var media) != true || media is null)
+            {
                 throw new InvalidOperationException(
                     $"Request example '{example.Name}' refers to undeclared content type '{contentType}'.");
+            }
 
             Add(media, example with { Value = value });
         }
@@ -258,7 +272,9 @@ sealed record PortiaOpenApiEnrichment(
 
         if (fallback is JsonValue encoded && encoded.TryGetValue<string>(out var encodedName) &&
             string.Equals(encodedName, name, StringComparison.OrdinalIgnoreCase))
+        {
             return fallback.DeepClone();
+        }
 
         return JsonValue.Create(name);
     }

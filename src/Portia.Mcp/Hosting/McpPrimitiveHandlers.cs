@@ -136,7 +136,9 @@ static class McpPrimitiveHandlers
         var visible = new List<Resource>();
 
         foreach (var entry in services.GetRequiredService<McpPrimitiveCatalog>().FixedResourcesInOrder)
+        {
             if (await entry.VisibleAsync(services, actor, deadline.Token).ConfigureAwait(false))
+            {
                 visible.Add(new Resource
                 {
                     Name = entry.Name,
@@ -145,6 +147,8 @@ static class McpPrimitiveHandlers
                     Title = entry.Options.Title,
                     Description = entry.Options.Description
                 });
+            }
+        }
 
         return new ListResourcesResult
         {
@@ -166,7 +170,9 @@ static class McpPrimitiveHandlers
         var visible = new List<ResourceTemplate>();
 
         foreach (var entry in services.GetRequiredService<McpPrimitiveCatalog>().ResourceTemplates)
+        {
             if (await entry.VisibleAsync(services, actor, deadline.Token).ConfigureAwait(false))
+            {
                 visible.Add(new ResourceTemplate
                 {
                     Name = entry.Name,
@@ -175,6 +181,8 @@ static class McpPrimitiveHandlers
                     Title = entry.Options.Title,
                     Description = entry.Options.Description
                 });
+            }
+        }
 
         return new ListResourceTemplatesResult
         {
@@ -231,14 +239,18 @@ static class McpPrimitiveHandlers
         try
         {
             if (entry is null || values is null)
+            {
                 throw new McpRequestFailureException(
                     new RequestError(RequestErrorKind.Validation, "Resource unavailable."));
+            }
 
             var actor = await ActorAsync(call, deadline.Token).ConfigureAwait(false);
 
             if (!await entry.VisibleAsync(services, actor, deadline.Token).ConfigureAwait(false))
+            {
                 throw new McpRequestFailureException(
                     new RequestError(RequestErrorKind.Validation, "Resource unavailable."));
+            }
 
             var json = services.GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json);
             var result = await entry.ReadAsync(values, uri!, services, actor, json, deadline.Token)
@@ -253,8 +265,10 @@ static class McpPrimitiveHandlers
             });
 
             if (size > limits.MaxResultBytes)
+            {
                 throw new McpRequestFailureException(
                     new RequestError(RequestErrorKind.Validation, "Resource unavailable."));
+            }
 
             PortiaTelemetry.RecordOutcome(receive, true, null);
             return result;
@@ -307,7 +321,9 @@ static class McpPrimitiveHandlers
         var visible = new List<Prompt>();
 
         foreach (var entry in services.GetRequiredService<McpPrimitiveCatalog>().Prompts)
+        {
             if (await entry.VisibleAsync(services, actor, deadline.Token).ConfigureAwait(false))
+            {
                 visible.Add(new Prompt
                 {
                     Name = entry.Name,
@@ -321,6 +337,8 @@ static class McpPrimitiveHandlers
                             Description = entry.PromptOptions.ArgumentDescriptions[argument.Key]
                         }).ToArray()
                 });
+            }
+        }
 
         return new ListPromptsResult
         {
@@ -350,21 +368,27 @@ static class McpPrimitiveHandlers
         try
         {
             if (entry is null)
+            {
                 throw new McpRequestFailureException(
                     new RequestError(RequestErrorKind.Validation, "Prompt unavailable."));
+            }
 
             var actor = await ActorAsync(call, deadline.Token).ConfigureAwait(false);
 
             if (!await entry.VisibleAsync(services, actor, deadline.Token).ConfigureAwait(false))
+            {
                 throw new McpRequestFailureException(
                     new RequestError(RequestErrorKind.Validation, "Prompt unavailable."));
+            }
 
             var input = call.Params.Arguments ?? new Dictionary<string, JsonElement>(StringComparer.Ordinal);
 
             if (input.Any(argument => !entry.PromptOptions.Arguments.ContainsKey(argument.Key)) ||
                 entry.PromptOptions.Arguments.Any(argument => argument.Value && !input.ContainsKey(argument.Key)))
+            {
                 throw new McpRequestFailureException(
                     new RequestError(RequestErrorKind.Validation, "Prompt unavailable."));
+            }
 
             var values = new Dictionary<string, string>(StringComparer.Ordinal);
             long bytes = 0;
@@ -372,16 +396,20 @@ static class McpPrimitiveHandlers
             foreach (var argument in input)
             {
                 if (argument.Value.ValueKind != JsonValueKind.String)
+                {
                     throw new McpRequestFailureException(
                         new RequestError(RequestErrorKind.Validation, "Prompt unavailable."));
+                }
 
                 var value = argument.Value.GetString()!;
                 bytes += Encoding.UTF8.GetByteCount(argument.Key)
                          + Encoding.UTF8.GetByteCount(argument.Value.GetRawText()) + 4;
 
                 if (bytes > limits.MaxPromptArgumentBytes)
+                {
                     throw new McpRequestFailureException(
                         new RequestError(RequestErrorKind.Validation, "Prompt unavailable."));
+                }
 
                 values.Add(argument.Key, value);
             }
@@ -393,8 +421,10 @@ static class McpPrimitiveHandlers
                 : long.MaxValue);
 
             if (size > limits.MaxResultBytes)
+            {
                 throw new McpRequestFailureException(
                     new RequestError(RequestErrorKind.Validation, "Prompt unavailable."));
+            }
 
             PortiaTelemetry.RecordOutcome(receive, true, null);
             return result;

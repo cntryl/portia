@@ -1,7 +1,5 @@
 using System.Diagnostics;
 using Cntryl.Cassie.Connection;
-using Cntryl.Fitz;
-using Cntryl.Fitz.Domains.Kv;
 using Cntryl.Portia.Testing.FixtureApp;
 
 namespace Cntryl.Portia;

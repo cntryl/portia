@@ -1,5 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-
 namespace Cntryl.Portia;
 
 /// <summary>A hosted pass reads its checkpoint once, even when hosting loaded it before the pass.</summary>

@@ -80,7 +80,9 @@ public sealed class FeatureNamespaceKeywordSuppressor : DiagnosticSuppressor
         if (declared.Parent is not (BaseNamespaceDeclarationSyntax or QualifiedNameSyntax)
             || declared.FirstAncestorOrSelf<BaseNamespaceDeclarationSyntax>() is not { } declaration
             || !declaration.Name.Span.Contains(declared.Span))
+        {
             return null;
+        }
 
         var segments = new List<string>();
 

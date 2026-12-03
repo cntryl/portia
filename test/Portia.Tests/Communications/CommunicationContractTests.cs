@@ -78,7 +78,9 @@ public sealed class CommunicationContractTests
                      "person@example.com", "Secret subject", "Secret text", "Secret body",
                      "+15005550006", "not an address", "555-0100 secret"
                  })
+        {
             Assert.DoesNotContain(secret, printed, StringComparison.Ordinal);
+        }
 
         _ = Assert.IsType<ArgumentException>(invalidMail);
         _ = Assert.IsType<ArgumentException>(invalidSms);

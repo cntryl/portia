@@ -1,5 +1,4 @@
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 using ModelContextProtocol.AspNetCore;
 
 namespace Cntryl.Portia;
@@ -19,8 +18,10 @@ public static class PortiaMcpHttpApplicationExtensions
         ArgumentNullException.ThrowIfNull(application);
 
         if (!PortiaMcpApplicationExtensions.HasDeclarations(application.Services))
+        {
             throw new InvalidOperationException(
                 "AddMcpHttp requires at least one MCP declaration.");
+        }
 
         application.Services.AddAuthorization();
         var server = application.Services.AddMcpServer()

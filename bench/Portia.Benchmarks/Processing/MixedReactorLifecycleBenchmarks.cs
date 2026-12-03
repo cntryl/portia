@@ -1,5 +1,4 @@
 using System.Globalization;
-using BenchmarkDotNet.Attributes;
 using Cntryl.Portia.Testing;
 
 namespace Cntryl.Portia;
@@ -162,7 +161,9 @@ sealed class MixedReactorApplication
         if (checkpoint != expected || _store.Checkpoint != expected || _reader.ReadCount != count ||
             !_store.Order.SequenceEqual(values) || _store.Effects.Distinct().Count() != _store.Effects.Count ||
             _store.Commits != (count + _options.MaxBatchSize - 1) / _options.MaxBatchSize)
+        {
             throw new InvalidOperationException("Mixed reactor lost order, effects or authoritative progress.");
+        }
     }
 }
 
@@ -203,7 +204,9 @@ sealed class MixedReactionStore(bool asyncCheckpoint, bool awaitedEffect) : IPro
 
         if (context.CauseId != context.Source.Event.Metadata.EventId || !RequestActor.IsSystem(context.Actor) ||
             effect == Uuid.Empty || derived != (value % 3 == 1))
+        {
             throw new InvalidOperationException("Reaction lost causal/system context or derived handler selection.");
+        }
 
         Order.Add(value);
         Effects.Add(effect);
@@ -285,8 +288,10 @@ sealed partial class MixedBatchReactor(MixedReactionStore store)
     )
     {
         foreach (var context in contexts)
+        {
             await store.EffectAsync(context, CreateEffectId(context, "benchmark-effect"), context.Trigger.Value, false,
                 ct);
+        }
 
         return Result.Success;
     }
@@ -297,8 +302,10 @@ sealed partial class MixedBatchReactor(MixedReactionStore store)
     )
     {
         foreach (var context in contexts)
+        {
             await store.EffectAsync(context, CreateEffectId(context, "benchmark-effect"), context.Trigger.Value, true,
                 ct);
+        }
 
         return Result.Success;
     }

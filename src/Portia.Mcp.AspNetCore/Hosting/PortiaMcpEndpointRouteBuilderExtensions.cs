@@ -23,16 +23,20 @@ public static class PortiaMcpEndpointRouteBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(pattern);
 
         if (endpoints.ServiceProvider.GetService<PortiaMcpHttpMarker>() is null)
+        {
             throw new InvalidOperationException(
                 "MapPortiaMcp requires AddMcpHttp() in the shared Portia application composition.");
+        }
 
         _ = endpoints.ServiceProvider.GetRequiredService<IOptions<HttpServerTransportOptions>>().Value;
 
         if (!endpoints.ServiceProvider.GetServices<McpToolRegistration>().Any()
             && !endpoints.ServiceProvider.GetServices<McpResourceEntry>().Any()
             && !endpoints.ServiceProvider.GetServices<McpPromptEntry>().Any())
+        {
             throw new InvalidOperationException(
                 "MapPortiaMcp requires at least one MCP declaration.");
+        }
 
         var maximum = endpoints.ServiceProvider.GetService<IOptions<PortiaHttpOptions>>()?.Value.MaxJsonBodyBytes
                       ?? PortiaHttpOptions.DefaultMaxJsonBodyBytes;

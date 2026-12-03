@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using BenchmarkDotNet.Attributes;
 using Cntryl.Portia.Testing;
 
 namespace Cntryl.Portia;

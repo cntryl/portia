@@ -56,9 +56,10 @@ static class CancellationProbe
             var deadline = Task.Delay(TimeSpan.FromSeconds(5), timer.Token);
 
             if (await Task.WhenAny(pending, deadline).ConfigureAwait(false) == deadline)
+            {
                 return new("unresponsive", Stopwatch.GetElapsedTime(start).TotalMilliseconds,
                     "Request did not stop within five seconds; terminate this probe process before another trial.");
-
+            }
 
             await timer.CancelAsync().ConfigureAwait(false);
 
@@ -105,7 +106,9 @@ static class CancellationProbe
                 DisposeResources();
             }
             else
+            {
                 _ = DisposeWhenStoppedAsync(pending);
+            }
         }
 
         CancellationObservation CheckWorkspace(CancellationObservation observation)

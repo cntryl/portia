@@ -73,8 +73,9 @@ public sealed class AggregateOnHandlerAnalyzer : DiagnosticAnalyzer
             || context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol is not IMethodSymbol
                 method
             || !SymbolEqualityComparer.Default.Equals(method.OriginalDefinition, expectedMethod.OriginalDefinition))
+        {
             return;
-
+        }
 
         var argument = invocation.ArgumentList.Arguments[0].Expression;
 
@@ -111,7 +112,9 @@ public sealed class AggregateOnHandlerAnalyzer : DiagnosticAnalyzer
 
         if (FindDecision(handlerBody, context.SemanticModel, resultType, genericResultType,
                 context.CancellationToken) is { } decision)
+        {
             context.ReportDiagnostic(Diagnostic.Create(BusinessLogic, decision.GetLocation()));
+        }
     }
 
     static void AnalyzeMethod(
@@ -129,18 +132,23 @@ public sealed class AggregateOnHandlerAnalyzer : DiagnosticAnalyzer
             || syntax.ParameterList.Parameters[0].Modifiers.Any(static modifier =>
                 modifier.IsKind(SyntaxKind.RefKeyword) || modifier.IsKind(SyntaxKind.OutKeyword)
                 || modifier.IsKind(SyntaxKind.InKeyword)))
+        {
             return;
-
+        }
 
         if (context.SemanticModel.GetDeclaredSymbol(syntax, context.CancellationToken) is not IMethodSymbol method
             || syntax.Body is null && syntax.ExpressionBody is null)
+        {
             return;
+        }
 
         var handlerBody = (SyntaxNode?)syntax.Body ?? syntax.ExpressionBody!.Expression;
 
         if (FindDecision(handlerBody, context.SemanticModel, resultType, genericResultType,
                 context.CancellationToken) is { } decision)
+        {
             findings.TryAdd(method.OriginalDefinition, decision.GetLocation());
+        }
     }
 
     static SyntaxNode? FindDecision(

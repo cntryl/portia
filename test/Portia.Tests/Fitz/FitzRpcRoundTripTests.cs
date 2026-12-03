@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
-using Cntryl.Fitz;
 
 namespace Cntryl.Portia;
 

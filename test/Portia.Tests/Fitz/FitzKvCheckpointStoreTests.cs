@@ -142,15 +142,19 @@ public sealed class FitzKvCheckpointStoreTests
 
         // Act
         for (var index = 0; index < identities.Length; index++)
+        {
             await store.SaveAsync(identities[index], new ProjectionCheckpoint(
                 new EventCursor(((ulong)index + 1).ToString(CultureInfo.InvariantCulture))), TestContext.Current.CancellationToken);
+        }
 
         // Assert
         Assert.Equal(identities.Length, client.Committed.Count);
 
         for (var index = 0; index < identities.Length; index++)
+        {
             Assert.Equal(((ulong)index + 1).ToString(CultureInfo.InvariantCulture),
                 (await store.LoadAsync(identities[index], TestContext.Current.CancellationToken)).Cursor.ToString());
+        }
     }
 
     /// <summary>

@@ -52,9 +52,11 @@ public sealed class DomainEventCatalogGenerator : IIncrementalGenerator
         context.RegisterSourceOutput(catalogCalls, static (output, calls) =>
         {
             foreach (var call in calls.Where(call => call.Location is null))
+            {
                 output.ReportDiagnostic(Diagnostic.Create(
                     RegistrationCallInterceptorGenerator.UnsupportedRegistrationCallSite,
                     call.DiagnosticLocation.ToLocation(), CatalogMethodName));
+            }
         });
         var events = context.SyntaxProvider
             .CreateSyntaxProvider(
@@ -83,8 +85,10 @@ public sealed class DomainEventCatalogGenerator : IIncrementalGenerator
         context.RegisterSourceOutput(invalidDiscriminators, static (sourceContext, invalid) =>
         {
             foreach (var model in invalid)
+            {
                 sourceContext.ReportDiagnostic(Diagnostic.Create(InvalidDiscriminator, model.Location.ToLocation(),
                     model.TypeName));
+            }
         });
 
         var upcasters = context.SyntaxProvider
@@ -134,7 +138,9 @@ public sealed class DomainEventCatalogGenerator : IIncrementalGenerator
         if (context.SemanticModel.GetSymbolInfo(context.Node, ct).Symbol is not IMethodSymbol method
             || method.IsStatic || method.Parameters.Length != 0
             || !SymbolNames.Is(method.ContainingType, "Cntryl.Portia.DomainEventTypeCatalog"))
+        {
             return null;
+        }
 
         var location = context.Node is InvocationExpressionSyntax invocation
             ? context.SemanticModel.GetInterceptableLocation(invocation, ct)
@@ -221,8 +227,10 @@ public sealed class DomainEventCatalogGenerator : IIncrementalGenerator
             var original = declarations[0];
 
             foreach (var duplicate in declarations.Skip(1))
+            {
                 context.ReportDiagnostic(Diagnostic.Create(DuplicateDiscriminator, duplicate.Location.ToLocation(),
                     original.TypeName, duplicate.TypeName, group.Key.Name, group.Key.Version));
+            }
         }
     }
 
@@ -275,9 +283,11 @@ public sealed class DomainEventCatalogGenerator : IIncrementalGenerator
             .AppendLine("    {");
 
         foreach (var location in locations)
+        {
             builder.Append("        [global::System.Runtime.CompilerServices.InterceptsLocation(")
                 .Append(location.Version).Append(", ")
                 .Append(RequestTransportDiscovery.FormatStringLiteral(location.Data)).AppendLine(")]");
+        }
 
         builder.AppendLine(
                 "        public static global::Cntryl.Portia.DomainEventTypeCatalog Register(this global::Cntryl.Portia.DomainEventTypeCatalog catalog)")
@@ -318,8 +328,10 @@ public sealed class DomainEventCatalogGenerator : IIncrementalGenerator
             var (name, version) = GetSchemaIdentity(symbol);
 
             if (name is not null)
+            {
                 models.Add(new EventModel(GetTypeName(symbol), name, version,
                     DiagnosticLocation.From(syntax.GetLocation())));
+            }
         }
 
         return models.ToImmutable();

@@ -53,6 +53,7 @@ static class ManualBoundedPassExample
         {
             return;
         }
+
         throw new InvalidOperationException("Canceled manual pass did not propagate cancellation.");
     }
 

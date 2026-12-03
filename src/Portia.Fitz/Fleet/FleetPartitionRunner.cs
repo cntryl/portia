@@ -359,7 +359,9 @@ public sealed partial class FleetPartitionRunner(
                 WorkloadFailureException? failure;
 
                 if (run.StopAsync().IsCompleted)
+                {
                     failure = await ObserveCompletedAsync(run).ConfigureAwait(false);
+                }
                 else
                 {
                     // The workload can already be terminal while one of its cancellation callbacks is stuck.

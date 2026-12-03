@@ -10,7 +10,9 @@ using PortiaSmoke.ExternalContracts;
 var generatedCatalog = new DomainEventTypeCatalog().AddPortiaGeneratedDomainEvents();
 if (!generatedCatalog.TryResolve("smoke.catalog.changed", 1, out var catalogEvent)
     || catalogEvent != typeof(SmokeCatalogChanged))
+{
     throw new InvalidOperationException("The packed generated event catalog did not resolve its declared event.");
+}
 
 var scenario = new ProjectorScenario().Given(new SmokeCatalogChanged(), new SmokeCatalogConfirmed());
 var source = EventStreamPattern.ForPattern("smoke", "catalog");
@@ -25,8 +27,10 @@ _ = builder.Services.AddPortia().ConfigureJson(options =>
         options.TypeInfoResolver = PortiaJsonMetadata.Resolver.WithAddedModifier(static info =>
         {
             if (info.Type == typeof(SmokeBinding))
+            {
                 foreach (var property in info.Properties)
                     property.Name = "wire_" + property.Name;
+            }
         });
     })
     .AddExample("external", new App_A.FirstPayload("example"), use: PortiaContractUse.Output)
@@ -110,7 +114,9 @@ var secondType = jsonOptions.GetTypeInfo<App.SecondPayload>();
 
 if (JsonSerializer.Serialize(new App_A.FirstPayload("contracts"), firstType) != "{\"value\":\"contracts\"}"
     || JsonSerializer.Deserialize("{\"value\":42}", secondType)?.Value != 42)
+{
     throw new InvalidOperationException("Referenced JSON context composition failed.");
+}
 
 var yamlPath = Path.Combine(Path.GetTempPath(), $"portia-native-openapi-{Guid.NewGuid():N}.yml");
 string exportedYaml;
@@ -138,7 +144,9 @@ using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
 
         if (create.StatusCode != expected || create.Headers.Location?.OriginalString != "/native/resources/1" ||
             (await create.Content.ReadAsStringAsync()).Length != 0)
+        {
             throw new InvalidOperationException($"Unexpected bodyless create response: {(int)create.StatusCode}.");
+        }
     }
 
     using var replaceBody = new StringContent("{}", Encoding.UTF8, "application/json");
@@ -146,13 +154,17 @@ using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
 
     if (replace.StatusCode != HttpStatusCode.NoContent || replace.Headers.Location?.OriginalString != "/native/resources/1" ||
         (await replace.Content.ReadAsStringAsync()).Length != 0)
+    {
         throw new InvalidOperationException($"Unexpected bodyless replace response: {(int)replace.StatusCode}.");
+    }
 
     using var quote = await client.GetAsync("/smoke-quotes/1.0000000000000000000000000001");
 
     if (quote.StatusCode != HttpStatusCode.OK ||
         await quote.Content.ReadAsStringAsync() != "\"1.0000000000000000000000000001\"")
+    {
         throw new InvalidOperationException("Native decimal string lost precision.");
+    }
 
     using var rounded = await client.GetAsync("/smoke-quotes/1.00000000000000000000000000001");
 
@@ -205,7 +217,9 @@ using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
         payload.RootElement.GetProperty("empty_count").ValueKind != JsonValueKind.Null ||
         payload.RootElement.GetProperty("variant").GetProperty("kind").GetString() != "names" ||
         payload.RootElement.GetProperty("variant").GetProperty("names")[0].GetString() != "native-aot")
+    {
         throw new InvalidOperationException($"Unexpected response: {response}");
+    }
 
     // Describing an endpoint is the part of the OpenAPI path most easily lost to an AOT-motivated
     // change, so the native run proves the document still names the mapping, not just that the
@@ -238,7 +252,9 @@ using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
         externalSchema.GetProperty("title").GetString() != "Referenced payload title" ||
         externalSchema.GetProperty("examples")[0].GetProperty("value").GetString() != "example" ||
         externalSchema.GetProperty("properties").GetProperty("value").GetProperty("description").GetString() != "Referenced value.")
+    {
         throw new InvalidOperationException("Native OpenAPI lost descriptions exported by a referenced context factory.");
+    }
 
     var schema = openApi.RootElement.GetProperty("paths").GetProperty("/smoke").GetProperty("get")
         .GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json")
@@ -249,7 +265,9 @@ using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
     if (components.GetProperty(schemaId).GetProperty("description").GetString() != "Native payload." ||
         properties.GetProperty("display_name").GetProperty("description").GetString() != "Display name." ||
         bindingProperties.GetProperty("wire_a").GetProperty("description").GetString() != "First value.")
+    {
         throw new InvalidOperationException("Native descriptions lost CLR member identity.");
+    }
 
     if (!properties.TryGetProperty("display_name", out _) || properties.TryGetProperty("displayName", out _))
         throw new InvalidOperationException($"Portia schema does not match its JSON contract: {document}");
@@ -268,7 +286,9 @@ using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
 
     if (!HasSchemaType(groups, "object") || groups.TryGetProperty("items", out _) ||
         !HasSchemaType(groupValues, "array") || !HasSchemaType(ResolveSchema(groupValues.GetProperty("items"), components), "string"))
+    {
         throw new InvalidOperationException($"Converted dictionary values are not typed arrays: {document}");
+    }
 
     foreach (var name in new[] { "count", "empty_count" })
     {
@@ -285,7 +305,9 @@ using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
 
     if (!HasSchemaType(variantNames, "array") || HasSchemaType(variantNames, "null") ||
         !HasSchemaType(ResolveSchema(variantNames.GetProperty("items"), components), "string"))
+    {
         throw new InvalidOperationException($"Polymorphic converted property is not a typed array: {document}");
+    }
 
     var recursiveId = properties.GetProperty("next_node").GetProperty("properties").GetProperty("next_node").GetProperty("$ref").GetString()!.Split('/')[^1];
 
@@ -304,7 +326,9 @@ using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
 
         if (createResponse.TryGetProperty("content", out _) ||
             !createResponse.GetProperty("headers").TryGetProperty("Location", out _))
+        {
             throw new InvalidOperationException($"Unexpected bodyless create OpenAPI response: {createResponse}.");
+        }
     }
 
     var uploadOperation = openApi.RootElement.GetProperty("paths").GetProperty("/smoke-upload").GetProperty("post");
@@ -317,7 +341,9 @@ using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
         uploadRequestSchema.GetProperty("format").GetString() != "binary" ||
         uploadResponseSchema.GetProperty("type").GetString() != "string" ||
         uploadResponseSchema.GetProperty("format").GetString() != "binary")
+    {
         throw new InvalidOperationException($"Custom stream schemas are not binary: {document}");
+    }
 
     using var content = new StreamContent(new MemoryStream([1, 2, 3, 4], writable: false));
     content.Headers.ContentType = new("application/octet-stream");
@@ -351,8 +377,10 @@ using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
         using var rejection = await client.SendAsync(crossOrigin);
 
         if (rejection.StatusCode != expected)
+        {
             throw new InvalidOperationException(
                 $"Cross-origin upload from {origin} returned {(int)rejection.StatusCode}, expected {(int)expected}.");
+        }
     }
 }
 

@@ -104,8 +104,10 @@ public sealed class MultiTenantRunner
                     if (cursor is not null)
                     {
                         await foreach (var change in cursor.ReadAsync(ct).WithCancellation(ct).ConfigureAwait(false))
+                        {
                             await ApplyChangeAsync(change, onTenantStarted, onTenantStopped, active, ct)
                                 .ConfigureAwait(false);
+                        }
                     }
                     else
                     {

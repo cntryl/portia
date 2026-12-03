@@ -9,7 +9,5 @@ global using System.Threading;
 global using System.Threading.Tasks;
 global using Amazon.S3;
 global using Amazon.S3.Model;
-global using Cntryl.Portia;
-global using Cntryl.Portia.Storage;
 global using Microsoft.AspNetCore.DataProtection;
 global using Microsoft.Extensions.DependencyInjection;

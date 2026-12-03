@@ -37,7 +37,9 @@ public static class PortiaMcpApplicationExtensions
 
         if (System.Text.Encoding.UTF8.GetByteCount(uriTemplate) >
             (configuredLimits?.MaxResourceUriBytes ?? new McpLimits().MaxResourceUriBytes))
+        {
             throw new ArgumentException("Resource URI template exceeds the configured URI limit.", nameof(uriTemplate));
+        }
 
         var options = new McpResourceOptions<TOut>();
         configure(options);
@@ -121,13 +123,17 @@ public static class PortiaMcpApplicationExtensions
         if (proposed.MaxResourceUriBytes <= 0 || proposed.MaxPromptArgumentBytes <= 0 ||
             proposed.MaxPromptMessages <= 0 || proposed.MaxResultBytes <= 0 ||
             proposed.OperationDeadline <= TimeSpan.Zero)
+        {
             throw new ArgumentOutOfRangeException(nameof(configure), "MCP limits must be positive.");
+        }
 
         if (PrimitiveCatalogs.TryGetValue(application, out var catalog) &&
             catalog.Resources.Any(resource =>
                 Encoding.UTF8.GetByteCount(resource.Template) > proposed.MaxResourceUriBytes))
+        {
             throw new ArgumentOutOfRangeException(nameof(configure),
                 "The MCP resource URI limit is shorter than a registered resource URI template.");
+        }
 
         if (existing is not null)
             CopyLimits(proposed, existing);
@@ -215,8 +221,10 @@ public static class PortiaMcpApplicationExtensions
 
 
             if (catalog.Names.TryGetValue(registration.Name, out var owner))
+            {
                 throw new InvalidOperationException(
                     $"MCP tool name '{registration.Name}' is already owned by request '{owner}'.");
+            }
 
             catalog.Registrations.Add(registration.RequestType, registration);
             catalog.Names.Add(registration.Name, registration.RequestType);
@@ -243,14 +251,17 @@ public static class PortiaMcpApplicationExtensions
         configure?.Invoke(new McpStdioOptions(application.Services));
 
         if (!HasDeclarations(application.Services))
+        {
             throw new InvalidOperationException(
                 "AddMcpStdio requires at least one MCP declaration.");
-
+        }
 
         if (!application.Services.Any(service => service.ServiceType == typeof(IMcpActorProvider)))
+        {
             throw new InvalidOperationException(
                 "AddMcpStdio requires an explicit actor policy. Configure UseActorProvider<TProvider>() "
                 + "or UseLocalDevelopmentActor().");
+        }
 
         application.Services.Configure<ConsoleLoggerOptions>(options =>
             options.LogToStandardErrorThreshold = LogLevel.Trace);

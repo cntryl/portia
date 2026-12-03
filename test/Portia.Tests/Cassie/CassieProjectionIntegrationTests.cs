@@ -41,8 +41,10 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
         DomainEvent[] changes = [new ValueChanged(500), new ValueIncremented(125)];
 
         for (var i = 0; i < changes.Length; i++)
+        {
             changes[i].AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), account, (ulong)i + 1,
                 DateTimeOffset.UtcNow));
+        }
 
         await events.AppendAsync(new EventStreamAddress(realm, "accounts", account.ToString()), 0, changes, TestContext.Current.CancellationToken);
 
@@ -107,8 +109,10 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
         DomainEvent[] changes = [new ValueChanged(500), new ValueIncremented(125)];
 
         for (var i = 0; i < changes.Length; i++)
+        {
             changes[i].AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), account, (ulong)i + 1,
                 DateTimeOffset.UtcNow));
+        }
 
         await events.AppendAsync(new EventStreamAddress(identity.Pattern.Realm, "accounts", account.ToString()), 0,
             changes, TestContext.Current.CancellationToken);
@@ -441,8 +445,10 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
         static void Bind(System.Data.Common.DbCommand command, params (string Name, object Value)[] parameters)
         {
             foreach (var parameter in parameters)
+            {
                 _ = command.Parameters.Add(new CassieParameter
                 { ParameterName = parameter.Name, Value = parameter.Value });
+            }
         }
 
         sealed class ObservedBatch(IProjectionBatch batch, AccountRepository repository) : IProjectionBatch

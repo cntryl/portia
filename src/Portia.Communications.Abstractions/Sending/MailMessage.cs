@@ -32,9 +32,10 @@ public sealed class MailMessage
             throw new ArgumentException("An email recipient is not a valid address.", nameof(to));
 
         if (string.IsNullOrWhiteSpace(subject) || subject.Length > 998 || subject.Any(char.IsControl))
+        {
             throw new ArgumentException("An email subject must be one nonblank line of at most 998 characters.",
                 nameof(subject));
-
+        }
 
         if (string.IsNullOrWhiteSpace(text))
             throw new ArgumentException("An email needs a nonblank plain-text body.", nameof(text));
@@ -94,8 +95,10 @@ public sealed class MailMessage
             var totalBytes = attachments.Sum(static attachment => (long)attachment.Content.Length);
 
             if (totalBytes > MaximumAttachmentBytes)
+            {
                 throw new ArgumentException($"Combined attachment content must not exceed {MaximumAttachmentBytes} bytes.",
                     nameof(value));
+            }
 
             field = Array.AsReadOnly(attachments);
         }
@@ -136,8 +139,10 @@ public sealed class SmsMessage
 
 
         if (string.IsNullOrWhiteSpace(body) || body.Length > MaximumBodyLength)
+        {
             throw new ArgumentException($"An SMS body must be 1-{MaximumBodyLength} nonblank characters.",
                 nameof(body));
+        }
 
         To = to;
         Body = body;

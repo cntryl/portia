@@ -1,6 +1,5 @@
 using System.Security.Claims;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Cntryl.Portia;
 using Microsoft.Extensions.Logging.Abstractions;
 using ModelContextProtocol.Client;
@@ -46,10 +45,16 @@ if (!tools.Any(tool => tool.Name == "greetings.read"))
 var describedTool = tools.Single(tool => tool.Name == "greetings.read").ProtocolTool;
 if (describedTool.Description != "Reads an attributed greeting." ||
     describedTool.InputSchema.GetProperty("properties").GetProperty("name").GetProperty("description").GetString() != "Greeting recipient.")
+{
     throw new InvalidOperationException("The packed native MCP tool lost standard Description attributes.");
+}
+
 if (describedTool.InputSchema.GetProperty("examples")[0].GetProperty("name").GetString() != "example" ||
     describedTool.InputSchema.GetProperty("properties").GetProperty("name").GetProperty("minLength").GetInt32() != 1)
+{
     throw new InvalidOperationException("Native MCP lost shared examples or compiled value constraints.");
+}
+
 var invalid = await client.CallToolAsync("greetings.read", new Dictionary<string, object?> { ["name"] = "  " });
 if (invalid.IsError != true)
     throw new InvalidOperationException("Native MCP accepted a value rejected by Required.");
@@ -62,11 +67,17 @@ if (result.IsError == true || result.StructuredContent?.GetProperty("result").Ge
 var resource = await client.ReadResourceAsync("greetings://local/native-aot");
 if (resource.Contents.Single() is not ModelContextProtocol.Protocol.TextResourceContents resourceText ||
     resourceText.Text != "Hello, native-aot.")
+{
     throw new InvalidOperationException("Unexpected MCP resource result.");
+}
+
 var prompt = await client.GetPromptAsync("greeting", new Dictionary<string, object?> { ["name"] = "native-aot" });
 if (prompt.Messages.Single().Content is not ModelContextProtocol.Protocol.TextContentBlock promptText ||
     promptText.Text != "Hello, native-aot.")
+{
     throw new InvalidOperationException("Unexpected MCP prompt result.");
+}
+
 await using var adminTransport = new HttpClientTransport(new HttpClientTransportOptions
 {
     Endpoint = new Uri(new Uri(app.Urls.Single()), "/admin/mcp")

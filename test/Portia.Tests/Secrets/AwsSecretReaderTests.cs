@@ -1,15 +1,9 @@
-using System;
-using System.IO;
-using System.Threading;
-using System.Threading.Tasks;
 using Amazon;
 using Amazon.Runtime;
 using Amazon.SecretsManager;
 using Amazon.SecretsManager.Model;
 using Cntryl.Portia.Secrets;
 using Cntryl.Portia.Secrets.Aws;
-using Microsoft.Extensions.DependencyInjection;
-using Xunit;
 
 namespace Cntryl.Portia.Tests.Secrets;
 

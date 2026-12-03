@@ -214,7 +214,9 @@ public sealed class InMemoryEventStoreTests
         // Act
         await foreach (var record in store.ReadAsync(pattern, store.CursorAt(pattern, 1),
                            TestContext.Current.CancellationToken))
+        {
             records.Add(record);
+        }
 
         // Assert
         var result = Assert.Single(records);

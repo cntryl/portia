@@ -39,8 +39,10 @@ static class ContractAttributeDiagnostics
             var diagnostic = input.Left!;
 
             if (input.Right.Contains(diagnostic.Owner))
+            {
                 output.ReportDiagnostic(Diagnostic.Create(Invalid, diagnostic.Location.ToLocation(), diagnostic.Name,
                     diagnostic.Reason));
+            }
         });
     }
 
@@ -58,7 +60,9 @@ static class ContractAttributeDiagnostics
 
         if (!JsonDescriptionEmission.IsValidationAttribute(name) &&
             name != "System.ComponentModel.DefaultValueAttribute" && name != RequiredWhenShape.AttributeName)
+        {
             return null;
+        }
 
         var owner = syntax.Parent?.Parent;
         var symbol = owner is FieldDeclarationSyntax field
@@ -88,14 +92,20 @@ static class ContractAttributeDiagnostics
         if (name is "System.ComponentModel.DataAnnotations.RangeAttribute"
                 or "System.ComponentModel.DefaultValueAttribute" &&
             args.FirstOrDefault().Kind == TypedConstantKind.Type)
+        {
             reason =
                 "Type-converter overloads are not NativeAOT-safe. Use a literal numeric/string overload, or an explicit typed request guard for other value types.";
+        }
         else if (name.EndsWith("MinLengthAttribute", StringComparison.Ordinal) &&
                  args.FirstOrDefault().Value is int minimum && minimum < 0)
+        {
             reason = "MinLength must be nonnegative.";
+        }
         else if (name.EndsWith("MaxLengthAttribute", StringComparison.Ordinal) &&
                  args.FirstOrDefault().Value is int maximum && maximum < -1)
+        {
             reason = "MaxLength must be nonnegative or -1 (unbounded).";
+        }
         else if (name.EndsWith("StringLengthAttribute", StringComparison.Ordinal) &&
                  args.FirstOrDefault().Value is int length)
         {
@@ -127,15 +137,19 @@ static class ContractAttributeDiagnostics
             if (parameter is not null &&
                 Convert.ToString(parameter.ExplicitDefaultValue, CultureInfo.InvariantCulture) !=
                 Convert.ToString(args.FirstOrDefault().Value, CultureInfo.InvariantCulture))
+            {
                 reason =
                     "DefaultValue contradicts the known constructor default; the attribute does not initialize the property.";
+            }
         }
 
 
         if (attribute.NamedArguments.Any(pair =>
                 pair.Key == "ErrorMessageResourceType" && !pair.Value.IsNull))
+        {
             reason =
                 "Resource-backed validation requires reflection. Use a literal ErrorMessage or a typed request guard.";
+        }
 
         var memberType = symbol switch
         {
@@ -149,12 +163,16 @@ static class ContractAttributeDiagnostics
             {
                 GetMethod.DeclaredAccessibility: not Accessibility.Public
             })
+        {
             reason = "Value validation needs an accessible public getter; otherwise its rule cannot be enforced.";
+        }
 
         if (name is "System.ComponentModel.DataAnnotations.MinLengthAttribute"
                 or "System.ComponentModel.DataAnnotations.MaxLengthAttribute" &&
             memberType is not null && JsonDescriptionEmission.CountExpression(memberType) is null)
+        {
             reason = "Length validation needs a string, array, ICollection<T> or IReadOnlyCollection<T>.";
+        }
 
         if (name == "Cntryl.Portia.DecimalStringRangeAttribute" && memberType is not null)
         {
@@ -233,7 +251,9 @@ static class ContractAttributeNames
                     if (name is null || name.StartsWith("Json", StringComparison.Ordinal) || Described.Contains(name) ||
                         ByTree.GetValue(attribute.SyntaxTree, Read).Local.Contains(name) ||
                         GlobalByCompilation.GetValue(compilation, Global).Contains(name))
+                    {
                         return true;
+                    }
                 }
             }
         }

@@ -167,7 +167,9 @@ public sealed class EventSourcedTenantDirectory<TStartEvent, TStopEvent>(
 
         if (await _snapshotStore.TrySaveAsync(_pattern, expected,
                 new TenantDirectorySnapshot(cursor, tenants), ct).ConfigureAwait(false))
+        {
             return;
+        }
 
         // Another worker advanced the snapshot. Rebuild from its authoritative cursor before
         // attempting to save again; opaque cursors cannot be ordered safely in memory.

@@ -1,5 +1,3 @@
-using System.Reflection;
-
 namespace Cntryl.Portia;
 
 // A lease client that must not be reached: the behavior under test is decided before any broker call.

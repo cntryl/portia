@@ -472,8 +472,9 @@ public sealed class ConformanceRejectionTests
 
             await foreach (var record in inner.ReadAsync(stream,
                                defect == StoreDefect.IgnoresFromOffset ? 0 : fromOffset, ct))
+            {
                 records.Add(record);
-
+            }
 
             if (defect == StoreDefect.DropsAppendedRecords && records.Count > 0)
             {
@@ -587,7 +588,9 @@ public sealed class ConformanceRejectionTests
         {
             if (!corruptPayload && defect is not (StoreDefect.CorruptsPayload or StoreDefect.SubstitutesType
                     or StoreDefect.RewritesMetadata))
+            {
                 return record;
+            }
 
             DomainEvent replacement = defect == StoreDefect.SubstitutesType
                 ? new ValueChanged(0)
@@ -955,7 +958,9 @@ public sealed class ConformanceRejectionTests
                         // opener must still observe the pre-commit checkpoint before the winner commits.
                         if (session._probe.Shape == ProjectionStoreShape.ChecksCheckpointOnlyAtBegin &&
                             Value == "winner")
+                        {
                             await session._probe._overlappingBatchOpened.Task.WaitAsync(ct);
+                        }
 
                         Commit(checkpoint);
                     }

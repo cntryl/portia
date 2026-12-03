@@ -7,7 +7,6 @@ using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Text;
 
 namespace Cntryl.Portia;
 
@@ -178,12 +177,16 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
     )
     {
         if (method.TypeArguments[0] is not INamedTypeSymbol type)
+        {
             return new Call(InterceptableLocationModel.From(location), role, null, "use a concrete named type",
                 DiagnosticLocation.From(invocation.GetLocation()));
+        }
 
         if (GeneratedTypeShape.InaccessibleReason(type) is { } inaccessible)
+        {
             return new Call(InterceptableLocationModel.From(location), role, null, inaccessible,
                 DiagnosticLocation.From(invocation.GetLocation()));
+        }
 
         if (role == "domain event")
         {
@@ -429,7 +432,9 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
                 if (!property.IsStatic && !property.IsIndexer
                                        && property.GetMethod?.DeclaredAccessibility == Accessibility.Public
                                        && seen.Add(property.Name))
+                {
                     yield return property;
+                }
             }
         }
     }
@@ -470,26 +475,40 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
             if (symbol is INamedTypeSymbol type
                 && type.BaseType is { SpecialType: not SpecialType.System_Object } baseType
                 && DocumentationSummary(baseType, visited) is { } inherited)
+            {
                 return inherited;
+            }
 
             if (symbol is IPropertySymbol property)
             {
                 if (property.OverriddenProperty is { } overridden
                     && DocumentationSummary(overridden, visited) is { } inheritedProperty)
+                {
                     return inheritedProperty;
+                }
 
                 foreach (var implemented in property.ContainingType.AllInterfaces)
+                {
                     foreach (var candidate in implemented.GetMembers().OfType<IPropertySymbol>())
+                    {
                         if (SymbolEqualityComparer.Default.Equals(
                                 property.ContainingType.FindImplementationForInterfaceMember(candidate), property)
                             && DocumentationSummary(candidate, visited) is { } inheritedInterfaceProperty)
+                        {
                             return inheritedInterfaceProperty;
+                        }
+                    }
+                }
             }
 
             if (symbol is INamedTypeSymbol { } namedType)
+            {
                 foreach (var implemented in namedType.Interfaces)
+                {
                     if (DocumentationSummary(implemented, visited) is { } inheritedInterface)
                         return inheritedInterface;
+                }
+            }
 
             return null;
         }

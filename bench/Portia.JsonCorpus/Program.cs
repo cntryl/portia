@@ -52,8 +52,10 @@ static string? Option(string[] args, string name)
 static string FindRepository()
 {
     for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+    {
         if (File.Exists(Path.Combine(directory.FullName, "Portia.slnx")))
             return directory.FullName;
+    }
 
     throw new InvalidOperationException("Run from inside the Portia repository.");
 }
@@ -121,7 +123,9 @@ static partial class Measurement
         foreach (var line in output.Split('\n'))
         {
             if (CscLine().Match(line) is { Success: true } c)
+            {
                 csc = double.Parse(c.Groups[1].Value, CultureInfo.InvariantCulture);
+            }
             else if (TotalLine().Match(line) is { Success: true } t)
             {
                 section = t.Groups[1].Value;

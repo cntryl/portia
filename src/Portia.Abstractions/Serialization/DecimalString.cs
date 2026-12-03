@@ -46,8 +46,9 @@ public readonly record struct DecimalString(decimal Value)
 
         if (!parsed.TryFormat(formatted, out var written, Format, CultureInfo.InvariantCulture) ||
             !exact.SequenceEqual(formatted[..written]))
+        {
             return false;
-
+        }
 
         value = new DecimalString(negative ? -parsed : parsed);
         return true;

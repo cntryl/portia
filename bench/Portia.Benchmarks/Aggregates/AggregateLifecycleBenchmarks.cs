@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
-using BenchmarkDotNet.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Cntryl.Portia;
@@ -124,8 +123,10 @@ sealed class AggregateApplication : IDisposable
 
             if (!(await RunAsync(count, "commit")).IsSuccess || _store.Appends != (count == 0 ? 0 : 1) ||
                 _store.Last.Length != count)
+            {
                 throw new InvalidOperationException(
                     "Aggregate fixture did not atomically commit the requested event count.");
+            }
 
             for (var index = 0; index < count; index++)
             {
@@ -133,7 +134,9 @@ sealed class AggregateApplication : IDisposable
 
                 if (ev.Value != index || ev.Metadata.AggregateVersion != (ulong)index + 1 ||
                     ev.Metadata.EventId == Uuid.Empty)
+                {
                     throw new InvalidOperationException("Aggregate fixture lost event order or identity.");
+                }
             }
 
 

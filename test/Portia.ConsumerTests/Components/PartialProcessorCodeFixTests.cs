@@ -206,9 +206,11 @@ public sealed class PartialProcessorCodeFixTests
         // Project and solution runs have another document; solution also includes another project.
 
         if (scope != FixAllScope.Document)
+        {
             _ = workspace.AddDocument(project.Id, "Other.cs",
                 SourceText.From(source.Replace("Outer", "OtherOuter").Replace("Projection", "OtherProjection")
                     .Replace("Reaction", "OtherReaction").Replace("Changed", "OtherChanged")));
+        }
 
         if (scope == FixAllScope.Solution)
         {

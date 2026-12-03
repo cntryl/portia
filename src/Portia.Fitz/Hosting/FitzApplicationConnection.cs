@@ -81,8 +81,10 @@ sealed class FitzApplicationConnection(
             }
 
             if (OwnsCoordination)
+            {
                 await Coordination.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(timeout), cancellationToken)
                     .ConfigureAwait(false);
+            }
 
             _connected = true;
         }

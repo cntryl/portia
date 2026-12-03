@@ -177,7 +177,9 @@ public abstract class PortiaPutBodyCasesBase : IEndpointConventionBuilder
                     (binding.Name != _selector || parameter.Type != typeof(string) || !binding.Input ||
                      sources.Query(i) || sources.Header(i) is not null ||
                      !ReferenceEquals(binding.Options.GetTypeInfo<string>().Converter, JsonMetadataServices.StringConverter)))
+                {
                     throw new InvalidOperationException($"Typed PUT selector '{_selector}' needs ordinary string JSON binding.");
+                }
             }
             else if (string.Equals(name, _selector, comparison))
             {
@@ -201,12 +203,16 @@ public abstract class PortiaPutBodyCasesBase : IEndpointConventionBuilder
 
             if (first.ResultIsNullable != resultIsNullable || !common.SequenceEqual(incoming) ||
                 common.Any(parameter => !JsonNode.DeepEquals(Facts(first.RequestType, parameter), Facts(type, parameter))))
+            {
                 throw new InvalidOperationException("Typed PUT cases must share the same path, query, header and response contract.");
+            }
         }
 
         if (!_cases.TryAdd(value, new PutBodyCase(value, type, parameters, registration.StaticPermission,
                 resultIsNullable, handle)))
+        {
             throw new InvalidOperationException($"Typed PUT selector value '{value}' was registered twice.");
+        }
 
         JsonNode? Facts(Type request, PortiaOpenApiParameter parameter)
         {

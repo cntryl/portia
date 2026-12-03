@@ -65,8 +65,10 @@ public sealed class PortiaBuilder
             throw new InvalidOperationException("Contract metadata is already composed.");
 
         if (_examples.Any(example => example.Type == typeof(T) && example.Name == name && (example.Use & use) != 0))
+        {
             throw new InvalidOperationException(
                 $"Contract example '{name}' for '{typeof(T)}' is registered more than once.");
+        }
 
         _examples.Add(new PortiaContractExample(typeof(T), name, value, summary, use));
         _json.AddRoot(typeof(T));

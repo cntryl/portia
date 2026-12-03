@@ -6,10 +6,8 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Json;
-using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.OpenApi;
 using Microsoft.OpenApi.Reader;
@@ -229,8 +227,10 @@ public sealed class OpenApiTests : IAsyncDisposable
         foreach (var format in new[] { "json", "yml" })
         {
             if (missingMetadata)
+            {
                 _ = await Assert.ThrowsAsync<NotSupportedException>(() =>
                     client.GetStringAsync("/openapi/v1." + format, TestContext.Current.CancellationToken));
+            }
             else
             {
                 var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -714,8 +714,10 @@ public sealed class OpenApiTests : IAsyncDisposable
             var responses = path.Value.GetProperty("get").GetProperty("responses");
 
             foreach (var status in new[] { "400", "403", "404", "409", "413", "415", "500" })
+            {
                 Assert.Equal("#/components/responses/CntrylPortiaHttpProblemResponse",
                     responses.GetProperty(status).GetProperty("$ref").GetString());
+            }
 
             Assert.Equal("#/components/responses/CntrylPortiaHttpUnauthorizedResponse",
                 responses.GetProperty("401").GetProperty("$ref").GetString());

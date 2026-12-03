@@ -205,8 +205,10 @@ public sealed class SingleProcessWorkloadCoordinator : IWorkloadCoordinator
             var errors = await stop.ConfigureAwait(false);
 
             foreach (var error in errors)
+            {
                 PortiaTelemetry.RecordRunnerFault(nameof(SingleProcessWorkloadCoordinator),
                     RunnerFaultStage.Cleanup, error);
+            }
         }
         catch (Exception error)
         {

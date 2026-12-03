@@ -101,7 +101,9 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 
                     if (type is { IsStatic: true, ContainingAssembly: { } assembly }
                         && type.Name.EndsWith("HostingExtensions", StringComparison.Ordinal))
+                    {
                         calledTypes.TryAdd((assembly.Name, CoreLayers.MetadataName(type)), 0);
+                    }
                 }, OperationKind.Invocation, OperationKind.MethodReference);
             }
 
@@ -179,8 +181,10 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             var hosting = CoreLayers.HostingClasses(assembly);
 
             if (hosting.Length != 0 && !hosting.Any(type => calledTypes.ContainsKey((assembly.Name, type))))
+            {
                 context.ReportDiagnostic(Diagnostic.Create(LayerHosting, Location.None, project.Name, assembly.Name,
                     string.Join(" or ", hosting.Select(type => type.Substring(type.LastIndexOf('.') + 1)))));
+            }
         }
     }
 
@@ -191,7 +195,9 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
     {
         if (Namespace(context.Compilation.Assembly.GlobalNamespace, project.RootNamespace + ".Features") is not
             { } features)
+        {
             return;
+        }
 
         var applicationName = ApplicationName(context.Compilation, project);
 
@@ -294,7 +300,9 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
         {
             if (method.Name == "AddRequestHandler" &&
                 method.TypeArguments.FirstOrDefault() is INamedTypeSymbol registeredHandler)
+            {
                 registeredHandlers.Add(registeredHandler);
+            }
 
             var path = project.RelativePath(invocation.Syntax.SyntaxTree);
             var feature = FeatureOf(method.TypeArguments.FirstOrDefault())
@@ -302,7 +310,9 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 
             if (path.Length != 3 || path[0] != "Features" || path[1] != feature ||
                 path[2] != feature + "PortiaExtensions.cs")
+            {
                 registrations.Add((invocation.Syntax.GetLocation(), feature));
+            }
         }
 
         if (project.Role is "Common" or "Core" && method.Name == "AddCassie"
@@ -321,8 +331,10 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             .Any(request => ApplicationProject.IsContractIn(request.TypeArguments[0], "Queries"));
 
         if (query || ApplicationProject.IsReactor(component))
+        {
             context.ReportDiagnostic(Diagnostic.Create(Hydration, invocation.Syntax.GetLocation(), component.Name,
                 method.Name));
+        }
     }
 
     sealed class HydrationCallGraph
@@ -343,13 +355,17 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 
                 foreach (var contract in ApplicationProject.Requests(type).Where(request =>
                              ApplicationProject.IsContractIn(request.TypeArguments[0], "Queries")))
+                {
                     foreach (var member in contract.GetMembers("HandleAsync"))
                     {
                         if (type.FindImplementationForInterfaceMember(member) is IMethodSymbol handler
                             && (!_queryEntries.TryGetValue(handler.OriginalDefinition, out var alias)
                                 || string.CompareOrdinal(type.Name, alias) < 0))
+                        {
                             _queryEntries[handler.OriginalDefinition] = type.Name;
+                        }
                     }
+                }
             }
         }
 
@@ -391,8 +407,10 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                     continue;
 
                 foreach (var caller in callers)
+                {
                     if (_reachesHydration.Add(caller))
                         pending.Enqueue(caller);
+                }
             }
 
             foreach (var (handler, target, site) in _queryCalls)
@@ -421,8 +439,10 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                                             SymbolNames.Is(iface, "Cntryl.Portia.ISystemRequest")))))
         {
             if (!registered.Contains(handler))
+            {
                 context.ReportDiagnostic(Diagnostic.Create(InternalRequestRegistration,
                     handler.Locations.FirstOrDefault(), handler.Name));
+            }
         }
     }
 
@@ -520,8 +540,10 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                 handler.FindImplementationForInterfaceMember(member), method)));
 
         if (commandImplementation)
+        {
             context.ReportDiagnostic(Diagnostic.Create(CommandStub, declaration.Identifier.GetLocation(),
                 handler.Name));
+        }
     }
 }
 
@@ -545,7 +567,9 @@ static class CoreLayers
     {
         if (!assembly.Modules.Any(module => module.ReferencedAssemblySymbols.Any(reference =>
                 reference.Name is "Portia.Abstractions" or "Cntryl.Portia.Abstractions")))
+        {
             return [];
+        }
 
         var classes = new List<string>();
         var pending = new Stack<INamespaceSymbol>();
@@ -563,10 +587,12 @@ static class CoreLayers
                 continue;
 
             foreach (var hosting in children.Where(child => child.Name == "Hosting"))
+            {
                 classes.AddRange(hosting.GetTypeMembers().Where(type =>
                         type is { IsStatic: true, DeclaredAccessibility: Accessibility.Public }
                         && type.Name.EndsWith("HostingExtensions", StringComparison.Ordinal))
                     .Select(MetadataName));
+            }
         }
 
         classes.Sort(StringComparer.Ordinal);

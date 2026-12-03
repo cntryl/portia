@@ -20,14 +20,18 @@ public sealed class ActorAttributionTests
         var principal = new ClaimsPrincipal(identity);
 
         if (conflict == "identity")
+        {
             principal.AddIdentity(new ClaimsIdentity([alice], "another"));
+        }
         else
+        {
             identity.AddClaim(new Claim(ClaimTypes.NameIdentifier, conflict switch
             {
                 "subject" => "bob",
                 "empty" => " ",
                 _ => "alice"
             }, ClaimValueTypes.String, conflict == "issuer" ? "other" : "accounts"));
+        }
 
         // Act
         var exception = Record.Exception(() => ActorAttribution.FromPrincipal(principal));

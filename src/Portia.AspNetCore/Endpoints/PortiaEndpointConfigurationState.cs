@@ -73,9 +73,10 @@ sealed class PortiaEndpointConfigurationState<TRequest>
 
         if (_parameters.Any(item =>
                 item.Location == location && StringComparer.OrdinalIgnoreCase.Equals(item.Name, name)))
+        {
             throw new InvalidOperationException(
                 $"The custom {location} parameter '{name}' is declared more than once.");
-
+        }
 
         if (description is not null)
             ArgumentException.ThrowIfNullOrWhiteSpace(description);
@@ -153,7 +154,9 @@ sealed class PortiaEndpointConfigurationState<TRequest>
 
         if (examples.Any(item => item.Example.Name == name && item.Status == status &&
                                  string.Equals(item.ContentType, contentType, StringComparison.OrdinalIgnoreCase)))
+        {
             throw new InvalidOperationException($"HTTP example '{name}' is declared more than once.");
+        }
 
         examples.Add(new PortiaHttpExample(new PortiaContractExample(typeof(T), name, value, summary,
             status.HasValue ? PortiaContractUse.Output : PortiaContractUse.Input), contentType, status));
@@ -171,8 +174,10 @@ sealed class PortiaEndpointConfigurationState<TRequest>
 
         if (_responseHeaders.Any(item =>
                 item.Status == status && string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
             throw new InvalidOperationException(
                 $"Response header '{name}' is declared more than once for status {status}.");
+        }
 
         _responseHeaders.Add(new PortiaHttpResponseHeader(status, name, typeof(T), description, required));
     }
@@ -240,8 +245,10 @@ sealed class PortiaEndpointConfigurationState<TRequest>
     public IResult? EnsureResultHandlerResponse(bool success, IResult? response)
     {
         if (success && response is null && _responses.Any(item => ResponseStatus(item) is >= 200 and < 400))
+        {
             throw new InvalidOperationException(
                 "OnResult must return a response for a successful result when a custom success response is declared.");
+        }
 
         return response;
     }
@@ -249,18 +256,24 @@ sealed class PortiaEndpointConfigurationState<TRequest>
     public void Validate(bool binderRequired, PortiaHttpMember[] members)
     {
         if ((_queryMembers.Count != 0 || _headerMembers.Count != 0) && Binder is not null)
+        {
             throw new InvalidOperationException(
                 "FromQuery and FromHeader apply to default binding; declare OnBind inputs with Parameter.");
+        }
 
         if (_descriptions.Count > 0 && Binder is not null)
+        {
             throw new InvalidOperationException(
                 "Describe applies to default binding; describe OnBind inputs with Parameter.");
+        }
 
         foreach (var name in _descriptions.Keys)
         {
             if (!members.Any(member => string.Equals(member.Name, name, StringComparison.OrdinalIgnoreCase)))
+            {
                 throw new InvalidOperationException(
                     $"Describe member '{name}' is not a constructor-bound request member.");
+            }
         }
 
 
@@ -334,6 +347,7 @@ sealed class PortiaEndpointConfigurationState<TRequest>
             : null;
 
         if (_created is { } created)
+        {
             builder.Add(endpoint =>
             {
                 var route = (endpoint as RouteEndpointBuilder)?.RoutePattern ??
@@ -356,14 +370,20 @@ sealed class PortiaEndpointConfigurationState<TRequest>
 
                 if (created.PayloadType is null && endpoint.Metadata.OfType<IHttpMethodMetadata>()
                         .Any(metadata => metadata.HttpMethods.Contains(HttpMethods.Put, StringComparer.OrdinalIgnoreCase)))
+                {
                     endpoint.Metadata.Add(new PortiaCreatedResponseMetadata(StatusCodes.Status204NoContent, null, []));
+                }
             });
+        }
 
         if (_hasResultHandler)
+        {
             builder.Add(endpoint => endpoint.Metadata.Add(new PortiaCustomHttpResult(
                 [.. _responses.Select(ResponseStatus)])));
+        }
 
         if (Binder is not null)
+        {
             builder.Add(endpoint =>
             {
                 var route = (endpoint as RouteEndpointBuilder)?.RoutePattern ??
@@ -374,11 +394,14 @@ sealed class PortiaEndpointConfigurationState<TRequest>
 
                 if (routeNames.Length != declared.Length ||
                     routeNames.Any(name => !declared.Contains(name, StringComparer.Ordinal)))
+                {
                     throw new InvalidOperationException(
                         "Custom route parameters must exactly match the complete route pattern, including route groups and casing.");
+                }
 
                 endpoint.Metadata.Add(new PortiaCustomHttpContract([.. _parameters]));
             });
+        }
 
         if (endpointValidation is not null)
             builder.Finally(_ => endpointValidation.Complete());

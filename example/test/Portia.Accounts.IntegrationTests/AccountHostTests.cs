@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
-using Portia.Accounts;
 
 [assembly: AssemblyFixture(typeof(PortiaXunitFixture))]
 

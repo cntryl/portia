@@ -3,7 +3,6 @@ using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -77,7 +76,9 @@ public static partial class PortiaHttpBinding
             if (!binding.Input || expectedOptional && binding.Required || !ReferenceEquals(binding.Options, options) ||
                 memberType == typeof(string) &&
                 !ReferenceEquals(options.GetTypeInfo<string>().Converter, JsonMetadataServices.StringConverter))
+            {
                 throw new InvalidOperationException($"RequiredWhen member '{name}' needs ordinary JSON value binding.");
+            }
         }
     }
 
@@ -93,8 +94,10 @@ public static partial class PortiaHttpBinding
         ArgumentNullException.ThrowIfNull(app);
 
         if (app.ServiceProvider.GetService<PortiaHttpExtensions.PortiaOpenApiMarker>() is null)
+        {
             throw new InvalidOperationException(
                 "Portia HTTP endpoints require AddHttp() in the shared Portia application composition.");
+        }
     }
 
     /// <summary>
@@ -486,8 +489,10 @@ public static partial class PortiaHttpBinding
             };
 
             if (property?.CustomConverter is null && property?.NumberHandling is null)
+            {
                 return new BindingMetadata(property?.Name ?? key.FallbackName, options, property?.IsRequired == true,
                     PortiaJsonDescriptions.MemberMetadata(options, key.RequestType, key.MemberName)?.Input != false);
+            }
 
             var derived = new JsonSerializerOptions(options);
 

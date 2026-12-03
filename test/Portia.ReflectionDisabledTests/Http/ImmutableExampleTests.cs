@@ -4,7 +4,6 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Cntryl.Portia.ReflectionDisabled;
 
@@ -23,18 +22,24 @@ public sealed class ImmutableExampleTests
             .WithAddedModifier(info =>
             {
                 if (info.Type == typeof(ImmutableExampleRequest) || info.Type == typeof(DefaultedImmutableRequest))
+                {
                     foreach (var property in info.Properties)
                         property.Name = "wire_" + property.Name;
+                }
             })).AddHttp().AddRequestHandler<ImmutableExampleHandler>().AddRequestHandler<DefaultedImmutableHandler>();
         await using var app = builder.Build();
         _ = app.MapPortiaOpenApi();
 
         if (defaulted)
+        {
             _ = app.MapPortiaPost<DefaultedImmutableRequest, string>("/immutable", configuration => configuration
                 .RequestExample("sample", new DefaultedImmutableRequest("example")));
+        }
         else
+        {
             _ = app.MapPortiaPost<ImmutableExampleRequest, string>("/immutable", configuration => configuration
                 .RequestExample("sample", new ImmutableExampleRequest("example", null)));
+        }
 
         await app.StartAsync(TestContext.Current.CancellationToken);
 

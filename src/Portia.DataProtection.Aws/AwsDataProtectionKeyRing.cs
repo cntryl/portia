@@ -7,7 +7,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Amazon.KeyManagementService;
 using Amazon.KeyManagementService.Model;
-using Cntryl.Portia.DataProtection;
 using Cntryl.Portia.Secrets;
 
 namespace Cntryl.Portia.DataProtection.Aws;
@@ -237,7 +236,9 @@ sealed class AwsDataProtectionKeyRing : IDataProtectionKeyRing, IDisposable
                 if (revision == _lastRevision &&
                     (!StringComparer.Ordinal.Equals(manifest.VersionId, _lastVersionId) ||
                      !StringComparer.Ordinal.Equals(manifestDigest, _lastManifestDigest)))
+                {
                     throw new InvalidOperationException("AWS key manifest revision was reused for different content or a different Secrets Manager version.");
+                }
 
                 _lastRevision = revision;
                 _lastVersionId = manifest.VersionId;
@@ -272,8 +273,10 @@ sealed class AwsDataProtectionKeyRing : IDataProtectionKeyRing, IDisposable
         var names = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var p in element.EnumerateObject())
+        {
             if (!names.Add(p.Name))
                 throw new InvalidOperationException("AWS key manifest contains duplicate properties.");
+        }
 
         if (names.Count != expected.Length || Array.Exists(expected, e => !names.Contains(e)))
             throw new InvalidOperationException("AWS key manifest contains missing or unknown properties.");

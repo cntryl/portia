@@ -149,7 +149,9 @@ public sealed class ReadOnlyRequestAnalyzer : DiagnosticAnalyzer
         if (!SymbolEqualityComparer.Default.Equals(method.ContainingType, mappings) || argument.TypeKind == TypeKind.Error ||
             Implements(argument, marker) || argument.GetAttributes().Any(attribute =>
                 SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, optOut)))
+        {
             return;
+        }
 
         context.ReportDiagnostic(Diagnostic.Create(GetMapping, name.GetLocation(), argument.Name, method.Name));
     }

@@ -38,7 +38,9 @@ static class PortiaJsonSchemaProjection
                 if (schema && (info.NumberHandling is not null ||
                                info.Converter.GetType().Assembly == typeof(JsonSerializer).Assembly &&
                                (IsNumber(info.Type) || info.Kind is JsonTypeInfoKind.Enumerable or JsonTypeInfoKind.Dictionary)))
+                {
                     info.NumberHandling = ProjectNumberHandling(info.NumberHandling ?? contract.NumberHandling, input);
+                }
 
                 if (info.Kind != JsonTypeInfoKind.Object)
                     return;
@@ -92,7 +94,9 @@ static class PortiaJsonSchemaProjection
 
         if (context.PropertyInfo?.CustomConverter is not null ||
             context.TypeInfo.Converter.GetType().Assembly != typeof(JsonSerializer).Assembly)
+        {
             return schema;
+        }
 
         ProjectNumericUnion(schema, input, type);
         return schema;
@@ -117,6 +121,7 @@ static class PortiaJsonSchemaProjection
             var numeric = false;
 
             for (var index = types.Count - 1; index >= 0; index--)
+            {
                 if (types[index]?.GetValue<string>() is "integer" or "number")
                 {
                     numeric = true;
@@ -124,7 +129,7 @@ static class PortiaJsonSchemaProjection
                     if (!input)
                         types.RemoveAt(index);
                 }
-
+            }
 
             if (types.Count == 1)
                 obj["type"] = types[0]!.DeepClone();
@@ -145,8 +150,9 @@ static class PortiaJsonSchemaProjection
                         : unsigned ? @"^[0-9]+(?![\s\S])" : @"^[+-]?[0-9]+(?![\s\S])";
                 }
                 else
+                {
                     expression = expression.Replace("$", @"(?![\s\S])", StringComparison.Ordinal);
-
+                }
 
                 if (floatingPoint)
                     expression = $@"(?:{expression})|^(?:NaN|Infinity|-Infinity)(?![\s\S])";
@@ -157,8 +163,12 @@ static class PortiaJsonSchemaProjection
 
 
         if (obj["anyOf"] is JsonArray branches)
+        {
             foreach (var branch in branches)
+            {
                 if (branch is not null)
                     ProjectNumericUnion(branch, input, type);
+            }
+        }
     }
 }

@@ -26,7 +26,9 @@ public sealed partial class CassieProjectionIntegrationTests
             {
                 if (activity.GetTagItem("db.collection.name") is string table && table == database.Checkpoints &&
                     activity.GetTagItem("db.operation.name") is string operation)
+                {
                     operations.Add(operation);
+                }
             }
         };
         ActivitySource.AddActivityListener(listener);
@@ -100,8 +102,10 @@ public sealed partial class CassieProjectionIntegrationTests
         DomainEvent[] changes = [new ValueChanged(500), new ValueIncremented(125)];
 
         for (var index = 0; index < changes.Length; index++)
+        {
             changes[index].AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), account, (ulong)index + 1,
                 DateTimeOffset.UtcNow));
+        }
 
         await events.AppendAsync(new EventStreamAddress(realm, "accounts", account.ToString()), 0, changes,
             TestContext.Current.CancellationToken);
@@ -299,7 +303,9 @@ public sealed partial class CassieProjectionIntegrationTests
             {
                 if (activity.GetTagItem("db.operation.name") is "INSERT"
                     && activity.GetTagItem("db.collection.name") is string table)
+                {
                     inserts.Add(table);
+                }
             }
         };
         ActivitySource.AddActivityListener(listener);

@@ -142,7 +142,9 @@ public sealed class OperationalRecoveryTests
             await session.PassSucceededAsync(TestContext.Current.CancellationToken);
         }
         else
+        {
             await session.RecordFailureAsync(failure, null, TestContext.Current.CancellationToken);
+        }
 
         var settled = await operations.VerifyRepairAsync(actor, Target, plan.Id, TestContext.Current.CancellationToken);
 
@@ -264,11 +266,15 @@ public sealed class OperationalRecoveryTests
 
 
         if (change == "revoked")
+        {
             _ = await Assert.ThrowsAsync<UnauthorizedAccessException>(async () =>
                 await operations.ExecuteRepairAsync(actor, Target, plan.Id, TestContext.Current.CancellationToken));
+        }
         else
+        {
             _ = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
                 await operations.ExecuteRepairAsync(actor, Target, plan.Id, TestContext.Current.CancellationToken));
+        }
 
         Assert.Empty((await store.ReadAsync(Target, TestContext.Current.CancellationToken))!.Repairs);
     }

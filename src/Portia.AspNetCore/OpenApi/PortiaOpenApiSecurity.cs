@@ -87,8 +87,10 @@ public sealed partial class PortiaOpenApiOptions
             var provider = services.GetService<IAuthorizationPolicyProvider>();
 
             if (provider is null && (data.Length != 0 || policies.Length != 0))
+            {
                 throw new InvalidOperationException(
                     "OpenAPI security requires AddAuthorization for protected endpoints.");
+            }
 
             var combined = provider is null
                 ? null
@@ -101,9 +103,13 @@ public sealed partial class PortiaOpenApiOptions
                     .Distinct(StringComparer.Ordinal).ToArray();
 
                 foreach (var name in names)
+                {
                     if (!_policySecurity.ContainsKey(name!))
+                    {
                         throw new InvalidOperationException(
                             $"OpenAPI policy '{name}' needs an explicit SecurityPolicy mapping.");
+                    }
+                }
 
                 var unnamed = data.Where(item => string.IsNullOrWhiteSpace(item.Policy)).ToArray();
 
@@ -142,8 +148,10 @@ public sealed partial class PortiaOpenApiOptions
                         simple = false;
 
                     if (!simple)
+                    {
                         throw new InvalidOperationException(
                             "OpenAPI cannot compose credential mappings for these authorization policies. Combine them into one named composite policy and describe its complete credential alternatives with SecurityPolicy.");
+                    }
 
                     requirements = await FromPolicy(combined).ConfigureAwait(false);
                 }
@@ -154,9 +162,13 @@ public sealed partial class PortiaOpenApiOptions
                 foreach (var scheme in data.SelectMany(item =>
                              (item.AuthenticationSchemes ?? string.Empty).Split(',',
                                  StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)))
+                {
                     if (!requirements.Any(alternative => alternative.ContainsKey(scheme)))
+                    {
                         throw new InvalidOperationException(
                             $"SecurityPolicy mappings omit explicit authentication scheme '{scheme}'. Include its credential alternatives in the mapping.");
+                    }
+                }
             }
         }
 
@@ -175,14 +187,17 @@ public sealed partial class PortiaOpenApiOptions
             foreach (var (scheme, scopes) in alternative)
             {
                 if (!SecuritySchemes.TryGetValue(scheme, out var definition))
+                {
                     throw new InvalidOperationException(
                         $"OpenAPI security scheme '{scheme}' has no SecuritySchemes definition.");
-
+                }
 
                 if (scopes.Length != 0 &&
                     definition.Type is not (SecuritySchemeType.OAuth2 or SecuritySchemeType.OpenIdConnect))
+                {
                     throw new InvalidOperationException(
                         $"OpenAPI scopes on '{scheme}' require an OAuth2 or OpenID Connect scheme.");
+                }
 
                 requirement.Add(new OpenApiSecuritySchemeReference(scheme, document), [.. scopes]);
             }
@@ -195,8 +210,10 @@ public sealed partial class PortiaOpenApiOptions
         async Task<IReadOnlyDictionary<string, string[]>[]> FromPolicy(AuthorizationPolicy policy)
         {
             if (!policy.Requirements.OfType<DenyAnonymousAuthorizationRequirement>().Any())
+            {
                 throw new InvalidOperationException(
                     "OpenAPI needs explicit SecurityPolicy, SecurityDefault or SecurityFallback mappings for custom authorization requirements; an arbitrary assertion does not imply an authenticated caller.");
+            }
 
             var names = policy.AuthenticationSchemes.ToArray();
 
@@ -208,8 +225,10 @@ public sealed partial class PortiaOpenApiOptions
                 ct.ThrowIfCancellationRequested();
 
                 if (scheme is null)
+                {
                     throw new InvalidOperationException(
                         "OpenAPI cannot determine a protected endpoint's authentication scheme. Configure authentication or SecurityPolicy mappings.");
+                }
 
                 names = [scheme.Name];
             }
@@ -246,9 +265,11 @@ public sealed partial class PortiaOpenApiOptions
         ArgumentNullException.ThrowIfNull(alternatives);
 
         if (alternatives.Length == 0 || alternatives.Any(item => item is null))
+        {
             throw new ArgumentException(
                 "Security mappings require at least one alternative. Use an explicit empty dictionary for anonymous access.",
                 nameof(alternatives));
+        }
 
         return alternatives.Select(alternative => (IReadOnlyDictionary<string, string[]>)alternative.ToDictionary(
             item =>

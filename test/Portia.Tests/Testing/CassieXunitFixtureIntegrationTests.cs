@@ -1,4 +1,3 @@
-using Cntryl.Cassie;
 using Cntryl.Cassie.Connection;
 
 [assembly: AssemblyFixture(typeof(PortiaXunitFixture))]

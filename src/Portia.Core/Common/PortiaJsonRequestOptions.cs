@@ -42,7 +42,9 @@ static class PortiaJsonRequestOptions
             if (property.AssociatedParameter is { HasDefaultValue: false, IsMemberInitializer: false } parameter)
             {
                 if (!parameter.IsNullable || facts.RespectRequiredConstructorParameters)
+                {
                     property.IsRequired = true;
+                }
                 else
                 {
                     // Constructor policy makes getter-only members legal required inputs. Retain the

@@ -107,9 +107,11 @@ public sealed class ReactorRunner(
             throw new InvalidOperationException("Operations requires the registered operational reactor checkpoint store.");
 
         if (session is null && conditional is null)
+        {
             throw new InvalidOperationException(
                 $"Reactor checkpoint store '{checkpoints.GetType().FullName}' must implement " +
                 $"{nameof(IConditionalProjectionCheckpointStore)} for conditional compare-and-advance saves.");
+        }
 
         var actor = PrincipalSnapshot.Copy(_principals.GetPrincipal(reactor));
 
@@ -189,24 +191,32 @@ public sealed class ReactorRunner(
             try
             {
                 if (session is { } operations)
+                {
                     _ = await operations.BeginAsync(contexts.Select(c => c.Source).ToArray(), checkpoint, ct)
                         .ConfigureAwait(false);
+                }
 
                 ct.ThrowIfCancellationRequested();
                 using var observation = session?.Observe();
 
                 if (session is not null)
+                {
                     foreach (var context in contexts)
+                    {
                         ProcessingObservation.Record("execution", reactor.Name,
                             context.Source.Event.Metadata.EventId.ToString(),
                             context.ExecutionId.ToString(), "started");
+                    }
+                }
 
                 var result = await reactor.ReactAsync(contexts, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
 
                 if (!result.IsSuccess)
+                {
                     throw new ProcessorFailureException(identity, checkpoint, stage,
                         contexts[0].Source, contexts[^1].Source, error: result.Error);
+                }
 
                 stage = ProcessorFailureStage.Committing;
                 var next = new ProjectionCheckpoint(contexts[^1].Source.NextCursor);

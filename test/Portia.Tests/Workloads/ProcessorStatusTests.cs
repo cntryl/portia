@@ -525,8 +525,10 @@ public sealed class ProcessorStatusTests
         _ = services.AddSingleton<IProcessorOwnerProbe>(new StatusOwnerProbe(available: false));
 
         if (operations)
+        {
             _ = services.AddSingleton<IOperationalStore>(new StatusJournal(EmptyState(identity,
                 reactor ? "reactor" : "projector")));
+        }
 
         _ = reactor
             ? services.AddPortia().AddReactor<GlobalStatusReactor>(identity.ComponentName, WorkloadScope.Global)
@@ -568,8 +570,10 @@ public sealed class ProcessorStatusTests
         _ = services.AddSingleton<IProcessorOwnerProbe>(new StatusOwnerProbe(available: null));
 
         if (operations)
+        {
             _ = services.AddSingleton<IOperationalStore>(new StatusJournal(EmptyState(identity,
                 reactor ? "reactor" : "projector")));
+        }
 
         _ = reactor
             ? services.AddPortia().AddReactor<GlobalStatusReactor>(identity.ComponentName, WorkloadScope.Global)

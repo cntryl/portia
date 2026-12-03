@@ -19,14 +19,18 @@ public sealed class CheckpointIdentityTests
 
         // Act
         for (var i = 0; i < identities.Length; i++)
+        {
             await store.SaveAsync(identities[i], new ProjectionCheckpoint(
                 new EventCursor(((ulong)i + 1).ToString(CultureInfo.InvariantCulture))), TestContext.Current.CancellationToken);
+        }
 
         // Assert
 
         for (var i = 0; i < identities.Length; i++)
+        {
             Assert.Equal(((ulong)i + 1).ToString(CultureInfo.InvariantCulture),
                 (await store.LoadAsync(identities[i], TestContext.Current.CancellationToken)).Cursor.ToString());
+        }
 
         Assert.Equal(identities[0],
             new CheckpointIdentity("same", EventStreamPattern.ForPattern("tenant-a", "orders", "")));

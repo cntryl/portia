@@ -48,9 +48,11 @@ static class FitzKvCheckpoints
     public static EventCursor Decode(ReadOnlySpan<byte> value)
     {
         if (value.StartsWith(FormatPrefix))
+        {
             return value.Length == FormatPrefix.Length
                 ? EventCursor.Start
                 : new EventCursor(Encoding.UTF8.GetString(value[FormatPrefix.Length..]));
+        }
 
         throw new InvalidDataException("The persisted Fitz checkpoint has an unknown encoding.");
     }

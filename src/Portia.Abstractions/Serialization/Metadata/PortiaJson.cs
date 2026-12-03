@@ -63,7 +63,9 @@ public static class PortiaJson
         // A context may only resolve metadata against its own options. Reuse that metadata when available.
         if (options?.TypeInfoResolver is JsonSerializerContext context && ReferenceEquals(context.Options, options) &&
             options.TryGetTypeInfo(typeof(T), out var metadata))
+        {
             return (JsonTypeInfo<T>)metadata;
+        }
 
         return Options(options).GetTypeInfo<T>();
     }

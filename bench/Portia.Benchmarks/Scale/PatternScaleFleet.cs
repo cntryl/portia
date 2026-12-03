@@ -400,7 +400,9 @@ static class PatternScaleFleet
                          "--lease-ttl", ((int)options.LeaseTtl.TotalSeconds).ToString(CultureInfo.InvariantCulture),
                          "--operations", options.Operations ? "true" : "false"
                      })
+            {
                 info.ArgumentList.Add(argument);
+            }
 
             return new Worker(Process.Start(info)!, index, probes);
         }

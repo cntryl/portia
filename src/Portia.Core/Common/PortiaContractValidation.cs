@@ -63,19 +63,25 @@ static class PortiaContractValidation
 
                 if (!member.HasValidation || member.GetValue is null ||
                     use == PortiaContractUse.Output && !member.Output)
+                {
                     continue;
+                }
 
                 var memberValue = member.GetValue(value);
                 var memberPath = path.Length == 0 ? member.Name : path + "." + member.Name;
 
                 foreach (var rule in member.Rules)
+                {
                     if (!IsValid(member, rule, memberValue))
                         errors.Add(memberPath + ": " + rule.FormatErrorMessage(member.Title ?? member.Name));
+                }
 
                 if (member.RequiredWhen.Count != 0 && use != PortiaContractUse.Output && !Required.IsValid(memberValue) &&
                     member.RequiredWhen.Any(rule =>
                         string.Equals(rule.GetSelector(value), rule.Value, StringComparison.Ordinal)))
+                {
                     errors.Add(memberPath + ": " + Required.FormatErrorMessage(member.Title ?? member.Name));
+                }
 
                 if (errors.Count >= 256)
                     exhausted = true;

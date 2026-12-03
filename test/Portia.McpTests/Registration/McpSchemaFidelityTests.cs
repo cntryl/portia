@@ -63,10 +63,14 @@ public sealed class McpSchemaFidelityTests
         Assert.True(schema.Evaluate(Assert.IsType<JsonElement>(result.StructuredContent)).IsValid);
 
         if (name == "schema.nullable")
+        {
             Assert.Equal(JsonValueKind.Null, result.StructuredContent!.Value.GetProperty("result").ValueKind);
+        }
         else
+        {
             Assert.Contains("#/properties/result", tool.ProtocolTool.OutputSchema!.Value.GetRawText(),
                 StringComparison.Ordinal);
+        }
     }
 
     [Fact]

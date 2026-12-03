@@ -58,15 +58,19 @@ public sealed class ReactorRegistration : IWorkloadDescriptor
 
         if (checkpoints is not IConditionalProjectionCheckpointStore
             && services.GetService<IOperationalStore>() is null)
+        {
             throw new InvalidOperationException(
                 $"Reactor '{componentName}' requires a checkpoint store implementing " +
                 $"{nameof(IConditionalProjectionCheckpointStore)} for conditional compare-and-advance saves.");
+        }
 
         if (services.GetService<IOperationalStore>() is not null
             && !ReferenceEquals(checkpoints,
                 services.GetService<IOperationalReactionCheckpointStore>()))
+        {
             throw new InvalidOperationException(
                 "Operational reactors must use the registered operational checkpoint store.");
+        }
     }
 
     ValueTask<ProjectionCheckpoint> IWorkloadDescriptor.LoadCheckpoint(

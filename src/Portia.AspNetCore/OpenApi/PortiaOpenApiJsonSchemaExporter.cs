@@ -40,8 +40,9 @@ sealed class PortiaOpenApiJsonSchemaExporter(
 
                     if (normalized is JsonObject reference && reference["$ref"] is JsonValue value &&
                         value.TryGetValue<string>(out var target) && target.StartsWith('#'))
+                    {
                         reference["$ref"] = Pointer(prefix) + target[1..];
-
+                    }
 
                     var declaredNullable = context.Path.IsEmpty && prefix.Length == 0
                         ? rootIsNullable
@@ -143,7 +144,9 @@ sealed class PortiaOpenApiJsonSchemaExporter(
         {
             if (child is JsonObject propertySchema && propertySchema["description"] is null &&
                 descriptions?.SharedMember(name) is { } text)
+            {
                 propertySchema["description"] = text;
+            }
         }
     }
 
@@ -254,7 +257,9 @@ sealed class PortiaOpenApiJsonSchemaExporter(
 
         if (property is not null && property.PropertyType == contractType && path.Length >= 2 &&
             path[^2] == "properties" && string.Equals(path[^1], property.Name, StringComparison.Ordinal))
+        {
             return input ? property.IsSetNullable : property.IsGetNullable;
+        }
 
         return false;
     }

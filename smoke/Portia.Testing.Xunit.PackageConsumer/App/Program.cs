@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Globalization;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
@@ -43,7 +42,9 @@ public sealed class Program
                 options.DisableRequestWorkers().UseFleet(new FleetRunOptions { MembershipSelector = "lease://example/members/*" }));
 
         if (graph)
+        {
             portia.AddCassieProjection<GraphProjector, GraphRepository>("graph", WorkloadScope.Global, "example");
+        }
         else
         {
             portia.AddCassieProjection<GlobalProjector, GlobalRepository>("global", WorkloadScope.Global, "example");

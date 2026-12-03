@@ -203,8 +203,10 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
         Line(source, depth, "{");
 
         for (var i = 0; i < processor.Handlers.Length; i++)
+        {
             _ = source.Append(' ', (depth + 1) * 4).Append(processor.Handlers[i].Type).Append(" => ").Append(i)
                 .Append(",\n");
+        }
 
         Line(source, depth + 1, "_ => -1");
         Line(source, depth, "};");

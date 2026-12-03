@@ -1,4 +1,3 @@
-using System.Threading;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Cntryl.Portia.Consumer;

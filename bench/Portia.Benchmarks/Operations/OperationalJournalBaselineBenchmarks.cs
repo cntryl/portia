@@ -35,6 +35,7 @@ public sealed class OperationalJournalBaselineBenchmarks : IAsyncDisposable
         var rows = new List<object>();
 
         foreach (var history in new[] { 4, 128 })
+        {
             foreach (var workloads in new[] { 1, 8 })
             {
                 await using var benchmark = new OperationalJournalBaselineBenchmarks
@@ -84,7 +85,7 @@ public sealed class OperationalJournalBaselineBenchmarks : IAsyncDisposable
                     });
                 }
             }
-
+        }
 
         var artifact = Environment.GetEnvironmentVariable("PORTIA_OPERATIONAL_BASELINE_ARTIFACT")
                        ?? Path.Combine("BenchmarkDotNet.Artifacts", "results", "operational-journal-baseline.json");

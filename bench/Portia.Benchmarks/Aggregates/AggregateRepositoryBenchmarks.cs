@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Jobs;
 using Cntryl.Portia.Testing;
 using Microsoft.Extensions.DependencyInjection;

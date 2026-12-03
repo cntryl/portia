@@ -71,11 +71,13 @@ public static class PortiaAdminMcpExtensions
         builder.Finally(endpoint =>
         {
             if (endpoint.RequestDelegate is { } next)
+            {
                 endpoint.RequestDelegate = context => OperatorAccessFailure(context) is { } denied
                     ? denied.ExecuteAsync(context)
                     : RejectOrigin(context)
                         ? Results.StatusCode(StatusCodes.Status403Forbidden).ExecuteAsync(context)
                         : next(context);
+            }
         });
         return builder;
     }
@@ -283,7 +285,9 @@ public static class PortiaAdminMcpExtensions
 
             if (!arguments.TryGetProperty("scope", out var scope)
                 || !scope.TryGetProperty("tenant", out _))
+            {
                 throw new ArgumentException("An exact tenant or global scope is required.");
+            }
 
             var input = arguments.Deserialize(AdminJsonContext.Default.AdminArguments)
                         ?? throw new ArgumentException("Arguments required.");

@@ -9,8 +9,6 @@ global using System.Text;
 global using System.Text.Json;
 global using System.Threading;
 global using System.Threading.Tasks;
-global using Cntryl.Portia;
-global using Cntryl.Portia.Communications;
 global using Microsoft.AspNetCore.Builder;
 global using Microsoft.AspNetCore.Http;
 global using Microsoft.AspNetCore.Routing;

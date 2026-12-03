@@ -115,9 +115,13 @@ sealed class AggregateRepository(IEventStore store) : IAggregateReader, IAggrega
             await store.AppendAsync(stream, expectedPosition, pending, ct).ConfigureAwait(false);
 
             foreach (var ev in pending)
+            {
                 if (ProcessingObservation.IsEnabled)
+                {
                     ProcessingObservation.Record("event", stream.ToString(), ev.Metadata.EventId.ToString(),
                         ev.Metadata.ExecutionId?.ToString(), "committed");
+                }
+            }
 
             aggregate.Save();
             outcome = "success";

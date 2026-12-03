@@ -117,14 +117,18 @@ public sealed class RegistrationInterceptorSizeTests
                                        """);
 
         for (var index = 0; index < events; index++)
+        {
             _ = source.Append(CultureInfo.InvariantCulture,
                 $"\n[Discriminator(\"size.event_{index}\", 1)] public sealed record Changed{index} : DomainEvent;");
+        }
 
         _ = source.AppendLine("public static class Composition {");
 
         for (var index = 0; index < callSites; index++)
+        {
             _ = source.AppendLine(CultureInfo.InvariantCulture,
                 $"public static PortiaBuilder Compose{index}(IServiceCollection services) => services.AddPortia().AddRequestHandler<Handler>();");
+        }
 
         return source
             .AppendLine(

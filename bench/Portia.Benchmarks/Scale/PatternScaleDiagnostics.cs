@@ -188,7 +188,9 @@ sealed class BrokerMetrics(Uri endpoint)
 
                 if (double.TryParse(line[(space + 1)..], System.Globalization.NumberStyles.Float,
                         System.Globalization.CultureInfo.InvariantCulture, out var value))
+                {
                     series[key] = (types.GetValueOrDefault(family, "gauge"), value);
+                }
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)

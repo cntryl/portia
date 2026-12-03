@@ -24,8 +24,10 @@ public sealed class AwsMailSender : IMailSender
         _tenantResolver = tenantResolver ?? throw new ArgumentNullException(nameof(tenantResolver));
 
         if (client.Config.MaxErrorRetry != 0)
+        {
             throw new InvalidOperationException(
                 "The SES client must be configured with MaxErrorRetry = 0; an SDK retry could send a message twice.");
+        }
     }
 
     /// <inheritdoc />

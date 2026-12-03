@@ -7,8 +7,6 @@ global using System.Text.Json;
 global using System.Text.Json.Serialization;
 global using System.Threading;
 global using System.Threading.Tasks;
-global using Cntryl.Portia;
-global using Cntryl.Portia.Storage;
 global using Google.Cloud.Storage.V1;
 global using Microsoft.AspNetCore.DataProtection;
 global using Microsoft.Extensions.DependencyInjection;

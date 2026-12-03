@@ -115,7 +115,9 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
 
         if (context.SemanticModel.GetSymbolInfo(expression, ct).Symbol is not IMethodSymbol method ||
             method.TypeArguments.Length is not (1 or 2))
+        {
             return null;
+        }
 
         var bodyCase = name.Identifier.ValueText == "Case" &&
                        (SymbolNames.Is(method.ContainingType, "Cntryl.Portia.PortiaPutBodyCases") ||
@@ -128,14 +130,17 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
             return Invalid(expression, "mapping method groups are unsupported; use a concrete direct mapping call");
 
         foreach (var lambda in invocation.Ancestors().OfType<LambdaExpressionSyntax>())
+        {
             if (context.SemanticModel.GetTypeInfo(lambda, ct).ConvertedType is INamedTypeSymbol
                 {
                     Name: "Expression", Arity: 1
                 } converted
                 && converted.ContainingNamespace.ToDisplayString() == "System.Linq.Expressions")
+            {
                 return Invalid(invocation,
                     "expression-tree mappings are unsupported; use a concrete direct mapping call");
-
+            }
+        }
 
         if (method.TypeArguments[0] is not INamedTypeSymbol requestType || !GeneratedTypeShape.IsSupported(requestType))
             return Invalid(invocation, "use an accessible, concrete, non-generic request type");
@@ -151,7 +156,9 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
             while (receiver is InvocationExpressionSyntax earlier &&
                    earlier.Expression is MemberAccessExpressionSyntax previous &&
                    previous.Name.Identifier.ValueText == "Case")
+            {
                 receiver = previous.Expression;
+            }
 
             mapping = receiver is null ? null : context.SemanticModel.GetOperation(receiver, ct) as IInvocationOperation;
 
@@ -161,7 +168,9 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
                     ?.Value.ConstantValue is not { HasValue: true, Value: string } ||
                 mapping.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "selector")
                     ?.Value.ConstantValue is not { HasValue: true, Value: string })
+            {
                 return Invalid(invocation, "chain typed cases directly from MapPortiaPutByBody with a literal route, operation ID and selector");
+            }
         }
 
 
@@ -272,9 +281,11 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
         var primaryConstructor = HttpBindingShape.SinglePublicConstructor(requestType);
 
         if (primaryConstructor is null)
+        {
             return configured && conditionalMembers.Count == 0
                 ? Mapping([], false)
                 : Invalid(invocation, "the request must expose exactly one public constructor");
+        }
 
         if (!configured && HttpBindingShape.HasUnsetRequiredMembers(requestType, primaryConstructor))
         {
@@ -366,7 +377,9 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
             {
                 if (!member.CanBeReferencedByName || !seen.Add(member.Name) ||
                     member is { IsStatic: true } or { DeclaredAccessibility: not Accessibility.Public })
+                {
                     continue;
+                }
 
                 var memberType = member switch
                 {
@@ -379,7 +392,9 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
                 if (memberType is null or { IsRefLikeType: true } or { TypeKind: TypeKind.Pointer or TypeKind.FunctionPointer }
                     || member.GetAttributes().Any(attribute => attribute.AttributeClass is { } attributeType &&
                         SymbolNames.Is(attributeType, "System.ObsoleteAttribute")))
+                {
                     continue;
+                }
 
                 names.Add(member.Name);
             }
@@ -549,9 +564,11 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
             foreach (var binding in group.GroupBy(call => call, BindingComparer.Instance))
             {
                 foreach (var call in binding)
+                {
                     source.Append("        [global::System.Runtime.CompilerServices.InterceptsLocation(")
                         .Append(call.Location.Version).Append(", ").Append(Literal(call.Location.Data))
                         .AppendLine(")]");
+                }
 
                 var callModel = binding.Key;
                 var implementation = implementations[callModel];
@@ -669,8 +686,10 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
 
 
         if (isBodyCase)
+        {
             _ = source.Append("    public static ").Append(call.BodyCasesType).Append(" Map(")
                 .Append(call.BodyCasesType).AppendLine(" cases, string value)").AppendLine("    {");
+        }
         else
         {
             _ = source
@@ -723,9 +742,11 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
         }
 
         if (hasConditional && !isBodyCase)
+        {
             _ = source.Append("        global::Cntryl.Portia.PortiaHttpBinding.ValidateRequiredWhen<")
                 .Append(call.RequestTypeFullName).Append(">(app, httpMembers, memberSources, ")
                 .Append(call.Configured ? "configuration.Binder is not null" : "false").AppendLine(");");
+        }
 
         if (isBodyCase)
         {
@@ -777,8 +798,10 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
                     .AppendLine("            {");
 
                 foreach (var name in createMembers)
+                {
                     _ = source.Append("                [").Append(Literal(name)).Append("] = static request => request.@")
                         .Append(name).AppendLine(",");
+                }
 
                 _ = source.AppendLine("            },");
 
@@ -789,9 +812,11 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
                         .AppendLine("            {");
 
                     foreach (var name in call.CreatePayloadMembers ?? [])
+                    {
                         _ = source.Append("                [").Append(Literal(name))
                             .Append("] = static payload => ((").Append(payloadTypeName).Append(")payload!).@")
                             .Append(name).AppendLine(",");
+                    }
 
                     _ = source.AppendLine("            },");
                 }
@@ -804,7 +829,9 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
                 _ = source.AppendLine(call.CreatePayloadIsNullable ? "            true);" : "            false);");
             }
             else if (call.Configured)
+            {
                 _ = source.AppendLine("        configuration.ApplyMetadata(app, builder);");
+            }
 
             _ = source.AppendLine("        return builder;").AppendLine();
 
@@ -1037,11 +1064,15 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
             else
             {
                 if (hasBody && !isBodyCase)
+                {
                     _ = source.Append("                ").AppendLine(jsonBody);
+                }
                 else if (checksRoutedBody && !isBodyCase)
+                {
                     _ = source.Append(
                             "                using var body = httpContext.Request.HasJsonContentType() ? await global::Cntryl.Portia.PortiaHttpBinding.ReadJsonBodyAsync(httpContext, false, ct).ConfigureAwait(false) : global::System.Text.Json.JsonDocument.Parse(\"{}\");")
                         .AppendLine();
+                }
 
                 AppendValues(false, "                ");
             }
@@ -1059,8 +1090,10 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
                     var redirectable = Redirectable(parameter);
 
                     if (redirectable)
+                    {
                         _ = source.Append(indent).Append("var header").Append(i).Append(" = memberSources.Header(")
                             .Append(i).AppendLine(");");
+                    }
 
                     var bodyRead = parameter.Source == ParameterSource.Body && !form;
                     // Binding cascades route, body, then query: a scalar member the body omits is
@@ -1074,10 +1107,12 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
                             _ = source.Append(pad).Append($"if (header{i} is null && !memberSources.Query({i})");
 
                             if (!isBodyCase)
+                            {
                                 _ = source.Append(" && global::Cntryl.Portia.PortiaHttpBinding.HasBodyMember<")
                                     .Append(call.RequestTypeFullName).Append(", ").Append(parameter.Type)
                                     .Append(">(").Append(bodyElement).Append(", jsonOptions, ").Append(i).Append(", ")
                                     .Append(Literal(parameter.Name)).Append(", ").Append(name).Append(')');
+                            }
 
                             _ = source.AppendLine(")").Append(pad).AppendLine("{");
                         }
@@ -1194,11 +1229,13 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
                     _ = source.Append(pad).AppendLine("}");
 
                     if (parameter.Source == ParameterSource.Route && checksRoutedBody && !form)
+                    {
                         _ = source.Append(pad).Append("global::Cntryl.Portia.PortiaHttpBinding.ValidateRoutedBody<")
                             .Append(call.RequestTypeFullName).Append(", ").Append(parameter.Type)
                             .Append(">(").Append(bodyElement).Append(", jsonOptions, ").Append(i).Append(", ")
                             .Append(Literal(parameter.Name)).Append(", ").Append(name)
                             .Append(", value").Append(i).AppendLine(");");
+                    }
 
                     if (parameter.Source == ParameterSource.Route && checksRoutedBody && form)
                     {
@@ -1272,8 +1309,10 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
             _ = source.AppendLine("            }");
 
         if (call.IsCreateOutcome)
+        {
             _ = source.AppendLine(
                 "            var createdLocation = global::Cntryl.Portia.PortiaHttpBinding.ResolveCreatedLocation(httpContext, request);");
+        }
 
         // The actor is never inferred beyond this point — httpContext.User is where "ambient"
         // stops and an explicit value starts, exactly like every other transport's call site.

@@ -63,12 +63,18 @@ public sealed class OpenApiDescriptionConfigurationTests
         var exception = Record.Exception(() =>
         {
             if (scope == "member")
+            {
                 _ = options.DescribeMember("limit", "Again.");
+            }
             else if (scope == "schema")
+            {
                 _ = options.DescribeSchema<OpenApiDescribedRequest>("Again.");
+            }
             else
+            {
                 _ = options.DescribeSchema<OpenApiDescribedNode>("Node.", d => d
                     .Property(x => x.Name, "Name.").Property(x => x.Name, "Again."));
+            }
         });
 
         // Assert

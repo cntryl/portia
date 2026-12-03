@@ -30,8 +30,10 @@ public sealed class CassieProjectionDatabase : IDisposable
 
         if (checkpointTable.Length > 63 || !(char.IsAsciiLetter(checkpointTable[0]) || checkpointTable[0] == '_')
                                         || checkpointTable.Any(static c => !(char.IsAsciiLetterOrDigit(c) || c == '_')))
+        {
             throw new ArgumentException("Use an unqualified SQL identifier of at most 63 ASCII characters.",
                 nameof(checkpointTable));
+        }
 
         DataSource = dataSource;
         WritePolicy = writePolicy;
@@ -95,7 +97,9 @@ public sealed class CassieProjectionDatabase : IDisposable
 
                 if (fields.GetFieldType(0) != typeof(string) || fields.GetFieldType(1) != typeof(string)
                                                              || fields.GetFieldType(2) != typeof(long))
+                {
                     failure = Incompatible(null);
+                }
             }
 
             if (failure is null)

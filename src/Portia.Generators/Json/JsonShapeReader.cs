@@ -62,8 +62,10 @@ static class JsonShapeReader
         }
 
         if (roots.Count != 0)
+        {
             reader.Shapes.Add(new JsonShape("roots:" + type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), "", "", [],
                 [.. roots.Distinct(StringComparer.Ordinal)], true));
+        }
 
         return name is null && roots.Count == 0 ? JsonDeclaration.Empty : new JsonDeclaration([.. reader.Shapes]);
     }
@@ -95,7 +97,9 @@ static class JsonShapeReader
             if (model.GetSymbolInfo(invocation, ct).Symbol is not IMethodSymbol { Name: "For", Arity: 1 } lookup ||
                 !SymbolEqualityComparer.Default.Equals(lookup.ContainingType, model.Compilation.GetTypeByMetadataName("Cntryl.Portia.PortiaJsonMetadata")) ||
                 reader.Visit(lookup.TypeArguments[0]) is not { } name)
+            {
                 return (null, []);
+            }
 
             reader.Shapes.Add(new JsonShape("roots:lookup:" + name, "", "", [], [name], true));
             return (null, [.. reader.Shapes]);
@@ -146,7 +150,9 @@ static class JsonShapeReader
     {
         if (RegistrationCallInterceptorGenerator.DispatchedRequestType(context) is not { } request ||
             SymbolEqualityComparer.Default.Equals(request.ContainingAssembly, context.SemanticModel.Compilation.Assembly))
+        {
             return JsonDeclaration.Empty;
+        }
 
         return WithNames(context.SemanticModel.Compilation, () =>
         {
@@ -181,13 +187,17 @@ static class JsonShapeReader
     {
         if (type.IsStatic || type.TypeKind is not (TypeKind.Class or TypeKind.Struct or TypeKind.Enum or TypeKind.Interface) ||
             type.IsRefLikeType || type.IsFileLocal || type.IsUnboundGenericType || IsAttribute(type))
+        {
             return false;
+        }
 
         for (var current = type; current is not null; current = current.ContainingType)
         {
             if (current.TypeParameters.Length > 0 && current.Equals(current.OriginalDefinition, SymbolEqualityComparer.Default) ||
                 current.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal))
+            {
                 return false;
+            }
         }
 
         return true;
@@ -256,7 +266,9 @@ static class JsonShapeReader
         {
             if (attribute.AttributeClass is { ContainingNamespace: { Name: "Serialization", ContainingNamespace.Name: "Json" } } type &&
                 SymbolNames.IsInNamespace(type, "System.Text.Json.Serialization"))
+            {
                 return true;
+            }
         }
 
         return false;
@@ -306,7 +318,9 @@ static class JsonShapeReader
 
             if (type is IPointerTypeSymbol or IFunctionPointerTypeSymbol or ITypeParameterSymbol or IErrorTypeSymbol ||
                 type.IsRefLikeType || type.TypeKind == TypeKind.Dynamic)
+            {
                 return null;
+            }
 
             var name = Name(type);
 
@@ -348,7 +362,9 @@ static class JsonShapeReader
             // Framework types are System.Text.Json's to describe, except enums, which carry no behavior of their own.
             if (!local && (Framework(named) && named.TypeKind != TypeKind.Enum ||
                            MarkedAssembly(named.ContainingAssembly) && named.TypeArguments.Length == 0 && Seed(named, compilation)))
+            {
                 return name;
+            }
 
             // An external type is described when this assembly can name it: public, closed over types it can access,
             // or internal with InternalsVisibleTo.
@@ -586,7 +602,9 @@ static class JsonShapeReader
                     {
                         if (symbol.IsStatic || symbol is IFieldSymbol != fields || symbol.IsImplicitlyDeclared && symbol is not IPropertySymbol ||
                             seen.Contains(symbol.Name))
+                        {
                             continue;
+                        }
 
                         if (Member(symbol) is { } member)
                         {
@@ -664,7 +682,9 @@ static class JsonShapeReader
             {
                 if (Attribute(Attributes(constructor), "JsonConstructorAttribute") is not null &&
                     constructor.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal)
+                {
                     annotated = constructor;
+                }
 
                 if (constructor.DeclaredAccessibility != Accessibility.Public)
                     continue;
@@ -700,7 +720,9 @@ static class JsonShapeReader
                 Attribute(typeAttributes, "JsonPolymorphicAttribute") is not null ||
                 Attribute(typeAttributes, "JsonDerivedTypeAttribute") is not null ||
                 Attribute(typeAttributes, "JsonNumberHandlingAttribute") is not null)
+            {
                 return null;
+            }
 
             // The serving profiles leave IncludeFields off (System.Text.Json requires the options to match before calling the
             // writer), so a public field is written only when [JsonInclude] opts it in.
@@ -712,7 +734,9 @@ static class JsonShapeReader
                 if (member.Converter is not null || member.Configure is not null ||
                     member.Symbol is IPropertySymbol { GetMethod: { } getter } && !Reachable(getter.DeclaredAccessibility) ||
                     member.Symbol is IFieldSymbol field && !Reachable(field.DeclaredAccessibility))
+                {
                     return null;
+                }
             }
 
             var body = new StringBuilder();
@@ -1114,7 +1138,9 @@ static class JsonShapeReader
 
         if (converter.IsUnboundGenericType && target is INamedTypeSymbol { TypeArguments.Length: > 0 } generic &&
             converter.TypeParameters.Length == generic.TypeArguments.Length)
+        {
             converter = converter.OriginalDefinition.Construct([.. generic.TypeArguments]);
+        }
 
         return converter.InstanceConstructors.Any(constructor => constructor.Parameters.Length == 0 &&
                                                                  constructor.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal)
@@ -1136,7 +1162,9 @@ static class JsonShapeReader
                 if (current is { Name: "JsonConverter", TypeArguments.Length: 1 } typed &&
                     SymbolNames.IsInNamespace(typed, "System.Text.Json.Serialization") &&
                     SymbolEqualityComparer.Default.Equals(typed.TypeArguments[0], nullable.TypeArguments[0]))
+                {
                     return "o => Json.NullableOf<" + Name(nullable.TypeArguments[0]) + ">(new " + converter + "(), o)";
+                }
             }
         }
 

@@ -67,15 +67,20 @@ public sealed class MultiTenancyTests
 
         // Assert
         await using (var cursor = await first.OpenCursorAsync(TestContext.Current.CancellationToken))
+        {
             Assert.Equal(new TenantLifecycleChange(TenantLifecycleChangeKind.Added, new TenantId("acme")),
                 await ReadOneAsync(cursor));
+        }
 
         var resumedReader = new CountingEventReader(events);
         var resumed = TenantDirectorySnapshots.Create<TenantRegistered, TenantDeregistered>(resumedReader,
             TenantRegistryPattern, GetTenantId, snapshots);
         await using (var cursor = await resumed.OpenCursorAsync(TestContext.Current.CancellationToken))
+        {
             Assert.Equal(new TenantLifecycleChange(TenantLifecycleChangeKind.Added, new TenantId("acme")),
                 await ReadOneAsync(cursor));
+        }
+
         Assert.NotEqual(EventCursor.Start, resumedReader.Cursors.Single());
     }
 

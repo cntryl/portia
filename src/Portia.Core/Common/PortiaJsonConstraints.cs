@@ -181,7 +181,9 @@ static class PortiaJsonConstraints
 
                 if (minimum.IsEmpty || minimum.ContainsAnyExceptInRange('0', '9') ||
                     comma >= 0 && bounds[(comma + 1)..].ContainsAnyExceptInRange('0', '9'))
+                {
                     return false;
+                }
 
                 index = end;
                 continue;
@@ -204,7 +206,9 @@ static class PortiaJsonConstraints
                 {
                     if (index + 2 >= pattern.Length || !char.IsAsciiLetterOrDigit(pattern[index + 2]) ||
                         pattern[index + 2] < pattern[index])
+                    {
                         return false;
+                    }
 
                     index += 2;
                 }
@@ -223,8 +227,10 @@ static class PortiaJsonConstraints
         if (schema["type"] is JsonArray types)
         {
             for (var index = types.Count - 1; index >= 0; index--)
+            {
                 if (types[index]?.GetValue<string>() == "null")
                     types.RemoveAt(index);
+            }
 
             if (types.Count == 1)
                 schema["type"] = types[0]!.DeepClone();

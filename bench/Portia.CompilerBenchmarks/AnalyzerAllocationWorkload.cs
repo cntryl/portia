@@ -29,8 +29,10 @@ sealed partial class BenchmarkCase
         if (operation.StartsWith("reactors-", StringComparison.Ordinal))
         {
             if (operation == "reactors-enabled")
+            {
                 compilation = compilation.WithOptions(compilation.Options.WithSpecificDiagnosticOptions(
                     compilation.Options.SpecificDiagnosticOptions.SetItem("PORTIA109", ReportDiagnostic.Warn)));
+            }
 
             Add("Messages", """
                             using Cntryl.Portia;
@@ -62,6 +64,7 @@ sealed partial class BenchmarkCase
             var assignments = string.Concat(Enumerable.Repeat("value = Step(value);\n", 256));
 
             for (var index = 0; index < files; index++)
+            {
                 Add($"Models/C{index}", $$"""
                                        namespace Load;
                                        public static class C{{index}}
@@ -70,6 +73,7 @@ sealed partial class BenchmarkCase
                                            public static int Work(int value) { {{assignments}} return value; }
                                        }
                                        """);
+            }
 
             if (operation == "repeated-calls")
             {

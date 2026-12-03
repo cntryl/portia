@@ -142,11 +142,17 @@ static class CorpusWriter
                 type = "ValueList<" + element + ">";
             }
             else if (roll < 12 && values.Count > 0)
+            {
                 type = values[random.Next(values.Count)];
+            }
             else if (roll < 15)
+            {
                 type = "Shop.Common.Address?";
+            }
             else
+            {
                 type = Scalars[random.Next(Scalars.Length)];
+            }
 
             members.Add((type, "Member" + index.ToString(CultureInfo.InvariantCulture)));
         }

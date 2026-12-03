@@ -45,7 +45,9 @@ static class Program
                     throw new ArgumentException("Accounts uses the captured fixture dimensions.");
             }
             else
+            {
                 _ = FixtureSize.Named(size);
+            }
 
             var samples = Number(options, "samples", args[0] is "worker" or "first-load" ? 1 : 10, 1, 1000);
             var warmup = Number(options, "warmup", args[0] == "first-load" ? 0 : 1, 0, 10);
@@ -139,7 +141,9 @@ static class Program
             if (!args[i].StartsWith("--", StringComparison.Ordinal) || !allowed.Contains(args[i][2..]) ||
                 i + 1 == args.Length
                 || !values.TryAdd(args[i][2..], args[i + 1]))
+            {
                 throw new ArgumentException("Unknown, duplicate or incomplete option: " + args[i]);
+            }
         }
 
 

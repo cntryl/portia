@@ -191,7 +191,9 @@ static class ReferencedEventNames
                     {
                         TypeKind: not TypeKind.Error
                     } target)
+                {
                     return static _ => true;
+                }
 
                 if (DerivesFromDomainEvent(target))
                     _ = names.Add(directive.Alias!.Name.Identifier.ValueText);

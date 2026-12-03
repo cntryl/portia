@@ -98,7 +98,9 @@ sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
 
             if (replacesDefaultSuccess && (status == "200" || status == "204") &&
                 !customStatuses.Contains(status))
+            {
                 continue;
+            }
 
             _ = operation.Responses.TryGetValue(status, out var existing);
             var response = new OpenApiResponse
@@ -142,7 +144,9 @@ sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
 
 
         if (createdLocation is not null)
+        {
             foreach (var status in new[] { "200", "201", "204" })
+            {
                 if (operation.Responses.TryGetValue(status, out var createResponse) && createResponse is OpenApiResponse concrete)
                 {
                     concrete.Headers ??= new Dictionary<string, IOpenApiHeader>(StringComparer.OrdinalIgnoreCase);
@@ -152,6 +156,8 @@ sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
                         Schema = new OpenApiSchema { Type = JsonSchemaType.String, Format = "uri-reference" }
                     };
                 }
+            }
+        }
 
         var custom = endpointMetadata.OfType<PortiaCustomHttpContract>()
             .SingleOrDefault();
@@ -295,11 +301,15 @@ sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
 
                 if (member.Input && (parameter.Required || member.Required || PortiaJsonConstraints.RequiresPresence(
                         PortiaJsonDescriptions.MemberMetadata(jsonOptions, requestType, parameter.ClrName))))
+                {
                     _ = jsonRequired.Add(member.Name);
+                }
 
                 if (parameter.Required && parameter.Type != typeof(bool) || PortiaJsonConstraints.RequiresPresence(
                         PortiaJsonDescriptions.MemberMetadata(jsonOptions, requestType, parameter.ClrName)))
+                {
                     _ = formRequired.Add(fallbackName);
+                }
             }
 
 
@@ -322,6 +332,7 @@ sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
                 PortiaJsonDescriptions.Metadata(jsonOptions, conditionalType) is { } contract)
             {
                 foreach (var member in contract.Members)
+                {
                     foreach (var condition in member.RequiredWhen)
                     {
                         var selector = jsonNames[condition.Selector];
@@ -348,6 +359,7 @@ sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
                             }
                         });
                     }
+                }
             }
 
 
@@ -370,8 +382,10 @@ sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
                 { Type = JsonSchemaType.String, Const = typed.Value };
 
                 if (typed.Permission is { } permission)
+                {
                     (schema.Extensions ??= new Dictionary<string, IOpenApiExtension>(StringComparer.Ordinal))
                         ["x-portia-permission"] = new JsonNodeExtension(System.Text.Json.Nodes.JsonValue.Create(permission)!);
+                }
 
                 var suffix = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
                     System.Text.Encoding.UTF8.GetBytes(metadata.OperationId)))[..16];

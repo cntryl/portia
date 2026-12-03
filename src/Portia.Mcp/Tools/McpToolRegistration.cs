@@ -35,14 +35,17 @@ public abstract class McpToolRegistration
         Description = string.IsNullOrWhiteSpace(options.Description) ? description : options.Description;
 
         if (!IsValidName(Name))
+        {
             throw new ArgumentException(
                 $"MCP tool name '{Name}' must contain 1 to 128 ASCII letters, digits, dots, underscores, or hyphens.",
                 nameof(options));
-
+        }
 
         if (string.IsNullOrWhiteSpace(Description))
+        {
             throw new ArgumentException(
                 $"MCP tool '{Name}' requires a non-empty description.", nameof(options));
+        }
 
         Title = options.Title;
         ReadOnly = options.ReadOnlyHint;
@@ -105,9 +108,11 @@ public abstract class McpToolRegistration
         var binding = PortiaJsonRequestOptions.Strict(json).GetTypeInfo(RequestType);
 
         if (binding.Kind != JsonTypeInfoKind.Object)
+        {
             throw new InvalidOperationException(
                 $"MCP tool '{Name}' requires object-shaped JSON input metadata for '{RequestType}'. "
                 + "Use an object request without a root converter.");
+        }
 
         var input = PortiaJsonSchemaProjection.For(json, json, true).GetTypeInfo(RequestType).GetJsonSchemaAsNode(
             new JsonSchemaExporterOptions
@@ -126,9 +131,10 @@ public abstract class McpToolRegistration
             var contractNames = new Dictionary<string, string>(StringComparer.Ordinal);
 
             foreach (var property in binding.Properties)
+            {
                 if (property.AttributeProvider is MemberInfo member)
                     contractNames.TryAdd(member.Name, property.Name);
-
+            }
 
             foreach (var (propertyName, propertyDescription) in _propertyDescriptions)
             {
@@ -309,7 +315,9 @@ public abstract class McpToolRegistration
         {
             if (!(character is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9'
                     or '_' or '-' or '.'))
+            {
                 return false;
+            }
         }
 
         return true;
@@ -322,26 +330,36 @@ public abstract class McpToolRegistration
 
         if (schema["$ref"] is JsonValue value && value.TryGetValue<string>(out var reference) &&
             (reference == "#" || reference.StartsWith("#/", StringComparison.Ordinal)))
+        {
             schema["$ref"] = reference == "#"
                 ? "#/properties/result"
                 : string.Concat("#/properties/result", reference.AsSpan(1));
+        }
         // Walk schema locations only. Property names and example/default data may themselves contain $ref.
         foreach (var (name, child) in schema.ToArray())
         {
             if (child is JsonObject map && name is "properties" or "patternProperties" or "$defs" or "dependentSchemas")
             {
                 foreach (var (_, entry) in map)
+                {
                     if (entry is not null)
                         RewriteResultReferences(entry);
+                }
             }
             else if (child is JsonObject && name is "items" or "additionalProperties" or "unevaluatedProperties" or
                          "unevaluatedItems" or "contains" or "not" or "if" or "then" or "else" or "propertyNames"
                          or "contentSchema")
+            {
                 RewriteResultReferences(child);
+            }
             else if (child is JsonArray array && name is "allOf" or "anyOf" or "oneOf" or "prefixItems")
+            {
                 foreach (var entry in array)
+                {
                     if (entry is not null)
                         RewriteResultReferences(entry);
+                }
+            }
         }
     }
 

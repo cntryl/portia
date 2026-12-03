@@ -192,8 +192,10 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
 
         foreach (var parameter in parameters.Where(parameter =>
                      !Matches(parameter.Type, allowedReactorDependencies)))
+        {
             findings.Add(Finding.Create(Kind.ReactorPurity, Location(parameter), symbol.Name,
                 Display(parameter)));
+        }
     }
 
     static void ReportReactorBodyPurity(
@@ -216,24 +218,30 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
             .Where(method => SymbolEqualityComparer.Default.Equals(method.ContainingType, symbol));
 
         foreach (var implementation in handlerMethods)
+        {
             foreach (var reference in implementation.DeclaringSyntaxReferences)
             {
                 if (reference.SyntaxTree != node.SyntaxTree
                     || reference.GetSyntax(ct) is not MethodDeclarationSyntax method
                     || !method.Ancestors().Contains(node))
+                {
                     continue;
+                }
 
                 foreach (var invocation in method.DescendantNodes().OfType<InvocationExpressionSyntax>())
                 {
                     if (semanticModel.GetSymbolInfo(invocation, ct).Symbol is not IMethodSymbol target
                         || IsReactionDispatch(target)
                         || target.IsImplicitlyDeclared)
+                    {
                         continue;
+                    }
 
                     findings.Add(Finding.Create(Kind.ReactorBodyPurity, invocation.GetLocation(), symbol.Name,
                         target.Name));
                 }
             }
+        }
     }
 
     static bool IsReactionDispatch(IMethodSymbol method)
@@ -258,7 +266,9 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
     {
         if (!options.GetOptions(tree).TryGetValue("portia_reactor_allowed_dependencies", out var configured)
             || string.IsNullOrWhiteSpace(configured))
+        {
             return DefaultReactorDependencies;
+        }
 
         var configuredTypes = configured.Split(',')
             .Select(type => type.Trim())
@@ -302,12 +312,16 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
                         : "move the effect into the request handler";
 
             if (guard)
+            {
                 findings.Add(Finding.Create(Kind.GuardEffect, Location(parameter), symbol.Name, Display(parameter),
                     remedy));
+            }
 
             if (authorizer)
+            {
                 findings.Add(Finding.Create(Kind.AuthorizerEffect, Location(parameter), symbol.Name, Display(parameter),
                     remedy));
+            }
         }
     }
 

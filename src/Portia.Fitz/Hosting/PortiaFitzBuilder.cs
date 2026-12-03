@@ -39,8 +39,10 @@ public sealed class PortiaFitzBuilder
                                          || _application.Services.Any(s =>
                                              s.ServiceType == typeof(IProjectionCheckpointStore)
                                              || s.ServiceType == typeof(IOperationalStore)))
+        {
             throw new InvalidOperationException(
                 "Operations conflicts with an existing checkpoint or operational registration.");
+        }
 
         var options = new OperationalOptions();
         configure?.Invoke(options);
@@ -126,10 +128,14 @@ public sealed class PortiaFitzBuilder
 
 
         if (_borrowedClient is { } borrowed)
+        {
             _application.Services.TryAddSingleton<IKvClient>(borrowed.Kv);
+        }
         else
+        {
             _application.Services.TryAddSingleton<IKvClient>(provider =>
                 provider.GetRequiredService<FitzApplicationConnection>().Client.Kv);
+        }
 
         return this;
     }
@@ -147,10 +153,14 @@ public sealed class PortiaFitzBuilder
 
 
         if (_borrowedClient is { } borrowed)
+        {
             _application.Services.TryAddSingleton<IStreamClient>(borrowed.Stream);
+        }
         else
+        {
             _application.Services.TryAddSingleton<IStreamClient>(provider =>
                 provider.GetRequiredService<FitzApplicationConnection>().Client.Stream);
+        }
 
         return this;
     }
@@ -166,10 +176,14 @@ public sealed class PortiaFitzBuilder
         AddSerializers(services);
 
         if (_borrowedClient is { } borrowed)
+        {
             services.TryAddSingleton<IScheduleClient>(borrowed.Schedule);
+        }
         else
+        {
             services.TryAddSingleton<IScheduleClient>(provider =>
                 provider.GetRequiredService<FitzApplicationConnection>().Client.Schedule);
+        }
 
         services.TryAddSingleton<IRemoteRequestSender>(provider => new FitzRemoteRequestSender(
             provider.GetRequiredService<FitzApplicationConnection>().Client.Rpc,
@@ -269,8 +283,10 @@ public sealed class PortiaFitzBuilder
     public PortiaFitzBuilder UseProcessorStatusRpc(string applicationName)
     {
         if (!FleetRunOptions.IsSegment(applicationName))
+        {
             throw new ArgumentException("A processor status application name must be an exact route segment.",
                 nameof(applicationName));
+        }
 
         var value = $"lease://{applicationName}/portia-members/*";
 
@@ -337,15 +353,18 @@ public sealed class PortiaFitzBuilder
         if (_checkpointRoute is not null)
         {
             if (!string.Equals(_checkpointRoute, validated, StringComparison.Ordinal))
+            {
                 throw new InvalidOperationException(
                     $"This application has conflicting Fitz KV checkpoint routes ('{_checkpointRoute}' and "
                     + $"'{validated}'). Reactor progress must resolve to one route, or a restart reads its "
                     + "checkpoints from a route that never received them and every reaction replays from zero.");
-
+            }
 
             if (_checkpointDurability != durability)
+            {
                 throw new InvalidOperationException(
                     $"This application has conflicting Fitz KV checkpoint durability settings ('{_checkpointDurability}' and '{durability}').");
+            }
 
             return this;
         }
@@ -384,13 +403,16 @@ public sealed class PortiaFitzBuilder
         if (_tenantSnapshotRoute is not null)
         {
             if (!string.Equals(_tenantSnapshotRoute, validated, StringComparison.Ordinal))
+            {
                 throw new InvalidOperationException(
                     $"This application has conflicting Fitz KV tenant snapshot routes ('{_tenantSnapshotRoute}' and '{validated}').");
-
+            }
 
             if (_tenantSnapshotDurability != durability)
+            {
                 throw new InvalidOperationException(
                     $"This application has conflicting Fitz KV tenant snapshot durability settings ('{_tenantSnapshotDurability}' and '{durability}').");
+            }
 
             return this;
         }
@@ -436,7 +458,9 @@ public sealed class PortiaFitzBuilder
 
         if (_workerTransports.Contains(RequestTransportId.Callable) &&
             SelectedRequests(RequestTransportId.Callable).Any())
+        {
             AddWorker(new FitzRpcWorkerDefinition());
+        }
         // Each transport supplies the definition it wants built, so a new worker kind is a new
         // record and a line here rather than another arm in a switch over stringly-typed kinds.
 

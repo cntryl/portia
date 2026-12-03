@@ -90,7 +90,9 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
                 if (context.SemanticModel.GetDeclaredSymbol(declaration, context.CancellationToken) is not INamedTypeSymbol type
                     || !(ApplicationProject.IsRequest(type) || ApplicationProject.DerivesFrom(type, "DomainEvent")
                          || ApplicationProject.DerivesFrom(type, "Aggregate") || PortiaComponentRoles.IsComponent(type)))
+                {
                     continue;
+                }
 
                 context.ReportDiagnostic(Diagnostic.Create(FolderRole, Identifier(declaration).GetLocation(), type.Name,
                     project.Role, "hosts compose application features; authored aggregates, contracts, and Portia business components belong in Common or Core"));
@@ -109,7 +111,9 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
             if (context.SemanticModel.GetDeclaredSymbol(declaration, context.CancellationToken) is not INamedTypeSymbol
                     type
                 || declaredTypes.Add(type))
+            {
                 typeDeclarations.Add(declaration);
+            }
         }
 
 
@@ -172,7 +176,9 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
 
             if (context.SemanticModel.GetDeclaredSymbol(declaration, context.CancellationToken) is not INamedTypeSymbol
                 symbol)
+            {
                 continue;
+            }
 
             var identifier = Identifier(declaration);
             var expectedFile = Filename(symbol);
@@ -365,12 +371,15 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
     {
         if (symbol.Name.EndsWith("Action", StringComparison.Ordinal)
             && (symbol.TypeKind == TypeKind.Enum || symbol.IsRecord))
+        {
             return true;
-
+        }
 
         if (!symbol.IsStatic || !(symbol.Name.EndsWith("Actions", StringComparison.Ordinal)
                                   || symbol.Name.EndsWith("Operations", StringComparison.Ordinal)))
+        {
             return false;
+        }
 
         var members = symbol.GetMembers().Where(member => !member.IsImplicitlyDeclared).ToArray();
         return members.Length > 0 && members.All(member => member is IFieldSymbol
@@ -402,12 +411,16 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
 
 
         if (symbol.TypeKind == TypeKind.Enum)
+        {
             return symbol.DeclaringSyntaxReferences.Select(reference => reference.GetSyntax())
                 .OfType<EnumDeclarationSyntax>().All(declaration => declaration.Members.Count > 0);
+        }
 
         if (symbol.TypeKind is not (TypeKind.Class or TypeKind.Struct)
             || symbol.DeclaringSyntaxReferences.Length == 0)
+        {
             return false;
+        }
 
         var declarations = symbol.DeclaringSyntaxReferences.Select(reference => reference.GetSyntax())
             .OfType<TypeDeclarationSyntax>().ToArray();
@@ -506,7 +519,9 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
 
                     if (model.GetDeclaredSymbol(declaration, cancellationToken) is not INamedTypeSymbol aggregate
                         || !ApplicationProject.DerivesFrom(aggregate, "Aggregate"))
+                    {
                         continue;
+                    }
 
                     if (!features.TryGetValue(path[1], out var types))
                         features.Add(path[1], types = [with(SymbolEqualityComparer.Default)]);

@@ -19,8 +19,10 @@ sealed class SystemRequestActorAuthorizer : IRequestAuthorizer<ISystemRequest>
         var actor = context.Actor;
 
         if (!ActorAttribution.TryFromAuthenticatedPrincipal(actor, out _))
+        {
             return ValueTask.FromResult(Result.Failure(RequestError.Unauthorized(
                 "The request requires one unambiguous authenticated system actor.")));
+        }
 
         return ValueTask.FromResult(RequestActor.IsSystem(actor)
             ? Result.Success

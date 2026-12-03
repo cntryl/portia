@@ -47,8 +47,10 @@ sealed class FitzApplicationWorkers(
             var coordinator = scope.ServiceProvider.GetService<IWorkloadCoordinator>();
 
             if (coordinator is FitzWorkloadCoordinator && configuration.Fleet is null)
+            {
                 throw new InvalidOperationException(
                     "Fitz:ApplicationName or an explicit UseFleet(...) is required when Fitz coordinates workloads.");
+            }
         }
 
         if (_workers.OfType<FitzQueueWorkerDefinition>().Any())
@@ -59,8 +61,10 @@ sealed class FitzApplicationWorkers(
             options.Validate();
 
             if (options.TerminalAttempt is > 0)
+            {
                 throw new InvalidOperationException(
                     "Fitz queue workers do not support QueueRunnerOptions.TerminalAttempt because Fitz does not expose durable attempt counts.");
+            }
         }
 
         var required = _workers.SelectMany(worker => worker.Requirements).ToHashSet();

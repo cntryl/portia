@@ -116,9 +116,11 @@ sealed class EntryPointHost
         catch (Exception error)
         {
             if (started)
+            {
                 failures.Add(new InvalidOperationException(stoppedOnItsOwn
                     ? "The application stopped before the test ended."
                     : "The application failed while stopping.", error));
+            }
         }
 
         await _services.WaitForBackgroundServicesAsync().ConfigureAwait(false);

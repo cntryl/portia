@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using Microsoft.Extensions.DependencyInjection;
 using OpenTelemetry.Trace;
 
 namespace Cntryl.Portia;
@@ -33,7 +32,10 @@ public sealed class LinkedDeliveryRootTests
             Assert.True(received?.Recorded);
         using (var local = PortiaTelemetry.StartProcess("local.sdk", new RpcInvocation("rpc://test"), propagated,
                    receivedTraceContext: false))
+        {
             Assert.False(local?.Recorded == true);
+        }
+
         Assert.True(tracer.ForceFlush());
         Assert.Equal("remote.rpc", Assert.Single(exported).GetTagItem("portia.request.name"));
     }
@@ -131,8 +133,9 @@ public sealed class LinkedDeliveryRootTests
                     Assert.True(link.IsRemote);
                 }
                 else
+                {
                     Assert.Empty(process.Links);
-
+                }
 
                 await Task.Yield();
                 Assert.Same(process, Activity.Current);

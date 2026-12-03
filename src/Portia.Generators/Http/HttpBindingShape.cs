@@ -37,13 +37,17 @@ static class HttpBindingShape
         if (constructor.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString()
                                                          ==
                                                          "System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute"))
+        {
             return false;
+        }
 
         for (var current = request; current is not null; current = current.BaseType)
         {
             if (current.GetMembers().Any(member => member is IPropertySymbol { IsRequired: true }
                     or IFieldSymbol { IsRequired: true }))
+            {
                 return true;
+            }
         }
 
         return false;
@@ -81,7 +85,9 @@ static class HttpBindingShape
                 method.Parameters[0].Type.SpecialType != SpecialType.System_String ||
                 method.Parameters[method.Parameters.Length - 1].RefKind != RefKind.Out ||
                 !SymbolEqualityComparer.Default.Equals(method.Parameters[method.Parameters.Length - 1].Type, type))
+            {
                 continue;
+            }
 
             if (method.Parameters.Length == 2)
             {

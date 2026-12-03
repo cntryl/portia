@@ -16,8 +16,10 @@ static class RequestScenarioQualification
         await using var provider = services.BuildServiceProvider();
         var scenario = RequestScenario.For(provider);
         var limited = scenario.When(new Stream(), 1).ExpectSuccess().ExpectItems(1);
+
         if ((await limited).Count != 1 || (await limited).Count != 1)
             throw new InvalidOperationException("Finite scenario failed.");
+
         await scenario.When(new Stream(), 10).ExpectItems(1, 2);
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
@@ -36,6 +38,7 @@ static class RequestScenarioQualification
         {
             return;
         }
+
         throw new InvalidOperationException("Scenario swallowed caller cancellation.");
     }
 

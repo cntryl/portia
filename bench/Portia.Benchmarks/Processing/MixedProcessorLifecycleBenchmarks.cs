@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
-using BenchmarkDotNet.Attributes;
 using Cntryl.Portia.Testing;
 
 namespace Cntryl.Portia;
@@ -178,7 +177,9 @@ sealed class MixedProcessorApplication : IDisposable
 
         if (checkpoint != expected || _store.Checkpoint != expected || _reader.ReadCount != count ||
             !_store.Order.SequenceEqual(order))
+        {
             throw new InvalidOperationException("Mixed dispatch skipped, reordered or repeated source records.");
+        }
 
         var size = _options.MaxBatchSize;
 

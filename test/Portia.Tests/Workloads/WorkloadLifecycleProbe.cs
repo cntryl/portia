@@ -1,5 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-
 namespace Cntryl.Portia;
 
 sealed class WorkloadLifecycleDescriptor(

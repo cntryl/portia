@@ -88,8 +88,10 @@ sealed class PortiaWorkloadService(
         if (operationalStore is not null)
         {
             if (operationalOptions is null || topology is null || !available.IsService(typeof(OperationalExecution)))
+            {
                 throw new InvalidOperationException(
                     "Operational workers require the complete operations registration from their infrastructure builder.");
+            }
 
             operationalOptions.Validate();
             await using var operationalScope = scopes.CreateAsyncScope();
@@ -97,8 +99,10 @@ sealed class PortiaWorkloadService(
 
             if (checkpoints.Length != 1 || !ReferenceEquals(checkpoints[0],
                     operationalScope.ServiceProvider.GetService<IOperationalReactionCheckpointStore>()))
+            {
                 throw new InvalidOperationException(
                     "Operational workers require exactly one operational checkpoint registration.");
+            }
         }
 
         foreach (var registration in _registrations)
@@ -270,8 +274,10 @@ sealed class PortiaWorkloadService(
             failure = exception;
 
             foreach (var secondary in completion.Exception?.InnerExceptions ?? [])
+            {
                 if (!ReferenceEquals(exception, secondary))
                     ProcessorFailureException.RecordCleanup(exception, secondary);
+            }
         }
 
 
@@ -350,8 +356,10 @@ sealed class PortiaWorkloadService(
                     passPattern = registration.Descriptor.Pattern(provider);
 
                     if (boundPattern is not null && passPattern != boundPattern)
+                    {
                         throw new InvalidOperationException(
                             $"Workload '{identity.Name}' ({registration.Scope}) changed its event-stream pattern from area '{boundPattern.Area ?? "*"}' to area '{passPattern.Area ?? "*"}' across dependency-injection scopes.");
+                    }
 
                     boundPattern = passPattern;
 
@@ -466,8 +474,10 @@ sealed class PortiaWorkloadService(
                 if (passFailure is OperationCanceledException && ct.IsCancellationRequested)
                 {
                     if (scopeCleanupFailure is not null)
+                    {
                         PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Cleanup,
                             scopeCleanupFailure, _logger);
+                    }
 
                     break;
                 }
@@ -475,10 +485,14 @@ sealed class PortiaWorkloadService(
                 if (skipPass && passFailure is null && scopeCleanupFailure is null)
                 {
                     if (operationalSession!.RetryAt is { } retryAt)
+                    {
                         observation?.Set("retry_wait", next: "retry_processing", retryAt: retryAt,
                             failures: operationalSession.State.ConsecutiveFailures);
+                    }
                     else
+                    {
                         observation?.Set("blocked", next: "wait_for_repair");
+                    }
 
                     woken = false;
 
@@ -537,7 +551,9 @@ sealed class PortiaWorkloadService(
                         consecutiveFailures = operationalSession.State.ConsecutiveFailures;
                     }
                     else
+                    {
                         consecutiveFailures++;
+                    }
 
                     PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Workload, passFailure,
                         _logger);
@@ -559,13 +575,16 @@ sealed class PortiaWorkloadService(
                         ? processorFailure.Stage.ToString() : "Pass";
 
                     if (terminalFailure is null)
+                    {
                         observation?.Set("retry_wait", stage, reason, "retry_processing",
                             _clock.GetUtcNow() + GetFailureDelay(registration, consecutiveFailures), consecutiveFailures);
+                    }
                     else
+                    {
                         observation?.Set("blocked", stage, reason,
                             operationalSession is null ? "inspect_and_restart_worker" : "preview_and_approve_repair",
                             failures: consecutiveFailures);
-
+                    }
 
                     if (_logger is not null)
                     {
@@ -731,11 +750,15 @@ sealed class PortiaWorkloadService(
             if (_logger is not null)
             {
                 if (wait is not null && journalWait is null)
+                {
                     LogJournalWait(_logger, registration.Name, telemetryScope, wait.Transition, wait.Reason,
                         wait.NextRetryAt, null);
+                }
                 else if (wait is null && journalWait is { } previous)
+                {
                     LogJournalWaitEnded(_logger, registration.Name, telemetryScope, previous.Transition,
                         _clock.GetUtcNow() - previous.Since, previous.Failures, null);
+                }
             }
 
 
@@ -873,7 +896,9 @@ sealed class PortiaWorkloadService(
     {
         await foreach (var _ in provider.GetRequiredService<IDomainEventReader>()
                            .ReadAsync(pattern, checkpoint.Cursor, ct).ConfigureAwait(false))
+        {
             return true;
+        }
 
         return false;
     }

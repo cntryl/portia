@@ -224,7 +224,9 @@ public sealed class FleetLifecycleTests
             Assert.Equal([stuck], cleanup.Partitions);
         }
         else
+        {
             Assert.Null(terminal.Data["Portia.CleanupException"]);
+        }
     }
 
     /// <summary>Sibling cleanup receives every cancellation signal before any revoked callback is awaited.</summary>
