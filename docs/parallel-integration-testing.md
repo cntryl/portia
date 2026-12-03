@@ -56,8 +56,10 @@ Hosts share the environment's `Fitz:Endpoint` and `ConnectionStrings:Cassie` whe
 selected. Set `Fitz:ApplicationName` explicitly if the application uses it for fleet coordination.
 Use each host's `PortiaHostOptions` to pass settings, a content root, or service overrides. Dispose a
 host handle to stop that host. Start a new handle with the same name after it stops. Environment
-disposal waits for its hosts before destroying providers. A timed-out shutdown keeps its providers and
-concurrency permit until the entry point returns.
+disposal waits for its hosts before destroying providers. The fixture disables the .NET host's
+`HostOptions.ShutdownTimeout` and uses its own deadline for the caller's wait. If that wait times out,
+the hosted services can continue draining while the fixture holds the providers and concurrency
+permit until the entry point returns.
 
 `CreateClient()` uses the application's authentication services. Use
 `await api.CreateClientAsAsync(principal, "SchemeName")` to supply a test principal for a registered

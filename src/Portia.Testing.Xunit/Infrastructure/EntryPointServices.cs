@@ -18,12 +18,17 @@ sealed class EntryPointServices : IServiceProviderFactory<IServiceCollection>, I
 
     public IServiceCollection CreateBuilder(IServiceCollection services) => services;
 
-    public IServiceProvider CreateServiceProvider(IServiceCollection services) =>
-        new ObservedProvider(services.BuildServiceProvider(new ServiceProviderOptions
+    public IServiceProvider CreateServiceProvider(IServiceCollection services)
+    {
+        // The fixture bounds the caller's wait while the hosted services continue draining.
+        services.PostConfigure<HostOptions>(options => options.ShutdownTimeout = Timeout.InfiniteTimeSpan);
+
+        return new ObservedProvider(services.BuildServiceProvider(new ServiceProviderOptions
         {
             ValidateScopes = true,
             ValidateOnBuild = true
         }), this);
+    }
 
     internal void HoldRootUntilScopeDisposes(Task scopeDisposal) => Volatile.Write(ref _scopeDisposal, scopeDisposal);
 
@@ -134,8 +139,7 @@ sealed class EntryPointServices : IServiceProviderFactory<IServiceCollection>, I
             }
             finally
             {
-                // An application shutdown deadline can end the host's own wait. It cannot
-                // end the fixture's ownership of providers while workers are still active.
+                // A hosted service's stop hook can return while its background task is still running.
                 await drain.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             }
         }

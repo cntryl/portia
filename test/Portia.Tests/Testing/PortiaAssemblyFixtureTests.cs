@@ -155,11 +155,16 @@ public sealed class PortiaAssemblyFixtureTests
 
     /// <summary>Partial startup cancellation keeps the environment owned until already-started background work drains.</summary>
     [Theory]
-    [InlineData(typeof(DrainingBackgroundService), ServiceLifetime.Singleton)]
-    [InlineData(typeof(DrainingBackgroundService), ServiceLifetime.Transient)]
-    [InlineData(typeof(ClearingBackgroundService), ServiceLifetime.Singleton)]
-    [InlineData(typeof(DrainingHostedService), ServiceLifetime.Singleton)]
-    public async Task ShouldRetainEnvironmentGivenCanceledStartupWithBackgroundDrain(Type service, ServiceLifetime lifetime)
+    [InlineData(typeof(DrainingBackgroundService), ServiceLifetime.Singleton, false)]
+    [InlineData(typeof(DrainingBackgroundService), ServiceLifetime.Transient, false)]
+    [InlineData(typeof(ClearingBackgroundService), ServiceLifetime.Singleton, true)]
+    [InlineData(typeof(DrainingHostedService), ServiceLifetime.Singleton, false)]
+    [InlineData(typeof(DrainingHostedService), ServiceLifetime.Singleton, true)]
+    public async Task ShouldRetainEnvironmentGivenCanceledStartupWithBackgroundDrain(
+        Type service,
+        ServiceLifetime lifetime,
+        bool shortShutdownTimeout
+    )
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -176,7 +181,7 @@ public sealed class PortiaAssemblyFixtureTests
                 services.Add(ServiceDescriptor.Describe(typeof(IHostedService), service, lifetime));
                 services.AddHostedService<PendingStartup>();
 
-                if (service == typeof(ClearingBackgroundService))
+                if (shortShutdownTimeout)
                     services.Configure<HostOptions>(host => host.ShutdownTimeout = TimeSpan.FromMilliseconds(1));
             }
         };
