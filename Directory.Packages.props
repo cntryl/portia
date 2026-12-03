@@ -2,7 +2,7 @@
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <ConventionsPackageVersion>1.0.5</ConventionsPackageVersion>
-    <CassiePackageVersion>0.5.0</CassiePackageVersion>
+    <CassiePackageVersion>0.5.1</CassiePackageVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="Cntryl.Cassie" Version="$(CassiePackageVersion)" />
