@@ -47,10 +47,11 @@ sealed class FakeKvClient : IKvClient
         cancellationToken.ThrowIfCancellationRequested();
 
         if (mode == KvMode.ReadWrite && !WriteLocks.Add(route))
+        {
             return Task.FromException<IKvTransaction>(new KvException(
                 $"'{route}' is locked by another read-write transaction.", "TX_CONFLICT",
                 domainCode: FitzErrorCodes.KvIsolationConflict));
-
+        }
 
         var transaction = new FakeKvTransaction(this, route, mode);
         Transactions.Add(transaction);

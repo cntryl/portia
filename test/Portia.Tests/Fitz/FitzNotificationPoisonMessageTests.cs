@@ -273,7 +273,9 @@ public sealed class FitzNotificationPoisonMessageTests
             {
                 if (instrument.Meter.Name == PortiaTelemetry.SourceName &&
                     instrument.Name == "portia.request.delivery.count")
+                {
                     meterListener.EnableMeasurementEvents(instrument);
+                }
             }
         };
         listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>

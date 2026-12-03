@@ -72,32 +72,44 @@ sealed class PortiaContractMetadataRegistry(
             var identity = metadata.Type + "." + member.Name;
 
             if (member.HasValidation && member.GetValue is null)
+            {
                 throw new InvalidOperationException(
                     $"Validation on '{identity}' has no generated value accessor. Use an accessible getter.");
+            }
 
             if (member.HasDefault && member.HasBindingDefault &&
                 !Equals(member.DefaultValue, member.BindingDefaultValue))
+            {
                 throw new InvalidOperationException(
                     $"DefaultValue on '{identity}' contradicts its constructor default.");
+            }
 
             foreach (var rule in member.Rules)
             {
                 if (rule.ErrorMessageResourceType is not null)
+                {
                     throw new InvalidOperationException(
                         $"Resource-backed validation on '{identity}' requires a generated resource accessor. Use a literal ErrorMessage.");
+                }
 
                 if (rule is RangeAttribute { Minimum: string })
+                {
                     throw new InvalidOperationException(
                         $"Range(Type, string, string) on '{identity}' requires a typed rule. Use the numeric Range overload.");
+                }
 
                 if (rule is MinLengthAttribute { Length: < 0 } or MaxLengthAttribute { Length: < -1 } ||
                     rule is StringLengthAttribute length && (length.MaximumLength < 0 || length.MinimumLength < 0 ||
                                                              length.MinimumLength > length.MaximumLength))
+                {
                     throw new InvalidOperationException($"Invalid length constraint on '{identity}'.");
+                }
 
                 if (rule is (MinLengthAttribute or MaxLengthAttribute) && member.Count is null)
+                {
                     throw new InvalidOperationException(
                         $"Length validation on '{identity}' needs a string, array, ICollection<T> or IReadOnlyCollection<T>.");
+                }
 
                 if (rule is RegularExpressionAttribute expression)
                     _ = new Regex(expression.Pattern, RegexOptions.None, TimeSpan.FromSeconds(2));

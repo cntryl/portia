@@ -5,7 +5,6 @@ using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
-using Microsoft.CodeAnalysis.Text;
 
 namespace Cntryl.Portia.CompilerBenchmarks;
 
@@ -73,8 +72,10 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
     public async ValueTask ExecuteAsync()
     {
         if (Interlocked.Exchange(ref _executed, 1) != 0)
+        {
             throw new InvalidOperationException(
                 "An independent benchmark case may execute only once. Prepare fresh state.");
+        }
 
         await execute().ConfigureAwait(false);
         _completed = true;
@@ -206,7 +207,9 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
                 if (edit == "metadata" && combined && !sources.Any(pair =>
                         pair.Key.StartsWith("PortiaJsonMetadataGenerator/", StringComparison.Ordinal) &&
                         pair.Value.Contains("units", StringComparison.Ordinal)))
+                {
                     throw new InvalidOperationException("Nested contract description was not emitted.");
+                }
 
                 if (combined && edit is "route" or "metadata" or "location" or "event-add")
                 {
@@ -288,11 +291,13 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
                 : await driver.GetAnalyzerDiagnosticsAsync(ct).ConfigureAwait(false);
 
             if (contractDriver is not null)
+            {
                 diagnostics = diagnostics.AddRange(spec.Operation == "document"
                     ? await contractDriver
                         .GetAnalyzerSemanticDiagnosticsAsync(compilation.GetSemanticModel(control), null, ct)
                         .ConfigureAwait(false)
                     : await contractDriver.GetAnalyzerDiagnosticsAsync(ct).ConfigureAwait(false));
+            }
         }, async () =>
         {
             if (diagnostics.Any(item => item.Id == "AD0001"))
@@ -315,11 +320,15 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
 
             if (spec.Operation.StartsWith("reactors-", StringComparison.Ordinal)
                 && diagnostics.Count(item => item.Id == "PORTIA109") != (spec.Operation == "reactors-enabled" ? 1 : 0))
+            {
                 throw new InvalidOperationException(spec.Id + " returned an unexpected split-reaction count.");
+            }
 
             if (spec.Operation == "repeated-calls" &&
                 diagnostics.Count(item => item.Id == "PORTIA212") != RepeatedQueryCalls)
+            {
                 throw new InvalidOperationException(spec.Id + " did not report every query call site.");
+            }
 
             var repeat = compilation.WithAnalyzers([.. CompilerHost.CreateAnalyzers(spec.Component)], options);
             var comparison = spec.Operation == "document"
@@ -338,8 +347,10 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
                     : await repeatContract.GetAnalyzerDiagnosticsAsync(ct).ConfigureAwait(false));
 
                 foreach (var id in CombinedAnalyzerDiagnostics)
+                {
                     if (!diagnostics.Any(item => item.Id == id))
                         throw new InvalidOperationException("Combined analyzer workload did not activate " + id);
+                }
             }
 
 
@@ -428,9 +439,13 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
                 var texts = new Dictionary<string, string>(StringComparer.Ordinal);
 
                 foreach (var project in changed.Projects)
+                {
                     foreach (var document in project.Documents)
+                    {
                         texts.Add(project.Name + "/" + document.Name,
                             (await document.GetTextAsync(token).ConfigureAwait(false)).ToString());
+                    }
+                }
 
                 return Snapshot(texts, fixture.DiagnosticCount,
                     "fresh AdhocWorkspace/project; diagnostics already bound; "

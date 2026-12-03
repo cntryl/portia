@@ -206,8 +206,10 @@ public sealed class ProjectorRunner(IDomainEventReader reader)
         if (failure is not null)
         {
             if (session is { } operations && !(failure is OperationCanceledException && ct.IsCancellationRequested))
+            {
                 await operations.RecordFailureAsync(failure, committed ? confirmed : null, ct, outcomeUnknown)
                     .ConfigureAwait(false);
+            }
 
             ExceptionDispatchInfo.Capture(failure).Throw();
         }

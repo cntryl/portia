@@ -26,7 +26,9 @@ public sealed class RequestActorAnalyzer : DiagnosticAnalyzer
         {
             if (!start.Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(OptInProperty,
                     out var enabled) || !string.Equals(enabled, "true", StringComparison.OrdinalIgnoreCase))
+            {
                 return;
+            }
 
             var requestBase = start.Compilation.GetTypeByMetadataName("Cntryl.Portia.IRequestBase");
             var actorTypes = new[]

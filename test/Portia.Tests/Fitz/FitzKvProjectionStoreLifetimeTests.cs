@@ -26,7 +26,9 @@ public sealed class FitzKvProjectionStoreLifetimeTests
         // Act
         await using (var batch =
                      await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken))
+        {
             await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("1")), TestContext.Current.CancellationToken);
+        }
 
         // Assert
         var stray = await Assert.ThrowsAsync<InvalidOperationException>(() => store.AddAsync("total", 12));

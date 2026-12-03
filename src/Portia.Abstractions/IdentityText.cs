@@ -24,7 +24,9 @@ static class IdentityText
 
             if (char.IsHighSurrogate(character)
                 && (++index == value.Length || !char.IsLowSurrogate(value[index])))
+            {
                 return false;
+            }
         }
 
         return true;

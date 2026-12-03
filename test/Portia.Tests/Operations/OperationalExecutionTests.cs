@@ -321,8 +321,10 @@ public sealed partial class OperationalExecutionTests
         DomainEvent[] changes = [new ValueChanged(1), new ValueChanged(2)];
 
         for (var i = 0; i < changes.Length; i++)
+        {
             changes[i].AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), id, (ulong)i + 1,
                 DateTimeOffset.UtcNow));
+        }
 
         await events.AppendAsync(new EventStreamAddress("test", "operational", id.ToString()), 0, changes);
         return events;

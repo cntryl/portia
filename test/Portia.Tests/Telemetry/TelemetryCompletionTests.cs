@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Runtime.CompilerServices;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Cntryl.Portia;
 
@@ -322,15 +321,21 @@ public sealed class TelemetryCompletionTests
             var context = bus.CreateContext(RequestActor.System);
 
             if (shape == "command")
+            {
                 _ = await bus.DispatchAsync(new FailureCommand(), context, cancellation.Token);
+            }
             else if (shape == "query")
+            {
                 _ = await bus.DispatchAsync(new FailureQuery(), context, cancellation.Token);
+            }
             else
+            {
                 await foreach (var _ in bus.DispatchStreamAsync(new FailureStream(), context, cancellation.Token))
                 {
                     if (shape == "dispose")
                         break;
                 }
+            }
         });
 
         // Assert
@@ -346,8 +351,10 @@ public sealed class TelemetryCompletionTests
         Assert.Equal(expected == "fault" ? 1 : 0, events.Length);
 
         if (expected == "fault")
+        {
             Assert.Equal(failure.Exception.GetType().FullName,
                 Assert.Single(events[0].Tags, item => item.Key == "exception.type").Value);
+        }
     }
 
     internal sealed record FailureCommand : IRequest;

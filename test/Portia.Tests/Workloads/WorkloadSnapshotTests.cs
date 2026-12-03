@@ -1,5 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
-
 namespace Cntryl.Portia;
 
 /// <summary>The owned workload set is rebuilt only when it changes, so coordinators can cache derived placement.</summary>

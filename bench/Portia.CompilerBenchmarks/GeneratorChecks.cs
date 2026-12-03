@@ -49,7 +49,9 @@ static class GeneratorChecks
                                                          || steps.SelectMany(step => step.Outputs).Any(output =>
                                                              output.Reason is not (IncrementalStepRunReason.Cached
                                                                  or IncrementalStepRunReason.Unchanged)))
+            {
                 throw new InvalidOperationException("Unrelated edit invalidated stable model stage: " + name);
+            }
         }
     }
 }

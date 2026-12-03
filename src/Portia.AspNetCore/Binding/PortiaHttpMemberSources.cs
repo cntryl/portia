@@ -80,8 +80,10 @@ public sealed class PortiaHttpMemberSources
             var index = Redirectable(members, name, "FromHeader");
 
             if (query[index])
+            {
                 throw new InvalidOperationException(
                     $"Request member '{name}' cannot bind from both a query parameter and an HTTP header.");
+            }
 
             headers[index] = header;
         }
@@ -95,8 +97,10 @@ public sealed class PortiaHttpMemberSources
                 item => string.Equals(item.Name, binding.Member, StringComparison.OrdinalIgnoreCase));
 
             if (index < 0)
+            {
                 throw new InvalidOperationException(
                     $"'{requestType.Name}' implements '{binding.Contract.Name}', but '{binding.Member}' is not a constructor-bound request member.");
+            }
 
             var bound = $"Request member '{binding.Member}' of '{requestType.Name}' is bound from header '{binding.Name}' application-wide and";
 
@@ -120,8 +124,10 @@ public sealed class PortiaHttpMemberSources
         {
             if (headers[index] is { } header && Array.FindIndex(headers, index + 1,
                     other => string.Equals(other, header, StringComparison.OrdinalIgnoreCase)) >= 0)
+            {
                 throw new InvalidOperationException(
                     $"HTTP header '{header}' is bound to more than one member of '{requestType.Name}'.");
+            }
         }
 
         return new PortiaHttpMemberSources(members, query, headers);
@@ -133,15 +139,19 @@ public sealed class PortiaHttpMemberSources
             item => string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase));
 
         if (index < 0)
+        {
             throw new InvalidOperationException(
                 $"{declaration} member '{name}' is not a constructor-bound request member.");
+        }
 
         if (members[index].Source == "route")
             throw new InvalidOperationException($"{declaration} member '{name}' is already bound from the route.");
 
         if (!members[index].Scalar)
+        {
             throw new InvalidOperationException(
                 $"{declaration} member '{name}' must be a string, enum, or TryParse scalar.");
+        }
 
         return index;
     }

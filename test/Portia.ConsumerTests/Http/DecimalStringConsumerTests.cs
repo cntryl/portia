@@ -61,8 +61,10 @@ public sealed class DecimalStringConsumerTests
             .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema");
 
         if (schema.TryGetProperty("$ref", out var reference))
+        {
             schema = root.GetProperty("components").GetProperty("schemas")
                 .GetProperty(reference.GetString()!.Split('/')[^1]);
+        }
 
         var amount = schema.GetProperty("properties").GetProperty("amount");
         Assert.Equal(["string", "null"], amount.GetProperty("type").EnumerateArray().Select(type => type.GetString()).OrderDescending(StringComparer.Ordinal));

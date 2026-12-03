@@ -92,8 +92,10 @@ sealed class ShardedWorkloadCoordinator(
                         if (current.RestartAt is null)
                         {
                             if (current.Execution.Exception?.InnerException is { } fault)
+                            {
                                 PortiaTelemetry.RecordRunnerFault(nameof(ShardedWorkloadCoordinator),
                                     RunnerFaultStage.Workload, fault, logger);
+                            }
 
                             current.RestartAt = now + Backoff(current.Attempt);
                         }

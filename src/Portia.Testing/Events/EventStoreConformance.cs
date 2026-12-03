@@ -328,7 +328,9 @@ public static class EventStoreConformance
 
         if (afterAppend.Count != 1 || afterAppend[0].Stream != Stream(probe, "tail-resume") ||
             afterAppend[0].ResourceOffset != 0 || afterAppend[0].Event.Metadata.AggregateId != tailEventId)
+        {
             throw new ConformanceViolationException("A tail cursor did not return exactly the records committed after tail discovery.");
+        }
 
         expected.Verify(afterAppend, "tail cursor resume");
     }
@@ -369,8 +371,10 @@ public static class EventStoreConformance
         var reset = await probe.OpenAsync(ct).ConfigureAwait(false);
 
         if ((await ReadAsync(reset, area, EventCursor.Start, ct).ConfigureAwait(false)).Count == 0)
+        {
             await RequireCursorRejectionAsync(reset, area, areaTail,
                 "a cursor for history that is no longer retained", ct).ConfigureAwait(false);
+        }
     }
 
     static async ValueTask<EventCursor> RequireIssuedTailAsync(
@@ -382,8 +386,10 @@ public static class EventStoreConformance
         var tail = await store.GetTailCursorAsync(pattern, ct).ConfigureAwait(false);
 
         if (tail == EventCursor.Start)
+        {
             throw new ConformanceViolationException(
                 $"The tail cursor for non-empty pattern '{pattern}' was the start cursor.");
+        }
 
         return tail;
     }
@@ -410,12 +416,16 @@ public static class EventStoreConformance
         }
 
         if (failure is null)
+        {
             throw new ConformanceViolationException(
                 $"A pattern read for '{pattern}' accepted {description}; it must raise {nameof(InvalidEventCursorException)}.");
+        }
 
         if (failure is not InvalidEventCursorException)
+        {
             throw new ConformanceViolationException(
                 $"A pattern read for '{pattern}' given {description} raised {failure.GetType().Name}; it must raise {nameof(InvalidEventCursorException)}.");
+        }
     }
 
     static EventStreamAddress Stream(IEventStoreConformanceProbe probe, string resource) =>
@@ -494,17 +504,23 @@ public static class EventStoreConformance
                     throw new ConformanceViolationException($"Unexpected original record at {location}.");
 
                 if (record.Event is not ConformanceEvent ev)
+                {
                     throw new ConformanceViolationException(
                         $"Event type changed at {location}; expected {nameof(ConformanceEvent)}, actual {record.Event.GetType().Name}.");
+                }
 
                 if (ev.Sequence != original.Sequence)
+                {
                     throw new ConformanceViolationException(
                         $"Event payload changed at {location}; expected Sequence={original.Sequence}, actual {ev.Sequence}.");
+                }
 
                 if (ev.Metadata != original.Metadata ||
                     ev.Metadata.OccurredOn.Offset != original.Metadata.OccurredOn.Offset)
+                {
                     throw new ConformanceViolationException(
                         $"Original event metadata changed at {location}; expected {original.Metadata}, actual {ev.Metadata}.");
+                }
             }
         }
     }

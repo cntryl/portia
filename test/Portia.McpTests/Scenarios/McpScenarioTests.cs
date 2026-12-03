@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Net;
 using System.Security.Claims;
 using System.Text.Json;
-using Cntryl.Portia.Testing;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using ModelContextProtocol.Client;
@@ -127,7 +126,9 @@ public sealed class McpScenarioTests
                 if (childProcessId == 0 && File.Exists(processIdFile)
                                         && int.TryParse(await File.ReadAllTextAsync(processIdFile, TestContext.Current.CancellationToken),
                                             out var persistedProcessId))
+                {
                     childProcessId = persistedProcessId;
+                }
 
                 if (childProcessId > 0)
                 {

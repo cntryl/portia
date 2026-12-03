@@ -32,7 +32,9 @@ public sealed class ShardedWorkloadCoordinatorTests
                 allowFirstToYield.Wait(token);
             }
             else
+            {
                 _ = secondStarted.TrySetResult();
+            }
 
             return Task.Delay(Timeout.InfiniteTimeSpan, token);
         }, lifetime.Token);

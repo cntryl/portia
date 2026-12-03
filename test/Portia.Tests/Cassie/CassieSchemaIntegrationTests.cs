@@ -1,7 +1,4 @@
-using System.Collections.Concurrent;
-using System.Diagnostics;
 using Cntryl.Cassie.Connection;
-using Cntryl.Cassie.Diagnostics;
 using Microsoft.Extensions.Hosting;
 
 namespace Cntryl.Portia;

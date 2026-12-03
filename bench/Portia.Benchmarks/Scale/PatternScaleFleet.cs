@@ -446,7 +446,9 @@ static class PatternScaleFleet
                          "--lease-ttl", ((int)options.LeaseTtl.TotalSeconds).ToString(CultureInfo.InvariantCulture),
                          "--operations", options.Operations ? "true" : "false"
                      })
+            {
                 info.ArgumentList.Add(argument);
+            }
 
             return new Worker(Process.Start(info)!, index, probes);
         }
@@ -533,7 +535,9 @@ static class PatternScaleFleet
             {
                 if (instrument.Meter.Name == PortiaTelemetry.SourceName &&
                     instrument.Name is "portia.workload.active" or "portia.workload.ready")
+                {
                     listener.EnableMeasurementEvents(instrument);
+                }
             };
             _listener.SetMeasurementEventCallback<long>((instrument, value, _, _) =>
             {

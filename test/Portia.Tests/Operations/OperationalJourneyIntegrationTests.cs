@@ -27,8 +27,10 @@ public sealed partial class OperationalJourneyIntegrationTests(FitzBrokerFixture
         DomainEvent[] source = [new ValueChanged(100), new ValueChanged(200)];
 
         for (var i = 0; i < source.Length; i++)
+        {
             source[i].AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), aggregate, (ulong)i + 1,
                 DateTimeOffset.UtcNow));
+        }
 
         await events.AppendAsync(new EventStreamAddress(realm, "source", aggregate.ToString()), 0, source, TestContext.Current.CancellationToken);
 
@@ -137,7 +139,9 @@ public sealed partial class OperationalJourneyIntegrationTests(FitzBrokerFixture
 
         await foreach (var record in events.ReadAsync(EventStreamPattern.ForPattern(realm, "accounts"),
                            EventCursor.Start, default))
+        {
             results.Add(record);
+        }
 
         return results;
     }

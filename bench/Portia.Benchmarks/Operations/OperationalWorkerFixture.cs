@@ -289,7 +289,9 @@ sealed class JournalBenchmarkHost : IAsyncDisposable
 
             if (plan.FailedAttemptId != failed.Id || plan.ExpectedCheckpoint != failed.ExpectedCheckpoint
                                                   || !plan.Sources.SequenceEqual(failed.Sources))
+            {
                 throw new InvalidOperationException("Repair did not bind the exact failed attempt and source.");
+            }
 
             _ = await Operations.ApproveRepairAsync(Approver, Workload.Target, plan.Id, ct);
             _ = await Operations.ExecuteRepairAsync(Reader, Workload.Target, plan.Id, ct);

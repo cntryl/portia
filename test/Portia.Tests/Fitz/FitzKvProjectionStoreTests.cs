@@ -136,7 +136,9 @@ public sealed class FitzKvProjectionStoreTests
         var progress = new ProjectionCheckpoint(new EventCursor("progress"));
         await using (var batch =
                      await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken))
+        {
             await batch.CommitAsync(progress, TestContext.Current.CancellationToken);
+        }
 
         // Act
         await using (var batch = await store.BeginAsync(new ProjectionBatchContext(Identity, progress), TestContext.Current.CancellationToken))
@@ -148,7 +150,10 @@ public sealed class FitzKvProjectionStoreTests
         Assert.Equal(ProjectionCheckpoint.Start, await fresh.LoadCheckpointAsync(Identity, TestContext.Current.CancellationToken));
         await using (var batch =
                      await fresh.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken))
+        {
             await batch.CommitAsync(progress, TestContext.Current.CancellationToken);
+        }
+
         Assert.Equal(progress, await fresh.LoadCheckpointAsync(Identity, TestContext.Current.CancellationToken));
     }
 
@@ -241,7 +246,9 @@ public sealed class FitzKvProjectionStoreTests
         // Act
         await using (var batch =
                      await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken))
+        {
             await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("1")), TestContext.Current.CancellationToken);
+        }
 
         // Assert
         Assert.Equal(0, client.LastTransaction.Rollbacks);
@@ -357,12 +364,16 @@ public sealed class FitzKvProjectionStoreTests
             Identity.ComponentName, EventStreamPattern.ForPattern("tenant", "orders"), "rebuild-1");
         await using (var live = await store.BeginAsync(new ProjectionBatchContext(Identity,
                          ProjectionCheckpoint.Start), TestContext.Current.CancellationToken))
+        {
             await live.CommitAsync(new ProjectionCheckpoint(new EventCursor("2")), TestContext.Current.CancellationToken);
+        }
 
         // Act
         await using (var batch =
                      await store.BeginAsync(new ProjectionBatchContext(rebuild, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken))
+        {
             await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("7")), TestContext.Current.CancellationToken);
+        }
 
         // Assert
         Assert.Equal(new ProjectionCheckpoint(new EventCursor("2")), await store.LoadCheckpointAsync(Identity, TestContext.Current.CancellationToken));
@@ -405,13 +416,17 @@ public sealed class FitzKvProjectionStoreTests
         var store = new TotalsRepository(client, "kv://portia/state/orders");
         await using (var first =
                      await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken))
+        {
             await first.CommitAsync(new ProjectionCheckpoint(new EventCursor("1")), TestContext.Current.CancellationToken);
+        }
 
         // Act
         await using (var second =
                      await store.BeginAsync(new ProjectionBatchContext(Identity,
                          new ProjectionCheckpoint(new EventCursor("1"))), TestContext.Current.CancellationToken))
+        {
             await second.CommitAsync(new ProjectionCheckpoint(new EventCursor("2")), TestContext.Current.CancellationToken);
+        }
 
         // Assert
         Assert.Equal(2, client.Transactions.Count);
@@ -579,7 +594,9 @@ public sealed class FitzKvProjectionStoreTests
         var tenantB = new CheckpointIdentity("orders", EventStreamPattern.ForPattern("tenant-b", "orders"));
         await using (var batch =
                      await store.BeginAsync(new ProjectionBatchContext(tenantB, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken))
+        {
             await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("1")), TestContext.Current.CancellationToken);
+        }
 
         _ = await store.ReadTotalAsync("tenant-a", "widgets");
         var tenantARoute = client.LastTransaction.Route;

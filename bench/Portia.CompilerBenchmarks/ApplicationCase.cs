@@ -26,7 +26,9 @@ sealed partial class BenchmarkCase
 
             if (allDiagnostics.Any(diagnostic => diagnostic.Id == "AD0001")
                 || (!incomplete && allDiagnostics.Length != 0))
+            {
                 throw new InvalidOperationException(string.Join("\n", allDiagnostics.Select(diagnostic => diagnostic.ToString())));
+            }
 
             if (incomplete && !diagnostics.Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
                 throw new InvalidOperationException("Incomplete edit failed to produce its compiler error.");
@@ -45,7 +47,9 @@ sealed partial class BenchmarkCase
             if (before is not null && spec.Operation is "metadata" or "reference"
                 && before.Sources().OrderBy(pair => pair.Key, StringComparer.Ordinal)
                     .SequenceEqual(sources.OrderBy(pair => pair.Key, StringComparer.Ordinal)))
+            {
                 throw new InvalidOperationException("Cross-project edit did not invalidate generated output.");
+            }
 
             return Snapshot(sources, diagnostics.Length,
                 "valid Common/Core/Api/Worker graph; compilation references; STJ enabled; "

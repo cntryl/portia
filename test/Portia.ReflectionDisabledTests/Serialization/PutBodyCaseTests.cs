@@ -38,7 +38,9 @@ public sealed class PutBodyCaseTests
         Assert.Equal(expected, response.StatusCode);
 
         if (expected == HttpStatusCode.NoContent)
+        {
             Assert.Single(probe.Handled);
+        }
         else
         {
             Assert.Empty(probe.Handled);

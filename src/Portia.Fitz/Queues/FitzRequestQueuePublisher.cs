@@ -91,10 +91,14 @@ public sealed class FitzRequestQueuePublisher(
             var body = _serializer.Serialize(request, actorToken, metadata, PortiaTelemetry.CaptureTraceContext());
 
             if (options is null)
+            {
                 _ = await _queue.EnqueueAsync(route, body, (TimeSpan?)null, ct).ConfigureAwait(false);
+            }
             else
+            {
                 _ = await _queue.EnqueueAsync(route, body, new QueueEnqueueOptions(options.Delay,
                     options.TtlHours is { } hours ? TimeSpan.FromHours(hours) : null), ct).ConfigureAwait(false);
+            }
 
             PortiaTelemetry.RecordOutcome(activity, true, null);
         }

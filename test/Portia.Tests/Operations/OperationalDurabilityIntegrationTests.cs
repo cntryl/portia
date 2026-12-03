@@ -59,8 +59,10 @@ public sealed class OperationalDurabilityIntegrationTests : IAsyncLifetime
             DomainEvent[] source = [new ValueChanged(1), new ValueChanged(2)];
 
             for (var i = 0; i < source.Length; i++)
+            {
                 source[i].AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), aggregate, (ulong)i + 1,
                     DateTimeOffset.UtcNow));
+            }
 
             await events.AppendAsync(new EventStreamAddress("portia-durability", "source", aggregate.ToString()), 0,
                 source, TestContext.Current.CancellationToken);
@@ -254,7 +256,9 @@ public sealed class OperationalDurabilityIntegrationTests : IAsyncLifetime
 
         await foreach (var record in events.ReadAsync(EventStreamPattern.ForPattern("portia-durability", area),
                            EventCursor.Start, default))
+        {
             records.Add(record);
+        }
 
         return records;
     }

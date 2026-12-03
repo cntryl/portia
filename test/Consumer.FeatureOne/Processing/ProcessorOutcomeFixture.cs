@@ -95,8 +95,10 @@ public static partial class ProcessorOutcomeFixture
             lock (_checkpointGate)
             {
                 if (Checkpoint != expected)
+                {
                     throw new ProjectionConcurrencyException(
                         $"Checkpoint for '{identity.ComponentName}' changed from the expected value before save.");
+                }
 
                 Checkpoint = checkpoint;
             }

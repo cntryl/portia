@@ -191,9 +191,11 @@ public sealed class QueueRunnerTests
             terminal ? LogLevel.Warning : LogLevel.Error, 2);
 
         if (ambient)
+        {
             Assert.All(
                 capture.Activities.Where(activity => activity.OperationName == PortiaTelemetry.ProcessActivityName),
                 process => Assert.True(Assert.Single(process.Links).Context.IsRemote));
+        }
     }
 
     /// <summary>Simultaneous runners retain distinct delivery roots and restore their shared caller context.</summary>

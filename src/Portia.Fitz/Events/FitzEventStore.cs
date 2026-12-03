@@ -191,8 +191,10 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                 var expectedOffset = nextOffset;
 
                 if (record.Offset != expectedOffset)
+                {
                     throw new InvalidOperationException(
                         $"Fitz stream offset '{record.Offset}' does not match expected offset '{expectedOffset}'.");
+                }
 
                 var ev = _serializer.Deserialize(record.Body);
                 DomainEventValidation.Validate(ev);
@@ -228,13 +230,16 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                 var stream = EventStreamAddress.Parse(Encoding.UTF8.GetString(metadata.Span));
 
                 if (stream != EventStreamAddress.Parse(record.Route))
+                {
                     throw new InvalidOperationException(
                         $"The metadata stream of the record at offset '{record.Offset}' does not match its Fitz route.");
-
+                }
 
                 if (!FitzEventStreamPatternOffsets.Matches(stream, pattern))
+                {
                     throw new InvalidOperationException(
                         $"A stream in area '{stream.Area}' does not match the pattern it was read through.");
+                }
 
                 var areaOffset = record.AreaOffset;
                 var realmOffset = record.RealmOffset;
@@ -247,8 +252,10 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                     throw new InvalidEventCursorException();
 
                 if (scopeOffset != nextOffset)
+                {
                     throw new InvalidOperationException(
                         $"Fitz pattern offset '{scopeOffset}' does not match expected offset '{nextOffset}'.");
+                }
 
                 var ev = _serializer.Deserialize(record.Body);
                 DomainEventValidation.Validate(ev);
@@ -331,8 +338,10 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         ArgumentNullException.ThrowIfNull(pattern);
 
         if (pattern.IsTenantTemplate)
+        {
             throw new ArgumentException("Bind the processor's tenant before observing source progress.",
                 nameof(pattern));
+        }
 
         ct.ThrowIfCancellationRequested();
         var offset = FitzEventCursor.Decode(position, pattern.ToString());
@@ -369,12 +378,16 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         if (TryGetPatternHead(patternMetadata, pattern, out var patternHead))
         {
             if (offset > patternHead)
+            {
                 return new EventStreamProgress(position, Cursor(pattern, patternHead), null, null,
                     _clock.GetUtcNow());
+            }
 
             if (offset == patternHead)
+            {
                 return new EventStreamProgress(position, Cursor(pattern, patternHead), 0, true,
                     _clock.GetUtcNow(), 0);
+            }
 
             var patternPage = await ReadBatchAsync(pattern.ToString(), offset,
                     Math.Min(patternHead - offset, ReadPageSize),
@@ -397,12 +410,16 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         var records = InspectProgressRecords(pattern, offset, legacyPage.Items);
 
         if (!legacyPage.CaughtUp)
+        {
             return new EventStreamProgress(position, null, null, legacyPage.Items.Count == 0 ? null : false,
                 _clock.GetUtcNow(), records.Count);
+        }
 
         if (legacyPage.Items.Count == 0)
+        {
             return await ObserveEmptyPatternAsync(pattern, position, offset, legacyPage.NextOffset, ct)
                 .ConfigureAwait(false);
+        }
 
         var sourcePosition = legacyPage.NextOffset;
 
@@ -423,8 +440,10 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
     )
     {
         if (nextOffset > offset)
+        {
             return new EventStreamProgress(position, Cursor(pattern, nextOffset), null, false,
                 _clock.GetUtcNow(), 0);
+        }
 
         if (offset == 0)
             return new EventStreamProgress(position, null, 0, true, _clock.GetUtcNow(), 0);
@@ -437,8 +456,10 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         var observed = InspectProgressRecords(pattern, offset - 1, preceding.Items, countFrom: offset);
 
         if (!preceding.CaughtUp)
+        {
             return new EventStreamProgress(position, null, null, observed.Count > 0 ? false : null,
                 _clock.GetUtcNow(), observed.Count);
+        }
 
         var head = preceding.NextOffset;
 
@@ -506,7 +527,9 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
 
             if (item.Kind == StreamReadItemKind.Event && first >= (countFrom ?? offset) &&
                 (exclusiveHead is null || first < exclusiveHead))
+            {
                 count++;
+            }
 
             next = checked(last + 1);
         }
@@ -620,15 +643,18 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                 if (!confirmed)
                 {
                     if (conflict)
+                    {
                         throw new EventStreamConcurrencyException(
                             $"A stream in area '{stream.Area}' is not at the expected physical stream position "
                             + $"'{expectedStreamPosition}'.", writeFailure);
-
+                    }
 
                     if (commitRequested && (writeFailure is not OperationCanceledException || !ct.IsCancellationRequested))
+                    {
                         throw new EventStreamCommitUnknownException(
                             $"The commit outcome for a stream in area '{stream.Area}' could not be confirmed.",
                             writeFailure);
+                    }
 
                     ExceptionDispatchInfo.Throw(writeFailure);
                 }
@@ -642,8 +668,10 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                 try
                 {
                     foreach (var ev in events)
+                    {
                         ProcessingObservation.Record("event", route, ev.Metadata.EventId.ToString(),
                             ev.Metadata.ExecutionId?.ToString(), "committed");
+                    }
                 }
                 catch (Exception exception)
                 {
@@ -695,7 +723,9 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                         record.Offset != offset || record.Route != route ||
                         record.Metadata is not { } metadata || !metadata.Span.SequenceEqual(streamMetadata) ||
                         !record.Body.Span.SequenceEqual(batch[index].Span))
+                    {
                         return false;
+                    }
 
                     offset = checked(offset + 1);
                     index++;
@@ -820,7 +850,9 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                     if (source is EventStreamPattern { Scope: not EventStreamPatternScope.Resource } progressPattern)
                     {
                         if (telemetryCount > 0)
+                        {
                             VerifyPosition(route, nextOffset);
+                        }
                         else if (startOffset > 0 && !IsVerifiedPosition(route, startOffset))
                         {
                             var progress = await GetProgressAsync(progressPattern, Cursor(progressPattern, startOffset), ct)
@@ -829,7 +861,9 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                             if ((progress.SourcePosition is null && progress.IsCaughtUp is null) ||
                                 (progress.SourcePosition is { } sourcePosition &&
                                  FitzEventCursor.Decode(sourcePosition, progressPattern.ToString()) < startOffset))
+                            {
                                 throw new InvalidEventCursorException();
+                            }
 
                             VerifyPosition(route, startOffset);
                         }

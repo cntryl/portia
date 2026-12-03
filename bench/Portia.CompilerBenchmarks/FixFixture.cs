@@ -2,8 +2,6 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 
@@ -49,8 +47,10 @@ sealed class FixFixture : IDisposable
             };
 
             if (name == "reactor")
+            {
                 source = source.Replace("Projection", "Reaction", StringComparison.Ordinal)
                     .Replace("Projector", "Reactor", StringComparison.Ordinal);
+            }
 
             fixture.Provider = name is "partial" or "reactor" or "containers" ? new PartialProcessorCodeFixProvider()
                 : new ApplicationStructureCodeFixProvider();
@@ -109,9 +109,11 @@ sealed class FixFixture : IDisposable
                     projectReferences: [new ProjectReference(project.Id)]));
 
                 for (var i = 0; i < count; i++)
+                {
                     solution = solution.AddDocument(DocumentId.CreateNewId(consumerId), $"Use{i}.cs",
                         SourceText.From(
                             $"namespace Bench.Api; public static class Use{i} {{ public static Old.Price Create() => new Old.Price({i}); }}"));
+                }
 
                 project = solution.GetProject(project.Id)!;
             }

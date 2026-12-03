@@ -133,8 +133,10 @@ public sealed class ApplicationStructureCodeFixTests
         await AssertCompilesAsync(project);
 
         foreach (var item in project.Documents)
+        {
             Assert.DoesNotContain(await DiagnosticsAsync(item, new ApplicationStructureAnalyzer()),
                 item => item.Id == "PORTIA200");
+        }
     }
 
     [Theory]
@@ -686,8 +688,10 @@ public sealed class ApplicationStructureCodeFixTests
             (await solution.GetDocument(first.Id)!.GetTextAsync(TestContext.Current.CancellationToken)).ToString());
 
         foreach (var document in solution.GetProject(first.Project.Id)!.Documents)
+        {
             Assert.Contains(await DiagnosticsAsync(document, new ApplicationStructureAnalyzer()),
                 diagnostic => diagnostic.Id == "PORTIA201");
+        }
     }
 
     [Fact]

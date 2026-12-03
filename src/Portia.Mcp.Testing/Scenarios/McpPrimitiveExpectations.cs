@@ -30,8 +30,10 @@ public sealed class McpResourceListExpectations
         var wanted = expected.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
 
         if (!actual.SequenceEqual(wanted, StringComparer.Ordinal))
+        {
             throw new InvalidOperationException(
                 $"Expected MCP resource identities [{string.Join(", ", wanted)}], but found [{string.Join(", ", actual)}].");
+        }
 
         return snapshots;
     }
@@ -75,8 +77,10 @@ public sealed class McpPromptListExpectations
         var wanted = expected.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
 
         if (!actual.SequenceEqual(wanted, StringComparer.Ordinal))
+        {
             throw new InvalidOperationException(
                 $"Expected MCP prompt names [{string.Join(", ", wanted)}], but found [{string.Join(", ", actual)}].");
+        }
 
         return snapshots;
     }

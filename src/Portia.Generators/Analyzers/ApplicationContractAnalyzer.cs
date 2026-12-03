@@ -33,7 +33,9 @@ public sealed class ApplicationContractAnalyzer : DiagnosticAnalyzer
         {
             if (ApplicationProject.From(start.Options.AnalyzerConfigOptionsProvider) is not
                 { Role: "Common", IsTest: false } project)
+            {
                 return;
+            }
 
             start.RegisterSyntaxNodeAction(node => AnalyzeBehavior(node, project), SyntaxKind.MethodDeclaration,
                 SyntaxKind.ConstructorDeclaration,
@@ -57,8 +59,9 @@ public sealed class ApplicationContractAnalyzer : DiagnosticAnalyzer
                 ReturnType.SpecialType: SpecialType.System_String,
                 Parameters.Length: 0
             })
+        {
             return;
-
+        }
 
         if (context.Node is MethodDeclarationSyntax privateValidation
             && context.SemanticModel.GetDeclaredSymbol(privateValidation, context.CancellationToken) is
@@ -67,7 +70,9 @@ public sealed class ApplicationContractAnalyzer : DiagnosticAnalyzer
             && context.SemanticModel.GetDeclaredSymbol(valueRecord, context.CancellationToken) is
             { IsSealed: true, IsRecord: true }
             && path.Length == 4 && path[0] == "Features" && path[2] == "Values")
+        {
             return;
+        }
 
         if (context.Node is MethodDeclarationSyntax catalogAdapter
             && catalogAdapter.Identifier.ValueText == "AddTo"
@@ -76,8 +81,9 @@ public sealed class ApplicationContractAnalyzer : DiagnosticAnalyzer
             && catalogMethod.ContainingType is { } containingType
             && path.Length == 4 && path[0] == "Features" && path[2] == "Events"
             && ApplicationProject.IsDomainEventCatalogAdapter(containingType))
+        {
             return;
-
+        }
 
         if (context.Node is ConstructorDeclarationSyntax valueConstructor
             && !valueConstructor.Modifiers.Any(SyntaxKind.StaticKeyword)
@@ -85,7 +91,9 @@ public sealed class ApplicationContractAnalyzer : DiagnosticAnalyzer
             && context.SemanticModel.GetDeclaredSymbol(record, context.CancellationToken) is
             { IsSealed: true, IsRecord: true }
             && path.Length == 4 && path[0] == "Features" && path[2] == "Values")
+        {
             return;
+        }
 
         var executable = context.Node switch
         {
@@ -133,7 +141,9 @@ public sealed class ApplicationContractAnalyzer : DiagnosticAnalyzer
 
         if (symbol.TypeKind != TypeKind.Class
             || !ApplicationProject.IsRequest(symbol) && !ApplicationProject.DerivesFrom(symbol, "DomainEvent"))
+        {
             return;
+        }
 
         var declaration = symbol.DeclaringSyntaxReferences.FirstOrDefault();
 
@@ -195,7 +205,9 @@ public sealed class ApplicationContractAnalyzer : DiagnosticAnalyzer
 
             if (current != '_' || index + 1 == value.Length
                                || value[index + 1] is not (>= 'a' and <= 'z' or >= '0' and <= '9'))
+            {
                 return false;
+            }
         }
 
         return true;

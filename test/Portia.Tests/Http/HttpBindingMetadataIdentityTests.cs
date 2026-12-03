@@ -47,8 +47,10 @@ public sealed class HttpBindingMetadataIdentityTests
         resolver.Modifiers.Add(info =>
         {
             if (info.Type == typeof(ReorderedBinding))
+            {
                 foreach (var property in info.Properties)
                     property.Name = property.Name == "a" ? "b" : "a";
+            }
         });
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) { TypeInfoResolver = resolver };
 
@@ -71,8 +73,10 @@ public sealed class HttpBindingMetadataIdentityTests
         resolver.Modifiers.Add(info =>
         {
             if (info.Type == typeof(AlternateConstructorBinding))
+            {
                 foreach (var property in info.Properties)
                     property.Name = "wire_" + property.Name;
+            }
         });
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) { TypeInfoResolver = resolver };
 
@@ -158,8 +162,10 @@ public sealed class HttpBindingMetadataIdentityTests
         resolver.Modifiers.Add(info =>
         {
             if (info.Type == typeof(ParameterlessJsonBinding))
+            {
                 foreach (var property in info.Properties)
                     property.Name = "wire_" + property.Name;
+            }
         });
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) { TypeInfoResolver = resolver };
 
@@ -196,8 +202,10 @@ public sealed class HttpBindingMetadataIdentityTests
         resolver.Modifiers.Add(info =>
         {
             if (info.Type == typeof(T))
+            {
                 foreach (var property in info.Properties)
                     property.Name = "wire_" + property.Name;
+            }
         });
         return new JsonSerializerOptions(JsonSerializerDefaults.Web) { TypeInfoResolver = resolver };
     }

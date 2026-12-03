@@ -39,6 +39,7 @@ static class OperationalWorkerBenchmark
             await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(15)), terminal.Token);
 
             foreach (var history in smoke ? [4] : new[] { 4, 128 })
+            {
                 foreach (var workloadCount in smoke ? [1] : new[] { 1, 8 })
                 {
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(terminal.Token);
@@ -48,6 +49,7 @@ static class OperationalWorkerBenchmark
                     await SaveAsync(incomplete, complete: false);
                     Console.WriteLine($"verified history={history} workloads={workloadCount}");
                 }
+            }
 
             await SaveAsync(incomplete, complete: true);
             File.Move(incomplete, artifact, overwrite: true);
@@ -149,7 +151,9 @@ static class OperationalWorkerBenchmark
 
                     if (failed is not { Outcome: OperationalAttemptOutcomes.Failed, IsTransient: true } ||
                         failed.Sources.Count != 1 || failed.Sources[0].NextCursor != cursor.Value)
+                    {
                         throw new InvalidOperationException("Injected outage did not block on the published source.");
+                    }
 
                     return state;
                 });
@@ -165,7 +169,9 @@ static class OperationalWorkerBenchmark
                     failures.Any(attempt => attempt is not { Outcome: OperationalAttemptOutcomes.Failed, IsTransient: true }
                                             || attempt.ExpectedCheckpoint != cursorBeforeOutage[i].Value
                                             || !attempt.Sources.SequenceEqual(failed.Sources)))
+                {
                     throw new InvalidOperationException("Outage retries must preserve the checkpoint, source, and retry budget.");
+                }
 
                 await VerifyNativeAsync(hosts[i], cursorBeforeOutage[i], applied: false, ct);
             }
@@ -201,7 +207,9 @@ static class OperationalWorkerBenchmark
 
                 if (await host.RawStore.CompareExchangeAsync(state with { Revision = state.Revision + 1 },
                         state.Revision, staleOwner, ct))
+                {
                     throw new InvalidOperationException("A stale owner changed a workload document.");
+                }
 
                 var current = await WaitAsync(host, s => s.OwnerSession == state.OwnerSession, ct);
 
@@ -229,7 +237,9 @@ static class OperationalWorkerBenchmark
 
         if (repair?.Status is OperationalRepairStatuses.Invalidated or OperationalRepairStatuses.Failed
             or OperationalRepairStatuses.Indeterminate or OperationalRepairStatuses.Resumed)
+        {
             throw new InvalidOperationException($"Repair {planId} for {state.Target.Processor} ended as {repair.Status} at checkpoint {state.Checkpoint}.");
+        }
 
         return repair?.Status == OperationalRepairStatuses.Committed
             && state.Block is null && state.Checkpoint == cursor.Value;

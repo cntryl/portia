@@ -38,9 +38,11 @@ static class TwilioStatusCallbacks
 
 
         if (!address.IsAbsoluteUri)
+        {
             throw new ArgumentException(
                 "The status-callback address must be absolute HTTPS or HTTP on localhost, 127.0.0.1 or ::1, without a query, fragment or credentials.",
                 nameof(address));
+        }
 
         var host = address.Host.Trim('[', ']');
         var loopbackHost = host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
@@ -50,9 +52,11 @@ static class TwilioStatusCallbacks
         if (address.Scheme != Uri.UriSchemeHttps && !loopbackHttp
                                    || address.Query.Length != 0 || address.Fragment.Length != 0 ||
                                    address.UserInfo.Length != 0)
+        {
             throw new ArgumentException(
                 "The status-callback address must be absolute HTTPS or HTTP on localhost, 127.0.0.1 or ::1, without a query, fragment or credentials.",
                 nameof(address));
+        }
 
         return address.AbsoluteUri.TrimEnd('/');
     }

@@ -45,7 +45,9 @@ static class SendCorrelation
                     HttpRequestError: HttpRequestError.NameResolutionError
                     or HttpRequestError.SecureConnectionError or HttpRequestError.ProxyTunnelError
                 })
+            {
                 return true;
+            }
         }
 
         return false;

@@ -32,13 +32,17 @@ static class AccountsCapture
         {
             foreach (var (file, hash) in project.References.Select(reference => (reference.File, reference.Hash))
                          .Concat(project.Analyzers.Select(analyzer => (analyzer.File, analyzer.Hash))))
+            {
                 if (!manifest.Files.TryGetValue(file, out var registered) || registered != hash)
                     throw new InvalidOperationException("Accounts input is missing from the hash registry or has a conflicting hash: " + file);
+            }
         }
 
         foreach (var file in manifest.Files)
+        {
             if (CompilerHost.FileHash(Resolve(directory, file.Key)) != file.Value)
                 throw new InvalidOperationException("Accounts captured file changed: " + file.Key);
+        }
 
         return manifest;
     }
@@ -66,7 +70,7 @@ static class AccountsCapture
 
         foreach (var name in Projects)
         {
-            var project = Path.Combine(repository, "examples", "Portia.Accounts", "Portia.Accounts." + name,
+            var project = Path.Combine(repository, "example", "src", "Portia.Accounts." + name,
                 "Portia.Accounts." + name + ".csproj");
             _ = await DotnetAsync(["build", project, "--configuration", "Release", "--nologo"], repository, ct)
                 .ConfigureAwait(false);

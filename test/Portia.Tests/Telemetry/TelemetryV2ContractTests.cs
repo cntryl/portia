@@ -26,7 +26,9 @@ public sealed class TelemetryV2ContractTests
         // Act
         using (var process = PortiaTelemetry.StartProcess("test.request",
                    new QueueInvocation("queue://secret/route", 2) { MessagingSystem = "fitz" }, null))
+        {
             PortiaTelemetry.RecordOutcome(process, true, null);
+        }
 
         // Assert
         var executeActivity = Assert.Single(activities,

@@ -115,8 +115,10 @@ public static class ProcessingObservation
         observe("handler", handlerName, source, null, "started");
 
         foreach (var context in contexts)
+        {
             observe("handler-source", handlerName, context.Source.Event.Metadata.EventId.ToString(),
                 context.ExecutionId.ToString(), "included");
+        }
 
         try
         {

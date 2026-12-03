@@ -296,7 +296,9 @@ sealed class RuntimeApplication : IDisposable
         {
             if (!(await CommandAsync(boundary)).IsSuccess || (await QueryAsync(boundary)).Value != 42 ||
                 await StreamAsync(boundary) != 28)
+            {
                 throw new InvalidOperationException("Lifecycle fixture failed to consume the expected results.");
+            }
 
             if (boundary == "scope")
             {
@@ -339,7 +341,9 @@ sealed class RuntimeApplication : IDisposable
 
         if (!(await SecureAsync()).IsSuccess ||
             string.Join(',', _state.Order) != "permission,authorizer,behavior,guard,handler")
+        {
             throw new InvalidOperationException("Preflight fixture violated pipeline ordering.");
+        }
 
         _state.RecordOrder = false;
     }

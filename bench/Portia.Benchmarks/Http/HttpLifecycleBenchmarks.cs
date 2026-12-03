@@ -3,7 +3,6 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using BenchmarkDotNet.Attributes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
@@ -97,8 +96,10 @@ sealed class HttpLifecycleApplication : IDisposable
                 Interlocked.Increment(ref _state.Binders);
 
                 if (!context.Request.Body.CanSeek || context.Request.Body.Position != 0)
+                {
                     throw new InvalidOperationException(
                         "Custom binder did not receive a replayable body at the beginning.");
+                }
 
                 using var reader = new StreamReader(context.Request.Body, Encoding.UTF8, leaveOpen: true);
                 return new HttpCustomLifecycleRequest(await reader.ReadToEndAsync(ct), 7);
@@ -157,7 +158,9 @@ sealed class HttpLifecycleApplication : IDisposable
 
             if (response.StatusCode != HttpStatusCode.RequestEntityTooLarge || _state.Handlers != before ||
                 _state.Binders != binders)
+            {
                 throw new InvalidOperationException("Oversized body reached a custom binder or handler.");
+            }
             // Pinned Kestrel counts chunk framing against MaxRequestBodySize. Keep that server
             // boundary visible rather than weakening Portia's cap to accept a larger wire body.
 
@@ -167,12 +170,16 @@ sealed class HttpLifecycleApplication : IDisposable
             using var accepted = await _client.PostAsync("/custom", boundary);
 
             if (!accepted.IsSuccessStatusCode)
+            {
                 throw new InvalidOperationException(
                     $"At-limit custom body failed on {_transport}, knownLength={knownLength}: {(int)accepted.StatusCode}, {await accepted.Content.ReadAsStringAsync()}; binders={_state.Binders}.");
+            }
 
             if (JsonSerializer.Deserialize(await accepted.Content.ReadAsByteArrayAsync(),
                     HttpLifecycleJsonContext.Default.Int32) != nearLimit + 7)
+            {
                 throw new InvalidOperationException("An exactly-at-limit body lost replayed content.");
+            }
 
             if (!knownLength && _transport == "loopback")
             {
@@ -185,7 +192,9 @@ sealed class HttpLifecycleApplication : IDisposable
 
                 if (framedRejection.StatusCode != HttpStatusCode.RequestEntityTooLarge || _state.Handlers != before ||
                     _state.Binders != binders)
+                {
                     throw new InvalidOperationException("Kestrel's chunk framing limit did not reject before binding.");
+                }
             }
         }
 

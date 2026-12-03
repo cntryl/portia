@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization.Metadata;
 using Microsoft.Extensions.Logging.Abstractions;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
@@ -227,8 +226,10 @@ public sealed class McpScenario : IAsyncDisposable
         var snapshot = new JsonObject();
 
         if (annotations.Audience is { } audience)
+        {
             snapshot["audience"] = new JsonArray(audience
                 .Select(role => (JsonNode?)JsonValue.Create(role.ToString().ToLowerInvariant())).ToArray());
+        }
 
         if (annotations.Priority is { } priority)
             snapshot["priority"] = JsonValue.Create(priority);

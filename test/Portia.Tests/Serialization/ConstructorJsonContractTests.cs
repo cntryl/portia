@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.Json.Schema;
 using System.Text.Json.Serialization;
 
@@ -34,7 +33,9 @@ public sealed class ConstructorJsonContractTests
             Assert.Equal(7, bound.Count);
         }
         else
+        {
             Assert.IsType<JsonException>(exception);
+        }
 
         Assert.False(source.RespectRequiredConstructorParameters);
     }

@@ -172,7 +172,9 @@ public sealed class GeneratorStabilityTests
 
         foreach (var diagnostic in
                  run.Generators.Diagnostics.Where(diagnostic => diagnostic.Id is "CS8784" or "CS8785"))
+        {
             yield return diagnostic.ToString();
+        }
 
         foreach (var exception in run.AnalyzerExceptions)
             yield return exception;

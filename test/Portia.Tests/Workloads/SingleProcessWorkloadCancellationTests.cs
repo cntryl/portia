@@ -111,8 +111,10 @@ public sealed class SingleProcessWorkloadCancellationTests
             // The test owns the faulting registration until coordination finishes. Disposing it
             // inside the workload could remove it before CancelAsync invokes it.
             if (identity.Name == "faulting")
+            {
                 callback = token.Register(static () =>
                     throw new InvalidOperationException("cancellation callback failed"));
+            }
 
             if (Interlocked.Increment(ref starts) == 2)
                 started.TrySetResult();

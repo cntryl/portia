@@ -41,8 +41,10 @@ sealed record PortiaOpenApiDescriptions(
                 int.TryParse(status, out var code) && code is >= 200 and < 300).ToArray();
 
             if (statuses.Length != 1)
+            {
                 throw new InvalidOperationException(
                     $"OpenAPI operation '{operation.OperationId}' needs a status code for DescribeResponse: it has {statuses.Length} success responses.");
+            }
 
             if (!descriptions.TryAdd(statuses[0], SuccessResponse))
                 throw new InvalidOperationException($"OpenAPI response '{statuses[0]}' is described more than once.");
@@ -52,8 +54,10 @@ sealed record PortiaOpenApiDescriptions(
         foreach (var (status, description) in descriptions)
         {
             if (!operation.Responses!.TryGetValue(status, out var response))
+            {
                 throw new InvalidOperationException(
                     $"OpenAPI operation '{operation.OperationId}' does not emit described response '{status}'.");
+            }
             // Reference siblings are legal in OpenAPI 3.1. Never edit a shared component's target.
             var copy = response.CreateShallowCopy();
 

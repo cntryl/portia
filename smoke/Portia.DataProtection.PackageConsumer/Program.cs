@@ -2,7 +2,6 @@ using System;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
-using System.Threading.Tasks;
 using Cntryl.Portia.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -84,7 +83,9 @@ try
         if (!recovered.NeedsRotation || !verified || active.KeyId == originalKeyId || reprotected.NeedsRotation ||
             !reprotected.Plaintext.Span.SequenceEqual(value) ||
             !CryptographicOperations.FixedTimeEquals(pinnedIndex, indexAfterRotation))
+        {
             throw new InvalidOperationException("The development data protection consumer exercise failed.");
+        }
 
         Console.WriteLine("Development data protection restart, rotation, verification, and pinned-index checks passed.");
     }

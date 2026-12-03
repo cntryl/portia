@@ -1,6 +1,5 @@
 using System.Text.Json.Serialization;
 using Cntryl.Fitz.Extensions;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Cntryl.Portia;
 
@@ -115,8 +114,10 @@ public sealed class FitzKvDirectoryProjectionTests(FitzBrokerFixture broker)
     static async Task AppendAsync(FitzEventStore events, TenantId tenant, Uuid team, params DomainEvent[] changes)
     {
         for (var i = 0; i < changes.Length; i++)
+        {
             changes[i].AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), team, (ulong)i + 1,
                 DateTimeOffset.UtcNow));
+        }
 
         await events.AppendAsync(new EventStreamAddress(tenant.Value, "teams", team.ToString()), 0, changes);
     }

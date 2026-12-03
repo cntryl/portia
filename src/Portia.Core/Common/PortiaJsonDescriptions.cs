@@ -174,11 +174,15 @@ static class PortiaJsonDescriptions
         if (input)
         {
             foreach (var property in info.Properties)
+            {
                 if (properties.ContainsKey(property.Name) &&
                     (property.IsRequired ||
                      PortiaJsonConstraints.RequiresPresence(PropertyMetadata(options, property))) &&
                     !required.Any(value => value?.GetValue<string>() == property.Name))
+                {
                     required.Add((JsonNode?)JsonValue.Create(property.Name));
+                }
+            }
         }
 
         if (input)

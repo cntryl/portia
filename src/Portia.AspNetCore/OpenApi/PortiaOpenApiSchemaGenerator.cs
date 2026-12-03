@@ -58,7 +58,9 @@ static class PortiaOpenApiSchemaGenerator
         if (references.Count == 0 && node is JsonObject scalar &&
             !scalar.ContainsKey("properties") && !scalar.ContainsKey("items") &&
             !scalar.ContainsKey("anyOf") && !scalar.ContainsKey("oneOf"))
+        {
             return Read(node);
+        }
 
         // A member's editorial facts are siblings of its reference. They must not become
         // the defaults of a reusable component, even though they do not affect its identity.
@@ -142,8 +144,10 @@ static class PortiaOpenApiSchemaGenerator
                 OpenApiSpecVersion.OpenApi3_1, document, out var diagnostic);
 
             if (diagnostic.Errors.Count > 0)
+            {
                 throw new InvalidOperationException(
                     $"Cannot export the Portia JSON schema for '{type}': {string.Join("; ", diagnostic.Errors)}");
+            }
 
             return result ?? throw new InvalidOperationException($"No Portia JSON schema was exported for '{type}'.");
         }
@@ -157,7 +161,9 @@ static class PortiaOpenApiSchemaGenerator
 
             if (obj["$ref"] is JsonValue reference && reference.TryGetValue<string>(out var target) &&
                 target.StartsWith('#'))
+            {
                 references.Add((obj, target));
+            }
 
             foreach (var (name, child) in SchemaChildren(obj))
                 Visit(child, path + "/" + name);
@@ -180,8 +186,10 @@ static class PortiaOpenApiSchemaGenerator
         var annotations = new JsonObject();
 
         foreach (var keyword in EditorialKeywords)
+        {
             if (schema.TryGetPropertyValue(keyword, out var value))
                 annotations[keyword] = value?.DeepClone();
+        }
 
         return annotations;
     }
@@ -205,20 +213,28 @@ static class PortiaOpenApiSchemaGenerator
             if (node is JsonObject map && name is "properties" or "patternProperties" or "$defs" or "dependentSchemas")
             {
                 foreach (var (key, child) in map)
+                {
                     if (child is not null)
+                    {
                         yield return (
                             name + "/" + key.Replace("~", "~0", StringComparison.Ordinal)
                                 .Replace("/", "~1", StringComparison.Ordinal), child);
+                    }
+                }
             }
             else if (node is JsonArray array && name is "allOf" or "anyOf" or "oneOf" or "prefixItems")
             {
                 for (var index = 0; index < array.Count; index++)
+                {
                     if (array[index] is { } child)
                         yield return (name + "/" + index.ToString(CultureInfo.InvariantCulture), child);
+                }
             }
             else if (node is not null && name is "items" or "additionalProperties" or "unevaluatedProperties"
                          or "propertyNames" or "contains" or "not" or "if" or "then" or "else")
+            {
                 yield return (name, node);
+            }
         }
     }
 }

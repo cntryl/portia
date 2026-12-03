@@ -109,8 +109,10 @@ public abstract class CassieProjectionRepository : IProjectionStore, IProjectorB
 
 
         if (value is not string cursor)
+        {
             throw new NotSupportedException(
                 $"Cassie checkpoint table {_database.CheckpointTable} stores a cursor that is not text.");
+        }
 
         return cursor.Length == 0 ? ProjectionCheckpoint.Start : new ProjectionCheckpoint(new EventCursor(cursor));
     }
@@ -240,8 +242,10 @@ public abstract class CassieProjectionRepository : IProjectionStore, IProjectorB
         ArgumentNullException.ThrowIfNull(identity);
 
         if (identity.ComponentName != _componentName || identity.Pattern.IsTenantTemplate)
+        {
             throw new ArgumentException("Use this repository's registered projector name and a bound stream pattern.",
                 nameof(identity));
+        }
     }
 
     static CassieCommand Command(
@@ -333,8 +337,10 @@ public abstract class CassieProjectionRepository : IProjectionStore, IProjectorB
                     ("cursor", checkpoint.Cursor.Value ?? ""), ("identity", key), ("revision", revision));
 
                 if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1)
+                {
                     throw new ProjectionConcurrencyException(
                         "The Cassie projection checkpoint changed; reload progress.");
+                }
 
                 await Transaction.CommitAsync(ct).ConfigureAwait(false);
                 _committed = true;

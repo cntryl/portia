@@ -16,7 +16,9 @@ static partial class Campaign
                         || baseline.Report.Samples.Length != 1 || candidate.Report.Samples.Length != 1
                         || baseline.FirstRequestMilliseconds is not { } first || candidate.FirstRequestMilliseconds is not { } second
                         || !double.IsFinite(first) || !double.IsFinite(second) || first <= 0 || second <= 0)
+                    {
                         throw new InvalidOperationException("First-load report has no valid cold request completion boundary.");
+                    }
 
                     return (first, second);
                 }).ToArray();
@@ -49,7 +51,9 @@ static partial class Campaign
                     || report.Samples.Length != first.Samples.Length
                     || !report.Assemblies.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                         .SequenceEqual(first.Assemblies.OrderBy(pair => pair.Key, StringComparer.Ordinal)))
+                {
                     throw new InvalidOperationException("Campaign changed its fixture, warmup, host, or revision between process pairs.");
+                }
             }
         }
     }
@@ -58,7 +62,9 @@ static partial class Campaign
     {
         if (pairs.Length == 0 || pairs.Any(pair => pair.Baseline.Length == 0 || pair.Candidate.Length == 0
             || pair.Baseline.Concat(pair.Candidate).Any(value => !double.IsFinite(value) || value < 0)))
+        {
             throw new InvalidOperationException("P95 comparison requires finite complete process pairs.");
+        }
 
         var baseline = Quantile(pairs.SelectMany(pair => pair.Baseline), .95);
         var delta = Quantile(pairs.SelectMany(pair => pair.Candidate), .95) - baseline;

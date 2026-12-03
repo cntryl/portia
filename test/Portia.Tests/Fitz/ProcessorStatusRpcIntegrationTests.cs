@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Security.Claims;
-using Cntryl.Fitz;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 
@@ -341,8 +340,10 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
         public ValueTask<Result<ClaimsPrincipal>> ValidateAsync(string? token, CancellationToken ct = default)
         {
             if (token is null)
+            {
                 return ValueTask.FromResult(
                     Result<ClaimsPrincipal>.Failure(RequestError.Unauthorized("Missing credential.")));
+            }
 
             var actor = TestOperationalAuthorizer.Actor(scope: token == "member" ? "global" : token);
 

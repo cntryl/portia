@@ -2,7 +2,6 @@ using System.Diagnostics.Metrics;
 using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text.Json;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Cntryl.Portia;
 
@@ -555,12 +554,16 @@ public sealed class FitzNotificationFaultTests
 
             if (tracker.AlwaysTransient || attempt <= tracker.TransientAttempts ||
                 (tracker.FailFirstTransiently && attempt == 1))
+            {
                 return ValueTask.FromResult(Result<ClaimsPrincipal>.Failure(
                     new RequestError(RequestErrorKind.Conflict, "identity provider unavailable", true)));
+            }
 
             if (tracker.AlwaysRejected)
+            {
                 return ValueTask.FromResult(Result<ClaimsPrincipal>.Failure(
                     new RequestError(RequestErrorKind.Unauthorized, "identity rejected")));
+            }
 
             return ValueTask.FromResult(Result<ClaimsPrincipal>.Success(RequestActor.CreateSystem(subject, issuer)));
         }

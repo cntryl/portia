@@ -139,7 +139,9 @@ static partial class Campaign
                      "--samples", samples.ToString(System.Globalization.CultureInfo.InvariantCulture),
                      "--warmup", warmup.ToString(System.Globalization.CultureInfo.InvariantCulture), "--completion-ack", "true"
                  })
+        {
             start.ArgumentList.Add(argument);
+        }
 
         using var process = new Process { StartInfo = start };
         using var monitor = new HostMonitor(process);
@@ -183,15 +185,19 @@ static partial class Campaign
             var error = await stderr.ConfigureAwait(false);
 
             if (process.ExitCode != 0)
+            {
                 return new WorkerResult(pair, side, assembly, watch.Elapsed.TotalMilliseconds, null,
                     "exit=" + process.ExitCode + "; " + error + output, monitor.Complete());
+            }
 
             var report = JsonSerializer.Deserialize<WorkerReport>(output, Json) ??
                          throw new InvalidOperationException("Empty worker report.");
 
             if (report.Format != Format || report.Case != spec.Id || report.Size != size || report.Samples.Length != samples
                 || !double.IsFinite(report.LifetimeCpuMilliseconds) || report.LifetimeCpuMilliseconds <= 0)
+            {
                 throw new InvalidOperationException("Worker did not report the requested case and sample count.");
+            }
 
             var host = monitor.Complete(report.LifetimeCpuMilliseconds);
             return new WorkerResult(pair, side, assembly, watch.Elapsed.TotalMilliseconds, report,
@@ -395,7 +401,9 @@ static partial class Campaign
                     await progress(line).ConfigureAwait(false);
             }
             else
+            {
                 report = line;
+            }
         }
 
 
@@ -427,6 +435,7 @@ static partial class Campaign
                 var candidate = pair.Single(item => item.Side == "candidate").Report!;
 
                 foreach (var report in new[] { baseline, candidate })
+                {
                     if (report.Samples.Where((row, index) =>
                             row.Index != index || row.Case != report.Case || row.Size != report.Size
                             || row.AllocatedBytes < 0 || !double.IsFinite(row.Milliseconds) || row.Milliseconds < 0
@@ -435,8 +444,11 @@ static partial class Campaign
                             || !double.IsFinite(row.VerificationMilliseconds) || row.VerificationMilliseconds < 0
                             || row.Gen0 < 0 || row.Gen1 < 0 || row.Gen2 < 0)
                         .Any())
+                    {
                         throw new InvalidOperationException(
                             "Worker report contains missing, invalid or misidentified samples.");
+                    }
+                }
 
                 if (baseline.Format != candidate.Format || baseline.Format != Format ||
                     baseline.FixtureHash != candidate.FixtureHash || baseline.HarnessHash != candidate.HarnessHash
@@ -449,12 +461,16 @@ static partial class Campaign
                     || baseline.Assemblies["fixture-references"] != candidate.Assemblies["fixture-references"]
                     || baseline.Assemblies["System.Text.Json.SourceGeneration"] !=
                     candidate.Assemblies["System.Text.Json.SourceGeneration"])
+                {
                     throw new InvalidOperationException(
                         "Baseline and candidate have incompatible workload or host manifests.");
+                }
 
                 if (!baseline.Samples.Select(row => row.Evidence.OutputHash)
                     .SequenceEqual(candidate.Samples.Select(row => row.Evidence.OutputHash)))
+                {
                     throw new InvalidOperationException("Baseline/candidate outputs differ at a requested sample index.");
+                }
 
                 return (Baseline: baseline, Candidate: candidate);
             }).ToArray();
@@ -493,8 +509,10 @@ static partial class Campaign
         var bootstrap = new double[2000];
 
         for (var i = 0; i < bootstrap.Length; i++)
+        {
             bootstrap[i] = Quantile(Enumerable.Range(0, pairs.Length).Select(_ => deltas[random.Next(deltas.Length)]),
                 .5);
+        }
 
         var lower = Quantile(bootstrap, .025);
         var upper = Quantile(bootstrap, .975);

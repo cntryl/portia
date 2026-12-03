@@ -32,7 +32,9 @@ public sealed class ApplicationStructureCodeFixProvider : CodeFixProvider
     {
         if (await context.Document.GetSyntaxRootAsync(context.CancellationToken).ConfigureAwait(false) is not
             CompilationUnitSyntax root)
+        {
             return;
+        }
 
         foreach (var diagnostic in context.Diagnostics)
         {
@@ -53,7 +55,9 @@ public sealed class ApplicationStructureCodeFixProvider : CodeFixProvider
 
                 if (model?.GetDeclaredSymbol(declaration, context.CancellationToken) is INamedTypeSymbol declared
                     && declared.DeclaringSyntaxReferences.Length > 1)
+                {
                     continue;
+                }
 
                 if (diagnostic.Id == "PORTIA201")
                 {
@@ -120,8 +124,10 @@ public sealed class ApplicationStructureCodeFixProvider : CodeFixProvider
                 .Select(trivia => trivia.ToFullString()));
 
             if (directives.Length > 0)
+            {
                 moved = moved.WithLeadingTrivia(SyntaxFactory.ParseLeadingTrivia(directives)
                     .AddRange(moved.GetLeadingTrivia()));
+            }
         }
 
 
@@ -145,8 +151,9 @@ public sealed class ApplicationStructureCodeFixProvider : CodeFixProvider
 
             if (id is null ||
                 context.Scope is not (FixAllScope.Document or FixAllScope.Project or FixAllScope.Solution))
+            {
                 return null;
-
+            }
 
             if (id is "PORTIA200" or "PORTIA201" && !SupportsFileChanges(context.Solution.Workspace))
                 return null;
@@ -194,7 +201,9 @@ public sealed class ApplicationStructureCodeFixProvider : CodeFixProvider
 
                 if (document is null ||
                     await document.GetSyntaxRootAsync(ct).ConfigureAwait(false) is not CompilationUnitSyntax root)
+                {
                     continue;
+                }
 
                 if (id == "PORTIA200")
                 {
@@ -206,7 +215,9 @@ public sealed class ApplicationStructureCodeFixProvider : CodeFixProvider
                 {
                     if (pair.Value[0].Properties.TryGetValue("ExpectedFileName", out var name) && name is not null
                         && AvailableFile(document, name))
+                    {
                         solution = await RenameFileAsync(document, name, ct).ConfigureAwait(false);
+                    }
 
                     continue;
                 }
@@ -320,8 +331,10 @@ public sealed class ApplicationStructureCodeFixProvider : CodeFixProvider
             && (System.IO.File.Exists(destination) || System.IO.Directory.Exists(destination))
             && !string.Equals(System.IO.Path.GetFullPath(destination),
                 System.IO.Path.GetFullPath(document.FilePath ?? string.Empty), StringComparison.Ordinal))
+        {
 #pragma warning restore RS1035
             return false;
+        }
 
         return !document.Project.Solution.Projects.SelectMany(project => project.Documents).Any(other =>
             other.Id != document.Id
@@ -420,7 +433,9 @@ public sealed class ApplicationStructureCodeFixProvider : CodeFixProvider
     {
         if (await document.GetSyntaxRootAsync(ct).ConfigureAwait(false) is not CompilationUnitSyntax root
             || await document.GetSemanticModelAsync(ct).ConfigureAwait(false) is not { } model)
+        {
             return document.Project.Solution;
+        }
         // Use Roslyn's document namespace refactoring so references across the solution are updated.
         // A temporary logical folder makes the refactoring run even when the physical folders are correct.
         var prepared = await PrepareConstructorReferencesAsync(document, root, model!, ct).ConfigureAwait(false);
@@ -430,7 +445,9 @@ public sealed class ApplicationStructureCodeFixProvider : CodeFixProvider
 
         if (actions.ApplicableActions.Length == 0 ||
             actions.ApplicableActions.Any(action => action.GetErrors(CultureInfo.InvariantCulture).Any()))
+        {
             return document.Project.Solution;
+        }
 
         Solution corrected;
 
@@ -479,8 +496,10 @@ public sealed class ApplicationStructureCodeFixProvider : CodeFixProvider
 
         foreach (var id in corrected.GetChanges(result).GetProjectChanges()
                      .SelectMany(change => change.GetChangedDocuments()))
+        {
             result = result.WithDocumentText(id,
                 await corrected.GetDocument(id)!.GetTextAsync(ct).ConfigureAwait(false));
+        }
 
         return result;
     }
@@ -530,7 +549,9 @@ public sealed class ApplicationStructureCodeFixProvider : CodeFixProvider
             if (solution.GetDocument(pair.Key) is not { } referenceDocument
                 || await referenceDocument.GetSyntaxRootAsync(ct).ConfigureAwait(false) is not { } referenceRoot
                 || await referenceDocument.GetSemanticModelAsync(ct).ConfigureAwait(false) is not { } referenceModel)
+            {
                 continue;
+            }
 
             var types = pair.Value.Select(span =>
                     referenceRoot.FindNode(span).FirstAncestorOrSelf<ObjectCreationExpressionSyntax>()?.Type)
@@ -547,7 +568,9 @@ public sealed class ApplicationStructureCodeFixProvider : CodeFixProvider
                     for (var containing = type.ContainingType;
                          containing is not null;
                          containing = containing.ContainingType)
+                    {
                         depth++;
+                    }
 
                     return current.WithAdditionalAnnotations(new SyntaxAnnotation(ConstructorReference,
                         depth.ToString(CultureInfo.InvariantCulture)));
@@ -563,7 +586,9 @@ public sealed class ApplicationStructureCodeFixProvider : CodeFixProvider
         if (node is not NameSyntax name || !int.TryParse(
                 node.GetAnnotations(ConstructorReference).FirstOrDefault()?.Data,
                 NumberStyles.None, CultureInfo.InvariantCulture, out var depth) || depth < 1)
+        {
             return node;
+        }
         // Keep every containing type, with the type arguments Roslyn has already updated. Replacing
         // the whole qualifier would turn Namespace.Outer<T>.Inner into Namespace.Inner.
         var types = new Stack<SimpleNameSyntax>();

@@ -25,7 +25,9 @@ static class Verification
         var right = actual.Order(StringComparer.Ordinal).ToArray();
 
         if (!left.SequenceEqual(right, StringComparer.Ordinal))
+        {
             throw new InvalidOperationException(
                 $"Unexpected {label}. Expected: {string.Join(", ", left)}; actual: {string.Join(", ", right)}.");
+        }
     }
 }

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Security.Claims;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
@@ -8,7 +7,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol;
 using ModelContextProtocol.Client;
-using ModelContextProtocol.Protocol;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
@@ -93,10 +91,14 @@ public sealed class McpTelemetryQualificationTests
                     Assert.Null(result.StructuredContent);
             }
             else if (primitive == "resource")
+            {
                 _ = await client.ReadResourceAsync($"telemetry://read/{fails}", cancellationToken: TestContext.Current.CancellationToken);
+            }
             else
+            {
                 _ = await client.GetPromptAsync("telemetry-read",
                     new Dictionary<string, object?> { ["fail"] = fails.ToString() }, cancellationToken: TestContext.Current.CancellationToken);
+            }
         });
         // Stop every producer, then assert against snapshots: exporters may still append on other threads.
         await client.DisposeAsync();
@@ -109,7 +111,9 @@ public sealed class McpTelemetryQualificationTests
             Assert.DoesNotContain("sensitive", error.Message, StringComparison.Ordinal);
         }
         else
+        {
             Assert.Null(error);
+        }
 
         Assert.True(app.Services.GetRequiredService<TracerProvider>().ForceFlush());
         Assert.True(app.Services.GetRequiredService<MeterProvider>().ForceFlush());
@@ -162,7 +166,9 @@ public sealed class McpTelemetryQualificationTests
             Assert.Contains(metrics, metric => metric.Name == "portia.worker.failure");
         }
         else
+        {
             Assert.DoesNotContain(logs, log => log.EventId.Id == 1002);
+        }
     }
 
     [Theory]

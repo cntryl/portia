@@ -104,9 +104,11 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
         finally
         {
             if (ProcessingObservation.IsEnabled)
+            {
                 ProcessingObservation.Record("request",
                     registration.RequestType.FullName ?? registration.RequestType.Name,
                     context.Metadata.RequestId.ToString(), context.ExecutionId.ToString(), outcome);
+            }
 
             PortiaTelemetry.RequestFinished(started, policies.Name, transport, outcome);
         }
@@ -167,9 +169,11 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
         finally
         {
             if (ProcessingObservation.IsEnabled)
+            {
                 ProcessingObservation.Record("request",
                     registration.RequestType.FullName ?? registration.RequestType.Name,
                     context.Metadata.RequestId.ToString(), context.ExecutionId.ToString(), outcome);
+            }
 
             PortiaTelemetry.RequestFinished(started, policies.Name, transport, outcome);
         }
@@ -286,9 +290,11 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
 
 
             if (ProcessingObservation.IsEnabled)
+            {
                 ProcessingObservation.Record("request",
                     registration.RequestType.FullName ?? registration.RequestType.Name,
                     context.Metadata.RequestId.ToString(), context.ExecutionId.ToString(), outcome);
+            }
 
             PortiaTelemetry.RequestFinished(started, policies.Name, transport, outcome);
         }
@@ -488,8 +494,10 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
 
 
         if (!policies.HasAuthorizers)
+        {
             return InvokeAsync(registration, policies, request, registration.CreateContext(request, dispatchContext),
                 ct);
+        }
 
         return AuthorizeAndInvokeAsync(registration, policies, request, dispatchContext, ct);
     }

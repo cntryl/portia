@@ -29,7 +29,9 @@ var replayedLine = replay?.Aggregate.Lines.SingleOrDefault();
 if (!accepted.IsSuccess || acceptedFact is null || !retry.IsSuccess || rejected.IsSuccess ||
     scenario.CommittedEventCount != 1 || scenario.PendingEvents.Count != 0 || replay?.Aggregate.TotalQuantity != 7 ||
     replayedLine?.Id != firstLineId || replayedLine.Quantity != 7)
+{
     throw new InvalidOperationException($"Packed aggregate proof failed: accepted={accepted.IsSuccess} ({accepted.Error?.Message}), fact={acceptedFact is not null}, retry={retry.IsSuccess} ({retry.Error?.Message}), rejected={rejected.IsSuccess}, committed={scenario.CommittedEventCount}, pending={scenario.PendingEvents.Count}, replayTotal={replay?.Aggregate.TotalQuantity}, replayLine={replayedLine?.Id}, replayQuantity={replayedLine?.Quantity}.");
+}
 
 var directory = Directory.CreateTempSubdirectory("portia-structure-protection-");
 var reference = "synthetic order reference"u8.ToArray();

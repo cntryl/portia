@@ -41,8 +41,10 @@ public sealed class InMemoryProjectionCheckpointStore : IProjectionCheckpointSto
             var actual = _checkpoints.GetValueOrDefault(identity, ProjectionCheckpoint.Start);
 
             if (actual != expected)
+            {
                 throw new ProjectionConcurrencyException(
                     $"Checkpoint for '{identity.ComponentName}' changed from the expected value before save.");
+            }
 
             _checkpoints[identity] = checkpoint;
         }

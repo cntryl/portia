@@ -37,8 +37,10 @@ public static class EventAssert
         ArgumentNullException.ThrowIfNull(actual);
 
         if (expected.Count != actual.Count)
+        {
             throw new InvalidOperationException(
                 $"Event count differs: expected {expected.Count}, actual {actual.Count}.");
+        }
 
         for (var index = 0; index < expected.Count; index++)
         {
@@ -87,7 +89,9 @@ public static class EventAssert
 
         if (type.IsPrimitive || type.IsEnum || type.Namespace == "System"
             || type.Namespace?.StartsWith("System.", StringComparison.Ordinal) == true)
+        {
             return Equals(expected, actual) ? null : path;
+        }
 
         var properties = type.GetProperties(BindingFlags.Instance | BindingFlags.Public)
             .Where(property => property.GetMethod is { IsPublic: true } && property.GetIndexParameters().Length == 0

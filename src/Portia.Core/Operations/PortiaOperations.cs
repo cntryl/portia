@@ -270,7 +270,9 @@ public sealed class PortiaOperations : IPortiaOperations
                                         state.Checkpoint != plan.ExpectedCheckpoint
                                         || !state.Attempts.Single(a => a.Id == plan.FailedAttemptId).Sources
                                             .SequenceEqual(plan.Sources))
+        {
             throw new InvalidOperationException("The repair plan is expired or no longer matches this workload.");
+        }
 
         return plan;
     }
@@ -294,7 +296,9 @@ public sealed class PortiaOperations : IPortiaOperations
 
         if (!SystemOperatorAuthorization.IsAdministrator(actor, _configuration) || _authorizer is null
             || !await _authorizer.AuthorizeAsync(actor, scope, permission, ct).ConfigureAwait(false))
+        {
             throw new UnauthorizedAccessException("The actor is not authorized for this scoped operational action.");
+        }
     }
 
     static ActorAttribution Attribution(ClaimsPrincipal actor)
@@ -333,7 +337,9 @@ public sealed class PortiaOperations : IPortiaOperations
             {
                 if (await _store.CompareExchangeAsync(next, current.Revision, current.OwnerSession, ct)
                         .ConfigureAwait(false))
+                {
                     return next;
+                }
             }
             catch (ProjectionConcurrencyException)
             {

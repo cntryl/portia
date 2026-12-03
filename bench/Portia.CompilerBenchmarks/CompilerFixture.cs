@@ -38,8 +38,10 @@ sealed record CompilerFixture(CSharpCompilation Compilation, FixtureSize Size)
             Header + "public static class Editing { public static int Value() => 1; }");
 
         for (var i = 0; i < size.Unrelated; i++)
+        {
             Add($"Features/Work/Models/Unrelated{i}.cs",
                 Header + $"public sealed class Unrelated{i} {{ public int Value {{ get; init; }} }}");
+        }
 
         if (!negative)
         {
@@ -57,16 +59,20 @@ sealed record CompilerFixture(CSharpCompilation Compilation, FixtureSize Size)
 
 
             for (var i = 0; i < size.Events; i++)
+            {
                 Add($"Features/Work/Events/Event{i}.cs",
                     Header +
                     $"[Discriminator(\"bench.event{i}\", 1)] public sealed record Event{i}(int Value) : DomainEvent;");
+            }
 
             for (var i = 0; i < size.Processors; i++)
+            {
                 Add($"Features/Work/Projectors/Projection{i}.cs", Header + $$"""
                                                                              public sealed partial class Projection{{i}} : Projector, IProjectorHandler<Event0>
                                                                              { public Projection{{i}}() : base(null!, EventStreamPattern.ForPattern("events")) { }
                                                                              public ValueTask<Result> HandleAsync(IProjectorContext<Event0> context, CancellationToken ct) => ValueTask.FromResult(Result.Success); }
                                                                              """);
+            }
 
             var composition =
                 new StringBuilder(
@@ -87,8 +93,10 @@ sealed record CompilerFixture(CSharpCompilation Compilation, FixtureSize Size)
                     .AppendLine("public static class Endpoints { public static void Map(IEndpointRouteBuilder app) {");
 
             for (var i = 0; i < size.Mappings; i++)
+            {
                 endpoints.AppendLine(CultureInfo.InvariantCulture,
                     $"app.MapPortiaPost<Command{i % size.Requests}>(\"/command{i}\");");
+            }
 
             Add("Features/Work/Endpoints.cs", endpoints.AppendLine("} }").ToString());
         }
@@ -148,7 +156,9 @@ sealed record CompilerFixture(CSharpCompilation Compilation, FixtureSize Size)
         while (suffix < oldText.Length - prefix && suffix < after.Length - prefix
                                                 && oldText[oldText.Length - suffix - 1] ==
                                                 after[after.Length - suffix - 1])
+        {
             suffix++;
+        }
 
         var changeSpan = new TextSpan(prefix, oldText.Length - prefix - suffix);
         var changeText = after.Substring(prefix, after.Length - prefix - suffix);

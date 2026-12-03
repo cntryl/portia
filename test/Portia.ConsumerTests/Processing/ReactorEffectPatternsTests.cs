@@ -183,8 +183,10 @@ public sealed class ReactorEffectPatternsTests
                 return outcome.Error;
 
             if (outcome.Value == ReservationDecision.Refused)
+            {
                 return await bus.SendReactionAsync(new RejectOrder(id), (IReactorContext)context, ct)
                     .ConfigureAwait(false);
+            }
 
             return Result.Success;
         }

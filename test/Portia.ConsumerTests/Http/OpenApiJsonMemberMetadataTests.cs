@@ -66,8 +66,10 @@ public sealed class OpenApiJsonMemberMetadataTests
             .GetProperty("application/json").GetProperty("schema");
 
         if (schema.TryGetProperty("$ref", out var reference))
+        {
             schema = root.GetProperty("components").GetProperty("schemas")
                 .GetProperty(reference.GetString()!.Split('/')[^1]);
+        }
 
         var value = schema.GetProperty("properties").GetProperty("value");
         Assert.Equal("string", value.GetProperty("type").GetString());
@@ -140,12 +142,16 @@ public sealed class OpenApiJsonMemberMetadataTests
             .GetProperty("application/json").GetProperty("schema");
 
         if (input.TryGetProperty("$ref", out var inputReference))
+        {
             input = root.GetProperty("components").GetProperty("schemas")
                 .GetProperty(inputReference.GetString()!.Split('/')[^1]);
+        }
 
         if (output.TryGetProperty("$ref", out var outputReference))
+        {
             output = root.GetProperty("components").GetProperty("schemas")
                 .GetProperty(outputReference.GetString()!.Split('/')[^1]);
+        }
 
         var inputProperties = input.GetProperty("properties");
         var outputProperties = output.GetProperty("properties");
@@ -198,8 +204,10 @@ public sealed class OpenApiJsonMemberMetadataTests
             .GetProperty("application/json").GetProperty("schema");
 
         if (schema.TryGetProperty("$ref", out var reference))
+        {
             schema = root.GetProperty("components").GetProperty("schemas")
                 .GetProperty(reference.GetString()!.Split('/')[^1]);
+        }
 
         Assert.Equal("integer", schema.GetProperty("properties").GetProperty("configured_total").GetProperty("type").GetString());
     }
@@ -266,8 +274,10 @@ public sealed class OpenApiJsonMemberMetadataTests
             .GetProperty("application/json").GetProperty("schema");
 
         if (schema.TryGetProperty("$ref", out var reference))
+        {
             schema = root.GetProperty("components").GetProperty("schemas")
                 .GetProperty(reference.GetString()!.Split('/')[^1]);
+        }
 
         var count = schema.GetProperty("properties").GetProperty("total_count");
         Assert.Equal("integer", count.GetProperty("type").GetString());
@@ -312,8 +322,10 @@ public sealed class OpenApiJsonMemberMetadataTests
             .GetProperty("application/json").GetProperty("schema");
 
         if (schema.TryGetProperty("$ref", out var reference))
+        {
             schema = root.GetProperty("components").GetProperty("schemas")
                 .GetProperty(reference.GetString()!.Split('/')[^1]);
+        }
 
         var properties = schema.GetProperty("properties");
         Assert.Equal("integer", properties.GetProperty("number").GetProperty("type").GetString());
@@ -393,8 +405,10 @@ public sealed class OpenApiJsonMemberMetadataTests
             .GetProperty("application/json").GetProperty("schema");
 
         if (schema.TryGetProperty("$ref", out var reference))
+        {
             schema = root.GetProperty("components").GetProperty("schemas")
                 .GetProperty(reference.GetString()!.Split('/')[^1]);
+        }
 
         var properties = schema.GetProperty("properties");
         Assert.Equal(["integer", "null"], properties.GetProperty("total").GetProperty("type")

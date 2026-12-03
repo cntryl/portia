@@ -50,8 +50,10 @@ public sealed class TwilioSmsSender : ISmsSender
         };
 
         if (_statusCallbackAddress is not null)
+        {
             form.Add(new("StatusCallback",
                 TwilioStatusCallbacks.Address(_statusCallbackAddress, tenantSegment, id.Value)));
+        }
 
         // A client base address, such as a local emulator, replaces Twilio's API host.
 
@@ -92,10 +94,12 @@ public sealed class TwilioSmsSender : ISmsSender
     static SendOutcome Classify(HttpStatusCode status, TimeSpan? retryAfter, JsonElement? body)
     {
         if ((int)status is >= 200 and < 300)
+        {
             return SendOutcome.Accepted(body is { } accepted && accepted.TryGetProperty("sid", out var sid)
                                                              && sid.ValueKind == JsonValueKind.String
                 ? sid.GetString()
                 : null);
+        }
 
         var code = body is { } error && error.TryGetProperty("code", out var value)
                                      && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number)
@@ -106,8 +110,10 @@ public sealed class TwilioSmsSender : ISmsSender
             throw new SendThrottledException(retryAfter);
 
         if (status is HttpStatusCode.Unauthorized or HttpStatusCode.NotFound || code == 20003)
+        {
             throw new InvalidOperationException(
                 $"The message was not sent: Twilio refused the account or credentials (HTTP {(int)status}, code {code}).");
+        }
 
         if ((int)status is < 400 or >= 500 || status == HttpStatusCode.RequestTimeout)
             return SendOutcome.Unknown;

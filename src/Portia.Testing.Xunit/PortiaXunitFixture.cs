@@ -1,236 +1,241 @@
 using global::Xunit;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Cntryl.Portia.Testing;
 
-/// <summary>Connection information for one isolated pair of managed services.</summary>
-public sealed class ManagedTestEndpoints
+/// <summary>An xUnit v3 assembly fixture for isolated Cassie databases and real application hosts.</summary>
+/// <remarks>Register it with <c>[assembly: AssemblyFixture(typeof(PortiaXunitFixture))]</c>.
+/// Providers start on demand. Set <c>CASSIE_TEST_CONNECTION_STRING</c> to attach the shared catalog
+/// to a dedicated test server with permission to create and drop databases.</remarks>
+public sealed class PortiaXunitFixture : IAsyncDisposable
 {
-    internal ManagedTestEndpoints(string cassieConnectionString, Uri fitzEndpoint)
+    const string CassieImage = "ghcr.io/cntryl/cassie@sha256:b1c45d2d5d24f8362281f8880f4f20756ccd66debe5117973bf5c90e0f6b8eb9";
+    const string FitzImage = "ghcr.io/cntryl/fitz@sha256:1f3b54911a6d9317d4c0a2c9c66a5eccb3f550b289655d621ac7b6a0253dc549";
+    readonly Lock _gate = new();
+    readonly TestSuiteBudget _hosted;
+    readonly TestSuiteBudget _databases = new(int.MaxValue);
+    readonly SemaphoreSlim _sharedCassieGate = new(1, 1);
+    readonly string? _attachedCassie;
+    readonly string _fitzImage;
+    readonly TimeSpan _timeout;
+    ManagedTestContainer? _sharedCassie;
+    CassieTestCatalog? _catalog;
+    Task? _disposal;
+    int _cassieStarts;
+    int _fitzStarts;
+
+    /// <summary>Creates the assembly fixture without starting any services.</summary>
+    public PortiaXunitFixture() : this(Math.Clamp(Environment.ProcessorCount / 2, 2, 4), TimeSpan.FromMinutes(2))
     {
-        CassieConnectionString = cassieConnectionString;
-        FitzEndpoint = fitzEndpoint;
     }
 
-    internal const string Cassie = "cassie";
-    internal const string Fitz = "fitz";
-
-    /// <summary>Gets the Cassie connection string.</summary>
-    public string CassieConnectionString { get; }
-
-    /// <summary>Gets the Fitz WebSocket endpoint.</summary>
-    public Uri FitzEndpoint { get; }
-}
-
-/// <summary>An xUnit v3 assembly fixture that boots the application's real entry point for each test
-/// against its own Cassie server and Fitz broker.</summary>
-/// <typeparam name="TProgram">A type in the application's entry-point assembly, usually <c>Program</c>.</typeparam>
-/// <remarks>Map the test endpoints onto the application's configuration keys in <see cref="GetSettings" />;
-/// they reach the application as command-line arguments, so its entry point must pass <c>args</c> to its
-/// builder. The application runs in the Development environment, logs to the test's output, and binds a
-/// free loopback port. Services are destroyed and replaced after each test.</remarks>
-public abstract class PortiaXunitFixture<TProgram> : IAsyncLifetime
-    where TProgram : class
-{
-    TestResourcePool<ManagedServicePair>? _pool;
-    PortiaTestFixture? _fixture;
-    TimeSpan _shutdownTimeout;
+    internal PortiaXunitFixture(int capacity, TimeSpan timeout, string fitzImage = FitzImage, string? attachedCassie = null)
+    {
+        _hosted = new TestSuiteBudget(capacity);
+        _timeout = timeout;
+        _fitzImage = fitzImage;
+        _attachedCassie = attachedCassie ?? Environment.GetEnvironmentVariable("CASSIE_TEST_CONNECTION_STRING");
+    }
 
     internal string InstanceId { get; } = Guid.NewGuid().ToString("N");
+    internal int CassieStarts => Volatile.Read(ref _cassieStarts);
+    internal int FitzStarts => Volatile.Read(ref _fitzStarts);
+    internal static CancellationToken TestCancellation(CancellationToken ct) =>
+        ct.CanBeCanceled ? ct : TestContext.Current.CancellationToken;
 
-    /// <summary>Gets the number of tests that can run at once, each with its own Cassie and Fitz pair.</summary>
-    /// <remarks>Defaults to half the processor count, between 1 and 4.</remarks>
-    protected virtual int Capacity => Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
-
-    /// <summary>Gets whether Cassie retains its local storage across a controlled restart.</summary>
-    protected virtual bool PersistentCassie => false;
-
-    /// <summary>Gets the startup and shutdown timeout.</summary>
-    protected virtual TimeSpan Timeout => TimeSpan.FromMinutes(2);
-
-    /// <summary>Gets the immutable Cassie image reference.</summary>
-    protected virtual string CassieImage =>
-        "ghcr.io/cntryl/cassie@sha256:b1c45d2d5d24f8362281f8880f4f20756ccd66debe5117973bf5c90e0f6b8eb9";
-
-    /// <summary>Gets the immutable Fitz image reference.</summary>
-    protected virtual string FitzImage =>
-        "ghcr.io/cntryl/fitz@sha256:1f3b54911a6d9317d4c0a2c9c66a5eccb3f550b289655d621ac7b6a0253dc549";
-
-    /// <summary>Maps a test's endpoints onto the configuration keys the application reads.</summary>
-    /// <param name="endpoints">The test's dedicated services.</param>
-    /// <returns>Configuration values passed to the application as command-line arguments.</returns>
-    protected abstract IReadOnlyDictionary<string, string> GetSettings(ManagedTestEndpoints endpoints);
-
-    /// <summary>Overrides the application's host after its own composition, for example to replace services.</summary>
-    /// <param name="builder">The application's host builder.</param>
-    protected virtual void ConfigureHost(IHostBuilder builder)
+    /// <summary>Creates a fresh Cassie database and initializes the application's registered schemas.</summary>
+    /// <param name="configure">Registers application services and <c>AddCassieSchema</c> callbacks on the Cassie-enabled builder.</param>
+    /// <param name="writePolicy">The projection transaction policy. The default uses the server's configured policy.</param>
+    /// <param name="ct">Cancels setup. Defaults to the current xUnit test token.</param>
+    public async ValueTask<CassieTestDatabase> CreateDatabaseAsync(
+        Action<PortiaBuilder> configure,
+        CassieProjectionWritePolicy writePolicy = CassieProjectionWritePolicy.CassieDefault,
+        CancellationToken ct = default
+    )
     {
-    }
-
-    /// <summary>Prestarts all dedicated service pairs before tests begin.</summary>
-    public async ValueTask InitializeAsync()
-    {
-        if (_pool is not null || _fixture is not null)
-            throw new InvalidOperationException("The fixture is already initialized.");
-
-        var application = typeof(TProgram).Assembly;
-
-        if (application == System.Reflection.Assembly.GetEntryAssembly())
-            throw new InvalidOperationException(
-                $"'{typeof(TProgram).FullName}' is in the running test assembly. Name a type from the application's " +
-                "entry-point assembly, such as its Program, and reference the application project from the tests.");
-
-        var capacity = Capacity;
-        var timeout = Timeout;
-        var cassieImage = CassieImage;
-        var fitzImage = FitzImage;
-        var persistentCassie = PersistentCassie;
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(timeout, TimeSpan.FromMilliseconds(int.MaxValue));
-        ArgumentException.ThrowIfNullOrWhiteSpace(cassieImage);
-        ArgumentException.ThrowIfNullOrWhiteSpace(fitzImage);
-        var starting = Enumerable.Range(0, capacity)
-            .Select(_ => ManagedServicePair.StartAsync(cassieImage, fitzImage, InstanceId, persistentCassie, timeout,
-                TestContext.Current.CancellationToken).AsTask())
-            .ToArray();
-        var pairs = new List<ManagedServicePair>();
+        ArgumentNullException.ThrowIfNull(configure);
+        var cancellation = TestCancellation(ct);
+        var permit = await _databases.AcquireAsync(Holder("Cassie database"), _timeout, cancellation).ConfigureAwait(false);
+        using var deadline = new CancellationTokenSource(_timeout);
+        using var setup = CancellationTokenSource.CreateLinkedTokenSource(cancellation, deadline.Token);
+        CassieDatabaseLease? database = null;
+        ServiceProvider? provider = null;
 
         try
         {
-            try
-            {
-                await Task.WhenAll(starting).ConfigureAwait(false);
-            }
-            finally
-            {
-                // WhenAll has observed every start, so successful pairs are owned here even when another failed.
-                pairs.AddRange(starting.Where(static task => task.IsCompletedSuccessfully).Select(static task => task.Result));
-            }
-
-            _pool = new TestResourcePool<ManagedServicePair>(pairs,
-                (pair, ct) => pair.ReplaceAsync(cassieImage, fitzImage, InstanceId, persistentCassie, timeout, ct),
-                static pair => pair.DisposeAsync());
-            _fixture = new PortiaTestFixture(capacity, timeout, CreateEnvironmentAsync);
-            _shutdownTimeout = timeout;
+            database = await CreateDatabaseLeaseAsync(setup.Token).ConfigureAwait(false);
+            setup.Token.ThrowIfCancellationRequested();
+            var services = new ServiceCollection();
+            configure(services.AddPortia().AddCassie(database.ConnectionString, writePolicy: writePolicy));
+            provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+            await provider.InitializeCassieSchemasAsync(setup.Token).ConfigureAwait(false);
+            setup.Token.ThrowIfCancellationRequested();
+            return new CassieTestDatabase(provider, provider.CreateAsyncScope(), database, permit);
         }
-        catch (Exception original)
+        catch (Exception error)
         {
-            var errors = new List<Exception> { original };
+            List<Exception> failures = [StartupFailure(error, "Cassie database setup", deadline, cancellation)];
 
-            foreach (var pair in pairs)
-            {
-                try
-                {
-                    await pair.DisposeAsync().ConfigureAwait(false);
-                }
-                catch (Exception cleanup)
-                {
-                    errors.Add(cleanup);
-                }
-            }
+            if (provider is not null)
+                await TestCleanup.DisposeAsync(provider, failures).ConfigureAwait(false);
 
-            if (errors.Count > 1)
-                throw new AggregateException("Managed fixture initialization and cleanup failed.", errors);
+            if (database is not null)
+                await TestCleanup.DisposeAsync(database, failures).ConfigureAwait(false);
 
+            await permit.DisposeAsync().ConfigureAwait(false);
+            TestCleanup.ThrowIfFailed(failures);
             throw;
         }
     }
 
-    /// <summary>Starts the application host on a dedicated Cassie and Fitz pair for the current test.</summary>
-    /// <param name="ct">Cancels acquisition and startup; defaults to the current xUnit test's token.</param>
-    /// <returns>The started test; dispose it when the test ends.</returns>
-    public async ValueTask<PortiaTest> CreateTestAsync(CancellationToken ct = default)
+    /// <summary>Creates an isolated environment. The default provisions only a dedicated Fitz broker.</summary>
+    /// <param name="options">Provider selection for this test.</param>
+    /// <param name="ct">Cancels setup. Defaults to the current xUnit test token.</param>
+    public async ValueTask<PortiaTest> CreateTestAsync(PortiaTestOptions? options = null, CancellationToken ct = default)
     {
-        var fixture = _fixture ?? throw new InvalidOperationException("Initialize the fixture before creating a test.");
-        var holder = TestContext.Current.Test?.TestDisplayName ?? "test";
-        var cancellation = ct.CanBeCanceled ? ct : TestContext.Current.CancellationToken;
-        return new PortiaTest(await fixture.CreateTestAsync(holder, cancellation).ConfigureAwait(false));
-    }
+        options ??= new PortiaTestOptions();
 
-    // Lets the ASP.NET Core package put the host on TestServer before the consumer's overrides run.
-    internal virtual void ConfigureTestHost(IHostBuilder builder)
-    {
-    }
+        if (!Enum.IsDefined(options.Cassie))
+            throw new ArgumentOutOfRangeException(nameof(options));
 
-    async ValueTask<PortiaTestEnvironment> CreateEnvironmentAsync(CancellationToken ct)
-    {
-        var lease = await (_pool ?? throw new InvalidOperationException("The fixture is not initialized."))
-            .RentAsync(ct).ConfigureAwait(false);
+
+        var cancellation = TestCancellation(ct);
+        var permit = await _hosted.AcquireAsync(Holder("hosted test"), _timeout, cancellation).ConfigureAwait(false);
+        using var deadline = new CancellationTokenSource(_timeout);
+        using var setup = CancellationTokenSource.CreateLinkedTokenSource(cancellation, deadline.Token);
+        ManagedTestContainer? cassie = null;
+        ManagedTestContainer? fitz = null;
+        CassieDatabaseLease? database = null;
+        string? connectionString = null;
+        Uri? endpoint = null;
+        var stage = "Cassie setup";
 
         try
         {
-            var endpoints = lease.Resource.Endpoints;
-            var assembly = typeof(TProgram).Assembly;
-            List<string> args = ["--environment=Development", "--applicationName=" + assembly.GetName().Name, "--urls=http://127.0.0.1:0"];
-            args.AddRange(GetSettings(endpoints).Select(static setting => $"--{setting.Key}={setting.Value}"));
-            var output = TestContext.Current.TestOutputHelper;
-            var host = await EntryPointHost.CreateAsync(assembly, [.. args], builder =>
+            if (options.Cassie == PortiaTestCassie.Database)
             {
-                _ = builder.UseDefaultServiceProvider(options =>
-                {
-                    options.ValidateScopes = true;
-                    options.ValidateOnBuild = true;
-                });
+                database = await CreateDatabaseLeaseAsync(setup.Token).ConfigureAwait(false);
+                connectionString = database.ConnectionString;
+            }
+            else if (options.Cassie is PortiaTestCassie.DedicatedMemory or PortiaTestCassie.DedicatedPersistent)
+            {
+                var password = Guid.NewGuid().ToString("N");
+                cassie = ManagedTestContainer.Cassie(CassieImage, InstanceId, password,
+                    options.Cassie == PortiaTestCassie.DedicatedPersistent);
+                await cassie.StartAsync(restartable: true, setup.Token).ConfigureAwait(false);
+                Interlocked.Increment(ref _cassieStarts);
+                connectionString = cassie.CassieConnectionString(password);
+                await ManagedTestContainer.WaitForCassieAsync(connectionString, setup.Token).ConfigureAwait(false);
+            }
 
-                if (output is not null)
-                    _ = builder.ConfigureLogging(logging => logging.AddProvider(new TestOutputLoggerProvider(output)));
+            stage = "Fitz setup";
 
-                ConfigureTestHost(builder);
-                ConfigureHost(builder);
-            }, _shutdownTimeout).ConfigureAwait(false);
-            var control = new ManagedServiceLeaseControl(lease, _shutdownTimeout);
-            return new PortiaTestEnvironment(host, control.ReleaseAsync, endpoints, control);
+            if (options.UseFitz)
+            {
+                fitz = ManagedTestContainer.Fitz(_fitzImage, InstanceId);
+                await fitz.StartAsync(restartable: true, setup.Token).ConfigureAwait(false);
+                Interlocked.Increment(ref _fitzStarts);
+                endpoint = fitz.FitzEndpoint;
+                await ManagedTestContainer.WaitForFitzAsync(endpoint, _timeout, setup.Token).ConfigureAwait(false);
+            }
+
+            setup.Token.ThrowIfCancellationRequested();
+            return new PortiaTest(new ManagedTestEndpoints(connectionString, endpoint), cassie, fitz, database, permit, _timeout);
         }
-        catch (Exception original)
+        catch (Exception error)
         {
-            try
-            {
-                await lease.DisposeAsync().ConfigureAwait(false);
-            }
-            catch (Exception cleanup)
-            {
-                original.Data["Portia.CleanupException"] = cleanup;
-            }
+            List<Exception> failures = [StartupFailure(error, stage, deadline, cancellation)];
 
+            if (fitz is not null)
+                await TestCleanup.DisposeAsync(fitz, failures).ConfigureAwait(false);
+
+            if (cassie is not null)
+                await TestCleanup.DisposeAsync(cassie, failures).ConfigureAwait(false);
+
+            if (database is not null)
+                await TestCleanup.DisposeAsync(database, failures).ConfigureAwait(false);
+
+            await permit.DisposeAsync().ConfigureAwait(false);
+            TestCleanup.ThrowIfFailed(failures);
             throw;
         }
     }
 
-    /// <summary>Stops active tests and destroys the owned service pairs.</summary>
-    /// <remarks>A test that does not stop within the timeout keeps its own service pair; every idle
-    /// pair is still destroyed, and the shutdown failure names the holder.</remarks>
-    public async ValueTask DisposeAsync()
+    async ValueTask<CassieDatabaseLease> CreateDatabaseLeaseAsync(CancellationToken ct)
     {
-        GC.SuppressFinalize(this);
-        Exception? shutdownFailure = null;
+        await _sharedCassieGate.WaitAsync(ct).ConfigureAwait(false);
 
         try
         {
-            if (_fixture is not null)
-                await _fixture.ShutdownAsync(_shutdownTimeout).ConfigureAwait(false);
+            _catalog ??= await OpenCatalogAsync(ct).ConfigureAwait(false);
         }
-        catch (Exception ex)
+        finally
         {
-            shutdownFailure = ex;
+            _sharedCassieGate.Release();
         }
+
+
+        return await _catalog.CreateAsync(ct).ConfigureAwait(false);
+    }
+
+    async ValueTask<CassieTestCatalog> OpenCatalogAsync(CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(_attachedCassie))
+        {
+            await ManagedTestContainer.WaitForCassieAsync(_attachedCassie, ct).ConfigureAwait(false);
+            return new CassieTestCatalog(_attachedCassie, _timeout);
+        }
+
+        var password = Guid.NewGuid().ToString("N");
+        var cassie = ManagedTestContainer.Cassie(CassieImage, InstanceId, password, persistent: false);
 
         try
         {
-            if (_pool is not null)
-                await _pool.DisposeAsync().AsTask().WaitAsync(_shutdownTimeout).ConfigureAwait(false);
+            await cassie.StartAsync(restartable: false, ct).ConfigureAwait(false);
+            Interlocked.Increment(ref _cassieStarts);
+            var connectionString = cassie.CassieConnectionString(password);
+            await ManagedTestContainer.WaitForCassieAsync(connectionString, ct).ConfigureAwait(false);
+            _sharedCassie = cassie;
+            return new CassieTestCatalog(connectionString, _timeout);
         }
-        catch (TimeoutException) when (shutdownFailure is not null)
+        catch (Exception error)
         {
-            // The stuck holder reported by the shutdown failure still owns its pair.
+            List<Exception> failures = [error];
+            await TestCleanup.DisposeAsync(cassie, failures).ConfigureAwait(false);
+            TestCleanup.ThrowIfFailed(failures);
+            throw;
         }
-        catch (Exception ex) when (shutdownFailure is not null)
-        {
-            throw new AggregateException("Managed fixture shutdown and service disposal failed.", shutdownFailure, ex);
-        }
+    }
 
-        if (shutdownFailure is not null)
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(shutdownFailure);
+    static Exception StartupFailure(Exception error, string stage, CancellationTokenSource deadline, CancellationToken ct) =>
+        error is OperationCanceledException && !ct.IsCancellationRequested && deadline.IsCancellationRequested
+            ? new TimeoutException($"Timed out during {stage}.", error)
+            : error;
+
+    static string Holder(string kind) => $"{TestContext.Current.Test?.TestDisplayName ?? "test"} ({kind})";
+
+    /// <summary>Waits for test environments to finish and stops the assembly's owned Cassie server.</summary>
+    public ValueTask DisposeAsync()
+    {
+        lock (_gate)
+        {
+            return new ValueTask((_disposal ??= DisposeCoreAsync(
+                Task.WhenAll(_hosted.DisposeAsync().AsTask(), _databases.DisposeAsync().AsTask()))).WaitAsync(_timeout));
+        }
+    }
+
+    async Task DisposeCoreAsync(Task quiescence)
+    {
+        await quiescence.ConfigureAwait(false);
+        List<Exception> failures = [];
+
+        if (_catalog is not null)
+            await TestCleanup.DisposeAsync(_catalog, failures).ConfigureAwait(false);
+
+        if (_sharedCassie is not null)
+            await TestCleanup.DisposeAsync(_sharedCassie, failures).ConfigureAwait(false);
+
+        _sharedCassieGate.Dispose();
+        TestCleanup.ThrowIfFailed(failures);
     }
 }

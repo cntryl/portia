@@ -1,5 +1,3 @@
-using Cntryl.Fitz;
-
 namespace Cntryl.Portia;
 
 /// <summary>Characterizes native worker capacity while terminal-response callback cleanup is still running.</summary>

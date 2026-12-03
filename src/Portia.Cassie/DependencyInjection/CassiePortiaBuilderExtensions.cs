@@ -52,14 +52,18 @@ public static class CassiePortiaBuilderExtensions
             CassieConnectionStringBuilder settings = [with(connectionString)];
 
             if (settings.ContainsKey("Password"))
+            {
                 throw new ArgumentException(
                     "A password provider cannot be combined with a Password connection string entry.",
                     nameof(connectionString));
+            }
         }
 
         if (builder.Services.Any(static service => service.ServiceType == typeof(CassieProjectionDatabase)
                                                    || service.ServiceType == typeof(CassieDataSource)))
+        {
             throw new InvalidOperationException("Cassie projection services are already configured.");
+        }
 
         builder.Services.AddSingleton(provider =>
         {

@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-
 namespace Cntryl.Portia;
 
 /// <summary>Describes how an explicitly selected Portia request appears to MCP clients.</summary>
@@ -71,8 +69,10 @@ public sealed class McpToolOptions
         ArgumentException.ThrowIfNullOrWhiteSpace(description);
 
         if (!_propertyDescriptions.TryAdd(propertyName, new McpJsonPropertyDescription(description, jsonName)))
+        {
             throw new ArgumentException($"Request property '{propertyName}' has more than one description.",
                 nameof(propertyName));
+        }
 
         return this;
     }

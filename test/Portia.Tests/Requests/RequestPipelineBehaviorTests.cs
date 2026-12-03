@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Cntryl.Portia;
 
@@ -410,12 +409,18 @@ public sealed class RequestPipelineBehaviorTests
         async Task DispatchAsync()
         {
             if (shape == 0)
+            {
                 _ = await bus.SendAsync(new PipelineAction(), RequestActor.System);
+            }
             else if (shape == 1)
+            {
                 _ = await bus.SendAsync(new PipelineQuery(), RequestActor.System);
+            }
             else
+            {
                 await foreach (var _ in bus.StreamAsync(new PipelineStream(), RequestActor.System))
                     break; // Dispose a live stream as well as exercising natural short-circuit completion.
+            }
         }
 
         await DispatchAsync();
@@ -465,9 +470,13 @@ public sealed class RequestPipelineBehaviorTests
         async Task DispatchAsync()
         {
             if (shape == 0)
+            {
                 Assert.True((await bus.SendAsync(new PipelineAction(), RequestActor.System, timeout.Token)).IsSuccess);
+            }
             else if (shape == 1)
+            {
                 Assert.Equal(41, (await bus.SendAsync(new PipelineQuery(), RequestActor.System, timeout.Token)).Value);
+            }
             else
             {
                 var items = new List<int>();
@@ -1023,8 +1032,10 @@ public sealed class RequestPipelineBehaviorTests
                 _stream = continuation;
 
                 if (useFirst)
+                {
                     await foreach (var item in continuation(ct).WithCancellation(ct))
                         yield return item;
+                }
 
                 yield break;
             }

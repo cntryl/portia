@@ -1,8 +1,4 @@
-using System;
-using System.IO;
 using System.Text.Json;
-using System.Threading;
-using System.Threading.Tasks;
 using Amazon;
 using Amazon.KeyManagementService;
 using Amazon.KeyManagementService.Model;
@@ -12,7 +8,6 @@ using Amazon.SecretsManager.Model;
 using Cntryl.Portia.DataProtection;
 using Cntryl.Portia.DataProtection.Aws;
 using Cntryl.Portia.Secrets.Aws;
-using Xunit;
 
 namespace Cntryl.Portia.Tests.DataProtection;
 

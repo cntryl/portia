@@ -28,14 +28,18 @@ public sealed class FitzEventStoreReadTelemetryTests
         if (pattern)
         {
             await foreach (var _ in fixture.Store.ReadAsync(EventStreamPattern.ForPattern("test"), ct: TestContext.Current.CancellationToken))
+            {
                 if (stopEarly)
                     break;
+            }
         }
         else
         {
             await foreach (var _ in fixture.Store.ReadAsync(fixture.Stream, ct: TestContext.Current.CancellationToken))
+            {
                 if (stopEarly)
                     break;
+            }
         }
 
         // Assert
@@ -163,7 +167,9 @@ public sealed class FitzEventStoreReadTelemetryTests
                     if (instrument.Meter.Name == PortiaTelemetry.SourceName &&
                         instrument.Name is "portia.event_store.operation.duration" or
                             "portia.event_store.event.count")
+                    {
                         current.EnableMeasurementEvents(instrument);
+                    }
                 }
             };
             listener.SetMeasurementEventCallback<double>((_, _, tags, _) =>

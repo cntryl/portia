@@ -20,7 +20,9 @@ static class HostPolicy
             || !double.IsFinite(interval.BusyFraction) || interval.BusyFraction is < 0 or > 1
             || !double.IsFinite(interval.WorkerCpuMilliseconds) || !double.IsFinite(interval.ControllerCpuMilliseconds)
             || interval.WorkerCpuMilliseconds < 0 || interval.ControllerCpuMilliseconds < 0)
+        {
             reasons.Add("invalid host counters");
+        }
 
         var capacity = interval.Seconds * interval.Processors * 1000;
         var background = capacity > 0

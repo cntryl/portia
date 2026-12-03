@@ -37,8 +37,10 @@ static class ObjectStorageRules
 
         if (string.IsNullOrWhiteSpace(key) || string.Equals(key, objectKey, StringComparison.Ordinal) ||
             objectKey.StartsWith(key.TrimEnd('/') + "/", StringComparison.Ordinal))
+        {
             throw new InvalidOperationException(
                 "The application must resolve a unique upload key disjoint from the object key.");
+        }
 
         return key;
     }

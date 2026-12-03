@@ -1,5 +1,3 @@
-using Cntryl.Fitz;
-
 namespace Cntryl.Portia;
 
 /// <summary>Covers reading a delivered Fitz queue request after its reservation was released.</summary>

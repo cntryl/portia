@@ -470,7 +470,9 @@ public sealed class AzureObjectStorage(
                 // The destination may have appeared since the first read.
                 if (await HeadAndVerifyAsync(payload.Container, payload.ObjectKey, payload.Sha256, payload.Length, ct)
                         .ConfigureAwait(false))
+                {
                     return;
+                }
 
                 throw new InvalidDataException(
                     "An object already exists at the immutable content key but failed verification.", exception);

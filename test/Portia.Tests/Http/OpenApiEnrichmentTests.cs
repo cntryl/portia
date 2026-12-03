@@ -298,9 +298,11 @@ public sealed class OpenApiEnrichmentTests
         _ = builder.Services.AddPortia().ConfigureJson(options =>
         {
             if (strings)
+            {
                 options.Converters.Add(
                     new System.Text.Json.Serialization.JsonStringEnumConverter<ExampleMode>(System.Text.Json
                         .JsonNamingPolicy.CamelCase));
+            }
         }).AddHttp().AddRequestHandler<EnumExampleHandler>();
         await using var app = builder.Build();
         _ = app.MapPortiaOpenApi();

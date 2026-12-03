@@ -13,7 +13,9 @@ static class RequiredWhenShape
         if (member is IPropertySymbol property &&
             Constructor(property.ContainingType)?.Parameters.FirstOrDefault(parameter =>
                 Matches(parameter, property)) is { } associated)
+        {
             attributes = attributes.Concat(associated.GetAttributes());
+        }
 
         return attributes.Where(attribute => SymbolNames.Is(attribute, AttributeName));
     }
@@ -25,14 +27,18 @@ static class RequiredWhenShape
         if (attribute.ConstructorArguments.Length != 2 ||
             attribute.ConstructorArguments[0].Value is not string selectorName ||
             attribute.ConstructorArguments[1].Value is not string value)
+        {
             return null;
+        }
 
         var binding = Constructor(type);
 
         if (binding is null || member.Name == selectorName ||
             type.GetMembers(selectorName).OfType<IPropertySymbol>().FirstOrDefault() is not { } selector ||
             member is not IPropertySymbol target || !Readable(target) || !Readable(selector))
+        {
             return null;
+        }
 
         var targetParameter = Parameter(target);
         var selectorParameter = Parameter(selector);
@@ -41,7 +47,9 @@ static class RequiredWhenShape
             targetParameter.Type.NullableAnnotation != NullableAnnotation.Annotated &&
             targetParameter.Type is not INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } ||
             selectorParameter is not { Type.SpecialType: SpecialType.System_String, HasExplicitDefaultValue: false })
+        {
             return null;
+        }
 
         return new Conditional(selector.Name, value);
 

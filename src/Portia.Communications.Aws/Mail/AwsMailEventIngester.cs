@@ -77,7 +77,9 @@ public sealed class AwsMailEventIngester(IDeliveryEventReceiver receiver, TimePr
             || !mail.TryGetProperty("tags", out var tags) || tags.ValueKind != JsonValueKind.Object
             || !SendCorrelation.TryDecodeTenant(Tag(tags, AwsMailSender.TenantTag), out var tenant)
             || Tag(tags, AwsMailSender.SendTag) is not { } send || !SendId.IsValid(send))
+        {
             return null;
+        }
 
         (DeliveryEventKind Kind, string Detail)? mapped = Text(sesEvent, "eventType") switch
         {

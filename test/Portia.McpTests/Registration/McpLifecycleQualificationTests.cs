@@ -1,8 +1,6 @@
-using System.Diagnostics;
 using System.Security.Claims;
 using System.Text.Json;
 using Cntryl.Portia.McpContracts;
-using Cntryl.Portia.Testing;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -162,12 +160,14 @@ public sealed class McpLifecycleQualificationTests
         _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await operation);
 
         if (explicitNotification)
+        {
             await client.SendMessageAsync(new JsonRpcNotification
             {
                 Method = NotificationMethods.CancelledNotification,
                 Params = new System.Text.Json.Nodes.JsonObject
                 { ["requestId"] = long.Parse(request[1], System.Globalization.CultureInfo.InvariantCulture) }
             }, timeout.Token);
+        }
 
         await PollAsync("disposed");
         // Scope disposal can finish before the canceled handler records its marker.
@@ -335,7 +335,9 @@ public sealed class McpLifecycleQualificationTests
                 Assert.DoesNotContain("sensitive", error.Message, StringComparison.Ordinal);
             }
             else
+            {
                 Assert.Null(error);
+            }
         }
         else
         {
@@ -386,15 +388,19 @@ public sealed class McpLifecycleQualificationTests
             Assert.Contains(executes, execute => execute[4] == "canceled");
 
             foreach (var execute in executes)
+            {
                 Assert.Contains(spans, process => process[0] == PortiaTelemetry.ProcessActivityName
                                                   && process[1] == execute[1] && process[2] == execute[3]);
+            }
 
             Assert.Equal(executes.Length,
                 executes.Select(execute => execute[3]).Distinct(StringComparer.Ordinal).Count());
 
             if (deadline)
+            {
                 // An expired deadline is sanitized, never reported as a runner fault.
                 Assert.Empty(logs);
+            }
             else
             {
                 var log = Assert.Single(logs);
@@ -418,10 +424,12 @@ public sealed class McpLifecycleQualificationTests
         async Task<McpClient> ConnectAsync()
         {
             if (transportName == "http")
+            {
                 return await McpClient.CreateAsync(new HttpClientTransport(new HttpClientTransportOptions
                 { Endpoint = new Uri("http://localhost/mcp") }, app.GetTestClient()),
                     new McpClientOptions { ProtocolVersion = revision }, loggerFactory: protocolLogs,
                     cancellationToken: token);
+            }
 
             var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
             var host = Path.GetFullPath(
@@ -468,11 +476,15 @@ public sealed class McpLifecycleQualificationTests
                 Assert.Null(result.StructuredContent);
             }
             else if (primitive == "resource")
+            {
                 _ = await client.ReadResourceAsync($"qualification://wait/{QualifiedObservations.Tenant}",
                     cancellationToken: ct);
+            }
             else
+            {
                 _ = await client.GetPromptAsync("qualification-wait", new Dictionary<string, object?>
                 { ["tenant"] = QualifiedObservations.Tenant }, cancellationToken: ct);
+            }
         }
 
         async Task InvokeFaultAsync()
@@ -485,13 +497,17 @@ public sealed class McpLifecycleQualificationTests
                 Assert.Null(result.StructuredContent);
             }
             else if (primitive == "resource")
+            {
                 _ = await Assert.ThrowsAnyAsync<Exception>(async () => await client.ReadResourceAsync(
                     $"qualification://failure/{QualifiedObservations.Tenant}", cancellationToken: token));
+            }
             else
+            {
                 _ = await Assert.ThrowsAnyAsync<Exception>(async () => await client.GetPromptAsync(
                     "qualification-failure",
                     new Dictionary<string, object?> { ["tenant"] = QualifiedObservations.Tenant },
                     cancellationToken: token));
+            }
         }
 
         async Task<QualifiedState> StateAsync()
@@ -575,8 +591,10 @@ file sealed class ProtocolEvidenceLogger(string directory) : ILoggerProvider
         )
         {
             lock (owner._gate)
+            {
                 File.AppendAllText(Path.Combine(owner.Directory, "client.log"),
                     category + " " + formatter(state, exception) + "\n");
+            }
         }
     }
 

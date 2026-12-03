@@ -41,8 +41,10 @@ sealed partial record PortiaCreatedLocation<TRequest> : PortiaCreatedLocation
                 : FindMember(name, payloadMembers);
 
             if (!isRouteValue && requestGetter is null && payloadGetter is null)
+            {
                 throw new InvalidOperationException(
                     $"Created URI template placeholder '{name}' does not match a route parameter or a readable request or payload member.");
+            }
 
             return new Placeholder(name, match.Index, match.Length, requestGetter, payloadGetter);
         }).ToArray();
@@ -66,8 +68,10 @@ sealed partial record PortiaCreatedLocation<TRequest> : PortiaCreatedLocation
             var segment = Convert.ToString(value, CultureInfo.InvariantCulture);
 
             if (string.IsNullOrEmpty(segment))
+            {
                 throw new BadHttpRequestException(
                     $"No value was supplied for Created URI placeholder '{placeholder.Name}'.");
+            }
 
             values[i] = Uri.EscapeDataString(segment);
         }
@@ -86,8 +90,10 @@ sealed partial record PortiaCreatedLocation<TRequest> : PortiaCreatedLocation
                     CultureInfo.InvariantCulture);
 
                 if (string.IsNullOrEmpty(segment))
+                {
                     throw new InvalidOperationException(
                         $"The create payload did not provide a value for Created URI placeholder '{placeholder.Name}'.");
+                }
 
                 values[i] = Uri.EscapeDataString(segment);
             }
@@ -119,12 +125,15 @@ sealed partial record PortiaCreatedLocation<TRequest> : PortiaCreatedLocation
         {
             if (!string.Equals(member.Replace("_", string.Empty, StringComparison.Ordinal), normalizedName,
                     StringComparison.OrdinalIgnoreCase))
+            {
                 continue;
-
+            }
 
             if (match is not null)
+            {
                 throw new InvalidOperationException(
                     $"Created URI template placeholder '{name}' matches multiple request members.");
+            }
 
             match = getter;
         }
@@ -145,12 +154,15 @@ sealed partial record PortiaCreatedLocation<TRequest> : PortiaCreatedLocation
         {
             if (!string.Equals(member.Replace("_", string.Empty, StringComparison.Ordinal), normalizedName,
                     StringComparison.OrdinalIgnoreCase))
+            {
                 continue;
-
+            }
 
             if (match is not null)
+            {
                 throw new InvalidOperationException(
                     $"Created URI template placeholder '{name}' matches multiple payload members.");
+            }
 
             match = getter;
         }

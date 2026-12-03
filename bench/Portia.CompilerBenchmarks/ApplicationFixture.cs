@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 using Microsoft.CodeAnalysis;
@@ -62,8 +61,10 @@ sealed class ApplicationFixture(Dictionary<string, CSharpCompilation> inputs)
         }
 
         for (var i = 0; i < size.Events; i++)
+        {
             Add("Common", $"Features/Feature{i % features}/Events/Changed{i}.cs",
                 $"[Discriminator(\"feature{i % features}.changed_{i}\", 1)] public sealed record Changed{i}(int Value) : DomainEvent;");
+        }
 
         for (var i = 0; i < size.Processors; i++)
         {
@@ -80,8 +81,10 @@ sealed class ApplicationFixture(Dictionary<string, CSharpCompilation> inputs)
         }
 
         for (var i = 0; i < size.Unrelated; i++)
+        {
             Add("Common", $"Features/Feature{i % features}/Models/Unrelated{i}.cs",
                 $"public sealed record Unrelated{i}(int Value);");
+        }
 
         for (var i = 0; i < features; i++)
         {
@@ -128,9 +131,11 @@ sealed class ApplicationFixture(Dictionary<string, CSharpCompilation> inputs)
         var name = Path.GetFileNameWithoutExtension(reference.Display!);
 
         if (name.StartsWith("Portia.", StringComparison.Ordinal))
+        {
             return role == "Common" ? name == "Portia.Abstractions" :
                 name is "Portia.Abstractions" or "Portia.Core" or "Portia.DependencyInjection"
                 || role is "Api" or "Worker" && name == "Portia.AspNetCore";
+        }
 
         return name.StartsWith("System.", StringComparison.Ordinal) || name.StartsWith("Microsoft.", StringComparison.Ordinal)
             || name is "System" or "mscorlib" or "netstandard" or "WindowsBase";

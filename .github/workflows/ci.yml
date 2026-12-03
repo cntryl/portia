@@ -86,6 +86,12 @@ jobs:
           --filter-not-trait "Category=CassieIntegration"
           --filter-not-trait "Category=DurabilityIntegration"
 
+      - name: Build Accounts and run its Docker-free tests
+        run: |
+          dotnet build example/Account.slnx --configuration Release
+          dotnet test --project example/test/Portia.Accounts.Tests/Portia.Accounts.Tests.csproj \
+            --configuration Release --no-build
+
   integration:
     name: Integration
     runs-on: ubuntu-latest
@@ -196,6 +202,11 @@ jobs:
           --no-build
           --filter-trait "Category=DurabilityIntegration"
 
+      - name: Test Accounts API and Worker on isolated Fitz brokers
+        run: >-
+          dotnet test --project example/test/Portia.Accounts.IntegrationTests/Portia.Accounts.IntegrationTests.csproj
+          --configuration Release
+
       - name: Test Fitz Portia Cassie integration
         run: >-
           dotnet test --project test/Portia.Tests/Portia.Tests.csproj
@@ -274,6 +285,19 @@ jobs:
           portia_version="$(dotnet msbuild src/Portia.Testing.Xunit/Portia.Testing.Xunit.csproj -getProperty:PackageVersion -nologo)"
           dotnet run --project smoke/Portia.Testing.Xunit.PackageConsumer/Portia.Testing.Xunit.PackageConsumer.csproj \
             --configuration Release -p:PortiaSmokePackageVersion="$portia_version"
+
+      - name: Test Accounts solution with packed Portia references
+        shell: bash
+        run: |
+          portia_version="$(dotnet msbuild src/Portia.Testing.Xunit/Portia.Testing.Xunit.csproj -getProperty:PackageVersion -nologo)"
+          dotnet build example/Account.slnx --configuration Release -p:PortiaSmokePackageVersion="$portia_version"
+          for project in example/src/*/*.csproj example/test/*/*.csproj; do
+            jq -e --arg version "$portia_version" '
+              [.libraries | to_entries[] | select(.key | startswith("Cntryl.Portia."))] as $portia |
+              ($portia | length) > 0 and all($portia[]; .value.type == "package" and (.key | endswith("/" + $version)))
+            ' "$(dirname "$project")/obj/project.assets.json"
+          done
+          dotnet test --solution example/Account.slnx --configuration Release --no-build
 
       - name: Publish and test packed NativeAOT HTTP consumer
         shell: bash

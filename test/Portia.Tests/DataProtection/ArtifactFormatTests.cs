@@ -1,13 +1,4 @@
-using System;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
-
 using Cntryl.Portia.DataProtection;
-
-using Microsoft.Extensions.DependencyInjection;
-
-using Xunit;
 
 namespace Cntryl.Portia.Tests.DataProtection;
 

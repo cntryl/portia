@@ -1,7 +1,7 @@
-using System.Threading.Tasks;
-using Cntryl.Cassie.Connection;
 using System;
 using System.Linq;
+using System.Threading.Tasks;
+using Cntryl.Cassie.Connection;
 using Cntryl.Portia;
 using Microsoft.Extensions.DependencyInjection;
 

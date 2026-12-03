@@ -1,35 +1,43 @@
 #nullable enable
 Cntryl.Portia.Testing.ManagedTestEndpoints
-Cntryl.Portia.Testing.ManagedTestEndpoints.CassieConnectionString.get -> string!
-Cntryl.Portia.Testing.ManagedTestEndpoints.FitzEndpoint.get -> System.Uri!
-Cntryl.Portia.Testing.PortiaTest.Services.get -> System.IServiceProvider!
 Cntryl.Portia.Testing.PortiaTest.Endpoints.get -> Cntryl.Portia.Testing.ManagedTestEndpoints!
 Cntryl.Portia.Testing.PortiaTest.RestartCassieAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.Testing.PortiaTest.RestartFitzAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.Testing.PortiaTest.WaitForProcessorsAsync(System.Collections.Generic.IReadOnlyCollection<Cntryl.Portia.TenantId>? tenants = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.Testing.PortiaTest.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.Testing.PortiaTest
-abstract Cntryl.Portia.Testing.CassieXunitFixture.ConfigureServices(Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! connectionString) -> void
 Cntryl.Portia.Testing.CassieTestDatabase
 Cntryl.Portia.Testing.CassieTestDatabase.ConnectionString.get -> string!
 Cntryl.Portia.Testing.CassieTestDatabase.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.Testing.CassieTestDatabase.Services.get -> System.IServiceProvider!
-Cntryl.Portia.Testing.CassieXunitFixture
-Cntryl.Portia.Testing.CassieXunitFixture.CassieXunitFixture() -> void
-Cntryl.Portia.Testing.CassieXunitFixture.CreateDatabaseAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.CassieTestDatabase!>
-Cntryl.Portia.Testing.CassieXunitFixture.DisposeAsync() -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.Testing.CassieXunitFixture.InitializeAsync() -> System.Threading.Tasks.ValueTask
-virtual Cntryl.Portia.Testing.CassieXunitFixture.CassieImage.get -> string!
-virtual Cntryl.Portia.Testing.CassieXunitFixture.Timeout.get -> System.TimeSpan
-Cntryl.Portia.Testing.PortiaXunitFixture<TProgram>.CreateTestAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.PortiaTest!>
-Cntryl.Portia.Testing.PortiaXunitFixture<TProgram>.DisposeAsync() -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.Testing.PortiaXunitFixture<TProgram>.PortiaXunitFixture() -> void
-Cntryl.Portia.Testing.PortiaXunitFixture<TProgram>
-virtual Cntryl.Portia.Testing.PortiaXunitFixture<TProgram>.Capacity.get -> int
-virtual Cntryl.Portia.Testing.PortiaXunitFixture<TProgram>.PersistentCassie.get -> bool
-virtual Cntryl.Portia.Testing.PortiaXunitFixture<TProgram>.Timeout.get -> System.TimeSpan
-virtual Cntryl.Portia.Testing.PortiaXunitFixture<TProgram>.CassieImage.get -> string!
-virtual Cntryl.Portia.Testing.PortiaXunitFixture<TProgram>.FitzImage.get -> string!
-abstract Cntryl.Portia.Testing.PortiaXunitFixture<TProgram>.GetSettings(Cntryl.Portia.Testing.ManagedTestEndpoints! endpoints) -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>!
-virtual Cntryl.Portia.Testing.PortiaXunitFixture<TProgram>.ConfigureHost(Microsoft.Extensions.Hosting.IHostBuilder! builder) -> void
-Cntryl.Portia.Testing.PortiaXunitFixture<TProgram>.InitializeAsync() -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.PortiaTestHost
+Cntryl.Portia.Testing.PortiaTestOptions
+Cntryl.Portia.Testing.PortiaTestOptions.PortiaTestOptions() -> void
+Cntryl.Portia.Testing.PortiaTestCassie
+Cntryl.Portia.Testing.PortiaTestCassie.DedicatedMemory = 2 -> Cntryl.Portia.Testing.PortiaTestCassie
+Cntryl.Portia.Testing.PortiaHostOptions
+Cntryl.Portia.Testing.PortiaHostOptions.PortiaHostOptions() -> void
+Cntryl.Portia.Testing.PortiaXunitFixture
+Cntryl.Portia.Testing.PortiaTestCassie.Database = 1 -> Cntryl.Portia.Testing.PortiaTestCassie
+Cntryl.Portia.Testing.PortiaTestCassie.None = 0 -> Cntryl.Portia.Testing.PortiaTestCassie
+Cntryl.Portia.Testing.PortiaTestCassie.DedicatedPersistent = 3 -> Cntryl.Portia.Testing.PortiaTestCassie
+Cntryl.Portia.Testing.PortiaTest.StartHostAsync<TProgram>(string! name, Cntryl.Portia.Testing.PortiaHostOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.PortiaTestHost!>
+Cntryl.Portia.Testing.PortiaTestHost.Services.get -> System.IServiceProvider!
+Cntryl.Portia.Testing.PortiaTestHost.Name.get -> string!
+Cntryl.Portia.Testing.PortiaTestHost.WaitForProcessorAsync(Cntryl.Portia.WorkloadIdentity! identity, System.TimeSpan? timeout = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.PortiaTestHost.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.PortiaTestOptions.UseFitz.get -> bool
+Cntryl.Portia.Testing.PortiaTestOptions.UseFitz.init -> void
+Cntryl.Portia.Testing.PortiaTestOptions.Cassie.init -> void
+Cntryl.Portia.Testing.PortiaTestOptions.Cassie.get -> Cntryl.Portia.Testing.PortiaTestCassie
+Cntryl.Portia.Testing.PortiaXunitFixture.PortiaXunitFixture() -> void
+Cntryl.Portia.Testing.PortiaXunitFixture.CreateTestAsync(Cntryl.Portia.Testing.PortiaTestOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.PortiaTest!>
+Cntryl.Portia.Testing.PortiaXunitFixture.CreateDatabaseAsync(System.Action<Cntryl.Portia.PortiaBuilder!>! configure, Cntryl.Portia.CassieProjectionWritePolicy writePolicy = Cntryl.Portia.CassieProjectionWritePolicy.CassieDefault, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.CassieTestDatabase!>
+Cntryl.Portia.Testing.PortiaHostOptions.Settings.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>?
+Cntryl.Portia.Testing.PortiaHostOptions.Settings.init -> void
+Cntryl.Portia.Testing.PortiaHostOptions.ContentRoot.get -> string?
+Cntryl.Portia.Testing.PortiaHostOptions.ContentRoot.init -> void
+Cntryl.Portia.Testing.PortiaHostOptions.ConfigureServices.get -> System.Action<Microsoft.Extensions.DependencyInjection.IServiceCollection!>?
+Cntryl.Portia.Testing.PortiaHostOptions.ConfigureServices.init -> void
+Cntryl.Portia.Testing.ManagedTestEndpoints.CassieConnectionString.get -> string?
+Cntryl.Portia.Testing.ManagedTestEndpoints.FitzEndpoint.get -> System.Uri?
+Cntryl.Portia.Testing.PortiaXunitFixture.DisposeAsync() -> System.Threading.Tasks.ValueTask

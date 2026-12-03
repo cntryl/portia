@@ -1,5 +1,4 @@
 using System.Security.Claims;
-using System.Text.Json.Serialization;
 using Cntryl.Portia;
 using Cntryl.Portia.Testing;
 
@@ -36,11 +35,15 @@ await using (var mcp = await McpScenario.ConnectAsync(http, new Uri(new Uri(app.
     {
         ["name"] = "package"
     }).ExpectSuccess();
+
     if (result.StructuredJson?.GetProperty("result").GetString() != "Hello, package.")
         throw new InvalidOperationException($"Unexpected MCP result: {result.StructuredJson?.GetRawText()}");
+
     if ((await mcp.ReadResourceAsync("greetings://local/package")).Single().Text != "Hello, package.")
         throw new InvalidOperationException("Unexpected MCP resource result.");
+
     var promptArguments = new Dictionary<string, object?> { ["name"] = "package" };
+
     if ((await mcp.GetPromptAsync("greeting", promptArguments)).Single().Text != "Hello, package.")
         throw new InvalidOperationException("Unexpected MCP prompt result.");
 }

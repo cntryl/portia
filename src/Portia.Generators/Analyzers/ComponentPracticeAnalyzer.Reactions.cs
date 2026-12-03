@@ -30,7 +30,9 @@ public sealed partial class ComponentPracticeAnalyzer
 
         if (configured ? severity == ReportDiagnostic.Suppress : treeOptions is null ||
             !start.Compilation.SyntaxTrees.Any(tree => Enabled(tree, start.CancellationToken)))
+        {
             return;
+        }
 
         var index = new ReactionIndex();
         start.RegisterSyntaxNodeAction(index.Collect, SyntaxKind.InvocationExpression);
@@ -68,7 +70,9 @@ public sealed partial class ComponentPracticeAnalyzer
                 || invocation.FirstAncestorOrSelf<MethodDeclarationSyntax>() is not { } method
                 || model.GetDeclaredSymbol(method, ct) is not { } handler
                 || !IsReactorHandlerImplementation(reactor, handler))
+            {
                 return;
+            }
 
             var command = invocation.ArgumentList.Arguments.Select(argument => model.GetTypeInfo(argument.Expression, ct).Type)
                 .OfType<INamedTypeSymbol>().FirstOrDefault(ApplicationProject.IsRequest);
@@ -94,7 +98,9 @@ public sealed partial class ComponentPracticeAnalyzer
 
                 if (!sends.TryGetValue(reactor, out var previous) || (!SymbolEqualityComparer.Default.Equals(previous, command)
                     && string.CompareOrdinal(previous.ToDisplayString(), command.ToDisplayString()) > 0))
+                {
                     sends[reactor] = command;
+                }
             }
         }
 
@@ -120,6 +126,7 @@ public sealed partial class ComponentPracticeAnalyzer
             // A pair may match several resources. Choose the same message and declaration on every run.
             foreach (var space in _byNamespace.OrderBy(pair => pair.Key.ToDisplayString(), StringComparer.Ordinal)
                          .ThenBy(pair => pair.Key.ContainingAssembly?.Identity.ToString(), StringComparer.Ordinal))
+            {
                 foreach (var entry in space.Value.OrderBy(pair => pair.Key, StringComparer.Ordinal))
                 {
                     ct.ThrowIfCancellationRequested();
@@ -131,6 +138,7 @@ public sealed partial class ComponentPracticeAnalyzer
                     var cancels = lifecycle.Cancels.OrderBy(pair => pair.Key.ToDisplayString(), StringComparer.Ordinal).ToArray();
 
                     foreach (var create in lifecycle.Creates.OrderBy(pair => pair.Key.ToDisplayString(), StringComparer.Ordinal))
+                    {
                         foreach (var cancel in cancels)
                         {
                             ct.ThrowIfCancellationRequested();
@@ -139,7 +147,9 @@ public sealed partial class ComponentPracticeAnalyzer
 
                             if (left.Id == right.Id || (left.Location is null && right.Location is null)
                                 || !reported.Add(left.Id < right.Id ? (left.Id, right.Id) : (right.Id, left.Id)))
+                            {
                                 continue;
+                            }
 
                             var order = string.CompareOrdinal(left.Location?.SourceTree?.FilePath, right.Location?.SourceTree?.FilePath);
                             var createFirst = right.Location is null || (left.Location is not null &&
@@ -150,7 +160,9 @@ public sealed partial class ComponentPracticeAnalyzer
                                 first.Value.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat), second.Key.Name,
                                 second.Value.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat), entry.Key));
                         }
+                    }
                 }
+            }
         }
     }
 }

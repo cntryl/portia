@@ -83,8 +83,10 @@ public sealed class FitzKvCheckpointStore(IKvClient client, string route) :
                     : ProjectionCheckpoint.Start;
 
                 if (actual != expectedCheckpoint)
+                {
                     throw new ProjectionConcurrencyException(
                         $"Checkpoint for '{identity.ComponentName}' changed from the expected value before save.");
+                }
             }
 
             await tx.PutAsync(FitzKvCheckpoints.Key(identity), FitzKvCheckpoints.Encode(checkpoint.Cursor), ct)

@@ -107,12 +107,16 @@ public sealed class ProcessorFailureException : Exception
     internal static void RecordCleanup(Exception failure, Exception cleanup)
     {
         if (failure is ProcessorFailureException diagnostic)
+        {
             diagnostic.CleanupException = diagnostic.CleanupException is { } previous
                 ? new AggregateException(previous, cleanup)
                 : cleanup;
+        }
         else
+        {
             failure.Data["Portia.CleanupException"] = failure.Data["Portia.CleanupException"] is Exception previous
                 ? new AggregateException(previous, cleanup)
                 : cleanup;
+        }
     }
 }

@@ -2,7 +2,6 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OpenApi;
 
 namespace Cntryl.Portia;
@@ -24,8 +23,10 @@ public sealed class OpenApiSecurityTests
         _ = builder.Services.AddPortia().AddHttp(options =>
         {
             foreach (var name in (string[])["a", "b", "c"])
+            {
                 options.OpenApi.SecuritySchemes.Add(name,
                     new OpenApiSecurityScheme { Type = SecuritySchemeType.Http, Scheme = "bearer" });
+            }
 
             _ = options.OpenApi.SecurityPolicy("either", new Dictionary<string, string[]> { ["a"] = [] },
                 new Dictionary<string, string[]> { ["b"] = [] });
@@ -67,8 +68,10 @@ public sealed class OpenApiSecurityTests
             _ = options.OpenApi.SecurityPolicy("b", "b");
 
             foreach (var name in (string[])["a", "b"])
+            {
                 options.OpenApi.SecuritySchemes.Add(name,
                     new OpenApiSecurityScheme { Type = SecuritySchemeType.Http, Scheme = "bearer" });
+            }
         }).AddRequestHandler<ContractMetadataHandler>();
         await using var app = builder.Build();
         _ = app.MapGroup("").AllowAnonymous().MapPortiaOpenApi();
@@ -100,8 +103,10 @@ public sealed class OpenApiSecurityTests
                 new Dictionary<string, string[]> { ["a"] = [], ["b"] = [] });
 
             foreach (var name in (string[])["a", "b"])
+            {
                 options.OpenApi.SecuritySchemes.Add(name,
                     new OpenApiSecurityScheme { Type = SecuritySchemeType.Http, Scheme = "bearer" });
+            }
         }).AddRequestHandler<ContractMetadataHandler>();
         await using var app = builder.Build();
         _ = app.MapGroup("").AllowAnonymous().MapPortiaOpenApi();

@@ -63,8 +63,10 @@ public sealed partial class PortiaOpenApiOptions
         var name = DeclaredName(property);
 
         if (name is null && property.DeclaringType is { } declaringType && Registration(declaringType) is { } schema)
+        {
             name = schema.Properties.Keys.SingleOrDefault(candidate =>
                 (options.PropertyNamingPolicy?.ConvertName(candidate) ?? candidate) == property.Name);
+        }
 
         return Member(property.DeclaringType, name ?? property.Name, property.Name, descriptionOptions ?? options);
     }
@@ -82,8 +84,10 @@ public sealed partial class PortiaOpenApiOptions
                     string.Equals(DeclaredName(property), name, StringComparison.OrdinalIgnoreCase) ||
                     (DeclaredName(property) is null && property.Name ==
                         (typeInfo.Options.PropertyNamingPolicy?.ConvertName(name) ?? name)))))
+            {
                 throw new InvalidOperationException(
                     $"OpenAPI property '{typeInfo.Type}.{name}' is not present in its JSON contract.");
+            }
         }
     }
 

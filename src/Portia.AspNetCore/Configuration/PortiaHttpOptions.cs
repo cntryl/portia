@@ -67,8 +67,10 @@ public sealed class PortiaHttpOptions
 
         if (HeaderBindings.Any(item => item.Contract == typeof(TContract) &&
                                        string.Equals(item.Member, memberName, StringComparison.Ordinal)))
+        {
             throw new InvalidOperationException(
                 $"FromHeader for '{typeof(TContract).Name}.{memberName}' is declared more than once.");
+        }
 
         HeaderBindings.Add(new PortiaHeaderBinding(typeof(TContract), memberName, name));
         return this;

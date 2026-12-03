@@ -115,7 +115,9 @@ public abstract class Reactor
 
             if (char.IsHighSurrogate(character)
                 && (++index == value.Length || !char.IsLowSurrogate(value[index])))
+            {
                 return true;
+            }
         }
 
         return false;

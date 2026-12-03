@@ -360,8 +360,10 @@ public sealed class McpAttributeDescriptionTests
             .AddRequestHandler<AnnotatedToolHandler>().AddMcpTool<AnnotatedTool>(options =>
             {
                 if (overrides)
+                {
                     _ = options.DescribedAs("Application tool.")
                         .DescribeProperty(nameof(AnnotatedTool.UserName), "Application name.", "resolver_name");
+                }
             });
         using var provider = services.BuildServiceProvider();
 

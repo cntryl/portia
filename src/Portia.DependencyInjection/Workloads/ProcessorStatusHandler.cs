@@ -36,7 +36,9 @@ sealed class ProcessorStatusHandler(
 
         if (registration.Scope == WorkloadScope.PerTenant && tenant is null ||
             registration.Scope == WorkloadScope.Global && tenant is not null)
+        {
             return RequestError.Validation("Processor status must match the registered tenant or global scope.");
+        }
 
         await using var scope = scopes.CreateAsyncScope();
         var provider = scope.ServiceProvider;
@@ -151,8 +153,9 @@ sealed class ProcessorStatusHandler(
 
         if (block is null || plan?.FailedAttemptId == block.Id &&
             latest?.Status is OperationalRepairStatuses.Queued or OperationalRepairStatuses.Running)
+        {
             return latest is null ? null : new ProcessorRepairStatus(latest.Id, plan?.Action, latest.Status);
-
+        }
 
         var checkpoint = progress?.Position.Value ?? state.Checkpoint;
         var action = block.Sources.Count == 0 || block.ExpectedCheckpoint != checkpoint ||
@@ -170,7 +173,9 @@ sealed class ProcessorStatusHandler(
                 Outcome: OperationalAttemptOutcomes.Failed or OperationalAttemptOutcomes.Indeterminate
             } latest
             || latest.ExpectedCheckpoint != state.Checkpoint)
+        {
             return null;
+        }
 
         return completed + WorkloadFailureBackoff.Delay(
             TimeSpan.FromTicks(state.Settings.PollIntervalTicks),
@@ -197,13 +202,17 @@ sealed class ProcessorStatusHandler(
             return live;
 
         if (failure?.IsBlocked == true && repair?.Status != OperationalRepairStatuses.Running)
+        {
             return new ProcessorExecutionStatus("blocked", failure.FailedAt, failure.Stage, failure.Kind,
                 repair?.Status == OperationalRepairStatuses.Queued ? "wait_for_repair" : "preview_and_approve_repair",
                 null, failure.ConsecutiveFailures, attemptLimit);
+        }
 
         if (owner.Error is { } ownerError)
+        {
             return new ProcessorExecutionStatus("observation_unavailable", null, "owner", ownerError,
                 "restore_dependency", null, null, attemptLimit);
+        }
 
         if (live is not null && live.Phase != "idle")
         {
@@ -215,23 +224,31 @@ sealed class ProcessorStatusHandler(
         }
 
         if (owner.HasOwner is false)
+        {
             return new ProcessorExecutionStatus("owner_unavailable", null, null, null, "restore_worker",
                 null, null, attemptLimit);
+        }
 
         if (retryAt is not null)
+        {
             return new ProcessorExecutionStatus("retry_wait", failure!.FailedAt, failure.Stage, failure.Kind,
                 "retry_processing", retryAt, failure.ConsecutiveFailures, attemptLimit);
+        }
 
         if (attempt?.Outcome is OperationalAttemptOutcomes.Running or OperationalAttemptOutcomes.Interrupted
             or OperationalAttemptOutcomes.Indeterminate)
+        {
             return new ProcessorExecutionStatus("recovery_unconfirmed", attempt.StartedAt, attempt.FailureStage,
                 attempt.Outcome, "observe_owner_and_reconcile", null, failure?.ConsecutiveFailures, attemptLimit);
+        }
 
         if ((checkpointError ?? sourceError ?? journalError) is { } error)
+        {
             return new ProcessorExecutionStatus("observation_unavailable", null,
                 checkpointError is not null ? "checkpoint" :
                 sourceError is not null ? "source" : "journal",
                 error, "restore_dependency", null, null, attemptLimit);
+        }
 
         return new ProcessorExecutionStatus(progress?.IsCaughtUp == true ? "caught_up" : live?.Phase ?? "unknown",
             live?.Since, null, null, progress?.IsCaughtUp == true ? "wait_for_source" : "observe_worker",

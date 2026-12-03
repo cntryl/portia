@@ -82,8 +82,10 @@ static class GeneratedSource
         var nodes = new HashSet<string>(StringComparer.Ordinal) { string.Empty };
 
         foreach (var key in leaves.Keys)
+        {
             for (var length = 1; length <= key.Length; length++)
                 _ = nodes.Add(key.Substring(0, length));
+        }
 
         var children = nodes.Where(key => key.Length > 0)
             .GroupBy(key => key.Substring(0, key.Length - 1), StringComparer.Ordinal)
@@ -107,8 +109,10 @@ static class GeneratedSource
             else
             {
                 foreach (var child in children[key])
+                {
                     source.Append("        ").Append(method).Append("_Bucket").Append(child).Append('(')
                         .Append(parameterName).AppendLine(");");
+                }
             }
 
 

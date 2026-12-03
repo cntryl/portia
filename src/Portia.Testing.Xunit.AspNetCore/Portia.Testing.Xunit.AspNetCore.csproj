@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>xUnit v3 HTTP testing for Portia: boots the real application on TestServer and sends requests as any user.</Description>
+    <Description>xUnit v3 HTTP testing for Portia with real application entry points on ASP.NET Core TestServer.</Description>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App"/>

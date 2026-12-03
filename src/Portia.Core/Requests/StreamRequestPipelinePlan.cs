@@ -73,7 +73,9 @@ sealed class StreamRequestPipelinePlan<TOut>
         await foreach (var item in ((IStreamRequestInvocation<TOut>)frame.Registration)
                        .Invoke(frame.Services, frame.Request, frame.Context, ct).WithCancellation(ct)
                        .ConfigureAwait(false))
+        {
             yield return item;
+        }
     }
 
     async IAsyncEnumerable<TOut> EnumerateBehavior(
@@ -107,7 +109,9 @@ sealed class StreamRequestPipelinePlan<TOut>
         {
             await foreach (var item in InvokeAt(frame, 0, ct).WithCancellation(ct)
                                .ConfigureAwait(false))
+            {
                 yield return item;
+            }
         }
         finally
         {

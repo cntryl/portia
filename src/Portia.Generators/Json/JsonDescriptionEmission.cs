@@ -210,9 +210,13 @@ static class JsonDescriptionEmission
                 changed = false;
 
                 foreach (var node in nodes.Values)
+                {
                     if (node.Children.Any(child =>
                             validated.Contains(child.WithNullableAnnotation(NullableAnnotation.NotAnnotated))))
+                    {
                         changed |= validated.Add(node.Type);
+                    }
+                }
             } while (changed);
 
             reachesValidation = type => validated.Contains(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated));
@@ -231,7 +235,9 @@ static class JsonDescriptionEmission
 
             if (type is not (INamedTypeSymbol or IArrayTypeSymbol) ||
                 only is not null && !SymbolEqualityComparer.Default.Equals(type, only))
+            {
                 continue;
+            }
 
             var unsupported = node.Members.FirstOrDefault(member => Attributes(member).Any(attribute =>
                 attribute.ConstructorArguments.FirstOrDefault().Kind == TypedConstantKind.Type &&
@@ -257,8 +263,10 @@ static class JsonDescriptionEmission
 
 
             if (node.Elements is not null && reachesValidation(type))
+            {
                 facts.Append("Elements = static value => ").Append(node.Elements).AppendLine(",")
                     .Append("ElementType = typeof(").Append(Type(node.Children[0])).AppendLine("),");
+            }
 
             members.Clear();
 
@@ -274,10 +282,11 @@ static class JsonDescriptionEmission
                 var rules = ValidationRules(member).ToArray();
 
                 if (rules.Length > 0)
+                {
                     memberFacts.Append(
                             "Rules = new global::System.ComponentModel.DataAnnotations.ValidationAttribute[] { ")
                         .Append(string.Join(", ", rules)).AppendLine(" },");
-
+                }
 
                 if (rules.Length > 0 && CountExpression(memberType) is { } count)
                     memberFacts.Append("Count = static value => ").Append(count).AppendLine(",");
@@ -291,9 +300,11 @@ static class JsonDescriptionEmission
                     memberFacts.AppendLine("RequiredWhen = new global::Cntryl.Portia.PortiaRequiredWhen[] {");
 
                     foreach (var condition in conditions)
+                    {
                         memberFacts.Append("new(").Append(Literal(condition!.Selector)).Append(", ")
                             .Append(Literal(condition.Value)).Append(", static value => ((")
                             .Append(Type(type)).Append(")value).@").Append(condition.Selector).AppendLine("),");
+                    }
 
                     memberFacts.AppendLine("},");
                 }
@@ -311,8 +322,10 @@ static class JsonDescriptionEmission
                     {
                         GetMethod.DeclaredAccessibility: Accessibility.Public
                     }))
+                {
                     memberFacts.Append("GetValue = static value => ((").Append(Type(type)).Append(")value).@")
                         .Append(member.Name).AppendLine(",");
+                }
 
                 AppendBindingFacts(memberFacts, member, memberType, (INamedTypeSymbol)type);
 
@@ -332,8 +345,10 @@ static class JsonDescriptionEmission
 
 
             if (members.Length > 0)
+            {
                 facts.AppendLine("Members = new global::Cntryl.Portia.PortiaContractMemberMetadata[] {").Append(members)
                     .AppendLine("},");
+            }
 
             if (facts.Length == 0)
                 continue;
@@ -377,7 +392,9 @@ static class JsonDescriptionEmission
 
             if (nodes.ContainsKey(type) || type.IsRefLikeType ||
                 type.TypeKind is TypeKind.Pointer or TypeKind.FunctionPointer or TypeKind.TypeParameter)
+            {
                 continue;
+            }
 
             var node = new Node(type);
             nodes.Add(type, node);
@@ -412,7 +429,9 @@ static class JsonDescriptionEmission
                         "global::System.Linq.Enumerable.Cast<object?>((global::System.Collections.IEnumerable)value)";
                 }
                 else if (named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+                {
                     node.Children.Add(named.TypeArguments[0]);
+                }
                 else if (named.SpecialType == SpecialType.None &&
                          named.TypeKind is not (TypeKind.Delegate or TypeKind.Error) &&
                          !InSystemNamespace(named))
@@ -425,7 +444,9 @@ static class JsonDescriptionEmission
                         {
                             if (member.IsStatic || member.DeclaredAccessibility != Accessibility.Public ||
                                 !names.Add(member.Name))
+                            {
                                 continue;
+                            }
 
                             if (member is IPropertySymbol { IsIndexer: false } property)
                             {
@@ -442,9 +463,13 @@ static class JsonDescriptionEmission
 
 
                     foreach (var attribute in Bound(named))
+                    {
                         if (SymbolNames.Is(attribute, "System.Text.Json.Serialization.JsonDerivedTypeAttribute") &&
                             attribute.ConstructorArguments.FirstOrDefault().Value is ITypeSymbol derived)
+                        {
                             node.Children.Add(derived);
+                        }
+                    }
                 }
             }
 
@@ -543,17 +568,29 @@ static class JsonDescriptionEmission
                 SymbolEqualityComparer.Default.Equals(candidate.Type, property.Type));
 
             if (parameter is not null)
+            {
                 foreach (var attribute in Bound(parameter))
+                {
                     if (!own.Any(candidate =>
                             SymbolEqualityComparer.Default.Equals(candidate.AttributeClass, attribute.AttributeClass)))
+                    {
                         yield return attribute;
+                    }
+                }
+            }
         }
 
         if (symbol is IPropertySymbol { OverriddenProperty: { } overridden })
+        {
             foreach (var attribute in Attributes(overridden))
+            {
                 if (!own.Any(candidate =>
                         SymbolEqualityComparer.Default.Equals(candidate.AttributeClass, attribute.AttributeClass)))
+                {
                     yield return attribute;
+                }
+            }
+        }
     }
 
     static void AppendBindingFacts(
@@ -572,10 +609,14 @@ static class JsonDescriptionEmission
             source.Append("HasDefault = true, DefaultValue = ");
 
             if (defaultValue.ConstructorArguments[0].IsNull)
+            {
                 source.AppendLine("null,");
+            }
             else
+            {
                 source.Append('(').Append(Type(memberType)).Append(")(")
                     .Append(Constant(defaultValue.ConstructorArguments[0])).AppendLine("),");
+            }
         }
 
 
@@ -594,12 +635,18 @@ static class JsonDescriptionEmission
 
 
         if (parameter is { HasExplicitDefaultValue: true })
+        {
             source.Append("HasBindingDefault = true, BindingDefaultValue = ")
                 .Append(Value(parameter.ExplicitDefaultValue, parameter.Type)).AppendLine(",");
+        }
         else if (parameter is not null && validates)
+        {
             source.Append("BindingDefaultValue = default(").Append(Type(parameter.Type)).AppendLine("),");
+        }
         else if (parameter is null && KnownInitializer(member, memberType, binding) is { } initializer)
+        {
             source.Append("HasBindingDefault = true, BindingDefaultValue = ").Append(initializer).AppendLine(",");
+        }
 
         var ignore = attributes.FirstOrDefault(attribute =>
             SymbolNames.Is(attribute, "System.Text.Json.Serialization.JsonIgnoreAttribute"));
@@ -656,7 +703,9 @@ static class JsonDescriptionEmission
 
         if (initializer is null && hasRule && syntax is PropertyDeclarationSyntax { AccessorList: { } accessors } &&
             accessors.Accessors.All(accessor => accessor.Body is null && accessor.ExpressionBody is null))
+        {
             return "default(" + Type(type) + ")";
+        }
 
         return null;
     }
@@ -690,8 +739,10 @@ static class JsonDescriptionEmission
     static string? ValidationAttributeName(AttributeData attribute)
     {
         foreach (var name in ValidationAttributes)
+        {
             if (SymbolNames.Is(attribute, name))
                 return name;
+        }
 
         return null;
     }
@@ -725,12 +776,14 @@ static class JsonDescriptionEmission
     static string Value(object? value, ITypeSymbol? type)
     {
         if (value is null)
+        {
             return type is { IsValueType: true } && type is not INamedTypeSymbol
             {
                 OriginalDefinition.SpecialType: SpecialType.System_Nullable_T
             }
                 ? "default(" + Type(type) + ")"
                 : "null";
+        }
 
         if (value is string text)
             return Literal(text);
@@ -742,9 +795,10 @@ static class JsonDescriptionEmission
             return Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatLiteral(character, true);
 
         if (value is float single && (float.IsNaN(single) || float.IsInfinity(single)))
+        {
             return "global::System.Single." +
                    (float.IsNaN(single) ? "NaN" : single > 0 ? "PositiveInfinity" : "NegativeInfinity");
-
+        }
 
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
             type = nullable.TypeArguments[0];
@@ -758,8 +812,10 @@ static class JsonDescriptionEmission
             value is uint ? "U" : "";
 
         if (value is double number && (double.IsNaN(number) || double.IsInfinity(number)))
+        {
             return "global::System.Double." +
                    (double.IsNaN(number) ? "NaN" : number > 0 ? "PositiveInfinity" : "NegativeInfinity");
+        }
 
         return type?.TypeKind == TypeKind.Enum ? "(" + Type(type) + ")" + literal : literal + suffix;
     }

@@ -56,7 +56,9 @@ static class JsonCallInterception
               SymbolNames.Is(container, "System.Net.Http.Json.HttpContentJsonExtensions") ||
               SymbolNames.Is(container, "System.Net.Http.Json.JsonContent")) ||
             !original.OriginalDefinition.GetAttributes().Any(attribute => attribute.AttributeClass?.Name == "RequiresUnreferencedCodeAttribute"))
+        {
             return null;
+        }
 
         foreach (var argument in method.TypeArguments)
         {
@@ -71,7 +73,9 @@ static class JsonCallInterception
         {
             if (candidate.Arity != definition.Arity || candidate.Parameters.Count(IsTypeInfo) != 1 ||
                 !Same(Without(candidate.Parameters, "JsonTypeInfo`1"), expected))
+            {
                 continue;
+            }
 
             return (definition, candidate);
         }
@@ -85,7 +89,9 @@ static class JsonCallInterception
         if (Match(model, invocation, ct) is not var (original, target) ||
             model.GetSymbolInfo(invocation, ct).Symbol is not IMethodSymbol constructed ||
             model.GetInterceptableLocation(invocation, ct) is not { } location)
+        {
             return null;
+        }
 
         var roots = new List<string>();
 
@@ -195,7 +201,9 @@ static class JsonCallInterception
             if (left[index].RefKind != right[index].RefKind ||
                 left[index].Type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString() !=
                 right[index].Type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString())
+            {
                 return false;
+            }
         }
 
         return true;

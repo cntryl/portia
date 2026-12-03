@@ -66,7 +66,9 @@ static partial class Program
                 && (mode != "crash" || state.OwnerSession != previousOwner));
 
             if (mode == "blocked")
+            {
                 await File.WriteAllTextAsync(signal!, "durable block");
+            }
             else
             {
                 var plan = await operations.PreviewRepairAsync(actor, Target);
@@ -86,8 +88,9 @@ static partial class Program
             await Task.Delay(Timeout.InfiniteTimeSpan);
         }
         else
+        {
             throw new ArgumentException("Unknown qualification mode.");
-
+        }
 
         await host.StopAsync();
     }

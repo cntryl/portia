@@ -2,10 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
-using ModelContextProtocol.Server;
 
 namespace Cntryl.Portia;
 
@@ -169,9 +166,10 @@ public sealed class McpResourceOptions<TOut> : McpEntryOptions
         ArgumentException.ThrowIfNullOrWhiteSpace(mimeType);
 
         if (mimeType.Length > 128 || mimeType.Any(character => character < 0x21 || character > 0x7e))
+        {
             throw new ArgumentException("MIME type must be printable ASCII and at most 128 characters.",
                 nameof(mimeType));
-
+        }
 
         if (MediaType is not null)
             throw new InvalidOperationException("Choose one resource projection.");
@@ -352,7 +350,9 @@ sealed class McpResourceEntry<TRequest, TOut>(
         ResourceContents content;
 
         if (options.Binary is { } binary)
+        {
             content = BlobResourceContents.FromBytes(binary(result.Value), uri, MimeType);
+        }
         else
         {
             var text = options.Text is { } projection
@@ -414,13 +414,16 @@ sealed class McpPromptEntry<TRequest, TOut>(
         var messages = render(result.Value);
 
         if (messages.Count > services.GetRequiredService<McpLimits>().MaxPromptMessages)
+        {
             throw new McpRequestFailureException(
                 new RequestError(RequestErrorKind.Validation, "Prompt unavailable."));
-
+        }
 
         if (messages.Any(message => message.Role is not ("user" or "assistant") || message.Text is null))
+        {
             throw new McpRequestFailureException(
                 new RequestError(RequestErrorKind.Validation, "Prompt unavailable."));
+        }
 
         return new GetPromptResult
         {
@@ -473,13 +476,16 @@ static class McpUri
 
         if (template.Contains('{', StringComparison.Ordinal) &&
             (authorityEnd < 0 || template[..authorityEnd].Contains('{', StringComparison.Ordinal)))
+        {
             throw new ArgumentException("Resource placeholders must be path segments.", nameof(template));
-
+        }
 
         if (!TryValidate(
                 template.Replace("{", "x", StringComparison.Ordinal).Replace("}", "", StringComparison.Ordinal)))
+        {
             throw new ArgumentException("Resource URI template must be an absolute URI without query or fragment.",
                 nameof(template));
+        }
 
         var names = new HashSet<string>(StringComparer.Ordinal);
 
@@ -490,8 +496,10 @@ static class McpUri
 
             if (segment.Length < 3 || segment[0] != '{' || segment[^1] != '}'
                 || !names.Add(segment[1..^1]) || !segment[1..^1].All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+            {
                 throw new ArgumentException("Resource placeholders must be unique whole path segments.",
                     nameof(template));
+            }
         }
     }
 
@@ -500,13 +508,17 @@ static class McpUri
         if (!Uri.TryCreate(uri, UriKind.Absolute, out var parsed) || uri.Contains('?', StringComparison.Ordinal)
                                                                   || uri.Contains('#', StringComparison.Ordinal) ||
                                                                   uri.Contains('%') && !ValidEscapes(uri))
+        {
             return false;
+        }
 
         var pathStart = uri.IndexOf('/', uri.IndexOf("://", StringComparison.Ordinal) + 3);
 
         if (pathStart >= 0 && uri[pathStart..].Split('/').Any(segment => segment is "." or "..")
             || parsed.UserInfo.Length != 0)
+        {
             return false;
+        }
 
         return !Uri.UnescapeDataString(uri).Contains('\uFFFD', StringComparison.Ordinal);
     }

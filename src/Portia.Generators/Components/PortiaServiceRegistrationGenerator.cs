@@ -48,8 +48,10 @@ public sealed class PortiaServiceRegistrationGenerator : IIncrementalGenerator
         context.RegisterSourceOutput(invalidDiscriminators, static (sourceContext, invalid) =>
         {
             foreach (var model in invalid)
+            {
                 sourceContext.ReportDiagnostic(Diagnostic.Create(InvalidDiscriminator, model.Location.ToLocation(),
                     model.TypeName));
+            }
         });
         var invalidRoutes = analyses.Select(static (analysis, _) => analysis.Route)
             .Where(static model => model is not null).Select(static (model, _) => model!)
@@ -57,8 +59,10 @@ public sealed class PortiaServiceRegistrationGenerator : IIncrementalGenerator
         context.RegisterSourceOutput(invalidRoutes, static (sourceContext, invalid) =>
         {
             foreach (var model in invalid)
+            {
                 sourceContext.ReportDiagnostic(Diagnostic.Create(InvalidRoute, model.Location.ToLocation(),
                     model.TypeName, model.Segment));
+            }
         });
         var invalidTransportIds = analyses.Select(static (analysis, _) => analysis.TransportId)
             .Where(static model => model is not null).Select(static (model, _) => model!)
@@ -66,8 +70,10 @@ public sealed class PortiaServiceRegistrationGenerator : IIncrementalGenerator
         context.RegisterSourceOutput(invalidTransportIds, static (sourceContext, invalid) =>
         {
             foreach (var model in invalid)
+            {
                 sourceContext.ReportDiagnostic(Diagnostic.Create(InvalidTransportId, model.Location.ToLocation(),
                     model.TypeName, model.Id));
+            }
         });
         var inaccessibleRequests = analyses.Select(static (analysis, _) => analysis.Inaccessible)
             .Where(static model => model is not null).Select(static (model, _) => model!)

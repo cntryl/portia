@@ -33,7 +33,9 @@ public class FitzSerializationCpuBenchmarks
 
         if (decoded.Metadata != _event.Metadata || JsonSerializer.SerializeToUtf8Bytes(decoded,
                 FitzSerializationJsonContext.Default.FitzSerializationEvent).Length != PayloadBytes)
+        {
             throw new InvalidOperationException("Fitz serializer CPU fixture did not round-trip.");
+        }
     }
 
     /// <summary>Measures just complete durable envelope serialization, with no broker call.</summary>

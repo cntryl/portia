@@ -1,7 +1,7 @@
 using System;
-using System.Collections.Generic;
 using System.Globalization;
 using System.Security.Claims;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
@@ -10,10 +10,13 @@ using Cntryl.Cassie.Commands;
 using Cntryl.Cassie.Connection;
 using Cntryl.Fitz;
 using Cntryl.Portia;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Example.App;
 
@@ -39,7 +42,9 @@ public sealed class Program
                 options.DisableRequestWorkers().UseFleet(new FleetRunOptions { MembershipSelector = "lease://example/members/*" }));
 
         if (graph)
+        {
             portia.AddCassieProjection<GraphProjector, GraphRepository>("graph", WorkloadScope.Global, "example");
+        }
         else
         {
             portia.AddCassieProjection<GlobalProjector, GlobalRepository>("global", WorkloadScope.Global, "example");
@@ -47,6 +52,8 @@ public sealed class Program
         }
 
         portia.AddWorkers();
+        builder.Services.AddAuthentication("Example")
+            .AddScheme<AuthenticationSchemeOptions, ExampleAuthenticationHandler>("Example", null);
         builder.Services.AddAuthorization();
         var app = builder.Build();
         app.MapPost("/tenants/{tenant}/cases", async (string tenant, ClaimsPrincipal user, IEventStore events, CancellationToken ct) =>
@@ -64,6 +71,15 @@ public sealed class Program
         }).RequireAuthorization();
         await app.RunAsync();
     }
+}
+
+sealed class ExampleAuthenticationHandler(
+    IOptionsMonitor<AuthenticationSchemeOptions> options,
+    ILoggerFactory logger,
+    UrlEncoder encoder
+) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+{
+    protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(AuthenticateResult.NoResult());
 }
 
 /// <summary>An example domain event.</summary>
