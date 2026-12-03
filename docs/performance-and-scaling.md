@@ -128,6 +128,9 @@ that product:
 
 - Ownership uses `ShardCount` shard leases (256 by default), not one lease per workload, and new
   shard acquisitions are spread over reconciliations (`MaxAcquisitionsPerReconciliation`).
+- Each worker limits concurrent workload starts across its shards to its available processor count.
+  A start returns its slot as soon as the workload enters asynchronous execution, keeping large
+  ownership changes from queueing every workload callback ahead of lease renewal work.
 - Each worker holds one event subscription per owned tenant realm. A subscribed workload passes
   only when woken, after a reconnect or overflow gap, or on its jittered `BackstopInterval` sweep
   (10 minutes by default); `PollInterval` applies only without a subscription.
