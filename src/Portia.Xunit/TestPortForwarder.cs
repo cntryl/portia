@@ -3,7 +3,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 
-namespace Cntryl.Portia.Testing.Xunit;
+namespace Cntryl.Portia.Testing;
 
 // A stable loopback endpoint survives Docker assigning a new published port on restart.
 sealed class TestPortForwarder : IAsyncDisposable

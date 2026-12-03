@@ -1,4 +1,4 @@
-namespace Cntryl.Portia.Testing.Xunit;
+namespace Cntryl.Portia.Testing;
 
 sealed class ManagedServiceLeaseControl(TestResourceLease<ManagedServicePair> lease, TimeSpan timeout)
 {

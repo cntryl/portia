@@ -1,4 +1,4 @@
-namespace Cntryl.Portia.Testing.Xunit;
+namespace Cntryl.Portia.Testing;
 
 /// <summary>One test's started application host and its dedicated Cassie and Fitz services.</summary>
 /// <remarks>Dispose it to stop the host and destroy the services.</remarks>
@@ -16,7 +16,7 @@ public sealed class PortiaTest : IAsyncDisposable
 
     /// <summary>Restarts Cassie at the same endpoint and waits until it accepts connections.</summary>
     /// <param name="ct">Cancels the restart.</param>
-    /// <remarks>Active connections are interrupted. Data survives only with <see cref="PortiaXunitFixture.PersistentCassie" />.</remarks>
+    /// <remarks>Active connections are interrupted. Data survives only with <see cref="PortiaXunitFixture{TProgram}.PersistentCassie" />.</remarks>
     public ValueTask RestartCassieAsync(CancellationToken ct = default) =>
         _context.Control!.RestartAsync(ManagedTestEndpoints.Cassie, ct);
 

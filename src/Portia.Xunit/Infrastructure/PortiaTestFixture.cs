@@ -1,7 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
-namespace Cntryl.Portia.Testing.Xunit;
+namespace Cntryl.Portia.Testing;
 
 /// <summary>Owns the host and infrastructure provisioned for one test.</summary>
 /// <remarks>The factory creating an environment must clean up partial provisioning if it throws.

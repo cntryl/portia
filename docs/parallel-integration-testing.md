@@ -1,20 +1,20 @@
 # Integration tests with xUnit v3
 
-`Cntryl.Portia.Xunit` provides two assembly fixtures:
+Portia's xUnit v3 fixtures run tests against real Cassie and Fitz, in parallel, without reset code:
 
-| Fixture | Each test gets | Use for |
-|---|---|---|
-| `CassieXunitFixture` | Its own database on a shared Cassie server, in milliseconds | Repositories, queries, projections' SQL, graphs |
-| `PortiaXunitFixture` | Its own Cassie server and Fitz broker, with the application host running | End-to-end flows through requests, workers, and processors |
+| Fixture | Package | Each test gets | Use for |
+|---|---|---|---|
+| `CassieXunitFixture` | `Cntryl.Portia.Xunit` | Its own database on a shared Cassie server, in milliseconds | Repositories, queries, projection SQL, graphs |
+| `PortiaXunitFixture<TProgram>` | `Cntryl.Portia.Xunit` | Your real application, started from its `Program`, against its own Cassie server and Fitz broker | Workers, processors, end-to-end flows |
+| `PortiaWebXunitFixture<TProgram>` | `Cntryl.Portia.Xunit.AspNetCore` | The same, served on TestServer, with an `HttpClient` that can act as any user | HTTP routes, authorization |
 
-Both need Docker. Ports bind to loopback only.
+All three need Docker; images are pinned by digest and ports bind to loopback only. For logic that
+needs no infrastructure, use the in-memory scenarios in [Testing applications](testing.md).
 
 ## Database tests
 
 ```csharp
-using Cntryl.Portia.Testing.Xunit;
-using Microsoft.Extensions.DependencyInjection;
-using Xunit;
+using Cntryl.Portia.Testing;
 
 [assembly: AssemblyFixture(typeof(ShopDatabase))]
 
@@ -47,74 +47,100 @@ public sealed class OrderRepositoryTests(ShopDatabase shop)
 ```
 
 `CreateDatabaseAsync` creates an empty database, builds the services you registered against it, and
-runs every `AddCassieSchema` callback and Portia's checkpoint table setup. The returned database has:
+runs every `AddCassieSchema` callback along with Portia's checkpoint setup. No host or workers run.
+`ConnectionString` gives direct access. Disposing the database drops it.
 
-| Member | Use |
-|---|---|
-| `Services` | The services registered in `ConfigureServices`; no host or workers run |
-| `ConnectionString` | This test's database, for direct access |
+A database costs about 30 ms, including a small schema, and one server starts per test assembly in
+about two seconds. Override `Timeout` (default 2 minutes) or `CassieImage` if needed.
 
-Disposing it drops the database. Tests never share data, so they run in parallel and need no reset
-code. A database costs about 30 ms, including a small schema; one server starts per test assembly in
-about two seconds. Override `Timeout` (default 2 minutes) or `CassieImage` (pinned by digest) on the
-fixture if needed.
+## Application tests
 
-## End-to-end tests
-
-`PortiaXunitFixture` runs your real application host against a dedicated Cassie server and Fitz
-broker per test, so tests run in parallel without sharing state.
+The fixture starts your application's real entry point, the way `WebApplicationFactory` does, so
+tests exercise the same composition, configuration, and workers as production:
 
 ```csharp
-using Cntryl.Portia.Testing.Xunit;
-using Microsoft.Extensions.Hosting;
-using Xunit;
+[assembly: AssemblyFixture(typeof(ShopApp))]
 
-[assembly: AssemblyFixture(typeof(ShopServices))]
-
-public sealed class ShopServices : PortiaXunitFixture
+public sealed class ShopApp : PortiaWebXunitFixture<Program>
 {
-    protected override void ConfigureHost(IHostBuilder builder, ManagedTestEndpoints endpoints) =>
-        builder.ConfigureServices(services =>
-            Shop.Configure(services, endpoints.CassieConnectionString, endpoints.FitzEndpoint));
+    protected override IReadOnlyDictionary<string, string> GetSettings(ManagedTestEndpoints endpoints) =>
+        new Dictionary<string, string>
+        {
+            ["ConnectionStrings:Cassie"] = endpoints.CassieConnectionString,
+            ["Fitz:Endpoint"] = endpoints.FitzEndpoint.ToString()
+        };
 }
 
-public sealed class OrderTests(ShopServices shop)
+public sealed class OrderTests(ShopApp shop)
 {
     [Fact]
-    public async Task ShouldListPlacedOrderGivenPlaceOrder()
+    public async Task ShouldListPlacedOrderGivenCustomer()
     {
         // Arrange
-        await using var test = await shop.CreateTestAsync(TestContext.Current.CancellationToken);
-        var bus = test.Services.GetRequiredService<IRequestBus>();
+        var ct = TestContext.Current.CancellationToken;
+        await using var test = await shop.CreateTestAsync(ct);
+        using var http = test.CreateClient(Customer);
 
         // Act
-        await bus.SendAsync(new PlaceOrder(OrderId), Customer, TestContext.Current.CancellationToken);
-        await test.WaitForProcessorsAsync(ct: TestContext.Current.CancellationToken);
+        using var placed = await http.PostAsJsonAsync("/orders", new PlaceOrder(OrderId), ct);
+        await test.WaitForProcessorsAsync(ct: ct);
 
         // Assert
-        var orders = await bus.SendAsync(new ListOrders(), Customer, TestContext.Current.CancellationToken);
-        Assert.Single(orders.Value!);
+        var orders = await http.GetFromJsonAsync<OrderSummary[]>("/orders", ct);
+        Assert.Single(orders!);
     }
 }
 ```
 
-`Shop.Configure` is your application's normal composition, and `Customer` is a `ClaimsPrincipal` for the actor. `CreateTestAsync` starts the host,
-including its hosted workers and Cassie schema initialization, and returns:
+`GetSettings` maps the test's endpoints onto the configuration keys your application already reads.
+They are passed as command-line arguments, so `Program` must pass `args` to its builder, as the
+templates do. The test project references the application project, and `Program` must be visible to
+it: add `public partial class Program;` or `InternalsVisibleTo`. Use the application's `Program`,
+not the test project's own; the fixture rejects a type from the test assembly.
+
+Each test's application:
+
+- runs in the `Development` environment, binds a free loopback port, and validates its service
+  provider on build;
+- writes its logs to the test's xUnit output;
+- is stopped through its normal shutdown when the test disposes it, after which both services are
+  destroyed and replaced in the background.
+
+The test exposes:
 
 | Member | Use |
 |---|---|
-| `Services` | The application's scoped services |
+| `Services` | The application's services, in a scope for this test |
 | `Endpoints` | `CassieConnectionString` and `FitzEndpoint` for direct access |
 | `WaitForProcessorsAsync(tenants)` | Waits until global workloads, and the listed tenants' workloads, have processed every event committed so far |
 | `RestartCassieAsync()`, `RestartFitzAsync()` | Restart a service at the same endpoint |
+| `CreateClient(user)` | Web fixture only: an `HttpClient` for TestServer |
 
-Disposing the test stops the host and destroys both services; a fresh pair replaces them in the
-background. `WaitForProcessorsAsync` waits for checkpoints, not for business outcomes that a
-reactor resolves later; assert those directly.
+`WaitForProcessorsAsync` waits for checkpoints, not for business outcomes that a reactor resolves
+later; assert those directly.
+
+### Acting as a user
+
+`CreateClient(user)` authenticates every request as `user` through whichever scheme the endpoint
+asks for, including policies that name your application's own schemes, so authorization policies run
+unchanged and no tokens are minted. A principal whose identity has no authentication type is treated
+as signed in. `CreateClient()` sends anonymous requests that your real schemes handle, so you can
+assert 401 and 403 responses.
+
+### Replacing services
+
+Override `ConfigureHost` to change the host after your application's own composition, for example
+to replace an external dependency:
+
+```csharp
+protected override void ConfigureHost(IHostBuilder builder) =>
+    builder.ConfigureServices(services => services.AddSingleton<IPaymentGateway, FakePaymentGateway>());
+```
+
+Use `PortiaXunitFixture<TProgram>` instead of the web fixture for worker-only applications, or to
+keep ASP.NET Core out of the test project.
 
 ### Settings
-
-Override these on the fixture when the defaults don't fit:
 
 | Property | Default |
 |---|---|
@@ -122,9 +148,3 @@ Override these on the fixture when the defaults don't fit:
 | `Timeout` | 2 minutes for startup and shutdown |
 | `PersistentCassie` | `false`: Cassie keeps data in memory and loses it on restart. Set `true` for recovery tests |
 | `CassieImage`, `FitzImage` | Public images pinned by digest |
-
-## Without Docker
-
-For tests that only need events and projections, use the in-memory scenarios in
-[Testing applications](testing.md), or compose the application with `InMemoryEventStore` and run
-`RunUntilIdleAsync`.

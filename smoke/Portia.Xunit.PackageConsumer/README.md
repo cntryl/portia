@@ -1,19 +1,24 @@
 # Packed integration consumers
 
-These two runnable examples use the xUnit fixture, a normally composed Portia host, real Fitz
-streams and Cassie projection transactions. Docker must be running and able to pull the pinned
-images. From the repository root, run either example:
+These runnable examples use Portia's xUnit v3 fixtures against `App/`, a small Portia application
+with Fitz event streams, Cassie projections, and two authorized HTTP routes. Docker must be running
+and able to pull the pinned images. From the repository root:
 
 ```sh
 dotnet run --project smoke/Portia.Xunit.PackageConsumer -- graph
 dotnet run --project smoke/Portia.Xunit.PackageConsumer -- compliance
+dotnet run --project smoke/Portia.Xunit.PackageConsumer -- http
+dotnet run --project smoke/Portia.Xunit.PackageConsumer -- database
 ```
 
-`graph` projects a fixed global directory stream into vertex and edge tables and queries a Cassie
-property graph. `compliance` processes one global workload and a workload for each of two tenants;
-the tenants use the same case value to verify their projection keys remain distinct. Both wait on
-captured hosted-worker fences instead of sleeping. With no argument, both examples run.
+- `graph` boots the application's real `Program`, projects a global directory stream into vertex and
+  edge tables, and queries a Cassie property graph.
+- `compliance` processes one global workload and one per tenant for two tenants, which share a case
+  value, to verify their projection keys stay distinct.
+- `http` boots the application on TestServer. An anonymous request is rejected, a request as a test
+  user is accepted, and the projected count is read back over HTTP.
+- `database` gives two tests their own databases with the application's schema and verifies that
+  they are isolated.
 
-CI packs the release packages first and passes `-p:PortiaSmokePackageVersion=<version>` so these
-same examples run against the packed artifacts. They use test-owned whole-service isolation; this
-example does not exercise application-specific authorization or business outcome choreography.
+With no argument, all four run. CI packs the release packages first and passes
+`-p:PortiaSmokePackageVersion=<version>`, so the same examples run against the packed artifacts.

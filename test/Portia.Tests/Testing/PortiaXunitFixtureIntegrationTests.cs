@@ -2,7 +2,7 @@ using System.Diagnostics;
 using Cntryl.Cassie.Connection;
 using Cntryl.Fitz;
 using Cntryl.Fitz.Domains.Kv;
-using Cntryl.Portia.Testing.Xunit;
+using Cntryl.Portia.Testing.FixtureApp;
 using Microsoft.Extensions.Hosting;
 
 namespace Cntryl.Portia;
@@ -228,48 +228,153 @@ public sealed class PortiaXunitFixtureIntegrationTests
         Assert.Equal(KvNotFound.Instance, otherValue);
     }
 
-    sealed class SampleFixture : PortiaXunitFixture
+    /// <summary>The application's real entry point runs against the test's own endpoints.</summary>
+    [Fact]
+    public async Task ShouldBootProgramGivenTestEndpoints()
     {
-        protected override int Capacity => 2;
+        // Arrange
+        await using var fixture = new SingleFixture();
+        await fixture.InitializeAsync();
 
-        protected override void ConfigureHost(IHostBuilder builder, ManagedTestEndpoints endpoints) { }
+        // Act
+        await using var test = await fixture.CreateTestAsync(TestContext.Current.CancellationToken);
+        var settings = test.Services.GetRequiredService<TestAppSettings>();
+
+        // Assert
+        Assert.Equal(test.Endpoints.CassieConnectionString, settings.CassieConnectionString);
+        Assert.Equal(test.Endpoints.FitzEndpoint.ToString(), settings.FitzEndpoint);
     }
 
-    sealed class FailingFixture : PortiaXunitFixture
+    /// <summary>A worker-only program starts its hosted services and stops them when the test ends.</summary>
+    [Fact]
+    public async Task ShouldStopWorkerGivenDisposedTest()
+    {
+        // Arrange
+        await using var fixture = new WorkerFixture();
+        await fixture.InitializeAsync();
+        await using var test = await fixture.CreateTestAsync(TestContext.Current.CancellationToken);
+        var state = test.Services.GetRequiredService<Cntryl.Portia.Testing.FixtureWorker.WorkerState>();
+        await state.Started.Task.WaitAsync(TestContext.Current.CancellationToken);
+
+        // Act
+        await test.DisposeAsync();
+
+        // Assert
+        Assert.Equal(test.Endpoints.CassieConnectionString, state.CassieConnectionString);
+        Assert.True(state.Stopped.Task.IsCompletedSuccessfully);
+    }
+
+    /// <summary>Fixture service overrides replace the application's own registrations.</summary>
+    [Fact]
+    public async Task ShouldOverrideServiceGivenConfigureHost()
+    {
+        // Arrange
+        await using var fixture = new OverridingFixture();
+        await fixture.InitializeAsync();
+
+        // Act
+        await using var test = await fixture.CreateTestAsync(TestContext.Current.CancellationToken);
+        var time = test.Services.GetRequiredService<TimeProvider>();
+
+        // Assert
+        Assert.Same(OverridingFixture.Time, time);
+    }
+
+    /// <summary>Application logs appear in the xUnit output of the test that booted it.</summary>
+    [Fact]
+    public async Task ShouldWriteApplicationLogsGivenTestOutput()
+    {
+        // Arrange
+        await using var fixture = new SingleFixture();
+        await fixture.InitializeAsync();
+
+        // Act
+        await using var test = await fixture.CreateTestAsync(TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Contains(Program.StartedMessage, TestContext.Current.TestOutputHelper!.Output, StringComparison.Ordinal);
+    }
+
+    /// <summary>Naming a type from the running test assembly fails clearly instead of re-running the tests' own entry point.</summary>
+    [Fact]
+    public async Task ShouldRejectProgramGivenTestAssemblyType()
+    {
+        // Arrange
+        await using var fixture = new TestAssemblyFixture();
+
+        // Act
+        var error = await Record.ExceptionAsync(() => fixture.InitializeAsync().AsTask());
+
+        // Assert
+        var rejection = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains("test assembly", rejection.Message, StringComparison.Ordinal);
+    }
+
+    sealed class TestAssemblyFixture : PortiaXunitFixture<PortiaXunitFixtureIntegrationTests>
+    {
+        protected override int Capacity => 1;
+
+        protected override IReadOnlyDictionary<string, string> GetSettings(ManagedTestEndpoints endpoints) =>
+            new Dictionary<string, string>(StringComparer.Ordinal);
+    }
+
+    class AppFixture : PortiaXunitFixture<Cntryl.Portia.Testing.FixtureApp.Program>
+    {
+        protected override int Capacity => 1;
+
+        protected override IReadOnlyDictionary<string, string> GetSettings(ManagedTestEndpoints endpoints) =>
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["ConnectionStrings:Cassie"] = endpoints.CassieConnectionString,
+                ["Fitz:Endpoint"] = endpoints.FitzEndpoint.ToString()
+            };
+    }
+
+    sealed class SampleFixture : AppFixture
+    {
+        protected override int Capacity => 2;
+    }
+
+    sealed class FailingFixture : AppFixture
     {
         protected override TimeSpan Timeout => TimeSpan.FromSeconds(5);
 
         protected override string FitzImage => CassieImage;
-
-        protected override void ConfigureHost(IHostBuilder builder, ManagedTestEndpoints endpoints) { }
     }
 
-    sealed class SingleFixture : PortiaXunitFixture
-    {
-        protected override void ConfigureHost(IHostBuilder builder, ManagedTestEndpoints endpoints) { }
-    }
+    sealed class SingleFixture : AppFixture;
 
-    sealed class PersistentFixture : PortiaXunitFixture
+    sealed class PersistentFixture : AppFixture
     {
         protected override bool PersistentCassie => true;
-
-        protected override void ConfigureHost(IHostBuilder builder, ManagedTestEndpoints endpoints) { }
     }
 
-    sealed class MissingDependencyFixture : PortiaXunitFixture
+    sealed class MissingDependencyFixture : AppFixture
     {
-        protected override void ConfigureHost(IHostBuilder builder, ManagedTestEndpoints endpoints) =>
-            builder.ConfigureServices(services => services.AddSingleton<NeedsDependency>());
+        protected override IReadOnlyDictionary<string, string> GetSettings(ManagedTestEndpoints endpoints) =>
+            new Dictionary<string, string>(base.GetSettings(endpoints), StringComparer.Ordinal)
+            {
+                ["TestApp:RequireMissingDependency"] = "true"
+            };
     }
 
-    sealed class NeedsDependency
+    sealed class OverridingFixture : AppFixture
     {
-        public NeedsDependency(IMissingDependency dependency) => Dependency = dependency;
+        internal static readonly TimeProvider Time = new FixedTime();
 
-        public IMissingDependency Dependency { get; }
+        protected override void ConfigureHost(IHostBuilder builder) =>
+            builder.ConfigureServices(services => services.AddSingleton(Time));
     }
 
-    interface IMissingDependency { }
+    sealed class FixedTime : TimeProvider;
+
+    sealed class WorkerFixture : PortiaXunitFixture<Cntryl.Portia.Testing.FixtureWorker.Program>
+    {
+        protected override int Capacity => 1;
+
+        protected override IReadOnlyDictionary<string, string> GetSettings(ManagedTestEndpoints endpoints) =>
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["ConnectionStrings:Cassie"] = endpoints.CassieConnectionString };
+    }
 
     static async Task<long> CreateGraphAndCountAsync(string connectionString, bool seed, CancellationToken ct)
     {

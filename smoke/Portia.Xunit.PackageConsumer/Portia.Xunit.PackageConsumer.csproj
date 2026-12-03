@@ -4,12 +4,12 @@
     <IsPackable>false</IsPackable>
     <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
     <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+    <DefaultItemExcludes>$(DefaultItemExcludes);App/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App"/>
-    <PackageReference Include="Cntryl.Portia.Xunit" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''"/>
-    <PackageReference Include="Cntryl.Portia.Fitz" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''"/>
-    <ProjectReference Include="../../src/Portia.Xunit/Portia.Xunit.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''"/>
-    <ProjectReference Include="../../src/Portia.Fitz/Portia.Fitz.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''"/>
+    <PackageReference Include="Cntryl.Portia.Xunit.AspNetCore" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''"/>
+    <ProjectReference Include="../../src/Portia.Xunit.AspNetCore/Portia.Xunit.AspNetCore.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''"/>
+    <ProjectReference Include="App/Example.App.csproj"/>
   </ItemGroup>
 </Project>

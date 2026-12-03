@@ -1,7 +1,8 @@
 using global::Xunit;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
-namespace Cntryl.Portia.Testing.Xunit;
+namespace Cntryl.Portia.Testing;
 
 /// <summary>Connection information for one isolated pair of managed services.</summary>
 public sealed class ManagedTestEndpoints
@@ -22,11 +23,15 @@ public sealed class ManagedTestEndpoints
     public Uri FitzEndpoint { get; }
 }
 
-/// <summary>An xUnit v3 assembly fixture that prestarts isolated Cassie and Fitz service pairs.</summary>
-/// <remarks>Derive from this class and configure the application's normal host in
-/// <see cref="ConfigureHost" />. Each returned test has a whole Cassie server and whole Fitz broker.
-/// Services are destroyed and replaced after use; no application state reset is inferred.</remarks>
-public abstract class PortiaXunitFixture : IAsyncLifetime
+/// <summary>An xUnit v3 assembly fixture that boots the application's real entry point for each test
+/// against its own Cassie server and Fitz broker.</summary>
+/// <typeparam name="TProgram">A type in the application's entry-point assembly, usually <c>Program</c>.</typeparam>
+/// <remarks>Map the test endpoints onto the application's configuration keys in <see cref="GetSettings" />;
+/// they reach the application as command-line arguments, so its entry point must pass <c>args</c> to its
+/// builder. The application runs in the Development environment, logs to the test's output, and binds a
+/// free loopback port. Services are destroyed and replaced after each test.</remarks>
+public abstract class PortiaXunitFixture<TProgram> : IAsyncLifetime
+    where TProgram : class
 {
     TestResourcePool<ManagedServicePair>? _pool;
     PortiaTestFixture? _fixture;
@@ -52,16 +57,29 @@ public abstract class PortiaXunitFixture : IAsyncLifetime
     protected virtual string FitzImage =>
         "ghcr.io/cntryl/fitz@sha256:1f3b54911a6d9317d4c0a2c9c66a5eccb3f550b289655d621ac7b6a0253dc549";
 
-    /// <summary>Configures the application's normal host for the supplied isolated endpoints.</summary>
-    /// <param name="builder">The host builder; the fixture enables service-provider validation after configuration.</param>
+    /// <summary>Maps a test's endpoints onto the configuration keys the application reads.</summary>
     /// <param name="endpoints">The test's dedicated services.</param>
-    protected abstract void ConfigureHost(IHostBuilder builder, ManagedTestEndpoints endpoints);
+    /// <returns>Configuration values passed to the application as command-line arguments.</returns>
+    protected abstract IReadOnlyDictionary<string, string> GetSettings(ManagedTestEndpoints endpoints);
+
+    /// <summary>Overrides the application's host after its own composition, for example to replace services.</summary>
+    /// <param name="builder">The application's host builder.</param>
+    protected virtual void ConfigureHost(IHostBuilder builder)
+    {
+    }
 
     /// <summary>Prestarts all dedicated service pairs before tests begin.</summary>
     public async ValueTask InitializeAsync()
     {
         if (_pool is not null || _fixture is not null)
             throw new InvalidOperationException("The fixture is already initialized.");
+
+        var application = typeof(TProgram).Assembly;
+
+        if (application == System.Reflection.Assembly.GetEntryAssembly())
+            throw new InvalidOperationException(
+                $"'{typeof(TProgram).FullName}' is in the running test assembly. Name a type from the application's " +
+                "entry-point assembly, such as its Program, and reference the application project from the tests.");
 
         var capacity = Capacity;
         var timeout = Timeout;
@@ -131,6 +149,11 @@ public abstract class PortiaXunitFixture : IAsyncLifetime
         return new PortiaTest(await fixture.CreateTestAsync(holder, cancellation).ConfigureAwait(false));
     }
 
+    // Lets the ASP.NET Core package put the host on TestServer before the consumer's overrides run.
+    internal virtual void ConfigureTestHost(IHostBuilder builder)
+    {
+    }
+
     async ValueTask<PortiaTestEnvironment> CreateEnvironmentAsync(CancellationToken ct)
     {
         var lease = await (_pool ?? throw new InvalidOperationException("The fixture is not initialized."))
@@ -139,14 +162,24 @@ public abstract class PortiaXunitFixture : IAsyncLifetime
         try
         {
             var endpoints = lease.Resource.Endpoints;
-            var builder = new HostBuilder();
-            ConfigureHost(builder, endpoints);
-            _ = builder.UseDefaultServiceProvider(options =>
+            var assembly = typeof(TProgram).Assembly;
+            List<string> args = ["--environment=Development", "--applicationName=" + assembly.GetName().Name, "--urls=http://127.0.0.1:0"];
+            args.AddRange(GetSettings(endpoints).Select(static setting => $"--{setting.Key}={setting.Value}"));
+            var output = TestContext.Current.TestOutputHelper;
+            var host = await EntryPointHost.CreateAsync(assembly, [.. args], builder =>
             {
-                options.ValidateScopes = true;
-                options.ValidateOnBuild = true;
-            });
-            var host = builder.Build();
+                _ = builder.UseDefaultServiceProvider(options =>
+                {
+                    options.ValidateScopes = true;
+                    options.ValidateOnBuild = true;
+                });
+
+                if (output is not null)
+                    _ = builder.ConfigureLogging(logging => logging.AddProvider(new TestOutputLoggerProvider(output)));
+
+                ConfigureTestHost(builder);
+                ConfigureHost(builder);
+            }, _shutdownTimeout).ConfigureAwait(false);
             var control = new ManagedServiceLeaseControl(lease, _shutdownTimeout);
             return new PortiaTestEnvironment(host, control.ReleaseAsync, endpoints, control);
         }

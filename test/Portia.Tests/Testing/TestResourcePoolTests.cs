@@ -1,4 +1,3 @@
-using Cntryl.Portia.Testing.Xunit;
 
 namespace Cntryl.Portia;
 

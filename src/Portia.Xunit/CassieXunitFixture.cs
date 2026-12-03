@@ -6,7 +6,7 @@ using DotNet.Testcontainers.Containers;
 using global::Xunit;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace Cntryl.Portia.Testing.Xunit;
+namespace Cntryl.Portia.Testing;
 
 /// <summary>An xUnit v3 assembly fixture that gives each test its own Cassie database.</summary>
 /// <remarks>One in-memory Cassie server runs for the fixture's lifetime. Each test database is created

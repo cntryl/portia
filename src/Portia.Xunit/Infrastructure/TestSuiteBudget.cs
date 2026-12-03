@@ -1,4 +1,4 @@
-namespace Cntryl.Portia.Testing.Xunit;
+namespace Cntryl.Portia.Testing;
 
 /// <summary>Limits the number of active test environments across all provider pools.</summary>
 /// <remarks>Hold one permit for the entire test, including worker shutdown and resource reset.</remarks>

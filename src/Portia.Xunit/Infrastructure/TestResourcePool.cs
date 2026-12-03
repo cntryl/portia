@@ -1,6 +1,6 @@
 using System.Threading.Channels;
 
-namespace Cntryl.Portia.Testing.Xunit;
+namespace Cntryl.Portia.Testing;
 
 /// <summary>Shares a bounded set of isolated resources between concurrent tests.</summary>
 /// <remarks>Stop all work using a resource before returning its lease. A failed reset faults the

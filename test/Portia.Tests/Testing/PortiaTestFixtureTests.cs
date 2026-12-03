@@ -1,4 +1,3 @@
-using Cntryl.Portia.Testing.Xunit;
 using Microsoft.Extensions.Hosting;
 
 namespace Cntryl.Portia;

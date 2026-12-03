@@ -1,6 +1,5 @@
 using Cntryl.Cassie;
 using Cntryl.Cassie.Connection;
-using Cntryl.Portia.Testing.Xunit;
 
 namespace Cntryl.Portia;
 
