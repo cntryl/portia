@@ -27,7 +27,7 @@ public sealed class ManagedTestEndpoints
 
 /// <summary>An xUnit v3 assembly fixture that prestarts isolated Cassie and Fitz service pairs.</summary>
 /// <remarks>Derive from this class and configure the application's normal host in
-/// <see cref="CreateHost" />. Each returned test has a whole Cassie server and whole Fitz broker.
+/// <see cref="ConfigureHost" />. Each returned test has a whole Cassie server and whole Fitz broker.
 /// Services are destroyed and replaced after use; no application state reset is inferred.</remarks>
 public abstract class PortiaXunitFixture : IAsyncLifetime
 {
@@ -40,6 +40,9 @@ public abstract class PortiaXunitFixture : IAsyncLifetime
     /// <summary>Gets the maximum number of concurrently leased service pairs.</summary>
     protected virtual int Capacity => 1;
 
+    /// <summary>Gets whether Cassie retains its local storage across a controlled restart.</summary>
+    protected virtual bool PersistentCassie => false;
+
     /// <summary>Gets the startup and shutdown timeout.</summary>
     protected virtual TimeSpan Timeout => TimeSpan.FromMinutes(2);
 
@@ -51,10 +54,10 @@ public abstract class PortiaXunitFixture : IAsyncLifetime
     protected virtual string FitzImage =>
         "ghcr.io/cntryl/fitz@sha256:1f3b54911a6d9317d4c0a2c9c66a5eccb3f550b289655d621ac7b6a0253dc549";
 
-    /// <summary>Builds an unstarted application host for the supplied isolated endpoints.</summary>
+    /// <summary>Configures the application's normal host for the supplied isolated endpoints.</summary>
+    /// <param name="builder">The host builder; the fixture enables service-provider validation after configuration.</param>
     /// <param name="endpoints">The test's dedicated services.</param>
-    /// <returns>The normally composed, unstarted application host.</returns>
-    protected abstract IHost CreateHost(ManagedTestEndpoints endpoints);
+    protected abstract void ConfigureHost(IHostBuilder builder, ManagedTestEndpoints endpoints);
 
     /// <summary>Prestarts all dedicated service pairs before tests begin.</summary>
     public async ValueTask InitializeAsync()
@@ -66,6 +69,7 @@ public abstract class PortiaXunitFixture : IAsyncLifetime
         var timeout = Timeout;
         var cassieImage = CassieImage;
         var fitzImage = FitzImage;
+        var persistentCassie = PersistentCassie;
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(timeout, TimeSpan.FromMilliseconds(int.MaxValue));
@@ -76,11 +80,11 @@ public abstract class PortiaXunitFixture : IAsyncLifetime
         try
         {
             for (var index = 0; index < capacity; index++)
-                pairs.Add(await ManagedServicePair.StartAsync(cassieImage, fitzImage, InstanceId, timeout,
+                pairs.Add(await ManagedServicePair.StartAsync(cassieImage, fitzImage, InstanceId, persistentCassie, timeout,
                     TestContext.Current.CancellationToken).ConfigureAwait(false));
 
             _pool = new TestResourcePool<ManagedServicePair>(pairs,
-                (pair, ct) => pair.ReplaceAsync(cassieImage, fitzImage, InstanceId, timeout, ct),
+                (pair, ct) => pair.ReplaceAsync(cassieImage, fitzImage, InstanceId, persistentCassie, timeout, ct),
                 static pair => pair.DisposeAsync());
             _fixture = new PortiaTestFixture(capacity, timeout, CreateEnvironmentAsync);
             _shutdownTimeout = timeout;
@@ -124,13 +128,21 @@ public abstract class PortiaXunitFixture : IAsyncLifetime
         try
         {
             var endpoints = lease.Resource.Endpoints;
-            var host = CreateHost(endpoints) ?? throw new InvalidOperationException("The host factory returned null.");
+            var builder = new HostBuilder();
+            ConfigureHost(builder, endpoints);
+            _ = builder.UseDefaultServiceProvider(options =>
+            {
+                options.ValidateScopes = true;
+                options.ValidateOnBuild = true;
+            });
+            var host = builder.Build();
+            var control = new ManagedServiceLeaseControl(lease, _shutdownTimeout);
             var values = new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 [ManagedTestEndpoints.Cassie] = endpoints.CassieConnectionString,
                 [ManagedTestEndpoints.Fitz] = endpoints.FitzEndpoint.ToString()
             };
-            return new PortiaTestEnvironment(host, lease.DisposeAsync, values);
+            return new PortiaTestEnvironment(host, control.ReleaseAsync, values, control);
         }
         catch (Exception original)
         {

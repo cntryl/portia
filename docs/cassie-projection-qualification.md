@@ -21,6 +21,8 @@ then issued 50 successful new-row checkpoint-shaped inserts; the tracer recorded
 during that control window, including 300 on the WAL and 300 on its ledger. These are process-wide
 observations, not per-statement attribution. The [client windows](evidence/cassie-policy-2026-12-02/noop-windows.json)
 and [raw syscall trace](evidence/cassie-policy-2026-12-02/noop-syscalls.txt) are retained.
+Run `python3 scripts/summarize-cassie-sync-trace.py` with those two paths to reproduce the window
+counts. An unresolved file descriptor is counted separately, not discarded.
 
 The exact Cassie source has an [empty staged-write path](https://github.com/cntryl/cassie/blob/1d90dab163044604096b5bee728e11c3a247e375/crates/cassie-engine/src/app/statement_mutation.rs#L150-L169)
 that avoids a data commit when no writes or changed storage overlay remain. The observation is
@@ -55,3 +57,21 @@ starts a fresh Cassie server for each case, and saves all raw samples and enviro
 an artifact. It runs three matching A/A controls per storage profile and fails calibration if either
 the median or p95 spread exceeds 10%. A separate instrumented pass captures client activity counts;
 those measurements are not mixed into the latency samples.
+
+The [2026-12-02 hosted run](https://github.com/cntryl/portia/actions/runs/46990342784) measured commit
+`3cf63f4cda8cce81724d15c07b05195961774d17` on a four-vCPU Neoverse N2 runner using the same Cassie
+image for every fresh server. The [raw results, environment, and per-case load observations](evidence/cassie-policy-2026-12-02/hosted-arm64-results.json)
+are retained. Local-storage A/A spreads were 3.0% for the median and 3.1% for p95; memory A/A p95
+spread was 18.3%, so the overall run failed calibration. Each matrix cell used a batch of one,
+20 warmups, 100 measured batches, and 120 seeded rows. Every row and checkpoint was checked after
+measurement. Local-storage medians ranged from 44.23 ms for replayable/existing to 60.54 ms for
+strict/first in these individual cases. These are descriptive measurements, not a paired speedup
+claim or a production latency estimate.
+
+The separate ten-sample instrumented runs observed one SELECT and two UPDATE command activities per
+existing-checkpoint batch. First-checkpoint batches observed two SELECTs, one INSERT, and two UPDATEs.
+Strict and replayable each added one QUERY activity for their transaction-local declaration. BEGIN
+and COMMIT are additional control requests and are not represented in those activity counts; the
+counts are not packet or physical-sync measurements. The measured local-storage results and the
+positive-control sync trace leave Cassie's commit and maintenance costs as a separate storage-engine
+concern; Portia does not assume replayable work is safe for every application.

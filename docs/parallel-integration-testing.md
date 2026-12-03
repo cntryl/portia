@@ -14,16 +14,9 @@ public sealed class ApplicationServices : PortiaXunitFixture
 {
     protected override int Capacity => 4;
 
-    protected override IHost CreateHost(ManagedTestEndpoints endpoints) =>
-        Host.CreateDefaultBuilder()
-            .UseDefaultServiceProvider(options =>
-            {
-                options.ValidateScopes = true;
-                options.ValidateOnBuild = true;
-            })
-            .ConfigureServices(services =>
-                MyApplication.Configure(services, endpoints.CassieConnectionString, endpoints.FitzEndpoint))
-            .Build();
+    protected override void ConfigureHost(IHostBuilder builder, ManagedTestEndpoints endpoints) =>
+        builder.ConfigureServices(services =>
+            MyApplication.Configure(services, endpoints.CassieConnectionString, endpoints.FitzEndpoint));
 }
 
 public sealed class AccountTests(ApplicationServices fixture)
@@ -46,12 +39,19 @@ public sealed class AccountTests(ApplicationServices fixture)
 
 `MyApplication.Configure` and `ExerciseApplicationAsync` are application code. The fixture
 prestarts `Capacity` pairs, each with a memory-backed Cassie server and a separate Fitz broker.
-It waits for both protocols, starts the application host, and exposes the scoped services and named
+It waits for both protocols, validates and starts the application host, and exposes the scoped services and named
 endpoints. Returning a test stops its host and destroys both services before replacing the pair.
 Container ports are bound to loopback on the Docker host; the default images are pinned by digest.
 Override `Timeout`, `CassieImage`, and `FitzImage` when the test environment requires different
-settings. This managed profile uses fresh whole servers; it does not implement persistent restart
-or automatic schema-level reuse.
+settings. This managed profile uses fresh whole servers; it does not implement automatic schema-level
+reuse.
+
+For recovery tests, override `PersistentCassie` to return `true` and call
+`test.ServiceControl!.RestartAsync(ManagedTestEndpoints.Cassie, cancellationToken)` or the equivalent
+with `ManagedTestEndpoints.Fitz`. The fixture retains each container's writable storage during a
+controlled restart and keeps the exposed endpoints stable. Active connections are interrupted and
+must reconnect. Memory-backed Cassie intentionally loses its data on restart. A controlled restart
+does not simulate power loss, and a service-control handle becomes invalid when its test returns.
 
 ## Low-level resource pools
 

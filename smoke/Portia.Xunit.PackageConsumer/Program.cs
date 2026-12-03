@@ -22,5 +22,5 @@ Console.WriteLine("Packed xUnit fixture connected to isolated Cassie and Fitz se
 
 sealed class ConsumerFixture : PortiaXunitFixture
 {
-    protected override IHost CreateHost(ManagedTestEndpoints endpoints) => new HostBuilder().Build();
+    protected override void ConfigureHost(IHostBuilder builder, ManagedTestEndpoints endpoints) { }
 }

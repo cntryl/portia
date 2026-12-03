@@ -11,6 +11,107 @@ namespace Cntryl.Portia;
 [Trait("Category", "DurabilityIntegration")]
 public sealed class PortiaXunitFixtureIntegrationTests
 {
+    /// <summary>Graph definitions and data do not survive returning a managed environment.</summary>
+    [Fact]
+    public async Task ShouldRemoveGraphGivenReturnedTest()
+    {
+        // Arrange
+        await using var fixture = new SingleFixture();
+        await fixture.InitializeAsync();
+        await using var first = await fixture.CreateTestAsync("first-graph", TestContext.Current.CancellationToken);
+        var original = await CreateGraphAndCountAsync(first.Endpoints[ManagedTestEndpoints.Cassie], true,
+            TestContext.Current.CancellationToken);
+
+        // Act
+        await first.DisposeAsync();
+        await using var next = await fixture.CreateTestAsync("next-graph", TestContext.Current.CancellationToken);
+        var afterReturn = await CreateGraphAndCountAsync(next.Endpoints[ManagedTestEndpoints.Cassie], false,
+            TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(1L, original);
+        Assert.Equal(0L, afterReturn);
+    }
+
+    /// <summary>Missing host dependencies fail setup before a test receives the environment.</summary>
+    [Fact]
+    public async Task ShouldRejectHostGivenMissingServiceRegistration()
+    {
+        // Arrange
+        await using var fixture = new MissingDependencyFixture();
+        await fixture.InitializeAsync();
+
+        // Act
+        var error = await Record.ExceptionAsync(() => fixture.CreateTestAsync("missing-service",
+            TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        Assert.NotNull(error);
+        Assert.Contains(nameof(IMissingDependency), error.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>Persistent test services retain data through a controlled restart at stable endpoints.</summary>
+    [Fact]
+    public async Task ShouldRetainDataGivenPersistentServiceRestart()
+    {
+        // Arrange
+        await using var fixture = new PersistentFixture();
+        await fixture.InitializeAsync();
+        await using var test = await fixture.CreateTestAsync("recovery", TestContext.Current.CancellationToken);
+        var control = test.ServiceControl ?? throw new InvalidOperationException("The managed fixture did not supply service controls.");
+        var cassieEndpoint = test.Endpoints[ManagedTestEndpoints.Cassie];
+        var fitzEndpoint = test.Endpoints[ManagedTestEndpoints.Fitz];
+
+        await using (var source = new CassieDataSource(cassieEndpoint))
+        await using (var connection = await source.OpenConnectionAsync(TestContext.Current.CancellationToken))
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "CREATE TABLE fixture_recovery (id BIGINT PRIMARY KEY)";
+            _ = await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+            command.CommandText = "INSERT INTO fixture_recovery (id) VALUES (1)";
+            _ = await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
+
+        await using (var client = new FitzClient(new ClientConfig(new Uri(fitzEndpoint))))
+        {
+            await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(15)), TestContext.Current.CancellationToken);
+            await using var write = await client.Kv.BeginAsync("kv://global/test/recovery", ct: TestContext.Current.CancellationToken);
+            await write.PutAsync(new byte[] { 1 }, new byte[] { 7 }, TestContext.Current.CancellationToken);
+            await write.CommitAsync(KvDurability.Sync, TestContext.Current.CancellationToken);
+        }
+
+        // Act
+        await control.RestartAsync(ManagedTestEndpoints.Cassie, TestContext.Current.CancellationToken);
+        await control.RestartAsync(ManagedTestEndpoints.Fitz, TestContext.Current.CancellationToken);
+        long count;
+
+        await using (var source = new CassieDataSource(cassieEndpoint))
+        await using (var connection = await source.OpenConnectionAsync(TestContext.Current.CancellationToken))
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT COUNT(*) FROM fixture_recovery";
+            count = Convert.ToInt64(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken),
+                System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        KvGetResult value;
+        await using (var client = new FitzClient(new ClientConfig(new Uri(fitzEndpoint))))
+        {
+            await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(15)), TestContext.Current.CancellationToken);
+            await using var read = await client.Kv.BeginAsync("kv://global/test/recovery", ct: TestContext.Current.CancellationToken);
+            value = await read.GetAsync(new byte[] { 1 }, TestContext.Current.CancellationToken);
+        }
+
+        await test.DisposeAsync();
+        var afterReturn = await Record.ExceptionAsync(() => control.RestartAsync(ManagedTestEndpoints.Cassie,
+            TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        Assert.Equal(1L, count);
+        Assert.Equal(new byte[] { 7 }, value switch { KvFound found => found.Value.ToArray(), _ => [] });
+        _ = Assert.IsType<ObjectDisposedException>(afterReturn);
+    }
+
     /// <summary>A returned pair is replaced before the next test can observe it.</summary>
     [Fact]
     public async Task ShouldReplaceServicesGivenReturnedTest()
@@ -134,7 +235,7 @@ public sealed class PortiaXunitFixtureIntegrationTests
     {
         protected override int Capacity => 2;
 
-        protected override IHost CreateHost(ManagedTestEndpoints endpoints) => new HostBuilder().Build();
+        protected override void ConfigureHost(IHostBuilder builder, ManagedTestEndpoints endpoints) { }
     }
 
     sealed class FailingFixture : PortiaXunitFixture
@@ -143,11 +244,66 @@ public sealed class PortiaXunitFixtureIntegrationTests
 
         protected override string FitzImage => CassieImage;
 
-        protected override IHost CreateHost(ManagedTestEndpoints endpoints) => new HostBuilder().Build();
+        protected override void ConfigureHost(IHostBuilder builder, ManagedTestEndpoints endpoints) { }
     }
 
     sealed class SingleFixture : PortiaXunitFixture
     {
-        protected override IHost CreateHost(ManagedTestEndpoints endpoints) => new HostBuilder().Build();
+        protected override void ConfigureHost(IHostBuilder builder, ManagedTestEndpoints endpoints) { }
+    }
+
+    sealed class PersistentFixture : PortiaXunitFixture
+    {
+        protected override bool PersistentCassie => true;
+
+        protected override void ConfigureHost(IHostBuilder builder, ManagedTestEndpoints endpoints) { }
+    }
+
+    sealed class MissingDependencyFixture : PortiaXunitFixture
+    {
+        protected override void ConfigureHost(IHostBuilder builder, ManagedTestEndpoints endpoints) =>
+            builder.ConfigureServices(services => services.AddSingleton<NeedsDependency>());
+    }
+
+    sealed class NeedsDependency
+    {
+        public NeedsDependency(IMissingDependency dependency) => Dependency = dependency;
+
+        public IMissingDependency Dependency { get; }
+    }
+
+    interface IMissingDependency { }
+
+    static async Task<long> CreateGraphAndCountAsync(string connectionString, bool seed, CancellationToken ct)
+    {
+        await using var source = new CassieDataSource(connectionString);
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var command = connection.CreateCommand();
+        string[] definitions =
+        [
+            "CREATE TABLE graph_people (id BIGINT PRIMARY KEY, name TEXT NOT NULL)",
+            "CREATE TABLE graph_links (id BIGINT PRIMARY KEY, source_id BIGINT NOT NULL, target_id BIGINT NOT NULL)",
+            "CREATE PROPERTY GRAPH fixture_graph VERTEX TABLES (graph_people AS person KEY (id) LABEL person PROPERTIES (id, name)) " +
+            "EDGE TABLES (graph_links AS link KEY (id) SOURCE KEY (source_id) REFERENCES person (id) " +
+            "DESTINATION KEY (target_id) REFERENCES person (id) LABEL knows PROPERTIES (id))"
+        ];
+
+        foreach (var definition in definitions)
+        {
+            command.CommandText = definition;
+            _ = await command.ExecuteNonQueryAsync(ct);
+        }
+
+        if (seed)
+        {
+            command.CommandText = "INSERT INTO graph_people (id, name) VALUES (1, 'a'), (2, 'b')";
+            _ = await command.ExecuteNonQueryAsync(ct);
+            command.CommandText = "INSERT INTO graph_links (id, source_id, target_id) VALUES (1, 1, 2)";
+            _ = await command.ExecuteNonQueryAsync(ct);
+        }
+
+        command.CommandText = "SELECT COUNT(*) FROM GRAPH_TABLE (fixture_graph MATCH (a IS person) -[IS knows]-> (b IS person) " +
+                              "COLUMNS (a.id AS source_id, b.id AS target_id)) AS g";
+        return Convert.ToInt64(await command.ExecuteScalarAsync(ct), System.Globalization.CultureInfo.InvariantCulture);
     }
 }

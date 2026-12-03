@@ -6,6 +6,7 @@
     <PackageReference Include="Testcontainers"/>
     <PackageReference Include="xunit.v3.extensibility.core"/>
     <PackageReference Include="Cntryl.Fitz.Core"/>
+    <PackageReference Include="Microsoft.Extensions.Hosting"/>
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Portia.Cassie/Portia.Cassie.csproj"/>

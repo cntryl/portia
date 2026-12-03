@@ -9,6 +9,37 @@ namespace Cntryl.Portia;
 /// <summary>Tests the Cassie provider's per-batch write behavior.</summary>
 public sealed partial class CassieProjectionIntegrationTests
 {
+    /// <summary>A newly inserted checkpoint does not need to be read back before its batch starts.</summary>
+    [Fact]
+    public async Task ShouldAvoidSecondReadGivenNewCheckpointWasInserted()
+    {
+        // Arrange
+        await using var database = await Database.OpenAsync();
+        await using var repository = new AccountRepository(database);
+        var identity = Identity("first-read-" + Uuid.CreateVersion4());
+        var operations = new ConcurrentBag<string>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == CassieDiagnostics.Name,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStopped = activity =>
+            {
+                if (activity.GetTagItem("db.collection.name") is string table && table == database.Checkpoints &&
+                    activity.GetTagItem("db.operation.name") is string operation)
+                    operations.Add(operation);
+            }
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        // Act
+        await using var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start),
+            TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(1, operations.Count(operation => operation == "SELECT"));
+        Assert.Equal(1, operations.Count(operation => operation == "INSERT"));
+    }
+
     /// <summary>The replayable declaration does not leak to the next use of the same pooled connection.</summary>
     /// <param name="commit">Whether the first batch commits instead of rolling back.</param>
     [Theory]

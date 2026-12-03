@@ -15,17 +15,26 @@ public sealed class PortiaTestEnvironment
     /// <param name="host">The normally composed, unstarted application host.</param>
     /// <param name="release">Releases or destroys its test-owned infrastructure after the host stops.</param>
     /// <param name="endpoints">Named connection information for this isolated environment.</param>
-    public PortiaTestEnvironment(IHost host, Func<ValueTask> release, IReadOnlyDictionary<string, string>? endpoints = null)
+    /// <param name="serviceControl">Optional controls for the test-owned services.</param>
+    public PortiaTestEnvironment(
+        IHost host,
+        Func<ValueTask> release,
+        IReadOnlyDictionary<string, string>? endpoints = null,
+        ITestServiceControl? serviceControl = null
+    )
     {
         Host = host ?? throw new ArgumentNullException(nameof(host));
         _release = release ?? throw new ArgumentNullException(nameof(release));
         Endpoints = new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(
             endpoints ?? new Dictionary<string, string>(), StringComparer.Ordinal));
+        ServiceControl = serviceControl;
     }
 
     internal IHost Host { get; }
 
     internal IReadOnlyDictionary<string, string> Endpoints { get; }
+
+    internal ITestServiceControl? ServiceControl { get; }
 
     internal ValueTask ReleaseAsync() => _release();
 }
@@ -224,6 +233,9 @@ public sealed class PortiaTestContext : IAsyncDisposable
 
     /// <summary>Gets the named connection information for this isolated environment.</summary>
     public IReadOnlyDictionary<string, string> Endpoints => _environment.Endpoints;
+
+    /// <summary>Gets the optional controls for the services owned by this test.</summary>
+    public ITestServiceControl? ServiceControl => _environment.ServiceControl;
 
     /// <summary>Stops the host before releasing the environment and its concurrency permit.</summary>
     public ValueTask DisposeAsync()

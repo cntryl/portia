@@ -11,12 +11,25 @@ sealed class ManagedServicePair : IAsyncDisposable
 {
     IContainer? _cassie;
     IContainer? _fitz;
+    TestPortForwarder? _cassieForwarder;
+    TestPortForwarder? _fitzForwarder;
+    readonly TimeSpan _timeout;
 
-    ManagedServicePair(IContainer cassie, IContainer fitz, ManagedTestEndpoints endpoints)
+    ManagedServicePair(
+        IContainer cassie,
+        IContainer fitz,
+        TestPortForwarder cassieForwarder,
+        TestPortForwarder fitzForwarder,
+        ManagedTestEndpoints endpoints,
+        TimeSpan timeout
+    )
     {
         _cassie = cassie;
         _fitz = fitz;
+        _cassieForwarder = cassieForwarder;
+        _fitzForwarder = fitzForwarder;
         Endpoints = endpoints;
+        _timeout = timeout;
     }
 
     internal ManagedTestEndpoints Endpoints { get; private set; }
@@ -25,6 +38,7 @@ sealed class ManagedServicePair : IAsyncDisposable
         string cassieImage,
         string fitzImage,
         string fixtureId,
+        bool persistentCassie,
         TimeSpan timeout,
         CancellationToken ct
     )
@@ -33,7 +47,8 @@ sealed class ManagedServicePair : IAsyncDisposable
         var cassie = new ContainerBuilder(cassieImage)
             .WithLabel("cntryl.portia.fixture", fixtureId)
             .WithPortBinding(5432, true)
-            .WithEnvironment("CASSIE_STORAGE_MODE", "memory")
+            .WithEnvironment("CASSIE_STORAGE_MODE", persistentCassie ? "local" : "memory")
+            .WithEnvironment("CASSIE_STORAGE_PATH", "/data/cassie")
             .WithEnvironment("CASSIE_ROOT_PASSWORD", password)
             .WithEnvironment("CASSIE_ALLOW_INSECURE_NON_LOOPBACK_LISTEN", "1")
             .WithCreateParameterModifier(parameters => BindLoopback(parameters, "5432/tcp"))
@@ -54,6 +69,8 @@ sealed class ManagedServicePair : IAsyncDisposable
         using var deadline = new CancellationTokenSource(timeout);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         var stage = "Cassie container";
+        TestPortForwarder? cassieForwarder = null;
+        TestPortForwarder? fitzForwarder = null;
 
         try
         {
@@ -68,11 +85,41 @@ sealed class ManagedServicePair : IAsyncDisposable
             var endpoint = new Uri($"ws://{fitz.Hostname}:{fitz.GetMappedPublicPort(4090)}/ws");
             await using var client = new FitzClient(new ClientConfig(endpoint));
             await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(timeout), cancellation.Token).ConfigureAwait(false);
-            return new ManagedServicePair(cassie, fitz, new ManagedTestEndpoints(connectionString, endpoint));
+            cassieForwarder = new TestPortForwarder(cassie.GetMappedPublicPort(5432));
+            fitzForwarder = new TestPortForwarder(fitz.GetMappedPublicPort(4090));
+            var stableConnection = $"Host=127.0.0.1;Port={cassieForwarder.Port};" +
+                                   $"Username=root;Password={password};Database=postgres;SSL Mode=Disable";
+            var stableEndpoint = new Uri($"ws://127.0.0.1:{fitzForwarder.Port}/ws");
+            return new ManagedServicePair(cassie, fitz, cassieForwarder, fitzForwarder,
+                new ManagedTestEndpoints(stableConnection, stableEndpoint), timeout);
         }
         catch (Exception original)
         {
             var errors = new List<Exception>();
+
+            if (fitzForwarder is not null)
+            {
+                try
+                {
+                    await fitzForwarder.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception cleanup)
+                {
+                    errors.Add(cleanup);
+                }
+            }
+
+            if (cassieForwarder is not null)
+            {
+                try
+                {
+                    await cassieForwarder.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception cleanup)
+                {
+                    errors.Add(cleanup);
+                }
+            }
 
             try
             {
@@ -102,20 +149,95 @@ sealed class ManagedServicePair : IAsyncDisposable
         }
     }
 
-    internal async ValueTask ReplaceAsync(string cassieImage, string fitzImage, string fixtureId, TimeSpan timeout, CancellationToken ct)
+    internal async ValueTask ReplaceAsync(
+        string cassieImage,
+        string fitzImage,
+        string fixtureId,
+        bool persistentCassie,
+        TimeSpan timeout,
+        CancellationToken ct
+    )
     {
         await DisposeAsync().ConfigureAwait(false);
-        var replacement = await StartAsync(cassieImage, fitzImage, fixtureId, timeout, ct).ConfigureAwait(false);
+        var replacement = await StartAsync(cassieImage, fitzImage, fixtureId, persistentCassie, timeout, ct).ConfigureAwait(false);
         _cassie = replacement._cassie;
         _fitz = replacement._fitz;
+        _cassieForwarder = replacement._cassieForwarder;
+        _fitzForwarder = replacement._fitzForwarder;
         Endpoints = replacement.Endpoints;
         replacement._cassie = null;
         replacement._fitz = null;
+        replacement._cassieForwarder = null;
+        replacement._fitzForwarder = null;
+    }
+
+    internal async ValueTask RestartAsync(string service, CancellationToken ct)
+    {
+        using var deadline = new CancellationTokenSource(_timeout);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+
+        try
+        {
+            if (service == ManagedTestEndpoints.Cassie)
+            {
+                var cassie = _cassie ?? throw new ObjectDisposedException(nameof(ManagedServicePair));
+                var forwarder = _cassieForwarder ?? throw new ObjectDisposedException(nameof(ManagedServicePair));
+                await cassie.StopAsync(cancellation.Token).ConfigureAwait(false);
+                await cassie.StartAsync(cancellation.Token).ConfigureAwait(false);
+                forwarder.Retarget(cassie.GetMappedPublicPort(5432));
+                await WaitForCassieAsync(Endpoints.CassieConnectionString, cancellation.Token).ConfigureAwait(false);
+                return;
+            }
+
+            if (service == ManagedTestEndpoints.Fitz)
+            {
+                var fitz = _fitz ?? throw new ObjectDisposedException(nameof(ManagedServicePair));
+                var forwarder = _fitzForwarder ?? throw new ObjectDisposedException(nameof(ManagedServicePair));
+                await fitz.StopAsync(cancellation.Token).ConfigureAwait(false);
+                await fitz.StartAsync(cancellation.Token).ConfigureAwait(false);
+                forwarder.Retarget(fitz.GetMappedPublicPort(4090));
+                await using var client = new FitzClient(new ClientConfig(Endpoints.FitzEndpoint));
+                await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(_timeout), cancellation.Token).ConfigureAwait(false);
+                return;
+            }
+
+            throw new ArgumentException("Choose the managed Cassie or Fitz service.", nameof(service));
+        }
+        catch (OperationCanceledException error) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Timed out restarting managed service '{service}'.", error);
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
         List<Exception>? errors = null;
+
+        if (_fitzForwarder is not null)
+        {
+            try
+            {
+                await _fitzForwarder.DisposeAsync().ConfigureAwait(false);
+                _fitzForwarder = null;
+            }
+            catch (Exception error)
+            {
+                (errors ??= []).Add(error);
+            }
+        }
+
+        if (_cassieForwarder is not null)
+        {
+            try
+            {
+                await _cassieForwarder.DisposeAsync().ConfigureAwait(false);
+                _cassieForwarder = null;
+            }
+            catch (Exception error)
+            {
+                (errors ??= []).Add(error);
+            }
+        }
 
         if (_fitz is not null)
         {

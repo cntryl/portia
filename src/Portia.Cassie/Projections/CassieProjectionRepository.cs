@@ -153,12 +153,14 @@ public abstract class CassieProjectionRepository : IProjectionStore, IProjectorB
                 if (context.Checkpoint.Cursor.Value is not null and not "")
                     throw new ProjectionConcurrencyException("The Cassie projection checkpoint changed; reload progress.");
 
-                await using (var create = Command(connection, transaction,
-                                 $"INSERT INTO {_database.CheckpointTable} (identity, cursor, revision) VALUES (@identity, '', 0) ON CONFLICT (identity) DO NOTHING",
-                                 ("identity", key)))
-                    _ = await create.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-                checkpoint = await ReadCheckpointAsync(connection, transaction, key, ct).ConfigureAwait(false)
-                             ?? throw new ProjectionConcurrencyException("Cassie could not initialize the projection checkpoint; reload progress.");
+                await using var create = Command(connection, transaction,
+                    $"INSERT INTO {_database.CheckpointTable} (identity, cursor, revision) VALUES (@identity, '', 0) ON CONFLICT (identity) DO NOTHING",
+                    ("identity", key));
+                var inserted = await create.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                checkpoint = inserted == 1
+                    ? ("", 0L)
+                    : await ReadCheckpointAsync(connection, transaction, key, ct).ConfigureAwait(false)
+                      ?? throw new ProjectionConcurrencyException("Cassie could not initialize the projection checkpoint; reload progress.");
             }
 
             if (checkpoint.Value.Cursor != (context.Checkpoint.Cursor.Value ?? ""))
