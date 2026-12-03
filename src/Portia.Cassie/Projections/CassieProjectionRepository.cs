@@ -134,7 +134,6 @@ public abstract class CassieProjectionRepository : IProjectionStore, IProjectorB
             var policy = _database.WritePolicy switch
             {
                 CassieProjectionWritePolicy.CassieDefault => null,
-                CassieProjectionWritePolicy.Strict => "strict",
                 CassieProjectionWritePolicy.Replayable => "replayable",
                 _ => throw new InvalidOperationException("Unsupported Cassie projection write policy.")
             };

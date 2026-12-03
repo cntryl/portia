@@ -15,7 +15,7 @@ public sealed class CassieProjectionWritePolicyTests
         {
             ConnectionString = "Host=127.0.0.1;Port=1;Database=postgres;Username=root",
             PasswordProvider = static (_, _) => ValueTask.FromResult("unused"),
-            WritePolicy = CassieProjectionWritePolicy.Strict
+            WritePolicy = CassieProjectionWritePolicy.Replayable
         });
         await using var provider = services.BuildServiceProvider();
 
@@ -23,7 +23,7 @@ public sealed class CassieProjectionWritePolicyTests
         var database = provider.GetRequiredService<CassieProjectionDatabase>();
 
         // Assert
-        Assert.Equal(CassieProjectionWritePolicy.Strict, database.WritePolicy);
+        Assert.Equal(CassieProjectionWritePolicy.Replayable, database.WritePolicy);
     }
 
     /// <summary>Unrecognized policy values are rejected before connecting.</summary>
@@ -57,7 +57,6 @@ public sealed class CassieProjectionWritePolicyTests
 
     /// <summary>Dependency injection passes the selected policy to the provider.</summary>
     [Theory]
-    [InlineData(CassieProjectionWritePolicy.Strict)]
     [InlineData(CassieProjectionWritePolicy.Replayable)]
     public async Task ShouldConfigurePolicyGivenDependencyInjection(CassieProjectionWritePolicy policy)
     {

@@ -276,6 +276,7 @@ public sealed class PortiaXunitFixtureIntegrationTests
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var registration = test.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopped
             .Register(() => stopped.TrySetResult());
+        Cntryl.Portia.Testing.FixtureWorker.FailureTrigger.Fail.TrySetResult();
         await stopped.Task.WaitAsync(ct);
 
         // Act

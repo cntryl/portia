@@ -8,8 +8,7 @@ static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassieProjection<TProjecto
 *REMOVED*static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassie(this Cntryl.Portia.PortiaBuilder! builder, string! connectionString, string! checkpointTable = "portia_projection_checkpoints") -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.CassieProjectionWritePolicy
 Cntryl.Portia.CassieProjectionWritePolicy.CassieDefault = 0 -> Cntryl.Portia.CassieProjectionWritePolicy
-Cntryl.Portia.CassieProjectionWritePolicy.Strict = 1 -> Cntryl.Portia.CassieProjectionWritePolicy
-Cntryl.Portia.CassieProjectionWritePolicy.Replayable = 2 -> Cntryl.Portia.CassieProjectionWritePolicy
+Cntryl.Portia.CassieProjectionWritePolicy.Replayable = 1 -> Cntryl.Portia.CassieProjectionWritePolicy
 Cntryl.Portia.CassiePasswordProviderOptions.WritePolicy.get -> Cntryl.Portia.CassieProjectionWritePolicy
 Cntryl.Portia.CassiePasswordProviderOptions.WritePolicy.init -> void
 Cntryl.Portia.CassieProjectionDatabase.WritePolicy.get -> Cntryl.Portia.CassieProjectionWritePolicy

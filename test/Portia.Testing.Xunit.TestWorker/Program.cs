@@ -36,6 +36,13 @@ public sealed class Program
     }
 }
 
+/// <summary>Holds a failing worker until the test asks it to fail.</summary>
+public static class FailureTrigger
+{
+    /// <summary>Gets a task that the test completes to make the worker throw.</summary>
+    public static TaskCompletionSource Fail { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+}
+
 /// <summary>Observes the run whose host is built after a delay.</summary>
 public static class DelayedBuild
 {
@@ -85,7 +92,10 @@ sealed class Worker(WorkerState state) : BackgroundService
         state.Started.TrySetResult();
 
         if (state.FailAfterStart)
+        {
+            await FailureTrigger.Fail.Task.WaitAsync(stoppingToken);
             throw new InvalidOperationException(WorkerState.FailureMessage);
+        }
 
         try
         {
