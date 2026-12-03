@@ -34,6 +34,10 @@ For analyzer, code-fix, and source-generator qualification, see the proposed
 
 ## Measured hot paths
 
+Measure a representative business path in its deployment environment and record the workload,
+latency, throughput, and projection lag. Use the [journal and worker recovery benchmark](operational-worker-benchmark.md)
+when evaluating journal cost, backlog catch-up, or recovery time.
+
 Request dispatch now reuses one typed request context and a cached pipeline plan while enforcing
 single-use continuations. The same-session comparison was:
 

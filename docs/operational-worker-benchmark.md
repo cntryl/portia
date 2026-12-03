@@ -1,6 +1,6 @@
-# Hosted operational worker benchmark
+# Measure journal and worker recovery
 
-The [direct journal baseline](operational-journal-baseline.md) measures individual Fitz operations.
+Use the direct benchmark for journal operation cost and the hosted benchmark for end-to-end recovery.
 The hosted benchmark measures actual Portia projector passes and operator status queries with
 a synchronous Fitz projection, journal, and lease coordination. Each run creates a separate Fitz
 realm for each row. Use a dedicated, disposable broker with local disk storage.
@@ -13,7 +13,8 @@ mount type, and broker config along with the machine and SDK details; hold them 
 example uses Docker's local writable layer and disables Fitz authentication on a loopback port.
 
 ```sh
-fitz_image=ghcr.io/cntryl/fitz@sha256:6d4f121fd772c17ef059c15f8653488ae8466ed30c6e5ef789b01ce65e395f30
+docker pull ghcr.io/cntryl/fitz:latest
+fitz_image="$(docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/cntryl/fitz:latest)"
 
 docker run --rm -d --name portia-journal-benchmark -p 127.0.0.1:40939:4090 \
   -e FITZ_ADMIN_AUTH_MODE=open -e FITZ_AUTH_REQUIRED=false -e FITZ_HTTP_PORT=4090 \
@@ -92,17 +93,20 @@ incomplete runs separately. Use a focused provider or host profile before attrib
 difference to serialization, checkpoints or retry scheduling. The direct journal baseline is a
 separate control for operation cost and its output is not comparable with the hosted timings.
 
-For the core reliability comparison, use `7fc296a962568c1fa3d40906e5ca9705e738addb` (before
-the #302 changes) and `38886f1da27351b26774e8333dae015998c35f0e` (after #310, #313, #314
-and #311). Both use Fitz client 4.3.0 with the same central dependency and build settings.
-Copy the hosted benchmark's two `OperationalWorker*.cs` files into each worktree and add
-the same worker-mode dispatch to each bench entry point. The baseline predates the direct
-journal runner, so omit that dispatch there. These historical revisions require
-`[PortiaJsonContext]` on `JournalBenchmarkJsonContext`; add it to the copied fixture in both
-worktrees. In the baseline's `Portia.Fitz.csproj`, give
-`Portia.Benchmarks` internal access to the exact Fitz serializer, as the candidate already
-does. Save the overlay diff as part of the run provenance.
+## Measure journal operation cost
 
-The later #302 closure at `ffee223df15865352896b6343783e744c89532ba` has additional status
-changes and bumps Fitz to 4.3.1. A comparison that includes that revision measures both changes
-unless the Fitz dependency is explicitly held constant and the resulting build is recorded.
+Use an isolated Fitz broker and run this command from the repository root. The matrix covers
+single-document reads, fenced retry transitions, status loads, and recovery transitions across
+independent workloads.
+
+```sh
+FITZ_TEST_ENDPOINT=ws://127.0.0.1:40939/ws \
+  dotnet run -c Release --project bench/Portia.Benchmarks -- \
+  --filter '*OperationalJournalBaselineBenchmarks*' --exporters json markdown
+```
+
+When BenchmarkDotNet cannot identify the local SDK, set `PORTIA_OPERATIONAL_BASELINE_DIRECT=1`
+and run the project without filter arguments. Direct mode writes timed samples and provider
+serialization sizes to `BenchmarkDotNet.Artifacts/results/`. Pass `PORTIA_BASELINE_COMMIT` and
+`PORTIA_BASELINE_SDK` to record provenance. Compare only like-for-like scenarios with the same
+runtime, broker, durability, workload count, and history size.

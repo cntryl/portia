@@ -86,3 +86,45 @@ Portia's asynchronous HTTP `202` receipt confirms enqueue acceptance and gives c
 ID. It carries the same crash-recovery tradeoff when Fitz is the queue provider. Authoritative
 business outcomes determine completion, including rejection, compensation, or intervention when a
 participant refuses work. See the [broker persistence contract](https://github.com/cntryl/fitz/blob/main/docs/clients/spec/queue-rpc.md#queue-domain-work-delivery-with-best-effort-persistence).
+
+## Schedule declared work
+
+Declare durable cron schedules in the same shared setup. They remain dormant in API-only hosts
+and are upserted sequentially whenever a host that calls `AddWorkers()` starts:
+
+```csharp
+services.AddPortia()
+    .AddRequestSchedule(new ReconcileAccounts(), new RequestScheduleSpec("0 */5 * * *"),
+        RequestRouteValues.None, RequestActor.CreateSystem("account-scheduler"))
+    .AddFitz(configuration.GetSection("Fitz"))
+    .AddWorkers();
+```
+
+`AddRequestSchedule` is declarative desired state; commands and reactors continue to call
+`IRequestScheduler.ScheduleAsync` for causal scheduling. Fitz uses the resolved concrete route as
+the schedule and cancellation identity. Reapplying an identical definition keeps its firing cursor;
+changing it at the same route uses Fitz's native last-write-wins upsert. Removing a declaration does
+not cancel it: explicitly call `IScheduleClient.CancelAsync` with the concrete route. The native
+client is available from DI for listing and administration over Portia's shared Fitz connection.
+A durable schedule definition produces live, non-backlogged Fitz firing deliveries. Fitz queues
+add reservations, acknowledgment and redelivery, with best-effort persistence in Fitz.
+Applications that require crash-safe work admission need durable intent and recovery independent
+of queue acceptance; see [queue acceptance and crash recovery](fitz.md#queue-acceptance-and-crash-recovery).
+
+## Host a manual transport consumer
+
+Applications that deliberately own individual consumers can construct `FitzRpcRequestServer`,
+`FitzRequestQueueConsumer`, and the low-level runners directly. Do not combine manual hosting
+with `AddRequestWorkers()` for the same routes.
+
+Queue and notification hosting create a scope for each delivery, including nested
+dispatch, and dispose it on completion, failure, or cancellation. `AddFitz(...)`, or
+`UseFitzClient(fitz)` when the application owns the client as here, registers the request
+deserializer and the `RequestTransportCatalog` that checks each request's declared transport:
+
+```csharp
+services.AddSingleton<IRequestQueueConsumer>(provider => new FitzRequestQueueConsumer(
+    fitz.Queue, provider.GetRequiredService<IRequestDeserializer>(),
+    "queue://consumer/business/account-id", provider.GetRequiredService<RequestTransportCatalog>()));
+services.AddPortiaQueueRunner();
+```
