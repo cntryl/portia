@@ -50,10 +50,11 @@ gaps, and the periodic backstop schedule reads of durable state. Processor statu
 separate retry loop and can remain unavailable while the workload makes progress.
 
 When the worker observes revocation, stop admitting passes and cancel the optional transport work.
-Join pending attachment and dispose a subscription that completes during that join. Return from the
-ownership callback after acquired resources are disposed. A provider that ignores cancellation can
-delay that join. The coordinator's existing shutdown policy still applies, and in-flight writes
-remain subject to durable fencing. Preserve the original processing failure when cleanup also fails.
+Join pending attachment, record attachment errors during revocation as cleanup, and dispose a
+subscription that completes during the join. Return from the ownership callback after acquired
+resources are disposed. A provider that ignores cancellation can delay that join. The coordinator's
+existing shutdown policy still applies, and in-flight writes remain subject to durable fencing.
+Preserve the original processing failure when cleanup also fails.
 Readiness records the first successful catch-up after the configured notification transport
 has attached, or after the first catch-up in polling mode. It lasts for the ownership callback.
 Status and readiness summarize observed progress and never authorize processing or durable completion.

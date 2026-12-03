@@ -191,6 +191,59 @@ public sealed class WorkloadLifecycleTests
         Assert.Equal(0, Volatile.Read(ref passesAfterRevocation));
     }
 
+    /// <summary>A failing notification attachment during revocation does not fail the processor.</summary>
+    [Fact]
+    public async Task ShouldStopCleanlyGivenNotificationAttachmentFailsDuringRevocation()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var provider = WorkloadLifecycleTestHost.Create();
+        var notifier = new RevokingNotifier();
+        var passes = 0;
+        var descriptor = new WorkloadLifecycleDescriptor(_ =>
+        {
+            Interlocked.Increment(ref passes);
+            return ValueTask.FromResult(default(ProjectionPassResult));
+        });
+        using var worker = WorkloadLifecycleTestHost.Worker(provider, descriptor, notifier, notifier);
+        await worker.StartAsync(ct);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => notifier.Ownership.Task.Unwrap().WaitAsync(TimeSpan.FromSeconds(3), ct));
+        await worker.StopAsync(ct);
+
+        // Assert
+        Assert.Null(failure);
+        Assert.Equal(0, Volatile.Read(ref passes));
+    }
+
+    sealed class RevokingNotifier : IWorkloadCoordinator, IDomainEventNotifier
+    {
+        Action? _revoke;
+
+        internal TaskCompletionSource<Task> Ownership { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task RunAsync(
+            Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
+            Func<WorkloadIdentity, CancellationToken, Task> run,
+            CancellationToken ct = default
+        )
+        {
+            using var ownership = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            _revoke = ownership.Cancel;
+            var callback = run(workloads().Single(), ownership.Token);
+            _ = Ownership.TrySetResult(callback);
+            await callback;
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        }
+
+        public ValueTask<IDomainEventSubscription> SubscribeAsync(EventStreamPattern pattern, CancellationToken ct = default)
+        {
+            _revoke!();
+            return ValueTask.FromException<IDomainEventSubscription>(new IOException("notification attachment failed"));
+        }
+    }
+
     sealed class OrderedCoordinator(Task firstAttaching) : IWorkloadCoordinator
     {
         public async Task RunAsync(

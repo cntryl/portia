@@ -36,6 +36,8 @@ sealed class WorkloadNotifications(
         if (_pending is not { Task.IsCompleted: true } completed)
             return;
 
+        // Shutdown owns the result once revocation is observed, including transport failures.
+        ownership.ThrowIfCancellationRequested();
         _pending = null;
         using var lifetime = completed.Lifetime;
         Subscription = await completed.Task.ConfigureAwait(false);
