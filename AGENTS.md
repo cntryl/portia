@@ -29,6 +29,13 @@ provider protocols remain current features. Preserve correctness, authorization,
 replay, and recovery guarantees when pruning code. Applications own business deduplication and
 send/delivery tracking; Portia owns the general contracts and provider implementations.
 
+# Repository contents
+
+The repository holds the framework, its tests, samples, smoke consumers and benchmarks, all in C#.
+Do not add shell, Python, JavaScript or other script files, or side tools such as
+repository-maintenance CLIs, editor harnesses or qualification scripts. A check worth keeping is an
+xUnit test; anything else does not belong here.
+
 # Tests
 
 - Structure every test as `// Arrange`, `// Act`, `// Assert` sections, in that order.

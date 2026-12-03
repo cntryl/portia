@@ -43,9 +43,6 @@ jobs:
       - name: Restore packages
         run: dotnet restore Portia.slnx
 
-      - name: Verify stable external dependencies
-        run: dotnet run --project eng/Portia.RepositoryTools/Portia.RepositoryTools.csproj --configuration Release -- verify-stable-dependencies --root .
-
       - name: Check formatting
         run: dotnet format Portia.slnx --verify-no-changes --no-restore --verbosity diagnostic
 
