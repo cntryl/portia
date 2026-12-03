@@ -55,30 +55,16 @@ jobs:
 
       - name: Check public dependency availability
         run: |
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-          from xml.etree import ElementTree as xml
-          from zipfile import ZipFile
-
-          packages = sorted(Path("artifacts/packages").glob("*.nupkg"))
-          if not packages:
-              raise SystemExit("The internal run did not provide NuGet packages.")
-
-          probe = Path(os.environ["RUNNER_TEMP"]) / "nuget-probe"
-          probe.mkdir()
-          project = xml.Element("Project", Sdk="Microsoft.NET.Sdk")
-          properties = xml.SubElement(project, "PropertyGroup")
-          xml.SubElement(properties, "TargetFramework").text = "net11.0"
-          references = xml.SubElement(project, "ItemGroup")
-          for package in packages:
-              with ZipFile(package) as archive:
-                  nuspec, = (name for name in archive.namelist() if name.endswith(".nuspec"))
-                  metadata = xml.fromstring(archive.read(nuspec)).find("{*}metadata")
-              xml.SubElement(references, "PackageReference", Include=metadata.findtext("{*}id"),
-                             Version=f"[{metadata.findtext('{*}version')}]")
-          xml.ElementTree(project).write(probe / "Probe.csproj")
-          PY
+          shopt -s failglob
+          references=''
+          for package in artifacts/packages/*.nupkg; do
+            name="$(basename "$package" .nupkg)"
+            id="${name%%.[0-9]*}"
+            references+="<PackageReference Include=\"$id\" Version=\"[${name#"$id".}]\" />"
+          done
+          mkdir "$RUNNER_TEMP/nuget-probe"
+          echo "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup><ItemGroup>$references</ItemGroup></Project>" \
+            > "$RUNNER_TEMP/nuget-probe/Probe.csproj"
           dotnet restore "$RUNNER_TEMP/nuget-probe/Probe.csproj" \
             --source "$PWD/artifacts/packages" --source "$NUGET_SOURCE" \
             --packages "$RUNNER_TEMP/nuget-preflight" --no-http-cache
