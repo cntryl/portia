@@ -7,6 +7,47 @@ such as SQL or HTTP authentication, introduces a different failure mode. Portia'
 pipeline ordering, transaction and checkpoint mechanics, and redelivery. Application tests prove
 what a caller can do, what commits, and how the business resolves failure.
 
+Use the [copy-ready prompt](#prompt-for-a-coding-agent) to give a coding agent the same test design
+and verification rules.
+
+## Set up the test projects
+
+Use xUnit v3 for each test project. Keep the projects in the application solution and mirror the
+feature names across their test folders. Give each project only the production references and test
+packages its cases need. The [Accounts solution](../example/Account.slnx) is a working example.
+
+```text
+test/
+  Orders.Core.Tests/Reservations/ReserveInventoryTests.cs
+  Orders.Integration.Tests/Reservations/InventoryRepositoryTests.cs
+  Orders.Functional.Tests/Reservations/OrderApiTests.cs
+```
+
+| Project | Reference the application's | Add these test packages as needed |
+| --- | --- | --- |
+| `{App}.Core.Tests` | Core and the contracts it uses | `xunit.v3` and `Cntryl.Portia.Testing` for aggregate, request, projector, and reactor scenarios. Add `NSubstitute` when a narrow application dependency needs a scripted result or an interaction assertion. |
+| `{App}.Integration.Tests` | Infrastructure and the feature composition used by the repository or processor | `xunit.v3` and `Cntryl.Portia.Testing.Fitz` or `Cntryl.Portia.Testing.Cassie` for the real provider being exercised. Use `Testcontainers` for a dependency your application provisions itself, such as PostgreSQL in Accounts. |
+| `{App}.Functional.Tests` | The actual executable projects under test, such as API, Worker, or MCP host | `xunit.v3` and `Cntryl.Portia.Testing.Xunit` for host lifecycle. For ASP.NET Core, reference `Cntryl.Portia.Testing.Xunit.AspNetCore`, which brings in the host fixture and adds TestServer support. Add the relevant provider fixture packages. Add `Cntryl.Portia.Testing.Mcp` when exercising the MCP protocol with `McpScenario`. |
+
+This guide follows the unreleased Portia 0.20.0 source. If your application uses published 0.19.0
+packages, use the [testing guide at the v0.19.0 tag](https://github.com/cntryl/portia/blob/v0.19.0/docs/testing.md).
+Keep Portia test packages aligned with the application version and
+[configure package access](getting-started.md#configure-package-access) before restoring.
+For a new .NET 11 test project using Microsoft.Testing.Platform, use the runner
+settings from the [Accounts test project](../example/test/Portia.Accounts.Core.Tests/Portia.Accounts.Core.Tests.csproj).
+Follow the repository's version management and test runner setup when adding to an existing suite.
+Register the xUnit assembly fixtures you use and inject them into the test class. See
+[provider setup and isolation](parallel-integration-testing.md).
+
+Run the unit project during feature work. Run the integration and functional projects when their
+dependencies are available. These commands exercise the three suites in Accounts.
+
+```sh
+dotnet test --project example/test/Portia.Accounts.Core.Tests/Portia.Accounts.Core.Tests.csproj -c Release
+dotnet test --project example/test/Portia.Accounts.Integration.Tests/Portia.Accounts.Integration.Tests.csproj -c Release
+dotnet test --project example/test/Portia.Accounts.Functional.Tests/Portia.Accounts.Functional.Tests.csproj -c Release
+```
+
 ## The testing pyramid
 
 Use the .NET names **unit tests**, **integration tests**, and **functional tests**. Portia runs
@@ -28,6 +69,14 @@ types even when its unit suite exercises only in-memory behavior. Reserve end-to
 journeys through a deployed system, including the network and deployment configuration they rely on.
 The [Accounts solution](../example/Account.slnx) shows the three projects, and the
 [Accounts README](../example/README.md#build-and-test) shows how to run them.
+
+Use an explicit xUnit trait when several jobs run different provider cases from the same project.
+For example, put `[Trait("Category", "CassieIntegration")]` on the classes that need a real Cassie
+server and run them with `dotnet test --project <project> -- --filter-trait "Category=CassieIntegration"`
+under Microsoft.Testing.Platform. Apply traits where the test chooses its resources. A
+`PortiaXunitFixture` can run a host with in-memory state or with several providers, and a test can
+use real Cassie, Fitz, or both without going through a fixture. Project references and explicit CI
+filters make these lanes visible in review.
 
 ## Put the assertion with its owner
 
@@ -109,6 +158,95 @@ the final business fact separately, including any later events produced by the p
 - Add coverage at the boundary where a deliberate change to the rule would make the test fail.
   Move repeated business assertions into the unit suite once it can prove them. Keep integration
   and functional assertions about the dependency or entry point the test exercises.
+
+## Prompt for a coding agent
+
+Copy this prompt into your coding agent and fill in the feature brief. Use the
+[agent recipes](agent-recipes.md) for implementation steps and the examples below for fixtures.
+
+```text
+Write tests for this Portia feature.
+
+Feature and entry point
+<Name the command, query, projector, reactor, or API route.>
+Business promise and why it matters
+<Describe the valid case, the refusal or failure, and what the caller should see.>
+Decision owner and proof
+<Name the aggregate or other authority. Say which state, event, or response proves the outcome.>
+Access and recovery
+<Name the allowed actor and tenant or resource boundaries. Describe retry, replay, or recovery if relevant.>
+
+1. Read the repo's instructions and the feature's normal registration and entry points. Find the
+   closest existing test and use the Portia version already selected by the application. Identify
+   the specific behavior the test should catch and choose the smallest environment that can prove it.
+   The package names and fixture methods below describe unreleased Portia 0.20.0. Check the installed
+   version's APIs before changing package references in an older application.
+
+2. Use xUnit v3 and mirror the production feature layout under the test projects. Use
+   {App}.Core.Tests for service-free unit and component cases, {App}.Integration.Tests for
+   real dependency behavior, and {App}.Functional.Tests for the actual hosted entry points.
+   Keep container and host dependencies in the tests that need them.
+
+3. Select packages for the boundary under test.
+   - For unit and component tests use Cntryl.Portia.Testing. Exercise local invariants with
+     AggregateScenario<T>, commands and queries with ApplicationFixture and an explicit actor,
+     read-model updates with ProjectorScenario, and outgoing effects with ReactorScenario.
+     Use ReactorScenario.RespondTo and SentRequests for outgoing decisions and SentDispatches for
+     the actor, correlation, causation, or logical request identity.
+     Use InMemoryProjectionStore for a test repository that needs the projection batch contract.
+   - For real persistence use Cntryl.Portia.Testing.Fitz or Cntryl.Portia.Testing.Cassie. Reuse
+     feature registration and schema initialization. Use FitzTestFixture.CreateApplicationAsync
+     or CassieTestFixture.CreateDatabaseAsync to exercise a repository without starting a host.
+     Use CassieTestDatabase.WriteProjectionAsync to seed read-model rows in a repository test.
+     Give each test an isolated database or broker. For a provider without a Portia fixture,
+     provision it with the application's existing Testcontainers setup or equivalent fixture.
+     Keep the configured write policy unless that policy is the behavior under test. Exercise
+     the provider for query semantics, constraints, rollback, checkpoints, and restart behavior.
+   - For API or worker journeys use Cntryl.Portia.Testing.Xunit. Use
+     Cntryl.Portia.Testing.Xunit.AspNetCore for TestServer and Cntryl.Portia.Testing.Mcp
+     for MCP protocol tests. Start the real entry points with StartWebHostAsync or StartHostAsync.
+     Give cooperating hosts one test-owned environment. Add Fitz with AddBrokerAsync and Cassie
+     with AddDatabaseAsync in the CreateTestAsync resource callback.
+     Use the application's real credential path when testing authentication. Supply a test
+     principal when the case starts after authentication and exercises application authorization.
+
+4. Add NSubstitute to the test project when a case needs a substitute. Use it at an
+   application-owned interface when the test needs one controlled answer,
+   such as a missing row or gateway refusal, or when sending an effect is the required outcome.
+   Set up the arguments that carry business meaning, such as tenant, resource, and operation ID.
+   Use a fresh substitute per test. Assert interactions with Received or DidNotReceive only
+   when the interaction is the contract. A small stateful fake can serve repeated reads and
+   writes. Keep Portia dispatch, checkpointing, and the decision owner real. Use the actual provider
+   when SQL, delivery, transaction, or durability semantics determine the answer.
+
+5. Use // Arrange, // Act, and // Assert in that order. Give each case one behavior it can fail
+   for and name that behavior and its condition, such as ShouldRejectDepositGivenZeroAmount.
+   Arrange explicit history and test identities.
+   In Act, invoke the normal entry point. Capture an expected exception with Record.Exception
+   or Record.ExceptionAsync in Act and verify its type and relevant details in Assert. Assert
+   what the caller sees and what committed, stayed unchanged, or must still be resolved. For a
+   regression, write the test first and confirm the failure matches the missing behavior before
+   changing production code. Use a theory for variations of the same rule.
+
+6. For work across decision owners, arrange a race where an advisory check succeeds and the
+   owning participant later refuses. Assert a durable pending state, the recorded participant
+   outcome, and the resulting rejection, compensation, or intervention. Verify that completion
+   requires the authoritative outcome. When replay matters, reuse the same business ID and assert
+   one committed decision or effect. Reconcile an unknown outcome before asserting completion.
+   A recorded business refusal can be processed successfully. A failed processing result keeps
+   progress at the last committed checkpoint.
+
+7. Use a controlled clock, explicit ordering, and the test cancellation token. Drain in-memory
+   participants with ApplicationFixture.RunUntilIdleAsync. For hosted tests, WaitForProcessorAsync<T>
+   observes progress through the source tail it captured. Wait for later business outcomes with
+   PortiaTest.WaitForOutcomeAsync and assert the outcome itself. Give waits a deadline and let
+   unexpected errors surface. Use independent test resources so cases can run in parallel.
+
+8. Run the focused regression, then run the affected test project. Run real-provider or hosted
+   cases when the change crosses those boundaries. Report the decision owner, what the caller
+   sees, the committed proof, and the exact verification performed. Identify any boundary that
+   still lacks a test or could not run.
+```
 
 ## Scenario recipes
 
@@ -212,6 +350,21 @@ Use `app.Services` to resolve an application repository when the test needs to c
 state. See the [Accounts unit tests](../example/test/Portia.Accounts.Core.Tests/AccountFeatureTests.cs)
 for an authorized query and a denied command.
 
+To prepare committed history for a handler, append identified events at the exact address the
+application reads. Use the application's stream address builder when it has one. Append at expected
+version zero for a fresh stream, and attach each event's aggregate ID and committed version.
+
+```csharp
+var events = app.Services.GetRequiredService<IEventStore>();
+var stream = new EventStreamAddress(tenant.Value, AccountFeature.StreamArea, accountId.ToString());
+await events.AppendAsync(stream, 0,
+    [DomainEventSeed.Attach(new AccountOpened(500), accountId, 1),
+     DomainEventSeed.Attach(new FundsDeposited(125), accountId, 2)], ct);
+```
+
+Use the real commands when authorization, the aggregate's decision, or which events get committed
+is part of the behavior under test.
+
 ## Projectors
 
 A projector writes through the application's repository. Derive a test repository from
@@ -242,6 +395,13 @@ The runner and any injected event reader share the scenario's synthetic history.
 runs once. Events given for the same aggregate ID receive successive versions,
 including across interleaved `Given` calls. Use a fresh test repository for synthetic history.
 To exercise two committed updates, dispatch real commands with a processor drain between them.
+
+For a rebuild check, seed one committed history and run it into two independent, empty repositories.
+Read both results and compare them to the expected business state. A deposit is supposed to add to
+an existing balance. Replaying the deposit into a fresh generation demonstrates the rebuild
+contract. Use a provider integration test when the claim includes checkpoint recovery, native SQL
+semantics, or switching readers between generations. See the
+[Cassie recovery example](../test/Portia.Tests/Cassie/CassieProjectionPolicyTests.cs).
 
 ## Reactors
 
@@ -278,12 +438,17 @@ For a result-bearing request, `RespondByDefault<TOut>` supplies a fallback when 
 script. A result or stream request without an applicable script fails with an error naming the
 missing script.
 
-Use `ReactorScenario` to check the outgoing request selected for a fact. To test the business
-outcome when a receiving owner sees the same request twice, dispatch through an `ApplicationFixture` with the actual
-receiving handler and assert its committed application state.
+For replay, attach metadata to the triggering event once and give that identified event to two
+fresh scenarios using the same reactor registration. Compare the outgoing operation ID and
+logical metadata in `Assert.Single(scenario.SentDispatches).Context`. Also assert the expected
+actor and causal event ID. Execution IDs identify individual attempts. Portia's
+[reactor scenario tests](../test/Portia.Tests/Testing/ReactorScenarioTests.cs) demonstrate this
+using `CreateEffectId` and `SendReactionAsync`. To prove the business outcome when a receiving
+owner sees the same operation twice, dispatch both attempts through `ApplicationFixture` with the
+actual receiving handler and assert one committed decision.
 
-`Given` attaches metadata to the event instances you pass, as raising them would. Construct events per test
-rather than sharing one instance across scenarios.
+`Given` attaches metadata to bare events. Create separate events for unrelated scenarios and reuse
+an already identified event when modeling replay of the same committed fact.
 
 Pass the tenant to the scenario constructor for tenant-scoped processors. Each such scenario
 places the events on that tenant's streams. The parameterless constructor serves global processors.

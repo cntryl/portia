@@ -13,12 +13,19 @@ behavior. Applications choose a batch size based on how many backend operations 
 ## Projectors are pure; reactors cause effects
 
 A projector's writes and its checkpoint commit atomically, so an effect it causes outside that
-transaction is repeated on every failed commit and every rebuild generation. A projector
-therefore reads events and writes its own projection and nothing else: no command dispatch, no
-HTTP call, no publish, no enqueue. Reactors exist for exactly the effects that cannot join the
+transaction can repeat after a failed commit and during a rebuild. A projector
+reads events and writes its own projection. Reactors own effects that cannot join the
 projection transaction, and are checkpointed separately because of it. `PORTIA100` warns when a
 projector takes a known effect dependency. It deliberately remains a best-effort heuristic rather
 than claiming to prove arbitrary application behavior.
+
+Keep the event-to-state decision in a pure application function when it can be tested
+independently. The projector can also maintain several rows, use a native merge, or perform
+other operations within its batch. Those writes and progress share the provider's atomic
+commit. Application-owned interfaces let a test replace only the required dependency. They
+also let query handlers avoid receiving transaction and checkpoint methods. The
+[Accounts projector](../example/src/Portia.Accounts.Core/Accounts/AccountProjection.cs) illustrates
+the split between a pure reducer and transactional I/O.
 
 ## Read-model storage is first-party optimized and userland pluggable
 

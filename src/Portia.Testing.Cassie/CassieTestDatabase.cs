@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Cntryl.Portia.Testing;
 
 /// <summary>A test's own Cassie database and application.</summary>
@@ -14,6 +16,29 @@ public sealed class CassieTestDatabase : IAsyncDisposable
 
     /// <summary>Gets the connection string of this test's database.</summary>
     public string ConnectionString { get; }
+
+    /// <summary>Commits test rows through a registered projection repository without advancing source progress.</summary>
+    /// <typeparam name="TRepository">The repository registered in the test application.</typeparam>
+    /// <param name="identity">The projection scope and generation the test will query.</param>
+    /// <param name="write">The repository operations to run within one batch.</param>
+    /// <param name="ct">Cancels the write.</param>
+    public async ValueTask WriteProjectionAsync<TRepository>(
+        CheckpointIdentity identity,
+        Func<TRepository, CancellationToken, ValueTask> write,
+        CancellationToken ct = default
+    )
+        where TRepository : CassieProjectionRepository
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+        ArgumentNullException.ThrowIfNull(write);
+        await using var scope = Application.Services.CreateAsyncScope();
+        var repository = scope.ServiceProvider.GetRequiredService<TRepository>();
+        var checkpoint = await repository.LoadCheckpointAsync(identity, ct).ConfigureAwait(false);
+        await using var batch = await ((IProjectionStore)repository)
+            .BeginAsync(new ProjectionBatchContext(identity, checkpoint), ct).ConfigureAwait(false);
+        await write(repository, ct).ConfigureAwait(false);
+        await batch.CommitAsync(checkpoint, ct).ConfigureAwait(false);
+    }
 
     /// <summary>Disposes the application services and drops the database, reporting cleanup failures.</summary>
     public ValueTask DisposeAsync() => Application.DisposeAsync();

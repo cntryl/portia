@@ -10,6 +10,14 @@ namespace Cntryl.Portia;
 [Trait("Category", "DurabilityIntegration")]
 public sealed class CassieTestFixtureIntegrationTests(CassieTestFixture cassie)
 {
+    const string AccountsTable = "account_balances";
+    const string CreatePeople = "CREATE TABLE people (id TEXT PRIMARY KEY)";
+    const string CreateLinks = "CREATE TABLE links (id TEXT PRIMARY KEY, source_id TEXT, target_id TEXT)";
+    const string CreatePeopleGraph =
+        "CREATE PROPERTY GRAPH people_graph VERTEX TABLES (people AS person KEY (id) LABEL person PROPERTIES (id)) " +
+        "EDGE TABLES (links AS link KEY (id) SOURCE KEY (source_id) REFERENCES person (id) " +
+        "DESTINATION KEY (target_id) REFERENCES person (id) LABEL knows PROPERTIES (id))";
+
     /// <summary>Rows written in one test database are not visible in another.</summary>
     [Fact]
     public async Task ShouldIsolateRowsGivenTwoDatabases()
@@ -25,6 +33,61 @@ public sealed class CassieTestFixtureIntegrationTests(CassieTestFixture cassie)
 
         // Assert
         Assert.Equal(0L, count);
+    }
+
+    /// <summary>Concurrent transactional schema creation in separate databases preserves both schemas.</summary>
+    [Fact]
+    public async Task ShouldInitializeBothSchemasGivenOverlappingDatabaseSetup()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var firstReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondStaged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstCommitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        async Task<long> CreateAndReadAsync(bool first)
+        {
+            await using var database = await cassie.CreateDatabaseAsync(builder =>
+                builder.AddCassieSchema("people", async (services, token) =>
+                {
+                    (first ? firstReady : secondReady).SetResult();
+                    await (first ? secondReady : firstReady).Task.WaitAsync(TimeSpan.FromSeconds(20), token);
+                    var source = services.GetRequiredService<CassieDataSource>();
+                    await using var connection = await source.OpenConnectionAsync(token);
+                    await using var transaction = await connection.BeginTransactionAsync(token);
+                    await using var command = connection.CreateCommand();
+                    command.Transaction = transaction;
+                    command.CommandText = CreatePeople;
+                    _ = await command.ExecuteNonQueryAsync(token);
+                    command.CommandText = CreateLinks;
+                    _ = await command.ExecuteNonQueryAsync(token);
+                    command.CommandText = CreatePeopleGraph;
+                    _ = await command.ExecuteNonQueryAsync(token);
+
+                    if (first)
+                    {
+                        await secondStaged.Task.WaitAsync(TimeSpan.FromSeconds(20), token);
+                        await transaction.CommitAsync(token);
+                        firstCommitted.SetResult();
+                    }
+                    else
+                    {
+                        secondStaged.SetResult();
+                        await firstCommitted.Task.WaitAsync(TimeSpan.FromSeconds(20), token);
+                        await transaction.CommitAsync(token);
+                    }
+                }), ct: ct);
+
+            return await CountAsync(database.ConnectionString, "SELECT COUNT(*) FROM information_schema.property_graphs " +
+                                                               "WHERE property_graph_name = 'people_graph'", ct);
+        }
+
+        // Act
+        var graphs = await Task.WhenAll(CreateAndReadAsync(first: true), CreateAndReadAsync(first: false));
+
+        // Assert
+        Assert.Equal([1L, 1L], graphs);
     }
 
     /// <summary>A new database already has the application's registered schema.</summary>
@@ -51,22 +114,13 @@ public sealed class CassieTestFixtureIntegrationTests(CassieTestFixture cassie)
     public async Task ShouldCommitAccountProjectionGivenInMemoryEventsAndCassie()
     {
         // Arrange
-        const string accountsTable = "account_balances";
         var ct = TestContext.Current.CancellationToken;
         var account = Uuid.CreateVersion4();
         var pattern = EventStreamPattern.ForPattern("test", "accounts");
         var identity = new CheckpointIdentity("AccountProjector", pattern);
         await using var database = await cassie.CreateDatabaseAsync(builder =>
         {
-            builder.Services.AddScoped(provider => new AccountRepository(
-                provider.GetRequiredService<CassieProjectionDatabase>(), accountsTable));
-            _ = builder.AddCassieSchema(accountsTable, async (scope, token) =>
-            {
-                await using var connection = await scope.GetRequiredService<CassieDataSource>().OpenConnectionAsync(token);
-                await using var command = connection.CreateCommand();
-                command.CommandText = $"CREATE TABLE {accountsTable} (identity TEXT PRIMARY KEY, balance BIGINT NOT NULL, label TEXT NOT NULL)";
-                _ = await command.ExecuteNonQueryAsync(token);
-            });
+            ConfigureAccounts(builder);
             _ = builder.AddProjector<AccountProjector, AccountRepository>(identity.ComponentName, pattern,
                 static (store, _) => new AccountProjector(store));
         }, ct: ct);
@@ -84,6 +138,53 @@ public sealed class CassieTestFixtureIntegrationTests(CassieTestFixture cassie)
         Assert.Equal(expected, await repository.LoadCheckpointAsync(identity, ct));
     }
 
+    /// <summary>A test can seed a read model while retaining the projector's source progress.</summary>
+    [Fact]
+    public async Task ShouldKeepSourceProgressGivenSeededProjectionRows()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var identity = new CheckpointIdentity("AccountProjector", EventStreamPattern.ForPattern("test", "accounts"));
+        var checkpoint = new ProjectionCheckpoint(new EventCursor("previous"));
+        await using var database = await cassie.CreateDatabaseAsync(ConfigureAccounts, ct: ct);
+        var repository = database.Application.Services.GetRequiredService<AccountRepository>();
+        await using (var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), ct))
+            await batch.CommitAsync(checkpoint, ct);
+
+        // Act
+        await database.WriteProjectionAsync<AccountRepository>(identity,
+            (store, token) => store.AddAsync("account", 42, token), ct);
+
+        // Assert
+        Assert.Equal(42, (await repository.GetAsync(identity, "account", ct))?.BalanceCents);
+        Assert.Equal(checkpoint, await repository.LoadCheckpointAsync(identity, ct));
+    }
+
+    /// <summary>A failed seeding callback rolls back its writes and leaves the checkpoint at start.</summary>
+    [Fact]
+    public async Task ShouldRollBackSeedRowsGivenWriteCallbackFailure()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var identity = new CheckpointIdentity("AccountProjector", EventStreamPattern.ForPattern("test", "accounts"));
+        var failure = new InvalidOperationException("Test setup failed.");
+        await using var database = await cassie.CreateDatabaseAsync(ConfigureAccounts, ct: ct);
+        var repository = database.Application.Services.GetRequiredService<AccountRepository>();
+
+        // Act
+        var error = await Record.ExceptionAsync(() => database.WriteProjectionAsync<AccountRepository>(identity,
+            async (store, token) =>
+            {
+                await store.AddAsync("account", 42, token);
+                throw failure;
+            }, ct).AsTask());
+
+        // Assert
+        Assert.Same(failure, error);
+        Assert.Null(await repository.GetAsync(identity, "account", ct));
+        Assert.Equal(ProjectionCheckpoint.Start, await repository.LoadCheckpointAsync(identity, ct));
+    }
+
     /// <summary>Disposing a test database drops it, including its graphs.</summary>
     [Fact]
     public async Task ShouldDropDatabaseGivenDisposedDatabase()
@@ -92,12 +193,9 @@ public sealed class CassieTestFixtureIntegrationTests(CassieTestFixture cassie)
         var ct = TestContext.Current.CancellationToken;
         var database = await cassie.CreateDatabaseAsync(ConfigureSchema, ct: ct);
         var name = new CassieConnectionStringBuilder(database.ConnectionString).Database;
-        await ExecuteAsync(database.ConnectionString, "CREATE TABLE people (id TEXT PRIMARY KEY)", ct);
-        await ExecuteAsync(database.ConnectionString, "CREATE TABLE links (id TEXT PRIMARY KEY, source_id TEXT, target_id TEXT)", ct);
-        await ExecuteAsync(database.ConnectionString,
-            "CREATE PROPERTY GRAPH people_graph VERTEX TABLES (people AS person KEY (id) LABEL person PROPERTIES (id)) " +
-            "EDGE TABLES (links AS link KEY (id) SOURCE KEY (source_id) REFERENCES person (id) " +
-            "DESTINATION KEY (target_id) REFERENCES person (id) LABEL knows PROPERTIES (id))", ct);
+        await ExecuteAsync(database.ConnectionString, CreatePeople, ct);
+        await ExecuteAsync(database.ConnectionString, CreateLinks, ct);
+        await ExecuteAsync(database.ConnectionString, CreatePeopleGraph, ct);
 
         // Act
         await database.DisposeAsync();
@@ -223,6 +321,19 @@ public sealed class CassieTestFixtureIntegrationTests(CassieTestFixture cassie)
             command.CommandText = "CREATE TABLE orders (id TEXT PRIMARY KEY)";
             _ = await command.ExecuteNonQueryAsync(ct);
         });
+
+    static void ConfigureAccounts(PortiaBuilder builder)
+    {
+        builder.Services.AddScoped(provider => new AccountRepository(
+            provider.GetRequiredService<CassieProjectionDatabase>(), AccountsTable));
+        builder.AddCassieSchema(AccountsTable, async (services, ct) =>
+        {
+            await using var connection = await services.GetRequiredService<CassieDataSource>().OpenConnectionAsync(ct);
+            await using var command = connection.CreateCommand();
+            command.CommandText = $"CREATE TABLE {AccountsTable} (identity TEXT PRIMARY KEY, balance BIGINT NOT NULL, label TEXT NOT NULL)";
+            _ = await command.ExecuteNonQueryAsync(ct);
+        });
+    }
 
     interface IMissingDependency;
 

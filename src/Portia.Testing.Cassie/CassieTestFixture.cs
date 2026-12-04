@@ -5,7 +5,7 @@ namespace Cntryl.Portia.Testing;
 /// server. The supplied account must be able to create and drop databases.</remarks>
 public sealed class CassieTestFixture : IAsyncDisposable
 {
-    const string CassieImage = "ghcr.io/cntryl/cassie@sha256:b1c45d2d5d24f8362281f8880f4f20756ccd66debe5117973bf5c90e0f6b8eb9";
+    const string CassieImage = "ghcr.io/cntryl/cassie@sha256:0264bd66faf0b92087b885a27ed8c15c88f8a307dcbebdc44f2f6d495c9aada3";
     readonly Lock _gate = new();
     readonly TestSuiteBudget _servers = new(Math.Clamp(Environment.ProcessorCount / 2, 2, 4));
     readonly TestSuiteBudget _databases = new(int.MaxValue);

@@ -7,6 +7,10 @@ to see the existing Accounts feature run.
 
 ## Give the agent a feature brief
 
+Use the [Portia testing prompt](testing.md#prompt-for-a-coding-agent) when the task is to add or
+review tests. It includes the packages, test project boundaries, and evidence the agent should
+produce.
+
 | Decision | What the human specifies |
 | --- | --- |
 | Business rule | What must always be true. Include a valid example and a refusal. |

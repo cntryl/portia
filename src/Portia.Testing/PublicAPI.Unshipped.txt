@@ -86,6 +86,10 @@ Cntryl.Portia.Testing.ApplicationFixture.Services.get -> System.IServiceProvider
 Cntryl.Portia.Testing.ApplicationFixture.StreamAsync<TOut>(Cntryl.Portia.IStreamRequest<TOut>! request, System.Security.Claims.ClaimsPrincipal! actor, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<TOut>!
 Cntryl.Portia.Testing.ProjectorScenario.Given(Cntryl.Portia.Uuid aggregateId, params Cntryl.Portia.DomainEvent![]! events) -> Cntryl.Portia.Testing.ProjectorScenario!
 Cntryl.Portia.Testing.ReactorScenario.Given(Cntryl.Portia.Uuid aggregateId, params Cntryl.Portia.DomainEvent![]! events) -> Cntryl.Portia.Testing.ReactorScenario!
+Cntryl.Portia.Testing.ReactorScenario.SentDispatches.get -> System.Collections.Generic.IReadOnlyList<Cntryl.Portia.Testing.ReactorScenarioDispatch!>!
+Cntryl.Portia.Testing.ReactorScenarioDispatch
+Cntryl.Portia.Testing.ReactorScenarioDispatch.Context.get -> Cntryl.Portia.RequestDispatchContext!
+Cntryl.Portia.Testing.ReactorScenarioDispatch.Request.get -> Cntryl.Portia.IRequestBase!
 Cntryl.Portia.Testing.TestResources
 Cntryl.Portia.Testing.TestResources.AddSetting(string! key, string! value) -> void
 Cntryl.Portia.Testing.TestResources.DisposeAsync() -> System.Threading.Tasks.ValueTask

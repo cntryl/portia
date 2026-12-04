@@ -28,6 +28,9 @@ public sealed class ReactorScenario
     /// <summary>Gets every request the reactor sent, in order.</summary>
     public IReadOnlyList<IRequestBase> SentRequests => _requests.Sent;
 
+    /// <summary>Gets each request and its dispatch context as sent by the reactor, in order.</summary>
+    public IReadOnlyList<ReactorScenarioDispatch> SentDispatches => _requests.Dispatches;
+
     /// <summary>
     ///     Adds events for the reactor to receive. Events without metadata are attached to one scenario aggregate and
     ///     numbered in order; events that already carry metadata are delivered as seeded.
