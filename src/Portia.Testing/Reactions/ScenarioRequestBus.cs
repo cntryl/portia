@@ -9,11 +9,20 @@ sealed class ScenarioRequestBus : IRequestBus
 {
     readonly Dictionary<Type, object> _responses = [];
     readonly Dictionary<Type, object> _defaultResponses = [];
-    readonly List<IRequestBase> _sent = [];
+    readonly List<ReactorScenarioDispatch> _sent = [];
 
     readonly Lock _gate = new();
 
     public IReadOnlyList<IRequestBase> Sent
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _sent.Select(static dispatch => dispatch.Request)];
+        }
+    }
+
+    public IReadOnlyList<ReactorScenarioDispatch> Dispatches
     {
         get
         {
@@ -68,7 +77,7 @@ sealed class ScenarioRequestBus : IRequestBus
         ArgumentNullException.ThrowIfNull(request);
         lock (_gate)
         {
-            _sent.Add(request);
+            _sent.Add(new ReactorScenarioDispatch(request, context));
             return ValueTask.FromResult(_responses.TryGetValue(request.GetType(), out var response)
                 ? (Result)response
                 : Result.Success);
@@ -84,7 +93,7 @@ sealed class ScenarioRequestBus : IRequestBus
         ArgumentNullException.ThrowIfNull(request);
         lock (_gate)
         {
-            _sent.Add(request);
+            _sent.Add(new ReactorScenarioDispatch(request, context));
 
             if (_responses.TryGetValue(request.GetType(), out var response) ||
                 _defaultResponses.TryGetValue(typeof(TOut), out response))
@@ -105,7 +114,7 @@ sealed class ScenarioRequestBus : IRequestBus
         ArgumentNullException.ThrowIfNull(request);
         lock (_gate)
         {
-            _sent.Add(request);
+            _sent.Add(new ReactorScenarioDispatch(request, context));
             return _responses.TryGetValue(request.GetType(), out var response)
                 ? Enumerate((TOut[])response, ct)
                 : throw Unscripted(request, nameof(ReactorScenario.RespondToStream));

@@ -1,5 +1,11 @@
 # Integration and functional tests with xUnit v3
 
+These fixtures describe unreleased Portia 0.20.0. For installed 0.19.0 packages, use the
+[provider guide at the v0.19.0 tag](https://github.com/cntryl/portia/blob/v0.19.0/docs/parallel-integration-testing.md).
+The published 0.19.0 xUnit package uses `PortiaXunitFixture.CreateDatabaseAsync`,
+`PortiaTestOptions.UseFitz`, `PortiaTestCassie.Database`, and `PortiaHostOptions`. If your
+0.19.0 assembly differs, check the package source and repository revision in its NuGet metadata.
+
 Choose the packages that match the behavior under test. See the
 [testing pyramid](testing.md#the-testing-pyramid) for when to use each fixture.
 
@@ -27,6 +33,20 @@ await using var database = await cassie.CreateDatabaseAsync(
 var orders = database.Application.Services.GetRequiredService<IOrderRepository>();
 ```
 
+To seed projection rows for a native query test, use the repository's application write methods.
+The fixture opens a fresh scope and batch, commits the rows at the current checkpoint, and rolls
+back if the callback fails. The identity must match the component, stream pattern, and generation
+the query uses.
+
+```csharp
+await database.WriteProjectionAsync<OrderRepository>(identity,
+    (repository, token) => repository.UpsertAsync(order, token), ct);
+```
+
+For a projector journey, seed the source events and run
+`database.Application.RunUntilIdleAsync(tenants, ct)` so the real processor commits state and advances
+its checkpoint. The fixture composes in-memory events with the real Cassie repository by default.
+
 The Cassie fixture starts one shared in-memory Cassie server on the first database request. Each
 test gets a unique database. Disposal closes its scoped services, removes graphs and tables, and
 verifies the database was dropped. The default write policy uses Cassie's configured policy. Specify
@@ -34,7 +54,12 @@ verifies the database was dropped. The default write policy uses Cassie's config
 
 Set `CASSIE_TEST_CONNECTION_STRING` to use an existing server with its configured storage mode. The
 connection must point at an administrative database and have permission to create and drop databases
-and initialize schemas. The fixture reports an unconfirmed create or cleanup with the test database name.
+and initialize schemas. The default image includes Cassie's catalog isolation fix for overlapping
+schema setup. Use an image containing that fix for shared servers and `CASSIE_TEST_IMAGE` overrides.
+The fixture still runs the registered schema callbacks for every database. Use the feature's schema
+and its dependencies for repository cases and measure setup cost before raising concurrency.
+The fixture reports an unconfirmed create or cleanup with the test database name.
+[Cassie catalog fix and setup measurements](https://github.com/cntryl/cassie/pull/1646)
 
 For a host-free Fitz test, compose the feature and its storage on one ready SDK client. Each
 application fixture owns its own broker. The [Accounts repository tests](../example/test/Portia.Accounts.Integration.Tests/AccountRepositoryTests.cs)

@@ -3,6 +3,7 @@ Cntryl.Portia.Testing.CassieTestDatabase
 Cntryl.Portia.Testing.CassieTestDatabase.Application.get -> Cntryl.Portia.Testing.ApplicationFixture!
 Cntryl.Portia.Testing.CassieTestDatabase.ConnectionString.get -> string!
 Cntryl.Portia.Testing.CassieTestDatabase.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.CassieTestDatabase.WriteProjectionAsync<TRepository>(Cntryl.Portia.CheckpointIdentity! identity, System.Func<TRepository!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! write, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.Testing.CassieTestFixture
 Cntryl.Portia.Testing.CassieTestFixture.AddDatabaseAsync(Cntryl.Portia.Testing.TestResources! resources, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.Testing.CassieTestFixture.AddServerAsync(Cntryl.Portia.Testing.TestResources! resources, bool persistent = false, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask

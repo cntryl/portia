@@ -1,3 +1,4 @@
+using Cntryl.Cassie;
 using Cntryl.Cassie.Connection;
 
 namespace Cntryl.Portia.Testing;
@@ -94,7 +95,7 @@ sealed class CassieTestCatalog(string connectionString, TimeSpan timeout) : IAsy
                     }
                 }
 
-                await ExecuteAsync(_admin, "DROP DATABASE " + name, ct).ConfigureAwait(false);
+                await DropEmptyDatabaseAsync(name, ct).ConfigureAwait(false);
             }
 
             if (await ExistsAsync(name, ct).ConfigureAwait(false))
@@ -103,6 +104,23 @@ sealed class CassieTestCatalog(string connectionString, TimeSpan timeout) : IAsy
         catch (Exception error)
         {
             throw new InvalidOperationException($"Cassie did not confirm cleanup of test database '{name}'.", error);
+        }
+    }
+
+    async ValueTask DropEmptyDatabaseAsync(string name, CancellationToken ct)
+    {
+        while (true)
+        {
+            try
+            {
+                await ExecuteAsync(_admin, "DROP DATABASE " + name, ct).ConfigureAwait(false);
+                return;
+            }
+            catch (CassieException error) when (error.SqlState == "55P03")
+            {
+                // Cassie rejected DROP because deferred schema cleanup is still running.
+                await Task.Delay(TimeSpan.FromMilliseconds(50), ct).ConfigureAwait(false);
+            }
         }
     }
 

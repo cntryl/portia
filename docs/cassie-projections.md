@@ -28,8 +28,40 @@ A typed `AddProjector` registration cannot name a schema. If its `AddCassieSchem
 misspelled, startup succeeds and the first projector pass fails on the missing table. Keep the schema
 registration beside the projector registration, as above, and cover it with a test that runs the
 projector against `CassieTestFixture`.
-Queries can inject `AccountRepository` directly. Forward a query interface to that scoped instance
-when the application needs one; query interfaces need no checkpoint or transaction methods.
+Queries can inject `AccountRepository` directly. Define and register a narrow application port
+when a handler or test needs to select its implementation.
+
+```csharp
+services.AddScoped<IAccountReadRepository>(
+    static services => services.GetRequiredService<AccountRepository>());
+```
+
+A query port describes what its callers read. A projector's port describes what it needs to read
+or write during a batch. The real repository can implement both ports, and the projector's factory
+can pass the same scoped instance to the handler through its projection port. Portia opens and
+commits that instance as an `IProjectionStore`. See the
+[Accounts projection registration](../example/src/Portia.Accounts.Core/Accounts/AccountFeature.cs).
+
+### Upgrade to 0.19.0 from earlier releases
+
+Earlier releases let a base-class projector omit the schema name.
+
+```csharp
+portia.AddCassieProjection<AccountProjector, AccountRepository>(
+    AccountRepository.ProjectorName, WorkloadScope.PerTenant);
+```
+
+In 0.19.0, register the application's initializer and pass its stable name.
+
+```csharp
+portia.AddCassieSchema("accounts", InitializeAccountsAsync);
+portia.AddCassieProjection<AccountProjector, AccountRepository>(
+    AccountRepository.ProjectorName, WorkloadScope.PerTenant, "accounts");
+```
+
+Reuse an existing initializer when several projectors share a schema. The name and SQL belong to
+the application. For fixture changes after 0.19.0, see the
+[testing guide](testing.md#set-up-the-test-projects) and [changelog](../CHANGELOG.md#0200).
 
 Projection transactions use `CassieProjectionWritePolicy.CassieDefault` unless configured
 otherwise. Cassie's write-ahead log is buffered, so a commit can be acknowledged before it is

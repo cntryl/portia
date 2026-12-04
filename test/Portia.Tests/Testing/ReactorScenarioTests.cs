@@ -4,7 +4,7 @@ namespace Cntryl.Portia;
 ///     Verifies <see cref="ReactorScenario" /> runs a reactor over given events through Portia's real runner and
 ///     records the requests it sent, so reactor tests need no event-store seeding or hand-written request bus.
 /// </summary>
-public sealed class ReactorScenarioTests
+public sealed partial class ReactorScenarioTests
 {
     /// <summary>A scenario cannot run twice and record the same effects again.</summary>
     [Fact]
@@ -63,6 +63,50 @@ public sealed class ReactorScenarioTests
     {
         public ValueTask<Result> HandleAsync(IReactorContext<UserCreated> context, CancellationToken ct) =>
             requests.SendReactionAsync(new SendWelcomeEmail(context.Trigger.UserId), context, ct);
+    }
+
+    /// <summary>Replay keeps the effect and its causal identity while recording a new dispatch attempt.</summary>
+    [Fact]
+    public async Task ShouldRecordDispatchIdentityGivenReplayOfCommittedEvent()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var user = Uuid.CreateVersion4();
+        var correlation = Uuid.CreateVersion4();
+        var trigger = new UserCreated(user);
+        trigger.AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), user, 1, DateTimeOffset.UtcNow, correlation));
+        var first = new ReactorScenario().Given(trigger);
+        var replay = new ReactorScenario().Given(trigger);
+        static void Configure(PortiaBuilder builder) => builder.AddReactor<ReplayWelcomeReactor>(
+            "replay-welcome", WorkloadScope.Global);
+
+        // Act
+        await first.RunAsync<ReplayWelcomeReactor>(Configure, ct);
+        await replay.RunAsync<ReplayWelcomeReactor>(Configure, ct);
+
+        // Assert
+        var original = Assert.Single(first.SentDispatches);
+        var repeated = Assert.Single(replay.SentDispatches);
+        var effect = Assert.IsType<ReplayWelcomeEmail>(original.Request);
+        Assert.Equal(user, effect.UserId);
+        Assert.Equal(effect, repeated.Request);
+        Assert.Equal(effect.RequestId, original.Context.RequestId);
+        Assert.Equal(original.Context.Metadata, repeated.Context.Metadata);
+        Assert.Equal(trigger.Metadata.EventId, original.Context.CausationId);
+        Assert.Equal(correlation, original.Context.CorrelationId);
+        Assert.True(RequestActor.IsSystem(original.Context.Actor));
+        Assert.True(RequestActor.IsSystem(repeated.Context.Actor));
+        Assert.NotEqual(original.Context.ExecutionId, repeated.Context.ExecutionId);
+    }
+
+    internal sealed record ReplayWelcomeEmail(Uuid RequestId, Uuid UserId) : IRequest, IIdentifiedRequest;
+
+    internal sealed partial class ReplayWelcomeReactor(IRequestBus requests, IProjectionCheckpointStore checkpoints)
+        : Reactor(checkpoints, EventStreamPattern.ForPattern("test", "users")), IReactorHandler<UserCreated>
+    {
+        public ValueTask<Result> HandleAsync(IReactorContext<UserCreated> context, CancellationToken ct) =>
+            requests.SendReactionAsync(
+                new ReplayWelcomeEmail(CreateEffectId(context, "send-welcome"), context.Trigger.UserId), context, ct);
     }
 
     /// <summary>Finite histories drain beyond the runtime pass budget without gaps or duplicate effects.</summary>
@@ -200,12 +244,18 @@ public sealed class ReactorScenarioTests
     {
         // Arrange
         var scenario = new ReactorScenario().RespondToStream<GuardedSequence, int>(1, 2, 3);
+        var request = new GuardedSequence();
+        var context = scenario.Requests.CreateContext(RequestActor.System);
 
         // Act
-        var items = await scenario.Requests.StreamAsync(new GuardedSequence(), RequestActor.System, ct: TestContext.Current.CancellationToken).ToListAsync(cancellationToken: TestContext.Current.CancellationToken);
+        var items = await scenario.Requests.DispatchStreamAsync(request, context, TestContext.Current.CancellationToken)
+            .ToListAsync(cancellationToken: TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal([1, 2, 3], items);
+        var dispatch = Assert.Single(scenario.SentDispatches);
+        Assert.Same(request, dispatch.Request);
+        Assert.Same(context, dispatch.Context);
     }
 
     /// <summary>

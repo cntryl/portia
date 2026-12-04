@@ -19,6 +19,10 @@ alerts are as breaking to change as an API.
   `FitzTestFixture.CreateApplicationAsync`. `Cntryl.Portia.Testing.Cassie` provisions databases
   with the application's schema and write policy through `CassieTestFixture.CreateDatabaseAsync`.
   Both compose in-memory events for tests that use a real repository without starting app hosts.
+- `ReactorScenario.SentDispatches` records the actor and dispatch context for every outgoing
+  request, including logical request, correlation, causation, and execution IDs.
+- `CassieTestDatabase.WriteProjectionAsync` seeds read-model rows through a scoped repository
+  batch while retaining the current source checkpoint.
 - `PortiaXunitFixture.CreateTestAsync` accepts a `TestResources` callback so separate API and worker
   hosts can share providers and settings for one test. Provider handles expose their connection
   information and can restart Fitz or Cassie at the same endpoint. Persistent providers retain data,
@@ -86,6 +90,8 @@ alerts are as breaking to change as an API.
 - In-memory projection batches match the runtime store lifetime. Hosted test teardown holds provider
   resources until the application entry point exits, and outcome waits report the last observation
   when they time out.
+- The Cassie fixture pins an image that isolates concurrent schema changes in separate databases.
+  Database cleanup retries an explicit deferred-cleanup refusal within its existing timeout.
 
 ### Removed
 
@@ -104,9 +110,22 @@ alerts are as breaking to change as an API.
 
 ### Documentation
 
-- Expand the unit, integration, and functional testing guides and the Accounts walkthrough.
+- The [application testing guide](docs/testing.md) covers project and package setup, unit,
+  integration, and functional boundaries, NSubstitute, replay, and a copy-ready coding-agent prompt.
 - Record the settled Fitz queue acceptance and at-least-once reactor replay guarantees, with the
   application responsibilities reviewers should verify.
+
+## 0.19.0
+
+### Upgrade notes
+
+- Pass the registered schema name to `AddCassieProjection` and register its initializer with
+  `AddCassieSchema`. See the [before-and-after registration](docs/cassie-projections.md#upgrade-to-0190-from-earlier-releases).
+- Cassie projection repositories use the configured server write policy by default. The strict
+  projection write policy was removed. Use the replayable policy when the application can rebuild
+  from retained events. See the [Cassie projection guide](https://github.com/cntryl/portia/blob/v0.19.0/docs/cassie-projections.md).
+- Use the [0.19.0 provider guide](https://github.com/cntryl/portia/blob/v0.19.0/docs/parallel-integration-testing.md)
+  for the xUnit fixtures in the published 0.19.0 packages.
 
 ## 0.18.2
 
