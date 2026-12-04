@@ -98,6 +98,9 @@ runtime compatibility.
 - Return and record expected business rejection as a domain outcome. A failed projector/reactor
   `Result` means processing is incomplete and prevents checkpoint advancement; retry or worker
   failure does not replace the required business outcome.
+- For delivery reviews, apply the settled contracts for
+  [Fitz queue acceptance](../docs/design-decisions.md#fitz-queues-provide-best-effort-delivery-across-crashes)
+  and [reactor replay](../docs/design-decisions.md#reactors-model-effects-not-only-commands).
 - New application-structure behavior belongs in the Roslyn analyzers/code fixes, not in tests that
   inspect repository layout. Follow the closed Common/Core role layout and diagnostic rules in
   `docs/project-structure.md`: one top-level type per named file, feature-local registration,

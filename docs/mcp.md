@@ -223,7 +223,10 @@ message as text content, and report `kind`, `message`, and `isTransient` under t
 appropriate. A failure carries no structured content: the protocol requires structured content to conform
 to the tool's output schema, which describes a successful result, and clients such as the TypeScript SDK
 reject a failure that does not. Binding, missing-actor, and unexpected failures use stable `Binding`,
-`Unauthorized`, and `Internal` envelopes. Portia does not disclose stack traces, claims, tokens,
+`Unauthorized`, and `Internal` envelopes. `CommitOutcomeUnknown` means the tool's write may have
+committed. Reconcile the operation using its original business ID. The envelope marks it as
+`isTransient: false` so callers can distinguish uncertainty from a retryable failure.
+Portia does not disclose stack traces, claims, tokens,
 routes, exception messages, or internal event data.
 
 ## Real consumer tests

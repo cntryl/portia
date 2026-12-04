@@ -1,7 +1,11 @@
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text.Json;
 using Cntryl.Fitz;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -103,6 +107,99 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         Assert.Equal(625, after?.BalanceCents);
     }
 
+    /// <summary>Reads an unchanged account while the same tenant has unprojected work.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldServeUnchangedBalanceGivenAnotherAccountHasAnUnprojectedDeposit(bool usePostgres)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var unchanged = Uuid.CreateVersion4();
+        var changed = Uuid.CreateVersion4();
+        await using var test = await fixture.CreateTestAsync(usePostgres ? AddFitzAndPostgresAsync : fitz.AddBrokerAsync, ct);
+        var database = usePostgres ? test.GetResource<PostgresTestDatabase>() : null;
+        var workerOptions = database is null ? Settings : PostgresSettings(database.ConnectionString);
+        var apiOptions = database is null ? Settings : PostgresSettings(await database.CreateReadOnlyConnectionStringAsync(ct));
+        await using var api = await test.StartWebHostAsync<AccountsApi>("api", apiOptions, ct);
+        using var unchangedClient = AuthenticatedClient(api, unchanged);
+        using var changedClient = AuthenticatedClient(api, changed);
+        using var first = await OpenAsync(unchangedClient, unchanged, ct);
+        _ = first.EnsureSuccessStatusCode();
+        using var second = await OpenAsync(changedClient, changed, ct);
+        _ = second.EnsureSuccessStatusCode();
+        await using (var worker = await test.StartHostAsync<AccountsWorker>("worker", workerOptions, ct))
+        {
+            _ = await WaitForBalanceAsync(unchangedClient, unchanged, 500, ct);
+            _ = await WaitForBalanceAsync(changedClient, changed, 500, ct);
+        }
+
+        using var deposited = await DepositAsync(changedClient, changed, 125, ct);
+        _ = deposited.EnsureSuccessStatusCode();
+
+        // Act
+        using var fresh = await unchangedClient.GetAsync(Route(unchanged), ct);
+        using var behind = await changedClient.GetAsync(Route(changed), ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, fresh.StatusCode);
+        Assert.Equal(new AccountReadModel(unchanged, 500),
+            await fresh.Content.ReadFromJsonAsync(AccountsJsonContext.Default.AccountReadModel, ct));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, behind.StatusCode);
+    }
+
+    /// <summary>Reports an unknown commit and recognizes the original deposit ID on retry.</summary>
+    [Fact]
+    public async Task ShouldExposeUnknownOutcomeAndCreditOnceGivenDepositRetryAfterCommit()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var depositId = Uuid.CreateVersion4().ToString();
+        var failOnce = 1;
+        var options = new PortiaHostOptions
+        {
+            Settings = Settings.Settings,
+            ConfigureServices = services =>
+            {
+                var original = services.Last(service => service.ServiceType == typeof(IAggregateWriter));
+                _ = services.Remove(original);
+                services.AddScoped<IAggregateWriter>(scope => new UnconfirmedDepositWriter(
+                    (IAggregateWriter)original.ImplementationFactory!(scope),
+                    () => Interlocked.Exchange(ref failOnce, 0) == 1));
+            }
+        };
+        await using var test = await fixture.CreateTestAsync(fitz.AddBrokerAsync, ct);
+        await using var api = await test.StartWebHostAsync<AccountsApi>("api", options, ct);
+        using var client = AuthenticatedClient(api, account);
+        using var opened = await OpenAsync(client, account, ct);
+        _ = opened.EnsureSuccessStatusCode();
+        var deposit = new { amount_cents = 125, deposit_id = depositId };
+
+        // Act
+        using var first = await client.PostAsJsonAsync(Route(account) + "/deposits", deposit, ct);
+        using var replay = await client.PostAsJsonAsync(Route(account) + "/deposits", deposit, ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.InternalServerError, first.StatusCode);
+        Assert.False(first.Headers.Contains(ResultHttpExtensions.TransientHeaderName));
+        using var problem = JsonDocument.Parse(await first.Content.ReadAsStringAsync(ct));
+        Assert.Equal("urn:portia:problem:commit-outcome-unknown", problem.RootElement.GetProperty("type").GetString());
+        Assert.DoesNotContain("secret stream address", problem.RootElement.GetRawText(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.NoContent, replay.StatusCode);
+        var reader = api.Services.GetRequiredService<IDomainEventReader>();
+        var deposits = new List<FundsDeposited>();
+
+        await foreach (var record in reader.ReadAsync(new EventStreamAddress(Tenant, AccountFeature.StreamArea,
+                           account.ToString()), 0, ct))
+        {
+            if (record.Event is FundsDeposited committed)
+                deposits.Add(committed);
+        }
+
+        Assert.Equal(125, Assert.Single(deposits).AmountCents);
+    }
+
     /// <summary>A replacement read model stays unavailable until its own worker catches up.</summary>
     [Fact]
     public async Task ShouldServeCandidateBalanceGivenProvedCutover()
@@ -124,16 +221,32 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         await using var source = NpgsqlDataSource.Create(database.ConnectionString);
         await PostgresAccountRepository.InitializeAsync(source, ct);
         using var behind = await candidateClient.GetAsync(Route(account), ct);
+        const string operatorRole = "accounts-operator";
+        var candidateSettings = PostgresSettings(database.ConnectionString, "replacement", "portia-accounts-cutover").Settings!;
+        var candidateOptions = new PortiaHostOptions
+        {
+            Settings = new Dictionary<string, string>(candidateSettings, StringComparer.Ordinal)
+            {
+                ["PORTIA_SYSTEM_ADMIN_ROLE"] = operatorRole
+            }
+        };
+        var actor = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, "cutover-operator"), new Claim(ClaimTypes.Role, operatorRole)], "test"));
 
         // Act
-        var candidateOptions = PostgresSettings(database.ConnectionString, "replacement", "portia-accounts-cutover");
         await using var candidate = await test.StartHostAsync<AccountsWorker>("candidate-worker", candidateOptions, ct);
+        await using var scope = candidate.Services.CreateAsyncScope();
+        var bus = scope.ServiceProvider.GetRequiredService<IRequestBus>();
+        var status = await PortiaTest.WaitForOutcomeAsync("the replacement tenant projection to catch up",
+            token => bus.SendAsync(new GetProcessorStatus(AccountFeature.ProjectorName, Tenant), actor, token),
+            result => result.IsSuccess && result.Value.Progress?.IsCaughtUp == true, ct: ct);
         var balance = await WaitForBalanceAsync(candidateClient, account, 500, ct);
 
         // Assert
         Assert.Equal(HttpStatusCode.Created, opened.StatusCode);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, uninitialized.StatusCode);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, behind.StatusCode);
+        Assert.True(status.Value.Progress?.IsCaughtUp);
         Assert.Equal(new AccountReadModel(account, 500), balance);
         Assert.Equal(balance, await ReadBalanceAsync(client, account, ct));
     }
@@ -295,5 +408,17 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         client.DefaultRequestHeaders.Add("X-Demo-Tenant", Tenant);
         client.DefaultRequestHeaders.Add("X-Demo-Account", account.ToString());
         return client;
+    }
+
+    sealed class UnconfirmedDepositWriter(IAggregateWriter writer, Func<bool> shouldFail) : IAggregateWriter
+    {
+        public async ValueTask SaveAsync<TAggregate>(TAggregate aggregate, IExecutionContext context, CancellationToken ct)
+            where TAggregate : Aggregate
+        {
+            await writer.SaveAsync(aggregate, context, ct);
+
+            if (context is IRequestContext<DepositFunds> && shouldFail())
+                throw new EventStreamCommitUnknownException("secret stream address", new IOException());
+        }
     }
 }

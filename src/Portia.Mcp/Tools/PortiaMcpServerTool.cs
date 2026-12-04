@@ -21,6 +21,9 @@ sealed class PortiaMcpServerTool(
     static readonly CallToolResult ConcurrencyFailure = McpToolRegistration.IngressFailure(
         "Conflict", "The request conflicted with a concurrent update.", true);
 
+    static readonly CallToolResult UnknownCommit = McpToolRegistration.IngressFailure(
+        "CommitOutcomeUnknown", "The commit outcome is unknown. Reconcile the original operation before retrying.");
+
     static readonly CallToolResult InternalFailure = McpToolRegistration.IngressFailure(
         "Internal", "The tool could not be completed.");
 
@@ -98,7 +101,7 @@ sealed class PortiaMcpServerTool(
             PortiaTelemetry.RecordOutcome(receive, false, null);
             PortiaTelemetry.RecordRunnerFault(nameof(PortiaMcpServerTool), RunnerFaultStage.Execution,
                 exception, logger);
-            return InternalFailure;
+            return exception is EventStreamCommitUnknownException ? UnknownCommit : InternalFailure;
         }
     }
 }

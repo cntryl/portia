@@ -943,6 +943,40 @@ public sealed class McpRegistrationTests
     }
 
     [Fact]
+    public async Task ShouldExposeUnknownOutcomeWithoutRetryGivenUnconfirmedCommit()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var probe = new InvocationProbe();
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddSingleton(probe);
+        _ = builder.Services.AddPortia()
+            .AddRequestHandler<UnconfirmedGreetingHandler>()
+            .AddMcpTool<UnconfirmedGreeting>()
+            .AddMcpHttp();
+        await using var app = builder.Build();
+        UseTestActor(app);
+        _ = app.MapPortiaMcp().AllowAnonymous();
+        await app.StartAsync(ct);
+        await using var client = await HttpClientAsync(app);
+
+        // Act
+        var result = await client.CallToolAsync("greetings.unconfirmed", cancellationToken: ct);
+
+        // Assert
+        Assert.True(result.IsError);
+        Assert.Null(result.StructuredContent);
+        var failure = PortiaFailure(result);
+        Assert.Equal("CommitOutcomeUnknown", failure.GetProperty("kind").GetString());
+        Assert.False(failure.GetProperty("isTransient").GetBoolean());
+        Assert.DoesNotContain("secret stream address", failure.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain("secret stream address", Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text,
+            StringComparison.Ordinal);
+        Assert.Equal(1, probe.Invocations);
+    }
+
+    [Fact]
     public async Task ShouldUsePortiaActorGivenHttpPrincipal()
     {
         // Arrange
@@ -1473,6 +1507,19 @@ public sealed class McpRegistrationTests
     /// <summary>Commits a greeting at an expected version.</summary>
     [Discriminator("greetings.commit")]
     public sealed record CommitGreeting(int ExpectedVersion) : IRequest, ICallable;
+
+    /// <summary>Produces an unconfirmed commit outcome.</summary>
+    [Discriminator("greetings.unconfirmed")]
+    public sealed record UnconfirmedGreeting : IRequest, ICallable;
+
+    public sealed class UnconfirmedGreetingHandler(InvocationProbe probe) : IRequestHandler<UnconfirmedGreeting>
+    {
+        public ValueTask<Result> HandleAsync(IRequestContext<UnconfirmedGreeting> context, CancellationToken ct)
+        {
+            probe.Invoked();
+            throw new EventStreamCommitUnknownException("secret stream address", new IOException());
+        }
+    }
 
     public sealed class CommitGreetingHandler(ConcurrencyProbe probe) : IRequestHandler<CommitGreeting>
     {

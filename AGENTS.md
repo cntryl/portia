@@ -27,6 +27,10 @@ means processing is incomplete and prevents checkpoint advancement; retry or wor
 not replace the required business outcome. Projectors build derived data; reactors and commands
 perform outcome-validation choreography.
 
+For delivery reviews, apply the settled contracts for
+[Fitz queue acceptance](docs/design-decisions.md#fitz-queues-provide-best-effort-delivery-across-crashes)
+and [reactor replay](docs/design-decisions.md#reactors-model-effects-not-only-commands).
+
 # Compatibility during refinement
 
 Portia is pre-1.0 and does not require backward compatibility. Do not retain compatibility aliases,

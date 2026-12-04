@@ -342,5 +342,7 @@ See [queue publication options](fitz.md#queue-publication-options) for identity 
 and provider support.
 
 Generated endpoints return the advertised RFC 9457 problem body for binding
-and unexpected failures before a response starts. Once streaming output has started, HTTP
-cannot replace it with a problem response; Portia logs the failure and aborts the connection.
+and execution failures before a response starts. An unconfirmed event-stream commit returns `500`
+with `type` set to `urn:portia:problem:commit-outcome-unknown`. Use the original business operation
+ID to [reconcile the commit](aggregates.md#handle-concurrent-writes).
+Once streaming output has started, Portia logs the failure and aborts the connection.

@@ -42,8 +42,27 @@ best fit for reusable application behavior that benefits from Portia's request h
 authorization pipeline. Direct calls are the better fit for effects inherently caused by the
 event. `SendReactionAsync` preserves causal context and returns the command outcome for the reactor to
 return. Portia retains failed outcomes, applies bounded retries to transient failures, and faults
-immediately on permanent failures. In either form, the application must make the effect safe to replay because effect
-completion and checkpoint persistence are not atomic.
+immediately on permanent failures.
+
+Reactor processing is at least once by design. Effects run before the checkpoint commits, so a
+worker interruption in that window can replay effects that already completed. The operational
+completion receipt covers the checkpoint and journal. Portia supplies an effect ID helper and
+checkpoint recovery. The application owns deduplication, delivery tracking, and
+reconciliation of unknown outcomes at the participant that can confirm them. A review should verify
+that replay preserves the effect identity and that the receiving application or integration can resolve
+duplicate and ambiguous deliveries. See [reactions](projectors-and-reactors.md#reactions) and
+[processor operations](operations.md#failure-and-durability-semantics).
+
+## Fitz queues provide best-effort delivery across crashes
+
+Fitz acknowledges queue operations without waiting for background persistence to keep flushes off the
+response path. Portia's asynchronous HTTP `202` reports that Fitz accepted the enqueue and carries
+the request ID. A broker crash can lose an accepted request or redeliver one whose consumer
+acknowledgement did not survive. Use the queue directly for work that may be dropped or regenerated.
+For work that must survive a crash, commit the obligation in an owning aggregate's event stream
+and use a reactor to drive or regenerate delivery with the same business operation ID. A review
+should verify that the caller-facing acceptance and recovery path match the required durability.
+See [queue acceptance and crash recovery](fitz.md#queue-acceptance-and-crash-recovery).
 
 ## Fitz notifications are wakeups
 

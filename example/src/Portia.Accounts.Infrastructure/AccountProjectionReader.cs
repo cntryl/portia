@@ -24,53 +24,28 @@ sealed class AccountProjectionReader(AccountEventSource events, IAccountProjecti
     {
         var pattern = EventStreamPattern.ForPattern(tenant.Value, AccountFeature.StreamArea);
         var identity = new CheckpointIdentity(AccountFeature.ProjectorName, pattern, generation);
-        var tail = await events.ObserveAsync(reader => reader.GetTailCursorAsync(pattern, ct)).ConfigureAwait(false);
-
-        if (!tail.IsSuccess)
-            return tail.Error;
-
         var snapshot = await projection.ReadAsync(identity, accountId, ct).ConfigureAwait(false);
 
         if (!snapshot.IsSuccess)
             return snapshot.Error;
 
-        var (checkpoint, balance, source, history) = snapshot.Value;
+        var balance = snapshot.Value.Balance;
+        var history = snapshot.Value.History;
+        var stream = new EventStreamAddress(tenant.Value, AccountFeature.StreamArea, accountId.ToString());
+        var resource = EventStreamPattern.ForPattern(stream.Realm, stream.Area, stream.Resource);
         var freshness = await events.ObserveAsync(async reader =>
         {
-            var position = checkpoint.Cursor;
-
-            if (position != tail.Value)
-            {
-                if (reader is not IDomainEventCursorComparer comparer
-                    || comparer.Compare(pattern, position, tail.Value) < 0)
-                {
-                    return false;
-                }
-
-                // A worker may advance after the initial sample. Check that the newer position actually exists.
-                var current = await reader.GetTailCursorAsync(pattern, ct).ConfigureAwait(false);
-
-                if (comparer.Compare(pattern, position, current) > 0)
-                    return false;
-            }
-
-            if (checkpoint == ProjectionCheckpoint.Start)
-                return balance is null && source is null;
-
-            if (source is null || !await source.MatchesAsync(reader, ct).ConfigureAwait(false))
-                return false;
+            var tail = await reader.GetTailCursorAsync(resource, ct).ConfigureAwait(false);
 
             if (balance is null)
-            {
-                var resource = EventStreamPattern.ForPattern(tenant.Value, AccountFeature.StreamArea, accountId.ToString());
-                return await reader.GetTailCursorAsync(resource, ct).ConfigureAwait(false) == EventCursor.Start;
-            }
+                return tail == EventCursor.Start;
 
-            var stream = new EventStreamAddress(tenant.Value, AccountFeature.StreamArea, accountId.ToString());
-            return history is not null && history.Opening.Stream == stream && history.Latest.Stream == stream
-                && (history.Opening == source || await history.Opening.MatchesAsync(reader, ct).ConfigureAwait(false))
-                && (history.Latest == source || history.Latest == history.Opening
-                    || await history.Latest.MatchesAsync(reader, ct).ConfigureAwait(false));
+            if (tail == EventCursor.Start || history is null || history.Opening.Stream != stream || history.Latest.Stream != stream)
+                return false;
+
+            var latest = await reader.ReadRecordAsync(stream, history.Latest.Offset, ct).ConfigureAwait(false);
+            return latest is not null && latest.NextCursor == tail && DomainEventPosition.FromRecord(latest) == history.Latest
+                && (history.Latest == history.Opening || await history.Opening.MatchesAsync(reader, ct).ConfigureAwait(false));
         }).ConfigureAwait(false);
 
         if (!freshness.IsSuccess)

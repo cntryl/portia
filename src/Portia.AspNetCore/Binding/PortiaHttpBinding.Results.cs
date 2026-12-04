@@ -24,15 +24,19 @@ public static partial class PortiaHttpBinding
     /// <returns>A problem-details result.</returns>
     public static IResult Problem(int statusCode, string message) => new ProblemResult(statusCode, message);
 
-    /// <summary>Logs an unexpected HTTP failure and returns a non-sensitive response.</summary>
+    /// <summary>Logs an HTTP execution fault and returns a safe problem response.</summary>
     /// <param name="context">The current HTTP request.</param>
     /// <param name="exception">The unexpected failure, recorded through Portia's telemetry contract.</param>
-    /// <returns>A 500 problem-details result that discloses nothing about the failure.</returns>
+    /// <returns>A 500 problem-details result that identifies an unconfirmed event-stream commit when applicable.</returns>
     public static IResult Unexpected(HttpContext context, Exception exception)
     {
         PortiaTelemetry.RecordRunnerFault("Http", RunnerFaultStage.Execution, exception,
             context.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("Cntryl.Portia.Http"));
-        return Problem(StatusCodes.Status500InternalServerError, "An unexpected error occurred.");
+        return exception is EventStreamCommitUnknownException
+            ? new ProblemResult(StatusCodes.Status500InternalServerError,
+                "The commit outcome is unknown. Reconcile the original operation before retrying.",
+                "urn:portia:problem:commit-outcome-unknown")
+            : Problem(StatusCodes.Status500InternalServerError, "An unexpected error occurred.");
     }
 
     sealed class AcceptedReceiptResult(Uuid requestId, string propertyName) : IResult
@@ -49,8 +53,8 @@ public static partial class PortiaHttpBinding
         }
     }
 
-    sealed class ProblemResult(int statusCode, string message) : IResult
+    sealed class ProblemResult(int statusCode, string message, string? type = null) : IResult
     {
-        public Task ExecuteAsync(HttpContext context) => PortiaProblemDetails.WriteAsync(context, statusCode, message);
+        public Task ExecuteAsync(HttpContext context) => PortiaProblemDetails.WriteAsync(context, statusCode, message, type: type);
     }
 }

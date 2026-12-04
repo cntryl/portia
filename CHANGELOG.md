@@ -6,44 +6,105 @@ alerts are as breaking to change as an API.
 
 ## 0.20.0
 
+### Added
+
+- `ApplicationFixture` composes a feature with in-memory events and runs commands, queries, and
+  streams through its registered request bus with an explicit actor. Assert on the returned result,
+  stream, or application state. `RunUntilIdleAsync` drains registered processors for the tenants
+  under test. `InMemoryProjectionStore` lets a test repository share the same transaction and
+  checkpoint contract as the production projector.
+- `Cntryl.Portia.Testing.Fitz` provisions isolated brokers and exposes a ready SDK client through
+  `FitzTestFixture.CreateApplicationAsync`. `Cntryl.Portia.Testing.Cassie` provisions databases
+  with the application's schema and write policy through `CassieTestFixture.CreateDatabaseAsync`.
+  Both compose in-memory events for tests that use a real repository without starting app hosts.
+- `PortiaXunitFixture.CreateTestAsync` accepts a `TestResources` callback so separate API and worker
+  hosts can share providers and settings for one test. Provider handles expose their connection
+  information and can restart Fitz or Cassie at the same endpoint. Persistent providers retain data,
+  while an in-memory Cassie server starts empty on restart.
+- `WaitForProcessorAsync<T>` waits for the selected workload and tenant to process the source tail
+  observed at the start of the wait. `PortiaTest.WaitForOutcomeAsync` waits for an observable
+  application result when the workflow extends beyond that checkpoint.
+- `RelationalProjectionStore` lets a repository use its native ADO.NET connection and transaction for
+  read-model writes and conditional checkpoint advancement. The Accounts example includes a
+  PostgreSQL implementation.
+- `IProjectionCommitEvidence` lets a batch report a committed, rejected, or unconfirmed write.
+  `ProcessorFailureException.CommitOutcomeUnknown` exposes uncertainty to callers inspecting a
+  failed processor pass. `IProjectionSourceStore` lets a repository commit the source event identity
+  with its checkpoint and verify that record before resuming. Fitz implements the exact-offset lookup
+  through `IDomainEventReader.ReadRecordAsync`.
+- `FitzKvProjectionStore` adds helpers for scoped reads, reading progress in a projection snapshot,
+  and reading or writing values in the active projection batch.
+- `RequestError.Unavailable` reports a retryable dependency outage. The new
+  `RequestErrorKind.Unavailable` maps to HTTP `503` and the telemetry label `unavailable`.
+  Generated OpenAPI documents advertise `503`, and exhaustive switches over `RequestErrorKind`
+  need a new arm.
+
 ### Changed
 
 - Use `Cntryl.Portia.Testing.Mcp` for MCP client tests, `Cntryl.Portia.Operations.AspNetCore`
   for operator endpoints, and `Cntryl.Portia.OpenTelemetry` for the OpenTelemetry integration.
-  When upgrading, replace `Cntryl.Portia.Mcp.Testing`, `Cntryl.Portia.Admin.Mcp.AspNetCore`,
-  and `Cntryl.Portia.Telemetry`, respectively, in direct package references.
-- Dispatch commands, queries, and streams through the registered request bus using
-  `ApplicationFixture` and an explicit actor. Use ordinary test assertions on returned results
-  and application state. This replaces the request assertion DSL and retires PORTIA107.
-- Run a registered projector or reactor once against a synthetic history, with an explicit tenant
-  for tenant workloads. Pass the application registration callback so the runner and injected event
-  readers see the same history. Use `ApplicationFixture.RunUntilIdleAsync` for successive committed
-  updates.
-- Opt into `Cntryl.Portia.Testing.Fitz` or `Cntryl.Portia.Testing.Cassie` for provider fixtures.
-  `FitzTestFixture.CreateApplicationAsync` supplies a ready SDK client and isolated broker.
-  `CassieTestFixture.CreateDatabaseAsync` supplies initialized Cassie storage. Both supply in-memory
-  events for host-free tests. `PortiaXunitFixture` provisions infrastructure through test-owned
-  resources and starts no providers by default.
-- Synchronize hosted processor input by type and tenant with `WaitForProcessorAsync<T>`.
-  Wait for an observable business result with `PortiaTest.WaitForOutcomeAsync`.
-- Bind typed projectors to a scoped projection store through `AddProjector`. Handlers can depend
-  on their application write port, while the store owns checkpoint and commit. Third-party batches
-  can report acknowledged, rejected, or unconfirmed commits through `IProjectionCommitEvidence`.
-- Map any `IRequest` to HTTP with `MapPortia*`; the mapping call is the HTTP opt-in and no longer
-  requires `ICallable`. `ICallable` still gates RPC, queue, and MCP ingress.
-- Report a retryable dependency outage with `RequestError.Unavailable`. The new
-  `RequestErrorKind.Unavailable` maps to HTTP 503 and the telemetry error-kind label `unavailable`;
-  exhaustive switches over `RequestErrorKind` need a new arm.
-- Generated OpenAPI documents list a 503 response on every Portia operation.
-- Cassie repositories create standard ADO.NET commands. Accounts exercises the same API and
-  worker with Fitz KV or PostgreSQL balance storage.
+  Replace `Cntryl.Portia.Mcp.Testing`, `Cntryl.Portia.Admin.Mcp.AspNetCore`, and
+  `Cntryl.Portia.Telemetry`, respectively, in direct package references. The assemblies, projects,
+  and directories use the new names as well.
+- Register typed projectors with `AddProjector<TProjector, TStore>` and a factory. Portia resolves
+  one scoped store for the handler and runner. The store owns the write batch and checkpoint, and
+  application handlers can depend on their own write interface.
+- Run `ProjectorScenario.RunAsync<T>` and `ReactorScenario.RunAsync<T>` with the application's
+  registration callback and a fresh seeded history. Bind an explicit tenant for tenant workloads.
+  Projector handlers and their injected readers see the same history. Reactor scenarios record
+  outgoing requests in `SentRequests`. Use `ApplicationFixture` for successive committed updates
+  or a workflow that must execute the receiving handlers.
+- Hosted test providers are opt-in. Register `FitzTestFixture` or `CassieTestFixture` alongside
+  `PortiaXunitFixture` and configure resources for each test. Dispose and restart a host independently
+  of the providers it shares with the other hosts.
+- `MapPortia*` explicitly opts unary and streaming requests into HTTP, including requests that
+  lack `ICallable`. `ICallable` continues to gate RPC, queues, and MCP.
+- `CassieProjectionRepository.CreateCommand` and `CassieProjectionReadSession.CreateCommand`
+  return ADO.NET `DbCommand` with the active transaction.
+- Update `ModelContextProtocol` and `ModelContextProtocol.AspNetCore` to `2.4.1`.
+- Split Accounts into Core and Infrastructure alongside the API and worker. The example has separate
+  unit, provider integration, and functional test projects. CI runs the storage and hosted API and
+  worker suites and uses the renamed test and compiler benchmark projects.
 
 ### Fixed
 
-- Reject repeated typed projector registrations that change the store type or resolver.
-- Allow projection stores to commit source evidence with their checkpoint so Portia verifies the
-  resume record before opening a write batch. Fitz looks up a single record for this check.
-- Verify the requested account's source evidence before serving a projected balance.
+- Reject repeated typed projector registrations that change the store type or resolver. Fitz
+  invalidates borrowed transactions when their batch finishes. Portia owns commit, rollback, and
+  disposal.
+- PORTIA100 recognizes direct ADO.NET data sources and Fitz KV clients among projector effect
+  dependencies, including inherited or implemented dependency types. The application boundary
+  analyzer recognizes the renamed Operations ASP.NET Core assembly.
+- Generated HTTP responses distinguish an unknown event-stream commit with problem type
+  `urn:portia:problem:commit-outcome-unknown`. MCP tools return `CommitOutcomeUnknown` in
+  `portia/error` metadata. Reconcile the original business operation before repeating it.
+- Accounts verifies the requested account's opening and latest events and checks that account's
+  stream tail. Its balance stays available while another account's projection is behind. The API
+  still reports `503` for the requested account when its balance is behind or its history has
+  changed. Replacement projection cutover uses tenant-wide processor progress.
+- In-memory projection batches match the runtime store lifetime. Hosted test teardown holds provider
+  resources until the application entry point exits, and outcome waits report the last observation
+  when they time out.
+
+### Removed
+
+- Remove `RequestScenario`, its request and stream expectation DSL, and the PORTIA107 analyzer.
+  Migrate these tests to `ApplicationFixture` and ordinary assertions.
+- Remove `StoreFixture`, the public `TestProcessorRunner` and its options and result types,
+  and the public scenario entry points that took an already constructed projector or reactor.
+  `ProjectorScenario.Store`, `ReactorScenario.Requests`, and
+  `ReactorScenario.RunFromCheckpointAsync` are retired. Use registered scenarios or the shared
+  application fixture and the application's repository to observe effects.
+- Remove `PortiaTestOptions`, `PortiaTestCassie`, `ManagedTestEndpoints`, and provider restart and
+  database creation methods on the generic fixture types. Use `TestResources` and the provider
+  fixtures and handles.
+- Remove `IProjector.Store` and the store-inferred `AddProjector<TProjector>` registration.
+  Register a typed store explicitly and pass that store when registering manual dispatch.
+
+### Documentation
+
+- Expand the unit, integration, and functional testing guides and the Accounts walkthrough.
+- Record the settled Fitz queue acceptance and at-least-once reactor replay guarantees, with the
+  application responsibilities reviewers should verify.
 
 ## 0.18.2
 
