@@ -91,6 +91,7 @@ SSE-KMS headers and metadata and stores the objects without SSE-KMS encryption. 
 `CopySource` slashes before signing because this Sqrzl version parses literal slashes; the production adapter retains
 the AWS SDK's encoded header. Locally, start `docker compose up -d sqrzl` and run the storage integration tests with
 `PORTIA_S3_TEST_ENDPOINT=http://127.0.0.1:9000`, then stop the service with `docker compose down --volumes`.
+Set `SQRZL_TEST_IMAGE` before starting Compose to use a different Sqrzl image.
 
 ## Azure Blob Storage
 

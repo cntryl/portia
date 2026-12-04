@@ -3,7 +3,7 @@
 `Cntryl.Portia.Fitz` supplies event storage, KV-backed projection and checkpoint stores, and
 request transports. Use the client versions declared in [Directory.Packages.props](../Directory.Packages.props)
 with a compatible Wire 3 broker. Local integration, example, benchmark, and crash-durability
-fixtures use `ghcr.io/cntryl/fitz:latest`.
+fixtures use `ghcr.io/cntryl/fitz:latest` by default. Set `FITZ_TEST_IMAGE` to use a different image.
 
 See [application setup](application-setup.md) for registration and worker hosting.
 Broker storage and protocol upgrades follow the [broker migration guide](https://github.com/cntryl/fitz/blob/main/docs/operations/migration-guide.md).
