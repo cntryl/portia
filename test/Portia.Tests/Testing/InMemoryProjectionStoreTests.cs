@@ -5,6 +5,26 @@ public sealed class InMemoryProjectionStoreTests
 {
     static readonly EventStreamPattern Pattern = EventStreamPattern.ForPattern("test", "projectors");
 
+    /// <summary>An abandoned batch cannot advance a checkpoint even when no other writer has advanced it.</summary>
+    [Fact]
+    public async Task ShouldRejectCommitGivenDisposedBatch()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = new InMemoryProjectionStore();
+        var identity = new CheckpointIdentity("projector", Pattern);
+        var batch = await store.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), ct);
+        await batch.DisposeAsync();
+
+        // Act
+        var error = await Record.ExceptionAsync(() =>
+            batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("abandoned")), ct).AsTask());
+
+        // Assert
+        _ = Assert.IsType<ObjectDisposedException>(error);
+        Assert.Equal(ProjectionCheckpoint.Start, await store.LoadCheckpointAsync(identity, ct));
+    }
+
     /// <summary>A batch begun from a checkpoint another batch has since advanced cannot commit.</summary>
     [Fact]
     public async Task ShouldRejectCommitGivenStaleBatch()

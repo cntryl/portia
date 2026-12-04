@@ -36,12 +36,20 @@ public class InMemoryProjectionStore : IProjectionStore
     sealed class Batch(InMemoryProjectionStore store, CheckpointIdentity identity, ProjectionCheckpoint expected)
         : IProjectionBatch
     {
+        bool _disposed;
+        bool _committed;
+
         public ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
         {
             ct.ThrowIfCancellationRequested();
 
             lock (store._gate)
             {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+
+                if (_committed)
+                    throw new InvalidOperationException("This projection batch has already committed.");
+
                 if (store._checkpoints.GetValueOrDefault(identity, ProjectionCheckpoint.Start) != expected)
                 {
                     throw new ProjectionConcurrencyException(
@@ -49,11 +57,18 @@ public class InMemoryProjectionStore : IProjectionStore
                 }
 
                 store._checkpoints[identity] = checkpoint;
+                _committed = true;
             }
 
             return ValueTask.CompletedTask;
         }
 
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public ValueTask DisposeAsync()
+        {
+            lock (store._gate)
+                _disposed = true;
+
+            return ValueTask.CompletedTask;
+        }
     }
 }

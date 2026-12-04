@@ -6,6 +6,24 @@ namespace Cntryl.Portia;
 /// <summary>Verifies bounded source-progress observations without replaying business payloads.</summary>
 public sealed class FitzEventStoreProgressTests
 {
+    /// <summary>A source evidence check requests one physical record, even when more records follow.</summary>
+    [Fact]
+    public async Task ShouldRequestOneRecordGivenSourceEvidenceLookup()
+    {
+        // Arrange
+        var stream = new EventStreamAddress("tenant", "orders", "one");
+        var client = new ProgressClient(Page(true, Item(12, 20, 25)));
+        var ev = DomainEventSeed.Attach(new UserCreated(Uuid.CreateVersion4()), Uuid.CreateVersion4(), 13);
+        IDomainEventReader store = new FitzEventStore(client, new FixedEventSerializer(ev));
+
+        // Act
+        var record = await store.ReadRecordAsync(stream, 12, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal((stream.ToString(), 12UL, 1UL), Assert.Single(client.Reads));
+        Assert.Same(ev, record?.Event);
+    }
+
     /// <summary>Fitz orders bound cursors by their positions rather than their text.</summary>
     [Fact]
     public void ShouldComparePositionsGivenBoundCursors()
@@ -673,6 +691,13 @@ public sealed class FitzEventStoreProgressTests
 
         public DomainEvent Deserialize(ReadOnlyMemory<byte> data) =>
             throw new InvalidOperationException("A progress probe must not deserialize events.");
+    }
+
+    sealed class FixedEventSerializer(DomainEvent ev) : IDomainEventSerializer
+    {
+        public ReadOnlyMemory<byte> Serialize(DomainEvent value) => throw new NotSupportedException();
+
+        public DomainEvent Deserialize(ReadOnlyMemory<byte> data) => ev;
     }
 
     sealed class ProgressClient(

@@ -221,23 +221,25 @@ application's projector registration and assert the resulting read model.
 ```csharp
 // Arrange
 var accounts = new InMemoryAccountRepository();
-await using var app = new ApplicationFixture(portia =>
-{
-    portia.Services.AddSingleton<IAccountReadRepository>(accounts);
-    portia.Services.AddSingleton(accounts);
-    portia.AddAccountsFeature(tenant, configuration).AddAccountProjection<InMemoryAccountRepository>();
-});
 var scenario = new ProjectorScenario(tenant)
     .Given(accountId, new AccountOpened(500), new FundsDeposited(125));
+var identity = new CheckpointIdentity(AccountFeature.ProjectorName,
+    EventStreamPattern.ForPattern(tenant.Value, AccountFeature.StreamArea));
 
 // Act
-await scenario.RunAsync<AccountProjector>(app.Services, ct);
+await scenario.RunAsync<AccountProjector>(portia =>
+{
+    portia.Services.AddSingleton(accounts);
+    portia.AddAccountProjection<InMemoryAccountRepository>();
+}, ct);
 
 // Assert
 Assert.Equal(new AccountReadModel(accountId, 625), (await accounts.GetAsync(tenant, accountId, ct)).Value);
+Assert.NotEqual(ProjectionCheckpoint.Start, await accounts.LoadCheckpointAsync(identity, ct));
 ```
 
-Each scenario runs once. Events given for the same aggregate ID receive successive versions,
+The runner and any injected event reader share the scenario's synthetic history. Each scenario
+runs once. Events given for the same aggregate ID receive successive versions,
 including across interleaved `Given` calls. Use a fresh test repository for synthetic history.
 To exercise two committed updates, dispatch real commands with a processor drain between them.
 

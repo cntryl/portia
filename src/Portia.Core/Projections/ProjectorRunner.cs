@@ -60,6 +60,7 @@ public sealed class ProjectorRunner(IDomainEventReader reader)
         var startingCheckpoint = checkpoint;
         var batchSize = projector.IsBatch ? options.MaxBatchSize : 1;
         var identity = new CheckpointIdentity(projector.Name, projector.Pattern, options.RebuildId);
+        await VerifyResumeAsync(projector.Store, identity, checkpoint, ct).ConfigureAwait(false);
         var records = new List<DomainEventRecord>(Math.Min(batchSize, options.MaxEventsPerPass));
         var processed = 0;
         var budgetExhausted = false;
@@ -116,6 +117,32 @@ public sealed class ProjectorRunner(IDomainEventReader reader)
         }
     }
 
+    async ValueTask VerifyResumeAsync(
+        IProjectionStore store,
+        CheckpointIdentity identity,
+        ProjectionCheckpoint checkpoint,
+        CancellationToken ct
+    )
+    {
+        ct.ThrowIfCancellationRequested();
+
+        if (checkpoint == ProjectionCheckpoint.Start || store is not IProjectionSourceStore sourceStore)
+            return;
+
+        try
+        {
+            var source = await sourceStore.ReadCheckpointSourceAsync(new ProjectionBatchContext(identity, checkpoint), ct)
+                .ConfigureAwait(false);
+
+            if (source is null || !await source.MatchesAsync(_reader, ct).ConfigureAwait(false))
+                throw new InvalidOperationException("The projection checkpoint's source record is missing or has changed. Rebuild from retained history.");
+        }
+        catch (Exception error) when (error is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            throw new ProcessorFailureException(identity, checkpoint, ProcessorFailureStage.Reading, innerException: error);
+        }
+    }
+
     static async ValueTask<ProjectionCheckpoint> CommitAsync(
         OperationalSession? session,
         Projector projector,
@@ -155,6 +182,8 @@ public sealed class ProjectorRunner(IDomainEventReader reader)
             if (!result.IsSuccess)
                 throw new ProcessorFailureException(identity, checkpoint, stage, first, last, error: result.Error);
 
+            if (projector.Store is IProjectionSourceStore sourceStore)
+                await sourceStore.StageCheckpointSourceAsync(DomainEventPosition.FromRecord(last), ct).ConfigureAwait(false);
 
             stage = ProcessorFailureStage.Committing;
             await batch.CommitAsync(nextCheckpoint, ct).ConfigureAwait(false);

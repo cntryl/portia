@@ -16,13 +16,22 @@ if (!generatedCatalog.TryResolve("smoke.catalog.changed", 1, out var catalogEven
 
 var scenario = new ProjectorScenario().Given(new SmokeCatalogChanged(), new SmokeCatalogConfirmed());
 var source = EventStreamPattern.ForPattern("smoke", "catalog");
+var smokeProjector = new SmokeProjector();
+void AddSmokeProjection(PortiaBuilder portia)
+{
+    _ = portia.Services.AddSingleton<IProjectionStore>(new InMemoryProjectionStore());
+    _ = portia.Services.AddSingleton(smokeProjector);
+    _ = portia.AddProjector<SmokeProjector, IProjectionStore>("SmokeProjector", source,
+        static (_, provider) => provider.GetRequiredService<SmokeProjector>());
+}
+
 var builder = WebApplication.CreateSlimBuilder(args);
-builder.Services.AddSingleton<IProjectionStore>(new InMemoryProjectionStore());
-_ = builder.Services.AddSingleton<SmokeProjector>();
 builder.WebHost.UseUrls("http://127.0.0.1:0");
 _ = builder.Services.AddSingleton<SmokeGuardProbe>();
 _ = builder.Services.AddSingleton<SmokeContinuationProbe>();
-_ = builder.Services.AddPortia().ConfigureJson(options =>
+var portia = builder.Services.AddPortia();
+AddSmokeProjection(portia);
+_ = portia.ConfigureJson(options =>
     {
         options.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
         options.TypeInfoResolver = PortiaJsonMetadata.Resolver.WithAddedModifier(static info =>
@@ -41,8 +50,6 @@ _ = builder.Services.AddPortia().ConfigureJson(options =>
             ? typeof(string[])
             : type == typeof(SmokeCount) ? typeof(int) : null;
     })
-    .AddProjector<SmokeProjector, IProjectionStore>("SmokeProjector", source,
-        static (_, provider) => provider.GetRequiredService<SmokeProjector>())
     .AddRequestHandler<SmokeRequestHandler>()
     .AddRequestHandler<SmokeExternalHandler>()
     .AddRequestHandler<SmokeUploadHandler>()
@@ -65,7 +72,7 @@ using (var scope = app.Services.CreateScope())
     if (registration.ProjectorType != typeof(SmokeProjector) || projector.Name != "SmokeProjector")
         throw new InvalidOperationException("Native projector registration lost its application type or name.");
 
-    await scenario.RunAsync<SmokeProjector>(app.Services);
+    await scenario.RunAsync<SmokeProjector>(AddSmokeProjection);
 
     if (scope.ServiceProvider.GetRequiredService<SmokeProjector>().Events != "OC")
         throw new InvalidOperationException("Native typed dispatch lost event order.");

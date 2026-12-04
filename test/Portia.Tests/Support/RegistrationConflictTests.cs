@@ -422,6 +422,49 @@ public sealed class RegistrationConflictTests
         _ = builder.AddProjector<RepeatedProjector, InMemoryProjectionStore>("repeated",
             EventStreamPattern.ForPattern("test", "repeated"), (store, _) => new RepeatedProjector(store, label));
 
+    /// <summary>Changing the default store type conflicts even when the projector factory is the same.</summary>
+    [Fact]
+    public void ShouldRejectRegistrationGivenDifferentDefaultStoreType()
+    {
+        // Arrange
+        var builder = new ServiceCollection().AddPortia();
+        var pattern = EventStreamPattern.ForPattern("test", "repeated");
+        Func<InMemoryProjectionStore, IServiceProvider, RepeatedProjector> create =
+            static (store, _) => new RepeatedProjector(store, "same factory");
+        _ = builder.AddProjector("repeated", pattern, create);
+
+        // Act
+        var error = Record.Exception(() =>
+            builder.AddProjector<RepeatedProjector, AlternativeProjectionStore>("repeated", pattern, create));
+
+        // Assert
+        Assert.Contains("Conflicting workload registration",
+            Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>Two distinct named store bindings from the same resolver call site conflict.</summary>
+    [Fact]
+    public void ShouldRejectRegistrationGivenDifferentCapturedStoreKey()
+    {
+        // Arrange
+        var builder = new ServiceCollection().AddPortia();
+        AddNamedStore("primary");
+
+        // Act
+        var error = Record.Exception(() => AddNamedStore("secondary"));
+
+        // Assert
+        Assert.Contains("Conflicting workload registration",
+            Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+
+        void AddNamedStore(string key) => _ = builder.AddProjector<RepeatedProjector, InMemoryProjectionStore>(
+            "repeated", EventStreamPattern.ForPattern("test", "repeated"),
+            static (store, _) => new RepeatedProjector(store, "named"),
+            resolveStore: services => services.GetRequiredKeyedService<InMemoryProjectionStore>(key));
+    }
+
+    sealed class AlternativeProjectionStore : InMemoryProjectionStore;
+
     static RequestTransportRegistration Transport(
         string operation = "execute",
         string discriminator = "transport-conflict"

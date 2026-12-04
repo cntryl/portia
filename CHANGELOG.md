@@ -16,7 +16,9 @@ alerts are as breaking to change as an API.
   `ApplicationFixture` and an explicit actor. Use ordinary test assertions on returned results
   and application state. This replaces the request assertion DSL and retires PORTIA107.
 - Run a registered projector or reactor once against a synthetic history, with an explicit tenant
-  for tenant workloads. Use `ApplicationFixture.RunUntilIdleAsync` for successive committed updates.
+  for tenant workloads. Pass the application registration callback so the runner and injected event
+  readers see the same history. Use `ApplicationFixture.RunUntilIdleAsync` for successive committed
+  updates.
 - Opt into `Cntryl.Portia.Testing.Fitz` or `Cntryl.Portia.Testing.Cassie` for provider fixtures.
   `FitzTestFixture.CreateApplicationAsync` supplies a ready SDK client and isolated broker.
   `CassieTestFixture.CreateDatabaseAsync` supplies initialized Cassie storage. Both supply in-memory
@@ -35,6 +37,13 @@ alerts are as breaking to change as an API.
 - Generated OpenAPI documents list a 503 response on every Portia operation.
 - Cassie repositories create standard ADO.NET commands. Accounts exercises the same API and
   worker with Fitz KV or PostgreSQL balance storage.
+
+### Fixed
+
+- Reject repeated typed projector registrations that change the store type or resolver.
+- Allow projection stores to commit source evidence with their checkpoint so Portia verifies the
+  resume record before opening a write batch. Fitz looks up a single record for this check.
+- Verify the requested account's source evidence before serving a projected balance.
 
 ## 0.18.2
 

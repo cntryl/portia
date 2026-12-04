@@ -36,7 +36,7 @@ public static class AccountFeature
     public static PortiaBuilder AddAccountProjection<TStore>(this PortiaBuilder builder, string? generation = null)
         where TStore : class, IAccountProjectionRepository, IProjectionStore =>
         builder.AddProjector<AccountProjector, TStore>(ProjectorName, EventStreamPattern.ForTenant(StreamArea),
-            static (store, services) => new AccountProjector(store, services.GetRequiredService<IDomainEventReader>()),
+            static (store, _) => new AccountProjector(store),
             generation is null ? null : options => options.Processing = new ProjectionRunOptions { RebuildId = generation });
 }
 

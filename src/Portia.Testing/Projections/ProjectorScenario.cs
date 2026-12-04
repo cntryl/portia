@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Cntryl.Portia.Testing;
 
@@ -58,40 +59,58 @@ public sealed class ProjectorScenario
         return this;
     }
 
-    /// <summary>Processes the given events using the application's registered projector.</summary>
+    /// <summary>Processes the given events using the application's registration and an isolated event store.</summary>
     /// <typeparam name="T">The application projector type.</typeparam>
-    /// <param name="services">The application services containing the projector registration.</param>
+    /// <param name="configure">Registers the application projector and its dependencies.</param>
     /// <param name="ct">A token that can cancel the run.</param>
     /// <returns>A task that completes when the projected data is committed.</returns>
-    public async Task RunAsync<T>(IServiceProvider services, CancellationToken ct = default)
+    public async Task RunAsync<T>(Action<PortiaBuilder> configure, CancellationToken ct = default)
         where T : class, IProjector
     {
-        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configure);
+        ct.ThrowIfCancellationRequested();
+        var store = new InMemoryEventStore();
+        await using var fixture = new ApplicationFixture(builder =>
+        {
+            configure(builder);
+            builder.Services.RemoveAll<IEventStore>();
+            builder.Services.RemoveAll<IDomainEventReader>();
+            builder.Services.RemoveAll<IDomainEventWriter>();
+            _ = builder.Services.AddSingleton<IEventStore>(store);
+            _ = builder.Services.AddSingleton<IDomainEventReader>(store);
+            _ = builder.Services.AddSingleton<IDomainEventWriter>(store);
+        });
+        var services = fixture.Services;
         var registration = services.GetServices<WorkloadRegistration>()
             .SingleOrDefault(candidate => candidate.ComponentType == typeof(T));
 
         if (registration?.Descriptor is not ProjectorRegistration descriptor)
             throw new InvalidOperationException($"Register {typeof(T).Name} with AddProjector before running this scenario.");
 
-        await using var scope = services.CreateAsyncScope();
-        var provider = scope.ServiceProvider;
-        _history.Bind(provider, registration);
-        await RunCoreAsync(descriptor.Resolve(provider), registration.Processing, ct).ConfigureAwait(false);
+        _history.Bind(services, registration);
+        await RunCoreAsync(descriptor.Resolve(services), registration.Processing, store, ct).ConfigureAwait(false);
     }
 
     internal async Task RunAsync(Projector projector, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(projector);
+        ct.ThrowIfCancellationRequested();
 
         if (projector.Pattern.IsTenantTemplate)
             projector.BindWorkload(_history.Workload(projector.Name), null);
 
-        await RunCoreAsync(projector, null, ct).ConfigureAwait(false);
+        await RunCoreAsync(projector, null, new InMemoryEventStore(), ct).ConfigureAwait(false);
     }
 
     // The run is consumed only once composition and tenant binding succeeded.
-    async Task RunCoreAsync(Projector projector, ProjectionRunOptions? options, CancellationToken ct)
+    async Task RunCoreAsync(
+        Projector projector,
+        ProjectionRunOptions? options,
+        InMemoryEventStore store,
+        CancellationToken ct
+    )
     {
+        ct.ThrowIfCancellationRequested();
         _history.BeginRun();
         var identity = new CheckpointIdentity(projector.Name, projector.Pattern, options?.RebuildId);
         var checkpoint = await projector.Store.LoadCheckpointAsync(identity, ct).ConfigureAwait(false);
@@ -99,7 +118,7 @@ public sealed class ProjectorScenario
         if (checkpoint != ProjectionCheckpoint.Start)
             throw new InvalidOperationException($"Projector '{projector.Name}' has existing progress. Use a fresh repository for synthetic history.");
 
-        var store = await _history.ToStoreAsync(projector.Pattern, ct).ConfigureAwait(false);
+        await _history.SeedAsync(store, projector.Pattern, ct).ConfigureAwait(false);
         var runner = new ProjectorRunner(store);
 
         while (true)

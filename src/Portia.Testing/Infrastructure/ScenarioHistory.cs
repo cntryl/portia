@@ -93,6 +93,12 @@ sealed class ScenarioHistory
     public async ValueTask<InMemoryEventStore> ToStoreAsync(EventStreamPattern pattern, CancellationToken ct)
     {
         var store = new InMemoryEventStore();
+        await SeedAsync(store, pattern, ct).ConfigureAwait(false);
+        return store;
+    }
+
+    public async ValueTask SeedAsync(InMemoryEventStore store, EventStreamPattern pattern, CancellationToken ct)
+    {
         Dictionary<EventStreamAddress, ulong> positions = [];
 
         foreach (var (ev, resource) in _events)
@@ -110,7 +116,5 @@ sealed class ScenarioHistory
             await store.AppendAsync(stream, position, [ev], ct).ConfigureAwait(false);
             positions[stream] = position + 1;
         }
-
-        return store;
     }
 }

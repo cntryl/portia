@@ -1,6 +1,7 @@
 #nullable enable
 Cntryl.Portia.FitzKvProjectionStore.ReadCheckpointAsync(Cntryl.Fitz.IKvTransaction! transaction, Cntryl.Portia.CheckpointIdentity! identity, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ProjectionCheckpoint>
 Cntryl.Portia.FitzEventStore.GetTailCursorAsync(Cntryl.Portia.EventStreamPattern! pattern, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.EventCursor>
+Cntryl.Portia.FitzEventStore.ReadRecordAsync(Cntryl.Portia.EventStreamAddress! stream, ulong offset, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.DomainEventRecord?>
 Cntryl.Portia.FitzEventStore.FitzEventStore(Cntryl.Fitz.IStreamClient! streams, Cntryl.Portia.IDomainEventSerializer! serializer, Microsoft.Extensions.Logging.ILogger<Cntryl.Portia.FitzEventStore!>? logger, System.TimeProvider! timeProvider) -> void
 Cntryl.Portia.Testing.InMemoryRpcClient.InMemoryRpcClient(System.TimeProvider! timeProvider) -> void
 Cntryl.Portia.FleetRunOptions.MaxAcquisitionsPerReconciliation.get -> int

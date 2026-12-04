@@ -39,5 +39,6 @@ public sealed record AccountReadModel(Uuid AccountId, long BalanceCents);
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web,
     PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
 [JsonSerializable(typeof(AccountReadModel))]
-[JsonSerializable(typeof(AccountProjectionSource))]
+[JsonSerializable(typeof(DomainEventPosition))]
+[JsonSerializable(typeof(AccountProjectionHistory))]
 public sealed partial class AccountsJsonContext : JsonSerializerContext;

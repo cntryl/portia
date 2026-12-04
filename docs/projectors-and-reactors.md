@@ -144,6 +144,13 @@ Manual implementations can override `ProjectEventAsync` / `ProjectBatchAsync`, o
 
 ## Results and failure recovery
 
+If a source can reuse offsets after a destructive operation, a projection store can implement
+`IProjectionSourceStore`. Portia stages the final source record's identity with the model and
+checkpoint in each batch. Before resuming a pass it checks that record once, before opening a
+write batch. Missing or changed evidence prevents the pass from advancing. The check covers the
+resume record. A query that depends on a particular resource can verify its own source evidence,
+as the Accounts balance query does.
+
 Return `Result.Success` only after the handler's work succeeds. Return a failed `Result` with
 `RequestError.IsTransient = true` when retrying may succeed. A permanent result faults the hosted
 worker immediately. Transient results and unclassified exceptions use the workload's bounded

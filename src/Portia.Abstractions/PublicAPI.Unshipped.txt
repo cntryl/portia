@@ -76,3 +76,25 @@ Cntryl.Portia.ProjectionCommitOutcome
 Cntryl.Portia.ProjectionCommitOutcome.NotCommitted = 0 -> Cntryl.Portia.ProjectionCommitOutcome
 Cntryl.Portia.ProjectionCommitOutcome.Committed = 1 -> Cntryl.Portia.ProjectionCommitOutcome
 Cntryl.Portia.ProjectionCommitOutcome.Unconfirmed = 2 -> Cntryl.Portia.ProjectionCommitOutcome
+Cntryl.Portia.DomainEventPosition
+Cntryl.Portia.DomainEventPosition.<Clone>$() -> Cntryl.Portia.DomainEventPosition!
+Cntryl.Portia.DomainEventPosition.Equals(Cntryl.Portia.DomainEventPosition? other) -> bool
+Cntryl.Portia.DomainEventPosition.DomainEventPosition(Cntryl.Portia.EventStreamAddress! Stream, ulong Offset, Cntryl.Portia.Uuid EventId) -> void
+Cntryl.Portia.DomainEventPosition.Deconstruct(out Cntryl.Portia.EventStreamAddress! Stream, out ulong Offset, out Cntryl.Portia.Uuid EventId) -> void
+Cntryl.Portia.DomainEventPosition.EventId.get -> Cntryl.Portia.Uuid
+Cntryl.Portia.DomainEventPosition.EventId.init -> void
+Cntryl.Portia.DomainEventPosition.MatchesAsync(Cntryl.Portia.IDomainEventReader! reader, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<bool>
+Cntryl.Portia.DomainEventPosition.Offset.get -> ulong
+Cntryl.Portia.DomainEventPosition.Offset.init -> void
+Cntryl.Portia.DomainEventPosition.Stream.get -> Cntryl.Portia.EventStreamAddress!
+Cntryl.Portia.DomainEventPosition.Stream.init -> void
+override Cntryl.Portia.DomainEventPosition.Equals(object? obj) -> bool
+override Cntryl.Portia.DomainEventPosition.GetHashCode() -> int
+override Cntryl.Portia.DomainEventPosition.ToString() -> string!
+static Cntryl.Portia.DomainEventPosition.FromRecord(Cntryl.Portia.DomainEventRecord! record) -> Cntryl.Portia.DomainEventPosition!
+static Cntryl.Portia.DomainEventPosition.operator !=(Cntryl.Portia.DomainEventPosition? left, Cntryl.Portia.DomainEventPosition? right) -> bool
+static Cntryl.Portia.DomainEventPosition.operator ==(Cntryl.Portia.DomainEventPosition? left, Cntryl.Portia.DomainEventPosition? right) -> bool
+Cntryl.Portia.IDomainEventReader.ReadRecordAsync(Cntryl.Portia.EventStreamAddress! stream, ulong offset, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.DomainEventRecord?>
+Cntryl.Portia.IProjectionSourceStore
+Cntryl.Portia.IProjectionSourceStore.ReadCheckpointSourceAsync(Cntryl.Portia.ProjectionBatchContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.DomainEventPosition?>
+Cntryl.Portia.IProjectionSourceStore.StageCheckpointSourceAsync(Cntryl.Portia.DomainEventPosition! source, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask

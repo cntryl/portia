@@ -30,25 +30,26 @@ public sealed class PostgresProjectionTests
 
         var id = Uuid.CreateVersion4();
         var repository = new PostgresAccountRepository(source);
-
-        // Act
+        var batch = await repository.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct);
         Exception? error;
-        ProjectionCommitOutcome outcome;
 
-        await using (var batch = await repository.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct))
+        await using (batch)
         {
-            await repository.SaveAsync(new AccountReadModel(id, 500), SourceFor(id), ct);
+            await repository.SaveAsync(new AccountReadModel(id, 500), HistoryFor(id), ct);
+            await repository.StageCheckpointSourceAsync(SourceFor(id), ct);
+
+            // Act
             error = await Record.ExceptionAsync(() => batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("reject")), ct).AsTask());
-            outcome = ((IProjectionCommitEvidence)batch).CommitOutcome;
         }
 
         // Assert
         Assert.Equal(PostgresErrorCodes.CheckViolation, Assert.IsType<PostgresException>(error).SqlState);
-        Assert.Equal(ProjectionCommitOutcome.NotCommitted, outcome);
+        Assert.Equal(ProjectionCommitOutcome.NotCommitted, ((IProjectionCommitEvidence)batch).CommitOutcome);
         Assert.Equal(ProjectionCheckpoint.Start, await repository.LoadCheckpointAsync(Identity, ct));
         var snapshot = (await repository.ReadAsync(Identity, id, ct)).Value;
         Assert.Null(snapshot.Balance);
         Assert.Null(snapshot.Source);
+        Assert.Null(snapshot.History);
     }
 
     /// <summary>The PostgreSQL adapter passes the same projection contract as Portia's built-in stores.</summary>
@@ -97,12 +98,12 @@ public sealed class PostgresProjectionTests
         // Act
         var error = await Record.ExceptionAsync(() => app.RunUntilIdleAsync([Tenant], ct).AsTask());
         await app.RunUntilIdleAsync([Tenant], ct);
-        var account = await app.SendAsync(new GetAccount(Tenant, id), RequestActor.System, ct);
 
         // Assert
         var diagnostic = Assert.IsType<ProcessorFailureException>(error);
         Assert.Equal(ProcessorFailureStage.Committing, diagnostic.Stage);
         Assert.True(diagnostic.CommitOutcomeUnknown);
+        var account = await app.SendAsync(new GetAccount(Tenant, id), RequestActor.System, ct);
         Assert.Equal(new AccountReadModel(id, 625), account.Value);
     }
 
@@ -125,18 +126,17 @@ public sealed class PostgresProjectionTests
         Assert.True(opened.IsSuccess);
         var events = app.Services.GetRequiredService<IDomainEventReader>();
         var checkpoint = new ProjectionCheckpoint(await events.GetTailCursorAsync(Identity.Pattern, ct));
-        var wrongHistory = SourceFor(id);
+        var wrongSource = SourceFor(id);
+        var history = HistoryFor(id);
         var repository = new PostgresAccountRepository(source);
         await using (var batch = await repository.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct))
         {
-            await repository.SaveAsync(new AccountReadModel(id, 900), wrongHistory, ct);
-            await batch.CommitAsync(checkpoint, ct);
-        }
+            await repository.SaveAsync(new AccountReadModel(id, 900), history, ct);
 
-        if (!hasEvidence)
-        {
-            await using var remove = source.CreateCommand("DELETE FROM accounts_balance_source");
-            _ = await remove.ExecuteNonQueryAsync(ct);
+            if (hasEvidence)
+                await repository.StageCheckpointSourceAsync(wrongSource, ct);
+
+            await batch.CommitAsync(checkpoint, ct);
         }
 
         Assert.True((await app.SendAsync(new DepositFunds(Tenant, id, 125, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
@@ -145,11 +145,14 @@ public sealed class PostgresProjectionTests
         var error = await Record.ExceptionAsync(() => app.RunUntilIdleAsync([Tenant], ct).AsTask());
 
         // Assert
-        Assert.Equal(ProcessorFailureStage.Handling, Assert.IsType<ProcessorFailureException>(error).Stage);
+        var failure = Assert.IsType<ProcessorFailureException>(error);
+        Assert.Equal(ProcessorFailureStage.Reading, failure.Stage);
+        Assert.Contains("source record is missing or has changed", failure.InnerException?.Message, StringComparison.Ordinal);
         var snapshot = (await repository.ReadAsync(Identity, id, ct)).Value;
         Assert.Equal(checkpoint, snapshot.Checkpoint);
         Assert.Equal(new AccountReadModel(id, 900), snapshot.Balance);
-        Assert.Equal(hasEvidence ? wrongHistory : null, snapshot.Source);
+        Assert.Equal(hasEvidence ? wrongSource : null, snapshot.Source);
+        Assert.Equal(history, snapshot.History);
     }
 
     /// <summary>A persisted cursor with an incompatible type cannot restart a live projection from its origin.</summary>
@@ -166,7 +169,7 @@ public sealed class PostgresProjectionTests
 
         await using (var batch = await repository.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct))
         {
-            await repository.SaveAsync(new AccountReadModel(id, 500), SourceFor(id), ct);
+            await repository.SaveAsync(new AccountReadModel(id, 500), HistoryFor(id), ct);
             await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("7")), ct);
         }
 
@@ -182,8 +185,14 @@ public sealed class PostgresProjectionTests
         Assert.Equal(500L, await balance.ExecuteScalarAsync(ct));
     }
 
-    static AccountProjectionSource SourceFor(Uuid account) =>
+    static DomainEventPosition SourceFor(Uuid account) =>
         new(new EventStreamAddress(Tenant.Value, AccountFeature.StreamArea, account.ToString()), 0, Uuid.CreateVersion4());
+
+    static AccountProjectionHistory HistoryFor(Uuid account)
+    {
+        var source = SourceFor(account);
+        return new AccountProjectionHistory(source, source);
+    }
 
     sealed class ProjectionProbe(NpgsqlDataSource source) : IProjectionStoreConformanceProbe
     {
@@ -195,7 +204,8 @@ public sealed class PostgresProjectionTests
 
         public async ValueTask ResetAsync(CancellationToken ct = default)
         {
-            await using var command = source.CreateCommand("TRUNCATE accounts_balance, accounts_balance_checkpoint, accounts_balance_source");
+            await using var command = source.CreateCommand(
+                "TRUNCATE accounts_balance, accounts_balance_history, accounts_balance_checkpoint, accounts_balance_source");
             _ = await command.ExecuteNonQueryAsync(ct);
         }
 
@@ -219,7 +229,7 @@ public sealed class PostgresProjectionTests
             public ValueTask StageValueAsync(string value, CancellationToken ct = default)
             {
                 labels.Add(value);
-                return _repository.SaveAsync(new AccountReadModel(account, labels.Count - 1), SourceFor(account), ct);
+                return _repository.SaveAsync(new AccountReadModel(account, labels.Count - 1), HistoryFor(account), ct);
             }
 
             public async ValueTask<string?> ReadValueAsync(CheckpointIdentity identity, CancellationToken ct = default)
@@ -266,21 +276,23 @@ public sealed class PostgresProjectionTests
     }
 
     sealed class UnreliableStore(PostgresAccountRepository inner, DropResponse drop)
-        : IProjectionStore, IAccountProjectionRepository
+        : IProjectionSourceStore, IAccountProjectionRepository
     {
-        public ValueTask<AccountReadModel?> GetForUpdateAsync(Uuid accountId, CancellationToken ct) =>
-            inner.GetForUpdateAsync(accountId, ct);
-
-        public ValueTask<(ProjectionCheckpoint Checkpoint, AccountProjectionSource? Source)> GetProgressAsync(
-
-            CheckpointIdentity identity,
-
+        public ValueTask<(AccountReadModel? Balance, AccountProjectionHistory? History)> GetForUpdateAsync(
+            Uuid accountId,
             CancellationToken ct
+        ) => inner.GetForUpdateAsync(accountId, ct);
 
-        ) => inner.GetProgressAsync(identity, ct);
+        public ValueTask<DomainEventPosition?> ReadCheckpointSourceAsync(
+            ProjectionBatchContext context,
+            CancellationToken ct
+        ) => inner.ReadCheckpointSourceAsync(context, ct);
 
-        public ValueTask SaveAsync(AccountReadModel account, AccountProjectionSource source, CancellationToken ct) =>
-            inner.SaveAsync(account, source, ct);
+        public ValueTask StageCheckpointSourceAsync(DomainEventPosition source, CancellationToken ct) =>
+            inner.StageCheckpointSourceAsync(source, ct);
+
+        public ValueTask SaveAsync(AccountReadModel account, AccountProjectionHistory history, CancellationToken ct) =>
+            inner.SaveAsync(account, history, ct);
 
         public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(CheckpointIdentity identity, CancellationToken ct = default) =>
             inner.LoadCheckpointAsync(identity, ct);

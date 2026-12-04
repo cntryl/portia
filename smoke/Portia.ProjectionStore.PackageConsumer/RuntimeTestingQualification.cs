@@ -64,14 +64,11 @@ static class RuntimeTestingQualification
         var events = Enumerable.Range(1, 4097).Select(index => (DomainEvent)new ConformanceEvent((ulong)index)).ToArray();
         var projector = new ProbeProjector(new InMemoryProjectionStore());
         var projection = new ProjectorScenario().Given(id, events);
-        await using (var app = new ApplicationFixture(builder =>
-                     {
-                         builder.Services.AddSingleton(projector);
-                         builder.AddProjector<ProbeProjector>("probe", WorkloadScope.Global);
-                     }))
+        await projection.RunAsync<ProbeProjector>(builder =>
         {
-            await projection.RunAsync<ProbeProjector>(app.Services);
-        }
+            builder.Services.AddSingleton(projector);
+            builder.AddProjector<ProbeProjector>("probe", WorkloadScope.Global);
+        });
 
         if (projector.Count != 4097)
             throw new InvalidOperationException("Projector scenario did not drain its history.");

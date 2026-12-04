@@ -270,16 +270,26 @@ public sealed class AccountFeatureTests
     {
         // Arrange
         var cancellationToken = TestContext.Current.CancellationToken;
-        var scenario = new ProjectorScenario(Tenant).Given(AccountId, new AccountOpened(500), new FundsDeposited(125));
-        await using var fixture = CreateFixture();
-        var repository = fixture.Services.GetRequiredService<IAccountReadRepository>();
+        var opened = new AccountOpened(500);
+        var deposited = new FundsDeposited(125);
+        var scenario = new ProjectorScenario(Tenant).Given(AccountId, opened, deposited);
+        var accounts = new InMemoryAccountRepository(Tenant, null);
+        var identity = new CheckpointIdentity(AccountFeature.ProjectorName,
+            EventStreamPattern.ForPattern(Tenant.Value, AccountFeature.StreamArea));
 
         // Act
-        await scenario.RunAsync<AccountProjector>(fixture.Services, cancellationToken);
-        var projected = await repository.GetAsync(Tenant, AccountId, cancellationToken);
+        await scenario.RunAsync<AccountProjector>(builder =>
+        {
+            _ = builder.Services.AddSingleton(accounts);
+            _ = builder.AddAccountProjection<InMemoryAccountRepository>();
+        }, cancellationToken);
 
         // Assert
-        Assert.Equal(new AccountReadModel(AccountId, 625), projected.Value);
+        var (balance, history) = await accounts.GetForUpdateAsync(AccountId, cancellationToken);
+        Assert.Equal(new AccountReadModel(AccountId, 625), balance);
+        Assert.Equal(opened.Metadata.EventId, history?.Opening.EventId);
+        Assert.Equal(deposited.Metadata.EventId, history?.Latest.EventId);
+        Assert.NotEqual(ProjectionCheckpoint.Start, await accounts.LoadCheckpointAsync(identity, cancellationToken));
     }
 
     static ApplicationFixture CreateFixture(AccountReadModel? readModel = null, IConfiguration? configuration = null) =>
@@ -306,27 +316,23 @@ public sealed class AccountFeatureTests
         readonly Dictionary<Uuid, AccountReadModel> _accounts = initial is null
             ? []
             : new Dictionary<Uuid, AccountReadModel> { [initial.AccountId] = initial };
+        readonly Dictionary<Uuid, AccountProjectionHistory> _history = [];
 
         public ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct) =>
             ValueTask.FromResult<Result<AccountReadModel>>(tenant == servedTenant && _accounts.TryGetValue(accountId, out var balance)
                 ? balance
                 : RequestError.NotFound("The account was not found."));
 
-        public ValueTask<AccountReadModel?> GetForUpdateAsync(Uuid accountId, CancellationToken ct) =>
-            ValueTask.FromResult(_accounts.GetValueOrDefault(accountId));
-
-        public ValueTask<(ProjectionCheckpoint Checkpoint, AccountProjectionSource? Source)> GetProgressAsync(
-
-            CheckpointIdentity identity,
-
+        public ValueTask<(AccountReadModel? Balance, AccountProjectionHistory? History)> GetForUpdateAsync(
+            Uuid accountId,
             CancellationToken ct
-
         ) =>
-            ValueTask.FromResult<(ProjectionCheckpoint, AccountProjectionSource?)>((ProjectionCheckpoint.Start, null));
+            ValueTask.FromResult((_accounts.GetValueOrDefault(accountId), _history.GetValueOrDefault(accountId)));
 
-        public ValueTask SaveAsync(AccountReadModel account, AccountProjectionSource source, CancellationToken ct)
+        public ValueTask SaveAsync(AccountReadModel account, AccountProjectionHistory history, CancellationToken ct)
         {
             _accounts[account.AccountId] = account;
+            _history[account.AccountId] = history;
             return ValueTask.CompletedTask;
         }
     }

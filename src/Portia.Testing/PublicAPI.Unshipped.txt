@@ -1,6 +1,7 @@
 #nullable enable
 *REMOVED*Cntryl.Portia.Testing.ProjectorScenario.Store.get -> Cntryl.Portia.IProjectionStore!
-Cntryl.Portia.Testing.ProjectorScenario.RunAsync<T>(System.IServiceProvider! services, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+Cntryl.Portia.Testing.ProjectorScenario.RunAsync<T>(System.Action<Cntryl.Portia.PortiaBuilder!>! configure, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+Cntryl.Portia.Testing.InMemoryEventStore.ReadRecordAsync(Cntryl.Portia.EventStreamAddress! stream, ulong offset, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.DomainEventRecord?>
 Cntryl.Portia.Testing.ReactorScenario.RunAsync<T>(System.Action<Cntryl.Portia.PortiaBuilder!>! configure, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 Cntryl.Portia.Testing.InMemoryProjectionStore
 Cntryl.Portia.Testing.InMemoryProjectionStore.InMemoryProjectionStore() -> void

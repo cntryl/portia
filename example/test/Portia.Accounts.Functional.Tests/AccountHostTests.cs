@@ -2,6 +2,8 @@ using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
+using Cntryl.Fitz;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Portia.Accounts.Tests.Support;
 
@@ -179,6 +181,45 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         // Assert
         Assert.Equal(HttpStatusCode.ServiceUnavailable, balance.StatusCode);
         Assert.Equal("true", Assert.Single(balance.Headers.GetValues(ResultHttpExtensions.TransientHeaderName)));
+    }
+
+    /// <summary>Dropping an account's stream invalidates its balance even when another account owns the area tail.</summary>
+    [Fact]
+    public async Task ShouldRefuseBalanceGivenOnlyItsResourceWasDropped()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var dropped = Uuid.CreateVersion4();
+        var retained = Uuid.CreateVersion4();
+        await using var test = await fixture.CreateTestAsync(fitz.AddBrokerAsync, ct);
+        await using var api = await test.StartWebHostAsync<AccountsApi>("api", Settings, ct);
+        using var droppedClient = AuthenticatedClient(api, dropped);
+        using var retainedClient = AuthenticatedClient(api, retained);
+        using var first = await OpenAsync(droppedClient, dropped, ct);
+        _ = first.EnsureSuccessStatusCode();
+        using var second = await OpenAsync(retainedClient, retained, ct);
+        _ = second.EnsureSuccessStatusCode();
+
+        await using (var worker = await test.StartHostAsync<AccountsWorker>("worker", Settings, ct))
+        {
+            _ = await WaitForBalanceAsync(droppedClient, dropped, 500, ct);
+            _ = await WaitForBalanceAsync(retainedClient, retained, 500, ct);
+        }
+
+        var area = EventStreamPattern.ForPattern(Tenant, AccountFeature.StreamArea);
+        var events = api.Services.GetRequiredService<IDomainEventReader>();
+        var tail = await events.GetTailCursorAsync(area, ct);
+        var stream = new EventStreamAddress(Tenant, AccountFeature.StreamArea, dropped.ToString());
+        await api.Services.GetRequiredService<IStreamClient>().DropAsync(stream.ToString(), StreamCommitMode.Sync, ct);
+
+        // Act
+        using var balance = await droppedClient.GetAsync(Route(dropped), ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, balance.StatusCode);
+        Assert.Equal("true", Assert.Single(balance.Headers.GetValues(ResultHttpExtensions.TransientHeaderName)));
+        Assert.Equal(new AccountReadModel(retained, 500), await ReadBalanceAsync(retainedClient, retained, ct));
+        Assert.Equal(tail, await events.GetTailCursorAsync(area, ct));
     }
 
     /// <summary>Rejects a signed-in principal without a grant for the destination account.</summary>

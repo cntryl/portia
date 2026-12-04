@@ -396,8 +396,10 @@ filters. `WorkloadScope.Global` requires `EventStreamPattern.ForPattern(...)` an
 realm. Either mismatch fails startup, and an unbound template cannot be driven manually.
 
 A missing ID, an invalid explicit scope, a conflicting registration, or a duplicate workload ID
-fails during configuration. Repeating an identical registration is idempotent. The
-explicit ID is used both to coordinate ownership and as the hosted component's checkpoint identity;
+fails during configuration. Repeating an identical registration is idempotent. A typed
+projector registration treats its store type and resolver delegate as part of the binding.
+Reuse the same resolver delegate or a static resolver when composing a binding more than once.
+The explicit ID is used both to coordinate ownership and as the hosted component's checkpoint identity;
 for reactors it is also the stable effect identity. Constructor-selected component names are used
 only when a component is driven manually outside hosting, so changing a hosted registration name is
 a persistence migration. Projector options also accept `Processing`

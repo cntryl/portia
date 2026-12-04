@@ -3,11 +3,13 @@ namespace Portia.Accounts;
 /// <summary>The committed balance, checkpoint, and source evidence read from the same projection snapshot.</summary>
 /// <param name="Checkpoint">The projection's committed progress.</param>
 /// <param name="Balance">The balance for the requested account, when present.</param>
-/// <param name="Source">The most recent business event represented by this projection.</param>
+/// <param name="Source">The source record that advanced the projection to its checkpoint.</param>
+/// <param name="History">Evidence for the requested balance.</param>
 public sealed record AccountProjectionSnapshot(
     ProjectionCheckpoint Checkpoint,
     AccountReadModel? Balance,
-    AccountProjectionSource? Source
+    DomainEventPosition? Source,
+    AccountProjectionHistory? History
 );
 
 interface IAccountProjectionView
@@ -32,7 +34,7 @@ sealed class AccountProjectionReader(AccountEventSource events, IAccountProjecti
         if (!snapshot.IsSuccess)
             return snapshot.Error;
 
-        var (checkpoint, balance, source) = snapshot.Value;
+        var (checkpoint, balance, source, history) = snapshot.Value;
         var freshness = await events.ObserveAsync(async reader =>
         {
             var position = checkpoint.Cursor;
@@ -52,10 +54,23 @@ sealed class AccountProjectionReader(AccountEventSource events, IAccountProjecti
                     return false;
             }
 
-            if (source is { } evidence)
-                return await evidence.MatchesAsync(reader, ct).ConfigureAwait(false);
+            if (checkpoint == ProjectionCheckpoint.Start)
+                return balance is null && source is null;
 
-            return checkpoint == ProjectionCheckpoint.Start && balance is null;
+            if (source is null || !await source.MatchesAsync(reader, ct).ConfigureAwait(false))
+                return false;
+
+            if (balance is null)
+            {
+                var resource = EventStreamPattern.ForPattern(tenant.Value, AccountFeature.StreamArea, accountId.ToString());
+                return await reader.GetTailCursorAsync(resource, ct).ConfigureAwait(false) == EventCursor.Start;
+            }
+
+            var stream = new EventStreamAddress(tenant.Value, AccountFeature.StreamArea, accountId.ToString());
+            return history is not null && history.Opening.Stream == stream && history.Latest.Stream == stream
+                && (history.Opening == source || await history.Opening.MatchesAsync(reader, ct).ConfigureAwait(false))
+                && (history.Latest == source || history.Latest == history.Opening
+                    || await history.Latest.MatchesAsync(reader, ct).ConfigureAwait(false));
         }).ConfigureAwait(false);
 
         if (!freshness.IsSuccess)

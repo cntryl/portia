@@ -53,6 +53,20 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
     }
 
     /// <inheritdoc />
+    public ValueTask<DomainEventRecord?> ReadRecordAsync(EventStreamAddress stream, ulong offset, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            return ValueTask.FromResult(_streams.TryGetValue(stream, out var records) && offset < (ulong)records.Count
+                ? records[(int)offset]
+                : null);
+        }
+    }
+
+    /// <inheritdoc />
     public IAsyncEnumerable<DomainEventRecord> ReadAsync(
         EventStreamPattern pattern,
         EventCursor cursor,

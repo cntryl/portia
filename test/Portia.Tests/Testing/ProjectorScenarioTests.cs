@@ -17,16 +17,15 @@ public sealed class ProjectorScenarioTests
         var store = new InMemoryProjectionStore();
         const string name = "registered-users";
         var pattern = EventStreamPattern.ForTenant("users");
-        await using var fixture = new ApplicationFixture(builder =>
-        {
-            _ = builder.Services.AddScoped(_ => new WelcomeProjector(users, store, pattern));
-            _ = builder.AddProjector<WelcomeProjector>(name, WorkloadScope.PerTenant);
-        });
         var scenario = new ProjectorScenario(tenant).Given(new UserCreated(user));
         var ct = TestContext.Current.CancellationToken;
 
         // Act
-        await scenario.RunAsync<WelcomeProjector>(fixture.Services, ct);
+        await scenario.RunAsync<WelcomeProjector>(builder =>
+        {
+            _ = builder.Services.AddScoped(_ => new WelcomeProjector(users, store, pattern));
+            _ = builder.AddProjector<WelcomeProjector>(name, WorkloadScope.PerTenant);
+        }, ct);
 
         // Assert
         Assert.Equal([user], users);
@@ -43,21 +42,86 @@ public sealed class ProjectorScenarioTests
         var ct = TestContext.Current.CancellationToken;
         var users = new List<Uuid>();
         var user = Uuid.CreateVersion4();
-        await using var unregistered = new ApplicationFixture(_ => { });
-        await using var fixture = new ApplicationFixture(builder =>
+        void Configure(PortiaBuilder builder)
         {
             _ = builder.Services.AddScoped(_ => new WelcomeProjector(users, new InMemoryProjectionStore()));
             _ = builder.AddProjector<WelcomeProjector>("welcome", WorkloadScope.Global);
-        });
+        }
+
         var scenario = new ProjectorScenario().Given(new UserCreated(user));
-        _ = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeProjector>(unregistered.Services, ct));
+        _ = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeProjector>(_ => { }, ct));
 
         // Act
-        var error = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeProjector>(fixture.Services, ct));
+        var error = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeProjector>(Configure, ct));
 
         // Assert
         Assert.Null(error);
         Assert.Equal([user], users);
+    }
+
+    /// <summary>A caller who cancels before the run starts can retry with a live token.</summary>
+    [Fact]
+    public async Task ShouldRunGivenEarlierAttemptWasAlreadyCanceled()
+    {
+        // Arrange
+        var seen = new List<Uuid>();
+        var user = Uuid.CreateVersion4();
+        var scenario = new ProjectorScenario().Given(new UserCreated(user));
+        void Configure(PortiaBuilder builder)
+        {
+            _ = builder.Services.AddScoped(_ => new WelcomeProjector(seen, scenario.Store));
+            _ = builder.AddProjector<WelcomeProjector>("welcome", WorkloadScope.Global);
+        }
+
+        var canceled = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeProjector>(Configure, new CancellationToken(true)));
+
+        // Act
+        var error = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeProjector>(Configure, TestContext.Current.CancellationToken));
+
+        // Assert
+        _ = Assert.IsAssignableFrom<OperationCanceledException>(canceled);
+        Assert.Null(error);
+        Assert.Equal([user], seen);
+    }
+
+    /// <summary>A projector's injected reader sees the same synthetic records as the runner.</summary>
+    [Fact]
+    public async Task ShouldReadGivenHistoryThroughRegisteredProjectorDependency()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var pattern = EventStreamPattern.ForPattern("test", "users");
+        var identity = new CheckpointIdentity("history", pattern);
+        var store = new InMemoryProjectionStore();
+        var observed = new List<DomainEventRecord>();
+        var first = new UserCreated(Uuid.CreateVersion4());
+        var second = new UserCreated(Uuid.CreateVersion4());
+        void Configure(PortiaBuilder builder) => builder.AddProjector<HistoryProjector, InMemoryProjectionStore>(
+            identity.ComponentName, pattern,
+            (_, services) => new HistoryProjector(services.GetRequiredService<IDomainEventReader>(), observed),
+            resolveStore: _ => store);
+        var scenario = new ProjectorScenario().Given(first, second);
+
+        // Act
+        await scenario.RunAsync<HistoryProjector>(Configure, ct);
+
+        // Assert
+        Assert.Equal([first, second], observed.Select(record => record.Event));
+        Assert.Equal(new ProjectionCheckpoint(observed[1].NextCursor), await store.LoadCheckpointAsync(identity, ct));
+    }
+
+    internal sealed class HistoryProjector(IDomainEventReader source, List<DomainEventRecord> observed) : IProjectorHandler<UserCreated>
+    {
+        public async ValueTask<Result> HandleAsync(IProjectorContext<UserCreated> context, CancellationToken ct)
+        {
+            var record = await source.ReadRecordAsync(context.Source.Stream, context.Source.ResourceOffset, ct);
+
+            if (record is null)
+                return RequestError.Unavailable("The injected reader cannot see the given event.");
+
+            observed.Add(record with { NextCursor = context.Source.NextCursor });
+            return Result.Success;
+        }
     }
 
     /// <summary>A scenario cannot run twice against its synthetic history.</summary>
@@ -66,16 +130,17 @@ public sealed class ProjectorScenarioTests
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
-        await using var fixture = new ApplicationFixture(builder =>
+        static void Configure(PortiaBuilder builder)
         {
             _ = builder.Services.AddScoped(_ => new WelcomeProjector([], new InMemoryProjectionStore()));
             _ = builder.AddProjector<WelcomeProjector>("welcome", WorkloadScope.Global);
-        });
+        }
+
         var scenario = new ProjectorScenario().Given(new UserCreated(Uuid.CreateVersion4()));
-        await scenario.RunAsync<WelcomeProjector>(fixture.Services, ct);
+        await scenario.RunAsync<WelcomeProjector>(Configure, ct);
 
         // Act
-        var error = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeProjector>(fixture.Services, ct));
+        var error = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeProjector>(Configure, ct));
 
         // Assert
         Assert.Contains("once", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
@@ -94,15 +159,16 @@ public sealed class ProjectorScenarioTests
             await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("other-history")), ct);
 
         var users = new List<Uuid>();
-        await using var fixture = new ApplicationFixture(builder =>
+        void Configure(PortiaBuilder builder)
         {
             _ = builder.Services.AddScoped(_ => new WelcomeProjector(users, store, pattern));
             _ = builder.AddProjector<WelcomeProjector>(identity.ComponentName, WorkloadScope.Global);
-        });
+        }
+
         var scenario = new ProjectorScenario().Given(new UserCreated(Uuid.CreateVersion4()));
 
         // Act
-        var error = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeProjector>(fixture.Services, ct));
+        var error = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeProjector>(Configure, ct));
 
         // Assert
         Assert.Contains("existing progress", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
@@ -177,17 +243,18 @@ public sealed class ProjectorScenarioTests
     {
         // Arrange
         var users = new List<Uuid>();
-        await using var app = new ApplicationFixture(builder =>
+        void Configure(PortiaBuilder builder)
         {
             _ = builder.Services.AddScoped(_ => new WelcomeProjector(
                 users, new InMemoryProjectionStore(), EventStreamPattern.ForTenant("users")));
             _ = builder.AddProjector<WelcomeProjector>("welcome", WorkloadScope.PerTenant);
-        });
+        }
+
         var scenario = new ProjectorScenario().Given(new UserCreated(Uuid.CreateVersion4()));
 
         // Act
         var error = await Record.ExceptionAsync(() =>
-            scenario.RunAsync<WelcomeProjector>(app.Services, TestContext.Current.CancellationToken));
+            scenario.RunAsync<WelcomeProjector>(Configure, TestContext.Current.CancellationToken));
 
         // Assert
         Assert.Contains("explicit tenant", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);

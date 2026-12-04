@@ -65,18 +65,12 @@ public sealed class PortiaTest : IAsyncDisposable
                 await Task.Delay(TimeSpan.FromMilliseconds(50), wait.Token).ConfigureAwait(false);
             }
         }
-        catch (OperationCanceledException error) when (error.CancellationToken == wait.Token)
+        catch (OperationCanceledException error) when (caller.IsCancellationRequested || deadline.IsCancellationRequested)
         {
             caller.ThrowIfCancellationRequested();
-
-            if (deadline.IsCancellationRequested)
-            {
-                var observation = observed ? last?.ToString() ?? "<null>" : "<none>";
-                throw new TimeoutException(
-                    $"Timed out after {duration} waiting for {description}. Last observation: {observation}.", error);
-            }
-
-            throw;
+            var observation = observed ? last?.ToString() ?? "<null>" : "<none>";
+            throw new TimeoutException(
+                $"Timed out after {duration} waiting for {description}. Last observation: {observation}.", error);
         }
     }
 

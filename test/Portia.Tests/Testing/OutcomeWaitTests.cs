@@ -48,6 +48,42 @@ public sealed class OutcomeWaitTests
         Assert.Contains("500", timeout.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>An observation can finish with a child token before the wait starts awaiting it.</summary>
+    [Fact]
+    public async Task ShouldReportLastObservationGivenDeadlineCanceledLinkedRead()
+    {
+        // Arrange
+        var first = true;
+        var childToken = CancellationToken.None;
+        ValueTask<int> Observe(CancellationToken ct)
+        {
+            if (first)
+            {
+                first = false;
+                return ValueTask.FromResult(500);
+            }
+
+            using var child = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            childToken = child.Token;
+
+            if (!childToken.WaitHandle.WaitOne(TimeSpan.FromSeconds(5)))
+                throw new InvalidOperationException("The observation's child token never canceled.");
+
+            return ValueTask.FromCanceled<int>(childToken);
+        }
+
+        // Act
+        var error = await Record.ExceptionAsync(() => PortiaTest.WaitForOutcomeAsync("balance",
+            Observe, balance => balance == 625, TimeSpan.FromMilliseconds(500),
+            TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        var timeout = Assert.IsType<TimeoutException>(error);
+        Assert.Contains("Last observation: 500", timeout.Message, StringComparison.Ordinal);
+        Assert.True(childToken.CanBeCanceled);
+        Assert.Equal(childToken, Assert.IsAssignableFrom<OperationCanceledException>(timeout.InnerException).CancellationToken);
+    }
+
     /// <summary>Caller cancellation ends an in-flight observation.</summary>
     [Fact]
     public async Task ShouldPropagateCancellationGivenCanceledWait()

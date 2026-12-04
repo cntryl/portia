@@ -7,7 +7,7 @@ namespace Portia.Accounts;
 /// <summary>Stores the Accounts balance and its checkpoint in one PostgreSQL transaction.</summary>
 public sealed class PostgresAccountRepository(DbDataSource source)
     : RelationalProjectionStore(source, AccountFeature.ProjectorName, IsolationLevel.ReadCommitted),
-        IAccountProjectionView, IAccountProjectionRepository
+        IAccountProjectionView, IAccountProjectionRepository, IProjectionSourceStore
 {
     const string CheckpointTable = "accounts_balance_checkpoint";
 
@@ -38,6 +38,13 @@ public sealed class PostgresAccountRepository(DbDataSource source)
                 balance_cents bigint NOT NULL,
                 PRIMARY KEY (pattern, generation, account_id)
             );
+            CREATE TABLE IF NOT EXISTS accounts_balance_history (
+                pattern text NOT NULL,
+                generation text NOT NULL,
+                account_id uuid NOT NULL,
+                history text NOT NULL,
+                PRIMARY KEY (pattern, generation, account_id)
+            );
             """);
         _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
@@ -57,14 +64,17 @@ public sealed class PostgresAccountRepository(DbDataSource source)
                 SELECT (SELECT cursor FROM {CheckpointTable} WHERE pattern = @pattern AND generation = @generation),
                        (SELECT balance_cents FROM accounts_balance
                         WHERE pattern = @pattern AND generation = @generation AND account_id = @account),
-                       (SELECT event FROM accounts_balance_source WHERE pattern = @pattern AND generation = @generation)
+                       (SELECT event FROM accounts_balance_source WHERE pattern = @pattern AND generation = @generation),
+                       (SELECT history FROM accounts_balance_history
+                        WHERE pattern = @pattern AND generation = @generation AND account_id = @account)
                 """, ("pattern", identity.Pattern.ToString()), ("generation", identity.RebuildId ?? ""), ("account", account.ToGuid()));
             await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
             _ = await reader.ReadAsync(ct).ConfigureAwait(false);
             var checkpoint = reader.IsDBNull(0) ? ProjectionCheckpoint.Start : Decode(reader.GetValue(0));
             var balance = reader.IsDBNull(1) ? null : new AccountReadModel(account, reader.GetInt64(1));
             var proof = reader.IsDBNull(2) ? null : DecodeSource(reader.GetString(2));
-            return new AccountProjectionSnapshot(checkpoint, balance, proof);
+            var history = reader.IsDBNull(3) ? null : DecodeHistory(reader.GetString(3));
+            return new AccountProjectionSnapshot(checkpoint, balance, proof, history);
         }
         catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.UndefinedTable)
         {
@@ -81,40 +91,67 @@ public sealed class PostgresAccountRepository(DbDataSource source)
     }
 
     /// <inheritdoc />
-    public async ValueTask<AccountReadModel?> GetForUpdateAsync(Uuid accountId, CancellationToken ct)
+    public ValueTask<(AccountReadModel? Balance, AccountProjectionHistory? History)> GetForUpdateAsync(
+        Uuid accountId,
+        CancellationToken ct
+    )
     {
         var identity = BatchIdentity;
-        var cents = await QueryBatchAsync("""
-            SELECT balance_cents FROM accounts_balance
-            WHERE pattern = @pattern AND generation = @generation AND account_id = @account
+        return QueryBatchAsync("""
+            SELECT balance.balance_cents, history.history FROM accounts_balance AS balance
+            LEFT JOIN accounts_balance_history AS history USING (pattern, generation, account_id)
+            WHERE balance.pattern = @pattern AND balance.generation = @generation AND balance.account_id = @account
             """, [("pattern", identity.Pattern.ToString()), ("generation", identity.RebuildId ?? ""), ("account", accountId.ToGuid())],
-            ReadBalanceAsync, ct).ConfigureAwait(false);
-        return cents is { } value ? new AccountReadModel(accountId, value) : null;
+            async (reader, token) => await reader.ReadAsync(token).ConfigureAwait(false)
+                ? (new AccountReadModel(accountId, reader.GetInt64(0)), reader.IsDBNull(1) ? null : DecodeHistory(reader.GetString(1)))
+                : (null, null), ct);
     }
 
-    static async ValueTask<long?> ReadBalanceAsync(DbDataReader reader, CancellationToken ct) =>
-        await reader.ReadAsync(ct).ConfigureAwait(false) ? reader.GetInt64(0) : null;
-
     /// <inheritdoc />
-    public ValueTask<(ProjectionCheckpoint Checkpoint, AccountProjectionSource? Source)> GetProgressAsync(
-        CheckpointIdentity identity,
+    public async ValueTask<DomainEventPosition?> ReadCheckpointSourceAsync(
+        ProjectionBatchContext context,
         CancellationToken ct
-    ) =>
-        QueryBatchAsync($"""
+    )
+    {
+        var identity = context.Identity;
+        await using var connection = await DataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var command = Command(connection, null, $"""
             SELECT checkpoint.cursor, source.event
             FROM {CheckpointTable} AS checkpoint
             LEFT JOIN accounts_balance_source AS source USING (pattern, generation)
             WHERE checkpoint.pattern = @pattern AND checkpoint.generation = @generation
-            """, [("pattern", identity.Pattern.ToString()), ("generation", identity.RebuildId ?? "")],
-            static async (reader, token) => await reader.ReadAsync(token).ConfigureAwait(false)
-                ? (Decode(reader.GetValue(0)), reader.IsDBNull(1) ? null : DecodeSource(reader.GetString(1)))
-                : (ProjectionCheckpoint.Start, null), ct);
+            """, ("pattern", identity.Pattern.ToString()), ("generation", identity.RebuildId ?? ""));
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        var found = await reader.ReadAsync(ct).ConfigureAwait(false);
+        var checkpoint = found ? Decode(reader.GetValue(0)) : ProjectionCheckpoint.Start;
 
-    static AccountProjectionSource? DecodeSource(string json) =>
-        JsonSerializer.Deserialize(json, AccountsJsonContext.Default.AccountProjectionSource);
+        if (checkpoint != context.Checkpoint)
+            throw new ProjectionConcurrencyException("The account projection checkpoint changed. Reload progress before replay.");
+
+        return !found || reader.IsDBNull(1) ? null : DecodeSource(reader.GetString(1));
+    }
+
+    static DomainEventPosition? DecodeSource(string json) =>
+        JsonSerializer.Deserialize(json, AccountsJsonContext.Default.DomainEventPosition);
+
+    static AccountProjectionHistory? DecodeHistory(string json) =>
+        JsonSerializer.Deserialize(json, AccountsJsonContext.Default.AccountProjectionHistory);
 
     /// <inheritdoc />
-    public async ValueTask SaveAsync(AccountReadModel account, AccountProjectionSource source, CancellationToken ct)
+    public async ValueTask StageCheckpointSourceAsync(DomainEventPosition source, CancellationToken ct)
+    {
+        var identity = BatchIdentity;
+        _ = await ExecuteBatchAsync("""
+            INSERT INTO accounts_balance_source (pattern, generation, event)
+            VALUES (@pattern, @generation, @event)
+            ON CONFLICT (pattern, generation) DO UPDATE SET event = EXCLUDED.event
+            """, [("pattern", identity.Pattern.ToString()), ("generation", identity.RebuildId ?? ""),
+                ("event", JsonSerializer.Serialize(source, AccountsJsonContext.Default.DomainEventPosition))],
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask SaveAsync(AccountReadModel account, AccountProjectionHistory history, CancellationToken ct)
     {
         var identity = BatchIdentity;
         var pattern = identity.Pattern.ToString();
@@ -123,11 +160,11 @@ public sealed class PostgresAccountRepository(DbDataSource source)
             INSERT INTO accounts_balance (pattern, generation, account_id, balance_cents)
             VALUES (@pattern, @generation, @account, @balance)
             ON CONFLICT (pattern, generation, account_id) DO UPDATE SET balance_cents = EXCLUDED.balance_cents;
-            INSERT INTO accounts_balance_source (pattern, generation, event)
-            VALUES (@pattern, @generation, @event)
-            ON CONFLICT (pattern, generation) DO UPDATE SET event = EXCLUDED.event
+            INSERT INTO accounts_balance_history (pattern, generation, account_id, history)
+            VALUES (@pattern, @generation, @account, @history)
+            ON CONFLICT (pattern, generation, account_id) DO UPDATE SET history = EXCLUDED.history
             """, [("pattern", pattern), ("generation", generation), ("account", account.AccountId.ToGuid()),
-            ("balance", account.BalanceCents), ("event", JsonSerializer.Serialize(source, AccountsJsonContext.Default.AccountProjectionSource))],
+                ("balance", account.BalanceCents), ("history", JsonSerializer.Serialize(history, AccountsJsonContext.Default.AccountProjectionHistory))],
             ct).ConfigureAwait(false);
     }
 

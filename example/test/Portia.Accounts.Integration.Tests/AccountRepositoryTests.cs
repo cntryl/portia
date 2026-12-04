@@ -35,19 +35,13 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
 
     sealed class UnrelatedWriter : IAccountProjectionRepository
     {
-        public ValueTask<AccountReadModel?> GetForUpdateAsync(Uuid accountId, CancellationToken ct) =>
-            ValueTask.FromResult<AccountReadModel?>(null);
-
-        public ValueTask<(ProjectionCheckpoint Checkpoint, AccountProjectionSource? Source)> GetProgressAsync(
-
-            CheckpointIdentity identity,
-
+        public ValueTask<(AccountReadModel? Balance, AccountProjectionHistory? History)> GetForUpdateAsync(
+            Uuid accountId,
             CancellationToken ct
-
         ) =>
-            ValueTask.FromResult<(ProjectionCheckpoint, AccountProjectionSource?)>((ProjectionCheckpoint.Start, null));
+            ValueTask.FromResult<(AccountReadModel?, AccountProjectionHistory?)>((null, null));
 
-        public ValueTask SaveAsync(AccountReadModel account, AccountProjectionSource source, CancellationToken ct) =>
+        public ValueTask SaveAsync(AccountReadModel account, AccountProjectionHistory history, CancellationToken ct) =>
             ValueTask.CompletedTask;
     }
 
@@ -87,17 +81,21 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         var south = new TenantId("south");
         var account = Uuid.CreateVersion4();
         await using var app = await CreateApplicationAsync(north, ct);
-        await new ProjectorScenario(north).Given(account, new AccountOpened(625)).RunAsync<AccountProjector>(app.Services, ct);
-        await new ProjectorScenario(south).Given(account, new AccountOpened(250)).RunAsync<AccountProjector>(app.Services, ct);
+        var events = app.Services.GetRequiredService<IEventStore>();
+        await events.AppendAsync(new EventStreamAddress(north.Value, AccountFeature.StreamArea, account.ToString()), 0,
+            [DomainEventSeed.Attach(new AccountOpened(625), account, 1)], ct);
+        await events.AppendAsync(new EventStreamAddress(south.Value, AccountFeature.StreamArea, account.ToString()), 0,
+            [DomainEventSeed.Attach(new AccountOpened(250), account, 1)], ct);
         var accounts = app.Services.GetRequiredService<FitzAccountRepository>();
         CheckpointIdentity Identity(TenantId tenant) =>
             new(AccountFeature.ProjectorName, EventStreamPattern.ForPattern(tenant.Value, AccountFeature.StreamArea));
 
         // Act
-        var northBalance = await accounts.ReadAsync(Identity(north), account, ct);
-        var southBalance = await accounts.ReadAsync(Identity(south), account, ct);
+        await app.RunUntilIdleAsync([north, south], ct);
 
         // Assert
+        var northBalance = await accounts.ReadAsync(Identity(north), account, ct);
+        var southBalance = await accounts.ReadAsync(Identity(south), account, ct);
         Assert.Equal(new AccountReadModel(account, 625), northBalance.Value.Balance);
         Assert.Equal(new AccountReadModel(account, 250), southBalance.Value.Balance);
     }

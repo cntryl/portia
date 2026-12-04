@@ -20,31 +20,28 @@ public static class AccountProjection
 }
 
 /// <summary>Projects account events into the ordinary account read repository.</summary>
-public sealed class AccountProjector(IAccountProjectionRepository accounts, IDomainEventReader events)
+public sealed class AccountProjector(IAccountProjectionRepository accounts)
     : IProjectorHandler<AccountOpened>, IProjectorHandler<FundsDeposited>
 {
     /// <inheritdoc />
     public ValueTask<Result> HandleAsync(IProjectorContext<AccountOpened> context, CancellationToken ct) =>
-        ApplyAsync(context.Identity, context.Source, ct);
+        ApplyAsync(context.Source, ct);
 
     /// <inheritdoc />
     public ValueTask<Result> HandleAsync(IProjectorContext<FundsDeposited> context, CancellationToken ct) =>
-        ApplyAsync(context.Identity, context.Source, ct);
+        ApplyAsync(context.Source, ct);
 
-    async ValueTask<Result> ApplyAsync(CheckpointIdentity identity, DomainEventRecord record, CancellationToken ct)
+    async ValueTask<Result> ApplyAsync(DomainEventRecord record, CancellationToken ct)
     {
-        var (checkpoint, previous) = await accounts.GetProgressAsync(identity, ct).ConfigureAwait(false);
-        var verified = previous is null
-            ? checkpoint == ProjectionCheckpoint.Start
-            : await previous.MatchesAsync(events, ct).ConfigureAwait(false);
-
-        if (!verified)
-            return RequestError.Unavailable("The balance projection cannot be verified against its event history. Rebuild it in a new generation.");
-
         var ev = record.Event;
-        var current = await accounts.GetForUpdateAsync(ev.Metadata.AggregateId, ct).ConfigureAwait(false);
-        var source = new AccountProjectionSource(record.Stream, record.ResourceOffset, ev.Metadata.EventId);
-        await accounts.SaveAsync(AccountProjection.Apply(current, ev), source, ct).ConfigureAwait(false);
+        var (current, history) = await accounts.GetForUpdateAsync(ev.Metadata.AggregateId, ct).ConfigureAwait(false);
+
+        if (current is not null && history is null)
+            return RequestError.Unavailable("The balance has no source evidence. Rebuild it in a new generation.");
+
+        var source = DomainEventPosition.FromRecord(record);
+        await accounts.SaveAsync(AccountProjection.Apply(current, ev),
+            new AccountProjectionHistory(history?.Opening ?? source, source), ct).ConfigureAwait(false);
         return Result.Success;
     }
 }

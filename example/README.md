@@ -24,16 +24,18 @@ for the balance, set `Accounts__ProjectionProvider=Postgres` and
 `ConnectionStrings__AccountsProjection` on both hosts. The worker initializes the projection tables
 at startup. The API can use a connection with read-only access to those tables.
 A new projection database starts at its own checkpoint and rebuilds from retained events. Use a
-complete retained history for a new projection. The API reads the balance, checkpoint, and last
-projected business event's identity in one snapshot. It checks that the checkpoint has caught up
-and that the source still contains that event at its recorded position. An uninitialized, behind,
-or unverified projection returns retryable `503`. An absent account in a confirmed projection
-returns `404`.
+complete retained history for a new projection. The API reads the balance, checkpoint, and
+source evidence in one snapshot. It checks that the checkpoint has caught up and verifies both the
+checkpoint's source record and the requested account's opening and latest balance events. Fitz
+can drop one account stream while preserving the area's tail. An uninitialized, behind, or
+unverified projection returns retryable `503`. An absent account in a confirmed projection
+returns `404` when its source stream is empty.
 
-A restored or replaced event source can reuse the same offsets. If the Worker finds a different
-event at the recorded position, that generation stops advancing its checkpoint.
-Use a fresh generation and replay the current source before routing queries to it. Rebuild
-generations created before source evidence was stored using the same procedure.
+A restored or replaced event source can reuse the same offsets. Portia checks the resume record
+before a worker pass opens a write transaction. A missing or different record prevents that pass
+from advancing. After changing source history, use a fresh generation and replay the retained
+source before routing queries to it. Rebuild generations missing account-level evidence using
+the same procedure.
 
 For a cutover, keep the current API and worker running. Start the replacement worker with the new
 projection settings, a distinct `Fitz__ApplicationName`, and an `Accounts__ProjectionGeneration`

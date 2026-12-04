@@ -24,6 +24,25 @@ public interface IDomainEventReader
         CancellationToken ct
     );
 
+    /// <summary>Reads only the committed record at an exact physical resource offset, including audits.</summary>
+    /// <param name="stream">The concrete source stream.</param>
+    /// <param name="offset">The zero-based resource offset.</param>
+    /// <param name="ct">A token that can cancel the lookup.</param>
+    /// <returns>The record, or null if that offset is absent from the source.</returns>
+    /// <remarks>Providers with a bounded lookup should override the replay-based default.</remarks>
+    async ValueTask<DomainEventRecord?> ReadRecordAsync(
+        EventStreamAddress stream,
+        ulong offset,
+        CancellationToken ct
+    )
+    {
+        await using var records = ReadAsync(stream, offset, ct).GetAsyncEnumerator(ct);
+        return await records.MoveNextAsync().ConfigureAwait(false)
+               && records.Current.Stream == stream && records.Current.ResourceOffset == offset
+            ? records.Current
+            : null;
+    }
+
     /// <summary>
     ///     Reads events selected by a pattern from an opaque scope cursor.
     /// </summary>

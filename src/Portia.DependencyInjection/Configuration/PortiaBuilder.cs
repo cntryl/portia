@@ -447,7 +447,7 @@ public sealed class PortiaBuilder
     /// <param name="source">The event streams to project.</param>
     /// <param name="create">Constructs the projector with the same store Portia will open and commit.</param>
     /// <param name="configure">Optional workload settings.</param>
-    /// <param name="resolveStore">Optional resolver for a named or otherwise selected store. Defaults to resolving <typeparamref name="TStore" /> from the workload scope.</param>
+    /// <param name="resolveStore">Optional resolver for a named or otherwise selected store. Defaults to resolving <typeparamref name="TStore" /> from the workload scope. For repeated registrations, use an equal delegate.</param>
     /// <returns>This builder.</returns>
     [SuppressMessage("ApiDesign", "RS0026", Justification = "The source and scope overloads have distinct required argument types.")]
     public PortiaBuilder AddProjector<TProjector, TStore>(
@@ -466,6 +466,7 @@ public sealed class PortiaBuilder
             static services => services.GetRequiredService<ScopedDispatch<TProjector>>().Projector)
         {
             Source = source,
+            StoreType = typeof(TStore),
             StoreFactory = resolveStore,
             ProjectorFactory = create,
             Subscriptions = ProjectorDispatch<TProjector>.Subscriptions
