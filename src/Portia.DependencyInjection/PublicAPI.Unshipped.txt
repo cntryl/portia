@@ -11,3 +11,5 @@ Cntryl.Portia.WorkloadRegistration.BackstopInterval.get -> System.TimeSpan
 *REMOVED*Cntryl.Portia.ProcessorStatusJsonContextFactory
 *REMOVED*static Cntryl.Portia.ProcessorStatusJsonContextFactory.Create(System.Text.Json.JsonSerializerOptions! options) -> System.Text.Json.Serialization.JsonSerializerContext!
 *REMOVED*Cntryl.Portia.PortiaBuilder.AddGeneratedContractMetadata(System.Func<System.Type!, Cntryl.Portia.PortiaContractMetadata?>! provider) -> Cntryl.Portia.PortiaBuilder!
+*REMOVED*Cntryl.Portia.PortiaBuilder.AddProjector<TProjector>(string! name, Cntryl.Portia.EventStreamPattern! source, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.AddProjector<TProjector, TStore>(string! name, Cntryl.Portia.EventStreamPattern! source, System.Func<TStore!, System.IServiceProvider!, TProjector!>! create, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null, System.Func<System.IServiceProvider!, TStore!>? resolveStore = null) -> Cntryl.Portia.PortiaBuilder!

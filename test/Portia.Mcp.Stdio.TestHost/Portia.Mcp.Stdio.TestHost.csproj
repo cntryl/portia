@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>false</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App"/>
+    <InternalsVisibleTo Include="Portia.Mcp.Tests"/>
+    <PackageReference Include="OpenTelemetry.Exporter.InMemory"/>
+    <ProjectReference Include="../../src/Portia.OpenTelemetry/Portia.OpenTelemetry.csproj"/>
+    <ProjectReference Include="../../src/Portia.Mcp/Portia.Mcp.csproj"/>
+    <ProjectReference Include="../../src/Portia.Testing/Portia.Testing.csproj"/>
+    <ProjectReference Include="../Portia.Mcp.TestContracts/Portia.Mcp.TestContracts.csproj"/>
+    <ProjectReference Include="../../src/Portia.Generators/Portia.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all"/>
+  </ItemGroup>
+</Project>

@@ -66,15 +66,15 @@ jobs:
         run: dotnet build Portia.slnx --configuration Release --no-restore
 
       - name: Verify compiler benchmark fixtures
-        run: dotnet bench/Portia.CompilerBenchmarks/bin/Release/net11.0/Portia.CompilerBenchmarks.dll verify --size minimal
+        run: dotnet bench/Portia.Compiler.Benchmarks/bin/Release/net11.0/Portia.Compiler.Benchmarks.dll verify --size minimal
 
       - name: Capture and verify Accounts compiler inputs
         shell: bash
         run: |
-          dotnet bench/Portia.CompilerBenchmarks/bin/Release/net11.0/Portia.CompilerBenchmarks.dll capture-accounts \
+          dotnet bench/Portia.Compiler.Benchmarks/bin/Release/net11.0/Portia.Compiler.Benchmarks.dll capture-accounts \
             --root . --output artifacts/compiler/accounts-ci
           PORTIA_COMPILER_ACCOUNTS="$PWD/artifacts/compiler/accounts-ci" \
-            dotnet bench/Portia.CompilerBenchmarks/bin/Release/net11.0/Portia.CompilerBenchmarks.dll verify --corpus accounts
+            dotnet bench/Portia.Compiler.Benchmarks/bin/Release/net11.0/Portia.Compiler.Benchmarks.dll verify --corpus accounts
 
       - name: Test solution
         run: >-
@@ -89,7 +89,7 @@ jobs:
       - name: Build Accounts and run its Docker-free tests
         run: |
           dotnet build example/Account.slnx --configuration Release
-          dotnet test --project example/test/Portia.Accounts.Tests/Portia.Accounts.Tests.csproj \
+          dotnet test --project example/test/Portia.Accounts.Core.Tests/Portia.Accounts.Core.Tests.csproj \
             --configuration Release --no-build
 
   integration:
@@ -191,7 +191,7 @@ jobs:
         run: |
           dotnet test --project test/Portia.Tests/Portia.Tests.csproj \
             --configuration Release --no-build --filter-trait "Category=BrokerIntegration"
-          dotnet test --project test/Portia.ConsumerTests/Portia.ConsumerTests.csproj \
+          dotnet test --project test/Portia.Consumer.Tests/Portia.Consumer.Tests.csproj \
             --configuration Release --no-build --filter-trait "Category=BrokerIntegration"
 
       # These tests start and clean up their own isolated service containers.
@@ -202,9 +202,14 @@ jobs:
           --no-build
           --filter-trait "Category=DurabilityIntegration"
 
-      - name: Test Accounts API and Worker on isolated Fitz brokers
+      - name: Test Accounts projection storage on Fitz
         run: >-
-          dotnet test --project example/test/Portia.Accounts.IntegrationTests/Portia.Accounts.IntegrationTests.csproj
+          dotnet test --project example/test/Portia.Accounts.Integration.Tests/Portia.Accounts.Integration.Tests.csproj
+          --configuration Release
+
+      - name: Run Accounts functional tests against the API and Worker
+        run: >-
+          dotnet test --project example/test/Portia.Accounts.Functional.Tests/Portia.Accounts.Functional.Tests.csproj
           --configuration Release
 
       - name: Test Fitz Portia Cassie integration

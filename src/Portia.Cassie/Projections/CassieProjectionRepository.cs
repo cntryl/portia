@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Data;
+using System.Data.Common;
 using System.Globalization;
 using System.Runtime.ExceptionServices;
 using Cntryl.Cassie;
@@ -42,10 +43,10 @@ public abstract class CassieProjectionRepository : IProjectionStore, IProjectorB
     /// <summary>Gets the stable full identity key to include in application writes for the active batch.</summary>
     protected string CurrentProjectionKey => GetProjectionKey(Active.Identity);
 
-    /// <summary>Creates a native command enlisted in the active projection transaction.</summary>
+    /// <summary>Creates an ADO.NET command enlisted in the active projection transaction.</summary>
     /// <param name="sql">Application-owned SQL.</param>
     /// <returns>A command the application must dispose.</returns>
-    protected CassieCommand CreateCommand(string sql)
+    protected DbCommand CreateCommand(string sql)
     {
         var session = Active;
         var command = session.Connection.CreateCommand();

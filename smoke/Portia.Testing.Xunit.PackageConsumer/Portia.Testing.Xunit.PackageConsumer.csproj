@@ -9,6 +9,10 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App"/>
     <PackageReference Include="Cntryl.Portia.Testing.Xunit.AspNetCore" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''"/>
     <ProjectReference Include="../../src/Portia.Testing.Xunit.AspNetCore/Portia.Testing.Xunit.AspNetCore.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''"/>
+    <PackageReference Include="Cntryl.Portia.Testing.Cassie" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''"/>
+    <ProjectReference Include="../../src/Portia.Testing.Cassie/Portia.Testing.Cassie.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''"/>
+    <PackageReference Include="Cntryl.Portia.Testing.Fitz" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''"/>
+    <ProjectReference Include="../../src/Portia.Testing.Fitz/Portia.Testing.Fitz.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''"/>
     <ProjectReference Include="App/Example.App.csproj"/>
   </ItemGroup>
 </Project>

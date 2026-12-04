@@ -2,22 +2,48 @@
 
 Accounts enforces who can operate an account and what may change its balance. The API can take a
 deposit with the worker stopped. When the worker returns, the query balance catches up from its last
-committed checkpoint. The API, worker, and tests use the same feature composition in
-`Portia.Accounts.Application`. Follow the [developer journey](../docs/getting-started.md) to see
+committed checkpoint. The API, worker, and tests use the same rules and handlers in
+`Portia.Accounts.Core`. The hosts select their providers in `Portia.Accounts.Infrastructure`.
+Follow the [developer journey](../docs/getting-started.md) to see
 the rules and their tests before running the demo below.
 
 The names describe distinct roles:
 
 - `AccountReadModel` is the simple account ID and balance data returned to callers.
-- `AccountRepository` reads and writes those values and owns the projection transaction and checkpoint.
+- `FitzAccountRepository` and `PostgresAccountRepository` supply the storage for those values.
 - `AccountProjector` applies events through that repository using typed contexts and `Result` outcomes.
-- `AccountCommandRepository` delegates authoritative account commands to the aggregate executor.
+- The command handlers use the aggregate executor to load `Account` and commit its decisions.
 
-Query handlers depend on `IAccountReadRepository`; the projector depends on
-`IAccountProjectionRepository`, which also supplies `IProjectionStore`. Both resolve to the same
-scoped `AccountRepository`. The projector receives one repository dependency and passes it to
-`BatchProjector`. Its handlers use `context.Trigger` and return `Result.Success` after applying
-the event. Portia owns the batch commit and failure recovery.
+Query handlers depend on `IAccountReadRepository`. The projector depends on
+`IAccountProjectionRepository` for balance operations. Portia passes the scoped store to the
+projector factory and uses that instance to commit the balance, source event evidence, and
+checkpoint together.
+
+Both hosts use Fitz for account events. The projection uses Fitz KV by default. To use PostgreSQL
+for the balance, set `Accounts__ProjectionProvider=Postgres` and
+`ConnectionStrings__AccountsProjection` on both hosts. The worker initializes the projection tables
+at startup. The API can use a connection with read-only access to those tables.
+A new projection database starts at its own checkpoint and rebuilds from retained events. Use a
+complete retained history for a new projection. The API reads the balance, checkpoint, and
+source evidence in one snapshot. It checks that the checkpoint has caught up and verifies both the
+checkpoint's source record and the requested account's opening and latest balance events. Fitz
+can drop one account stream while preserving the area's tail. An uninitialized, behind, or
+unverified projection returns retryable `503`. An absent account in a confirmed projection
+returns `404` when its source stream is empty.
+
+A restored or replaced event source can reuse the same offsets. Portia checks the resume record
+before a worker pass opens a write transaction. A missing or different record prevents that pass
+from advancing. After changing source history, use a fresh generation and replay the retained
+source before routing queries to it. Rebuild generations missing account-level evidence using
+the same procedure.
+
+For a cutover, keep the current API and worker running. Start the replacement worker with the new
+projection settings, a distinct `Fitz__ApplicationName`, and an `Accounts__ProjectionGeneration`
+such as `candidate`. Keep its Fitz event source and tenant settings the same as the live deployment.
+Probe a replacement API configured to read that provider and generation with read-only credentials.
+After that API serves representative balances, direct reads to it and retire the old worker when
+its projection is no longer serving reads. The replacement worker continues writing the selected
+generation as new events commit.
 
 The account's balance rules are local aggregate invariants. Features that add cross-aggregate
 checks, such as credit eligibility or a reservation in another aggregate, may use repository reads
@@ -37,18 +63,22 @@ From the repository root, build the standalone Accounts solution and run the Doc
 
 ```sh
 dotnet build example/Account.slnx --configuration Release
-dotnet test --project example/test/Portia.Accounts.Tests --configuration Release --no-build
+dotnet test --project example/test/Portia.Accounts.Core.Tests --configuration Release --no-build
 ```
 
-Run the API, Worker, and rebuild integration tests with Docker available.
+With Docker available, run the integration tests for Fitz tenant isolation and PostgreSQL rollback,
+concurrency, and replay. The functional tests exercise API and worker together and run the
+worker restart case on both projection stores. See the
+[testing pyramid](../docs/testing.md#the-testing-pyramid) for the requirements each suite covers.
 
 ```sh
-dotnet test --project example/test/Portia.Accounts.IntegrationTests --configuration Release --no-build
+dotnet test --project example/test/Portia.Accounts.Integration.Tests --configuration Release --no-build
+dotnet test --project example/test/Portia.Accounts.Functional.Tests --configuration Release --no-build
 ```
 
 The HTTP tests use the API's demo credentials. They open an account before starting the Worker,
-wait for the tenant's projector, and assert the balance over HTTP. They also exercise a deposit
-during Worker downtime, authorization denial, and a second broker with the same account ID.
+then wait for the balance over HTTP. They also check that a deposit committed while the Worker is
+stopped becomes visible after it restarts, and that a grant for a different account is denied.
 
 To exercise the same solution as a package consumer, pack Portia into the local feed and choose the
 packed version when building Accounts. The following commands use the repository's current package version.
@@ -96,17 +126,24 @@ Open an account, deposit funds, and read the asynchronously projected balance:
 
 ```sh
 account_id=01234567-89ab-4cde-8fab-0123456789ab
+deposit_id=abcdefab-89ab-4cde-8fab-0123456789ab
 curl --fail-with-body -i -X POST \
   -H 'Content-Type: application/json' -H 'X-Demo-Tenant: demo' -H "X-Demo-Account: $account_id" \
-  -d "{\"account_id\":\"$account_id\",\"initial_balance_cents\":500}" \
+  -d '{"initial_balance_cents":500}' \
   "http://127.0.0.1:5088/tenants/demo/accounts/$account_id/open"
 curl --fail-with-body -i -X POST \
   -H 'Content-Type: application/json' -H 'X-Demo-Tenant: demo' -H "X-Demo-Account: $account_id" \
-  -d "{\"account_id\":\"$account_id\",\"amount_cents\":125}" \
+  -d "{\"deposit_id\":\"$deposit_id\",\"amount_cents\":125}" \
   "http://127.0.0.1:5088/tenants/demo/accounts/$account_id/deposits"
 curl --fail-with-body -H 'X-Demo-Tenant: demo' -H "X-Demo-Account: $account_id" \
   "http://127.0.0.1:5088/tenants/demo/accounts/$account_id"
 ```
+
+Opening confirms the account event committed. The balance endpoint can return `503` until the
+worker sees that event. A successful deposit confirms a committed credit.
+If its response is lost, retry as the same actor with the original deposit ID and amount. Use a new
+ID for a new deposit. Reusing an ID with different terms returns a conflict. A write pause rejects
+new deposits while authorized callers can still confirm an already accepted deposit by retrying it.
 
 The query should return `balance_cents: 625` after the worker projects both events. Stop both .NET
 hosts with Ctrl+C so they flush telemetry, inspect the receiver output, and stop the local services:

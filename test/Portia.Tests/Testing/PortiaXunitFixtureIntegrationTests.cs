@@ -8,26 +8,27 @@ namespace Cntryl.Portia;
 [Trait("Category", "DurabilityIntegration")]
 public sealed class PortiaXunitFixtureIntegrationTests
 {
-    /// <summary>The default starts exactly one Fitz broker at concurrency one, including disposal.</summary>
+    /// <summary>A test host receives the setting for the broker it opts into.</summary>
     [Fact]
     public async Task ShouldBootProgramGivenTestEndpoints()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         await using var fixture = new PortiaXunitFixture(1, TimeSpan.FromMinutes(2));
-        var startsBeforeTest = (fixture.CassieStarts, fixture.FitzStarts);
+        await using var fitz = new FitzTestFixture();
+        var startsBeforeTest = fitz.Starts;
 
         // Act
-        var test = await fixture.CreateTestAsync(ct: ct);
+        await using var test = await fixture.CreateTestAsync(fitz.AddBrokerAsync, ct);
         var host = await test.StartHostAsync<Program>("api", ct: ct);
         var settings = host.Services.GetRequiredService<TestAppSettings>();
         await test.DisposeAsync();
 
         // Assert
-        Assert.Equal((0, 0), startsBeforeTest);
+        Assert.Equal(0, startsBeforeTest);
         Assert.Null(settings.CassieConnectionString);
-        Assert.Equal(test.Endpoints.FitzEndpoint!.AbsoluteUri, settings.FitzEndpoint);
-        Assert.Equal((0, 1), (fixture.CassieStarts, fixture.FitzStarts));
+        Assert.Equal(test.Settings["Fitz:Endpoint"], settings.FitzEndpoint);
+        Assert.Equal(1, fitz.Starts);
     }
 
     /// <summary>Persistent test services retain data through a controlled restart at stable endpoints.</summary>
@@ -36,10 +37,17 @@ public sealed class PortiaXunitFixtureIntegrationTests
     {
         // Arrange
         await using var fixture = new PortiaXunitFixture();
-        await using var test = await fixture.CreateTestAsync(
-            new PortiaTestOptions { Cassie = PortiaTestCassie.DedicatedPersistent }, TestContext.Current.CancellationToken);
-        var cassieEndpoint = test.Endpoints.CassieConnectionString!;
-        var fitzEndpoint = test.Endpoints.FitzEndpoint!;
+        await using var cassie = new CassieTestFixture();
+        await using var fitz = new FitzTestFixture();
+        await using var test = await fixture.CreateTestAsync(async (resources, ct) =>
+        {
+            await cassie.AddServerAsync(resources, persistent: true, ct);
+            await fitz.AddBrokerAsync(resources, ct);
+        }, TestContext.Current.CancellationToken);
+        var server = test.GetResource<CassieTestServer>();
+        var broker = test.GetResource<FitzTestBroker>();
+        var cassieEndpoint = server.ConnectionString;
+        var fitzEndpoint = broker.Endpoint;
 
         await using (var source = new CassieDataSource(cassieEndpoint))
         await using (var connection = await source.OpenConnectionAsync(TestContext.Current.CancellationToken))
@@ -60,8 +68,8 @@ public sealed class PortiaXunitFixtureIntegrationTests
         }
 
         // Act
-        await test.RestartCassieAsync(TestContext.Current.CancellationToken);
-        await test.RestartFitzAsync(TestContext.Current.CancellationToken);
+        await server.RestartAsync(TestContext.Current.CancellationToken);
+        await broker.RestartAsync(TestContext.Current.CancellationToken);
         long count;
 
         await using (var source = new CassieDataSource(cassieEndpoint))
@@ -82,7 +90,7 @@ public sealed class PortiaXunitFixtureIntegrationTests
         }
 
         await test.DisposeAsync();
-        var afterReturn = await Record.ExceptionAsync(() => test.RestartCassieAsync(TestContext.Current.CancellationToken).AsTask());
+        var afterReturn = await Record.ExceptionAsync(() => server.RestartAsync(TestContext.Current.CancellationToken).AsTask());
 
         // Assert
         Assert.Equal(1L, count);
@@ -95,26 +103,24 @@ public sealed class PortiaXunitFixtureIntegrationTests
     public async Task ShouldCleanUpContainersGivenPartialProviderStartup()
     {
         // Arrange
-        await using var fixture = new PortiaXunitFixture(1, TimeSpan.FromSeconds(8),
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = new PortiaXunitFixture();
+        await using var cassie = new CassieTestFixture();
+        await using var fitz = new FitzTestFixture(1, TimeSpan.FromSeconds(8),
             "ghcr.io/cntryl/cassie@sha256:b1c45d2d5d24f8362281f8880f4f20756ccd66debe5117973bf5c90e0f6b8eb9");
-        var options = new PortiaTestOptions { Cassie = PortiaTestCassie.DedicatedMemory };
 
         // Act
-        var error = await Record.ExceptionAsync(() => fixture.CreateTestAsync(options, TestContext.Current.CancellationToken).AsTask());
-        var start = new ProcessStartInfo("docker") { RedirectStandardOutput = true, RedirectStandardError = true };
-        start.ArgumentList.Add("ps");
-        start.ArgumentList.Add("-aq");
-        start.ArgumentList.Add("--filter");
-        start.ArgumentList.Add("label=cntryl.portia.fixture=" + fixture.InstanceId);
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start docker.");
-        var output = await process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+        var error = await Record.ExceptionAsync(() => fixture.CreateTestAsync(async (resources, token) =>
+        {
+            await cassie.AddServerAsync(resources, ct: token);
+            await fitz.AddBrokerAsync(resources, token);
+        }, ct).AsTask());
 
         // Assert
         Assert.NotNull(error);
-        Assert.Equal(1, fixture.CassieStarts);
-        Assert.Equal(0, process.ExitCode);
-        Assert.True(string.IsNullOrWhiteSpace(output), $"Fixture-owned containers remain: {output}");
+        Assert.Equal(1, cassie.Starts);
+        Assert.True(string.IsNullOrWhiteSpace(await ContainersAsync(cassie.InstanceId, ct)));
+        Assert.True(string.IsNullOrWhiteSpace(await ContainersAsync(fitz.InstanceId, ct)));
     }
 
     /// <summary>Two overlapping environments isolate a fixed global Fitz KV route.</summary>
@@ -124,9 +130,10 @@ public sealed class PortiaXunitFixtureIntegrationTests
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         await using var fixture = new PortiaXunitFixture(2, TimeSpan.FromMinutes(2));
-        await using var first = await fixture.CreateTestAsync(ct: ct);
-        await using var second = await fixture.CreateTestAsync(ct: ct);
-        await using var firstClient = new FitzClient(new ClientConfig(first.Endpoints.FitzEndpoint!));
+        await using var fitz = new FitzTestFixture();
+        await using var first = await fixture.CreateTestAsync(fitz.AddBrokerAsync, ct);
+        await using var second = await fixture.CreateTestAsync(fitz.AddBrokerAsync, ct);
+        await using var firstClient = new FitzClient(new ClientConfig(first.GetResource<FitzTestBroker>().Endpoint));
         await firstClient.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(15)), ct);
         await using (var write = await firstClient.Kv.BeginAsync("kv://global/test/probe", ct: ct))
         {
@@ -134,7 +141,7 @@ public sealed class PortiaXunitFixtureIntegrationTests
             await write.CommitAsync(KvDurability.Sync, ct);
         }
 
-        await using var secondClient = new FitzClient(new ClientConfig(second.Endpoints.FitzEndpoint!));
+        await using var secondClient = new FitzClient(new ClientConfig(second.GetResource<FitzTestBroker>().Endpoint));
         await secondClient.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(15)), ct);
         await using var read = await secondClient.Kv.BeginAsync("kv://global/test/probe", ct: ct);
 
@@ -143,7 +150,82 @@ public sealed class PortiaXunitFixtureIntegrationTests
 
         // Assert
         Assert.Equal(KvNotFound.Instance, value);
-        Assert.NotEqual(first.Endpoints.FitzEndpoint, second.Endpoints.FitzEndpoint);
-        Assert.Equal((0, 2), (fixture.CassieStarts, fixture.FitzStarts));
+        Assert.NotEqual(first.GetResource<FitzTestBroker>().Endpoint, second.GetResource<FitzTestBroker>().Endpoint);
+        Assert.Equal(2, fitz.Starts);
     }
+
+    /// <summary>The application fixture supplies one ready connection and isolates a fixed KV route.</summary>
+    [Fact]
+    public async Task ShouldIsolateDataGivenConcurrentFitzApplications()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        const string route = "kv://global/test/applications";
+        await using var fitz = new FitzTestFixture(2, TimeSpan.FromMinutes(2));
+        await using var first = await fitz.CreateApplicationAsync(_ => { }, ct);
+        await using var second = await fitz.CreateApplicationAsync(_ => { }, ct);
+        var firstClient = first.Services.GetRequiredService<FitzClient>();
+        var firstKv = first.Services.GetRequiredService<IKvClient>();
+        var clientKv = firstClient.Kv;
+        await using (var write = await firstKv.BeginAsync(route, ct: ct))
+        {
+            await write.PutAsync(new byte[] { 1 }, new byte[] { 7 }, ct);
+            await write.CommitAsync(KvDurability.Sync, ct);
+        }
+
+        // Act
+        KvGetResult secondValue;
+
+        await using (var read = await second.Services.GetRequiredService<IKvClient>().BeginAsync(route, ct: ct))
+            secondValue = await read.GetAsync(new byte[] { 1 }, ct);
+
+        await first.DisposeAsync();
+        await second.DisposeAsync();
+
+        // Assert
+        Assert.Same(clientKv, firstKv);
+        Assert.Equal(ConnectionState.Closed, firstClient.State);
+        Assert.Equal(KvNotFound.Instance, secondValue);
+        Assert.Equal(2, fitz.Starts);
+        Assert.True(string.IsNullOrWhiteSpace(await ContainersAsync(fitz.InstanceId, ct)));
+    }
+
+    /// <summary>A failed application composition releases its ready broker and concurrency slot.</summary>
+    [Fact]
+    public async Task ShouldReleaseBrokerGivenFitzApplicationCompositionFailure()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var fitz = new FitzTestFixture(1, TimeSpan.FromSeconds(30));
+        var failure = new InvalidOperationException("Feature registration failed.");
+
+        // Act
+        var error = await Record.ExceptionAsync(() => fitz.CreateApplicationAsync(_ => throw failure, ct).AsTask());
+        var containers = await ContainersAsync(fitz.InstanceId, ct);
+        await using var recovered = await fitz.CreateApplicationAsync(_ => { }, ct);
+
+        // Assert
+        Assert.Same(failure, error);
+        Assert.True(string.IsNullOrWhiteSpace(containers), $"Fixture-owned containers remain: {containers}");
+        Assert.Same(recovered.Services.GetRequiredService<FitzClient>(), recovered.Services.GetRequiredService<IFitzClient>());
+        Assert.Equal(2, fitz.Starts);
+    }
+
+    static async Task<string> ContainersAsync(string fixtureId, CancellationToken ct)
+    {
+        var start = new ProcessStartInfo("docker") { RedirectStandardOutput = true, RedirectStandardError = true };
+        start.ArgumentList.Add("ps");
+        start.ArgumentList.Add("-aq");
+        start.ArgumentList.Add("--filter");
+        start.ArgumentList.Add("label=cntryl.portia.fixture=" + fixtureId);
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start docker.");
+        var output = await process.StandardOutput.ReadToEndAsync(ct);
+        await process.WaitForExitAsync(ct);
+
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException(await process.StandardError.ReadToEndAsync(ct));
+
+        return output;
+    }
+
 }

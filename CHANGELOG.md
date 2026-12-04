@@ -4,6 +4,47 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.20.0
+
+### Changed
+
+- Use `Cntryl.Portia.Testing.Mcp` for MCP client tests, `Cntryl.Portia.Operations.AspNetCore`
+  for operator endpoints, and `Cntryl.Portia.OpenTelemetry` for the OpenTelemetry integration.
+  When upgrading, replace `Cntryl.Portia.Mcp.Testing`, `Cntryl.Portia.Admin.Mcp.AspNetCore`,
+  and `Cntryl.Portia.Telemetry`, respectively, in direct package references.
+- Dispatch commands, queries, and streams through the registered request bus using
+  `ApplicationFixture` and an explicit actor. Use ordinary test assertions on returned results
+  and application state. This replaces the request assertion DSL and retires PORTIA107.
+- Run a registered projector or reactor once against a synthetic history, with an explicit tenant
+  for tenant workloads. Pass the application registration callback so the runner and injected event
+  readers see the same history. Use `ApplicationFixture.RunUntilIdleAsync` for successive committed
+  updates.
+- Opt into `Cntryl.Portia.Testing.Fitz` or `Cntryl.Portia.Testing.Cassie` for provider fixtures.
+  `FitzTestFixture.CreateApplicationAsync` supplies a ready SDK client and isolated broker.
+  `CassieTestFixture.CreateDatabaseAsync` supplies initialized Cassie storage. Both supply in-memory
+  events for host-free tests. `PortiaXunitFixture` provisions infrastructure through test-owned
+  resources and starts no providers by default.
+- Synchronize hosted processor input by type and tenant with `WaitForProcessorAsync<T>`.
+  Wait for an observable business result with `PortiaTest.WaitForOutcomeAsync`.
+- Bind typed projectors to a scoped projection store through `AddProjector`. Handlers can depend
+  on their application write port, while the store owns checkpoint and commit. Third-party batches
+  can report acknowledged, rejected, or unconfirmed commits through `IProjectionCommitEvidence`.
+- Map any `IRequest` to HTTP with `MapPortia*`; the mapping call is the HTTP opt-in and no longer
+  requires `ICallable`. `ICallable` still gates RPC, queue, and MCP ingress.
+- Report a retryable dependency outage with `RequestError.Unavailable`. The new
+  `RequestErrorKind.Unavailable` maps to HTTP 503 and the telemetry error-kind label `unavailable`;
+  exhaustive switches over `RequestErrorKind` need a new arm.
+- Generated OpenAPI documents list a 503 response on every Portia operation.
+- Cassie repositories create standard ADO.NET commands. Accounts exercises the same API and
+  worker with Fitz KV or PostgreSQL balance storage.
+
+### Fixed
+
+- Reject repeated typed projector registrations that change the store type or resolver.
+- Allow projection stores to commit source evidence with their checkpoint so Portia verifies the
+  resume record before opening a write batch. Fitz looks up a single record for this check.
+- Verify the requested account's source evidence before serving a projected balance.
+
 ## 0.18.2
 
 ### Fixed

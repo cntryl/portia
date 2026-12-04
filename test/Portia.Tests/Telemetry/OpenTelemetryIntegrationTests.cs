@@ -71,7 +71,7 @@ public sealed class OpenTelemetryIntegrationTests
         var packageAssemblies = new[]
         {
             "Portia.Abstractions", "Portia.AspNetCore", "Portia.Core", "Portia.DependencyInjection", "Portia.Fitz",
-            "Portia.Jwt", "Portia.Telemetry", "Portia.Testing"
+            "Portia.Jwt", "Portia.OpenTelemetry", "Portia.Testing"
         };
 
         // Act
@@ -79,7 +79,7 @@ public sealed class OpenTelemetryIntegrationTests
             name + ".dll"))).ToArray();
 
         // Assert
-        Assert.Equal(["Portia.Telemetry"], referencing);
+        Assert.Equal(["Portia.OpenTelemetry"], referencing);
     }
 
     static bool ReferencesOpenTelemetry(string assemblyPath)

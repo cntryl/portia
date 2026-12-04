@@ -62,4 +62,9 @@ public sealed class RequestError(RequestErrorKind kind, string message, bool isT
     /// <returns>The error.</returns>
     public static RequestError Conflict(string message, bool isTransient = false) =>
         new(RequestErrorKind.Conflict, message, isTransient);
+
+    /// <summary>Creates a retryable error for an unavailable dependency.</summary>
+    /// <param name="message">The error message.</param>
+    /// <returns>The error.</returns>
+    public static RequestError Unavailable(string message) => new(RequestErrorKind.Unavailable, message, isTransient: true);
 }

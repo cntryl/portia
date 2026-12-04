@@ -13,7 +13,7 @@ dotnet test --solution Portia.slnx --configuration Release --no-build \
   --filter-not-trait "Category=CassieIntegration" --filter-not-trait "Category=DurabilityIntegration"
 docker compose up -d --wait
 dotnet test --project test/Portia.Tests/Portia.Tests.csproj --configuration Release --no-build --filter-trait "Category=BrokerIntegration"
-dotnet test --project test/Portia.ConsumerTests/Portia.ConsumerTests.csproj --configuration Release --no-build --filter-trait "Category=BrokerIntegration"
+dotnet test --project test/Portia.Consumer.Tests/Portia.Consumer.Tests.csproj --configuration Release --no-build --filter-trait "Category=BrokerIntegration"
 docker compose down --volumes
 ```
 
@@ -21,7 +21,7 @@ Use `--coverlet` to collect coverage from a test project that references Coverle
 The shared test configuration limits coverage to Portia assemblies.
 
 ```shell
-dotnet test --project test/Portia.ReflectionDisabledTests/Portia.ReflectionDisabledTests.csproj \
+dotnet test --project test/Portia.ReflectionDisabled.Tests/Portia.ReflectionDisabled.Tests.csproj \
   --configuration Release --coverlet --coverlet-output-format cobertura
 ```
 

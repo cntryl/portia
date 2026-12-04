@@ -3,10 +3,13 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Cntryl.Portia.Testing;
 
 /// <summary>Bounds deterministic runs of registered in-memory processors.</summary>
-public sealed class TestProcessorRunOptions
+sealed class TestProcessorRunOptions
 {
-    /// <summary>Gets or sets the maximum number of individual processor passes.</summary>
-    public int MaxPasses { get; set; } = 1_000;
+    /// <summary>
+    ///     Gets or sets the maximum number of rounds over every selected workload. A round that does no
+    ///     work completes the run, so the limit bounds processors that never settle, not tenant count.
+    /// </summary>
+    public int MaxRounds { get; set; } = 1_000;
 
     /// <summary>Gets or sets the maximum number of source events processed across all passes.</summary>
     public int MaxEvents { get; set; } = 100_000;
@@ -16,7 +19,7 @@ public sealed class TestProcessorRunOptions
 }
 
 /// <summary>Reports the work performed before the processors became idle.</summary>
-public sealed class TestProcessorRunResult
+sealed class TestProcessorRunResult
 {
     internal TestProcessorRunResult(int passes, int eventsProcessed)
     {
@@ -32,7 +35,7 @@ public sealed class TestProcessorRunResult
 }
 
 /// <summary>Runs registered processors against an in-memory event store.</summary>
-public static class TestProcessorRunner
+static class TestProcessorRunner
 {
     /// <summary>Runs global workloads and the selected tenant workloads until a full round does no work.</summary>
     /// <param name="services">The application's root service provider, with hosted workers stopped.</param>
@@ -51,12 +54,24 @@ public static class TestProcessorRunner
     {
         ArgumentNullException.ThrowIfNull(services);
         options ??= new TestProcessorRunOptions();
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxPasses);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxRounds);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxEvents);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.Timeout, TimeSpan.Zero);
         var registrations = services.GetServices<WorkloadRegistration>().ToArray();
         var tenantList = (tenants ?? []).Distinct().ToArray();
+        ct.ThrowIfCancellationRequested();
+
+        if (registrations.Length == 0)
+            throw new InvalidOperationException("RunUntilIdleAsync requires at least one registered workload.");
+
+        if (tenantList.Length == 0 && registrations.Any(static registration => registration.Scope == WorkloadScope.PerTenant))
+            throw new InvalidOperationException("RunUntilIdleAsync requires explicit tenants for tenant-scoped workloads.");
+
+        foreach (var tenant in tenantList)
+            ArgumentException.ThrowIfNullOrWhiteSpace(tenant.Value, nameof(tenants));
+
         var passes = 0;
+        var rounds = 0;
         var eventsProcessed = 0;
         string? current = null;
         Exception? runnerError = null;
@@ -68,6 +83,7 @@ public static class TestProcessorRunner
             while (true)
             {
                 var worked = false;
+                string? lastWorked = null;
 
                 foreach (var registration in registrations)
                 {
@@ -81,9 +97,6 @@ public static class TestProcessorRunner
                             ? $"{registration.Name} (tenant {tenant.Value})"
                             : $"{registration.Name} (global)";
                         cancellation.Token.ThrowIfCancellationRequested();
-
-                        if (passes >= options.MaxPasses)
-                            throw runnerError = new InvalidOperationException($"Processor '{current}' exceeded the pass limit of {options.MaxPasses}.");
 
                         await using var scope = services.CreateAsyncScope();
                         var provider = scope.ServiceProvider;
@@ -115,12 +128,23 @@ public static class TestProcessorRunner
                         var pass = await registration.Descriptor.RunPass(provider, processing, checkpoint, cancellation.Token)
                             .ConfigureAwait(false);
                         eventsProcessed += pass.EventsProcessed;
-                        worked |= pass.EventsProcessed != 0 || pass.Checkpoint != checkpoint;
+
+                        if (pass.EventsProcessed != 0 || pass.Checkpoint != checkpoint)
+                        {
+                            worked = true;
+                            lastWorked = current;
+                        }
                     }
                 }
 
                 if (!worked)
                     return new TestProcessorRunResult(passes, eventsProcessed);
+
+                if (++rounds >= options.MaxRounds)
+                {
+                    throw runnerError = new InvalidOperationException(
+                        $"Processor '{lastWorked}' did not become idle within {options.MaxRounds} rounds.");
+                }
             }
         }
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested && timeout.IsCancellationRequested)

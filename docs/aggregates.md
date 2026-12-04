@@ -8,7 +8,7 @@ binding and allocation-conscious formatting do not require an adapter. Portia or
 using stream positions and aggregate versions; UUIDs do not define event order.
 
 Construct the aggregate with an explicit identity and stream address. The
-[Accounts aggregate](../example/src/Portia.Accounts.Application/Accounts/Account.cs)
+[Accounts aggregate](../example/src/Portia.Accounts.Core/Accounts/Account.cs)
 uses the tenant as the realm, `accounts` as the area, and the account ID as the
 resource. Its `Deposit` method evaluates business rules before it raises a fact.
 Each `On<TEvent>` handler applies a recorded fact deterministically during replay.
@@ -23,7 +23,7 @@ on success and the error on failure.
 
 Configure persistence in [shared application setup](application-setup.md). Use
 `IAggregateExecutor` to hydrate an aggregate, run its decision, and carry out one commit
-or discard policy. The [Accounts command repository](../example/src/Portia.Accounts.Application/Accounts/AccountRepositories.cs)
+or discard policy. The [Accounts command repository](../example/src/Portia.Accounts.Core/Accounts/AccountRepositories.cs)
 uses this shape for a deposit.
 
 ```csharp

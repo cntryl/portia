@@ -50,8 +50,6 @@ public abstract class Projector : IProjector
     /// </summary>
     public EventStreamPattern Pattern { get; private set; }
 
-    IProjectionStore IProjector.Store => Store;
-
     internal IProjectionStore Store { get; }
     internal Type? ApplicationType { get; set; }
     internal virtual bool IsBatch => false;

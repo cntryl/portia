@@ -4,6 +4,8 @@ using Cntryl.Portia.Testing.FixtureApp;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 
+[assembly: AssemblyFixture(typeof(PortiaXunitFixture))]
+
 namespace Cntryl.Portia;
 
 /// <summary>Tests HTTP hosting with the real authentication provider and opt-in impersonation.</summary>
@@ -15,7 +17,7 @@ public sealed class PortiaWebXunitFixtureIntegrationTests(PortiaXunitFixture fix
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
-        await using var test = await fixture.CreateTestAsync(new PortiaTestOptions { UseFitz = false }, ct);
+        await using var test = await fixture.CreateTestAsync(ct: ct);
         await using var api = await test.StartWebHostAsync<Program>("api", WebOptions(), ct);
         using var plain = api.CreateClient();
 
@@ -32,7 +34,7 @@ public sealed class PortiaWebXunitFixtureIntegrationTests(PortiaXunitFixture fix
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
-        await using var test = await fixture.CreateTestAsync(new PortiaTestOptions { UseFitz = false }, ct);
+        await using var test = await fixture.CreateTestAsync(ct: ct);
         await using var api = await test.StartWebHostAsync<Program>("api", WebOptions(), ct);
         var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "ada")]));
         using var ada = await api.CreateClientAsAsync(principal, AppAuthenticationHandler.SchemeName);
@@ -52,7 +54,7 @@ public sealed class PortiaWebXunitFixtureIntegrationTests(PortiaXunitFixture fix
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
-        await using var test = await fixture.CreateTestAsync(new PortiaTestOptions { UseFitz = false }, ct);
+        await using var test = await fixture.CreateTestAsync(ct: ct);
         await using var api = await test.StartWebHostAsync<Program>("api", ct: ct);
         using var plain = api.CreateClient();
 

@@ -1,15 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>An xUnit v3 assembly fixture for isolated Cassie databases and real Portia application hosts with on-demand providers.</Description>
+    <Description>An xUnit v3 assembly fixture for isolated Portia application hosts and test-owned resources.</Description>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Testcontainers"/>
     <PackageReference Include="xunit.v3.extensibility.core"/>
-    <PackageReference Include="Cntryl.Fitz.Core"/>
     <PackageReference Include="Microsoft.Extensions.Hosting"/>
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="../Portia.Cassie/Portia.Cassie.csproj"/>
     <ProjectReference Include="../Portia.Testing/Portia.Testing.csproj"/>
   </ItemGroup>
   <ItemGroup>

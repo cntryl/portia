@@ -92,23 +92,43 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             nameof(stream),
             "stream",
             () => (stream.ToString(), fromOffset),
-            (item, nextOffset) =>
-            {
-                var record = item.Record ?? throw new InvalidOperationException(
-                    $"A Fitz stream in area '{stream.Area}' contains a gap at offset '{item.Offset}'.");
-                var expectedOffset = nextOffset;
-
-                if (record.Offset != expectedOffset)
-                {
-                    throw new InvalidOperationException(
-                        $"Fitz stream offset '{record.Offset}' does not match expected offset '{expectedOffset}'.");
-                }
-
-                var ev = _serializer.Deserialize(record.Body);
-                DomainEventValidation.Validate(ev);
-                return new DomainEventRecord(stream, ev, record.Offset, FitzEventCursor.Encode(stream.ToString(), checked(record.Offset + 1)));
-            },
+            (item, nextOffset) => MapResourceRecord(stream, item.Record ?? throw new InvalidOperationException(
+                $"A Fitz stream in area '{stream.Area}' contains a gap at offset '{item.Offset}'."), nextOffset),
             ct);
+
+    /// <inheritdoc />
+    public async ValueTask<DomainEventRecord?> ReadRecordAsync(
+        EventStreamAddress stream,
+        ulong offset,
+        CancellationToken ct
+    )
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        ct.ThrowIfCancellationRequested();
+        var route = stream.ToString();
+        var page = await ReadBatchAsync(route, offset, 1, ct: ct).ConfigureAwait(false);
+
+        if (page.Items is not [{ Record: { } record }] || record.Offset != offset)
+            return null;
+
+        if (!string.Equals(record.Route, route, StringComparison.Ordinal))
+            throw new InvalidOperationException("Fitz returned a record from a different resource stream.");
+
+        return MapResourceRecord(stream, record, offset);
+    }
+
+    DomainEventRecord MapResourceRecord(EventStreamAddress stream, StreamRecord record, ulong expectedOffset)
+    {
+        if (record.Offset != expectedOffset)
+        {
+            throw new InvalidOperationException(
+                $"Fitz stream offset '{record.Offset}' does not match expected offset '{expectedOffset}'.");
+        }
+
+        var ev = _serializer.Deserialize(record.Body);
+        DomainEventValidation.Validate(ev);
+        return new DomainEventRecord(stream, ev, record.Offset, FitzEventCursor.Encode(stream.ToString(), checked(record.Offset + 1)));
+    }
 
     /// <inheritdoc />
     public IAsyncEnumerable<DomainEventRecord> ReadAsync(

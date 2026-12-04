@@ -54,8 +54,24 @@ public sealed class PortiaTestHost : IAsyncDisposable
     /// <param name="identity">The registered workload name and its tenant for per-tenant workloads.</param>
     /// <param name="timeout">The combined capture and wait limit. Defaults to 30 seconds.</param>
     /// <param name="ct">Cancels capture or wait. Defaults to the current xUnit test token.</param>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "One overload selects by component type and tenant, the other by workload identity.")]
     public ValueTask WaitForProcessorAsync(WorkloadIdentity identity, TimeSpan? timeout = null, CancellationToken ct = default) =>
         TestProcessorFence.WaitForWorkloadAsync(_host!.Services, identity, timeout, PortiaXunitFixture.TestCancellation(ct));
+
+    /// <summary>Waits for the registered processor to handle the events committed before this call.</summary>
+    /// <typeparam name="T">The application projector or reactor.</typeparam>
+    /// <param name="tenant">The tenant for a per-tenant processor. Omit it for a global processor.</param>
+    /// <param name="timeout">The combined capture and wait limit. Defaults to 30 seconds.</param>
+    /// <param name="ct">Cancels capture or wait. Defaults to the current xUnit test token.</param>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "One overload selects by component type and tenant, the other by workload identity.")]
+    public ValueTask WaitForProcessorAsync<T>(TenantId? tenant = null, TimeSpan? timeout = null, CancellationToken ct = default)
+        where T : class
+    {
+        var registration = Services.GetServices<WorkloadRegistration>()
+            .SingleOrDefault(candidate => candidate.ComponentType == typeof(T))
+            ?? throw new InvalidOperationException($"Processor '{typeof(T).Name}' is not registered on this host.");
+        return WaitForProcessorAsync(new WorkloadIdentity(registration.Name, tenant), timeout, ct);
+    }
 
     /// <summary>Stops just this host. Its environment and other hosts remain available.</summary>
     /// <remarks>If the stop times out, the environment retains its providers while shutdown continues.</remarks>

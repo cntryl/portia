@@ -62,26 +62,32 @@ static class RuntimeTestingQualification
 
 
         var events = Enumerable.Range(1, 4097).Select(index => (DomainEvent)new ConformanceEvent((ulong)index)).ToArray();
-        var projection = new ProjectorScenario().Given(events);
-        var projector = new ProbeProjector(projection.Store);
-        await projection.RunAsync(projector);
-        await projection.RunAsync(projector);
+        var projector = new ProbeProjector(new InMemoryProjectionStore());
+        var projection = new ProjectorScenario().Given(id, events);
+        await projection.RunAsync<ProbeProjector>(builder =>
+        {
+            builder.Services.AddSingleton(projector);
+            builder.AddProjector<ProbeProjector>("probe", WorkloadScope.Global);
+        });
 
         if (projector.Count != 4097)
-            throw new InvalidOperationException("Projector scenario did not drain/resume its history.");
+            throw new InvalidOperationException("Projector scenario did not drain its history.");
 
-        var reactions = new ReactorScenario().Given(events);
-        var reactor = new ProbeReactor(new InMemoryProjectionCheckpointStore());
-        await reactions.RunAsync(reactor);
-        await reactions.RunAsync(reactor);
+        var reactions = new ReactorScenario().Given(id,
+            Enumerable.Range(1, 4097).Select(index => (DomainEvent)new ConformanceEvent((ulong)index)).ToArray());
+        ProbeReactor? reactor = null;
+        await reactions.RunAsync<ProbeReactor>(builder =>
+        {
+            builder.Services.AddScoped(provider => reactor = new ProbeReactor(provider.GetRequiredService<IProjectionCheckpointStore>()));
+            builder.AddReactor<ProbeReactor>("probe", WorkloadScope.Global);
+        });
 
-        if (reactor.Count != 8194)
-            throw new InvalidOperationException("Reactor scenario did not replay its full history per run.");
-
+        if (reactor?.Count != 4097)
+            throw new InvalidOperationException("Reactor scenario did not drain its history.");
 
         var store = new InMemoryEventStore();
         await store.AppendAsync(new EventStreamAddress("package", "bounded", "one"), 0, [events[0]]);
-        var bounded = new ProbeProjector(new ProjectorScenario().Store, EventStreamPattern.ForPattern("package", "bounded"));
+        var bounded = new ProbeProjector(new InMemoryProjectionStore(), EventStreamPattern.ForPattern("package", "bounded"));
         var next = await new ProjectorRunner(store).RunAsync(bounded, ProjectionCheckpoint.Start,
             new ProjectionRunOptions { MaxBatchSize = 1_048_576, MaxEventsPerPass = 1 });
 

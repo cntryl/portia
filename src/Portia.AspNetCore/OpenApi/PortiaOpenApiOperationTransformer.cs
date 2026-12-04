@@ -506,7 +506,7 @@ sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
         var defaultErrorResponses = DefaultErrorResponsesByDocument.GetValue(context.Document!,
             static document => new DefaultErrorResponses(document));
 
-        foreach (var status in new[] { "400", "401", "403", "404", "409", "413", "415", "500" })
+        foreach (var status in new[] { "400", "401", "403", "404", "409", "413", "415", "500", "503" })
         {
             if (explicitStatuses.Contains(status))
                 continue;

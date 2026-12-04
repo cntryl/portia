@@ -25,7 +25,7 @@ yet to establish its conventions.
 ## Add or change an account rule
 
 1. Find the authoritative command and its aggregate. Start with [Account] and the
-   [command repository], which uses `IAggregateExecutor` to hydrate, decide, and commit.
+   [command handler], which uses `IAggregateExecutor` to hydrate, decide, and commit.
 2. Add an `AggregateScenario<T>` case for the boundary and its adjacent valid value. Assert the
    decision and the resulting events. Make the invalid case prove that the balance and recorded
    facts are preserved. [Account feature tests]
@@ -40,7 +40,7 @@ yet to establish its conventions.
 Run the existing rejection case before changing the rule.
 
 ```sh
-dotnet test --project example/test/Portia.Accounts.Tests/Portia.Accounts.Tests.csproj -c Release \
+dotnet test --project example/test/Portia.Accounts.Core.Tests/Portia.Accounts.Core.Tests.csproj -c Release \
   --filter-method '*ShouldKeepBalanceUnchangedGivenZeroDepositWhenDepositing'
 ```
 
@@ -91,11 +91,11 @@ When handing back a change, state the business promise, its decision owner, the 
 and any unverified behavior. If performance was part of the brief, include the measured result
 and the conditions that produced it.
 
-[Account]: ../example/src/Portia.Accounts.Application/Accounts/Account.cs
-[command repository]: ../example/src/Portia.Accounts.Application/Accounts/AccountRepositories.cs
-[Accounts composition]: ../example/src/Portia.Accounts.Application/Accounts/AccountFeature.cs
-[Account read model and projector]: ../example/src/Portia.Accounts.Application/Accounts/AccountProjection.cs
-[Account feature tests]: ../example/test/Portia.Accounts.Tests/AccountFeatureTests.cs
-[Accounts host tests]: ../example/test/Portia.Accounts.IntegrationTests/AccountHostTests.cs
+[Account]: ../example/src/Portia.Accounts.Core/Accounts/Account.cs
+[command handler]: ../example/src/Portia.Accounts.Core/Accounts/AccountRequests.cs
+[Accounts composition]: ../example/src/Portia.Accounts.Core/Accounts/AccountFeature.cs
+[Account read model and projector]: ../example/src/Portia.Accounts.Core/Accounts/AccountProjection.cs
+[Account feature tests]: ../example/test/Portia.Accounts.Core.Tests/AccountFeatureTests.cs
+[Accounts host tests]: ../example/test/Portia.Accounts.Functional.Tests/AccountHostTests.cs
 [Validation authority]: validation-authority.md
 [Executable reservation race]: ../test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs

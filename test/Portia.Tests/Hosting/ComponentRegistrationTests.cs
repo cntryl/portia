@@ -68,6 +68,42 @@ public sealed class ComponentRegistrationTests
         Assert.NotNull(projector);
     }
 
+    /// <summary>A projector whose workload options are invalid is refused before it is registered.</summary>
+    [Fact]
+    public void ShouldRejectProjectorGivenZeroPollInterval()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        var builder = services.AddPortia();
+
+        // Act
+        var error = Record.Exception(() => builder.AddProjector<TestProjector>("rejected", WorkloadScope.Global,
+            options => options.PollInterval = TimeSpan.Zero));
+
+        // Assert
+        _ = Assert.IsType<ArgumentOutOfRangeException>(error);
+        Assert.DoesNotContain(services, item => item.ServiceType == typeof(WorkloadRegistration));
+    }
+
+    /// <summary>A failed configuration leaves the projector registration available for a valid definition.</summary>
+    [Fact]
+    public void ShouldAcceptCorrectedProjectorGivenRejectedRegistration()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        var builder = services.AddPortia();
+        _ = Record.Exception(() => builder.AddProjector<TestProjector>("rejected", WorkloadScope.Global,
+            options => options.PollInterval = TimeSpan.Zero));
+
+        // Act
+        var error = Record.Exception(() => builder.AddProjector<TestProjector>("accepted", WorkloadScope.Global));
+
+        // Assert
+        Assert.Null(error);
+        using var provider = services.BuildServiceProvider();
+        Assert.Equal("accepted", Assert.Single(provider.GetServices<WorkloadRegistration>()).Name);
+    }
+
     /// <summary>
     ///     Verifies that the reactor registry lets a runner enumerate and resolve every reactor
     ///     declared in this compilation without knowing its concrete type up front.

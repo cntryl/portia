@@ -6,7 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../Portia.Accounts.Application/Portia.Accounts.Application.csproj" />
+    <ProjectReference Include="../Portia.Accounts.Infrastructure/Portia.Accounts.Infrastructure.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
   </ItemGroup>
 </Project>

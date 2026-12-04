@@ -107,9 +107,9 @@ non-nullable by default, so absent property metadata does not silently add `null
 ## Choosing where the document is served
 
 The routes are served only when the application explicitly calls `MapPortiaOpenApi()`.
-Publishing a schema is not itself a disclosure — every mapped endpoint is one the application opted
-into with `ICallable` — but whether it should be publicly reachable is a deployment decision, so
-call it only in the environments that should serve the document.
+Each `MapPortia*` call opts a request into HTTP. Use `ICallable` and a request route when the
+application also exposes the request through RPC. Serve the document in the environments where
+clients should discover these routes.
 The application can instead map the composed document wherever it wants, with Portia's operation
 IDs, parameters, and responses included. ASP.NET Core's own `MapOpenApi` composes it per request;
 the caching described below applies to Portia's routes:
@@ -211,7 +211,7 @@ builder.Services.AddPortia().AddHttp(http => http
     .FromHeader<ITenantRequest>(x => x.TenantId, "Tenant-Id"));
 
 public sealed record GetOrders(string TenantId, int Page = 1)
-    : IRequest<OrdersView>, ICallable, ITenantRequest;
+    : IRequest<OrdersView>, ITenantRequest;
 
 app.MapPortiaGet<GetOrders, OrdersView>("/v1/orders");
 ```

@@ -439,34 +439,59 @@ public sealed class PortiaBuilder
         return AddWorkload(registration);
     }
 
-    /// <summary>Registers a plain typed projector for one ordered source.</summary>
+    /// <summary>Registers a typed projector with an explicit source and scoped projection store.</summary>
     /// <remarks>Subclasses of <see cref="Projector" /> declare their own source and use the overload accepting <see cref="WorkloadScope" />.</remarks>
     /// <typeparam name="TProjector">The application projector.</typeparam>
+    /// <typeparam name="TStore">The scoped adapter that owns the projection writes and checkpoint.</typeparam>
     /// <param name="name">The workload and checkpoint name.</param>
     /// <param name="source">The event streams to project.</param>
+    /// <param name="create">Constructs the projector with the same store Portia will open and commit.</param>
     /// <param name="configure">Optional workload settings.</param>
+    /// <param name="resolveStore">Optional resolver for a named or otherwise selected store. Defaults to resolving <typeparamref name="TStore" /> from the workload scope. For repeated registrations, use an equal delegate.</param>
     /// <returns>This builder.</returns>
     [SuppressMessage("ApiDesign", "RS0026", Justification = "The source and scope overloads have distinct required argument types.")]
-    public PortiaBuilder AddProjector<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
-    TProjector>(string name, EventStreamPattern source, Action<WorkloadOptions>? configure = null)
+    public PortiaBuilder AddProjector<TProjector, TStore>(
+        string name,
+        EventStreamPattern source,
+        Func<TStore, IServiceProvider, TProjector> create,
+        Action<WorkloadOptions>? configure = null,
+        Func<IServiceProvider, TStore>? resolveStore = null
+    )
         where TProjector : class, IProjector
+        where TStore : class, IProjectionStore
     {
         ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(create);
         var descriptor = new ProjectorRegistration(typeof(TProjector),
             static services => services.GetRequiredService<ScopedDispatch<TProjector>>().Projector)
         {
             Source = source,
+            StoreType = typeof(TStore),
+            StoreFactory = resolveStore,
+            ProjectorFactory = create,
             Subscriptions = ProjectorDispatch<TProjector>.Subscriptions
         };
+        var registered = _catalog.Workloads.ContainsKey(typeof(TProjector));
         _ = AddWorkload(new WorkloadRegistration(descriptor, name,
             source.IsTenantTemplate ? WorkloadScope.PerTenant : WorkloadScope.Global, configure));
-        Services.TryAddScoped<TProjector>();
-        Services.TryAddScoped<ScopedDispatch<TProjector>>(services => new(ProjectorDispatch<TProjector>.Create(
-            services.GetRequiredService<TProjector>(), name, source)));
+
+        if (registered)
+            return this;
+
+        var key = new object();
+        Services.AddKeyedScoped<ScopedStore<TStore>>(key, (services, _) =>
+            new ScopedStore<TStore>((resolveStore is null ? services.GetRequiredService<TStore>() : resolveStore(services))
+                ?? throw new InvalidOperationException($"The projection store resolver for '{name}' returned null.")));
+        Services.AddKeyedScoped<TProjector>(key, (services, _) =>
+            create(services.GetRequiredKeyedService<ScopedStore<TStore>>(key).Store, services)
+            ?? throw new InvalidOperationException($"The projector factory for '{name}' returned null."));
+        Services.AddScoped<ScopedDispatch<TProjector>>(services => new(ProjectorDispatch<TProjector>.Create(
+            services.GetRequiredKeyedService<TProjector>(key),
+            services.GetRequiredKeyedService<ScopedStore<TStore>>(key).Store, name, source)));
         return this;
     }
 
+    sealed record ScopedStore<T>(T Store);
     sealed record ScopedDispatch<T>(Projector Projector);
 
     PortiaBuilder AddWorkload(WorkloadRegistration registration)

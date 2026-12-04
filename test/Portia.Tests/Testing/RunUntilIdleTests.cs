@@ -122,13 +122,43 @@ public sealed class RunUntilIdleTests
         Assert.Contains("stream://test/projectors", timeout.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    ///     The default limits bound non-settling processors, not application size: many tenants drain to
+    ///     idle even when proving idleness takes more passes than one round of work.
+    /// </summary>
+    [Fact]
+    public async Task ShouldDrainWithDefaultLimitsGivenManyTenantWorkloads()
+    {
+        // Arrange
+        var store = new InMemoryEventStore();
+        var checkpoints = new InMemoryProjectionStore();
+        var seen = new List<string>();
+        var tenants = Enumerable.Range(0, 600).Select(index => new TenantId("tenant-" + index)).ToArray();
+        var aggregate = Uuid.CreateVersion4();
+        await store.AppendAsync(new EventStreamAddress(tenants[0].Value, "projectors", aggregate.ToString()), 0,
+            [Committed(new ValueChanged(1), aggregate, 1)], TestContext.Current.CancellationToken);
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IDomainEventReader>(store);
+        _ = services.AddScoped(_ => new TenantProjector(checkpoints, seen));
+        _ = services.AddPortia().AddProjector<TenantProjector>("tenant-projector", WorkloadScope.PerTenant);
+        await using var provider = services.BuildServiceProvider();
+
+        // Act
+        var failure = await Record.ExceptionAsync(() =>
+            provider.RunUntilIdleAsync(tenants, ct: TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        Assert.Null(failure);
+        Assert.Equal([tenants[0].Value], seen);
+    }
+
     /// <summary>Tenant workloads execute only for the tenants selected by the caller.</summary>
     [Fact]
     public async Task ShouldRunOnlySelectedTenantWorkloadsGivenSelectedTenants()
     {
         // Arrange
         var store = new InMemoryEventStore();
-        var checkpoints = new ScenarioProjectionStore();
+        var checkpoints = new InMemoryProjectionStore();
         var seen = new List<string>();
 
         foreach (var realm in new[] { "tenant-a", "tenant-b", "tenant-c" })
@@ -159,7 +189,7 @@ public sealed class RunUntilIdleTests
     {
         // Arrange
         var store = new InMemoryEventStore();
-        var checkpoints = new ScenarioProjectionStore();
+        var checkpoints = new InMemoryProjectionStore();
         var aggregate = Uuid.CreateVersion4();
         var pattern = EventStreamPattern.ForPattern("test", "projectors");
         await store.AppendAsync(new EventStreamAddress("test", "projectors", aggregate.ToString()), 0,
@@ -188,7 +218,7 @@ public sealed class RunUntilIdleTests
     {
         // Arrange
         var store = new InMemoryEventStore();
-        var checkpoints = new ScenarioProjectionStore();
+        var checkpoints = new InMemoryProjectionStore();
         var aggregate = Uuid.CreateVersion4();
         var pattern = EventStreamPattern.ForPattern("test", "projectors");
         await store.AppendAsync(new EventStreamAddress("test", "projectors", aggregate.ToString()), 0,
@@ -333,7 +363,7 @@ public sealed class RunUntilIdleTests
         var store = new InMemoryEventStore();
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
-        _ = services.AddScoped(_ => new TenantProjector(new ScenarioProjectionStore(), []));
+        _ = services.AddScoped(_ => new TenantProjector(new InMemoryProjectionStore(), []));
         _ = services.AddPortia().AddProjector<TenantProjector>("tenant-projector", WorkloadScope.PerTenant);
         await using var provider = services.BuildServiceProvider();
 

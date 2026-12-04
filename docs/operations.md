@@ -41,7 +41,7 @@ app.MapPortiaRepairApprovals();          // /admin/repairs/{planId}/approve and 
 ```
 
 `AddAdminMcpHttp`, `MapPortiaAdminMcp`, and `MapPortiaRepairApprovals` are in the optional
-`Cntryl.Portia.Admin.Mcp.AspNetCore` package. Apply the host's authentication, authorization,
+`Cntryl.Portia.Operations.AspNetCore` package. Apply the host's authentication, authorization,
 allowed-host, and endpoint conventions. Both mapped surfaces require an authenticated principal
 holding the configured operator role. Operational
 authorization defaults to deny until the host supplies `IOperationalAuthorizer`.

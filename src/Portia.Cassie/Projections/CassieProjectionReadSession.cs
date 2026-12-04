@@ -1,4 +1,4 @@
-using Cntryl.Cassie.Commands;
+using System.Data.Common;
 using Cntryl.Cassie.Connection;
 
 namespace Cntryl.Portia;
@@ -19,10 +19,10 @@ public sealed class CassieProjectionReadSession : IAsyncDisposable
         _lease = lease;
     }
 
-    /// <summary>Creates a native command on this read's connection.</summary>
+    /// <summary>Creates an ADO.NET command on this read's connection.</summary>
     /// <param name="sql">Application-owned SQL.</param>
     /// <returns>A command the application must dispose.</returns>
-    public CassieCommand CreateCommand(string sql)
+    public DbCommand CreateCommand(string sql)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sql);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _lease) is null, this);

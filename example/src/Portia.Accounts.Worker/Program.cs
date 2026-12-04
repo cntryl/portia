@@ -1,11 +1,9 @@
-using Cntryl.Portia;
 using Microsoft.Extensions.Logging;
 using Portia.Accounts;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment);
+_ = builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment, projectBalances: true).AddWorkers();
 builder.Services.AddAccountsTelemetry("portia.accounts.worker");
-_ = builder.Services.AddPortia().AddWorkers();
 
 using var host = builder.Build();
 var workerLogger = host.Services.GetRequiredService<ILoggerFactory>()

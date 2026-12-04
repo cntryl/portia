@@ -7,7 +7,7 @@ using OpenTelemetry.Trace;
 using Portia.Accounts;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment);
+var portia = builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment, projectBalances: false);
 builder.Services.AddAccountsTelemetry("portia.accounts.api",
     tracing => tracing.AddAspNetCoreInstrumentation());
 var useDemoAuthentication = builder.Environment.IsDevelopment();
@@ -23,12 +23,12 @@ if (useDemoAuthentication)
 }
 
 builder.Services.AddAuthorization();
-_ = builder.Services.AddPortia().AddHttp();
+_ = portia.AddHttp();
 
 await using var app = builder.Build();
 app.UseAuthentication();
 app.UseAuthorization();
-app.MapPortiaPost<OpenAccount, PortiaCreateOutcome<AccountCreated>>("/tenants/{tenant}/accounts/{account_id}/open",
+app.MapPortiaPost<OpenAccount, PortiaCreateOutcome>("/tenants/{tenant}/accounts/{account_id}/open",
     endpoint => endpoint.Created("/tenants/{tenant}/accounts/{account_id}", includePayload: false));
 app.MapPortiaPost<DepositFunds>("/tenants/{tenant}/accounts/{account_id}/deposits");
 app.MapPortiaGet<GetAccount, AccountReadModel>("/tenants/{tenant}/accounts/{account_id}");

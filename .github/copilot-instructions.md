@@ -75,7 +75,7 @@ runtime compatibility.
   identities must be idempotent.
 - `Portia.Fitz` supplies the first-party durable event/transport adapter. Read-model storage remains
   backend-native: `Portia.Cassie` and application repositories implement the same projection batch
-  contract rather than a universal query DSL. `test/Portia.ConsumerTests` proves the same handler
+  contract rather than a universal query DSL. `test/Portia.Consumer.Tests` proves the same handler
   through direct, HTTP, RPC, queue, projector, and reactor paths.
 
 ## Repository-specific conventions
