@@ -16,15 +16,22 @@ public sealed class TwilioSmsSender : ISmsSender
     /// </param>
     /// <param name="tenantResolver">Resolves each tenant's Twilio configuration.</param>
     /// <param name="statusCallbackAddress">
-    ///     The public HTTPS address of the status-callback endpoint, or <see langword="null" /> to request
+    ///     The HTTPS or loopback HTTP address of the status-callback endpoint, or <see langword="null" /> to request
     ///     no status callbacks.
     /// </param>
-    /// <exception cref="ArgumentException">The callback address is not an absolute HTTPS address without a query.</exception>
+    /// <exception cref="ArgumentException">
+    ///     The callback address is not absolute HTTPS or loopback HTTP, or has a query, fragment or credentials.
+    /// </exception>
     public TwilioSmsSender(HttpClient client, ITwilioTenantResolver tenantResolver, Uri? statusCallbackAddress)
+        : this(new TwilioStatusCallbackOptions(TwilioStatusCallbacks.Normalize(statusCallbackAddress)), client, tenantResolver)
+    {
+    }
+
+    internal TwilioSmsSender(TwilioStatusCallbackOptions callbacks, HttpClient client, ITwilioTenantResolver tenantResolver)
     {
         _client = client ?? throw new ArgumentNullException(nameof(client));
         _tenantResolver = tenantResolver ?? throw new ArgumentNullException(nameof(tenantResolver));
-        _statusCallbackAddress = TwilioStatusCallbacks.Normalize(statusCallbackAddress);
+        _statusCallbackAddress = callbacks.Address;
     }
 
     /// <inheritdoc />

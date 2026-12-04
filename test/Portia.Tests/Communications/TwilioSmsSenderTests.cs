@@ -254,6 +254,27 @@ public sealed class TwilioSmsSenderTests
         Assert.IsType<ArgumentException>(exception);
     }
 
+    /// <summary>The opt-in matches exact hosts and preserves the callback URI restrictions.</summary>
+    [Theory]
+    [InlineData("http://other:8080/twilio/status")]
+    [InlineData("http://api.other:8080/twilio/status")]
+    [InlineData("http://api:8080/twilio/status?mode=local")]
+    [InlineData("http://api:8080/twilio/status#fragment")]
+    [InlineData("http://user@api:8080/twilio/status")]
+    public void ShouldRejectInvalidCallbackAddressGivenNamedHttpOptIn(string address)
+    {
+        // Arrange
+        var builder = new TwilioSmsBuilder();
+        var callback = new Uri(address);
+
+        // Act
+        var exception = Record.Exception(() => builder.UseStatusCallbacks(callback, insecureHttpHosts: ["api"]));
+
+        // Assert
+        var argument = Assert.IsType<ArgumentException>(exception);
+        Assert.Contains("insecureHttpHosts", argument.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>Query, fragment and credentials stay invalid for callback addresses.</summary>
     [Theory]
     [InlineData("http://localhost:5080/twilio/status?mode=local")]

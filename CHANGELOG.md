@@ -8,6 +8,8 @@ alerts are as breaking to change as an API.
 
 ### Added
 
+- Twilio status callbacks can use HTTP on explicitly named hosts through `UseStatusCallbacks` with
+  `insecureHttpHosts`. The sender and signature verifier share the validated address.
 - `ApplicationFixture` composes a feature with in-memory events and runs commands, queries, and
   streams through its registered request bus with an explicit actor. Assert on the returned result,
   stream, or application state. `RunUntilIdleAsync` drains registered processors for the tenants

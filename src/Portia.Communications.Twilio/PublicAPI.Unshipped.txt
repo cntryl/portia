@@ -1,1 +1,3 @@
 #nullable enable
+*REMOVED*Cntryl.Portia.Communications.Twilio.TwilioSmsBuilder.UseStatusCallbacks(System.Uri! publicAddress) -> Cntryl.Portia.Communications.Twilio.TwilioSmsBuilder!
+Cntryl.Portia.Communications.Twilio.TwilioSmsBuilder.UseStatusCallbacks(System.Uri! publicAddress, System.Collections.Generic.IReadOnlyCollection<string!>? insecureHttpHosts = null) -> Cntryl.Portia.Communications.Twilio.TwilioSmsBuilder!
