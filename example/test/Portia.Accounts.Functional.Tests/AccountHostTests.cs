@@ -3,7 +3,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using Npgsql;
-using Portia.Accounts.Tests;
+using Portia.Accounts.Tests.Support;
 
 [assembly: AssemblyFixture(typeof(PortiaXunitFixture))]
 [assembly: AssemblyFixture(typeof(FitzTestFixture))]

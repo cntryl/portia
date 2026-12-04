@@ -1,10 +1,15 @@
 namespace Cntryl.Portia.Testing;
 
 /// <summary>Supplies in-memory projection progress for an application test repository.</summary>
-/// <remarks>Use a real repository to exercise transactions and rollback.</remarks>
+/// <remarks>
+///     Safe to share across concurrent workloads. A batch commits only from the checkpoint it began at,
+///     so a stale or duplicate batch raises <see cref="ProjectionConcurrencyException" />. Projection data
+///     written by a derived repository is not rolled back; use a real repository to exercise rollback.
+/// </remarks>
 public class InMemoryProjectionStore : IProjectionStore
 {
     readonly Dictionary<CheckpointIdentity, ProjectionCheckpoint> _checkpoints = [];
+    readonly Lock _gate = new();
 
     /// <summary>Creates an empty store for one test.</summary>
     public InMemoryProjectionStore()
@@ -15,22 +20,37 @@ public class InMemoryProjectionStore : IProjectionStore
     public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(
         CheckpointIdentity identity,
         CancellationToken ct = default
-    ) =>
-        ValueTask.FromResult(_checkpoints.GetValueOrDefault(identity, ProjectionCheckpoint.Start));
+    )
+    {
+        lock (_gate)
+            return ValueTask.FromResult(_checkpoints.GetValueOrDefault(identity, ProjectionCheckpoint.Start));
+    }
 
     /// <inheritdoc />
     public ValueTask<IProjectionBatch> BeginAsync(ProjectionBatchContext context, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return ValueTask.FromResult<IProjectionBatch>(new Batch(this, context.Identity));
+        return ValueTask.FromResult<IProjectionBatch>(new Batch(this, context.Identity, context.Checkpoint));
     }
 
-    sealed class Batch(InMemoryProjectionStore store, CheckpointIdentity identity) : IProjectionBatch
+    sealed class Batch(InMemoryProjectionStore store, CheckpointIdentity identity, ProjectionCheckpoint expected)
+        : IProjectionBatch
     {
         public ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
         {
             ct.ThrowIfCancellationRequested();
-            store._checkpoints[identity] = checkpoint;
+
+            lock (store._gate)
+            {
+                if (store._checkpoints.GetValueOrDefault(identity, ProjectionCheckpoint.Start) != expected)
+                {
+                    throw new ProjectionConcurrencyException(
+                        $"Checkpoint for '{identity.ComponentName}' changed since the batch began; reload progress.");
+                }
+
+                store._checkpoints[identity] = checkpoint;
+            }
+
             return ValueTask.CompletedTask;
         }
 

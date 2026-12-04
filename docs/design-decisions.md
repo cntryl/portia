@@ -124,7 +124,7 @@ Applications declare MCP tools, resources, and prompts beside request handlers w
 activate that shared catalog at a host boundary with either `AddMcpStdio()` or the explicit
 `AddMcpHttp()` plus `MapPortiaMcp()` pair.
 There is no second composition root, MCP-specific handler, or runtime assembly scan. `ICallable`
-remains the remote request-response opt-in; the request discriminator supplies the stable default
+gates RPC, queue, and MCP ingress, while an HTTP route is opted in by its `MapPortia*` call; the request discriminator supplies the stable default
 tool name; its XML summary supplies the model-facing description; and the existing application JSON
 shape is the entire input. Explicit metadata overrides presentation only and never authorization.
 

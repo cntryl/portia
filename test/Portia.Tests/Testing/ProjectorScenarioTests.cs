@@ -35,6 +35,31 @@ public sealed class ProjectorScenarioTests
         Assert.NotEqual(ProjectionCheckpoint.Start, checkpoint);
     }
 
+    /// <summary>A run refused for missing registration leaves the scenario able to run once composed.</summary>
+    [Fact]
+    public async Task ShouldRunGivenRegistrationCorrectedAfterRejectedRun()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var users = new List<Uuid>();
+        var user = Uuid.CreateVersion4();
+        await using var unregistered = new ApplicationFixture(_ => { });
+        await using var fixture = new ApplicationFixture(builder =>
+        {
+            _ = builder.Services.AddScoped(_ => new WelcomeProjector(users, new InMemoryProjectionStore()));
+            _ = builder.AddProjector<WelcomeProjector>("welcome", WorkloadScope.Global);
+        });
+        var scenario = new ProjectorScenario().Given(new UserCreated(user));
+        _ = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeProjector>(unregistered.Services, ct));
+
+        // Act
+        var error = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeProjector>(fixture.Services, ct));
+
+        // Assert
+        Assert.Null(error);
+        Assert.Equal([user], users);
+    }
+
     /// <summary>A scenario cannot run twice against its synthetic history.</summary>
     [Fact]
     public async Task ShouldRejectRunGivenScenarioAlreadyRan()

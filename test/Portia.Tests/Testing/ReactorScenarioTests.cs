@@ -24,6 +24,24 @@ public sealed class ReactorScenarioTests
         Assert.Single(scenario.SentRequests);
     }
 
+    /// <summary>A run refused for missing registration leaves the scenario able to run once composed.</summary>
+    [Fact]
+    public async Task ShouldRunGivenRegistrationCorrectedAfterRejectedRun()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var scenario = new ReactorScenario().Given(new UserCreated(Uuid.CreateVersion4()));
+        _ = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeReactor>(static _ => { }, ct));
+
+        // Act
+        var error = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeReactor>(
+            static builder => builder.AddReactor<WelcomeReactor>("welcome", WorkloadScope.Global), ct));
+
+        // Assert
+        Assert.Null(error);
+        _ = Assert.Single(scenario.SentRequests);
+    }
+
     /// <summary>Exercises a typed handler through its registration and records its application request.</summary>
     [Fact]
     public async Task ShouldRecordEffectGivenRegisteredHandler()

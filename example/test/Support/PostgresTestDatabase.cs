@@ -4,7 +4,7 @@ using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
 using Npgsql;
 
-namespace Portia.Accounts.Tests;
+namespace Portia.Accounts.Tests.Support;
 
 sealed class PostgresTestDatabase(IContainer container, string connectionString) : IAsyncDisposable
 {

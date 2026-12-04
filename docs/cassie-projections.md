@@ -23,6 +23,11 @@ services.AddPortia()
 Register `AccountRepository` as a scoped service before building the host. Portia resolves the typed
 projector and the explicitly bound store together. `AddCassieProjection` is available for projector
 classes that derive from `Projector` and declare their source in that base class.
+`AddCassieProjection` names the schema it needs, so startup fails if that schema was never registered.
+A typed `AddProjector` registration cannot name a schema. If its `AddCassieSchema` call is missing or
+misspelled, startup succeeds and the first projector pass fails on the missing table. Keep the schema
+registration beside the projector registration, as above, and cover it with a test that runs the
+projector against `CassieTestFixture`.
 Queries can inject `AccountRepository` directly. Forward a query interface to that scoped instance
 when the application needs one; query interfaces need no checkpoint or transaction methods.
 

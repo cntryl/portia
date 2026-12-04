@@ -23,7 +23,11 @@ public sealed class ProjectorRegistration : IWorkloadDescriptor
 
     bool IWorkloadDescriptor.Matches(IWorkloadDescriptor other) =>
         other is ProjectorRegistration descriptor && Source == descriptor.Source
-        && Equals(StoreFactory, descriptor.StoreFactory) && Equals(ProjectorFactory, descriptor.ProjectorFactory);
+        && SameCode(StoreFactory, descriptor.StoreFactory) && SameCode(ProjectorFactory, descriptor.ProjectorFactory);
+
+    // A repeated composition allocates a new closure per call; the factory's code identifies it.
+    static bool SameCode(Delegate? left, Delegate? right) =>
+        left is null ? right is null : right is not null && left.Method == right.Method;
 
     /// <summary>Gets the concrete projector type.</summary>
     public Type ProjectorType { get; }

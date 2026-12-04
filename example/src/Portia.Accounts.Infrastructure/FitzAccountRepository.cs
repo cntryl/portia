@@ -33,7 +33,7 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
     }
 
     internal static bool IsUnavailable(Exception error) =>
-        error is FitzException { RequestWasNotSent: true } or TimeoutException;
+        Retryability.IsRetryable(error) || error is TimeoutException;
 
     /// <inheritdoc />
     public async ValueTask<AccountReadModel?> GetForUpdateAsync(Uuid accountId, CancellationToken ct) =>

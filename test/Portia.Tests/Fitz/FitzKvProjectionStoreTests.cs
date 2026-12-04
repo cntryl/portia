@@ -257,6 +257,43 @@ public sealed class FitzKvProjectionStoreTests
     }
 
     /// <summary>
+    ///     The batch reports what it knows about a commit: a failure before the commit request or an
+    ///     isolation conflict did not commit, a failed commit request is unconfirmed, and an acknowledged
+    ///     commit committed. The runner reconciles only the unconfirmed outcome.
+    /// </summary>
+    /// <param name="failure">Where the commit fails, or <c>none</c>.</param>
+    /// <param name="expected">The evidence the batch must report.</param>
+    [Theory]
+    [InlineData("put", ProjectionCommitOutcome.NotCommitted)]
+    [InlineData("conflict", ProjectionCommitOutcome.NotCommitted)]
+    [InlineData("commit", ProjectionCommitOutcome.Unconfirmed)]
+    [InlineData("none", ProjectionCommitOutcome.Committed)]
+    public async Task ShouldReportCommitOutcomeGivenCommitStage(string failure, ProjectionCommitOutcome expected)
+    {
+        // Arrange
+        var client = new FakeKvClient();
+        var store = new TotalsRepository(client, "kv://portia/state/orders");
+        await using var batch =
+            await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken);
+        await store.AddAsync("total", 12);
+        client.PutFailure = failure == "put" ? new IOException("put failed") : null;
+        client.CommitFailure = failure switch
+        {
+            "conflict" => new KvException("conflict", "TX_CONFLICT", domainCode: FitzErrorCodes.KvIsolationConflict),
+            "commit" => new IOException("connection lost during commit"),
+            _ => null
+        };
+
+        // Act
+        var error = await Record.ExceptionAsync(() =>
+            batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("1")), TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        Assert.Equal(failure == "none", error is null);
+        Assert.Equal(expected, Assert.IsAssignableFrom<IProjectionCommitEvidence>(batch).CommitOutcome);
+    }
+
+    /// <summary>
     ///     Verifies that a Fitz KV isolation conflict becomes <see cref="ProjectionConcurrencyException" />
     ///     naming the projection, so the hosted service knows to reload the authoritative checkpoint
     ///     instead of replaying from its stale in-memory one.

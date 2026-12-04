@@ -379,6 +379,49 @@ public sealed class RegistrationConflictTests
         Assert.DoesNotContain(services, item => item.ServiceType == typeof(WorkloadRegistration));
     }
 
+    /// <summary>
+    ///     A feature module composed twice registers its typed projector through a capturing factory
+    ///     each time. The repeat is the same registration and composes idempotently.
+    /// </summary>
+    [Fact]
+    public void ShouldAcceptRegistrationGivenTypedProjectorRepeatedWithCapturingFactory()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        var builder = services.AddPortia();
+        AddRepeatedProjector(builder, "first capture");
+
+        // Act
+        var error = Record.Exception(() => AddRepeatedProjector(builder, "second capture"));
+
+        // Assert
+        Assert.Null(error);
+        _ = Assert.Single(services, item => item.ServiceType == typeof(WorkloadRegistration));
+    }
+
+    /// <summary>A different projector factory for one workload is a conflict, not a silent replacement.</summary>
+    [Fact]
+    public void ShouldRejectRegistrationGivenTypedProjectorWithDifferentFactory()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        var builder = services.AddPortia();
+        AddRepeatedProjector(builder, "capture");
+
+        // Act
+        var error = Record.Exception(() => builder.AddProjector<RepeatedProjector, InMemoryProjectionStore>(
+            "repeated", EventStreamPattern.ForPattern("test", "repeated"),
+            static (store, _) => new RepeatedProjector(store, "other factory")));
+
+        // Assert
+        Assert.Contains("Conflicting workload registration",
+            Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+    }
+
+    static void AddRepeatedProjector(PortiaBuilder builder, string label) =>
+        _ = builder.AddProjector<RepeatedProjector, InMemoryProjectionStore>("repeated",
+            EventStreamPattern.ForPattern("test", "repeated"), (store, _) => new RepeatedProjector(store, label));
+
     static RequestTransportRegistration Transport(
         string operation = "execute",
         string discriminator = "transport-conflict"
@@ -389,6 +432,20 @@ public sealed class RegistrationConflictTests
 }
 
 sealed record TransportConflictRequest : IRequest;
+
+/// <summary>An event selected by the repeated typed projector.</summary>
+[Discriminator("test.repeated")]
+public sealed record RepeatedEvent : DomainEvent;
+
+// A typed projector registered more than once by the same composition.
+sealed class RepeatedProjector(InMemoryProjectionStore store, string label) : IProjectorHandler<RepeatedEvent>
+{
+    public string Label { get; } = label;
+    public InMemoryProjectionStore Store { get; } = store;
+
+    public ValueTask<Result> HandleAsync(IProjectorContext<RepeatedEvent> context, CancellationToken ct) =>
+        ValueTask.FromResult(Result.Success);
+}
 
 // A projector that cannot be constructed, used only to be refused.
 abstract class AbstractProjector(IProjectionStore target)

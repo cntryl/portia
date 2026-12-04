@@ -125,7 +125,6 @@ public sealed class ReactorScenario
     public async Task RunAsync<T>(Action<PortiaBuilder> configure, CancellationToken ct = default) where T : class
     {
         ArgumentNullException.ThrowIfNull(configure);
-        _history.BeginRun();
         ct.ThrowIfCancellationRequested();
         var checkpoints = new InMemoryProjectionCheckpointStore();
         await using var fixture = new ApplicationFixture(builder =>
@@ -149,7 +148,6 @@ public sealed class ReactorScenario
 
     internal Task RunAsync(Reactor reactor, CancellationToken ct = default)
     {
-        _history.BeginRun();
         ArgumentNullException.ThrowIfNull(reactor);
         return RunCoreAsync(reactor, reactor.Checkpoints, ct);
     }
@@ -166,6 +164,8 @@ public sealed class ReactorScenario
         if (reactor.Pattern.IsTenantTemplate)
             reactor.BindWorkload(_history.Workload(reactor.Name), null);
 
+        // The run is consumed only once composition and tenant binding succeeded.
+        _history.BeginRun();
         var store = await _history.ToStoreAsync(reactor.Pattern, ct).ConfigureAwait(false);
         var runner = new ReactorRunner(store);
         var checkpoint = await checkpoints.LoadAsync(new CheckpointIdentity(reactor.Name, reactor.Pattern), ct).ConfigureAwait(false);

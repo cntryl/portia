@@ -24,7 +24,8 @@ return services.AddPortia()
 ```
 
 `AddMcpTool<TRequest>()` requires `IRequest` or `IRequest<T>` plus `ICallable`. The existing
-`ICallable` marker remains the single opt-in for remote request-response ingress. Declaring a tool
+`ICallable` marker gates RPC, queue, and MCP ingress; an HTTP route is opted in by its own `MapPortia*`
+call. Declaring a tool
 does not start a server, so the same shared setup remains safe in API, worker, test, and migration
 hosts.
 

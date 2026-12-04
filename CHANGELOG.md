@@ -27,6 +27,12 @@ alerts are as breaking to change as an API.
 - Bind typed projectors to a scoped projection store through `AddProjector`. Handlers can depend
   on their application write port, while the store owns checkpoint and commit. Third-party batches
   can report acknowledged, rejected, or unconfirmed commits through `IProjectionCommitEvidence`.
+- Map any `IRequest` to HTTP with `MapPortia*`; the mapping call is the HTTP opt-in and no longer
+  requires `ICallable`. `ICallable` still gates RPC, queue, and MCP ingress.
+- Report a retryable dependency outage with `RequestError.Unavailable`. The new
+  `RequestErrorKind.Unavailable` maps to HTTP 503 and the telemetry error-kind label `unavailable`;
+  exhaustive switches over `RequestErrorKind` need a new arm.
+- Generated OpenAPI documents list a 503 response on every Portia operation.
 - Cassie repositories create standard ADO.NET commands. Accounts exercises the same API and
   worker with Fitz KV or PostgreSQL balance storage.
 

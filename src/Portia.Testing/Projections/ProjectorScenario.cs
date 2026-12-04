@@ -67,7 +67,6 @@ public sealed class ProjectorScenario
         where T : class, IProjector
     {
         ArgumentNullException.ThrowIfNull(services);
-        _history.BeginRun();
         var registration = services.GetServices<WorkloadRegistration>()
             .SingleOrDefault(candidate => candidate.ComponentType == typeof(T));
 
@@ -82,7 +81,6 @@ public sealed class ProjectorScenario
 
     internal async Task RunAsync(Projector projector, CancellationToken ct = default)
     {
-        _history.BeginRun();
         ArgumentNullException.ThrowIfNull(projector);
 
         if (projector.Pattern.IsTenantTemplate)
@@ -91,8 +89,10 @@ public sealed class ProjectorScenario
         await RunCoreAsync(projector, null, ct).ConfigureAwait(false);
     }
 
+    // The run is consumed only once composition and tenant binding succeeded.
     async Task RunCoreAsync(Projector projector, ProjectionRunOptions? options, CancellationToken ct)
     {
+        _history.BeginRun();
         var identity = new CheckpointIdentity(projector.Name, projector.Pattern, options?.RebuildId);
         var checkpoint = await projector.Store.LoadCheckpointAsync(identity, ct).ConfigureAwait(false);
 

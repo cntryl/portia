@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
-using Portia.Accounts.Tests;
+using Portia.Accounts.Tests.Support;
 
 namespace Portia.Accounts.Integration.Tests;
 

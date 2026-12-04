@@ -193,7 +193,7 @@ The example uses NSubstitute and `Microsoft.Extensions.DependencyInjection.Exten
 var expected = new AccountReadModel(accountId, 625);
 var accounts = Substitute.For<IAccountReadRepository>();
 accounts.GetAsync(tenant, accountId, Arg.Any<CancellationToken>())
-    .Returns(ValueTask.FromResult<AccountReadModel?>(expected));
+    .Returns(ValueTask.FromResult<Result<AccountReadModel>>(expected));
 await using var app = new ApplicationFixture(portia =>
 {
     portia.AddAccountsFeature(tenant, configuration);
@@ -219,19 +219,22 @@ A projector writes through the application's repository. Derive a test repositor
 application's projector registration and assert the resulting read model.
 
 ```csharp
+// Arrange
 var accounts = new InMemoryAccountRepository();
 await using var app = new ApplicationFixture(portia =>
 {
     portia.Services.AddSingleton<IAccountReadRepository>(accounts);
-    portia.Services.AddSingleton<IAccountProjectionRepository>(accounts);
-    portia.Services.AddKeyedSingleton<IProjectionStore>(AccountFeature.ProjectorName, accounts);
-    portia.AddAccountsFeature(tenant, configuration);
+    portia.Services.AddSingleton(accounts);
+    portia.AddAccountsFeature(tenant, configuration).AddAccountProjection<InMemoryAccountRepository>();
 });
-await new ProjectorScenario(tenant)
-    .Given(accountId, new AccountOpened(500), new FundsDeposited(125))
-    .RunAsync<AccountProjector>(app.Services, ct);
+var scenario = new ProjectorScenario(tenant)
+    .Given(accountId, new AccountOpened(500), new FundsDeposited(125));
 
-Assert.Equal(new AccountReadModel(accountId, 625), await accounts.GetAsync(tenant, accountId, ct));
+// Act
+await scenario.RunAsync<AccountProjector>(app.Services, ct);
+
+// Assert
+Assert.Equal(new AccountReadModel(accountId, 625), (await accounts.GetAsync(tenant, accountId, ct)).Value);
 ```
 
 Each scenario runs once. Events given for the same aggregate ID receive successive versions,
