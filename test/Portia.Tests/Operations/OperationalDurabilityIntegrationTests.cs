@@ -7,7 +7,9 @@ namespace Cntryl.Portia;
 [Trait("Category", "DurabilityIntegration")]
 public sealed class OperationalDurabilityIntegrationTests : IAsyncLifetime
 {
-    const string Image = "ghcr.io/cntryl/fitz:latest";
+    static readonly string Image = Environment.GetEnvironmentVariable("FITZ_TEST_IMAGE") is { Length: > 0 } image
+        ? image
+        : "ghcr.io/cntryl/fitz:latest";
     const string Route = "kv://qualification/portia/checkpoints";
     const int StorageLeaseSeconds = 30;
 
@@ -26,6 +28,10 @@ public sealed class OperationalDurabilityIntegrationTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         Directory.CreateDirectory(_directory);
+
+        if (Image.EndsWith(":latest", StringComparison.Ordinal))
+            _ = await DockerAsync("pull", Image);
+
         _ = await DockerAsync("volume", "create", _name);
         await StartBrokerAsync();
     }

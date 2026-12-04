@@ -21,6 +21,17 @@ Register only the fixtures your suite uses with xUnit v3
 (`[assembly: AssemblyFixture(typeof(PortiaXunitFixture))]`) and inject them into test classes.
 You can also construct and dispose the provider fixtures directly in any test runner.
 
+Portia's integration environments track the latest provider images. To reproduce a failure or
+use a specific build, set an image reference, including its tag or digest, in the environment
+before starting Compose or the fixture. In GitHub Actions, set the same names as repository
+variables to configure service containers and fixture-launched providers together.
+
+| Environment variable | Default image | Read by |
+| --- | --- | --- |
+| `CASSIE_TEST_IMAGE` | `ghcr.io/cntryl/cassie:latest` | `CassieTestFixture`, Compose, and CI |
+| `FITZ_TEST_IMAGE` | `ghcr.io/cntryl/fitz:latest` | `FitzTestFixture`, Compose, and CI |
+| `SQRZL_TEST_IMAGE` | `ghcr.io/sqrzl/sqrzl:latest` | Compose and CI storage integration |
+
 ## Repository tests
 
 Call `cassie.CreateDatabaseAsync` with the same `AddCassieSchema` registrations used by the application.
@@ -54,8 +65,7 @@ verifies the database was dropped. The default write policy uses Cassie's config
 
 Set `CASSIE_TEST_CONNECTION_STRING` to use an existing server with its configured storage mode. The
 connection must point at an administrative database and have permission to create and drop databases
-and initialize schemas. The default image includes Cassie's catalog isolation fix for overlapping
-schema setup. Use an image containing that fix for shared servers and `CASSIE_TEST_IMAGE` overrides.
+and initialize schemas. Shared servers need Cassie's catalog isolation fix for overlapping schema setup.
 The fixture still runs the registered schema callbacks for every database. Use the feature's schema
 and its dependencies for repository cases and measure setup cost before raising concurrency.
 The fixture reports an unconfirmed create or cleanup with the test database name.
@@ -153,8 +163,8 @@ await server.RestartAsync(ct);
 
 Use `FitzTestBroker.RestartAsync` to restart Fitz at the same endpoint with its data intact.
 `CassieTestServer.RestartAsync` uses the same address. A Cassie server started with
-`persistent: true` keeps its data, and a memory server starts empty. Set `FITZ_TEST_IMAGE`
-or `CASSIE_TEST_IMAGE` when you need to test a different image from the fixture's pinned default.
+`persistent: true` keeps its data, and a memory server starts empty. The provider fixtures pull
+Cassie and Fitz when provisioning a container with a `:latest` reference.
 Portia's provider conformance tests also accept `FITZ_TEST_ENDPOINT` to target a running
 broker. `FitzTestFixture` always provisions a dedicated broker so tests can reuse the same routes safely.
 

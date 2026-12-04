@@ -13,8 +13,9 @@ mount type, and broker config along with the machine and SDK details; hold them 
 example uses Docker's local writable layer and disables Fitz authentication on a loopback port.
 
 ```sh
-docker pull ghcr.io/cntryl/fitz:latest
-fitz_image="$(docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/cntryl/fitz:latest)"
+fitz_tag="${FITZ_TEST_IMAGE:-ghcr.io/cntryl/fitz:latest}"
+docker pull "$fitz_tag"
+fitz_image="$(docker image inspect --format '{{index .RepoDigests 0}}' "$fitz_tag")"
 
 docker run --rm -d --name portia-journal-benchmark -p 127.0.0.1:40939:4090 \
   -e FITZ_ADMIN_AUTH_MODE=open -e FITZ_AUTH_REQUIRED=false -e FITZ_HTTP_PORT=4090 \

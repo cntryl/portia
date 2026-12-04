@@ -90,8 +90,10 @@ alerts are as breaking to change as an API.
 - In-memory projection batches match the runtime store lifetime. Hosted test teardown holds provider
   resources until the application entry point exits, and outcome waits report the last observation
   when they time out.
-- The Cassie fixture pins an image that isolates concurrent schema changes in separate databases.
-  Database cleanup retries an explicit deferred-cleanup refusal within its existing timeout.
+- Provider tests default to the latest Cassie, Fitz, and Sqrzl images. Compose and CI accept
+  `CASSIE_TEST_IMAGE`, `FITZ_TEST_IMAGE`, and `SQRZL_TEST_IMAGE` overrides. The Cassie fixture
+  exercises overlapping schema changes in separate databases and retries deferred cleanup within
+  its existing timeout.
 
 ### Removed
 

@@ -106,8 +106,10 @@ public sealed class PortiaXunitFixtureIntegrationTests
         var ct = TestContext.Current.CancellationToken;
         await using var fixture = new PortiaXunitFixture();
         await using var cassie = new CassieTestFixture();
-        await using var fitz = new FitzTestFixture(1, TimeSpan.FromSeconds(8),
-            "ghcr.io/cntryl/cassie@sha256:b1c45d2d5d24f8362281f8880f4f20756ccd66debe5117973bf5c90e0f6b8eb9");
+        var cassieImage = Environment.GetEnvironmentVariable("CASSIE_TEST_IMAGE") is { Length: > 0 } image
+            ? image
+            : "ghcr.io/cntryl/cassie:latest";
+        await using var fitz = new FitzTestFixture(1, TimeSpan.FromSeconds(8), cassieImage);
 
         // Act
         var error = await Record.ExceptionAsync(() => fixture.CreateTestAsync(async (resources, token) =>

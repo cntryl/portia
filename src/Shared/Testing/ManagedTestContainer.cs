@@ -1,6 +1,7 @@
 using Docker.DotNet.Models;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
+using DotNet.Testcontainers.Images;
 
 namespace Cntryl.Portia.Testing;
 
@@ -13,6 +14,7 @@ sealed class ManagedTestContainer(IContainer container, int port) : IAsyncDispos
 
     internal static ContainerBuilder Builder(string image, string fixtureId, int port) =>
         new ContainerBuilder(image)
+            .WithImagePullPolicy(image.EndsWith(":latest", StringComparison.Ordinal) ? PullPolicy.Always : PullPolicy.Missing)
             .WithLabel("cntryl.portia.fixture", fixtureId)
             .WithPortBinding(port, true)
             .WithCreateParameterModifier(parameters =>

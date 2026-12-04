@@ -1,6 +1,6 @@
 services:
   fitz:
-    image: ghcr.io/cntryl/fitz:latest
+    image: ${FITZ_TEST_IMAGE:-ghcr.io/cntryl/fitz:latest}
     environment:
       FITZ_ADMIN_AUTH_MODE: open
       FITZ_AUTH_REQUIRED: "false"

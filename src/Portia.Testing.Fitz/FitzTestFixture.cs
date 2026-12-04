@@ -6,7 +6,7 @@ namespace Cntryl.Portia.Testing;
 /// <summary>Provisions an isolated Fitz broker per test.</summary>
 public sealed class FitzTestFixture : IAsyncDisposable
 {
-    const string FitzImage = "ghcr.io/cntryl/fitz@sha256:1f3b54911a6d9317d4c0a2c9c66a5eccb3f550b289655d621ac7b6a0253dc549";
+    const string FitzImage = "ghcr.io/cntryl/fitz:latest";
     readonly TestSuiteBudget _brokers;
     readonly TimeSpan _timeout;
     readonly string _image;
