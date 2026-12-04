@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>true</IsTestProject>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../Support/PostgresTestDatabase.cs" Link="PostgresTestDatabase.cs" />
+    <ProjectReference Include="../../src/Portia.Accounts.Api/Portia.Accounts.Api.csproj" />
+    <ProjectReference Include="../../src/Portia.Accounts.Worker/Portia.Accounts.Worker.csproj" />
+    <PackageReference Include="Cntryl.Portia.Testing.Xunit.AspNetCore" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
+    <ProjectReference Include="../../../src/Portia.Testing.Xunit.AspNetCore/Portia.Testing.Xunit.AspNetCore.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+    <PackageReference Include="Cntryl.Portia.Testing.Fitz" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
+    <ProjectReference Include="../../../src/Portia.Testing.Fitz/Portia.Testing.Fitz.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+    <PackageReference Include="Testcontainers" Version="4.17.0" />
+    <PackageReference Include="Cntryl.Conventions.Testing.Analyzers" Version="$(ConventionsPackageVersion)" PrivateAssets="all" />
+    <PackageReference Include="Cntryl.Conventions.Testing.CodeFixes" Version="$(ConventionsPackageVersion)" PrivateAssets="all" />
+    <PackageReference Include="xunit.v3" Version="4.0.3" />
+  </ItemGroup>
+</Project>

@@ -3,7 +3,7 @@ namespace Cntryl.Portia;
 /// <summary>Finite scenario histories retain bounded production passes and committed progress.</summary>
 public sealed class ScenarioDrainTests
 {
-    /// <summary>Batch bases drain mixed matching/nonmatching records and keep repeat-run semantics.</summary>
+    /// <summary>Batch bases drain mixed matching and nonmatching records in delivery order.</summary>
     [Theory]
     [InlineData(4097, false)]
     [InlineData(8193, false)]
@@ -12,36 +12,21 @@ public sealed class ScenarioDrainTests
     public async Task ShouldDrainGivenBatchAndMixedHistories(int count, bool reaction)
     {
         // Arrange
+        var ct = TestContext.Current.CancellationToken;
         var events = Enumerable.Range(0, count).Select(index => index % 2 == 0
             ? (DomainEvent)new UserCreated(Uuid.CreateVersion4())
             : new ValueChanged(index)).ToArray();
         var expected = events.OfType<UserCreated>().Select(ev => ev.UserId).ToArray();
-
-        // Act
         var seen = new List<Uuid>();
 
-        // Assert
+        // Act
         if (reaction)
-        {
-            var scenario = new ReactorScenario().Given(events);
-            var reactor = new DrainReactor(new InMemoryProjectionCheckpointStore(), seen);
-            await scenario.RunAsync(reactor, TestContext.Current.CancellationToken);
-            Assert.Equal(expected, seen);
-            await scenario.RunAsync(reactor, TestContext.Current.CancellationToken);
-            Assert.Equal(expected.Concat(expected), seen);
-        }
+            await new ReactorScenario().Given(events).RunAsync(new DrainReactor(new InMemoryProjectionCheckpointStore(), seen), ct);
         else
-        {
-            var scenario = new ProjectorScenario().Given(events);
-            var projector = new DrainProjector(scenario.Store, seen);
-            await scenario.RunAsync(projector, TestContext.Current.CancellationToken);
-            Assert.Equal(expected, seen);
-            await scenario.RunAsync(projector, TestContext.Current.CancellationToken);
-            Assert.Equal(expected, seen);
-            var extra = Uuid.CreateVersion4();
-            await scenario.Given(new UserCreated(extra)).RunAsync(projector, TestContext.Current.CancellationToken);
-            Assert.Equal(expected.Append(extra), seen);
-        }
+            await new ProjectorScenario().Given(events).RunAsync(new DrainProjector(new InMemoryProjectionStore(), seen), ct);
+
+        // Assert
+        Assert.Equal(expected, seen);
     }
 
     /// <summary>A second-pass handler failure preserves the checkpoint of the first successful pass.</summary>
@@ -51,41 +36,30 @@ public sealed class ScenarioDrainTests
     public async Task ShouldPropagateFailureAndKeepCommittedProgressGivenSuffixFailure(bool reaction)
     {
         // Arrange
-        var events = Enumerable.Range(0, 4097).Select(_ => (DomainEvent)new UserCreated(Uuid.CreateVersion4()))
-            .ToArray();
+        var ct = TestContext.Current.CancellationToken;
+        var events = Enumerable.Range(0, 4097).Select(_ => (DomainEvent)new UserCreated(Uuid.CreateVersion4())).ToArray();
         var failure = new InvalidOperationException("suffix failed");
+        var seen = new List<Uuid>();
+        var checkpoints = new InMemoryProjectionCheckpointStore();
+        var projections = new InMemoryProjectionStore();
+        var reactor = new DrainReactor(checkpoints, seen, failure);
+        var projector = new DrainProjector(projections, seen, failure);
 
         // Act
-        var seen = new List<Uuid>();
+        var error = await Record.ExceptionAsync(() => reaction
+            ? new ReactorScenario().Given(events).RunAsync(reactor, ct)
+            : new ProjectorScenario().Given(events).RunAsync(projector, ct));
 
         // Assert
-        if (reaction)
-        {
-            var scenario = new ReactorScenario().Given(events);
-            var checkpoints = new InMemoryProjectionCheckpointStore();
-            var reactor = new DrainReactor(checkpoints, seen, failure);
-            var diagnostic = await Assert.ThrowsAsync<ProcessorFailureException>(() => scenario.RunAsync(reactor, TestContext.Current.CancellationToken));
-            Assert.Same(failure, diagnostic.InnerException);
-            Assert.Equal(ProjectionCheckpoint.Start,
-                await checkpoints.LoadAsync(new CheckpointIdentity(reactor.Name, reactor.Pattern),
-                    TestContext.Current.CancellationToken));
-        }
-        else
-        {
-            var scenario = new ProjectorScenario().Given(events);
-            var projector = new DrainProjector(scenario.Store, seen, failure);
-            var diagnostic = await Assert.ThrowsAsync<ProcessorFailureException>(() => scenario.RunAsync(projector, TestContext.Current.CancellationToken));
-            Assert.Same(failure, diagnostic.InnerException);
-            var checkpoint =
-                await scenario.Store.LoadCheckpointAsync(new CheckpointIdentity(projector.Name, projector.Pattern), TestContext.Current.CancellationToken);
-            Assert.Equal(4096, seen.Count);
-            Assert.NotEqual(ProjectionCheckpoint.Start, checkpoint);
-        }
-
+        Assert.Same(failure, Assert.IsType<ProcessorFailureException>(error).InnerException);
+        var checkpoint = reaction
+            ? await checkpoints.LoadAsync(new CheckpointIdentity(reactor.Name, reactor.Pattern), ct)
+            : await projections.LoadCheckpointAsync(new CheckpointIdentity(projector.Name, projector.Pattern), ct);
+        Assert.NotEqual(ProjectionCheckpoint.Start, checkpoint);
         Assert.Equal(events.Take(4096).OfType<UserCreated>().Select(ev => ev.UserId), seen);
     }
 
-    /// <summary>Cancellation after a committed pass stops before the next pass and remains resumable.</summary>
+    /// <summary>Cancellation after a committed pass stops processing before the next pass.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -93,37 +67,23 @@ public sealed class ScenarioDrainTests
     {
         // Arrange
         var ids = Enumerable.Range(0, 4097).Select(_ => Uuid.CreateVersion4()).ToArray();
-        using var cancellation = new CancellationTokenSource();
+        var events = ids.Select(id => (DomainEvent)new UserCreated(id)).ToArray();
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         var seen = new List<Uuid>();
+        var checkpoints = new CancelAfterPassCheckpointStore(new InMemoryProjectionCheckpointStore(),
+            cancellation, () => seen.Count == 4096);
+        var projections = new CancelAfterPassStore(new InMemoryProjectionStore(), cancellation, () => seen.Count == 4096);
+        var reactor = new DrainReactor(checkpoints, seen);
+        var projector = new DrainProjector(projections, seen);
 
         // Act
-        var events = ids.Select(id => (DomainEvent)new UserCreated(id)).ToArray();
+        var error = await Record.ExceptionAsync(() => reaction
+            ? new ReactorScenario().Given(events).RunAsync(reactor, cancellation.Token)
+            : new ProjectorScenario().Given(events).RunAsync(projector, cancellation.Token));
 
         // Assert
-        if (reaction)
-        {
-            var scenario = new ReactorScenario().Given(events);
-            var store = new CancelAfterPassCheckpointStore(new InMemoryProjectionCheckpointStore(), cancellation,
-                () => seen.Count == 4096);
-            var reactor = new DrainReactor(store, seen);
-            cancellation.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                scenario.RunAsync(reactor, cancellation.Token));
-            Assert.Empty(seen);
-            await scenario.RunAsync(reactor, TestContext.Current.CancellationToken);
-            Assert.Equal(ids, seen);
-        }
-        else
-        {
-            var scenario = new ProjectorScenario().Given(events);
-            var store = new CancelAfterPassStore(scenario.Store, cancellation, () => seen.Count == 4096);
-            var projector = new DrainProjector(store, seen);
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                scenario.RunAsync(projector, cancellation.Token));
-            Assert.Equal(ids.Take(4096), seen);
-            await scenario.RunAsync(projector, TestContext.Current.CancellationToken);
-            Assert.Equal(ids, seen);
-        }
+        _ = Assert.IsAssignableFrom<OperationCanceledException>(error);
+        Assert.Equal(ids.Take(4096), seen);
     }
 
     sealed class CancelAfterPassCheckpointStore(
@@ -171,36 +131,26 @@ public sealed class ScenarioDrainTests
     public async Task ShouldObserveCancellationGivenCancellationWithinPass(bool reaction)
     {
         // Arrange
-        var events = Enumerable.Range(0, 600).Select(_ => (DomainEvent)new UserCreated(Uuid.CreateVersion4()))
-            .ToArray();
-        using var cancellation = new CancellationTokenSource();
+        var ct = TestContext.Current.CancellationToken;
+        var events = Enumerable.Range(0, 600).Select(_ => (DomainEvent)new UserCreated(Uuid.CreateVersion4())).ToArray();
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var seen = new List<Uuid>();
+        var checkpoints = new InMemoryProjectionCheckpointStore();
+        var projections = new InMemoryProjectionStore();
+        var reactor = new DrainReactor(checkpoints, seen, cancellation: cancellation);
+        var projector = new DrainProjector(projections, seen, cancellation: cancellation);
 
         // Act
-        var seen = new List<Uuid>();
+        var error = await Record.ExceptionAsync(() => reaction
+            ? new ReactorScenario().Given(events).RunAsync(reactor, cancellation.Token)
+            : new ProjectorScenario().Given(events).RunAsync(projector, cancellation.Token));
 
         // Assert
-        if (reaction)
-        {
-            var scenario = new ReactorScenario().Given(events);
-            var store = new InMemoryProjectionCheckpointStore();
-            var reactor = new DrainReactor(store, seen, cancellation: cancellation);
-            var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                scenario.RunAsync(reactor, cancellation.Token));
-            Assert.Equal(cancellation.Token, error.CancellationToken);
-            Assert.Equal(ProjectionCheckpoint.Start,
-                await store.LoadAsync(new CheckpointIdentity(reactor.Name, reactor.Pattern), TestContext.Current.CancellationToken));
-        }
-        else
-        {
-            var scenario = new ProjectorScenario().Given(events);
-            var projector = new DrainProjector(scenario.Store, seen, cancellation: cancellation);
-            var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                scenario.RunAsync(projector, cancellation.Token));
-            Assert.Equal(cancellation.Token, error.CancellationToken);
-            Assert.Equal(ProjectionCheckpoint.Start,
-                await scenario.Store.LoadCheckpointAsync(new CheckpointIdentity(projector.Name, projector.Pattern), TestContext.Current.CancellationToken));
-        }
-
+        Assert.Equal(cancellation.Token, Assert.IsAssignableFrom<OperationCanceledException>(error).CancellationToken);
+        var checkpoint = reaction
+            ? await checkpoints.LoadAsync(new CheckpointIdentity(reactor.Name, reactor.Pattern), ct)
+            : await projections.LoadCheckpointAsync(new CheckpointIdentity(projector.Name, projector.Pattern), ct);
+        Assert.Equal(ProjectionCheckpoint.Start, checkpoint);
         Assert.Equal(300, seen.Count);
     }
 

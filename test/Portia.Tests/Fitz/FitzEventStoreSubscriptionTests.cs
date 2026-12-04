@@ -121,15 +121,17 @@ public sealed class FitzEventStoreSubscriptionTests
         // Arrange
         var commits = Channel.CreateUnbounded<StreamCommitEvent>();
         var client = new SubscribingStreamClient(commits.Reader);
-        var store = new FitzEventStore(client, TestJson.DomainSerializer(new DomainEventTypeCatalog()));
-        var state = new StrongBox<Cntryl.Fitz.ConnectionState>(Cntryl.Fitz.ConnectionState.Authenticated);
-        using var watcher = store.WatchConnection(() => state.Value, TimeSpan.FromMilliseconds(5));
+        var clock = new ManualTestClock();
+        var store = new FitzEventStore(client, TestJson.DomainSerializer(new DomainEventTypeCatalog()), null, clock);
+        var state = Cntryl.Fitz.ConnectionState.Reconnecting;
+        var interval = TimeSpan.FromMilliseconds(5);
+        using var watcher = store.WatchConnection(() => state, interval);
         await using var subscription = await store.SubscribeAsync(Pattern, TestContext.Current.CancellationToken);
-        state.Value = Cntryl.Fitz.ConnectionState.Reconnecting;
-        await Task.Delay(50, TestContext.Current.CancellationToken);
+        clock.Advance(interval);
 
         // Act
-        state.Value = Cntryl.Fitz.ConnectionState.Authenticated;
+        state = Cntryl.Fitz.ConnectionState.Authenticated;
+        clock.Advance(interval);
 
         // Assert
         using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(5));

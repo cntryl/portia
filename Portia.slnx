@@ -1,12 +1,12 @@
 <Solution>
   <Folder Name="/bench/">
     <Project Path="bench/Portia.Benchmarks/Portia.Benchmarks.csproj"/>
-    <Project Path="bench/Portia.CompilerBenchmarks/Portia.CompilerBenchmarks.csproj"/>
+    <Project Path="bench/Portia.Compiler.Benchmarks/Portia.Compiler.Benchmarks.csproj"/>
     <Project Path="bench/Portia.JsonCorpus/Portia.JsonCorpus.csproj"/>
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Portia.Abstractions/Portia.Abstractions.csproj"/>
-    <Project Path="src/Portia.Admin.Mcp.AspNetCore/Portia.Admin.Mcp.AspNetCore.csproj"/>
+    <Project Path="src/Portia.Operations.AspNetCore/Portia.Operations.AspNetCore.csproj"/>
     <Project Path="src/Portia.Analyzers/Portia.Analyzers.csproj"/>
     <Project Path="src/Portia.CodeFixes/Portia.CodeFixes.csproj"/>
     <Project Path="src/Portia.Generators/Portia.Generators.csproj"/>
@@ -17,9 +17,11 @@
     <Project Path="src/Portia.DataProtection/Portia.DataProtection.csproj"/>
     <Project Path="src/Portia.Cassie/Portia.Cassie.csproj"/>
     <Project Path="src/Portia.Testing/Portia.Testing.csproj"/>
+    <Project Path="src/Portia.Testing.Cassie/Portia.Testing.Cassie.csproj"/>
+    <Project Path="src/Portia.Testing.Fitz/Portia.Testing.Fitz.csproj"/>
     <Project Path="src/Portia.Testing.Xunit/Portia.Testing.Xunit.csproj"/>
     <Project Path="src/Portia.Testing.Xunit.AspNetCore/Portia.Testing.Xunit.AspNetCore.csproj"/>
-    <Project Path="src/Portia.Telemetry/Portia.Telemetry.csproj"/>
+    <Project Path="src/Portia.OpenTelemetry/Portia.OpenTelemetry.csproj"/>
     <Project Path="src/Portia.DependencyInjection/Portia.DependencyInjection.csproj"/>
     <Project Path="src/Portia.Fitz/Portia.Fitz.csproj"/>
     <Project Path="src/Portia.Communications.Abstractions/Portia.Communications.Abstractions.csproj"/>
@@ -36,20 +38,20 @@
     <Project Path="src/Portia.Jwt/Portia.Jwt.csproj"/>
     <Project Path="src/Portia.Mcp/Portia.Mcp.csproj"/>
     <Project Path="src/Portia.Mcp.AspNetCore/Portia.Mcp.AspNetCore.csproj"/>
-    <Project Path="src/Portia.Mcp.Testing/Portia.Mcp.Testing.csproj"/>
+    <Project Path="src/Portia.Testing.Mcp/Portia.Testing.Mcp.csproj"/>
   </Folder>
   <Folder Name="/test/">
     <Project Path="test/Portia.Tests/Portia.Tests.csproj"/>
     <Project Path="test/Consumer.Contracts/Consumer.Contracts.csproj"/>
     <Project Path="test/Consumer.FeatureOne/Consumer.FeatureOne.csproj"/>
     <Project Path="test/Consumer.FeatureTwo/Consumer.FeatureTwo.csproj"/>
-    <Project Path="test/Portia.ConsumerTests/Portia.ConsumerTests.csproj"/>
+    <Project Path="test/Portia.Consumer.Tests/Portia.Consumer.Tests.csproj"/>
     <Project Path="test/Portia.Operations.TestWorker/Portia.Operations.TestWorker.csproj"/>
-    <Project Path="test/Portia.ReflectionDisabledTests/Portia.ReflectionDisabledTests.csproj"/>
-    <Project Path="test/Portia.Abstractions.ReflectionDisabledTests/Portia.Abstractions.ReflectionDisabledTests.csproj"/>
-    <Project Path="test/Portia.McpTests/Portia.McpTests.csproj"/>
-    <Project Path="test/Portia.McpContracts/Portia.McpContracts.csproj"/>
-    <Project Path="test/Portia.McpStdioHost/Portia.McpStdioHost.csproj"/>
+    <Project Path="test/Portia.ReflectionDisabled.Tests/Portia.ReflectionDisabled.Tests.csproj"/>
+    <Project Path="test/Portia.Abstractions.ReflectionDisabled.Tests/Portia.Abstractions.ReflectionDisabled.Tests.csproj"/>
+    <Project Path="test/Portia.Mcp.Tests/Portia.Mcp.Tests.csproj"/>
+    <Project Path="test/Portia.Mcp.TestContracts/Portia.Mcp.TestContracts.csproj"/>
+    <Project Path="test/Portia.Mcp.Stdio.TestHost/Portia.Mcp.Stdio.TestHost.csproj"/>
     <Project Path="test/Portia.Testing.Xunit.TestApp/Portia.Testing.Xunit.TestApp.csproj"/>
     <Project Path="test/Portia.Testing.Xunit.TestWorker/Portia.Testing.Xunit.TestWorker.csproj"/>
   </Folder>

@@ -16,7 +16,7 @@ Install the .NET 11 SDK and [configure package access](#configure-package-access
 tests from the repository root.
 
 ```sh
-dotnet test --project example/test/Portia.Accounts.Tests/Portia.Accounts.Tests.csproj -c Release
+dotnet test --project example/test/Portia.Accounts.Core.Tests/Portia.Accounts.Core.Tests.csproj -c Release
 ```
 
 Read `ShouldKeepBalanceUnchangedGivenZeroDepositWhenDepositing` in the [feature tests]. It starts an
@@ -33,14 +33,14 @@ when the account is reconstructed.
 
 The [API] maps the HTTP request. The [shared Accounts composition] registers the command, the
 account-access policy, the operational guard, and the projector. Its unit tests drive the same
-composition through `RequestScenario`.
+composition through `ApplicationFixture.SendAsync`.
 
 | Business question | Where the answer comes from |
 | --- | --- |
 | May this caller touch the account? | Tenant and account authorization runs before the handler. A denial stops dispatch. |
-| May the application take deposits right now? | The operational guard can refuse early while deposits are paused. |
+| May the application take deposits right now? | The handler supplies the pause setting. The account recognizes an accepted retry before deciding whether it can record a new deposit. |
 | May this account accept this amount? | `Account.Deposit` decides using the account's authoritative state. |
-| What proves the deposit happened? | The [command repository] commits `FundsDeposited` to that account's stream with an expected stream position. The command reports success after commit. |
+| What proves the deposit happened? | The [command handler] uses the aggregate executor to commit `FundsDeposited` with an expected stream position. The command reports success after commit. |
 | What should the balance endpoint show? | The [account projector] applies the committed fact to the balance model. The query reads that model after the worker catches up. |
 
 The account is the consistency boundary. Two operations can read the same starting balance, but
@@ -49,8 +49,9 @@ deciding what to do. The application owns whether retrying that business operati
 [Aggregate decisions](aggregates.md) · [Request pipeline](request-pipeline.md)
 
 Repeating an open with the original starting balance returns the existing account even after later
-deposits. Repeating it with a different starting balance returns a conflict. The command repository
-compares the business inputs, so this behavior survives across API calls and worker restarts.
+deposits. Repeating it with a different starting balance returns a conflict. If a deposit response is
+lost, retry with its original deposit ID. The account recognizes the committed deposit from the same
+actor with the same amount and returns success without recording a second deposit.
 [Feature tests]
 
 ## 3. See the read side catch up
@@ -58,12 +59,12 @@ compares the business inputs, so this behavior survives across API calls and wor
 Run the host tests with Docker available. They start the services they need.
 
 ```sh
-dotnet test --project example/test/Portia.Accounts.IntegrationTests/Portia.Accounts.IntegrationTests.csproj -c Release
+dotnet test --project example/test/Portia.Accounts.Functional.Tests/Portia.Accounts.Functional.Tests.csproj -c Release
 ```
 
 In `ShouldProjectDepositGivenWorkerRestart`, a deposit commits while the worker is stopped. The
-stored query balance stays at its last projected value. The restarted worker reads from its saved
-checkpoint and the query catches up. The repository commits the updated balance and the
+balance endpoint reports that its projection is unavailable until the restarted worker catches up
+from its saved checkpoint. The repository commits the updated balance and the
 checkpoint together, so a recovered worker knows which facts it has already applied.
 [Host tests]
 
@@ -133,12 +134,12 @@ the same version and rebuild the model and host projects together.
 
 [Accounts example]: ../example/README.md
 [agent recipes]: agent-recipes.md
-[feature tests]: ../example/test/Portia.Accounts.Tests/AccountFeatureTests.cs
-[Account.Deposit]: ../example/src/Portia.Accounts.Application/Accounts/Account.cs
-[API]: ../example/src/Portia.Accounts.Api/AccountsApi.cs
-[shared Accounts composition]: ../example/src/Portia.Accounts.Application/Accounts/AccountFeature.cs
-[command repository]: ../example/src/Portia.Accounts.Application/Accounts/AccountRepositories.cs
-[account projector]: ../example/src/Portia.Accounts.Application/Accounts/AccountProjection.cs
-[Host tests]: ../example/test/Portia.Accounts.IntegrationTests/AccountHostTests.cs
+[feature tests]: ../example/test/Portia.Accounts.Core.Tests/AccountFeatureTests.cs
+[Account.Deposit]: ../example/src/Portia.Accounts.Core/Accounts/Account.cs
+[API]: ../example/src/Portia.Accounts.Api/Program.cs
+[shared Accounts composition]: ../example/src/Portia.Accounts.Core/Accounts/AccountFeature.cs
+[command handler]: ../example/src/Portia.Accounts.Core/Accounts/AccountRequests.cs
+[account projector]: ../example/src/Portia.Accounts.Core/Accounts/AccountProjection.cs
+[Host tests]: ../example/test/Portia.Accounts.Functional.Tests/AccountHostTests.cs
 [Validation authority]: validation-authority.md
 [Reservation race]: ../test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs

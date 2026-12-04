@@ -100,6 +100,7 @@ public static class ResultHttpExtensions
                 RequestErrorKind.Forbidden => StatusCodes.Status403Forbidden,
                 RequestErrorKind.NotFound => StatusCodes.Status404NotFound,
                 RequestErrorKind.Conflict => StatusCodes.Status409Conflict,
+                RequestErrorKind.Unavailable => StatusCodes.Status503ServiceUnavailable,
                 _ => StatusCodes.Status500InternalServerError
             };
             httpContext.Response.Headers[TransientHeaderName] = error.IsTransient ? "true" : "false";

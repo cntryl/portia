@@ -74,7 +74,8 @@ public sealed class ProcessorFailureException : Exception
     public ProcessorFailureStage Stage { get; }
 
     // A provider call was issued without a response that establishes whether it committed.
-    internal bool CommitOutcomeUnknown { get; set; }
+    /// <summary>Gets whether the store could not confirm whether the failed commit call persisted the batch.</summary>
+    public bool CommitOutcomeUnknown { get; internal set; }
 
     /// <summary>Gets the first source record of the failed batch, when available.</summary>
     public DomainEventRecord? FirstSource { get; }

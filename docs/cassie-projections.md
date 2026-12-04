@@ -8,17 +8,21 @@ contract returned by those queries. A projector applies committed events through
 
 ```csharp
 services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(new TenantId("demo")));
+services.AddScoped<AccountRepository>();
 services.AddPortia()
     .AddCassie(connectionString)
     .AddCassieSchema("accounts", InitializeAccountsAsync)
-    .AddCassieProjection<AccountProjector, AccountRepository>(
-        AccountRepository.ProjectorName, WorkloadScope.PerTenant, "accounts")
+    .AddProjector<AccountProjector, AccountRepository>(
+        AccountRepository.ProjectorName, EventStreamPattern.ForTenant("accounts"),
+        static (repository, _) => new AccountProjector(repository))
     .AddFitz(configuration.GetSection("Fitz"))
     .AddWorkers();
 ```
 
 `AddCassie` registers one shared native data source and `CassieProjectionDatabase`.
-`AddCassieProjection` resolves the scoped projector and opens its declared store.
+Register `AccountRepository` as a scoped service before building the host. Portia resolves the typed
+projector and the explicitly bound store together. `AddCassieProjection` is available for projector
+classes that derive from `Projector` and declare their source in that base class.
 Queries can inject `AccountRepository` directly. Forward a query interface to that scoped instance
 when the application needs one; query interfaces need no checkpoint or transaction methods.
 
@@ -98,7 +102,9 @@ The read model carries data and has no persistence behavior:
 public sealed record AccountReadModel(Uuid AccountId, long BalanceCents);
 ```
 
-The repository owns SQL. `CreateCommand` enlists updates in the current batch transaction;
+The repository owns SQL. `CreateCommand` returns a `DbCommand` enlisted in the current batch transaction.
+Dispose the command after use. Portia owns the connection and transaction, including commit,
+rollback, and disposal. Repository commands operate on projection data within that transaction.
 `CurrentProjectionKey` identifies its component, bound stream pattern, and rebuild generation.
 Native application keys and query predicates must include that scope. The library does not rewrite
 application SQL or establish query authorization.
@@ -113,8 +119,8 @@ public sealed class AccountRepository(CassieProjectionDatabase database)
     {
         await using var command = CreateCommand(
             "INSERT INTO account_balances (account_key, balance_cents) VALUES (@key, @balance)");
-        command.Parameters.Add(new CassieParameter { ParameterName = "key", Value = CurrentProjectionKey + accountId });
-        command.Parameters.Add(new CassieParameter { ParameterName = "balance", Value = balanceCents });
+        AddParameter(command, "key", CurrentProjectionKey + accountId);
+        AddParameter(command, "balance", balanceCents);
         await command.ExecuteNonQueryAsync(ct);
         return Result.Success;
     }
@@ -123,8 +129,8 @@ public sealed class AccountRepository(CassieProjectionDatabase database)
     {
         await using var command = CreateCommand(
             "UPDATE account_balances SET balance_cents = balance_cents + @amount WHERE account_key = @key");
-        command.Parameters.Add(new CassieParameter { ParameterName = "key", Value = CurrentProjectionKey + accountId });
-        command.Parameters.Add(new CassieParameter { ParameterName = "amount", Value = amountCents });
+        AddParameter(command, "key", CurrentProjectionKey + accountId);
+        AddParameter(command, "amount", amountCents);
         return await command.ExecuteNonQueryAsync(ct) == 1
             ? Result.Success
             : RequestError.Validation("A deposit was projected before its account was opened.");
@@ -135,15 +141,22 @@ public sealed class AccountRepository(CassieProjectionDatabase database)
         var identity = new CheckpointIdentity(ProjectorName, EventStreamPattern.ForPattern(tenant.Value, "accounts"));
         await using var read = await OpenReadAsync(ct);
         await using var command = read.CreateCommand("SELECT balance_cents FROM account_balances WHERE account_key = @key");
-        command.Parameters.Add(new CassieParameter { ParameterName = "key", Value = GetProjectionKey(identity) + accountId });
+        AddParameter(command, "key", GetProjectionKey(identity) + accountId);
         var balance = await command.ExecuteScalarAsync(ct);
         return balance is null or DBNull ? null : new AccountReadModel(accountId, Convert.ToInt64(balance));
+    }
+
+    static void AddParameter(DbCommand command, string name, object value)
+    {
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = name;
+        parameter.Value = value;
+        _ = command.Parameters.Add(parameter);
     }
 }
 ```
 
-Import `Cntryl.Cassie.Commands` for `CassieParameter`, alongside the ordinary Portia, System,
-threading, and task namespaces. A repository read inside an active batch uses `CreateCommand` so
+Import `System.Data.Common` for `DbCommand`. A repository read inside an active batch uses `CreateCommand` so
 it sees its own staged writes. `OpenReadAsync` starts a committed query-side read; a batch on that
 repository waits until the read is disposed, and opening a read while a batch is open is refused.
 Misuse of this kind (reading through `OpenReadAsync` or writing through `CreateCommand` outside the
@@ -193,8 +206,6 @@ their stable discriminators and source-generated JSON roots as for any other Por
 public sealed class AccountProjector(AccountRepository accounts)
     : IProjectorHandler<AccountOpened>, IProjectorHandler<FundsDeposited>
 {
-    public IProjectionStore Store => accounts;
-
     public ValueTask<Result> HandleAsync(IProjectorContext<AccountOpened> context, CancellationToken ct) =>
         accounts.OpenAsync(context.Trigger.Metadata.AggregateId, context.Trigger.InitialBalanceCents, ct);
 

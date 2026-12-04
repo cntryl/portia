@@ -6,6 +6,107 @@ namespace Cntryl.Portia;
 /// </summary>
 public sealed class ProjectorScenarioTests
 {
+    /// <summary>The scenario uses the application's workload binding and writes to its registered store.</summary>
+    [Fact]
+    public async Task ShouldBindProjectorGivenApplicationRegistration()
+    {
+        // Arrange
+        var tenant = new TenantId("team");
+        var user = Uuid.CreateVersion4();
+        var users = new List<Uuid>();
+        var store = new InMemoryProjectionStore();
+        const string name = "registered-users";
+        var pattern = EventStreamPattern.ForTenant("users");
+        await using var fixture = new ApplicationFixture(builder =>
+        {
+            _ = builder.Services.AddScoped(_ => new WelcomeProjector(users, store, pattern));
+            _ = builder.AddProjector<WelcomeProjector>(name, WorkloadScope.PerTenant);
+        });
+        var scenario = new ProjectorScenario(tenant).Given(new UserCreated(user));
+        var ct = TestContext.Current.CancellationToken;
+
+        // Act
+        await scenario.RunAsync<WelcomeProjector>(fixture.Services, ct);
+
+        // Assert
+        Assert.Equal([user], users);
+        var checkpoint = await store.LoadCheckpointAsync(
+            new CheckpointIdentity(name, EventStreamPattern.ForPattern(tenant.Value, "users")), ct);
+        Assert.NotEqual(ProjectionCheckpoint.Start, checkpoint);
+    }
+
+    /// <summary>A scenario cannot run twice against its synthetic history.</summary>
+    [Fact]
+    public async Task ShouldRejectRunGivenScenarioAlreadyRan()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = new ApplicationFixture(builder =>
+        {
+            _ = builder.Services.AddScoped(_ => new WelcomeProjector([], new InMemoryProjectionStore()));
+            _ = builder.AddProjector<WelcomeProjector>("welcome", WorkloadScope.Global);
+        });
+        var scenario = new ProjectorScenario().Given(new UserCreated(Uuid.CreateVersion4()));
+        await scenario.RunAsync<WelcomeProjector>(fixture.Services, ct);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeProjector>(fixture.Services, ct));
+
+        // Assert
+        Assert.Contains("once", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>Unknown synthetic cursors are rejected before new history is processed.</summary>
+    [Fact]
+    public async Task ShouldRejectRunGivenPreExistingProgress()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = new InMemoryProjectionStore();
+        var pattern = EventStreamPattern.ForPattern("test", "users");
+        var identity = new CheckpointIdentity("welcome", pattern);
+        await using (var batch = await store.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), ct))
+            await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("other-history")), ct);
+
+        var users = new List<Uuid>();
+        await using var fixture = new ApplicationFixture(builder =>
+        {
+            _ = builder.Services.AddScoped(_ => new WelcomeProjector(users, store, pattern));
+            _ = builder.AddProjector<WelcomeProjector>(identity.ComponentName, WorkloadScope.Global);
+        });
+        var scenario = new ProjectorScenario().Given(new UserCreated(Uuid.CreateVersion4()));
+
+        // Act
+        var error = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeProjector>(fixture.Services, ct));
+
+        // Assert
+        Assert.Contains("existing progress", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+        Assert.Empty(users);
+    }
+
+    /// <summary>Interleaved histories keep delivery order and number each aggregate independently.</summary>
+    [Fact]
+    public async Task ShouldNumberEventsPerAggregateGivenInterleavedHistories()
+    {
+        // Arrange
+        var a = Uuid.CreateVersion4();
+        var b = Uuid.CreateVersion4();
+        var a1 = new UserCreated(Uuid.CreateVersion4());
+        var a2 = new UserCreated(Uuid.CreateVersion4());
+        var b1 = new UserCreated(Uuid.CreateVersion4());
+        var scenario = new ProjectorScenario().Given(a, a1).Given(b, b1).Given(a, a2);
+        var seen = new List<Uuid>();
+        var projector = new WelcomeProjector(seen, scenario.Store);
+
+        // Act
+        await scenario.RunAsync(projector, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal([(a, 1UL), (b, 1UL), (a, 2UL)],
+            new[] { a1, b1, a2 }.Select(ev => (ev.Metadata.AggregateId, ev.Metadata.AggregateVersion)));
+        Assert.Equal([a1.UserId, b1.UserId, a2.UserId], seen);
+    }
+
     /// <summary>Finite histories drain beyond the runtime pass budget without gaps or duplicate effects.</summary>
     [Theory]
     [InlineData(4097)]
@@ -26,8 +127,6 @@ public sealed class ProjectorScenarioTests
         var checkpoint =
             await scenario.Store.LoadCheckpointAsync(new CheckpointIdentity(projector.Name, projector.Pattern), TestContext.Current.CancellationToken);
         Assert.NotEqual(ProjectionCheckpoint.Start, checkpoint);
-        await scenario.RunAsync(projector, TestContext.Current.CancellationToken);
-        Assert.Equal(ids, users);
     }
 
     /// <summary>Every given event is projected, in order.</summary>
@@ -47,40 +146,27 @@ public sealed class ProjectorScenarioTests
         Assert.Equal([first, second], users);
     }
 
-    /// <summary>A later run resumes from the committed checkpoint, projecting only events given since.</summary>
+    /// <summary>A tenant-scoped projector requires an explicit tenant.</summary>
     [Fact]
-    public async Task ShouldResumeGivenCommittedCheckpoint()
+    public async Task ShouldRejectRunGivenTenantMissing()
     {
         // Arrange
-        var first = Uuid.CreateVersion4();
-        var second = Uuid.CreateVersion4();
         var users = new List<Uuid>();
-        var scenario = new ProjectorScenario();
-        var projector = new WelcomeProjector(users, scenario.Store);
-
-        await scenario.Given(new UserCreated(first)).RunAsync(projector, TestContext.Current.CancellationToken);
+        await using var app = new ApplicationFixture(builder =>
+        {
+            _ = builder.Services.AddScoped(_ => new WelcomeProjector(
+                users, new InMemoryProjectionStore(), EventStreamPattern.ForTenant("users")));
+            _ = builder.AddProjector<WelcomeProjector>("welcome", WorkloadScope.PerTenant);
+        });
+        var scenario = new ProjectorScenario().Given(new UserCreated(Uuid.CreateVersion4()));
 
         // Act
-        await scenario.Given(new UserCreated(second)).RunAsync(projector, TestContext.Current.CancellationToken);
+        var error = await Record.ExceptionAsync(() =>
+            scenario.RunAsync<WelcomeProjector>(app.Services, TestContext.Current.CancellationToken));
 
         // Assert
-        Assert.Equal([first, second], users);
-    }
-
-    /// <summary>A tenant-scoped projector runs bound to a test tenant, as its hosted workload would be.</summary>
-    [Fact]
-    public async Task ShouldRunProjectorGivenTenantScope()
-    {
-        // Arrange
-        var user = Uuid.CreateVersion4();
-        var users = new List<Uuid>();
-        var scenario = new ProjectorScenario().Given(new UserCreated(user));
-
-        // Act
-        await scenario.RunAsync(new WelcomeProjector(users, scenario.Store, EventStreamPattern.ForTenant("users")), TestContext.Current.CancellationToken);
-
-        // Assert
-        Assert.Equal([user], users);
+        Assert.Contains("explicit tenant", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+        Assert.Empty(users);
     }
 
     /// <summary>A caller-selected tenant binds the projector and supplies matching event streams.</summary>
@@ -183,6 +269,15 @@ public sealed class ProjectorScenarioTests
 
     /// <summary>The optional tenant cannot be the uninitialized value of the tenant struct.</summary>
     [Fact]
-    public void ShouldRejectScenarioGivenUninitializedTenant() =>
-        _ = Assert.ThrowsAny<ArgumentException>(() => new ProjectorScenario(default));
+    public void ShouldRejectScenarioGivenUninitializedTenant()
+    {
+        // Arrange
+        var tenant = default(TenantId);
+
+        // Act
+        var error = Record.Exception(() => new ProjectorScenario(tenant));
+
+        // Assert
+        _ = Assert.IsAssignableFrom<ArgumentException>(error);
+    }
 }

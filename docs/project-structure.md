@@ -29,11 +29,11 @@ reference Common and Core, but must not reference sibling hosts. Derive the appl
 the project name (`Shop.Api`) or role-qualified assembly name (`Shop.Api`) and check sibling
 references in both directions.
 
-Portia owns the Cassie store integration. An application does not introduce a Persistence
-project. Core repositories may derive from `CassieProjectionRepository` and use its query and
-transaction API. Api and Worker configure the shared connection through `AddCassie`; Core feature
-registration may use `AddCassieProjection`. Keep other concrete infrastructure configuration in
-the composition roots.
+Keep storage selection and connection setup in composition. A feature declares the read and
+write operations it needs. Typed projector registration binds the store that commits those writes
+and the checkpoint together. Cassie repositories can use `CassieProjectionRepository` for that
+transaction and standard ADO.NET commands for their SQL. A feature can supply an adapter for
+another datastore without changing its handlers.
 
 A large application can split Core into layers, such as `Shop.Core` and `Shop.Core.Billing`. Each
 layer owns whole features, keeps the Core layout and root namespace, and exposes a static
@@ -41,8 +41,9 @@ layer owns whole features, keeps the Core layout and root namespace, and exposes
 layers it composes. Project references keep layers acyclic; which layers may reference each other
 otherwise remains a review decision.
 
-Test projects mirror source projects one to one, with test folders mirroring the source folders.
-Use `Should<Outcome>Given<State>[When<Action>]` names and Arrange, Act, Assert phases.
+Organize test projects by the dependencies they need for unit, integration, and functional tests.
+Mirror the application's feature folders within each suite. Use `Should<Outcome>Given<State>[When<Action>]`
+names and Arrange, Act, Assert phases. See the [testing pyramid](testing.md#the-testing-pyramid).
 
 ## Features and files
 

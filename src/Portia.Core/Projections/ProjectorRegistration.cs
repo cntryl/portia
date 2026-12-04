@@ -17,10 +17,13 @@ public sealed class ProjectorRegistration : IWorkloadDescriptor
     }
 
     internal EventStreamPattern? Source { get; init; }
+    internal Delegate? StoreFactory { get; init; }
+    internal Delegate? ProjectorFactory { get; init; }
     internal IReadOnlyList<string>? Subscriptions { get; init; }
 
     bool IWorkloadDescriptor.Matches(IWorkloadDescriptor other) =>
-        other is ProjectorRegistration descriptor && Source == descriptor.Source;
+        other is ProjectorRegistration descriptor && Source == descriptor.Source
+        && Equals(StoreFactory, descriptor.StoreFactory) && Equals(ProjectorFactory, descriptor.ProjectorFactory);
 
     /// <summary>Gets the concrete projector type.</summary>
     public Type ProjectorType { get; }

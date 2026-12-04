@@ -227,7 +227,7 @@ routes, exception messages, or internal event data.
 
 ## Real consumer tests
 
-Reference `Cntryl.Portia.Mcp.Testing` and connect through the same authenticated `HttpClient` your
+Reference `Cntryl.Portia.Testing.Mcp` and connect through the same authenticated `HttpClient` your
 application test owns:
 
 ```csharp

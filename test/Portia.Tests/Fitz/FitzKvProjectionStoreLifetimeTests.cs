@@ -5,7 +5,7 @@ namespace Cntryl.Portia;
 
 /// <summary>
 ///     Covers the window in which a <see cref="FitzKvProjectionStore" />'s shared transaction is
-///     valid — between <c>BeginAsync</c> and its batch's disposal, and never outside it.
+///     valid, from <c>BeginAsync</c> until its batch begins committing or is disposed.
 /// </summary>
 public sealed class FitzKvProjectionStoreLifetimeTests
 {
@@ -95,9 +95,49 @@ public sealed class FitzKvProjectionStoreLifetimeTests
         Assert.Equal(ProjectionCheckpoint.Start, await store.LoadCheckpointAsync(Identity, TestContext.Current.CancellationToken));
     }
 
+    /// <summary>A repository can stage data but Portia owns the native transaction lifecycle.</summary>
+    [Fact]
+    public async Task ShouldKeepProgressAtomicGivenAttemptedNativeCommit()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var store = new StrayWriteRepository(client, "kv://portia/state/orders");
+        await using var batch = await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct);
+        await store.AddAsync("total", 12);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => store.NativeTransaction.CommitAsync(KvDurability.Sync, ct));
+
+        // Assert
+        Assert.Contains("Portia", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+        Assert.Empty(client.Committed);
+        Assert.Equal(0, client.LastTransaction.Commits);
+    }
+
+    /// <summary>A captured repository transaction cannot stage writes after Portia commits it.</summary>
+    [Fact]
+    public async Task ShouldRejectStagingGivenCapturedTransactionAfterCommit()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = new StrayWriteRepository(new FakeKvClient(), "kv://portia/state/orders");
+        await using var batch = await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct);
+        var borrowed = store.NativeTransaction;
+        await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("1")), ct);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => borrowed.PutAsync(new byte[] { 1 }, new byte[] { 2 }, ct));
+
+        // Assert
+        Assert.Contains("batch", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+    }
+
     sealed class StrayWriteRepository(IKvClient client, string route)
         : FitzKvProjectionStore(client, route, "orders")
     {
+        public IKvTransaction NativeTransaction => Transaction;
+
         public Task AddAsync(string name, int amount) =>
             Transaction.PutAsync(Encoding.UTF8.GetBytes("total\0" + name),
                 Encoding.UTF8.GetBytes(amount.ToString(CultureInfo.InvariantCulture)));

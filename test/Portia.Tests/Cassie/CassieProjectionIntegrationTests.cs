@@ -199,12 +199,10 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
         services.AddScoped(sp => new AccountRepository(sp.GetRequiredService<CassieProjectionDatabase>(),
             database.Accounts,
             () => committed.TrySetResult()));
-        services.AddScoped(sp =>
-            new AccountProjector(sp.GetRequiredService<AccountRepository>(), failures));
         services.AddScoped<IProjectionStore>(_ => throw new InvalidOperationException("Unexpected store resolution."));
         services.AddPortia().AddCassie(database.Source.ConnectionString, database.Checkpoints)
-            .AddProjector<AccountProjector>(identity.ComponentName, identity.Pattern,
-                options =>
+            .AddProjector<AccountProjector, AccountRepository>(identity.ComponentName, identity.Pattern,
+                (store, _) => new AccountProjector(store, failures), options =>
                 {
                     options.Processing = new ProjectionRunOptions { MaxBatchSize = batchSize };
                     options.PollInterval = TimeSpan.FromHours(1);
@@ -357,7 +355,7 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
     internal sealed record AccountReadModel(string AccountId, long BalanceCents);
 
     static Projector Adapt(AccountRepository repository, CheckpointIdentity identity, FailurePlan? failures = null) =>
-        ProjectorDispatch<AccountProjector>.Create(new AccountProjector(repository, failures), identity.ComponentName,
+        ProjectorDispatch<AccountProjector>.Create(new AccountProjector(repository, failures), repository, identity.ComponentName,
             identity.Pattern);
 
     internal sealed class AccountProjector(
@@ -366,8 +364,6 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
         : IProjectorHandler<ValueChanged>,
             IProjectorHandler<ValueIncremented>
     {
-        public IProjectionStore Store => accounts;
-
         public async ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)
         {
             await accounts.AddAsync(context.Trigger.Metadata.AggregateId.ToString(), context.Trigger.Value, ct);

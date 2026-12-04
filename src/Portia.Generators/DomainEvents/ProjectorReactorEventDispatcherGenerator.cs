@@ -326,10 +326,10 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
         {
             var target = "global::" + processor.DisplayName;
             var adapter = processor.HintName + "_PortiaDispatch";
-            Line(source, processor.Parents.Length, $"internal sealed class {adapter}({target} target, string name, global::Cntryl.Portia.EventStreamPattern source) : global::Cntryl.Portia.BatchProjector(((global::Cntryl.Portia.IProjector)target).Store, source, name)");
+            Line(source, processor.Parents.Length, $"internal sealed class {adapter}({target} target, global::Cntryl.Portia.IProjectionStore store, string name, global::Cntryl.Portia.EventStreamPattern source) : global::Cntryl.Portia.BatchProjector(store, source, name)");
             Line(source, processor.Parents.Length, "{");
             Line(source, processor.Parents.Length + 1, "[global::System.Runtime.CompilerServices.ModuleInitializer]");
-            Line(source, processor.Parents.Length + 1, $"internal static void Register() => global::Cntryl.Portia.ProjectorDispatch<{target}>.Register(static (value, name, source) => new {adapter}(value, name, source), {subscriptions});");
+            Line(source, processor.Parents.Length + 1, $"internal static void Register() => global::Cntryl.Portia.ProjectorDispatch<{target}>.Register(static (value, store, name, source) => new {adapter}(value, store, name, source), {subscriptions});");
             return source;
         }
 

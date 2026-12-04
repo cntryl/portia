@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>Testing utilities for Portia: request lifecycle scenarios, in-memory stores, request doubles, and backend-neutral persistence conformance suites.</Description>
+    <Description>Testing utilities for Portia: application fixtures and processor scenarios, in-memory stores, request doubles, and backend-neutral persistence conformance suites.</Description>
     <!-- Test doubles and conformance suites live in their own namespace so they never appear in
          an application's completion list beside the production contracts. -->
   </PropertyGroup>
@@ -11,6 +11,9 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Portia.Tests"/>
+    <InternalsVisibleTo Include="Portia.Testing.Xunit"/>
+    <InternalsVisibleTo Include="Portia.Testing.Fitz"/>
+    <InternalsVisibleTo Include="Portia.Testing.Cassie"/>
   </ItemGroup>
 
   <ItemGroup>

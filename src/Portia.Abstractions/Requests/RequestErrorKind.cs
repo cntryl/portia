@@ -29,5 +29,10 @@ public enum RequestErrorKind
     /// <summary>
     ///     The request conflicted with the current state of what it targeted.
     /// </summary>
-    Conflict
+    Conflict,
+
+    /// <summary>
+    ///     A dependency required to answer the request is temporarily unavailable.
+    /// </summary>
+    Unavailable
 }

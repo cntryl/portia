@@ -70,6 +70,8 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         "Stripe.IStripeClient",
         "Microsoft.EntityFrameworkCore.DbContext",
         "System.Data.Common.DbConnection",
+        "System.Data.Common.DbDataSource",
+        "Cntryl.Fitz.IKvClient",
         "Grpc.Core.ClientBase`1"
     ];
 
@@ -146,10 +148,8 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
             if (node.BaseList is null && !node.Modifiers.Any(SyntaxKind.PartialKeyword))
                 return;
 
-            var allowedReactorDependencies = ReactorDependencies(
-                syntaxContext.Options.AnalyzerConfigOptionsProvider, node.SyntaxTree);
-
-            foreach (var finding in Analyze(node, syntaxContext.SemanticModel, allowedReactorDependencies,
+            foreach (var finding in Analyze(node, syntaxContext.SemanticModel,
+                         syntaxContext.Options.AnalyzerConfigOptionsProvider,
                          syntaxContext.CancellationToken))
             {
                 syntaxContext.ReportDiagnostic(Diagnostic.Create(Descriptor(finding.Kind), finding.Location,
@@ -161,21 +161,37 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
     static Finding[] Analyze(
         TypeDeclarationSyntax node,
         SemanticModel semanticModel,
-        string[] allowedReactorDependencies,
+        AnalyzerConfigOptionsProvider options,
         CancellationToken ct
     )
     {
         if (semanticModel.GetDeclaredSymbol(node, ct) is not { IsAbstract: false } symbol)
             return [];
 
+        var projector = ApplicationProject.IsProjector(symbol);
+        var reactor = ApplicationProject.IsReactor(symbol);
+        var aggregate = DerivesFrom(symbol, "Cntryl.Portia.Aggregate");
+
+        if (!projector && !reactor && !aggregate && !PortiaComponentRoles.IsComponent(symbol))
+            return [];
+
         var findings = new List<Finding>();
         var parameters = DeclaredParameters(symbol, node);
-        ReportProjectorEffects(findings, symbol, parameters);
-        ReportReactorPurity(findings, symbol, parameters, allowedReactorDependencies);
-        ReportReactorBodyPurity(findings, symbol, node, semanticModel, ct);
-        ReportAggregateServices(findings, symbol, parameters);
+
+        if (projector)
+            ReportProjectorEffects(findings, symbol, parameters);
+
+        if (reactor)
+        {
+            ReportReactorPurity(findings, symbol, parameters, ReactorDependencies(options, node.SyntaxTree));
+            ReportReactorBodyPurity(findings, symbol, node, semanticModel, ct);
+        }
+
+        if (aggregate)
+            ReportAggregateServices(findings, symbol, parameters);
+
         ReportPreflightEffects(findings, symbol, parameters);
-        ReportServiceLocation(findings, symbol, node, semanticModel, parameters);
+        ReportServiceLocation(findings, symbol, node, semanticModel, parameters, aggregate);
         ReportCaughtExceptionAsResult(findings, symbol, node, semanticModel, ct);
         return [.. findings];
     }
@@ -187,9 +203,6 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         string[] allowedReactorDependencies
     )
     {
-        if (!ApplicationProject.IsReactor(symbol))
-            return;
-
         foreach (var parameter in parameters.Where(parameter =>
                      !Matches(parameter.Type, allowedReactorDependencies)))
         {
@@ -206,9 +219,6 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         CancellationToken ct
     )
     {
-        if (!ApplicationProject.IsReactor(symbol))
-            return;
-
         var handlerMethods = symbol.AllInterfaces
             .Where(iface => SymbolNames.Is(iface, "Cntryl.Portia.IReactorHandler`1")
                             || SymbolNames.Is(iface, "Cntryl.Portia.IBatchReactorHandler`1"))
@@ -280,8 +290,6 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
 
     static void ReportProjectorEffects(List<Finding> findings, INamedTypeSymbol symbol, IParameterSymbol[] parameters)
     {
-        if (!ApplicationProject.IsProjector(symbol))
-            return;
         // The projector's own projection store shares its commit, whatever else that repository derives from.
         foreach (var parameter in Parameters(parameters, EffectTypes)
                      .Where(parameter => !Matches(parameter.Type, ProjectionContracts)))
@@ -330,14 +338,11 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         INamedTypeSymbol symbol,
         TypeDeclarationSyntax node,
         SemanticModel semanticModel,
-        IParameterSymbol[] parameters
+        IParameterSymbol[] parameters,
+        bool aggregate
     )
     {
-        if (!IsPortiaComponent(symbol))
-            return;
         // PORTIA102 already reports every locator an aggregate takes.
-        var aggregate = DerivesFrom(symbol, "Cntryl.Portia.Aggregate");
-
         foreach (var parameter in aggregate ? [] : Parameters(parameters, LocatorTypes))
         {
             findings.Add(Finding.Create(Kind.ServiceLocation, Location(parameter), symbol.Name, Display(parameter)));
@@ -371,9 +376,6 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
 
     static void ReportAggregateServices(List<Finding> findings, INamedTypeSymbol symbol, IParameterSymbol[] parameters)
     {
-        if (!DerivesFrom(symbol, "Cntryl.Portia.Aggregate"))
-            return;
-
         foreach (var parameter in Parameters(parameters, AggregateForbiddenTypes))
         {
             findings.Add(Finding.Create(Kind.AggregateService, Location(parameter), symbol.Name, Display(parameter)));
@@ -509,12 +511,6 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    static bool IsPortiaComponent(INamedTypeSymbol symbol) =>
-        PortiaComponentRoles.IsComponent(symbol)
-        || ApplicationProject.IsProjector(symbol)
-        || DerivesFrom(symbol, "Cntryl.Portia.Reactor")
-        || DerivesFrom(symbol, "Cntryl.Portia.Aggregate");
-
     static bool DerivesFrom(INamedTypeSymbol symbol, string baseTypeName)
     {
         for (var current = symbol.BaseType; current is not null; current = current.BaseType)
@@ -549,7 +545,13 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
 
         for (var current = named; current is not null; current = current.BaseType)
         {
-            if (IsAny(current, forbidden) || current.AllInterfaces.Any(iface => IsAny(iface, forbidden)))
+            if (IsAny(current, forbidden))
+                return true;
+        }
+
+        foreach (var implemented in named.AllInterfaces)
+        {
+            if (IsAny(implemented, forbidden))
                 return true;
         }
 

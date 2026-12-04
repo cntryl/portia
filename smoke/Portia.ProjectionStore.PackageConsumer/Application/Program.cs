@@ -16,4 +16,4 @@ await RuntimeTestingQualification.RunAsync();
 
 await ManualBoundedPassExample.RunAsync();
 
-await RequestScenarioQualification.RunAsync();
+await ApplicationDispatchQualification.RunAsync();

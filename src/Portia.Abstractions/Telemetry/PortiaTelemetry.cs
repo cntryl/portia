@@ -568,6 +568,7 @@ public static partial class PortiaTelemetry
             RequestErrorKind.Forbidden => "forbidden",
             RequestErrorKind.NotFound => "not_found",
             RequestErrorKind.Conflict => "conflict",
+            RequestErrorKind.Unavailable => "unavailable",
             _ => "fault"
         };
 

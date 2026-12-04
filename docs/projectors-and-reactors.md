@@ -18,9 +18,10 @@ that transaction happens again on every failed commit and every rebuild. A proje
 and writes its own projection; nothing else. Sending a command, calling an HTTP API, publishing a
 notice, or enqueuing work belongs in a reactor, which exists precisely because those effects
 cannot share the projection's transaction. `PORTIA100` warns when a projector takes a known effect
-dependency. It recognizes common Portia, HTTP, mail, Stripe, EF Core, ADO.NET, and generated gRPC
-client types through their ancestry. It is a best-effort heuristic: an application-defined gateway
-can still cause an effect without a known marker. `PORTIA101` likewise warns about known DI
+dependency. It recognizes known Portia, HTTP, mail, Stripe, EF Core, and generated gRPC types,
+as well as ADO.NET connections and data sources and the Fitz KV client. The check follows base
+types and implemented interfaces. Application-defined gateways still need review.
+`PORTIA101` likewise warns about known DI
 service-location dependencies and semantic `ActivatorUtilities` calls. Architecture review
 remains responsible for arbitrary application behavior.
 
@@ -53,49 +54,26 @@ A read model is a simple data contract. A repository owns persistence and querie
 a projector applies committed events through the repository. For example, `AccountReadModel` is the
 returned data, `AccountRepository` stores and retrieves it, and `AccountProjector` updates it.
 
-Keep query interfaces focused on application reads. The concrete repository also implements
-`IProjectionStore`, which the projector exposes through its `Store` getter:
-
-```csharp
-public sealed record AccountReadModel(Uuid AccountId, long Balance);
-
-public interface IAccountQueries
-{
-    ValueTask<AccountReadModel?> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct);
-}
-
-public sealed class AccountRepository : IAccountQueries, IProjectionStore
-{
-    // Application queries and updates use the same repository-managed transaction.
-    // IProjectionStore supplies Portia's checkpoint and transaction lifecycle.
-}
-
-public sealed class AccountProjector(AccountRepository accounts)
-    : IProjectorHandler<MoneyDeposited>
-{
-    public IProjectionStore Store => accounts;
-
-    public async ValueTask<Result> HandleAsync(
-        IProjectorContext<MoneyDeposited> context, CancellationToken ct)
-    {
-        var ev = context.Trigger;
-        await accounts.IncrementBalanceAsync(ev.Metadata.AggregateId, ev.Amount, ct);
-        return Result.Success;
-    }
-}
-```
+Keep query and update interfaces focused on the application's data. The typed projector factory
+receives the scoped write adapter Portia uses to open and commit the batch. Queries have their
+own registration.
 
 ```csharp
 services.AddScoped<AccountRepository>();
-services.AddScoped<IAccountQueries>(sp => sp.GetRequiredService<AccountRepository>());
-services.AddPortia()
-    .AddProjector<AccountProjector>("AccountProjector", WorkloadScope.PerTenant);
+services.AddScoped<IAccountReadRepository>(sp => sp.GetRequiredService<AccountRepository>());
+
+services.AddPortia().AddProjector<AccountProjector, AccountRepository>(
+    "AccountProjector",
+    EventStreamPattern.ForTenant("accounts"),
+    static (repository, _) => new AccountProjector(repository));
 ```
 
-The projector receives one repository instance for data writes and progress. Query callers receive
-the application-facing interface. A projector-only write interface may inherit `IProjectionStore`
-when the application wants to inject a test double; the runnable Accounts example uses that shape.
-The query interface remains independent of checkpoint lifecycle.
+`AccountProjector` takes `IAccountProjectionRepository` and applies committed account events through
+it. Query handlers take `IAccountReadRepository`. The implementation can use Fitz KV, Cassie, or a
+SQL database through ADO.NET. `RelationalProjectionStore` owns batch lifecycle, checkpoint comparison,
+and commit evidence. Its adapter supplies the native commands to read, lock, and advance the
+checkpoint. Use the batch execution and query methods for the application's SQL. The [Accounts example](../example/README.md) runs this projector
+on Fitz KV and PostgreSQL with the same handlers and event source.
 
 `Cntryl.Portia.Analyzers` supplies the generator for typed dispatch independently of the runtime
 package used to compose the application.
@@ -117,8 +95,12 @@ table, graph, time-series, or vector abstraction. A backend that can commit repo
 and the checkpoint atomically implements this projection boundary. A backend or ingestion path
 that cannot do so belongs behind an at-least-once reactor with application-owned idempotency.
 
-Commit must atomically persist both changes and progress. Disposal releases resources
-and discards uncommitted changes; it never commits. `ProjectionBatchContext.Checkpoint`
+Commit changes and progress atomically. Successful completion acknowledges the commit under the
+store's configured write policy. Buffered stores may lose acknowledged batches on restart, so
+recover from the stored checkpoint and retain enough source history to replay. After an error,
+an adapter can expose `IProjectionCommitEvidence` on its batch to report that a commit was
+acknowledged, rejected, or unconfirmed. Reload authoritative progress before replay. Disposal
+releases resources and discards uncommitted changes. `ProjectionBatchContext.Checkpoint`
 provides the expected starting progress for conditional writes. Use the complete
 `CheckpointIdentity` to separate tenants, components, and rebuild generations. Scoped
 repositories may inject `WorkloadContext` to inspect the current workload identity.
@@ -129,11 +111,9 @@ A plain projector accepts ordinary per-event handlers, applying them in source o
 one unit of work. To issue bulk application operations, implement a batch handler:
 
 ```csharp
-public sealed class AccountProjector(AccountRepository accounts)
+public sealed class AccountProjector(IAccountProjectionRepository accounts)
     : IBatchProjectorHandler<MoneyDeposited>
 {
-    public IProjectionStore Store => accounts;
-
     public async ValueTask<Result> HandleAsync(
         IReadOnlyList<IProjectorContext<MoneyDeposited>> contexts, CancellationToken ct)
     {
@@ -408,7 +388,8 @@ transaction and the checkpoint and the application supplies the reads and writes
 
 `AddFitz` publishes the shared connection's `IKvClient`. A projection repository takes it as an
 ordinary constructor dependency and derives from `FitzKvProjectionStore`, whose `Transaction`
-property is the open unit of work the repository's own operations write through:
+property lends access to native KV operations during the open batch. Portia owns commit,
+rollback, and disposal.
 
 ```csharp
 public sealed class AccountRepository(IKvClient kv)

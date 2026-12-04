@@ -641,29 +641,19 @@ services.AddPortia()
 `TenantRequestAuthorizer` decides tenant membership only. Object-level access within the tenant,
 such as whether the actor may touch this account, stays with the application's own authorizer.
 
-## Testing the lifecycle
+## Testing application request policies
 
-`RequestScenario` in `Cntryl.Portia.Testing` runs a request through the application's real
-composition — authorization, pipeline behaviors, guards, and the handler — in a fresh scope, and
-asserts on what actually happened:
+`ApplicationFixture` in `Cntryl.Portia.Testing` dispatches through the application's registered
+bus in a fresh scope. Compose the feature with its application dependencies once per test and
+assert what the caller receives.
 
 ```csharp
-await RequestScenario.For(provider)
-    .GivenActor(member)
-    .When(new CreateTenant("acme"))
-    .ExpectAuthorized()
-    .ExpectGuardPassed<AvailableTenantSlugGuard>()
-    .ExpectHandled()
-    .ExpectSuccess();
+await using var app = new ApplicationFixture(ConfigureTenantFeature);
 
-await RequestScenario.For(provider)
-    .GivenActor(member)
-    .When(new CreateTenant("taken"))
-    .ExpectGuardFailed<AvailableTenantSlugGuard>(RequestErrorKind.Conflict)
-    .ExpectNotHandled();
+var result = await app.SendAsync(new CreateTenant("taken"), member, ct);
+
+Assert.Equal(RequestErrorKind.Conflict, result.Error?.Kind);
 ```
 
-Scenarios and expectations are immutable; awaiting runs the request once and reports every unmet
-expectation together with the observed lifecycle. `ExpectDenied` distinguishes an authorization
-denial from a guard that fails with `Forbidden`. Result-bearing requests add `ExpectSuccess(value)`,
-and streamed requests add `ExpectItems(...)`.
+Pass the actor explicitly for commands, queries, and streams. See the [testing guide](testing.md#requests)
+for how to replace an application dependency while exercising the real request policy.

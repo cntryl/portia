@@ -34,6 +34,8 @@
     <ProjectReference Include="../../src/Portia.Secrets.Aws/Portia.Secrets.Aws.csproj"/>
     <ProjectReference Include="../../src/Portia.Cassie/Portia.Cassie.csproj"/>
     <ProjectReference Include="../../src/Portia.Testing/Portia.Testing.csproj"/>
+    <ProjectReference Include="../../src/Portia.Testing.Cassie/Portia.Testing.Cassie.csproj"/>
+    <ProjectReference Include="../../src/Portia.Testing.Fitz/Portia.Testing.Fitz.csproj"/>
     <ProjectReference Include="../../src/Portia.Testing.Xunit/Portia.Testing.Xunit.csproj"/>
     <ProjectReference Include="../../src/Portia.Testing.Xunit.AspNetCore/Portia.Testing.Xunit.AspNetCore.csproj"/>
     <ProjectReference Include="../Portia.Testing.Xunit.TestApp/Portia.Testing.Xunit.TestApp.csproj"/>
@@ -44,7 +46,7 @@
     <ProjectReference Include="../../src/Portia.Communications.Aws/Portia.Communications.Aws.csproj"/>
     <ProjectReference Include="../../src/Portia.Communications.Azure/Portia.Communications.Azure.csproj"/>
     <ProjectReference Include="../../src/Portia.Communications.Twilio/Portia.Communications.Twilio.csproj"/>
-    <ProjectReference Include="../../src/Portia.Telemetry/Portia.Telemetry.csproj"/>
+    <ProjectReference Include="../../src/Portia.OpenTelemetry/Portia.OpenTelemetry.csproj"/>
     <ProjectReference Include="../../src/Portia.DependencyInjection/Portia.DependencyInjection.csproj"/>
     <ProjectReference Include="../../src/Portia.AspNetCore/Portia.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Portia.Fitz/Portia.Fitz.csproj"/>

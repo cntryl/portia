@@ -1,11 +1,13 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Portia.Accounts.Api/Portia.Accounts.Api.csproj" />
-    <Project Path="src/Portia.Accounts.Application/Portia.Accounts.Application.csproj" />
+    <Project Path="src/Portia.Accounts.Core/Portia.Accounts.Core.csproj" />
+    <Project Path="src/Portia.Accounts.Infrastructure/Portia.Accounts.Infrastructure.csproj" />
     <Project Path="src/Portia.Accounts.Worker/Portia.Accounts.Worker.csproj" />
   </Folder>
   <Folder Name="/test/">
-    <Project Path="test/Portia.Accounts.IntegrationTests/Portia.Accounts.IntegrationTests.csproj" />
-    <Project Path="test/Portia.Accounts.Tests/Portia.Accounts.Tests.csproj" />
+    <Project Path="test/Portia.Accounts.Core.Tests/Portia.Accounts.Core.Tests.csproj" />
+    <Project Path="test/Portia.Accounts.Integration.Tests/Portia.Accounts.Integration.Tests.csproj" />
+    <Project Path="test/Portia.Accounts.Functional.Tests/Portia.Accounts.Functional.Tests.csproj" />
   </Folder>
 </Solution>

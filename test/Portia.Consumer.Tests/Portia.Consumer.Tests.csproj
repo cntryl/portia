@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../bench/Portia.Compiler.Benchmarks/Portia.Compiler.Benchmarks.csproj"/>
+    <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" PrivateAssets="all"/>
+    <FrameworkReference Include="Microsoft.AspNetCore.App"/>
+    <PackageReference Include="Cntryl.Conventions.Testing.Analyzers"/>
+    <PackageReference Include="Cntryl.Conventions.Testing.CodeFixes"/>
+    <PackageReference Include="Cntryl.Fitz.Core"/>
+    <PackageReference Include="coverlet.MTP" PrivateAssets="all"/>
+    <None Include="../testconfig.json" Link="testconfig.json" CopyToOutputDirectory="PreserveNewest"/>
+    <PackageReference Include="Microsoft.AspNetCore.TestHost"/>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp"/>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces"/>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Features" PrivateAssets="all"/>
+    <PackageReference Include="xunit.v3"/>
+    <ProjectReference Include="../Consumer.Contracts/Consumer.Contracts.csproj"/>
+    <ProjectReference Include="../Portia.Mcp.TestContracts/Portia.Mcp.TestContracts.csproj"/>
+    <ProjectReference Include="../Consumer.FeatureOne/Consumer.FeatureOne.csproj"/>
+    <ProjectReference Include="../Consumer.FeatureTwo/Consumer.FeatureTwo.csproj"/>
+    <ProjectReference Include="../../src/Portia.Testing/Portia.Testing.csproj"/>
+    <ProjectReference Include="../../src/Portia.AspNetCore/Portia.AspNetCore.csproj"/>
+    <ProjectReference Include="../../src/Portia.Fitz/Portia.Fitz.csproj"/>
+    <ProjectReference Include="../../src/Portia.Mcp/Portia.Mcp.csproj"/>
+    <ProjectReference Include="../../src/Portia.CodeFixes/Portia.CodeFixes.csproj"/>
+    <ProjectReference Include="../../src/Portia.Generators/Portia.Generators.csproj"/>
+    <ProjectReference Include="../../src/Portia.AspNetCore.Generators/Portia.AspNetCore.Generators.csproj"/>
+  </ItemGroup>
+</Project>

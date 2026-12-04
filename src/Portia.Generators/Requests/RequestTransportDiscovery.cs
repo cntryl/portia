@@ -184,9 +184,7 @@ static class RequestTransportDiscovery
 
         // A streamed request has no RPC, queue, notice, or schedule transport at all today —
         // only MapPortiaGetStream/MapPortiaGetSse exist for it, wired directly by the HTTP
-        // binding generator without going through this transport table. ICallable on a stream
-        // request means "callable over HTTP", not "callable over Fitz RPC" the way it does for
-        // IRequest/IRequest<T> — so it's excluded here rather than mis-registered as RPC-eligible.
+        // binding generator without going through this transport table.
         if (IsStream(symbol))
         {
             return null;

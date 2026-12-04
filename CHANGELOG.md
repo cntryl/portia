@@ -4,6 +4,32 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.20.0
+
+### Changed
+
+- Use `Cntryl.Portia.Testing.Mcp` for MCP client tests, `Cntryl.Portia.Operations.AspNetCore`
+  for operator endpoints, and `Cntryl.Portia.OpenTelemetry` for the OpenTelemetry integration.
+  When upgrading, replace `Cntryl.Portia.Mcp.Testing`, `Cntryl.Portia.Admin.Mcp.AspNetCore`,
+  and `Cntryl.Portia.Telemetry`, respectively, in direct package references.
+- Dispatch commands, queries, and streams through the registered request bus using
+  `ApplicationFixture` and an explicit actor. Use ordinary test assertions on returned results
+  and application state. This replaces the request assertion DSL and retires PORTIA107.
+- Run a registered projector or reactor once against a synthetic history, with an explicit tenant
+  for tenant workloads. Use `ApplicationFixture.RunUntilIdleAsync` for successive committed updates.
+- Opt into `Cntryl.Portia.Testing.Fitz` or `Cntryl.Portia.Testing.Cassie` for provider fixtures.
+  `FitzTestFixture.CreateApplicationAsync` supplies a ready SDK client and isolated broker.
+  `CassieTestFixture.CreateDatabaseAsync` supplies initialized Cassie storage. Both supply in-memory
+  events for host-free tests. `PortiaXunitFixture` provisions infrastructure through test-owned
+  resources and starts no providers by default.
+- Synchronize hosted processor input by type and tenant with `WaitForProcessorAsync<T>`.
+  Wait for an observable business result with `PortiaTest.WaitForOutcomeAsync`.
+- Bind typed projectors to a scoped projection store through `AddProjector`. Handlers can depend
+  on their application write port, while the store owns checkpoint and commit. Third-party batches
+  can report acknowledged, rejected, or unconfirmed commits through `IProjectionCommitEvidence`.
+- Cassie repositories create standard ADO.NET commands. Accounts exercises the same API and
+  worker with Fitz KV or PostgreSQL balance storage.
+
 ## 0.18.2
 
 ### Fixed

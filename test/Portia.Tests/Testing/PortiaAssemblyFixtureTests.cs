@@ -1,4 +1,5 @@
 using Cntryl.Portia.Testing.FixtureWorker;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 
 namespace Cntryl.Portia;
@@ -6,6 +7,80 @@ namespace Cntryl.Portia;
 /// <summary>Exercises entry-point lifetimes without provider containers.</summary>
 public sealed class PortiaAssemblyFixtureTests
 {
+    /// <summary>The generic fixture assembly can load without provider testing dependencies.</summary>
+    [Fact]
+    public void ShouldAvoidProviderDependenciesGivenGenericHostFixture()
+    {
+        // Arrange
+        var fixtureAssembly = typeof(PortiaXunitFixture).Assembly;
+
+        // Act
+        var references = fixtureAssembly.GetReferencedAssemblies();
+
+        // Assert
+        Assert.DoesNotContain(references, reference =>
+            reference.Name is "Portia.Cassie" or "Portia.Fitz" or "Portia.Testing.Cassie" or "Portia.Testing.Fitz"
+                or "Fitz.Core" or "Fitz.Abstractions" or "Testcontainers");
+    }
+
+    /// <summary>Resource settings reach every host and can be overridden per host.</summary>
+    [Fact]
+    public async Task ShouldApplySettingsGivenResourceAndHostDefaults()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        const string key = "Inventory:Endpoint";
+        await using var fixture = new PortiaXunitFixture();
+        await using var test = await fixture.CreateTestAsync((resources, _) =>
+        {
+            resources.AddSetting(key, "resource");
+            return ValueTask.CompletedTask;
+        }, ct);
+        var options = new PortiaHostOptions { Settings = new Dictionary<string, string> { [key] = "host" } };
+
+        // Act
+        await using var shared = await test.StartHostAsync<Program>("shared", ct: ct);
+        await using var specific = await test.StartHostAsync<Program>("specific", options, ct);
+
+        // Assert
+        Assert.Equal("resource", shared.Services.GetRequiredService<IConfiguration>()[key]);
+        Assert.Equal("host", specific.Services.GetRequiredService<IConfiguration>()[key]);
+    }
+
+    /// <summary>A failed setup disposes owned resources in reverse order and releases the test slot.</summary>
+    [Fact]
+    public async Task ShouldReleaseResourcesGivenSetupFailure()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var disposed = new List<int>();
+        var failure = new InvalidOperationException("Inventory setup failed.");
+        await using var fixture = new PortiaXunitFixture(1, TimeSpan.FromSeconds(1));
+
+        // Act
+        var error = await Record.ExceptionAsync(() => fixture.CreateTestAsync((resources, token) =>
+        {
+            _ = resources.Own(new TestResource(() => disposed.Add(1)));
+            _ = resources.Own(new TestResource(() => disposed.Add(2)));
+            throw failure;
+        }, ct).AsTask());
+
+        // Assert
+        Assert.Same(failure, error);
+        Assert.Equal([2, 1], disposed);
+        await using var next = await fixture.CreateTestAsync(ct: ct);
+        Assert.Empty(next.Settings);
+    }
+
+    sealed class TestResource(Action dispose) : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync()
+        {
+            dispose();
+            return ValueTask.CompletedTask;
+        }
+    }
+
     /// <summary>A stopped Worker can be started again under the same name.</summary>
     [Fact]
     public async Task ShouldRestartWorkerGivenDisposedHost()
@@ -13,7 +88,7 @@ public sealed class PortiaAssemblyFixtureTests
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         await using var fixture = new PortiaXunitFixture();
-        await using var test = await fixture.CreateTestAsync(new PortiaTestOptions { UseFitz = false }, ct);
+        await using var test = await fixture.CreateTestAsync(ct: ct);
         var first = await test.StartHostAsync<Program>("worker", ct: ct);
         var original = first.Services.GetRequiredService<WorkerState>();
         await original.Started.Task.WaitAsync(ct);
@@ -37,7 +112,7 @@ public sealed class PortiaAssemblyFixtureTests
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         await using var fixture = new PortiaXunitFixture();
-        await using var test = await fixture.CreateTestAsync(new PortiaTestOptions { UseFitz = false }, ct);
+        await using var test = await fixture.CreateTestAsync(ct: ct);
         var options = new PortiaHostOptions
         {
             ConfigureServices = _ => throw new InvalidOperationException("Failed test composition.")
@@ -62,8 +137,7 @@ public sealed class PortiaAssemblyFixtureTests
         using var finishBuild = new ManualResetEventSlim();
         var building = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var fixture = new PortiaXunitFixture(1, TimeSpan.FromMinutes(1));
-        var selection = new PortiaTestOptions { UseFitz = false };
-        await using var test = await fixture.CreateTestAsync(selection, ct);
+        await using var test = await fixture.CreateTestAsync(ct: ct);
         var options = new PortiaHostOptions
         {
             ConfigureServices = _ =>
@@ -86,7 +160,7 @@ public sealed class PortiaAssemblyFixtureTests
             await cancel.CancelAsync();
             cancellation = await Record.ExceptionAsync(() => starting.WaitAsync(TimeSpan.FromSeconds(5), ct));
             disposing = test.DisposeAsync().AsTask();
-            next = fixture.CreateTestAsync(selection, ct).AsTask();
+            next = fixture.CreateTestAsync(ct: ct).AsTask();
             permitHeld = !next.IsCompleted;
         }
         finally
@@ -109,7 +183,7 @@ public sealed class PortiaAssemblyFixtureTests
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         await using var fixture = new PortiaXunitFixture();
-        await using var test = await fixture.CreateTestAsync(new PortiaTestOptions { UseFitz = false }, ct);
+        await using var test = await fixture.CreateTestAsync(ct: ct);
         await using var worker = await test.StartHostAsync<Program>("worker", ct: ct);
         await using var api = await test.StartWebHostAsync<Cntryl.Portia.Testing.FixtureApp.Program>("api", ct: ct);
         using var client = api.CreateClient();
@@ -129,7 +203,7 @@ public sealed class PortiaAssemblyFixtureTests
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         await using var fixture = new PortiaXunitFixture();
-        await using var test = await fixture.CreateTestAsync(new PortiaTestOptions { UseFitz = false }, ct);
+        await using var test = await fixture.CreateTestAsync(ct: ct);
         await using var worker = await test.StartHostAsync<Program>("worker", new PortiaHostOptions
         {
             ConfigureServices = services => services.AddScoped<StopAwareScope>()
@@ -171,8 +245,7 @@ public sealed class PortiaAssemblyFixtureTests
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var state = new BackgroundDrainState();
         await using var fixture = new PortiaXunitFixture(1, TimeSpan.FromMinutes(1));
-        var selection = new PortiaTestOptions { UseFitz = false };
-        await using var test = await fixture.CreateTestAsync(selection, ct);
+        await using var test = await fixture.CreateTestAsync(ct: ct);
         var options = new PortiaHostOptions
         {
             ConfigureServices = services =>
@@ -201,7 +274,7 @@ public sealed class PortiaAssemblyFixtureTests
             startup = await Record.ExceptionAsync(() => starting.WaitAsync(ct));
             await state.Draining.Task.WaitAsync(ct);
             disposal = await Record.ExceptionAsync(() => test.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2), ct));
-            next = fixture.CreateTestAsync(selection, ct).AsTask();
+            next = fixture.CreateTestAsync(ct: ct).AsTask();
             permitHeld = !next.IsCompleted;
         }
         finally
@@ -228,7 +301,7 @@ public sealed class PortiaAssemblyFixtureTests
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         await using var fixture = new PortiaXunitFixture();
-        await using var test = await fixture.CreateTestAsync(new PortiaTestOptions { UseFitz = false }, ct);
+        await using var test = await fixture.CreateTestAsync(ct: ct);
         var worker = await test.StartHostAsync<Program>("worker", new PortiaHostOptions
         {
             Settings = new Dictionary<string, string> { ["TestWorker:FailAfterStart"] = "true" }

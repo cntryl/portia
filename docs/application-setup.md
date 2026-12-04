@@ -16,7 +16,7 @@ packages for the application and keep their versions aligned.
 | Store event streams and use Fitz transports | `Cntryl.Portia.Fitz` |
 | Keep read models in native SQL | `Cntryl.Portia.Cassie` |
 | Validate delivered JWT actors | `Cntryl.Portia.Jwt` |
-| Register framework traces, metrics, and logs | `Cntryl.Portia.Telemetry` |
+| Register framework traces, metrics, and logs | `Cntryl.Portia.OpenTelemetry` |
 
 ## Shared application project
 
@@ -42,7 +42,6 @@ public static class ApplicationSetup
         // ActorValidator implements IRequestActorValidator using the application's identity policy.
         services.AddScoped<IRequestActorValidator, ActorValidator>();
 
-        services.AddScoped<IAccountCommandRepository, AccountCommandRepository>();
         services.AddScoped<IPlatformSummaryRepository, PlatformSummaryRepository>();
         services.AddSingleton<ITenantDirectory, AccountTenantDirectory>();
 

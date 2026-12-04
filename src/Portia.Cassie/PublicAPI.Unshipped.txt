@@ -17,3 +17,7 @@ static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassie(this Cntryl.Portia.
 Cntryl.Portia.CassieProjectionRepository.BulkCopyAsync(string! table, System.Data.DataTable! rows, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<int>!
 Cntryl.Portia.CassieProjectionRepository.BulkCopyAsync<T>(string! table, System.Collections.Generic.IAsyncEnumerable<T>! rows, System.Collections.Generic.IReadOnlyList<(string! ColumnName, System.Func<T, object?>! Value)>! columns, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<int>!
 Cntryl.Portia.CassieProjectionRepository.BulkCopyAsync<T>(string! table, System.Collections.Generic.IEnumerable<T>! rows, System.Collections.Generic.IReadOnlyList<(string! ColumnName, System.Func<T, object?>! Value)>! columns, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<int>!
+*REMOVED*Cntryl.Portia.CassieProjectionReadSession.CreateCommand(string! sql) -> Cntryl.Cassie.Commands.CassieCommand!
+Cntryl.Portia.CassieProjectionReadSession.CreateCommand(string! sql) -> System.Data.Common.DbCommand!
+*REMOVED*Cntryl.Portia.CassieProjectionRepository.CreateCommand(string! sql) -> Cntryl.Cassie.Commands.CassieCommand!
+Cntryl.Portia.CassieProjectionRepository.CreateCommand(string! sql) -> System.Data.Common.DbCommand!

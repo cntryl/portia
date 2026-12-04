@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App"/>
+    <Compile Include="../Portia.Tests/Support/ManualTestClock.cs" Link="Support/ManualTestClock.cs"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Cntryl.Conventions.Testing.Analyzers"/>
+    <PackageReference Include="Cntryl.Conventions.Testing.CodeFixes"/>
+    <PackageReference Include="JsonSchema.Net"/>
+    <PackageReference Include="OpenTelemetry.Exporter.InMemory"/>
+    <PackageReference Include="Microsoft.AspNetCore.TestHost"/>
+    <PackageReference Include="xunit.v3"/>
+    <ProjectReference Include="../../src/Portia.Operations.AspNetCore/Portia.Operations.AspNetCore.csproj"/>
+    <ProjectReference Include="../../src/Portia.OpenTelemetry/Portia.OpenTelemetry.csproj"/>
+    <ProjectReference Include="../../src/Portia.Testing/Portia.Testing.csproj"/>
+    <ProjectReference Include="../../src/Portia.AspNetCore.Generators/Portia.AspNetCore.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
+    <ProjectReference Include="../../src/Portia.Mcp/Portia.Mcp.csproj"/>
+    <ProjectReference Include="../../src/Portia.Mcp.AspNetCore/Portia.Mcp.AspNetCore.csproj"/>
+    <ProjectReference Include="../../src/Portia.Testing.Mcp/Portia.Testing.Mcp.csproj"/>
+    <ProjectReference Include="../Portia.Mcp.TestContracts/Portia.Mcp.TestContracts.csproj"/>
+    <ProjectReference Include="../Portia.Mcp.Stdio.TestHost/Portia.Mcp.Stdio.TestHost.csproj"/>
+    <ProjectReference Include="../../src/Portia.Generators/Portia.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
+  </ItemGroup>
+</Project>

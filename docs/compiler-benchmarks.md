@@ -7,13 +7,13 @@ This is the proposed benchmark contract developed for [issue #175](https://githu
 The separate [Runtime Async comparison](https://github.com/cntryl/portia/issues/257) was closed
 without performance qualification; its evidence and limitations remain in the issue.
 
-Implement a small maintained `bench/Portia.CompilerBenchmarks` executable with deterministic
+Implement a small maintained `bench/Portia.Compiler.Benchmarks` executable with deterministic
 fixtures and a process controller. Keep fixture definitions, correctness expectations, and budgets
 in source control; publish raw runs as CI or release artifacts. The budgets and complete qualification
 requirements below remain proposed; the initial executable implements the subset described next.
 
 The initial executable and its current coverage are documented in
-[Compiler benchmarks](../bench/Portia.CompilerBenchmarks/README.md). Its diagnostic reports keep
+[Compiler benchmarks](../bench/Portia.Compiler.Benchmarks/README.md). Its diagnostic reports keep
 the remaining host, workload and qualification requirements explicit.
 
 The implementation now includes a valid four-project application graph, captured Accounts SDK
@@ -77,7 +77,6 @@ action equivalence keys to scenarios; counting types alone misses paths inside a
 | `ApplicationBoundaryAnalyzer` | References, feature registration ownership, handler stubs, query/reactor hydration, unrelated invocations and constructors |
 | `ApplicationContractAnalyzer` | Common contracts, behavior inside contracts, schema versioning, model/value/event forms |
 | `ComponentPracticeAnalyzer` | Component dependencies, dispatch/publication patterns, catch/return paths, unrelated methods |
-| `ScenarioObservationAnalyzer` | Retained/awaited and discarded scenario results, expression bodies, misleading `Expect` method names |
 | `AggregateOnHandlerAnalyzer` | An explicit throw inside a registered aggregate replay handler |
 
 Application convention cases must set `PortiaProjectStructure`, project name/directory,

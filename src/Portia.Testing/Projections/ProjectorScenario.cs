@@ -1,26 +1,24 @@
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Cntryl.Portia.Testing;
 
 /// <summary>
-///     Runs a projector over given events through Portia's real runner. Construct the projector with
-///     <see cref="Store" /> as its <see cref="IProjectionStore" /> and your own read model for its writes, then
-///     assert on that read model.
+///     Runs a projector over given events through Portia's real runner. Use an application test
+///     repository based on <see cref="InMemoryProjectionStore" /> and assert on its read model.
 /// </summary>
 public sealed class ProjectorScenario
 {
     readonly ScenarioHistory _history;
-    readonly ScenarioProjectionStore _store = new();
+    readonly InMemoryProjectionStore _store = new();
 
-    /// <summary>Creates a scenario for the default test tenant.</summary>
-    public ProjectorScenario() : this(new TenantId("scenario"))
-    {
-    }
+    /// <summary>Creates a scenario for a global processor.</summary>
+    public ProjectorScenario() => _history = new ScenarioHistory();
 
     /// <summary>Creates a scenario for a specific tenant's streams.</summary>
     /// <param name="tenant">The tenant to bind tenant-scoped projectors to.</param>
     public ProjectorScenario(TenantId tenant) => _history = new ScenarioHistory(tenant);
 
-    /// <summary>Gets the projection store to construct the projector with; it commits progress in memory.</summary>
-    public IProjectionStore Store => _store;
+    internal IProjectionStore Store => _store;
 
     /// <summary>
     ///     Adds events for the projector to receive. Events without metadata are attached to one scenario aggregate
@@ -31,6 +29,16 @@ public sealed class ProjectorScenario
     public ProjectorScenario Given(params DomainEvent[] events)
     {
         _history.Add(events);
+        return this;
+    }
+
+    /// <summary>Adds events numbered in order for the specified aggregate.</summary>
+    /// <param name="aggregateId">The aggregate the events belong to.</param>
+    /// <param name="events">The events, in delivery order.</param>
+    /// <returns>This scenario.</returns>
+    public ProjectorScenario Given(Uuid aggregateId, params DomainEvent[] events)
+    {
+        _history.Add(aggregateId, events);
         return this;
     }
 
@@ -50,43 +58,54 @@ public sealed class ProjectorScenario
         return this;
     }
 
-    /// <summary>Runs a constructed application projector through its generated dispatch.</summary>
+    /// <summary>Processes the given events using the application's registered projector.</summary>
     /// <typeparam name="T">The application projector type.</typeparam>
-    /// <param name="projector">The projector and its repository.</param>
-    /// <param name="name">The checkpoint name.</param>
-    /// <param name="source">The source pattern.</param>
+    /// <param name="services">The application services containing the projector registration.</param>
     /// <param name="ct">A token that can cancel the run.</param>
-    /// <returns>The completed run.</returns>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "The plain projector overload requires its name and source.")]
-    public Task RunAsync<T>(T projector, string name, EventStreamPattern source, CancellationToken ct = default)
-        where T : class, IProjector => RunAsync(ProjectorDispatch<T>.Create(projector, name, source), ct);
-
-    /// <summary>
-    ///     Projects every given event not yet committed, resuming from <see cref="Store" />'s checkpoint as a hosted
-    ///     projector does. A tenant-scoped projector runs bound to a test tenant.
-    /// </summary>
-    /// <param name="projector">A projector constructed with <see cref="Store" />.</param>
-    /// <param name="ct">A token that can cancel the run.</param>
-    /// <exception cref="InvalidOperationException">
-    ///     Events were given on a stream resource the projector's pattern excludes.
-    /// </exception>
-    /// <returns>A task that completes once every event has been projected and committed.</returns>
-    public async Task RunAsync(Projector projector, CancellationToken ct = default)
+    /// <returns>A task that completes when the projected data is committed.</returns>
+    public async Task RunAsync<T>(IServiceProvider services, CancellationToken ct = default)
+        where T : class, IProjector
     {
+        ArgumentNullException.ThrowIfNull(services);
+        _history.BeginRun();
+        var registration = services.GetServices<WorkloadRegistration>()
+            .SingleOrDefault(candidate => candidate.ComponentType == typeof(T));
+
+        if (registration?.Descriptor is not ProjectorRegistration descriptor)
+            throw new InvalidOperationException($"Register {typeof(T).Name} with AddProjector before running this scenario.");
+
+        await using var scope = services.CreateAsyncScope();
+        var provider = scope.ServiceProvider;
+        _history.Bind(provider, registration);
+        await RunCoreAsync(descriptor.Resolve(provider), registration.Processing, ct).ConfigureAwait(false);
+    }
+
+    internal async Task RunAsync(Projector projector, CancellationToken ct = default)
+    {
+        _history.BeginRun();
         ArgumentNullException.ThrowIfNull(projector);
 
         if (projector.Pattern.IsTenantTemplate)
             projector.BindWorkload(_history.Workload(projector.Name), null);
 
-        var store = await _history.ToStoreAsync(projector.Pattern, ct).ConfigureAwait(false);
-        var identity = new CheckpointIdentity(projector.Name, projector.Pattern);
+        await RunCoreAsync(projector, null, ct).ConfigureAwait(false);
+    }
+
+    async Task RunCoreAsync(Projector projector, ProjectionRunOptions? options, CancellationToken ct)
+    {
+        var identity = new CheckpointIdentity(projector.Name, projector.Pattern, options?.RebuildId);
         var checkpoint = await projector.Store.LoadCheckpointAsync(identity, ct).ConfigureAwait(false);
+
+        if (checkpoint != ProjectionCheckpoint.Start)
+            throw new InvalidOperationException($"Projector '{projector.Name}' has existing progress. Use a fresh repository for synthetic history.");
+
+        var store = await _history.ToStoreAsync(projector.Pattern, ct).ConfigureAwait(false);
         var runner = new ProjectorRunner(store);
 
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            var pass = await runner.RunPassAsync(null, projector, checkpoint, ct: ct).ConfigureAwait(false);
+            var pass = await runner.RunPassAsync(null, projector, checkpoint, options, ct).ConfigureAwait(false);
             checkpoint = pass.Checkpoint;
 
             if (!pass.ContinueImmediately)

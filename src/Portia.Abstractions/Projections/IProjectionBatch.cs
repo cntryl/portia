@@ -12,7 +12,9 @@ public interface IProjectionBatch : IAsyncDisposable
     /// </summary>
     /// <param name="checkpoint">The progress recorded atomically with the batch's data changes.</param>
     /// <param name="ct">A token that can cancel the operation.</param>
-    /// <returns>A task that completes once data and checkpoint are durable.</returns>
+    /// <returns>A task that completes when the store acknowledges the commit under its configured durability policy.</returns>
+    /// <remarks>The acknowledgement and recovery guarantees are provided by the selected store. Implement
+    /// <see cref="IProjectionCommitEvidence" /> when the store can report the outcome after a commit error.</remarks>
     /// <exception cref="ProjectionConcurrencyException">The checkpoint conflicts with a concurrent writer.</exception>
     ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default);
 }

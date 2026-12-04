@@ -18,18 +18,13 @@ public sealed class TenantRequestAuthorizerTests
     public async Task ShouldAuthorizeActorGivenOwnTenant()
     {
         // Arrange
-        await using var provider = Provider();
+        await using var app = CreateApplication();
 
         // Act
-        var exception = await Record.ExceptionAsync(async () => await RequestScenario.For(provider)
-            .GivenActor(Actor("acme"))
-            .When(new TenantScopedCommand(Acme), TestContext.Current.CancellationToken)
-            .ExpectAuthorized()
-            .ExpectHandled()
-            .ExpectSuccess());
+        var result = await app.SendAsync(new TenantScopedCommand(Acme), Actor("acme"), TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Null(exception);
+        Assert.True(result.IsSuccess);
     }
 
     /// <summary>An actor whose tenant differs, has no tenant, or has a malformed tenant claim is denied.</summary>
@@ -41,17 +36,13 @@ public sealed class TenantRequestAuthorizerTests
     public async Task ShouldDenyActorGivenActorOutsideRequestTenant(string? claim)
     {
         // Arrange
-        await using var provider = Provider();
+        await using var app = CreateApplication();
 
         // Act
-        var exception = await Record.ExceptionAsync(async () => await RequestScenario.For(provider)
-            .GivenActor(Actor(claim))
-            .When(new TenantScopedCommand(Acme), TestContext.Current.CancellationToken)
-            .ExpectDenied(RequestErrorKind.Forbidden)
-            .ExpectNotHandled());
+        var result = await app.SendAsync(new TenantScopedCommand(Acme), Actor(claim), TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Null(exception);
+        Assert.Equal(RequestErrorKind.Forbidden, result.Error?.Kind);
     }
 
     /// <summary>An actor with two tenant claims belongs to no single tenant and is denied.</summary>
@@ -59,19 +50,15 @@ public sealed class TenantRequestAuthorizerTests
     public async Task ShouldDenyActorGivenAmbiguousTenant()
     {
         // Arrange
-        await using var provider = Provider();
+        await using var app = CreateApplication();
         var actor = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim("sub", "user"), new Claim("tenant_id", "acme"), new Claim("tenant_id", "beta")], "Tests"));
 
         // Act
-        var exception = await Record.ExceptionAsync(async () => await RequestScenario.For(provider)
-            .GivenActor(actor)
-            .When(new TenantScopedCommand(Acme), TestContext.Current.CancellationToken)
-            .ExpectDenied(RequestErrorKind.Forbidden)
-            .ExpectNotHandled());
+        var result = await app.SendAsync(new TenantScopedCommand(Acme), actor, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Null(exception);
+        Assert.Equal(RequestErrorKind.Forbidden, result.Error?.Kind);
     }
 
     /// <summary>A system actor acts in any tenant, so reactions and schedules are not blocked.</summary>
@@ -79,17 +66,13 @@ public sealed class TenantRequestAuthorizerTests
     public async Task ShouldExemptActorGivenSystemActor()
     {
         // Arrange
-        await using var provider = Provider();
+        await using var app = CreateApplication();
 
         // Act
-        var exception = await Record.ExceptionAsync(async () => await RequestScenario.For(provider)
-            .GivenActor(RequestActor.System)
-            .When(new TenantScopedCommand(Acme), TestContext.Current.CancellationToken)
-            .ExpectAuthorized()
-            .ExpectHandled());
+        var result = await app.SendAsync(new TenantScopedCommand(Acme), RequestActor.System, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Null(exception);
+        Assert.True(result.IsSuccess);
     }
 
     /// <summary>Hosted startup fails when the authorizer is selected but no resolver is registered.</summary>
@@ -133,14 +116,11 @@ public sealed class TenantRequestAuthorizerTests
         Assert.Null(exception);
     }
 
-    static ServiceProvider Provider()
+    static ApplicationFixture CreateApplication() => new(builder =>
     {
-        var services = new ServiceCollection();
-        _ = services.AddSingleton<IActorTenantResolver>(new ClaimTenantResolver("tenant_id"));
-        _ = services.AddPortia().AddRequestHandler<TenantScopedCommandHandler>()
-            .AddRequestAuthorizer<TenantRequestAuthorizer>();
-        return services.BuildServiceProvider(validateScopes: true);
-    }
+        _ = builder.Services.AddSingleton<IActorTenantResolver>(new ClaimTenantResolver("tenant_id"));
+        _ = builder.AddRequestHandler<TenantScopedCommandHandler>().AddRequestAuthorizer<TenantRequestAuthorizer>();
+    });
 
     static ClaimsPrincipal Actor(string? tenant) => new(new ClaimsIdentity(
         tenant is null ? [new Claim("sub", "user")] : [new Claim("sub", "user"), new Claim("tenant_id", tenant)],

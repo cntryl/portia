@@ -1,31 +1,54 @@
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Cntryl.Portia.Testing;
 
-// The events a component scenario delivers. Bare events belong to one scenario aggregate per stream and are
-// numbered in order; seeded events keep their metadata. Delivery always replays them into streams the component
-// consumes: the realm and area come from its pattern, the resource from the test or else the aggregate ID.
+// Events are delivered in the order supplied. The processor's pattern supplies the realm and
+// area, and the named resource or aggregate identity selects the stream within that pattern.
 sealed class ScenarioHistory
 {
-    readonly TenantId _tenant;
-    readonly Dictionary<string, (Uuid AggregateId, ulong Version)> _aggregates = [];
+    readonly TenantId? _tenant;
+    readonly Uuid _defaultAggregate = Uuid.CreateVersion4();
+    readonly Dictionary<string, Uuid> _resources = [];
+    readonly Dictionary<Uuid, ulong> _versions = [];
     readonly List<(DomainEvent Event, string? Resource)> _events = [];
-    readonly Dictionary<EventStreamPattern, Delivery> _deliveries = [];
+    int _started;
 
-    public ScenarioHistory(TenantId tenant)
+    public ScenarioHistory(TenantId? tenant = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(tenant.Value, nameof(tenant));
+        if (tenant is { } selected)
+            ArgumentException.ThrowIfNullOrWhiteSpace(selected.Value, nameof(tenant));
+
         _tenant = tenant;
     }
 
-    public void Add(DomainEvent[] events) => AddCore(null, events);
+    public void BeginRun()
+    {
+        if (Interlocked.Exchange(ref _started, 1) != 0)
+            throw new InvalidOperationException("A processor scenario can only run once.");
+    }
+
+    public void Add(DomainEvent[] events) => AddCore(_defaultAggregate, null, events);
+
+    public void Add(Uuid aggregateId, DomainEvent[] events)
+    {
+        if (aggregateId == Uuid.Empty)
+            throw new ArgumentException("The aggregate ID must be non-empty.", nameof(aggregateId));
+
+        AddCore(aggregateId, null, events, requireMatchingHistory: true);
+    }
 
     public void Add(string resource, DomainEvent[] events)
     {
         // The address applies the segment rules; only the resource is the caller's.
         _ = new EventStreamAddress("scenario", "scenario", resource);
-        AddCore(resource, events);
+
+        if (!_resources.TryGetValue(resource, out var aggregateId))
+            _resources.Add(resource, aggregateId = Uuid.CreateVersion4());
+
+        AddCore(aggregateId, resource, events);
     }
 
-    void AddCore(string? resource, DomainEvent[] events)
+    void AddCore(Uuid aggregateId, string? resource, DomainEvent[] events, bool requireMatchingHistory = false)
     {
         ArgumentNullException.ThrowIfNull(events);
 
@@ -33,38 +56,47 @@ sealed class ScenarioHistory
         {
             ArgumentNullException.ThrowIfNull(ev);
 
-            if (ev.AttachedMetadata is null)
+            if (ev.AttachedMetadata is { } metadata)
             {
-                // The empty key is the scenario's default aggregate; a resource segment is never empty.
-                var key = resource ?? "";
+                if (requireMatchingHistory && (metadata.AggregateId != aggregateId
+                                               || metadata.AggregateVersion != checked(_versions.GetValueOrDefault(aggregateId) + 1)))
+                {
+                    throw new ArgumentException("The seeded event does not match the aggregate and next version in the scenario.",
+                        nameof(events));
+                }
 
-                if (!_aggregates.TryGetValue(key, out var aggregate))
-                    aggregate = (Uuid.CreateVersion4(), 0);
-
-                aggregate.Version++;
-                _aggregates[key] = aggregate;
-                _ = DomainEventSeed.Attach(ev, aggregate.AggregateId, aggregate.Version);
+                _versions[metadata.AggregateId] = Math.Max(_versions.GetValueOrDefault(metadata.AggregateId), metadata.AggregateVersion);
             }
-
+            else
+            {
+                var version = checked(_versions.GetValueOrDefault(aggregateId) + 1);
+                _ = DomainEventSeed.Attach(ev, aggregateId, version);
+                _versions[aggregateId] = version;
+            }
 
             _events.Add((ev, resource));
         }
     }
 
-    // A tenant template only runs once bound, which hosting does per tenant; tests run as one scenario tenant.
-    public WorkloadIdentity Workload(string name) => new(name, _tenant);
+    public WorkloadIdentity Workload(string name) => new(name,
+        _tenant ?? throw new InvalidOperationException($"Processor '{name}' requires an explicit tenant for this scenario."));
 
-    // Repeated runs reuse one store per pattern and append only events given since the last run, so a
-    // committed checkpoint keeps resolving against the store that issued it.
+    public void Bind(IServiceProvider services, WorkloadRegistration registration)
+    {
+        var identity = registration.Scope == WorkloadScope.PerTenant
+            ? Workload(registration.Name)
+            : new WorkloadIdentity(registration.Name);
+        services.GetRequiredService<WorkloadContext>().Initialize(identity, registration.Name);
+        registration.Descriptor.Bind(services, identity, registration.Name);
+    }
+
     public async ValueTask<InMemoryEventStore> ToStoreAsync(EventStreamPattern pattern, CancellationToken ct)
     {
-        if (!_deliveries.TryGetValue(pattern, out var delivery))
-            _deliveries.Add(pattern, delivery = new Delivery());
+        var store = new InMemoryEventStore();
+        Dictionary<EventStreamAddress, ulong> positions = [];
 
-        for (; delivery.Delivered < _events.Count; delivery.Delivered++)
+        foreach (var (ev, resource) in _events)
         {
-            var (ev, resource) = _events[delivery.Delivered];
-
             if (resource is not null && pattern.Resource is not null
                                      && !string.Equals(resource, pattern.Resource, StringComparison.Ordinal))
             {
@@ -74,21 +106,11 @@ sealed class ScenarioHistory
 
             var stream = new EventStreamAddress(pattern.Realm, pattern.Area ?? "scenario",
                 resource ?? pattern.Resource ?? ev.Metadata.AggregateId.ToString());
-            var position = delivery.Positions.GetValueOrDefault(stream);
-            await delivery.Store.AppendAsync(stream, position, [ev], ct).ConfigureAwait(false);
-            delivery.Positions[stream] = position + 1;
+            var position = positions.GetValueOrDefault(stream);
+            await store.AppendAsync(stream, position, [ev], ct).ConfigureAwait(false);
+            positions[stream] = position + 1;
         }
 
-
-        return delivery.Store;
-    }
-
-    sealed class Delivery
-    {
-        public InMemoryEventStore Store { get; } = new();
-
-        public Dictionary<EventStreamAddress, ulong> Positions { get; } = [];
-
-        public int Delivered { get; set; }
+        return store;
     }
 }

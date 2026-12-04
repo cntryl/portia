@@ -5,9 +5,8 @@ using Microsoft.AspNetCore.Routing;
 namespace Cntryl.Portia;
 
 /// <summary>
-///     Maps a Portia request straight onto a minimal API endpoint, one method per HTTP verb. Only a
-///     request marked <see cref="ICallable" /> can be mapped — the same opt-in every other remote
-///     transport requires, since an HTTP endpoint is a remote caller like any other.
+///     Maps a Portia request straight onto a minimal API endpoint, one method per HTTP verb.
+///     The endpoint registration opts the request into HTTP.
 ///     Route values, query string, and JSON body are combined into the request by
 ///     <c>RequestHttpBindingGenerator</c>, which intercepts each <c>MapPortia*</c> call site
 ///     (via <c>System.Runtime.CompilerServices.InterceptsLocationAttribute</c>) and inlines
@@ -57,7 +56,7 @@ public static class PortiaEndpointRouteBuilderExtensions
     /// <param name="pattern">The route pattern, which must be a compile-time constant.</param>
     /// <returns>A builder for applying further endpoint conventions.</returns>
     public static IEndpointConventionBuilder MapPortiaGet<TRequest>(this IEndpointRouteBuilder app, string pattern)
-        where TRequest : IRequest, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IRequest => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>Maps a configurable no-result GET endpoint.</summary>
     public static IEndpointConventionBuilder MapPortiaGet<TRequest>(
@@ -65,7 +64,7 @@ public static class PortiaEndpointRouteBuilderExtensions
         string pattern,
         Action<PortiaEndpointConfiguration<TRequest>> configure
     )
-        where TRequest : IRequest, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IRequest => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>
     ///     Maps a request with a result to a GET endpoint dispatched through <see cref="IRequestBus" />.
@@ -79,7 +78,7 @@ public static class PortiaEndpointRouteBuilderExtensions
         this IEndpointRouteBuilder app,
         string pattern
     )
-        where TRequest : IRequest<TOut>, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IRequest<TOut> => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>Maps a configurable result-bearing GET endpoint.</summary>
     public static IEndpointConventionBuilder MapPortiaGet<TRequest, TOut>(
@@ -87,7 +86,7 @@ public static class PortiaEndpointRouteBuilderExtensions
         string pattern,
         Action<PortiaEndpointConfiguration<TRequest, TOut>> configure
     )
-        where TRequest : IRequest<TOut>, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IRequest<TOut> => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>
     ///     Maps a no-result request to a POST endpoint dispatched through <see cref="IRequestBus" />.
@@ -97,7 +96,7 @@ public static class PortiaEndpointRouteBuilderExtensions
     /// <param name="pattern">The route pattern, which must be a compile-time constant.</param>
     /// <returns>A builder for applying further endpoint conventions.</returns>
     public static IEndpointConventionBuilder MapPortiaPost<TRequest>(this IEndpointRouteBuilder app, string pattern)
-        where TRequest : IRequest, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IRequest => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>Maps a configurable no-result POST endpoint.</summary>
     public static IEndpointConventionBuilder MapPortiaPost<TRequest>(
@@ -105,7 +104,7 @@ public static class PortiaEndpointRouteBuilderExtensions
         string pattern,
         Action<PortiaEndpointConfiguration<TRequest>> configure
     )
-        where TRequest : IRequest, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IRequest => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>
     ///     Maps a request with a result to a POST endpoint dispatched through <see cref="IRequestBus" />.
@@ -119,7 +118,7 @@ public static class PortiaEndpointRouteBuilderExtensions
         this IEndpointRouteBuilder app,
         string pattern
     )
-        where TRequest : IRequest<TOut>, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IRequest<TOut> => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>Maps a configurable result-bearing POST endpoint.</summary>
     public static IEndpointConventionBuilder MapPortiaPost<TRequest, TOut>(
@@ -127,7 +126,7 @@ public static class PortiaEndpointRouteBuilderExtensions
         string pattern,
         Action<PortiaEndpointConfiguration<TRequest, TOut>> configure
     )
-        where TRequest : IRequest<TOut>, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IRequest<TOut> => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>
     ///     Maps a no-result request to a PUT endpoint dispatched through <see cref="IRequestBus" />.
@@ -137,7 +136,7 @@ public static class PortiaEndpointRouteBuilderExtensions
     /// <param name="pattern">The route pattern, which must be a compile-time constant.</param>
     /// <returns>A builder for applying further endpoint conventions.</returns>
     public static IEndpointConventionBuilder MapPortiaPut<TRequest>(this IEndpointRouteBuilder app, string pattern)
-        where TRequest : IRequest, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IRequest => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>Maps a configurable no-result PUT endpoint.</summary>
     public static IEndpointConventionBuilder MapPortiaPut<TRequest>(
@@ -145,7 +144,7 @@ public static class PortiaEndpointRouteBuilderExtensions
         string pattern,
         Action<PortiaEndpointConfiguration<TRequest>> configure
     )
-        where TRequest : IRequest, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IRequest => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>
     ///     Maps a request with a result to a PUT endpoint dispatched through <see cref="IRequestBus" />.
@@ -159,7 +158,7 @@ public static class PortiaEndpointRouteBuilderExtensions
         this IEndpointRouteBuilder app,
         string pattern
     )
-        where TRequest : IRequest<TOut>, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IRequest<TOut> => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>Maps a configurable result-bearing PUT endpoint.</summary>
     public static IEndpointConventionBuilder MapPortiaPut<TRequest, TOut>(
@@ -167,7 +166,7 @@ public static class PortiaEndpointRouteBuilderExtensions
         string pattern,
         Action<PortiaEndpointConfiguration<TRequest, TOut>> configure
     )
-        where TRequest : IRequest<TOut>, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IRequest<TOut> => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>
     ///     Maps a no-result request to a PATCH endpoint dispatched through <see cref="IRequestBus" />.
@@ -177,7 +176,7 @@ public static class PortiaEndpointRouteBuilderExtensions
     /// <param name="pattern">The route pattern, which must be a compile-time constant.</param>
     /// <returns>A builder for applying further endpoint conventions.</returns>
     public static IEndpointConventionBuilder MapPortiaPatch<TRequest>(this IEndpointRouteBuilder app, string pattern)
-        where TRequest : IRequest, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IRequest => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>Maps a configurable no-result PATCH endpoint.</summary>
     public static IEndpointConventionBuilder MapPortiaPatch<TRequest>(
@@ -185,7 +184,7 @@ public static class PortiaEndpointRouteBuilderExtensions
         string pattern,
         Action<PortiaEndpointConfiguration<TRequest>> configure
     )
-        where TRequest : IRequest, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IRequest => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>
     ///     Maps a request with a result to a PATCH endpoint dispatched through <see cref="IRequestBus" />.
@@ -199,7 +198,7 @@ public static class PortiaEndpointRouteBuilderExtensions
         this IEndpointRouteBuilder app,
         string pattern
     )
-        where TRequest : IRequest<TOut>, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IRequest<TOut> => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>Maps a configurable result-bearing PATCH endpoint.</summary>
     public static IEndpointConventionBuilder MapPortiaPatch<TRequest, TOut>(
@@ -207,7 +206,7 @@ public static class PortiaEndpointRouteBuilderExtensions
         string pattern,
         Action<PortiaEndpointConfiguration<TRequest, TOut>> configure
     )
-        where TRequest : IRequest<TOut>, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IRequest<TOut> => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>
     ///     Maps a no-result request to a DELETE endpoint dispatched through <see cref="IRequestBus" />.
@@ -217,7 +216,7 @@ public static class PortiaEndpointRouteBuilderExtensions
     /// <param name="pattern">The route pattern, which must be a compile-time constant.</param>
     /// <returns>A builder for applying further endpoint conventions.</returns>
     public static IEndpointConventionBuilder MapPortiaDelete<TRequest>(this IEndpointRouteBuilder app, string pattern)
-        where TRequest : IRequest, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IRequest => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>Maps a configurable no-result DELETE endpoint.</summary>
     public static IEndpointConventionBuilder MapPortiaDelete<TRequest>(
@@ -225,7 +224,7 @@ public static class PortiaEndpointRouteBuilderExtensions
         string pattern,
         Action<PortiaEndpointConfiguration<TRequest>> configure
     )
-        where TRequest : IRequest, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IRequest => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>
     ///     Maps a request with a result to a DELETE endpoint dispatched through <see cref="IRequestBus" />.
@@ -239,7 +238,7 @@ public static class PortiaEndpointRouteBuilderExtensions
         this IEndpointRouteBuilder app,
         string pattern
     )
-        where TRequest : IRequest<TOut>, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IRequest<TOut> => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>Maps a configurable result-bearing DELETE endpoint.</summary>
     public static IEndpointConventionBuilder MapPortiaDelete<TRequest, TOut>(
@@ -247,7 +246,7 @@ public static class PortiaEndpointRouteBuilderExtensions
         string pattern,
         Action<PortiaEndpointConfiguration<TRequest, TOut>> configure
     )
-        where TRequest : IRequest<TOut>, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IRequest<TOut> => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>
     ///     Maps a request that produces a sequence of results to a GET endpoint, streamed to the
@@ -265,7 +264,7 @@ public static class PortiaEndpointRouteBuilderExtensions
         this IEndpointRouteBuilder app,
         string pattern
     )
-        where TRequest : IStreamRequest<TOut>, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IStreamRequest<TOut> => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>Maps a configurable JSON-stream endpoint.</summary>
     public static IEndpointConventionBuilder MapPortiaGetStream<TRequest, TOut>(
@@ -273,7 +272,7 @@ public static class PortiaEndpointRouteBuilderExtensions
         string pattern,
         Action<PortiaStreamingEndpointConfiguration<TRequest>> configure
     )
-        where TRequest : IStreamRequest<TOut>, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IStreamRequest<TOut> => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>
     ///     Maps a request that produces a sequence of results to a GET endpoint, streamed to the
@@ -293,7 +292,7 @@ public static class PortiaEndpointRouteBuilderExtensions
         this IEndpointRouteBuilder app,
         string pattern
     )
-        where TRequest : IStreamRequest<TOut>, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IStreamRequest<TOut> => MissingGeneratedEndpoint(app, pattern);
 
     /// <summary>Maps a configurable server-sent-events endpoint.</summary>
     public static IEndpointConventionBuilder MapPortiaGetSse<TRequest, TOut>(
@@ -301,7 +300,7 @@ public static class PortiaEndpointRouteBuilderExtensions
         string pattern,
         Action<PortiaStreamingEndpointConfiguration<TRequest>> configure
     )
-        where TRequest : IStreamRequest<TOut>, ICallable => MissingGeneratedEndpoint(app, pattern);
+        where TRequest : IStreamRequest<TOut> => MissingGeneratedEndpoint(app, pattern);
 
     static IEndpointConventionBuilder MissingGeneratedEndpoint(IEndpointRouteBuilder app, string pattern)
     {

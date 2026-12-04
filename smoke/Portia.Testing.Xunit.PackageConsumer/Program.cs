@@ -5,32 +5,37 @@ using System.Net;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using Cntryl.Cassie.Connection;
+using Cntryl.Fitz;
 using Cntryl.Portia;
 using Cntryl.Portia.Testing;
 using Example.App;
 using Microsoft.Extensions.DependencyInjection;
 
-string[] cases = ["graph", "compliance", "http", "database"];
+string[] cases = ["graph", "compliance", "http", "database", "fitz"];
 
 if (args.Length > 0 && Array.IndexOf(cases, args[0]) < 0)
-    throw new ArgumentException("Choose graph, compliance, http, or database.");
+    throw new ArgumentException("Choose graph, compliance, http, database, or fitz.");
 
 await using var fixture = new PortiaXunitFixture();
+await using var cassie = new CassieTestFixture();
+await using var fitz = new FitzTestFixture();
 
 if (args.Length == 0 || args[0] == "graph")
-    await Examples.RunProcessorsAsync(fixture, graph: true);
+    await Examples.RunProcessorsAsync(fixture, fitz, cassie, graph: true);
 if (args.Length == 0 || args[0] == "compliance")
-    await Examples.RunProcessorsAsync(fixture, graph: false);
+    await Examples.RunProcessorsAsync(fixture, fitz, cassie, graph: false);
 if (args.Length == 0 || args[0] == "http")
-    await Examples.RunHttpAsync(fixture);
+    await Examples.RunHttpAsync(fixture, fitz, cassie);
 if (args.Length == 0 || args[0] == "database")
-    await Examples.RunDatabaseAsync(fixture);
+    await Examples.RunDatabaseAsync(cassie);
+if (args.Length == 0 || args[0] == "fitz")
+    await Examples.RunFitzAsync(fitz);
 
 static class Examples
 {
-    public static async Task RunProcessorsAsync(PortiaXunitFixture fixture, bool graph)
+    public static async Task RunProcessorsAsync(PortiaXunitFixture fixture, FitzTestFixture fitz, CassieTestFixture cassie, bool graph)
     {
-        await using var test = await fixture.CreateTestAsync(new PortiaTestOptions { Cassie = PortiaTestCassie.Database });
+        await using var test = await CreateHostedTestAsync(fixture, fitz, cassie);
         await using var worker = await test.StartHostAsync<Example.App.Program>("worker",
             new PortiaHostOptions { Settings = new Dictionary<string, string> { ["Example:Graph"] = graph ? "true" : "false" } });
         var events = worker.Services.GetRequiredService<IEventStore>();
@@ -48,16 +53,16 @@ static class Examples
 
         if (graph)
         {
-            await worker.WaitForProcessorAsync(new WorkloadIdentity("graph"));
+            await worker.WaitForProcessorAsync<GraphProjector>();
         }
         else
         {
-            await worker.WaitForProcessorAsync(new WorkloadIdentity("global"));
-            await worker.WaitForProcessorAsync(new WorkloadIdentity("tenant", new TenantId("tenant-a")));
-            await worker.WaitForProcessorAsync(new WorkloadIdentity("tenant", new TenantId("tenant-b")));
+            await worker.WaitForProcessorAsync<GlobalProjector>();
+            await worker.WaitForProcessorAsync<TenantProjector>(new TenantId("tenant-a"));
+            await worker.WaitForProcessorAsync<TenantProjector>(new TenantId("tenant-b"));
         }
 
-        await using var source = new CassieDataSource(test.Endpoints.CassieConnectionString!);
+        await using var source = new CassieDataSource(test.Settings["ConnectionStrings:Cassie"]);
         await using var connection = await source.OpenConnectionAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = graph
@@ -80,9 +85,9 @@ static class Examples
         Console.WriteLine($"{(graph ? "Graph" : "Global and per-tenant")} packed consumer passed.");
     }
 
-    public static async Task RunHttpAsync(PortiaXunitFixture fixture)
+    public static async Task RunHttpAsync(PortiaXunitFixture fixture, FitzTestFixture fitz, CassieTestFixture cassie)
     {
-        await using var test = await fixture.CreateTestAsync(new PortiaTestOptions { Cassie = PortiaTestCassie.Database });
+        await using var test = await CreateHostedTestAsync(fixture, fitz, cassie);
         await using var api = await test.StartWebHostAsync<Example.App.Program>("api");
         using var anonymous = api.CreateClient();
         using var ada = await api.CreateClientAsAsync(
@@ -90,7 +95,7 @@ static class Examples
 
         using var rejected = await anonymous.PostAsync("/tenants/tenant-a/cases", null);
         using var accepted = await ada.PostAsync("/tenants/tenant-a/cases", null);
-        await api.WaitForProcessorAsync(new WorkloadIdentity("tenant", new TenantId("tenant-a")));
+        await api.WaitForProcessorAsync<TenantProjector>(new TenantId("tenant-a"));
         var count = await ada.GetStringAsync("/cases/count");
 
         if (rejected.StatusCode != HttpStatusCode.Unauthorized || accepted.StatusCode != HttpStatusCode.Accepted || count != "1")
@@ -102,19 +107,19 @@ static class Examples
         Console.WriteLine("HTTP packed consumer passed.");
     }
 
-    public static async Task RunDatabaseAsync(PortiaXunitFixture fixture)
+    public static async Task RunDatabaseAsync(CassieTestFixture cassie)
     {
-        await using var first = await fixture.CreateDatabaseAsync(ConfigureSchema);
-        await using var second = await fixture.CreateDatabaseAsync(ConfigureSchema);
+        await using var first = await cassie.CreateDatabaseAsync(ConfigureSchema);
+        await using var second = await cassie.CreateDatabaseAsync(ConfigureSchema);
 
-        await using (var connection = await first.Services.GetRequiredService<CassieDataSource>().OpenConnectionAsync())
+        await using (var connection = await first.Application.Services.GetRequiredService<CassieDataSource>().OpenConnectionAsync())
         await using (var command = connection.CreateCommand())
         {
             command.CommandText = "INSERT INTO example_rows (id, value) VALUES ('a', 'first')";
             _ = await command.ExecuteNonQueryAsync();
         }
 
-        await using (var connection = await second.Services.GetRequiredService<CassieDataSource>().OpenConnectionAsync())
+        await using (var connection = await second.Application.Services.GetRequiredService<CassieDataSource>().OpenConnectionAsync())
         await using (var command = connection.CreateCommand())
         {
             command.CommandText = "SELECT COUNT(*) FROM example_rows";
@@ -137,6 +142,37 @@ static class Examples
 
         Console.WriteLine("Per-test database initialization and graph cleanup passed.");
     }
+
+    public static async Task RunFitzAsync(FitzTestFixture fitz)
+    {
+        await using var app = await fitz.CreateApplicationAsync(_ => { });
+        const string route = "kv://example/application/probe";
+        var kv = app.Services.GetRequiredService<IKvClient>();
+
+        await using (var write = await kv.BeginAsync(route))
+        {
+            await write.PutAsync(new byte[] { 1 }, new byte[] { 2 });
+            await write.CommitAsync(KvDurability.Sync);
+        }
+
+        var value = await PortiaTest.WaitForOutcomeAsync("Fitz value to be readable", async ct =>
+        {
+            await using var read = await kv.BeginAsync(route, ct: ct);
+            return await read.GetAsync(new byte[] { 1 }, ct);
+        }, observed => observed is KvFound);
+
+        if (value is not KvFound { Value.Length: 1 } found || found.Value.Span[0] != 2)
+            throw new InvalidOperationException("The fixture's Fitz client returned the wrong value.");
+
+        Console.WriteLine("Fitz application fixture passed.");
+    }
+
+    static ValueTask<PortiaTest> CreateHostedTestAsync(PortiaXunitFixture fixture, FitzTestFixture fitz, CassieTestFixture cassie) =>
+        fixture.CreateTestAsync(async (resources, ct) =>
+        {
+            await cassie.AddDatabaseAsync(resources, ct);
+            await fitz.AddBrokerAsync(resources, ct);
+        });
 
     static void ConfigureSchema(PortiaBuilder builder) =>
         builder.AddCassieSchema("example", ExampleSchema.InitializeAsync);

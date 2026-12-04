@@ -20,3 +20,7 @@ Cntryl.Portia.ReadOnlyRequestAnalyzer
 Cntryl.Portia.ReadOnlyRequestAnalyzer.ReadOnlyRequestAnalyzer() -> void
 override Cntryl.Portia.ReadOnlyRequestAnalyzer.Initialize(Microsoft.CodeAnalysis.Diagnostics.AnalysisContext! context) -> void
 override Cntryl.Portia.ReadOnlyRequestAnalyzer.SupportedDiagnostics.get -> System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.DiagnosticDescriptor!>
+*REMOVED*Cntryl.Portia.ScenarioObservationAnalyzer
+*REMOVED*Cntryl.Portia.ScenarioObservationAnalyzer.ScenarioObservationAnalyzer() -> void
+*REMOVED*override Cntryl.Portia.ScenarioObservationAnalyzer.Initialize(Microsoft.CodeAnalysis.Diagnostics.AnalysisContext! context) -> void
+*REMOVED*override Cntryl.Portia.ScenarioObservationAnalyzer.SupportedDiagnostics.get -> System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.DiagnosticDescriptor!>

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Cassie test fixtures and provider resources for Portia applications.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Testcontainers"/>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Portia.Testing/Portia.Testing.csproj"/>
+    <ProjectReference Include="../Portia.Cassie/Portia.Cassie.csproj"/>
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Shared/Testing/ManagedTestContainer.cs" Link="Infrastructure/ManagedTestContainer.cs"/>
+    <Compile Include="../Shared/Testing/TestPortForwarder.cs" Link="Infrastructure/TestPortForwarder.cs"/>
+    <InternalsVisibleTo Include="Portia.Tests"/>
+  </ItemGroup>
+</Project>

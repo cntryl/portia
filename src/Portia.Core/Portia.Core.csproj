@@ -9,12 +9,12 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Portia.Tests"/>
-    <InternalsVisibleTo Include="Portia.ConsumerTests"/>
+    <InternalsVisibleTo Include="Portia.Consumer.Tests"/>
     <InternalsVisibleTo Include="Portia.DependencyInjection"/>
     <InternalsVisibleTo Include="Portia.AspNetCore"/>
     <InternalsVisibleTo Include="Portia.Mcp"/>
     <InternalsVisibleTo Include="Portia.Fitz"/>
     <InternalsVisibleTo Include="Portia.Testing"/>
-    <InternalsVisibleTo Include="Portia.Admin.Mcp.AspNetCore"/>
+    <InternalsVisibleTo Include="Portia.Operations.AspNetCore"/>
   </ItemGroup>
 </Project>

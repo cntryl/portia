@@ -6,6 +6,47 @@ namespace Cntryl.Portia;
 /// </summary>
 public sealed class ReactorScenarioTests
 {
+    /// <summary>A scenario cannot run twice and record the same effects again.</summary>
+    [Fact]
+    public async Task ShouldRejectRunGivenScenarioAlreadyRan()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var scenario = new ReactorScenario().Given(new UserCreated(Uuid.CreateVersion4()));
+        void Configure(PortiaBuilder builder) => builder.AddReactor<WelcomeReactor>("welcome", WorkloadScope.Global);
+        await scenario.RunAsync<WelcomeReactor>(Configure, ct);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeReactor>(Configure, ct));
+
+        // Assert
+        Assert.Contains("once", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+        Assert.Single(scenario.SentRequests);
+    }
+
+    /// <summary>Exercises a typed handler through its registration and records its application request.</summary>
+    [Fact]
+    public async Task ShouldRecordEffectGivenRegisteredHandler()
+    {
+        // Arrange
+        var user = Uuid.CreateVersion4();
+        var scenario = new ReactorScenario(new TenantId("tenant-a")).Given(new UserCreated(user));
+        var ct = TestContext.Current.CancellationToken;
+
+        // Act
+        await scenario.RunAsync<WelcomeHandler>(portia =>
+            portia.AddReactor<WelcomeHandler, UserCreated>("welcome", EventStreamPattern.ForTenant("users")), ct);
+
+        // Assert
+        Assert.Equal(new SendWelcomeEmail(user), Assert.Single(scenario.SentRequests));
+    }
+
+    sealed class WelcomeHandler(IRequestBus requests) : IReactorHandler<UserCreated>
+    {
+        public ValueTask<Result> HandleAsync(IReactorContext<UserCreated> context, CancellationToken ct) =>
+            requests.SendReactionAsync(new SendWelcomeEmail(context.Trigger.UserId), context, ct);
+    }
+
     /// <summary>Finite histories drain beyond the runtime pass budget without gaps or duplicate effects.</summary>
     [Theory]
     [InlineData(4097)]
@@ -22,8 +63,6 @@ public sealed class ReactorScenarioTests
 
         // Assert
         Assert.Equal(ids.Select(id => (IRequestBase)new SendWelcomeEmail(id)), scenario.SentRequests);
-        await scenario.RunAsync(reactor, TestContext.Current.CancellationToken);
-        Assert.Equal(ids.Concat(ids).Select(id => (IRequestBase)new SendWelcomeEmail(id)), scenario.SentRequests);
     }
 
     /// <summary>Each given event reaches the reactor, and every request it sends is recorded in order.</summary>
@@ -208,37 +247,21 @@ public sealed class ReactorScenarioTests
         _ = Assert.IsType<ArgumentException>(exception);
     }
 
-    /// <summary>Running again redelivers the same events, so replay tolerance is testable without a failure.</summary>
+    /// <summary>A tenant-scoped reactor requires an explicit tenant.</summary>
     [Fact]
-    public async Task ShouldRedeliverGivenEventsOnEachRun()
+    public async Task ShouldRejectRunGivenTenantMissing()
     {
         // Arrange
         var scenario = new ReactorScenario().Given(new UserCreated(Uuid.CreateVersion4()));
-        var reactor = new WelcomeReactor(scenario.Requests);
-
-        await scenario.RunAsync(reactor, TestContext.Current.CancellationToken);
 
         // Act
-        await scenario.RunAsync(reactor, TestContext.Current.CancellationToken);
+        var error = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeHandler>(builder =>
+            builder.AddReactor<WelcomeHandler, UserCreated>("welcome", EventStreamPattern.ForTenant("users")),
+            TestContext.Current.CancellationToken));
 
         // Assert
-        Assert.Equal(2, scenario.SentRequests.Count);
-        Assert.Equal(scenario.SentRequests[0], scenario.SentRequests[1]);
-    }
-
-    /// <summary>A tenant-scoped reactor runs bound to a test tenant, as its hosted workload would be.</summary>
-    [Fact]
-    public async Task ShouldRunReactorGivenTenantScope()
-    {
-        // Arrange
-        var user = Uuid.CreateVersion4();
-        var scenario = new ReactorScenario().Given(new UserCreated(user));
-
-        // Act
-        await scenario.RunAsync(new WelcomeReactor(scenario.Requests, EventStreamPattern.ForTenant("users")), TestContext.Current.CancellationToken);
-
-        // Assert
-        Assert.Equal<IRequestBase>([new SendWelcomeEmail(user)], scenario.SentRequests);
+        Assert.Contains("explicit tenant", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+        Assert.Empty(scenario.SentRequests);
     }
 
     /// <summary>A caller-selected tenant binds the reactor and supplies matching event streams.</summary>
@@ -334,23 +357,28 @@ public sealed class ReactorScenarioTests
         Assert.Equal(eventId, reactor.LastEventId);
     }
 
-    /// <summary>Scenario replay uses private progress and leaves a caller-owned checkpoint untouched.</summary>
+    /// <summary>Registered reactors receive each aggregate's versions in delivery order.</summary>
     [Fact]
-    public async Task ShouldLeaveCallerCheckpointUntouchedGivenAdvancedProgress()
+    public async Task ShouldNumberEventsPerAggregateGivenInterleavedHistories()
     {
         // Arrange
-        var checkpoints = new InMemoryProjectionCheckpointStore();
-        var reactor = new ScenarioCheckpointReactor(checkpoints);
-        var identity = new CheckpointIdentity(reactor.Name, reactor.Pattern);
-        var advanced = new ProjectionCheckpoint(new EventCursor("caller-progress"));
-        await checkpoints.SaveAsync(identity, advanced, TestContext.Current.CancellationToken);
-        var scenario = new ReactorScenario().Given(new UserCreated(Uuid.CreateVersion4()));
+        var a = Uuid.CreateVersion4();
+        var b = Uuid.CreateVersion4();
+        var a1 = new UserCreated(Uuid.CreateVersion4());
+        var b1 = new UserCreated(Uuid.CreateVersion4());
+        var a2 = new UserCreated(Uuid.CreateVersion4());
+        var scenario = new ReactorScenario().Given(a, a1).Given(b, b1).Given(a, a2);
 
         // Act
-        await scenario.RunAsync(reactor, TestContext.Current.CancellationToken);
+        await scenario.RunAsync<WelcomeHandler>(builder =>
+            builder.AddReactor<WelcomeHandler, UserCreated>("welcome", EventStreamPattern.ForPattern("test", "users")),
+            TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(advanced, await checkpoints.LoadAsync(identity, TestContext.Current.CancellationToken));
+        Assert.Equal([(a, 1UL), (b, 1UL), (a, 2UL)],
+            new[] { a1, b1, a2 }.Select(ev => (ev.Metadata.AggregateId, ev.Metadata.AggregateVersion)));
+        Assert.Equal<IRequestBase>([new SendWelcomeEmail(a1.UserId), new SendWelcomeEmail(b1.UserId), new SendWelcomeEmail(a2.UserId)],
+            scenario.SentRequests);
     }
 
     /// <summary>A retry reloads the store and only redelivers the failed event when its save did not commit.</summary>
@@ -364,46 +392,30 @@ public sealed class ReactorScenarioTests
         var first = Uuid.CreateVersion4();
         var second = Uuid.CreateVersion4();
         var third = Uuid.CreateVersion4();
-        var scenario = new ReactorScenario(new TenantId("resume"))
-            .Given(new UserCreated(first), new UserCreated(second), new UserCreated(third));
+        var aggregate = Uuid.CreateVersion4();
         var checkpoints = new FaultingCheckpointStore(commitBeforeFailure);
-        var reactor = new WelcomeReactor(scenario.Requests, EventStreamPattern.ForTenant("users"), checkpoints);
+        var requests = new ScenarioRequestBus();
+        var reactor = new WelcomeReactor(requests, EventStreamPattern.ForPattern("resume", "users"), checkpoints);
+        var identity = new CheckpointIdentity(reactor.Name, reactor.Pattern);
+        var store = new InMemoryEventStore();
+        await store.AppendAsync(new EventStreamAddress("resume", "users", aggregate.ToString()), 0,
+            [DomainEventSeed.Attach(new UserCreated(first), aggregate, 1),
+                DomainEventSeed.Attach(new UserCreated(second), aggregate, 2),
+                DomainEventSeed.Attach(new UserCreated(third), aggregate, 3)], ct);
+        var runner = new ReactorRunner(store);
         var expected = commitBeforeFailure ? new[] { first, second, third } : [first, second, second, third];
 
         // Act
-        var exception = await Record.ExceptionAsync(() => scenario.RunFromCheckpointAsync(reactor, ct));
-        await scenario.RunFromCheckpointAsync(reactor, ct);
+        var exception = await Record.ExceptionAsync(() => runner.RunAsync(reactor, ProjectionCheckpoint.Start, ct: ct).AsTask());
+        var committed = await checkpoints.LoadAsync(identity, ct);
+        _ = await runner.RunAsync(reactor, committed, ct: ct);
 
         // Assert
         var failure = Assert.IsType<ProcessorFailureException>(exception);
         Assert.Equal(ProcessorFailureStage.Committing, failure.Stage);
         Assert.True(failure.CommitOutcomeUnknown);
         Assert.Same(checkpoints.Failure, failure.InnerException);
-        Assert.Equal(expected.Select(id => (IRequestBase)new SendWelcomeEmail(id)), scenario.SentRequests);
-    }
-
-    /// <summary>Running another reactor pattern preserves the event store that issued the first pattern's cursor.</summary>
-    [Fact]
-    public async Task ShouldRetainCursorGivenRunsForDifferentPatterns()
-    {
-        // Arrange
-        var ct = TestContext.Current.CancellationToken;
-        var first = Uuid.CreateVersion4();
-        var second = Uuid.CreateVersion4();
-        var scenario = new ReactorScenario().Given(new UserCreated(first));
-        var checkpoints = new InMemoryProjectionCheckpointStore();
-        var reactor = new WelcomeReactor(scenario.Requests, checkpoints: checkpoints);
-        var alternate = new WelcomeReactor(scenario.Requests, EventStreamPattern.ForPattern("test", "alternate"), checkpoints);
-        await scenario.RunFromCheckpointAsync(reactor, ct);
-        await scenario.RunFromCheckpointAsync(alternate, ct);
-        _ = scenario.Given(new UserCreated(second));
-
-        // Act
-        await scenario.RunFromCheckpointAsync(reactor, ct);
-
-        // Assert
-        Assert.Equal<IRequestBase>([new SendWelcomeEmail(first), new SendWelcomeEmail(first), new SendWelcomeEmail(second)],
-            scenario.SentRequests);
+        Assert.Equal(expected.Select(id => (IRequestBase)new SendWelcomeEmail(id)), requests.Sent);
     }
 
     sealed class FaultingCheckpointStore(bool commitBeforeFailure)
@@ -435,19 +447,5 @@ public sealed class ReactorScenarioTests
             if (fail)
                 throw Failure;
         }
-    }
-}
-
-sealed class ScenarioCheckpointReactor(IProjectionCheckpointStore checkpoints)
-    : Reactor(checkpoints, EventStreamPattern.ForPattern("test", "users"))
-{
-    protected override ValueTask<Result> ReactToEventAsync(
-        DomainEventRecord record,
-        IExecutionContext context,
-        CancellationToken ct
-    )
-    {
-        ct.ThrowIfCancellationRequested();
-        return ValueTask.FromResult(Result.Success);
     }
 }

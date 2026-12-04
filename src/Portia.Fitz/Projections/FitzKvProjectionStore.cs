@@ -38,7 +38,7 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, stri
     readonly string _componentName = IdentityText.Require(componentName, nameof(componentName));
     readonly KvDurability _durability = KvDurability.Buffered;
 
-    IKvTransaction? _open;
+    Batch? _open;
     int _batchActive;
 
     /// <summary>Creates a projection repository with an explicit KV persistence choice.</summary>
@@ -81,6 +81,23 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, stri
         return OpenReadAsync(FitzKvCheckpoints.ProjectionRoute(_route, identity), ct);
     }
 
+    /// <summary>Reads progress in the same read transaction as projection data.</summary>
+    /// <remarks>Open the transaction with <see cref="BeginReadAsync(CheckpointIdentity, CancellationToken)" /> for this identity.</remarks>
+    protected async ValueTask<ProjectionCheckpoint> ReadCheckpointAsync(
+        IKvTransaction transaction,
+        CheckpointIdentity identity,
+        CancellationToken ct
+    )
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        ArgumentNullException.ThrowIfNull(identity);
+        EnsureOwnProjector(identity);
+        var checkpoint = await transaction.GetAsync(FitzKvCheckpoints.Key(identity), ct).ConfigureAwait(false);
+        return checkpoint is KvFound { Value: var bytes }
+            ? new ProjectionCheckpoint(FitzKvCheckpoints.Decode(bytes.Span))
+            : ProjectionCheckpoint.Start;
+    }
+
     async ValueTask<IKvTransaction> OpenReadAsync(string route, CancellationToken ct)
     {
         if (Volatile.Read(ref _batchActive) != 0)
@@ -109,21 +126,64 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, stri
         BeginReadAsync(tenant.Value, ct);
 
     /// <summary>
-    ///     Gets the transaction the current unit of work writes through. Only valid between
-    ///     <see cref="BeginAsync" /> and the returned batch's commit or disposal — a derived
-    ///     repository's own domain write methods use this so their writes land in the same atomic
-    ///     commit as the checkpoint. Never open a second read-write transaction against this
-    ///     workload's resource while this one is in flight; Fitz KV isolation conflicts, it does not
-    ///     merge concurrent writers.
+    ///     Gets a borrowed view of the active batch for native KV operations such as indexed
+    ///     directory access. Portia retains ownership of commit, rollback, and disposal.
+    ///     Use this view only while the corresponding batch is open.
     /// </summary>
     /// <exception cref="InvalidOperationException">
     ///     No projection batch is open. Reading this outside a batch would otherwise hand back the
     ///     previous batch's disposed transaction, where a repository write is staged into a unit of
     ///     work that has already ended and is silently lost.
     /// </exception>
-    protected IKvTransaction Transaction => _open ?? throw new InvalidOperationException(
+    protected IKvTransaction Transaction => ActiveBatch.Borrow();
+
+    Batch ActiveBatch => _open ?? throw new InvalidOperationException(
         "No projection batch is open on this store. A repository write must happen between "
         + "BeginAsync and the returned batch's commit or disposal, so it shares the checkpoint's transaction.");
+
+    /// <summary>Reads one committed value from the tenant's live projection.</summary>
+    /// <param name="tenant">The tenant whose balance or other value is requested.</param>
+    /// <param name="key">The application value's key.</param>
+    /// <param name="ct">Cancels the read.</param>
+    /// <returns>The stored bytes, or null when the key is absent.</returns>
+    protected async ValueTask<ReadOnlyMemory<byte>?> ReadValueAsync(
+        TenantId tenant,
+        ReadOnlyMemory<byte> key,
+        CancellationToken ct = default
+    )
+    {
+        await using var transaction = await BeginTenantReadAsync(tenant, ct).ConfigureAwait(false);
+        return await GetValueAsync(transaction, key, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Reads a value within the active batch, including writes staged in that batch.</summary>
+    /// <param name="key">The application value's key.</param>
+    /// <param name="ct">Cancels the read.</param>
+    /// <returns>The stored bytes, or null when the key is absent.</returns>
+    protected ValueTask<ReadOnlyMemory<byte>?> ReadBatchValueAsync(ReadOnlyMemory<byte> key, CancellationToken ct = default) =>
+        GetValueAsync(ActiveBatch.ActiveTransaction, key, ct);
+
+    /// <summary>Stages a value in the active batch for Portia to commit with its checkpoint.</summary>
+    /// <param name="key">The application value's key.</param>
+    /// <param name="value">The bytes to stage.</param>
+    /// <param name="ct">Cancels the write.</param>
+    /// <returns>A task that completes when the value is staged.</returns>
+    protected ValueTask WriteBatchValueAsync(ReadOnlyMemory<byte> key, ReadOnlyMemory<byte> value, CancellationToken ct = default) =>
+        new(ActiveBatch.ActiveTransaction.PutAsync(key, value, ct));
+
+    static async ValueTask<ReadOnlyMemory<byte>?> GetValueAsync(
+        IKvTransaction transaction,
+        ReadOnlyMemory<byte> key,
+        CancellationToken ct
+    )
+    {
+        var result = await transaction.GetAsync(key, ct).ConfigureAwait(false);
+
+        if (result is KvFound { Value: var value })
+            return value;
+
+        return null;
+    }
 
     /// <inheritdoc />
     public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(
@@ -158,7 +218,6 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, stri
                 .BeginAsync(_client, FitzKvCheckpoints.ProjectionRoute(_route, context.Identity), KvMode.ReadWrite,
                     "Projection batch", context.Identity, ct)
                 .ConfigureAwait(false);
-            _open = transaction;
             var checkpoint = await transaction.GetAsync(FitzKvCheckpoints.Key(context.Identity), ct)
                 .ConfigureAwait(false);
             var current = checkpoint is KvFound { Value: var checkpointBytes }
@@ -172,14 +231,12 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, stri
                     + $"'{context.Checkpoint.Cursor}'; authoritative checkpoint is '{current.Cursor}'.");
             }
 
-
-            return new Batch(this, transaction, context.Identity);
+            var batch = new Batch(this, transaction, context.Identity);
+            _open = batch;
+            return batch;
         }
         catch
         {
-            if (ReferenceEquals(_open, transaction))
-                _open = null;
-
             if (transaction is not null)
             {
                 await FitzKvCheckpoints.RollbackAsync(transaction).ConfigureAwait(false);
@@ -220,14 +277,28 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, stri
     }
 
     sealed class Batch(FitzKvProjectionStore store, IKvTransaction transaction, CheckpointIdentity identity)
-        : IProjectionBatch
+        : IProjectionBatch, IProjectionCommitEvidence
     {
-        bool _done;
+        BorrowedTransaction? _borrowed;
+        int _commitStarted;
         int _disposed;
+
+        public IKvTransaction ActiveTransaction =>
+            Volatile.Read(ref _commitStarted) == 0 && Volatile.Read(ref _disposed) == 0
+                ? transaction
+                : throw new InvalidOperationException("The projection batch has already finished.");
+
+        public IKvTransaction Borrow()
+        {
+            _ = ActiveTransaction;
+            return _borrowed ??= new BorrowedTransaction(this);
+        }
+
+        public ProjectionCommitOutcome CommitOutcome { get; private set; }
 
         public async ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
         {
-            if (_done || Volatile.Read(ref _disposed) != 0)
+            if (Volatile.Read(ref _disposed) != 0 || Interlocked.Exchange(ref _commitStarted, 1) != 0)
                 throw new InvalidOperationException("This projection batch has already finished.");
 
             var tx = transaction;
@@ -236,16 +307,17 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, stri
             {
                 await tx.PutAsync(FitzKvCheckpoints.Key(identity), FitzKvCheckpoints.Encode(checkpoint.Cursor), ct)
                     .ConfigureAwait(false);
+                CommitOutcome = ProjectionCommitOutcome.Unconfirmed;
                 await tx.CommitAsync(store._durability, ct).ConfigureAwait(false);
-                _done = true;
+                CommitOutcome = ProjectionCommitOutcome.Committed;
             }
             catch (Exception ex)
             {
-                _done = true;
                 await FitzKvCheckpoints.RollbackAsync(tx).ConfigureAwait(false);
 
                 if (ex is KvException { DomainCode: FitzErrorCodes.KvIsolationConflict })
                 {
+                    CommitOutcome = ProjectionCommitOutcome.NotCommitted;
                     throw FitzKvCheckpoints.Conflict("Projection batch", identity, ex);
                 }
 
@@ -260,12 +332,12 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, stri
 
             var tx = transaction;
 
-            if (ReferenceEquals(store._open, tx))
+            if (ReferenceEquals(store._open, this))
                 store._open = null;
 
             try
             {
-                if (!_done)
+                if (Volatile.Read(ref _commitStarted) == 0)
                     await FitzKvCheckpoints.RollbackAsync(tx).ConfigureAwait(false);
 
                 await tx.DisposeAsync().ConfigureAwait(false);
@@ -275,5 +347,41 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, stri
                 Volatile.Write(ref store._batchActive, 0);
             }
         }
+    }
+
+    // Native directory helpers take IKvTransaction. Lend them data operations without handing
+    // over the batch lifetime or allowing a captured view to reach another batch's transaction.
+    sealed class BorrowedTransaction(Batch batch) : IKvTransaction
+    {
+        const string OwnerMessage = "Portia owns the projection transaction's commit, rollback, and disposal.";
+
+        public string Route => batch.ActiveTransaction.Route;
+        public bool SupportsExclusiveScan => batch.ActiveTransaction.SupportsExclusiveScan;
+
+        public Task<KvGetResult> GetAsync(ReadOnlyMemory<byte> key, CancellationToken ct = default) =>
+            batch.ActiveTransaction.GetAsync(key, ct);
+
+        public Task PutAsync(ReadOnlyMemory<byte> key, ReadOnlyMemory<byte> value, CancellationToken ct = default) =>
+            batch.ActiveTransaction.PutAsync(key, value, ct);
+
+        public Task InsertAsync(ReadOnlyMemory<byte> key, ReadOnlyMemory<byte> value, CancellationToken ct = default) =>
+            batch.ActiveTransaction.InsertAsync(key, value, ct);
+
+        public Task DeleteAsync(ReadOnlyMemory<byte> key, CancellationToken ct = default) =>
+            batch.ActiveTransaction.DeleteAsync(key, ct);
+
+        public Task DeleteRangeAsync(ReadOnlyMemory<byte> startKey, ReadOnlyMemory<byte> endKey, CancellationToken ct = default) =>
+            batch.ActiveTransaction.DeleteRangeAsync(startKey, endKey, ct);
+
+        public Task<KvScanResult> ScanAsync(KvScanQuery query, CancellationToken ct = default) =>
+            batch.ActiveTransaction.ScanAsync(query, ct);
+
+        public Task CommitAsync(KvDurability durability, CancellationToken ct = default) =>
+            Task.FromException(new InvalidOperationException(OwnerMessage));
+
+        public Task RollbackAsync(CancellationToken ct = default) =>
+            Task.FromException(new InvalidOperationException(OwnerMessage));
+
+        public ValueTask DisposeAsync() => ValueTask.FromException(new InvalidOperationException(OwnerMessage));
     }
 }
