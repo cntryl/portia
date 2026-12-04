@@ -24,12 +24,11 @@ for the balance, set `Accounts__ProjectionProvider=Postgres` and
 `ConnectionStrings__AccountsProjection` on both hosts. The worker initializes the projection tables
 at startup. The API can use a connection with read-only access to those tables.
 A new projection database starts at its own checkpoint and rebuilds from retained events. Use a
-complete retained history for a new projection. The API reads the balance, checkpoint, and
-source evidence in one snapshot. It checks that the checkpoint has caught up and verifies both the
-checkpoint's source record and the requested account's opening and latest balance events. Fitz
-can drop one account stream while preserving the area's tail. An uninitialized, behind, or
-unverified projection returns retryable `503`. An absent account in a confirmed projection
-returns `404` when its source stream is empty.
+complete retained history for a new projection. The API reads the requested account's balance and
+source evidence in one snapshot. It verifies the account's opening and latest balance events and
+checks the tail of that account's stream. Unprojected events in another account leave this balance
+available. An uninitialized projection or a balance that is behind or cannot be verified returns
+retryable `503`. A missing balance returns `404` when its source stream is empty.
 
 A restored or replaced event source can reuse the same offsets. Portia checks the resume record
 before a worker pass opens a write transaction. A missing or different record prevents that pass
@@ -40,6 +39,9 @@ the same procedure.
 For a cutover, keep the current API and worker running. Start the replacement worker with the new
 projection settings, a distinct `Fitz__ApplicationName`, and an `Accounts__ProjectionGeneration`
 such as `candidate`. Keep its Fitz event source and tenant settings the same as the live deployment.
+Use [processor status](../docs/projectors-and-reactors.md#operator-inspection-of-a-projector-or-reactor)
+on the replacement worker's application to confirm `AccountProjector` reports
+`Progress.IsCaughtUp == true` for the tenant.
 Probe a replacement API configured to read that provider and generation with read-only credentials.
 After that API serves representative balances, direct reads to it and retire the old worker when
 its projection is no longer serving reads. The replacement worker continues writing the selected
@@ -141,7 +143,8 @@ curl --fail-with-body -H 'X-Demo-Tenant: demo' -H "X-Demo-Account: $account_id" 
 
 Opening confirms the account event committed. The balance endpoint can return `503` until the
 worker sees that event. A successful deposit confirms a committed credit.
-If its response is lost, retry as the same actor with the original deposit ID and amount. Use a new
+If its response is lost or reports the problem type `urn:portia:problem:commit-outcome-unknown`,
+retry as the same actor with the original deposit ID and amount. Use a new
 ID for a new deposit. Reusing an ID with different terms returns a conflict. A write pause rejects
 new deposits while authorized callers can still confirm an already accepted deposit by retrying it.
 

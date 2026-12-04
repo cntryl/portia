@@ -82,7 +82,7 @@ obligation must survive a crash, commit it as an application event and drive the
 that stream with a reactor. If you also enqueue work for latency, keep recovery tied to the event
 and use the same business operation identity when regenerating a delivery.
 
-Portia's asynchronous HTTP `202` receipt confirms enqueue acceptance and gives callers a correlation
+Portia's asynchronous HTTP `202` receipt confirms enqueue acceptance and gives callers the request
 ID. It carries the same crash-recovery tradeoff when Fitz is the queue provider. Authoritative
 business outcomes determine completion, including rejection, compensation, or intervention when a
 participant refuses work. See the [broker persistence contract](https://github.com/cntryl/fitz/blob/main/docs/clients/spec/queue-rpc.md#queue-domain-work-delivery-with-best-effort-persistence).

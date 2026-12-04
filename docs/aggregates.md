@@ -84,3 +84,10 @@ to retry. When a caller needs the current aggregate version or revision, the app
 the exception in its handler, reload a fresh authorized aggregate, and return a transient
 `RequestErrorKind.Conflict` with those application-safe details. It must not rerun the original
 business command automatically or copy the event-store exception text into the response.
+
+If the event store cannot confirm an attempted commit, it throws
+`EventStreamCommitUnknownException`. Generated HTTP endpoints return `500` with the problem type
+`urn:portia:problem:commit-outcome-unknown`. An MCP tool returns `CommitOutcomeUnknown` in
+`_meta["portia/error"].kind`. The original operation may have committed. Reconcile it using its
+original business operation ID. Repeat the same request only when the application recognizes exact
+retries, as Accounts does with its deposit ID.
