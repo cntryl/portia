@@ -31,32 +31,26 @@ public static class TwilioStatusCallbackEndpointRouteBuilderExtensions
 /// <summary>Builds and verifies status-callback addresses.</summary>
 static class TwilioStatusCallbacks
 {
-    internal static string? Normalize(Uri? address)
+    const string InvalidAddress =
+        "The status-callback address must be absolute HTTPS or HTTP on localhost, 127.0.0.1, ::1, or a host named in insecureHttpHosts, without a query, fragment or credentials.";
+
+    internal static string? Normalize(Uri? address, IReadOnlyCollection<string>? insecureHttpHosts = null)
     {
         if (address is null)
             return null;
 
 
-        if (!address.IsAbsoluteUri)
-        {
-            throw new ArgumentException(
-                "The status-callback address must be absolute HTTPS or HTTP on localhost, 127.0.0.1 or ::1, without a query, fragment or credentials.",
-                nameof(address));
-        }
+        if (!address.IsAbsoluteUri || address.Query.Length != 0 || address.Fragment.Length != 0 || address.UserInfo.Length != 0)
+            throw new ArgumentException(InvalidAddress, nameof(address));
 
         var host = address.Host.Trim('[', ']');
         var loopbackHost = host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
                            || host is "127.0.0.1" or "::1";
-        var loopbackHttp = address.Scheme == Uri.UriSchemeHttp && loopbackHost;
+        var allowedHttp = address.Scheme == Uri.UriSchemeHttp &&
+            (loopbackHost || insecureHttpHosts?.Contains(host, StringComparer.OrdinalIgnoreCase) == true);
 
-        if (address.Scheme != Uri.UriSchemeHttps && !loopbackHttp
-                                   || address.Query.Length != 0 || address.Fragment.Length != 0 ||
-                                   address.UserInfo.Length != 0)
-        {
-            throw new ArgumentException(
-                "The status-callback address must be absolute HTTPS or HTTP on localhost, 127.0.0.1 or ::1, without a query, fragment or credentials.",
-                nameof(address));
-        }
+        if (address.Scheme != Uri.UriSchemeHttps && !allowedHttp)
+            throw new ArgumentException(InvalidAddress, nameof(address));
 
         return address.AbsoluteUri.TrimEnd('/');
     }

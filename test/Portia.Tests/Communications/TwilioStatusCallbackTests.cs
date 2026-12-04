@@ -65,6 +65,40 @@ public sealed class TwilioStatusCallbackTests
         Assert.Equal(DeliveryEventKind.Delivered, Assert.Single(receiver.Events).Kind);
     }
 
+    /// <summary>An explicitly named HTTP host works through the registered sender and callback endpoint.</summary>
+    [Theory]
+    [InlineData("delivered", DeliveryEventKind.Delivered)]
+    [InlineData("failed", DeliveryEventKind.Failed)]
+    public async Task ShouldRecordSignedStatusGivenOptedInHttpHost(string status, DeliveryEventKind expected)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var address = new Uri("http://api:8080/twilio/status");
+        var receiver = new RecordingReceiver();
+        var handler = new CaptureHandler();
+        using var outbound = new HttpClient(handler);
+        await using var app = await StartAsync(receiver, configure: options => options
+            .UseHttpClient(outbound).UseStatusCallbacks(address, insecureHttpHosts: ["API"]));
+        using var client = app.GetTestClient();
+        var sender = app.Services.GetRequiredService<ISmsSender>();
+        var sendId = new SendId("order-1.shipped");
+        _ = await sender.SendAsync(Tenant, sendId, new SmsMessage("+15005550006", "Hi"), ct);
+        var callback = new Uri(handler.StatusCallback!);
+        var form = Form(status);
+        using var request = Request(callback.AbsolutePath, form, Sign(callback.AbsoluteUri, form, AuthToken));
+
+        // Act
+        using var response = await client.SendAsync(request, ct);
+
+        // Assert
+        Assert.Equal("http://api:8080", callback.GetLeftPart(UriPartial.Authority));
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        var delivery = Assert.Single(receiver.Events);
+        Assert.Equal(Tenant, delivery.Tenant);
+        Assert.Equal(sendId, delivery.Id);
+        Assert.Equal(expected, delivery.Kind);
+    }
+
     /// <summary>A callback with a wrong, missing or foreign-account signature is refused and records nothing.</summary>
     [Theory]
     [InlineData("wrong-token", AccountSid, true)]
@@ -180,13 +214,17 @@ public sealed class TwilioStatusCallbackTests
         return new Uri(handler.StatusCallback!).AbsolutePath;
     }
 
-    static async Task<WebApplication> StartAsync(RecordingReceiver receiver, Uri? publicAddress = null)
+    static async Task<WebApplication> StartAsync(
+        RecordingReceiver receiver,
+        Uri? publicAddress = null,
+        Action<TwilioSmsBuilder>? configure = null
+    )
     {
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
         _ = builder.Services.AddSingleton<ITwilioTenantResolver, Resolver>();
         _ = builder.Services.AddSingleton<IDeliveryEventReceiver>(receiver);
-        _ = builder.Services.AddTwilioSms(options => options.UseStatusCallbacks(publicAddress ?? PublicAddress));
+        _ = builder.Services.AddTwilioSms(configure ?? (options => options.UseStatusCallbacks(publicAddress ?? PublicAddress)));
         var app = builder.Build();
         _ = app.MapTwilioStatusCallbacks("/twilio/status");
         await app.StartAsync();

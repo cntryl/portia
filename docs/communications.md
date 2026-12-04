@@ -115,11 +115,23 @@ secrets from the host's secret store. `TwilioTenant.ToString()` redacts them.
 
 A recipient who opted out (Twilio error 21610) is a `Rejected` outcome with `SendRejectionReason.OptedOut`.
 
-`UseStatusCallbacks` takes the HTTPS address that Twilio reaches in production. For local emulator or test-host
-delivery, it also accepts HTTP on `localhost`, `127.0.0.1` or `::1`. All other hosts require HTTPS. The endpoint
-verifies `X-Twilio-Signature` against the tenant's auth token and the configured address in both cases, and checks
-the account SID. A callback that fails verification gets 403 and records nothing. The endpoint allows anonymous
-requests because the signature is its authentication. Without `UseStatusCallbacks` the sender requests no callbacks.
+`UseStatusCallbacks` takes the HTTPS address that Twilio reaches in production. HTTP on
+`localhost`, `127.0.0.1`, and `::1` is accepted by default. For local development with an emulator
+on a container network, pass the exact service name in `insecureHttpHosts`.
+
+```csharp
+builder.Services.AddTwilioSms(options => options.UseStatusCallbacks(
+    new Uri("http://api:8080/twilio/status"), insecureHttpHosts: ["api"]));
+```
+
+The host match ignores case. Callback addresses must be absolute and omit queries, fragments, and
+credentials. When using Sqrzl, add the service name to the emulator's allowlist too via
+`SQRZL_TEXT_CALLBACK_ALLOWED_HOSTS`.
+
+The endpoint verifies `X-Twilio-Signature` against the tenant's auth token and the same address
+the sender gave to Twilio. It also checks the account SID. A callback that fails verification gets 403
+and records nothing. The endpoint allows anonymous requests because the signature is its authentication.
+Without `UseStatusCallbacks` the sender requests no callbacks.
 
 ## Testing
 
