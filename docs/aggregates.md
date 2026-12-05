@@ -8,9 +8,9 @@ binding and allocation-conscious formatting do not require an adapter. Portia or
 using stream positions and aggregate versions; UUIDs do not define event order.
 
 Construct the aggregate with an explicit identity and stream address. The
-[Accounts aggregate](../example/src/Portia.Accounts.Core/Accounts/Account.cs)
-uses the tenant as the realm, `accounts` as the area, and the account ID as the
-resource. Its `Deposit` method evaluates business rules before it raises a fact.
+[Accounts aggregate](../example/src/Portia.Accounts.Core/Features/Accounts/Aggregates/Account.cs)
+uses the tenant as the realm, `ledger` as the area, and the account ID as the resource.
+The transaction uses its own resource in the same ledger area.
 Each `On<TEvent>` handler applies a recorded fact deterministically during replay.
 `PORTIA108` warns about explicit throws and `Result`-returning calls in registered handler bodies.
 
@@ -19,16 +19,30 @@ A rejection is one expression: `RequestError.Validation`, `NotFound`, `Conflict`
 `Result<T>`. A value converts implicitly to `Result<T>`, so a query handler returns the value itself
 on success and the error on failure.
 
+## Bound the aggregate's work
+
+Portia hydrates aggregates by replaying their streams. Keep that work bounded through the business
+identity and lifecycle. In Accounts, `Account` records ownership once. `Transaction` records one
+debit or credit under its own ID. As postings accumulate, the account stream still contains its
+single opening and each transaction stream contains at most one posting. That bound keeps replay
+cheap with Portia's full-stream hydration. [Snapshot design decision](design-decisions.md#aggregates-stay-bounded-snapshots-are-not-supported)
+[Account aggregate](../example/src/Portia.Accounts.Core/Features/Accounts/Aggregates/Account.cs) ·
+[Transaction aggregate](../example/src/Portia.Accounts.Core/Features/Transactions/Aggregates/Transaction.cs)
+
+The balance projector adds signed posting amounts and commits the balance with its checkpoint.
+The projection serves reads and provides advisory evidence. The transaction aggregate owns posting
+identity, amount validation, and replay of the same posting. [Account projector](../example/src/Portia.Accounts.Core/Features/Accounts/Projectors/AccountProjector.cs)
+
 ## Execute a decision
 
 Configure persistence in [shared application setup](application-setup.md). Use
 `IAggregateExecutor` to hydrate an aggregate, run its decision, and carry out one commit
-or discard policy. The [Accounts command repository](../example/src/Portia.Accounts.Core/Accounts/AccountRepositories.cs)
-uses this shape for a deposit.
+or discard policy. The transaction posting service uses this shape once admission has succeeded.
+[Transaction posting](../example/src/Portia.Accounts.Core/Features/Transactions/Execution/TransactionPosting.cs)
 
 ```csharp
-aggregates.ExecuteAsync(new Account(request.Tenant, request.AccountId),
-    account => AggregateOutcome.CommitOnSuccess(account.Deposit(request.AmountCents)),
+aggregates.ExecuteAsync(transaction,
+    current => AggregateOutcome.CommitOnSuccess(current.Post(request.AccountId, signedAmount, actor)),
     context, ct);
 ```
 

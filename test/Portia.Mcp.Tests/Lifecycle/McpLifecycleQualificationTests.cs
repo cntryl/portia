@@ -1,9 +1,11 @@
+using System.Net;
 using System.Security.Claims;
 using System.Text.Json;
 using Cntryl.Portia.Mcp.TestContracts;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
@@ -13,6 +15,42 @@ namespace Cntryl.Portia.Tests;
 [Collection("MCP HTTP integration")]
 public sealed class McpLifecycleQualificationTests
 {
+    [Fact]
+    public async Task ShouldExposeProbesBesideMcpGivenARequiredCheckIsPending()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseTestServer();
+        _ = builder.Services.AddPortiaProbes().AddReadinessCheck<PendingReadiness>("application-state");
+        _ = builder.Services.AddSingleton<IEventStore, InMemoryEventStore>();
+        _ = QualifiedApplication.Add(builder.Services).AddMcpTool<QualifiedRead>().AddMcpHttp();
+        await using var app = builder.Build();
+        _ = app.MapPortiaMcp().AllowAnonymous();
+        _ = app.MapPortiaProbes().AllowAnonymous();
+        await app.StartAsync(ct);
+        using var http = app.GetTestClient();
+
+        // Act
+        await using var client = await McpClient.CreateAsync(new HttpClientTransport(new HttpClientTransportOptions
+        { Endpoint = new Uri("http://localhost/mcp") }, http), cancellationToken: ct);
+        _ = await client.ListToolsAsync(cancellationToken: ct);
+        using var live = await http.GetAsync("/livez", ct);
+        using var readiness = await http.GetAsync("/readyz", ct);
+        var direct = await app.Services.GetRequiredService<PortiaProbes>().CheckAsync(PortiaProbeKind.Readiness, ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, readiness.StatusCode);
+        Assert.Equal(HealthStatus.Unhealthy, direct.Status);
+    }
+
+    sealed class PendingReadiness : IHealthCheck
+    {
+        public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default) =>
+            Task.FromResult(HealthCheckResult.Unhealthy());
+    }
+
     [Theory]
     [InlineData("tool")]
     [InlineData("resource")]

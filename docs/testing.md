@@ -29,7 +29,7 @@ test/
 | `{App}.Integration.Tests` | Infrastructure and the feature composition used by the repository or processor | `xunit.v3` and `Cntryl.Portia.Testing.Fitz` or `Cntryl.Portia.Testing.Cassie` for the real provider being exercised. Use `Testcontainers` for a dependency your application provisions itself, such as PostgreSQL in Accounts. |
 | `{App}.Functional.Tests` | The actual executable projects under test, such as API, Worker, or MCP host | `xunit.v3` and `Cntryl.Portia.Testing.Xunit` for host lifecycle. For ASP.NET Core, reference `Cntryl.Portia.Testing.Xunit.AspNetCore`, which brings in the host fixture and adds TestServer support. Add the relevant provider fixture packages. Add `Cntryl.Portia.Testing.Mcp` when exercising the MCP protocol with `McpScenario`. |
 
-This guide follows the unreleased Portia 0.20.0 source. If your application uses published 0.19.0
+This guide follows Portia 0.20 and later. If your application uses published 0.19.0
 packages, use the [testing guide at the v0.19.0 tag](https://github.com/cntryl/portia/blob/v0.19.0/docs/testing.md).
 Keep Portia test packages aligned with the application version and
 [configure package access](getting-started.md#configure-package-access) before restoring.
@@ -179,7 +179,7 @@ Access and recovery
 1. Read the repo's instructions and the feature's normal registration and entry points. Find the
    closest existing test and use the Portia version already selected by the application. Identify
    the specific behavior the test should catch and choose the smallest environment that can prove it.
-   The package names and fixture methods below describe unreleased Portia 0.20.0. Check the installed
+   The package names and fixture methods below describe Portia 0.20 and later. Check the installed
    version's APIs before changing package references in an older application.
 
 2. Use xUnit v3 and mirror the production feature layout under the test projects. Use
@@ -356,10 +356,10 @@ version zero for a fresh stream, and attach each event's aggregate ID and commit
 
 ```csharp
 var events = app.Services.GetRequiredService<IEventStore>();
-var stream = new EventStreamAddress(tenant.Value, AccountFeature.StreamArea, accountId.ToString());
-await events.AppendAsync(stream, 0,
-    [DomainEventSeed.Attach(new AccountOpened(500), accountId, 1),
-     DomainEventSeed.Attach(new FundsDeposited(125), accountId, 2)], ct);
+await events.AppendAsync(Account.StreamFor(tenant, accountId), 0,
+    [DomainEventSeed.Attach(new AccountOpened(owner), accountId, 1)], ct);
+await events.AppendAsync(Transaction.StreamFor(tenant, transactionId), 0,
+    [DomainEventSeed.Attach(new TransactionPosted(accountId, 125), transactionId, 1)], ct);
 ```
 
 Use the real commands when authorization, the aggregate's decision, or which events get committed
@@ -375,9 +375,10 @@ application's projector registration and assert the resulting read model.
 // Arrange
 var accounts = new InMemoryAccountRepository();
 var scenario = new ProjectorScenario(tenant)
-    .Given(accountId, new AccountOpened(500), new FundsDeposited(125));
-var identity = new CheckpointIdentity(AccountFeature.ProjectorName,
-    EventStreamPattern.ForPattern(tenant.Value, AccountFeature.StreamArea));
+    .Given(accountId, new AccountOpened(owner))
+    .Given(transactionId, new TransactionPosted(accountId, 125));
+var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
+    EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea));
 
 // Act
 await scenario.RunAsync<AccountProjector>(portia =>
@@ -387,7 +388,7 @@ await scenario.RunAsync<AccountProjector>(portia =>
 }, ct);
 
 // Assert
-Assert.Equal(new AccountReadModel(accountId, 625), (await accounts.GetAsync(tenant, accountId, ct)).Value);
+Assert.Equal(new AccountReadModel(accountId, 125), (await accounts.GetAsync(tenant, accountId, ct)).Value);
 Assert.NotEqual(ProjectionCheckpoint.Start, await accounts.LoadCheckpointAsync(identity, ct));
 ```
 

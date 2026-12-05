@@ -394,6 +394,28 @@ public sealed class ApplicationStructureAnalyzerTests
     }
 
     [Theory]
+    [InlineData("Shop.Core", "Sources")]
+    [InlineData("Shop.Core.Billing", "Sources/Fitz")]
+    public void ShouldReportPlacementGuidanceGivenFeatureSources(string project, string folder)
+    {
+        // Arrange
+        var source = $"namespace {project}.Features.Orders.{folder.Replace('/', '.')}; public sealed class OrderSource;";
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze(project, new ApplicationStructureAnalyzer(),
+            [($"Features/Orders/{folder}/OrderSource.cs", source)]);
+
+        // Assert
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("PORTIA203", diagnostic.Id);
+        var message = diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Contains("Ports", message, StringComparison.Ordinal);
+        Assert.Contains("host adapters", message, StringComparison.Ordinal);
+        Assert.Contains("Repositories", message, StringComparison.Ordinal);
+        Assert.Contains("with their owner", message, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("Values",
         "public interface IAcceptOrderHandler : Cntryl.Portia.IRequestHandler<Cntryl.Portia.IRequest>;",
         "IAcceptOrderHandler")]
@@ -416,7 +438,6 @@ public sealed class ApplicationStructureAnalyzerTests
     [InlineData("Capabilities", "IAcceptOrderHandler",
         "public interface IAcceptOrderHandler : Cntryl.Portia.IRequestHandler<Cntryl.Portia.IRequest>;")]
     [InlineData("Execution", "OrderCoordinator", "public sealed class OrderCoordinator { public void Run() { } }")]
-    [InlineData("Sources", "OrderSource", "public sealed class OrderSource;")]
     [InlineData("Actions", "OrderAction", "public enum OrderAction { Create, Cancel }")]
     [InlineData("Actions", "OrderActions",
         "public static class OrderActions { public const string Create = \"create\"; }")]

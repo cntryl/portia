@@ -64,11 +64,11 @@ services.AddScoped<IAccountReadRepository>(sp => sp.GetRequiredService<AccountRe
 
 services.AddPortia().AddProjector<AccountProjector, AccountRepository>(
     "AccountProjector",
-    EventStreamPattern.ForTenant("accounts"),
+    EventStreamPattern.ForTenant("ledger"),
     static (repository, _) => new AccountProjector(repository));
 ```
 
-`AccountProjector` takes `IAccountProjectionRepository` and applies committed account events through
+`AccountProjector` takes `IAccountProjectionRepository` and applies committed ledger events through
 it. Query handlers take `IAccountReadRepository`. The implementation can use Fitz KV, Cassie, or a
 SQL database through ADO.NET. `RelationalProjectionStore` owns batch lifecycle, checkpoint comparison,
 and commit evidence. Its adapter supplies the native commands to read, lock, and advance the
@@ -281,6 +281,35 @@ Status subscription and cleanup retries run independently of event processing. A
 failure does not stop healthy projectors or reactors. Revoked callbacks refuse inspection even
 when broker withdrawal needs a retry.
 
+## Observe freshness for an advisory read
+
+When a business preflight uses a projected model, expose `IFreshness<TQuery, TModel>` from the
+repository. `ObserveAsync(query, ct)` returns the captured `Model` and its `Freshness` in one
+`Result<ProjectionObservation<TModel>>`. Use a nullable model when a row may be absent.
+
+1. Select a `CheckpointIdentity` with the projection name, bound tenant or global source pattern,
+   and rebuild generation. In one storage snapshot, read the model, the checkpoint, and the last
+   applied `DomainEventPosition` that the projector committed with it.
+2. Return the repository error if reading the snapshot fails. Otherwise pass the captured values
+   to `ProjectionFreshnessObserver.ObserveAsync(identity, model, checkpoint, source, ct)`. `AddPortia()`
+   registers the observer. It uses a registered `IDomainEventProgressReader` or the event reader's
+   progress capability for one sample at the supplied checkpoint. It verifies the last applied
+   event's identity at its physical stream offset so reused offsets alone cannot establish freshness.
+3. Let the application choose how to use the observation. `CaughtUp` means the selected projection
+   had no remaining work at the time of the sample. `Behind` may include an exact pending record
+   count or a proven lower bound. The result includes the source sample time when available.
+   Missing, mismatched, or unavailable evidence yields `Unknown`.
+   A successful snapshot read still returns its model when freshness is `Behind` or `Unknown`.
+   Cancellation propagates to the caller.
+
+The observer measures the captured checkpoint even if the projector commits a newer batch during
+the source sample. Pending records count across the selected pattern, including audits and work
+for other rows. The [Accounts repository](../example/src/Portia.Accounts.Host/Persistence/AccountProjectionReader.cs)
+exposes this alongside its per-account balance verification. The withdrawal handler requires `CaughtUp`
+for a new request. The race test lets two withdrawals pass against the same observed balance and
+verifies that both commits contribute to the resulting negative balance. [Withdrawal handler](../example/src/Portia.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs) ·
+[Withdrawal race](../example/test/Portia.Accounts.Core.Tests/TransactionFeatureTests.cs) · [Validation authority](validation-authority.md)
+
 ## Business outcome validation
 
 A successful cross-aggregate read is advisory. When an operation relies on that assumption,
@@ -393,7 +422,7 @@ An application already running on `Cntryl.Portia.Fitz` has a durable store it is
 projection: a projection is the application's own data model, so the framework supplies the
 transaction and the checkpoint and the application supplies the reads and writes that share them.
 
-`AddFitz` publishes the shared connection's `IKvClient`. A projection repository takes it as an
+`AddFitz` registers `IFitzClientAccessor`. A projection repository can take `Client.Kv` as an
 ordinary constructor dependency and derives from `FitzKvProjectionStore`, whose `Transaction`
 property lends access to native KV operations during the open batch. Portia owns commit,
 rollback, and disposal.

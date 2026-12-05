@@ -66,13 +66,38 @@ static Cntryl.Portia.WorkloadRegistration.operator ==(Cntryl.Portia.WorkloadRegi
 Cntryl.Portia.PortiaAuthorizationOptions
 Cntryl.Portia.PortiaAuthorizationOptions.AllowAnonymous<TRequest>() -> Cntryl.Portia.PortiaAuthorizationOptions!
 Cntryl.Portia.PortiaBuilder.UseSingleProcessWorkloads() -> Cntryl.Portia.PortiaBuilder!
-Cntryl.Portia.ProcessorStatusJsonContextFactory
-static Cntryl.Portia.ProcessorStatusJsonContextFactory.Create(System.Text.Json.JsonSerializerOptions! options) -> System.Text.Json.Serialization.JsonSerializerContext!
 Cntryl.Portia.PortiaBuilder.AddGeneratedRegistrations(object! identity, System.Action<Cntryl.Portia.PortiaBuilder!>! register) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddEventSourcedTenantDirectory<TStartEvent, TStopEvent>(Cntryl.Portia.EventStreamPattern! pattern, System.Func<Cntryl.Portia.DomainEvent!, Cntryl.Portia.TenantId>! getTenantId) -> Cntryl.Portia.PortiaBuilder!
-Cntryl.Portia.PortiaBuilder.AddGeneratedContractMetadata(System.Func<System.Type!, Cntryl.Portia.PortiaContractMetadata?>! provider) -> Cntryl.Portia.PortiaBuilder!
-Cntryl.Portia.PortiaBuilder.AddGeneratedJsonContext(System.Func<System.Text.Json.JsonSerializerOptions!, System.Text.Json.Serialization.JsonSerializerContext!>! factory, System.Func<System.Type!, Cntryl.Portia.PortiaContractMetadata?>? metadata = null) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddExample<T>(string! name, T value, string? summary = null, Cntryl.Portia.PortiaContractUse use = Cntryl.Portia.PortiaContractUse.Both) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddReactor<THandler, TEvent>(string! name, Cntryl.Portia.EventStreamPattern! source) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddReactor<THandler, TEvent>(string! name, Cntryl.Portia.EventStreamPattern! source, System.Action<Cntryl.Portia.WorkloadOptions!>? configure) -> Cntryl.Portia.PortiaBuilder!
-Cntryl.Portia.PortiaBuilder.AddProjector<TProjector>(string! name, Cntryl.Portia.EventStreamPattern! source, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaProbeKind
+Cntryl.Portia.PortiaProbeKind.Liveness = 1 -> Cntryl.Portia.PortiaProbeKind
+Cntryl.Portia.PortiaProbeKind.Readiness = 2 -> Cntryl.Portia.PortiaProbeKind
+Cntryl.Portia.PortiaProbeKind.Startup = 0 -> Cntryl.Portia.PortiaProbeKind
+Cntryl.Portia.PortiaProbes
+Cntryl.Portia.PortiaProbes.CheckAsync(Cntryl.Portia.PortiaProbeKind kind, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Microsoft.Extensions.Diagnostics.HealthChecks.HealthReport!>!
+Cntryl.Portia.PortiaProbeServiceCollectionExtensions
+static Cntryl.Portia.PortiaProbeServiceCollectionExtensions.AddPortiaProbes(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IHealthChecksBuilder!
+static Cntryl.Portia.PortiaProbeServiceCollectionExtensions.AddReadinessCheck<TCheck>(this Microsoft.Extensions.DependencyInjection.IHealthChecksBuilder! builder, string! name, System.TimeSpan? timeout = null) -> Microsoft.Extensions.DependencyInjection.IHealthChecksBuilder!
+Cntryl.Portia.PortiaWorkerOptions
+Cntryl.Portia.PortiaWorkerOptions.PortiaWorkerOptions() -> void
+Cntryl.Portia.PortiaWorkerOptions.MaxConcurrentPasses.get -> int
+Cntryl.Portia.PortiaWorkerOptions.MaxConcurrentPasses.set -> void
+Cntryl.Portia.PortiaBuilder.AddWorkers(System.Action<Cntryl.Portia.PortiaWorkerOptions!>! configure) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.WorkloadOptions.BackstopInterval.get -> System.TimeSpan
+Cntryl.Portia.WorkloadOptions.BackstopInterval.set -> void
+Cntryl.Portia.WorkloadRegistration.BackstopInterval.get -> System.TimeSpan
+Cntryl.Portia.PortiaBuilder.AddProjector<TProjector, TStore>(string! name, Cntryl.Portia.EventStreamPattern! source, System.Func<TStore!, System.IServiceProvider!, TProjector!>! create, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null, System.Func<System.IServiceProvider!, TStore!>? resolveStore = null) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaRetry
+Cntryl.Portia.PortiaRetryOptions
+Cntryl.Portia.PortiaRetryOptions.InitialDelay.get -> System.TimeSpan
+Cntryl.Portia.PortiaRetryOptions.InitialDelay.init -> void
+Cntryl.Portia.PortiaRetryOptions.MaxAttempts.get -> int
+Cntryl.Portia.PortiaRetryOptions.MaxAttempts.init -> void
+Cntryl.Portia.PortiaRetryOptions.MaxDelay.get -> System.TimeSpan
+Cntryl.Portia.PortiaRetryOptions.MaxDelay.init -> void
+Cntryl.Portia.PortiaRetryOptions.PortiaRetryOptions() -> void
+static Cntryl.Portia.PortiaRetry.RunAsync(System.IServiceProvider! services, System.Func<System.IServiceProvider!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! work, Cntryl.Portia.PortiaRetryOptions? options = null, System.TimeProvider? timeProvider = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
+static Cntryl.Portia.PortiaRetry.RunAsync<T>(System.IServiceProvider! services, System.Func<System.IServiceProvider!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<T>>>! work, Cntryl.Portia.PortiaRetryOptions? options = null, System.TimeProvider? timeProvider = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<T>>
+Cntryl.Portia.PortiaBuilder.AddBootstrap<THandler>(string! name, Cntryl.Portia.WorkloadScope scope = Cntryl.Portia.WorkloadScope.Global) -> Cntryl.Portia.PortiaBuilder!

@@ -1,9 +1,15 @@
 global using System;
 global using System.Security.Claims;
-global using System.Text.Json;
-global using System.Text.Json.Serialization;
 global using System.Threading;
 global using System.Threading.Tasks;
 global using Cntryl.Portia;
 global using Microsoft.Extensions.Configuration;
 global using Microsoft.Extensions.DependencyInjection.Extensions;
+global using Portia.Accounts.Common.Features.Accounts.Commands;
+global using Portia.Accounts.Common.Features.Accounts.Events;
+global using Portia.Accounts.Common.Features.Accounts.Models;
+global using Portia.Accounts.Common.Features.Accounts.Queries;
+global using Portia.Accounts.Core.Features.Accounts.Aggregates;
+global using Portia.Accounts.Core.Features.Accounts.Ports;
+global using Portia.Accounts.Core.Features.Accounts.Repositories;
+global using Portia.Accounts.Core.Features.Accounts.Values;

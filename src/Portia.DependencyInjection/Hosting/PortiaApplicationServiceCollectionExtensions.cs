@@ -45,6 +45,7 @@ public static class PortiaApplicationServiceCollectionExtensions
         services.TryAddScoped<IAggregateWriter>(static provider => provider.GetRequiredService<AggregateRepository>());
         services.TryAddScoped<IAggregateExecutor>(static provider => new AggregateExecutor(
             provider.GetRequiredService<IAggregateReader>(), provider.GetRequiredService<IAggregateWriter>()));
+        services.TryAddScoped<ProjectionFreshnessObserver>();
         services.TryAddScoped<WorkloadContext>();
         services.TryAddScoped<IRequestBus, RequestBus>();
         services.TryAddSingleton(static provider => provider.GetRequiredService<PortiaBuilder>().Contracts);

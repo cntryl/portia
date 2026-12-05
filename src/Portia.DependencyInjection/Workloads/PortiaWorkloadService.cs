@@ -22,7 +22,8 @@ sealed class PortiaWorkloadService(
     IApplicationTopology? topology = null,
     IProcessorStatusRpcRegistrar? statusRpc = null,
     ProcessorRuntimeStatusRegistry? processorRuntime = null,
-    PortiaWorkerOptions? workerOptions = null) : BackgroundService, IHostedLifecycleService
+    PortiaWorkerOptions? workerOptions = null,
+    IEnumerable<BootstrapRegistration>? bootstrapRegistrations = null) : BackgroundService, IHostedLifecycleService
 {
     static readonly Action<ILogger, string, string, int, string, TimeSpan, string, Exception?> LogFailureDecision =
         LoggerMessage.Define<string, string, int, string, TimeSpan, string>(LogLevel.Error, new EventId(2001),
@@ -33,16 +34,23 @@ sealed class PortiaWorkloadService(
     static readonly Action<ILogger, string, string, string, TimeSpan, int, Exception?> LogJournalWaitEnded =
         LoggerMessage.Define<string, string, string, TimeSpan, int>(LogLevel.Information, new EventId(2003),
             "Workload {Component} ({Scope}) left journal wait for {Transition} after {Duration} and {Attempts} retries");
+    static readonly Action<ILogger, string, string?, int, string, Exception?> LogBootstrapFailure =
+        LoggerMessage.Define<string, string?, int, string>(LogLevel.Error, new EventId(2004, "BootstrapFailed"),
+            "Bootstrap {Component} (tenant {Tenant}) failed after {Attempts} attempts with {FailureKind}");
+    static readonly PortiaRetryOptions BootstrapRetry = new();
 
     readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
     readonly ILogger<PortiaWorkloadService>? _logger = logger;
     readonly WorkloadRegistration[] _registrations = [.. registrations];
+    readonly BootstrapRegistration[] _bootstraps = [.. bootstrapRegistrations ?? []];
     readonly Lock _startingGate = new();
 
-    // Bounds concurrent passes and journal acquisition attempts; waits hold no permit.
+    // Bounds concurrent passes, journal acquisition, and bootstrap attempts; waits hold no permit.
     readonly PassGate _passes = new((workerOptions ?? new PortiaWorkerOptions()).MaxConcurrentPasses);
     IWorkloadCoordinator? _coordinator;
     Task? _starting;
+
+    bool HasWorkloads => _registrations.Length != 0 || _bootstraps.Length != 0;
 
     // The host calls StartingAsync and then StartAsync, which also validates for callers that start the
     // service directly. Validation runs once; a failed or cancelled attempt may be retried.
@@ -59,14 +67,16 @@ sealed class PortiaWorkloadService(
 
     async Task ValidateStartupAsync(CancellationToken cancellationToken)
     {
-        if (_registrations.Length == 0)
+        if (!HasWorkloads)
         {
             return;
         }
 
-        Require(typeof(IDomainEventReader));
+        if (_registrations.Length != 0)
+            Require(typeof(IDomainEventReader));
 
-        if (_registrations.Any(item => item.Scope == WorkloadScope.PerTenant))
+        if (_registrations.Any(item => item.Scope == WorkloadScope.PerTenant) ||
+            _bootstraps.Any(item => item.Scope == WorkloadScope.PerTenant))
         {
             Require(typeof(ITenantDirectory));
         }
@@ -85,7 +95,7 @@ sealed class PortiaWorkloadService(
 
         _coordinator = coordinators[0];
 
-        if (operationalStore is not null)
+        if (_registrations.Length != 0 && operationalStore is not null)
         {
             if (operationalOptions is null || topology is null || !available.IsService(typeof(OperationalExecution)))
             {
@@ -159,12 +169,16 @@ sealed class PortiaWorkloadService(
         if (validations is not null)
             await validations.WaitForEndpointValidationsAsync(stoppingToken).ConfigureAwait(false);
 
-        if (_registrations.Length == 0)
+        if (!HasWorkloads)
         {
             return;
         }
 
-        var active = new ConcurrentDictionary<WorkloadIdentity, WorkloadRegistration>();
+        var declared = _registrations.Select(item => new CoordinatedWorkload(item.Name, item.Scope,
+                (identity, ct) => RunAsync(item, identity, ct)))
+            .Concat(_bootstraps.Select(item => new CoordinatedWorkload(item.Name, item.Scope,
+                (identity, ct) => RunBootstrapAsync(item, identity, ct)))).ToArray();
+        var active = new ConcurrentDictionary<WorkloadIdentity, CoordinatedWorkload>();
         // Coordinators read the owned set every reconciliation; it is rebuilt only after a change, so
         // the same instance means the same set and derived placement can be cached.
         var version = 0L;
@@ -195,11 +209,11 @@ sealed class PortiaWorkloadService(
 
         void Changed() => _ = Interlocked.Increment(ref version);
 
-        foreach (var registration in _registrations.Where(item => item.Scope == WorkloadScope.Global))
+        foreach (var registration in declared.Where(item => item.Scope == WorkloadScope.Global))
             active[new WorkloadIdentity(registration.Name)] = registration;
 
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-        var perTenant = _registrations.Where(item => item.Scope == WorkloadScope.PerTenant).ToArray();
+        var perTenant = declared.Where(item => item.Scope == WorkloadScope.PerTenant).ToArray();
         var tenants = perTenant.Length == 0
             ? Task.Delay(Timeout.InfiniteTimeSpan, lifetime.Token)
             : RunTenantManager();
@@ -238,7 +252,7 @@ sealed class PortiaWorkloadService(
             await _coordinator!.RunAsync(
                 Snapshot,
                 (identity, ct) => active.TryGetValue(identity, out var registration)
-                    ? RunAsync(registration, identity, ct)
+                    ? registration.Run(identity, ct)
                     : Task.CompletedTask, lifetime.Token).ConfigureAwait(false);
         }
 
@@ -297,6 +311,85 @@ sealed class PortiaWorkloadService(
             throw new InvalidOperationException("The workload coordinator or tenant directory stopped unexpectedly.");
         }
     }
+
+    async Task RunBootstrapAsync(BootstrapRegistration registration, WorkloadIdentity identity, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var outcome = await RunBootstrapAttemptAsync(registration, identity, ct).ConfigureAwait(false);
+
+            if (outcome.Exception is null)
+                ct.ThrowIfCancellationRequested();
+
+            if (outcome is { Error: null, Exception: null })
+                break;
+
+            if (attempt == BootstrapRetry.MaxAttempts || !outcome.Retryable || ct.IsCancellationRequested)
+            {
+                if (_logger is not null)
+                {
+                    LogBootstrapFailure(_logger, identity.Name, identity.Tenant?.Value, attempt,
+                        outcome.Error?.Kind.ToString() ?? outcome.Exception!.GetType().Name, outcome.Exception);
+                }
+
+                break;
+            }
+
+            var delay = RetryBackoff.Delay(BootstrapRetry.InitialDelay, BootstrapRetry.MaxDelay, attempt);
+            await Task.Delay(delay, _clock, ct).ConfigureAwait(false);
+        }
+
+        // Keep the assignment after success or terminal failure so the coordinator does not restart it.
+        await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+    }
+
+    async ValueTask<BootstrapOutcome> RunBootstrapAttemptAsync(
+        BootstrapRegistration registration,
+        WorkloadIdentity identity,
+        CancellationToken ct
+    )
+    {
+        await _passes.EnterAsync(priority: false, ct).ConfigureAwait(false);
+        RequestError? error = null;
+        Exception? failure = null;
+
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            await using var scope = scopes.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            services.GetRequiredService<WorkloadContext>().Initialize(identity, registration.Name);
+            var handler = registration.Resolve(services);
+            ct.ThrowIfCancellationRequested();
+
+            try
+            {
+                error = (await handler.HandleAsync(ct).ConfigureAwait(false)).Error;
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                failure = exception;
+            }
+        }
+        catch (Exception scopeFailure) when (scopeFailure is not OperationCanceledException ||
+            !ct.IsCancellationRequested || failure is not null)
+        {
+            // Scope failures cannot establish whether repeating the handler would be safe.
+            return new BootstrapOutcome(error, failure is null ? scopeFailure : new AggregateException(failure, scopeFailure),
+                Retryable: false);
+        }
+        finally
+        {
+            _passes.Exit();
+        }
+
+        return new BootstrapOutcome(error, failure,
+            failure is null ? PortiaRetry.CanRetry(error) : PortiaRetry.RetryReason(failure) is not null);
+    }
+
+    readonly record struct BootstrapOutcome(RequestError? Error, Exception? Exception, bool Retryable);
+
+    sealed record CoordinatedWorkload(string Name, WorkloadScope Scope, Func<WorkloadIdentity, CancellationToken, Task> Run);
 
     async Task RunAsync(WorkloadRegistration registration, WorkloadIdentity identity, CancellationToken ct)
     {

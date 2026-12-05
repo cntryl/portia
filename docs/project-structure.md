@@ -12,22 +12,25 @@ diagnostics to accommodate a violation.
 
 ## Projects and dependencies
 
+Place application projects in `src/` and their test projects in `test/`, with the solution at the
+application root. The [Accounts solution](../example/Account.slnx) uses this layout.
+
 | Project | Owns |
 | --- | --- |
 | `{App}.Common` | Commands, queries, events, models, and shared values grouped by feature; data contracts without executable behavior. |
 | `{App}.Core` | Aggregates, handlers, reactors, projectors, repositories, and their feature registration. Its application project dependencies are Common and any `{App}.*.Abstractions` projects. |
 | `{App}.Core.{Layer}` | Optional Core layer for a large application: more features, with the same layout and root namespace as Core. A layer may also reference the Core projects below it. |
-| `{App}.Api` | HTTP routes, transport mapping, host composition, transport DTOs, serializers, and provider adapters. |
-| `{App}.Worker` | Background hosting, host composition, transport DTOs, serializers, and provider adapters, calling the same Core operations. |
-| `{App}.Mcp` | MCP host composition and transport mapping, with no authored aggregates, contracts, or business components. |
+| `{App}.Host.Api` | HTTP routes, transport mapping, authentication, and API composition. |
+| `{App}.Host.Worker` | Background hosting and worker composition for registered Core operations. |
+| `{App}.Host.Mcp` | MCP transport, tool or resource declarations, and MCP composition. |
+| `{App}.Host` | Shared host composition and provider adapters used by multiple entry points. Omit it when the entry points can compose their dependencies directly. |
 | `{App}.Shared` | Shared non-business library code used by multiple hosts or layers. |
-| `{App}.Host` | Explicit host composition outside the Api/Worker/Mcp naming convention. |
 
-Api, Worker, Mcp, and Host are composition boundaries, not business-model boundaries. Keep aggregates, request and
-event contracts, and recognized Portia business components in Common or Core. Host projects may
-reference Common and Core, but must not reference sibling hosts. Derive the application identity from
-the project name (`Shop.Api`) or role-qualified assembly name (`Shop.Api`) and check sibling
-references in both directions.
+Keep aggregates, request and event contracts, and Portia business components in Common or Core.
+Entry points reference those projects and may share `{App}.Host`. They compose independently of
+sibling entry points. Portia derives the application identity from the project name or assembly
+name. `Shop.Host.Api` and `Shop.Api` both identify an API host for `Shop`. The same rule applies to
+Worker and Mcp.
 
 Keep storage selection and connection setup in composition. A feature declares the read and
 write operations it needs. Typed projector registration binds the store that commits those writes
@@ -97,6 +100,22 @@ ordinary top-level `Program.cs` composition root.
 | Ports | Interfaces to dependencies outside the feature, with a production implementation and a test that need them. |
 | Values | Feature-owned values that are part of Core behavior. |
 | Execution | Shared guards and pipeline behaviors used across features. Feature-specific components stay in their feature role folders. |
+
+### Place dependencies by what they do
+
+`PORTIA203` reports code under `Features/{Feature}/Sources/`. To place an existing source type,
+start with its caller and the evidence it returns. For an external dependency, declare the
+operation the feature needs in `Ports/`, name it for that operation, and wire its implementation
+in the host. For a projected query, put the read behind the feature's repository. Put logic private
+to a handler or aggregate with that type.
+Use the aggregate that owns a rule to make its write decision. Treat another aggregate's state or
+a projected read as advisory evidence when checking a cross-aggregate assumption.
+
+For example, Accounts defines its stream address on `Account` and uses Portia's aggregate reader
+to inspect the single opening fact. The balance lookup uses the projection repository and the
+withdrawal handler asks that repository for freshness. [Accounts ledger](getting-started.md#2-follow-one-deposit-through-the-application)
+
+### Organize aggregate behavior
 
 Start aggregate sizing decisions with the invariants and their owners. Extract an entity when it has
 its own identity and lifecycle and participates in an atomic rule with its root. Entity methods may
@@ -191,7 +210,8 @@ enable the convention once in the application's shared `Directory.Build.props`:
 ```
 
 The package exports the project directory, project name, root namespace, and `IsTestProject` to
-Roslyn. Application project names end in `.Common`, `.Core`, `.Api`, `.Worker`, `.Mcp`, `.Host`, or `.Shared`;
+Roslyn. It recognizes `.Common`, `.Core`, `.Host`, `.Shared`, and the entry-point suffixes
+`.Host.Api`, `.Host.Worker`, and `.Host.Mcp` (also `.Api`, `.Worker`, and `.Mcp`);
 any other name containing `.Core.`, such as `Shop.Core.Billing`, is a Core layer. Use `portia_project_role` or
 `PortiaProjectRole` for other names. Test projects set `IsTestProject=true` or end in `.Tests` or
 `.Testing`; filename and namespace checks still apply to them, while application role, dependency,
@@ -216,7 +236,7 @@ retain their behavior regardless of this opt-in.
 | PORTIA200 | Multiple declared types in a file. | Move a top-level type into its own named file. |
 | PORTIA201 | A filename differs from its type's name, including `OfT` for generics. | Rename the file, retaining the type's name. |
 | PORTIA202 | A namespace differs from RootNamespace plus folders. | Change the document namespace and update references across the solution. |
-| PORTIA203 | Common/Core files fall outside the closed feature folders. | Diagnostic explains the allowed folders. |
+| PORTIA203 | Common/Core files fall outside the closed feature folders, including files in a feature's `Sources/` folder. | Diagnostic explains the allowed folders or how to place the code by responsibility. |
 | PORTIA204 | A known component role is in the wrong folder, or a port is not an interface. It also rejects authored aggregates, request/event contracts, and recognized Portia business components declared in Api or Worker; `Aggregates/Entities/` holds child entity classes and record classes. | Diagnostic identifies the misplaced type and the folder's role. |
 | PORTIA205 | One handler implements contracts for multiple requests. | Separate the operations deliberately. |
 | PORTIA206 | Common references another application project, or Core references one other than Common, another Core project, or a `*.Abstractions` project; either references a known infrastructure adapter; Cassie connection setup occurs outside Api/Worker; Api and Worker reference each other. | Move composition to a root; Core's Cassie repository API is allowed. |

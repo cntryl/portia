@@ -147,7 +147,7 @@ static class Examples
     {
         await using var app = await fitz.CreateApplicationAsync(_ => { });
         const string route = "kv://example/application/probe";
-        var kv = app.Services.GetRequiredService<IKvClient>();
+        var kv = app.Services.GetRequiredService<IFitzClientAccessor>().Client.Kv;
 
         await using (var write = await kv.BeginAsync(route))
         {

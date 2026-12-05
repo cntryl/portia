@@ -15,3 +15,4 @@ Cntryl.Portia.Storage.Gcp.GcpObjectStorageBuilder.UseClient(Google.Cloud.Storage
 Cntryl.Portia.Storage.Gcp.GcpObjectStorageBuilder.UseSigner(Google.Cloud.Storage.V1.UrlSigner! signer) -> Cntryl.Portia.Storage.Gcp.GcpObjectStorageBuilder!
 Cntryl.Portia.Storage.Gcp.GcpObjectStorageServiceCollectionExtensions
 static Cntryl.Portia.Storage.Gcp.GcpObjectStorageServiceCollectionExtensions.AddGcpObjectStorage(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Cntryl.Portia.Storage.Gcp.GcpObjectStorageBuilder!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+Cntryl.Portia.Storage.Gcp.GcpObjectStorage.GcpObjectStorage(Google.Cloud.Storage.V1.StorageClient! client, Google.Cloud.Storage.V1.UrlSigner! signer, Cntryl.Portia.Storage.IObjectStorageTenantResolver! tenantResolver, Microsoft.AspNetCore.DataProtection.IDataProtector! sessionProtector, System.TimeProvider! timeProvider) -> void

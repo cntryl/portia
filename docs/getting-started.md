@@ -1,9 +1,9 @@
 # Build a business application you can trust
 
-Start with a promise the application must keep. An account accepts a deposit only when it is open,
-the amount is positive, and the balance stays within range. The caller must have access to that
-account. If a worker is down when a deposit commits, the balance shown to the caller must catch up
-when it comes back.
+Start with a promise the application must keep. Account opening records ownership. A deposit
+requires an opened account, an authorized caller, and a valid amount. Each transaction ID posts
+at most once. If a worker is down when a posting commits, the projected balance catches up when
+the worker returns.
 
 The [Accounts example] makes those promises in a small .NET 11 application. You can run the rule
 tests without Docker, trace a real request, then watch the API and worker recover. If you are working
@@ -19,40 +19,34 @@ tests from the repository root.
 dotnet test --project example/test/Portia.Accounts.Core.Tests/Portia.Accounts.Core.Tests.csproj -c Release
 ```
 
-Read `ShouldKeepBalanceUnchangedGivenZeroDepositWhenDepositing` in the [feature tests]. It starts an
-account at 500 cents, tries a zero deposit, and verifies a validation error, the same balance, and no
-pending event. The rule is in [Account.Deposit]. It runs with the current account state even if a different
-entry point dispatches the command.
+Read `ShouldRejectZeroPostingGivenNewTransaction` in the [feature tests]. The transaction rejects
+a zero posting and leaves its stream empty. The rule lives in [Transaction.Post] and applies to
+every entry point.
 
-Try a small change yourself. Choose a business limit on an individual deposit. Write a failing test
-just above the limit and a successful test at the limit. Put the change beside the existing checks
-in `Account.Deposit`. The rule applies to new decisions. Previously accepted deposits still apply
-when the account is reconstructed.
+Try a small change yourself. Write tests for an amount exactly at the posting limit and an
+amount above it. Keep the rule in `Transaction.Post`. Replay applies facts that already committed.
 
 ## 2. Follow one deposit through the application
 
-The [API] maps the HTTP request. The [shared Accounts composition] registers the command, the
-account-access policy, the operational guard, and the projector. Its unit tests drive the same
-composition through `ApplicationFixture.SendAsync`.
+The [API] maps the HTTP request. The [shared Accounts composition] registers the features,
+authorization, tenant guard, and projector. The tests dispatch the same [deposit handler] through
+`ApplicationFixture.SendAsync`.
 
 | Business question | Where the answer comes from |
 | --- | --- |
-| May this caller touch the account? | Tenant and account authorization runs before the handler. A denial stops dispatch. |
-| May the application take deposits right now? | The handler supplies the pause setting. The account recognizes an accepted retry before deciding whether it can record a new deposit. |
-| May this account accept this amount? | `Account.Deposit` decides using the account's authoritative state. |
-| What proves the deposit happened? | The [command handler] uses the aggregate executor to commit `FundsDeposited` with an expected stream position. The command reports success after commit. |
-| What should the balance endpoint show? | The [account projector] applies the committed fact to the balance model. The query reads that model after the worker catches up. |
+| May this caller operate the account? | Tenant and account authorization runs before the handler. A denial stops dispatch. |
+| Does the account exist? | The posting handler reads its committed ownership record. |
+| May the application post a new transaction right now? | Application policy checks the write pause. A replay confirms a posting that already committed. |
+| What proves the deposit happened? | `Transaction` commits one `TransactionPosted` event at its expected stream position. |
+| What balance should the caller see? | The [account projector] sums committed credits and debits at its checkpoint. |
 
-The account is the consistency boundary. Two operations can read the same starting balance, but
-only one can append at the expected position. The other receives a conflict and can reload before
-deciding what to do. The application owns whether retrying that business operation is safe.
-[Aggregate decisions](aggregates.md) · [Request pipeline](request-pipeline.md)
+`Account` records one ownership event. Each `Transaction` has its own identity and a stream with
+at most one posting event. Full replay on command handling is bounded by those lifetimes. Two
+attempts at the same posting ID contend for the same stream and replay checks the recorded terms.
+[Aggregate decisions](aggregates.md) · [Transaction posting]
 
-Repeating an open with the original starting balance returns the existing account even after later
-deposits. Repeating it with a different starting balance returns a conflict. If a deposit response is
-lost, retry with its original deposit ID. The account recognizes the committed deposit from the same
-actor with the same amount and returns success without recording a second deposit.
-[Feature tests]
+After a lost deposit response, retry with its original deposit ID, account, amount, and actor.
+The recorded transaction answers the retry without posting again. [Feature tests]
 
 ## 3. See the read side catch up
 
@@ -63,37 +57,42 @@ dotnet test --project example/test/Portia.Accounts.Functional.Tests/Portia.Accou
 ```
 
 In `ShouldProjectDepositGivenWorkerRestart`, a deposit commits while the worker is stopped. The
-balance endpoint reports that its projection is unavailable until the restarted worker catches up
-from its saved checkpoint. The repository commits the updated balance and the
-checkpoint together, so a recovered worker knows which facts it has already applied.
+balance endpoint serves the last verified projected balance. The restarted worker applies the
+deposit from its saved checkpoint. The repository commits the updated balance and checkpoint
+together, so a recovered worker knows which facts it has already applied.
 [Host tests]
 
+In `ShouldObserveWholeProjectionLagGivenAnotherAccountHasAnUnprojectedDeposit`, the ordinary GET
+serves the unchanged account while `IFreshness<AccountLookup, AccountReadModel?>` returns its
+captured balance with `Behind`. The pending deposit belongs to the same tenant projection. After
+the worker restarts, a new observation reports `CaughtUp`.
+[Advisory reads](projectors-and-reactors.md#observe-freshness-for-an-advisory-read)
+
 Use the [Accounts example] to make the same requests by hand and inspect the traces. The
-example's query reads the balance by key. Use the account command for decisions that require the
-authoritative balance. Set a freshness target based on how soon a customer should see a deposit.
+example's query reads the balance by key. Use `IFreshness` when a decision needs to know how
+current that projection is. Set a freshness target based on how soon a customer should see a deposit.
 Measure command latency, query latency, and the time from a committed deposit to a visible balance
 under representative load.
 [Performance and scaling](performance-and-scaling.md)
 
-## 4. Make a rule that spans two owners
+## 4. Use a balance for advisory validation
 
-Consider placing an order when inventory appears available. The order can record **pending**.
-Inventory owns the stock and commits **reserved** or **refused** with a stable reservation ID.
-The order consumes that decision and records its own confirmation or rejection. If the outcome is
-missing, the operation remains pending while it is reconciled. A workflow with other committed
-effects needs an explicit compensation or intervention path. [Validation authority]
+`WithdrawFunds` requires a caught-up balance before admitting a new debit. An unconfirmed
+projection returns retryable `503`. A caught-up balance that shows a shortfall rejects the new
+request before posting. [Projection preflight]
 
-Run the executable race from the repository root.
+The ledger permits overdrafts. In the race test, two withdrawals see the same caught-up balance
+and each commits to its own transaction stream. The projector applies both debit events and
+displays the negative balance. Repeating either withdrawal confirms the original posting even if
+the projection is now behind. [Transaction tests]
 
-```sh
-dotnet test --project test/Portia.Tests/Portia.Tests.csproj -c Release \
-  --filter-method '*ShouldRecordAuthoritativeRejectionAsSuccessfulProcessingGivenAdvisoryRace'
-```
+The [reservation race] shows the additional step for a business rule that forbids a shortfall.
+Inventory owns capacity and commits the acceptance or refusal that the order consumes.
+[Validation authority]
 
-The test makes the stock check pass and then lets a competing reservation win. The original order
-is rejected exactly once even when the trigger replays. The worker successfully handles the
-refusal and advances its checkpoint. The business operation ends in rejection. Those are two
-different outcomes that the application can explain. [Reservation race]
+The Accounts admission test sends one command without an account grant and one for an unserved
+tenant. Authorization or the tenant guard stops each command before its handler can execute an
+aggregate. [Feature tests]
 
 ## 5. Prepare the feature for real traffic and failure
 
@@ -111,6 +110,37 @@ the same outcomes. Decide who may approve a repair before you need one.
 Before you call the feature ready, be able to explain the rule, who enforces it, what the caller
 sees, what committed, and how recovery proves the result. The [agent recipes] give the same questions
 to a coding agent and identify the tests that should answer them.
+
+## 6. Bootstrap on startup
+
+Set `Accounts__BootstrapAccountId` on the Accounts Worker to open one system-owned account
+at startup. Set the same value on the API when it should declare that account as a readiness dependency.
+The bootstrap handler dispatches the existing `OpenAccount` command through the regular request pipeline.
+
+```csharp
+portia.AddBootstrap<OpenStartupAccount>($"accounts.open/{accountId}", WorkloadScope.PerTenant);
+```
+
+Implement `IBootstrapHandler` for startup work and register it alongside your reactors. Only hosts
+that call `AddWorkers()` activate it. The fleet assigns bootstrap work alongside projectors and
+reactors, and the worker runs each attempt in a fresh DI scope within the shared worker limit.
+Losing the assignment cancels the attempt. Portia retries eligible transient failures up to
+three total attempts. A terminal failure is logged for that assignment while other work continues.
+
+A global handler gets one assignment for the fleet. Use `WorkloadScope.PerTenant` to run the handler
+for each active tenant and inject `WorkloadContext` to get that tenant. The same registration works
+with a fixed directory for one tenant or a directory that tracks many tenants.
+
+A reassigned worker can run the handler again. Use the same account ID and system actor so the
+account aggregate can confirm an existing opening. An opening owned by another actor produces a
+conflict and leaves the assignment idle for operator investigation.
+
+The API's `/readyz` returns 503 until the system-owned opening is committed and the account
+projection can be confirmed against its source. `/livez` stays healthy while the worker does this work.
+The Worker uses the same readiness check through `PortiaProbes`. See [host probes](application-setup.md#host-probes).
+
+[Accounts Worker composition](../example/src/Portia.Accounts.Host/AccountsApplication.cs) ·
+[Accounts startup test](../example/test/Portia.Accounts.Functional.Tests/AccountBootstrapHostTests.cs)
 
 ## Reference for your own application
 
@@ -135,11 +165,14 @@ the same version and rebuild the model and host projects together.
 [Accounts example]: ../example/README.md
 [agent recipes]: agent-recipes.md
 [feature tests]: ../example/test/Portia.Accounts.Core.Tests/AccountFeatureTests.cs
-[Account.Deposit]: ../example/src/Portia.Accounts.Core/Accounts/Account.cs
-[API]: ../example/src/Portia.Accounts.Api/Program.cs
-[shared Accounts composition]: ../example/src/Portia.Accounts.Core/Accounts/AccountFeature.cs
-[command handler]: ../example/src/Portia.Accounts.Core/Accounts/AccountRequests.cs
-[account projector]: ../example/src/Portia.Accounts.Core/Accounts/AccountProjection.cs
+[Transaction.Post]: ../example/src/Portia.Accounts.Core/Features/Transactions/Aggregates/Transaction.cs
+[API]: ../example/src/Portia.Accounts.Host.Api/Program.cs
+[shared Accounts composition]: ../example/src/Portia.Accounts.Host/AccountsApplication.cs
+[deposit handler]: ../example/src/Portia.Accounts.Core/Features/Transactions/Handlers/DepositFundsHandler.cs
+[Projection preflight]: ../example/src/Portia.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs
+[Transaction posting]: ../example/src/Portia.Accounts.Core/Features/Transactions/Execution/TransactionPosting.cs
+[Transaction tests]: ../example/test/Portia.Accounts.Core.Tests/TransactionFeatureTests.cs
+[account projector]: ../example/src/Portia.Accounts.Core/Features/Accounts/Projectors/AccountProjector.cs
 [Host tests]: ../example/test/Portia.Accounts.Functional.Tests/AccountHostTests.cs
 [Validation authority]: validation-authority.md
 [Reservation race]: ../test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs

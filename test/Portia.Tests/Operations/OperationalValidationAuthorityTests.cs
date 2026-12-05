@@ -8,66 +8,74 @@ public sealed partial class OperationalValidationAuthorityTests
     public async Task ShouldRecordAuthoritativeRejectionAsSuccessfulProcessingGivenAdvisoryRace()
     {
         // Arrange
+        var ct = TestContext.Current.CancellationToken;
         var events = new InMemoryEventStore();
         var repository = new AggregateRepository(events);
         var inventoryId = Uuid.CreateVersion4();
         var orderId = Uuid.CreateVersion4();
+        var competingId = Uuid.CreateVersion4();
         var principal = new RequestDispatchContext(RequestActor.System);
         var inventory = new Inventory(inventoryId);
         inventory.AddStock();
-        await repository.SaveAsync(inventory, principal, TestContext.Current.CancellationToken);
-
-        // Act
-        var advisory = await repository.HydrateAsync(new Inventory(inventoryId), TestContext.Current.CancellationToken);
-
-        // Assert
-        Assert.Equal(1, advisory.Available);
-        var order = new Order(orderId);
-        order.Place(inventoryId);
-        await repository.SaveAsync(order, principal, TestContext.Current.CancellationToken);
-        Assert.Equal("pending", order.State);
-
-        // A different participant operation commits after the successful observation.
-        var competing = await repository.HydrateAsync(new Inventory(inventoryId), TestContext.Current.CancellationToken);
-        Assert.True(competing.Reserve(Uuid.CreateVersion4()));
-        await repository.SaveAsync(competing, principal, TestContext.Current.CancellationToken);
-
+        await repository.SaveAsync(inventory, principal, ct);
+        var identity = new CheckpointIdentity("stock", EventStreamPattern.ForPattern("authority", "inventory"));
+        await using var stockProjection = events.ReadAsync(identity.Pattern, EventCursor.Start, ct).GetAsyncEnumerator(ct);
+        Assert.True(await stockProjection.MoveNextAsync());
+        var stock = stockProjection.Current;
+        var projectedCount = Assert.IsType<StockAdded>(stock.Event).Quantity;
+        var observer = new ProjectionFreshnessObserver(events);
         var journal = new MemoryOperationalStore();
         var target = new OperationalTarget("reservations", "stream://authority/orders/*", OperationalScope.Global);
         var session = new OperationalSession(journal, new OperationalOptions(), new EmptyApplicationTopology(),
             TimeProvider.System);
         await session.AcquireAsync(target, "reactor", new OperationalProcessingSettings(512, 4096, 3, 1, 1),
-            ProjectionCheckpoint.Start, TestContext.Current.CancellationToken);
+            ProjectionCheckpoint.Start, ct);
         var reactor = new ReservationReactor(journal, repository);
         reactor.BindWorkload(new WorkloadIdentity(target.Processor), target.Processor);
-        var checkpoint = await new ReactorRunner(events).RunAsync(session, reactor, ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken);
+
+        // Act
+        var advisory = await observer.ObserveAsync(identity, projectedCount, new ProjectionCheckpoint(stock.NextCursor),
+            DomainEventPosition.FromRecord(stock), ct);
+        var order = new Order(orderId);
+        order.Place(inventoryId);
+        await repository.SaveAsync(order, principal, ct);
+        var pending = (await repository.HydrateAsync(new Order(orderId), ct)).State;
+        var competing = await repository.HydrateAsync(new Inventory(inventoryId), ct);
+        var competingAccepted = competing.Reserve(competingId);
+        await repository.SaveAsync(competing, principal, ct);
+        var checkpoint = await new ReactorRunner(events).RunAsync(session, reactor, ProjectionCheckpoint.Start, ct: ct);
+        var resolved = (await repository.HydrateAsync(new Order(orderId), ct)).State;
+        _ = await new ReactorRunner(events).RunAsync(
+            new ReservationReactor(new InMemoryProjectionCheckpointStore(), repository), ProjectionCheckpoint.Start, ct: ct);
+
+        // Assert
+        Assert.Equal(ProjectionFreshnessStatus.CaughtUp, advisory.Freshness.Status);
+        Assert.Equal(1, advisory.Model);
+        Assert.Equal("pending", pending);
+        Assert.True(competingAccepted);
         Assert.NotEqual(ProjectionCheckpoint.Start, checkpoint);
         Assert.Null(session.State.Block);
         Assert.All(session.State.Attempts, a => Assert.Equal("committed", a.Outcome));
-        Assert.Equal("rejected", (await repository.HydrateAsync(new Order(orderId), TestContext.Current.CancellationToken)).State);
-
-        // Replaying the original trigger obtains the already committed participant decision.
-        _ = await new ReactorRunner(events).RunAsync(
-            new ReservationReactor(new InMemoryProjectionCheckpointStore(), repository),
-            ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken);
+        Assert.Equal("rejected", resolved);
         var decisions = new List<DomainEvent>();
 
-        await foreach (var record in events.ReadAsync(new Inventory(inventoryId).Stream, 0, TestContext.Current.CancellationToken))
+        await foreach (var record in events.ReadAsync(inventory.Stream, 0, ct))
             decisions.Add(record.Event);
 
-        Assert.Single(decisions.OfType<ReservationRefused>());
-        Assert.Single(decisions.OfType<ReservationAccepted>());
         var outcomes = new List<DomainEvent>();
 
-        await foreach (var record in events.ReadAsync(new Order(orderId).Stream, 0, TestContext.Current.CancellationToken))
+        await foreach (var record in events.ReadAsync(order.Stream, 0, ct))
             outcomes.Add(record.Event);
 
+        Assert.Equal(competingId, Assert.Single(decisions.OfType<ReservationAccepted>()).Reservation);
+        Assert.Equal(Assert.Single(outcomes.OfType<OrderPlaced>()).Metadata.EventId,
+            Assert.Single(decisions.OfType<ReservationRefused>()).Reservation);
         Assert.Single(outcomes.OfType<OrderRejected>());
         Assert.DoesNotContain(outcomes, outcome => outcome is OrderConfirmed);
     }
 
     [Discriminator("test.authority.stockadded")]
-    internal sealed record StockAdded : DomainEvent;
+    internal sealed record StockAdded(int Quantity) : DomainEvent;
 
     [Discriminator("test.authority.reservationaccepted")]
     internal sealed record ReservationAccepted(Uuid Reservation) : DomainEvent;
@@ -90,7 +98,7 @@ public sealed partial class OperationalValidationAuthorityTests
 
         internal Inventory(Uuid id) : base(id, new EventStreamAddress("authority", "inventory", id.ToString()))
         {
-            On<StockAdded>(_ => Available++);
+            On<StockAdded>(stock => Available += stock.Quantity);
             On<ReservationAccepted>(e =>
             {
                 Available--;
@@ -100,7 +108,7 @@ public sealed partial class OperationalValidationAuthorityTests
         }
 
         internal int Available { get; private set; }
-        internal void AddStock() => RaiseEvent(new StockAdded());
+        internal void AddStock() => RaiseEvent(new StockAdded(1));
 
         internal bool Reserve(Uuid reservation)
         {

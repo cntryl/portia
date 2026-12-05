@@ -81,9 +81,7 @@ Cntryl.Portia.Communications.SmsMessage.Body.get -> string!
 Cntryl.Portia.Communications.SmsMessage.SmsMessage(string! to, string! body) -> void
 Cntryl.Portia.Communications.SmsMessage.To.get -> string!
 const Cntryl.Portia.Communications.MailMessage.MaximumRecipients = 50 -> int
-const Cntryl.Portia.Communications.MailAttachment.MaximumContentBytes = 5242880 -> int
 const Cntryl.Portia.Communications.MailMessage.MaximumAttachments = 8 -> int
-const Cntryl.Portia.Communications.MailMessage.MaximumAttachmentBytes = 5242880 -> int
 const Cntryl.Portia.Communications.SendId.MaximumLength = 128 -> int
 const Cntryl.Portia.Communications.SmsMessage.MaximumBodyLength = 1600 -> int
 override Cntryl.Portia.Communications.DeliveryEvent.Equals(object? obj) -> bool
@@ -108,3 +106,5 @@ static Cntryl.Portia.Communications.SendOutcome.Unknown.get -> Cntryl.Portia.Com
 static Cntryl.Portia.Communications.SendOutcome.operator !=(Cntryl.Portia.Communications.SendOutcome? left, Cntryl.Portia.Communications.SendOutcome? right) -> bool
 static Cntryl.Portia.Communications.SendOutcome.operator ==(Cntryl.Portia.Communications.SendOutcome? left, Cntryl.Portia.Communications.SendOutcome? right) -> bool
 ~override Cntryl.Portia.Communications.SendId.Equals(object obj) -> bool
+const Cntryl.Portia.Communications.MailAttachment.MaximumContentBytes = 7340032 -> int
+const Cntryl.Portia.Communications.MailMessage.MaximumAttachmentBytes = 7340032 -> int

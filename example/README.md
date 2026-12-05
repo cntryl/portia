@@ -1,34 +1,58 @@
 # Accounts business application example
 
-Accounts enforces who can operate an account and what may change its balance. The API can take a
+Accounts enforces who can operate an account and what postings it accepts. The API can take a
 deposit with the worker stopped. When the worker returns, the query balance catches up from its last
-committed checkpoint. The API, worker, and tests use the same rules and handlers in
-`Portia.Accounts.Core`. The hosts select their providers in `Portia.Accounts.Infrastructure`.
-Follow the [developer journey](../docs/getting-started.md) to see
+committed checkpoint. The API, worker, MCP host, and tests use the same rules and handlers in
+`Portia.Accounts.Core`. Follow the [developer journey](../docs/getting-started.md) to see
 the rules and their tests before running the demo below.
 
-The names describe distinct roles:
+`Account` commits ownership once. `Transaction` commits one signed posting under a caller-supplied
+ID. The balance projector adds credits and subtracts debits. Each aggregate replays at most one
+event, so opening or posting takes bounded replay work as activity grows. [Aggregate lifecycle and replay](../docs/aggregates.md#bound-the-aggregates-work)
+
+The solution follows the [Portia application layout](../docs/project-structure.md).
+
+| Project under `src/` | Responsibility |
+| --- | --- |
+| `Portia.Accounts.Common` | Account and transaction contracts and the balance read model. |
+| `Portia.Accounts.Core` | Ownership and posting rules, handlers, authorization, and the balance projector. |
+| `Portia.Accounts.Host` | Shared provider selection, repositories, startup wiring, and telemetry. |
+| `Portia.Accounts.Host.Api` | HTTP routes and authentication. |
+| `Portia.Accounts.Host.Mcp` | Authenticated MCP access to the existing balance query. |
+| `Portia.Accounts.Host.Worker` | Background projection and bootstrap execution. |
+
+The projects under `test/` exercise Core rules, repository integrations, and the running hosts.
+The application enables Portia's structure analyzer. The revised ledger uses the `ledger` event
+scope and `account_ledger_*` PostgreSQL tables. Deployments of the previous example need an explicit
+data migration if they want to carry that history into the revised ledger.
 
 - `AccountReadModel` is the simple account ID and balance data returned to callers.
 - `FitzAccountRepository` and `PostgresAccountRepository` supply the storage for those values.
 - `AccountProjector` applies events through that repository using typed contexts and `Result` outcomes.
-- The command handlers use the aggregate executor to load `Account` and commit its decisions.
+- The command handlers use the aggregate executor to commit to the `Account` or `Transaction` stream.
 
 Query handlers depend on `IAccountReadRepository`. The projector depends on
 `IAccountProjectionRepository` for balance operations. Portia passes the scoped store to the
 projector factory and uses that instance to commit the balance, source event evidence, and
 checkpoint together.
 
-Both hosts use Fitz for account events. The projection uses Fitz KV by default. To use PostgreSQL
+The hosts use Fitz for ledger events. The projection uses Fitz KV by default. To use PostgreSQL
 for the balance, set `Accounts__ProjectionProvider=Postgres` and
-`ConnectionStrings__AccountsProjection` on both hosts. The worker initializes the projection tables
+`ConnectionStrings__AccountsProjection` on the API, MCP, and worker hosts. The worker initializes the projection tables
 at startup. The API can use a connection with read-only access to those tables.
 A new projection database starts at its own checkpoint and rebuilds from retained events. Use a
 complete retained history for a new projection. The API reads the requested account's balance and
-source evidence in one snapshot. It verifies the account's opening and latest balance events and
-checks the tail of that account's stream. Unprojected events in another account leave this balance
-available. An uninitialized projection or a balance that is behind or cannot be verified returns
-retryable `503`. A missing balance returns `404` when its source stream is empty.
+source evidence together. It verifies the opening and the last applied posting. The query can
+return that verified balance while later postings are pending. An uninitialized projection, an
+opening awaiting projection, or unverifiable evidence returns retryable `503`. A missing balance
+returns `404` when there is no committed opening.
+
+The same scoped read repository implements `IFreshness<AccountLookup, AccountReadModel?>` for
+advisory checks. It returns the captured balance and freshness across the tenant's selected
+projection generation. The observation can report pending events for another account while the
+balance endpoint still serves the requested account. Fitz measures projection lag with a bounded
+source sample and an exact event lookup. Opening and deposit can commit when the worker is stopped.
+[Advisory reads](../docs/projectors-and-reactors.md#observe-freshness-for-an-advisory-read)
 
 A restored or replaced event source can reuse the same offsets. Portia checks the resume record
 before a worker pass opens a write transaction. A missing or different record prevents that pass
@@ -47,11 +71,13 @@ After that API serves representative balances, direct reads to it and retire the
 its projection is no longer serving reads. The replacement worker continues writing the selected
 generation as new events commit.
 
-The account's balance rules are local aggregate invariants. Features that add cross-aggregate
-checks, such as credit eligibility or a reservation in another aggregate, may use repository reads
-advisorially. They must still obtain authoritative participant outcomes through choreography and
-explicitly reject, compensate, or flag failed operations. A successful read alone cannot complete
-that business requirement; see [validation authority](../docs/validation-authority.md).
+Deposit checks the account's committed opening before posting the credit. Withdrawal also requires
+a caught-up balance for a new debit. It returns `503` when it cannot confirm freshness and `409`
+when a caught-up balance shows insufficient funds. Two withdrawals can pass the same preflight
+and both commit. The projection then shows the negative balance. For a strict business requirement,
+such as reserving limited stock, the participant must commit its decision before the calling
+workflow resolves. [Withdrawal tests](test/Portia.Accounts.Core.Tests/TransactionFeatureTests.cs) ·
+[Validation authority](../docs/validation-authority.md)
 
 The API enables its demo header authentication only in Development. Send both `X-Demo-Tenant` and
 `X-Demo-Account`; the account grant is scoped to that tenant. Configure real authentication and
@@ -89,7 +115,8 @@ packed version when building Accounts. The following commands use the repository
 dotnet pack Portia.slnx --configuration Release --output artifacts/packages
 portia_version="$(dotnet msbuild src/Portia.Abstractions -getProperty:PackageVersion -nologo)"
 dotnet build example/Account.slnx --configuration Release -p:PortiaSmokePackageVersion="$portia_version"
-dotnet test --solution example/Account.slnx --configuration Release --no-build
+dotnet test --solution example/Account.slnx --configuration Release --no-build \
+  -p:PortiaSmokePackageVersion="$portia_version"
 ```
 
 ## Run the telemetry demo
@@ -106,7 +133,7 @@ Fitz__Endpoint=ws://127.0.0.1:4090/ws \
 Fitz__ApplicationName=portia-accounts \
 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 \
 OTEL_EXPORTER_OTLP_PROTOCOL=grpc \
-dotnet run --project example/src/Portia.Accounts.Worker \
+dotnet run --project example/src/Portia.Accounts.Host.Worker \
   --configuration Release
 ```
 
@@ -120,9 +147,14 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 \
 OTEL_EXPORTER_OTLP_PROTOCOL=grpc \
 ASPNETCORE_URLS=http://127.0.0.1:5088 \
 ASPNETCORE_ENVIRONMENT=Development \
-dotnet run --project example/src/Portia.Accounts.Api \
+dotnet run --project example/src/Portia.Accounts.Host.Api \
   --configuration Release
 ```
+
+To try the MCP entry point, launch `example/src/Portia.Accounts.Host.Mcp` with the same tenant and
+Fitz settings, set `ASPNETCORE_ENVIRONMENT=Development`, and choose a different local port. Connect
+an MCP client to `/mcp` with the same demo tenant and account headers. The `accounts.get_account`
+tool takes `tenant` and `account_id` and returns the projected balance after checking the caller's grant.
 
 Open an account, deposit funds, and read the asynchronously projected balance:
 
@@ -130,25 +162,33 @@ Open an account, deposit funds, and read the asynchronously projected balance:
 account_id=01234567-89ab-4cde-8fab-0123456789ab
 deposit_id=abcdefab-89ab-4cde-8fab-0123456789ab
 curl --fail-with-body -i -X POST \
-  -H 'Content-Type: application/json' -H 'X-Demo-Tenant: demo' -H "X-Demo-Account: $account_id" \
-  -d '{"initial_balance_cents":500}' \
+  -H 'X-Demo-Tenant: demo' -H "X-Demo-Account: $account_id" \
   "http://127.0.0.1:5088/tenants/demo/accounts/$account_id/open"
 curl --fail-with-body -i -X POST \
   -H 'Content-Type: application/json' -H 'X-Demo-Tenant: demo' -H "X-Demo-Account: $account_id" \
-  -d "{\"deposit_id\":\"$deposit_id\",\"amount_cents\":125}" \
+  -d "{\"deposit_id\":\"$deposit_id\",\"amount_cents\":500}" \
   "http://127.0.0.1:5088/tenants/demo/accounts/$account_id/deposits"
 curl --fail-with-body -H 'X-Demo-Tenant: demo' -H "X-Demo-Account: $account_id" \
   "http://127.0.0.1:5088/tenants/demo/accounts/$account_id"
 ```
 
-Opening confirms the account event committed. The balance endpoint can return `503` until the
-worker sees that event. A successful deposit confirms a committed credit.
-If its response is lost or reports the problem type `urn:portia:problem:commit-outcome-unknown`,
-retry as the same actor with the original deposit ID and amount. Use a new
-ID for a new deposit. Reusing an ID with different terms returns a conflict. A write pause rejects
-new deposits while authorized callers can still confirm an already accepted deposit by retrying it.
+Wait for `balance_cents: 500`, then try a withdrawal with the projection-based preflight.
 
-The query should return `balance_cents: 625` after the worker projects both events. Stop both .NET
+```sh
+withdrawal_id=abcdefab-89ab-4cde-8fab-0123456789ac
+curl --fail-with-body -i -X POST \
+  -H 'Content-Type: application/json' -H 'X-Demo-Tenant: demo' -H "X-Demo-Account: $account_id" \
+  -d "{\"withdrawal_id\":\"$withdrawal_id\",\"amount_cents\":125}" \
+  "http://127.0.0.1:5088/tenants/demo/accounts/$account_id/withdrawals"
+```
+
+Deposit and withdrawal return `204` after the posting commits. Each posting accepts a positive
+amount up to $1,000,000, in cents. If the response is lost or reports
+`urn:portia:problem:commit-outcome-unknown`, retry as the same actor with the original posting ID,
+account, and amount. Use a new ID for a new posting. Reusing an ID with different terms returns
+a conflict. Authorized callers can confirm a committed posting even during a pause or projection lag.
+
+The query should return `balance_cents: 375` after the worker projects the withdrawal. Stop the .NET
 hosts with Ctrl+C so they flush telemetry, inspect the receiver output, and stop the local services:
 
 ```sh

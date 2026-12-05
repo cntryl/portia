@@ -32,7 +32,7 @@ public sealed class FitzCombinedWorkerFailureTests(FitzBrokerFixture broker)
         var application = new PortiaBuilder(services);
         _ = application.AddGeneratedHandler(new RequestRegistration<UniversalAction, UniversalActionHandler>());
         _ = application.AddGeneratedRequest(descriptor);
-        var configuration = new PortiaFitzBuilder(application, client);
+        var configuration = new PortiaFitzBuilder(application);
         _ = configuration.AddQueueWorkers();
 
         if (withHealthyNoticeListener)

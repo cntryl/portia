@@ -3,13 +3,11 @@
     <OutputType>Exe</OutputType>
     <IsTestProject>true</IsTestProject>
     <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
-    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
-    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="../Support/PostgresTestDatabase.cs" Link="PostgresTestDatabase.cs" />
-    <ProjectReference Include="../../src/Portia.Accounts.Infrastructure/Portia.Accounts.Infrastructure.csproj" />
+    <Compile Include="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../Support/PostgresTestDatabase.cs'))" Link="PostgresTestDatabase.cs" />
+    <ProjectReference Include="../../src/Portia.Accounts.Host/Portia.Accounts.Host.csproj" />
     <PackageReference Include="Cntryl.Portia.Testing.Fitz" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
     <ProjectReference Include="../../../src/Portia.Testing.Fitz/Portia.Testing.Fitz.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
     <PackageReference Include="Testcontainers" Version="4.17.0" />

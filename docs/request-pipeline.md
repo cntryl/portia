@@ -72,102 +72,23 @@ in application value objects and aggregates. Portia adds no guard DSL or domain-
 
 ## One request, authorizer, guard, and handler
 
-This feature keeps actor policy, an asynchronous maintenance-window check, and the authoritative
-aggregate decision in their separate owners:
+Accounts registers the command handler, tenant and account authorizers, and tenant guard together
+in Core's feature registration. An account grant must match the account in the request. The
+tenant guard checks that the request addresses a tenant served by the application.
+[Feature registration](../example/src/Portia.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs) ·
+[Account authorizer](../example/src/Portia.Accounts.Core/Features/Accounts/Authorization/AccountRequestAuthorizer.cs) ·
+[Tenant guard](../example/src/Portia.Accounts.Core/Features/Accounts/Execution/AccountTenantGuard.cs)
 
-```csharp
-using System.Security.Claims;
-using Cntryl.Portia;
+A failed authorizer prevents further dispatch. A failed guard prevents the handler from running.
+The Accounts short-circuit test registers an aggregate executor that fails if called, then proves
+that an unauthorized or out-of-scope request returns the expected error without reaching it.
+[Admission test](../example/test/Portia.Accounts.Core.Tests/AccountFeatureTests.cs)
 
-public sealed record OpenAccount(Uuid AccountId, int InitialBalance) : IRequest;
-
-public interface IAccountAccess
-{
-    ValueTask<bool> CanOpenAsync(ClaimsPrincipal actor, CancellationToken ct);
-}
-
-public sealed class OpenAccountAuthorizer(IAccountAccess access)
-    : IRequestAuthorizer<OpenAccount>
-{
-    public async ValueTask<Result> AuthorizeAsync(
-        IRequestContext<OpenAccount> context,
-        CancellationToken ct) =>
-        await access.CanOpenAsync(context.Actor, ct)
-            ? Result.Success
-            : RequestError.Forbidden("The actor may not open accounts.");
-}
-
-public interface IAccountOperations
-{
-    ValueTask<bool> AreOpenAsync(CancellationToken ct);
-}
-
-public sealed class AccountOperationsGuard(IAccountOperations operations)
-    : IRequestGuard<OpenAccount>
-{
-    public async ValueTask<Result> GuardAsync(
-        IRequestContext<OpenAccount> context,
-        CancellationToken ct) =>
-        await operations.AreOpenAsync(ct)
-            ? Result.Success
-            : RequestError.Conflict("Account operations are temporarily closed.", isTransient: true);
-}
-
-[Discriminator("banking.account-opened")]
-public sealed record AccountOpened(int InitialBalance) : DomainEvent;
-
-public sealed class Account : Aggregate
-{
-    public Account(Uuid id)
-        : base(id, new EventStreamAddress("banking", "accounts", id.ToString()))
-    {
-        On<AccountOpened>(_ => IsOpen = true);
-    }
-
-    public bool IsOpen { get; private set; }
-
-    public Result Open(int initialBalance)
-    {
-        if (IsOpen)
-            return RequestError.Conflict("The account is already open.");
-        if (initialBalance < 0)
-            return RequestError.Validation("The initial balance cannot be negative.");
-
-        RaiseEvent(new AccountOpened(initialBalance));
-        return Result.Success;
-    }
-}
-
-public sealed class OpenAccountHandler(IAggregateReader reader, IAggregateWriter writer)
-    : IRequestHandler<OpenAccount>
-{
-    public async ValueTask<Result> HandleAsync(
-        IRequestContext<OpenAccount> context,
-        CancellationToken ct)
-    {
-        var account = await reader.HydrateAsync(
-            new Account(context.Request.AccountId), ct);
-        var result = account.Open(context.Request.InitialBalance);
-        if (!result.IsSuccess)
-            return result;
-
-        await writer.SaveAsync(account, context, ct);
-        return result;
-    }
-}
-
-public static class AccountFeature
-{
-    public static PortiaBuilder AddAccounts(this PortiaBuilder builder) => builder
-        .AddRequestHandler<OpenAccountHandler>()
-        .AddRequestAuthorizer<OpenAccountAuthorizer>()
-        .AddRequestGuard<AccountOperationsGuard>();
-}
-```
-
-The authorizer runs first and may deny without entering any behavior or guard. The guard may return
-an ordinary transient failure without invoking the handler. Even after both succeed, `Account.Open`
-still owns the domain invariant and the repository save still owns optimistic concurrency.
+For an admitted request, the handler calls the aggregate executor with one decision and one commit
+policy. The posting service applies the write pause to new transactions. When a posting already
+committed, the transaction confirms the same terms on replay.
+[Transaction posting](../example/src/Portia.Accounts.Core/Features/Transactions/Execution/TransactionPosting.cs) ·
+[Transaction aggregate](../example/src/Portia.Accounts.Core/Features/Transactions/Aggregates/Transaction.cs)
 
 ## One guard reused across many requests
 
@@ -625,10 +546,9 @@ authorizer is selected without a resolver.
 ```csharp
 public interface IAccountRequest : ITenantRequest { Uuid AccountId { get; } }
 
-[Discriminator("accounts.deposit")]
-[RequestRoute("accounts", "account", "*", "deposit")]
-public sealed record DepositFunds(TenantId Tenant, Uuid AccountId, long AmountCents)
-    : IRequest, ICallable, IAccountRequest;
+[Discriminator("transactions.deposit_funds", 1)]
+public sealed record DepositFunds(TenantId Tenant, Uuid AccountId, long AmountCents, Uuid RequestId)
+    : IRequest, IAccountRequest;
 
 services.AddSingleton<IActorTenantResolver>(new ClaimTenantResolver("tenant_id"));
 services.AddPortia()

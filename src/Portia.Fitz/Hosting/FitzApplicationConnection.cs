@@ -10,13 +10,15 @@ sealed class FitzApplicationConnection(
     TimeSpan timeout,
     FitzClient? coordination = null,
     bool ownsCoordination = false)
-    : IHostedService, IAsyncDisposable
+    : IHostedService, IAsyncDisposable, IFitzClientAccessor
 {
     readonly SemaphoreSlim _gate = new(1);
     bool _connected;
     bool _disposed;
 
     internal FitzClient Client { get; } = client;
+
+    IFitzClient IFitzClientAccessor.Client => Client;
 
     internal FitzClient Coordination { get; private set; } = coordination ?? client;
 

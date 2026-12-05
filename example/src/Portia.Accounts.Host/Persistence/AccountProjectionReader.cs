@@ -1,0 +1,80 @@
+using Portia.Accounts.Common.Features.Transactions.Events;
+using Portia.Accounts.Core.Features.Accounts.Aggregates;
+using Portia.Accounts.Core.Features.Transactions.Aggregates;
+
+namespace Portia.Accounts.Host.Persistence;
+
+sealed class AccountProjectionReader(
+    IDomainEventReader events,
+    IAccountProjectionView projection,
+    ProjectionFreshnessObserver observer,
+    string? generation
+) : IAccountReadRepository, IFreshness<AccountLookup, AccountReadModel?>
+{
+    public async ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ObserveAsync(AccountLookup query, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        var identity = Identity(query.Tenant);
+        var snapshot = await projection.ReadAsync(identity, query.AccountId, ct).ConfigureAwait(false);
+
+        if (!snapshot.IsSuccess)
+            return snapshot.Error;
+
+        return await observer.ObserveAsync(identity, snapshot.Value.Balance, snapshot.Value.Checkpoint,
+            snapshot.Value.Source, ct).ConfigureAwait(false);
+    }
+
+    public async ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
+    {
+        var snapshot = await projection.ReadAsync(Identity(tenant), accountId, ct).ConfigureAwait(false);
+
+        if (!snapshot.IsSuccess)
+            return snapshot.Error;
+
+        try
+        {
+            if (!await VerifyAccountSnapshotAsync(tenant, accountId, snapshot.Value, ct).ConfigureAwait(false))
+                return RequestError.Unavailable("The selected balance projection cannot be confirmed against its event source.");
+        }
+        catch (InvalidEventCursorException)
+        {
+            return RequestError.Unavailable("The selected balance projection checkpoint does not match its event source.");
+        }
+        catch (Exception error) when (Retryability.IsRetryable(error) || error is TimeoutException)
+        {
+            ct.ThrowIfCancellationRequested();
+            return RequestError.Unavailable("The account event source is temporarily unavailable.");
+        }
+
+        return snapshot.Value.Balance is { } balance ? balance : RequestError.NotFound("The account was not found.");
+    }
+
+    async ValueTask<bool> VerifyAccountSnapshotAsync(
+        TenantId tenant,
+        Uuid accountId,
+        AccountProjectionSnapshot snapshot,
+        CancellationToken ct
+    )
+    {
+        var opening = await events.ReadRecordAsync(Account.StreamFor(tenant, accountId), 0, ct).ConfigureAwait(false);
+
+        if (snapshot.Balance is null)
+            return opening is null;
+
+        var history = snapshot.History;
+
+        if (opening?.Event is not AccountOpened || history is null || history.Opening != DomainEventPosition.FromRecord(opening))
+            return false;
+
+        if (history.Latest == history.Opening)
+            return true;
+
+        var latest = await events.ReadRecordAsync(history.Latest.Stream, history.Latest.Offset, ct).ConfigureAwait(false);
+        return latest?.Event is TransactionPosted posting && posting.AccountId == accountId
+            && latest.Stream == Transaction.StreamFor(tenant, posting.Metadata.AggregateId)
+            && DomainEventPosition.FromRecord(latest) == history.Latest;
+    }
+
+    CheckpointIdentity Identity(TenantId tenant) =>
+        new(AccountsPortiaExtensions.ProjectorName, EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea), generation);
+}

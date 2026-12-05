@@ -26,3 +26,4 @@ override Cntryl.Portia.Communications.Aws.AwsMailIdentity.ToString() -> string!
 static Cntryl.Portia.Communications.Aws.AwsMailIdentity.operator !=(Cntryl.Portia.Communications.Aws.AwsMailIdentity? left, Cntryl.Portia.Communications.Aws.AwsMailIdentity? right) -> bool
 static Cntryl.Portia.Communications.Aws.AwsMailIdentity.operator ==(Cntryl.Portia.Communications.Aws.AwsMailIdentity? left, Cntryl.Portia.Communications.Aws.AwsMailIdentity? right) -> bool
 static Cntryl.Portia.Communications.Aws.AwsMailServiceCollectionExtensions.AddAwsMail(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Cntryl.Portia.Communications.Aws.AwsMailBuilder!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+Cntryl.Portia.Communications.Aws.AwsMailEventIngester.AwsMailEventIngester(Cntryl.Portia.Communications.IDeliveryEventReceiver! receiver, System.TimeProvider! timeProvider) -> void

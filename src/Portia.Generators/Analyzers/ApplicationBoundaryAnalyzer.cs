@@ -160,7 +160,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                                      or "Portia.DataProtection.Aws" or "Portia.Secrets.Aws"
                                  || name is "Cntryl.Fitz.Core" or "Cntryl.Fitz.Extensions"
                                  || name == "Cntryl.Cassie" && !(project.Role == "Core" && cassieApi));
-            var siblingHost = siblingRoles.Any(role => name == applicationName + "." + role);
+            var siblingHost = siblingRoles.Any(role => ApplicationProject.NameWithoutRole(name, role) == applicationName);
 
             if (applicationDependency || commonBehavior || infrastructure || siblingHost)
                 context.ReportDiagnostic(Diagnostic.Create(Dependency, Location.None, project.Name, name));
@@ -267,12 +267,9 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
     static string ApplicationName(Compilation compilation, ApplicationProject project)
     {
         var assemblyName = compilation.AssemblyName ?? project.Name;
-        var suffix = "." + project.Role;
-        return assemblyName.EndsWith(suffix, StringComparison.Ordinal)
-            ? assemblyName.Substring(0, assemblyName.Length - suffix.Length)
-            : project.Role == "Core" && ApplicationProject.CoreLayerApplication(assemblyName) is { } layered
-                ? layered
-                : project.ApplicationName;
+        return ApplicationProject.NameWithoutRole(assemblyName, project.Role)
+               ?? (project.Role == "Core" ? ApplicationProject.CoreLayerApplication(assemblyName) : null)
+               ?? project.ApplicationName;
     }
 
     // Core and the Core layers above it; project references keep the layers acyclic.

@@ -1,5 +1,40 @@
 ; Shipped analyzer releases
 
+## Release 0.20.0
+
+### Removed Rules
+
+ Rule ID   | Category | Severity | Notes
+-----------|----------|----------|------
+ PORTIA107 | Portia | Warning | Request scenarios were replaced by direct application dispatch.
+
+## Release 0.18.1
+
+### New Rules
+
+ Rule ID   | Category | Severity | Notes
+-----------|----------|----------|------
+ PORTIA034 | Portia | Error | Read-only request handlers cannot hold write dependencies.
+ PORTIA035 | Portia | Error | GET mappings require a read-only request or an explicit side-effect allowance.
+
+## Release 0.18.0
+
+### Removed Rules
+
+ Rule ID   | Category | Severity | Notes
+-----------|----------|----------|------
+ PORTIA025 | Portia | Error | Portia generates JSON metadata for every contract; no context registration exists to check.
+ PORTIA030 | Portia | Error | Portia JSON contexts no longer exist; applications need no context declarations.
+
+## Release 0.17.4
+
+### New Rules
+
+ Rule ID   | Category | Severity | Notes
+-----------|----------|----------|------
+ PORTIA215 | PortiaStructure | Warning | A host calls the hosting extensions of every Core layer it references.
+ PORTIA216 | PortiaStructure | Warning | A feature belongs to one Core project; layers do not split a feature.
+
 ## Release 0.15.1
 
 ### New Rules

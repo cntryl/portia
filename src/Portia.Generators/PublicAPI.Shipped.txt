@@ -2,12 +2,6 @@
 Cntryl.Portia.DomainEventCatalogGenerator
 Cntryl.Portia.DomainEventCatalogGenerator.DomainEventCatalogGenerator() -> void
 Cntryl.Portia.DomainEventCatalogGenerator.Initialize(Microsoft.CodeAnalysis.IncrementalGeneratorInitializationContext context) -> void
-Cntryl.Portia.JsonMetadataDiagnosticGenerator
-Cntryl.Portia.JsonMetadataDiagnosticGenerator.Initialize(Microsoft.CodeAnalysis.IncrementalGeneratorInitializationContext context) -> void
-Cntryl.Portia.JsonMetadataDiagnosticGenerator.JsonMetadataDiagnosticGenerator() -> void
-Cntryl.Portia.JsonRootMarkerGenerator
-Cntryl.Portia.JsonRootMarkerGenerator.Initialize(Microsoft.CodeAnalysis.IncrementalGeneratorInitializationContext context) -> void
-Cntryl.Portia.JsonRootMarkerGenerator.JsonRootMarkerGenerator() -> void
 Cntryl.Portia.PortiaServiceRegistrationGenerator
 Cntryl.Portia.PortiaServiceRegistrationGenerator.Initialize(Microsoft.CodeAnalysis.IncrementalGeneratorInitializationContext context) -> void
 Cntryl.Portia.PortiaServiceRegistrationGenerator.PortiaServiceRegistrationGenerator() -> void
@@ -24,14 +18,10 @@ Cntryl.Portia.RequestShapeDiagnosticsGenerator.Initialize(Microsoft.CodeAnalysis
 Cntryl.Portia.RequestShapeDiagnosticsGenerator.RequestShapeDiagnosticsGenerator() -> void
 Cntryl.Portia.ComponentPracticeAnalyzer
 Cntryl.Portia.ComponentPracticeAnalyzer.ComponentPracticeAnalyzer() -> void
-Cntryl.Portia.ScenarioObservationAnalyzer
-Cntryl.Portia.ScenarioObservationAnalyzer.ScenarioObservationAnalyzer() -> void
 override Cntryl.Portia.ComponentPracticeAnalyzer.Initialize(Microsoft.CodeAnalysis.Diagnostics.AnalysisContext! context) -> void
 override Cntryl.Portia.ComponentPracticeAnalyzer.SupportedDiagnostics.get -> System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.DiagnosticDescriptor!>
 override Cntryl.Portia.RequestActorAnalyzer.Initialize(Microsoft.CodeAnalysis.Diagnostics.AnalysisContext! context) -> void
 override Cntryl.Portia.RequestActorAnalyzer.SupportedDiagnostics.get -> System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.DiagnosticDescriptor!>
-override Cntryl.Portia.ScenarioObservationAnalyzer.Initialize(Microsoft.CodeAnalysis.Diagnostics.AnalysisContext! context) -> void
-override Cntryl.Portia.ScenarioObservationAnalyzer.SupportedDiagnostics.get -> System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.DiagnosticDescriptor!>
 Cntryl.Portia.ApplicationBoundaryAnalyzer
 Cntryl.Portia.ApplicationBoundaryAnalyzer.ApplicationBoundaryAnalyzer() -> void
 Cntryl.Portia.ApplicationContractAnalyzer
@@ -48,3 +38,18 @@ Cntryl.Portia.AggregateOnHandlerAnalyzer
 Cntryl.Portia.AggregateOnHandlerAnalyzer.AggregateOnHandlerAnalyzer() -> void
 override Cntryl.Portia.AggregateOnHandlerAnalyzer.Initialize(Microsoft.CodeAnalysis.Diagnostics.AnalysisContext! context) -> void
 override Cntryl.Portia.AggregateOnHandlerAnalyzer.SupportedDiagnostics.get -> System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.DiagnosticDescriptor!>
+Cntryl.Portia.FeatureNamespaceKeywordSuppressor
+Cntryl.Portia.FeatureNamespaceKeywordSuppressor.FeatureNamespaceKeywordSuppressor() -> void
+override Cntryl.Portia.FeatureNamespaceKeywordSuppressor.ReportSuppressions(Microsoft.CodeAnalysis.Diagnostics.SuppressionAnalysisContext context) -> void
+override Cntryl.Portia.FeatureNamespaceKeywordSuppressor.SupportedSuppressions.get -> System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.SuppressionDescriptor!>
+Cntryl.Portia.PortiaJsonMetadataGenerator
+Cntryl.Portia.PortiaJsonMetadataGenerator.Initialize(Microsoft.CodeAnalysis.IncrementalGeneratorInitializationContext context) -> void
+Cntryl.Portia.PortiaJsonMetadataGenerator.PortiaJsonMetadataGenerator() -> void
+Cntryl.Portia.JsonCallSuppressor
+Cntryl.Portia.JsonCallSuppressor.JsonCallSuppressor() -> void
+override Cntryl.Portia.JsonCallSuppressor.ReportSuppressions(Microsoft.CodeAnalysis.Diagnostics.SuppressionAnalysisContext context) -> void
+override Cntryl.Portia.JsonCallSuppressor.SupportedSuppressions.get -> System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.SuppressionDescriptor!>
+Cntryl.Portia.ReadOnlyRequestAnalyzer
+Cntryl.Portia.ReadOnlyRequestAnalyzer.ReadOnlyRequestAnalyzer() -> void
+override Cntryl.Portia.ReadOnlyRequestAnalyzer.Initialize(Microsoft.CodeAnalysis.Diagnostics.AnalysisContext! context) -> void
+override Cntryl.Portia.ReadOnlyRequestAnalyzer.SupportedDiagnostics.get -> System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.DiagnosticDescriptor!>

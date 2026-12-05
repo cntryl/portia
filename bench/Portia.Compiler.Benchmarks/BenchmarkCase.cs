@@ -18,8 +18,12 @@ sealed record CaseSpec(string Kind, string Operation, string Component = "all")
     public static CaseSpec[] All(string corpus = "core") => corpus switch
     {
         "core" => Core(),
-        "accounts" => [.. AccountsCapture.Projects.SelectMany(project => new[]
-            { new CaseSpec("accounts", "cold", project.ToLowerInvariant()), new CaseSpec("accounts", "body", project.ToLowerInvariant()) })],
+        "accounts" =>
+        [
+            .. AccountsCapture.Projects.Select(project => new CaseSpec("accounts", "cold", project.ToLowerInvariant())),
+            .. AccountsCapture.Projects.Where(project => project != "Common")
+                .Select(project => new CaseSpec("accounts", "body", project.ToLowerInvariant()))
+        ],
         _ => throw new ArgumentException("Corpus must be core or accounts.", nameof(corpus))
     };
 

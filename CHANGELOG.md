@@ -4,6 +4,40 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.20.1
+
+### Added
+
+- `AddBootstrap` runs scoped startup handlers under fleet ownership. A worker can run a single
+  global handler or one per active tenant. Assignments retry eligible transient failures, share the
+  worker admission limit, and log terminal failures while other work continues.
+- `AddPortiaProbes` and `MapPortiaProbes` expose startup, liveness, and readiness using the same
+  checks in API, MCP, and worker hosts. The Accounts example reports readiness after the required
+  opening is committed and its projection catches up.
+- `PortiaRetry.RunAsync` re-evaluates opted-in operations in fresh scopes after confirmed write
+  contention or a transient `Unavailable` failure, with bounded jittered backoff. A scope cleanup
+  failure preserves the original operation diagnostic, including an unknown commit.
+- `ApplicationFixture` provides in-memory queue publication, notice sends, remote requests, and
+  schedule definitions for broker-free tests.
+- `IFreshness<TQuery, TModel>` returns a projection model with sampled freshness for advisory reads.
+  `ProjectionFreshnessObserver` measures source progress from the checkpoint captured with the model
+  and verifies its last applied source event. Accounts demonstrates the capability on Fitz KV and
+  PostgreSQL projections.
+- Application structure diagnostics recognize the `Host.Api`, `Host.Mcp`, and `Host.Worker` project
+  layout. Accounts demonstrates the same `src/` and `test/` structure with the diagnostics enabled.
+- Accounts demonstrates one immutable ownership event per account and one posting per transaction.
+  The balance projector sums credits and debits, and the withdrawal command uses a fresh balance
+  as advisory preflight. The revised example uses a new `ledger` event scope and projection tables.
+
+### Changed
+
+- `PORTIA203` flags files in a feature's `Sources/` folder and directs teams to Core ports,
+  host adapters, projection repositories, or the type that owns a private helper.
+- Fitz setup registers portable storage and outbound transport defaults by capability. Register
+  an application implementation first to replace one. Use `IFitzClientAccessor` inside Fitz-specific
+  adapters in place of direct DI registrations for `IKvClient`, `IStreamClient`, and `IScheduleClient`.
+  Managed request workers can be enabled by transport.
+
 ## 0.20.0
 
 ### Added

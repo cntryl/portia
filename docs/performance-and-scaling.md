@@ -139,8 +139,9 @@ that product:
 - Each worker holds one event subscription per owned tenant realm. A subscribed workload passes
   only when woken, after a reconnect or overflow gap, or on its jittered `BackstopInterval` sweep
   (10 minutes by default); `PollInterval` applies only without a subscription.
-- A worker runs at most `PortiaWorkerOptions.MaxConcurrentPasses` passes at once (64 by default).
-  Woken passes are admitted before first passes, backstop sweeps and retries.
+- A worker shares `PortiaWorkerOptions.MaxConcurrentPasses` (64 by default) across processor passes,
+  journal acquisition, and bootstrap attempts. Woken passes are admitted before bootstrap,
+  first passes, backstop sweeps, and retries.
 - Status RPC endpoints are registered per shard, not per workload.
 - With the operational journal, an idle healthy workload does not acquire its journal document;
   it acquires before its first batch, or at once when the journal records failures, a block, an

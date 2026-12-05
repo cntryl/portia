@@ -11,7 +11,11 @@ It is not a second application model and does not route directly through Fitz or
 
 ## Declare tools with the application
 
-Tool declarations belong in the shared application setup beside their handlers:
+Declare the tools an MCP entry point exposes in its composition. The Accounts MCP host uses the
+same `GetAccount` request as the HTTP API and exposes it as an authenticated, read-only tool.
+[Accounts MCP entry point](../example/src/Portia.Accounts.Host.Mcp/Program.cs)
+
+Tool declarations can also be shared by multiple hosts that expose the same catalog.
 
 ```csharp
 return services.AddPortia()
@@ -203,6 +207,10 @@ provider is registered. `UseLocalDevelopmentActor()` is intentionally named and 
 single-user development convenience; production hosts use `UseActorProvider<TProvider>()`. Protocol
 frames use standard output; `AddMcpStdio()` routes the built-in console logger to standard error so
 hosting diagnostics cannot corrupt the protocol stream.
+
+Use [Portia host probes](application-setup.md#host-probes) for MCP deployments. HTTP hosts can
+map them alongside the MCP endpoint or on a management listener. Stdio hosts can evaluate the
+same probes in process with `PortiaProbes`.
 
 In the default stateless HTTP mode and over stdio, client cancellation flows through tools, resources,
 and prompts to the dispatched request. Portia disposes the operation scope when cancellation ends the

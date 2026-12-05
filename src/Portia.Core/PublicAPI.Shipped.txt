@@ -724,3 +724,18 @@ static Cntryl.Portia.ProcessorRepairStatus.operator !=(Cntryl.Portia.ProcessorRe
 static Cntryl.Portia.ProcessorRepairStatus.operator ==(Cntryl.Portia.ProcessorRepairStatus? left, Cntryl.Portia.ProcessorRepairStatus? right) -> bool
 Cntryl.Portia.IConditionalProjectionCheckpointStore
 Cntryl.Portia.IConditionalProjectionCheckpointStore.SaveAsync(Cntryl.Portia.CheckpointIdentity! identity, Cntryl.Portia.ProjectionCheckpoint expected, Cntryl.Portia.ProjectionCheckpoint checkpoint, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.ProcessorFailureException.CommitOutcomeUnknown.get -> bool
+Cntryl.Portia.RelationalProjectionStore
+Cntryl.Portia.RelationalProjectionStore.BatchIdentity.get -> Cntryl.Portia.CheckpointIdentity!
+Cntryl.Portia.RelationalProjectionStore.ExecuteBatchAsync(string! sql, System.Collections.Generic.IReadOnlyList<(string! Name, object? Value)>! parameters, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<int>
+Cntryl.Portia.RelationalProjectionStore.QueryBatchAsync<T>(string! sql, System.Collections.Generic.IReadOnlyList<(string! Name, object? Value)>! parameters, System.Func<System.Data.Common.DbDataReader!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<T>>! read, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<T>
+Cntryl.Portia.RelationalProjectionStore.BeginAsync(Cntryl.Portia.ProjectionBatchContext! context, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.IProjectionBatch!>
+Cntryl.Portia.RelationalProjectionStore.DataSource.get -> System.Data.Common.DbDataSource!
+Cntryl.Portia.RelationalProjectionStore.LoadCheckpointAsync(Cntryl.Portia.CheckpointIdentity! identity, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ProjectionCheckpoint>
+Cntryl.Portia.RelationalProjectionStore.RelationalProjectionStore(System.Data.Common.DbDataSource! dataSource, string! componentName, System.Data.IsolationLevel isolationLevel) -> void
+abstract Cntryl.Portia.RelationalProjectionStore.LockCheckpointAsync(System.Data.Common.DbTransaction! transaction, Cntryl.Portia.CheckpointIdentity! identity, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ProjectionCheckpoint>
+abstract Cntryl.Portia.RelationalProjectionStore.ReadCheckpointAsync(System.Data.Common.DbConnection! connection, Cntryl.Portia.CheckpointIdentity! identity, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ProjectionCheckpoint>
+abstract Cntryl.Portia.RelationalProjectionStore.WriteCheckpointAsync(System.Data.Common.DbTransaction! transaction, Cntryl.Portia.CheckpointIdentity! identity, Cntryl.Portia.ProjectionCheckpoint checkpoint, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<bool>
+Cntryl.Portia.ProjectionFreshnessObserver
+Cntryl.Portia.ProjectionFreshnessObserver.ObserveAsync<TModel>(Cntryl.Portia.CheckpointIdentity! identity, TModel model, Cntryl.Portia.ProjectionCheckpoint checkpoint, Cntryl.Portia.DomainEventPosition? source, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ProjectionObservation<TModel>!>
+Cntryl.Portia.ProjectionFreshnessObserver.ProjectionFreshnessObserver(Cntryl.Portia.IDomainEventReader? reader = null, Cntryl.Portia.IDomainEventProgressReader? progressReader = null) -> void

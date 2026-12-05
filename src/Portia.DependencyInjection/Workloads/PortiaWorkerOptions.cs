@@ -1,12 +1,11 @@
 namespace Cntryl.Portia;
 
-/// <summary>Worker-wide limits shared by every hosted projector and reactor in one process.</summary>
+/// <summary>Worker-wide limits shared by hosted projectors, reactors, and bootstrap handlers.</summary>
 public sealed class PortiaWorkerOptions
 {
     /// <summary>
-    ///     Gets or sets the most workload passes this worker runs at once; defaults to 64. A pass reads its
-    ///     source and checkpoint and commits its batches. Waiting for a wakeup, a retry delay, or a repair
-    ///     holds no permit, so the limit bounds broker traffic without bounding how many workloads are owned.
+    ///     Gets or sets the concurrent worker limit for bootstrap attempts, processor passes, and journal acquisition
+    ///     attempts. The default is 64. Waiting for a wakeup, retry, or repair holds no permit.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The value is less than one.</exception>
     public int MaxConcurrentPasses
