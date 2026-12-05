@@ -150,6 +150,7 @@ using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
 {
     using var pending = await client.GetAsync("/readyz");
     using var blocked = await client.GetAsync("/external-contract");
+
     if (pending.StatusCode != HttpStatusCode.ServiceUnavailable || blocked.StatusCode != HttpStatusCode.ServiceUnavailable)
         throw new InvalidOperationException("The packed native API admitted work before its dependency was ready.");
 
