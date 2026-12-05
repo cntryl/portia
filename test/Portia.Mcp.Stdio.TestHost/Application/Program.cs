@@ -152,6 +152,12 @@ if (args.Contains("--qualification", StringComparer.Ordinal))
 }
 
 var application = builder.Services.AddPortia().AddRequestHandler<StdioGreetingHandler>();
+if (args.Contains("--wait-for-dependency", StringComparer.Ordinal))
+{
+    _ = builder.Services.AddSingleton(new StdioDependencyFile(args[Array.IndexOf(args, "--wait-for-dependency") + 1]));
+    _ = application.RequireDependency<StdioDependencyCheck>("test-dependency");
+}
+
 if (args.Contains("--resource-only", StringComparer.Ordinal))
 {
     _ = application.AddMcpResource<StdioGreeting, string>("greetings://stdio/{name}",
@@ -183,6 +189,15 @@ await builder.Build().RunAsync();
 
 namespace Cntryl.Portia
 {
+    sealed record StdioDependencyFile(string Path);
+
+    sealed class StdioDependencyCheck(StdioDependencyFile signal) : IStartupDependency
+    {
+        public ValueTask<StartupDependencyStatus> CheckAsync(CancellationToken ct) =>
+            ValueTask.FromResult(File.Exists(signal.Path)
+                ? StartupDependencyStatus.Ready : StartupDependencyStatus.TemporarilyUnavailable);
+    }
+
     sealed class QualificationActorProvider : IMcpActorProvider
     {
         public ValueTask<ClaimsPrincipal> GetActorAsync(CancellationToken ct = default) =>

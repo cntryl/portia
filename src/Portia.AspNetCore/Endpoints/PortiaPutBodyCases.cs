@@ -99,6 +99,7 @@ public abstract class PortiaPutBodyCasesBase : IEndpointConventionBuilder
         RequestDelegate handler = DispatchAsync;
         _endpoint = app.MapMethods(pattern, [HttpMethods.Put], handler).WithMetadata(handler.Method)
             .WithName(operationId);
+        PortiaHttpBinding.ApplyStartupAdmission(_endpoint);
         _endpoint.Add(endpoint =>
         {
             if (_cases.Count == 0)

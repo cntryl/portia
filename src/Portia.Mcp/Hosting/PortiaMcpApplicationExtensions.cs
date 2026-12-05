@@ -8,6 +8,8 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging.Console;
+using Microsoft.Extensions.Options;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace Cntryl.Portia;
@@ -265,7 +267,13 @@ public static class PortiaMcpApplicationExtensions
 
         application.Services.Configure<ConsoleLoggerOptions>(options =>
             options.LogToStandardErrorThreshold = LogLevel.Trace);
-        var server = application.Services.AddMcpServer().WithStdioServerTransport();
+        var server = application.Services.AddMcpServer();
+        application.Services.AddSingleton<ITransport>(static provider => new StdioServerTransport(
+            provider.GetRequiredService<IOptions<McpServerOptions>>().Value, provider.GetService<ILoggerFactory>()));
+        application.Services.TryAddSingleton(static provider => McpServer.Create(
+            provider.GetRequiredService<ITransport>(), provider.GetRequiredService<IOptions<McpServerOptions>>().Value,
+            provider.GetService<ILoggerFactory>(), provider));
+        application.Services.AddHostedService<PortiaMcpStdioService>();
         McpPrimitiveHandlers.Attach(server, application.Services);
         McpPrimitiveHandlers.MarkTransportActivated(application.Services, "AddMcpStdio");
         return application;

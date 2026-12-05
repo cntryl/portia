@@ -2,7 +2,6 @@ using System.Diagnostics.CodeAnalysis;
 using Cntryl.Cassie.Connection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Hosting;
 
 namespace Cntryl.Portia;
 
@@ -75,7 +74,9 @@ public static class CassiePortiaBuilderExtensions
         builder.Services.AddSingleton(sp =>
             new CassieProjectionDatabase(sp.GetRequiredService<CassieDataSource>(), checkpointTable, writePolicy));
         builder.Services.TryAddSingleton<CassieSchemaInitializationCoordinator>();
-        builder.Services.AddSingleton<IHostedService, CassieProjectionStartup>();
+        builder.RequireProviderDependency<CassieStartupDependency>("cassie", new StartupDependencySetup(
+            PrepareAsync: CassieStartupDependency.PrepareAsync,
+            InitializeAsync: CassieSchemaInitialization.InitializeCassieSchemasAsync));
         return builder;
     }
 

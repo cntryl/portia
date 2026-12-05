@@ -72,13 +72,12 @@ Configuration can come from appsettings or normal .NET environment overrides:
 {
   "Fitz": {
     "Endpoint": "ws://localhost:4090/ws",
-    "ApplicationName": "accounts",
-    "StartupTimeoutSeconds": 15
+    "ApplicationName": "accounts"
   }
 }
 ```
 
-`Fitz__Endpoint`, `Fitz__StartupTimeoutSeconds`, and optionally `Fitz__Token` are the
+`Fitz__Endpoint`, `Fitz__ApplicationName`, and optionally `Fitz__Token` are the
 corresponding environment names. The backend token authenticates the Fitz connection;
 `IRequestActorValidator` separately validates the actor carried by a delivered request.
 For rotating backend credentials, use the overload accepting Fitz's `ClientConfig`
@@ -217,45 +216,65 @@ transformers without making an unavailable specification fatal to application bo
 endpoints do not participate. A composition that fails is not cached, so the collision is reported
 on every request until it is resolved.
 
-## Host probes
+## Host startup and probes
 
-Register probes through the same API on an ASP.NET Core or generic .NET host. Add standard
-`IHealthCheck` implementations for conditions the whole host requires before accepting work.
+Compose the API, MCP, and worker normally. Hosts can launch before Fitz or Cassie. HTTP listeners
+bind first so the load balancer can reach the probes while Portia waits. An otherwise-authorized
+request to a Portia API or MCP HTTP endpoint receives `503` before dispatch or session creation.
+Workers wait before registering RPC, ensuring schedules, acquiring leases, or starting workloads.
+MCP stdio waits before accepting protocol input and writes startup diagnostics to stderr.
 
 ```csharp
 builder.Services.AddPortiaProbes()
     .AddReadinessCheck<SystemAccessReady>("system-access");
 
-// On a web host or an explicit management HTTP listener.
-app.MapPortiaProbes().AllowAnonymous();
+// On an API, MCP HTTP host, or worker with a management HTTP listener.
+app.MapPortiaProbes(readinessPath: "/healthz").AllowAnonymous();
 ```
 
 | Path | Healthy when |
 | --- | --- |
-| `/startupz` | The host has completed its local startup. This stays healthy for the life of the process. |
-| `/livez` | The process can answer the probe, including while it drains or a dependency recovers. |
-| `/readyz` | Startup has completed, the host is accepting work, and every registered readiness check is healthy. |
+| `/startupz` | Host startup has completed. This stays healthy for the life of the process. |
+| `/livez` | The process can answer the probe, including during provider outages and drain. |
+| `/healthz` | Startup has completed and each required dependency and readiness check is healthy. |
 
-Both GET and HEAD return 200 or 503 with an empty body and `Cache-Control: no-store`. The
-returned endpoint builder supports ordinary ASP.NET Core conventions, including host restrictions
-and authorization. Call `AllowAnonymous()` when the management network uses unauthenticated
-probes. Readiness checks use .NET's cancellation-based timeout, five seconds by default per
-check. Readiness stops evaluating dependencies when the host drains. Ordinary diagnostic
-health checks can be registered separately with `AddHealthChecks()`.
+GET and HEAD return 200 or 503 with an empty body and `Cache-Control: no-store`. The default
+readiness path is `/readyz`. Apply ASP.NET Core endpoint conventions to restrict probe access.
+Use `AllowAnonymous()` when the load balancer sends unauthenticated probes. Custom health handlers
+can call `PortiaProbes.CheckAsync(PortiaProbeKind.Readiness, ct)` and keep their response format.
 
-Workers and stdio MCP hosts can resolve `PortiaProbes` and call
-`CheckAsync(PortiaProbeKind.Readiness, ct)` for the same verdict in process. A worker deployed
-with Kubernetes HTTP probes can host `AddWorkers()` in a slim web host and map the same routes
-on its management listener. Probe reporting and application admission are separate. For a
-specific operation, reuse the scoped business check in its request guard or authorizer. A
-consumer that waits on a prerequisite should check it before reserving broker work.
+`AddFitz()` and `AddCassie()` declare requirements named `fitz` and `cassie`. Fitz checks its
+authenticated SDK connection and its coordination connection where required. Cassie runs
+`SELECT 1` and initializes its schema before admitting work. Portia retries transient failures
+in the built-in metadata step within the startup budget. An application schema callback runs once
+during hosted startup and its failure stops startup. Borrowed Fitz clients must be connected by
+their owner.
 
-Bootstrap can establish a host-wide prerequisite in the background while probes report
-progress. The check can verify its committed outcome and any read model callers need.
-Tenant-specific requirements belong on the affected operations so healthy tenants can continue
-using the host. Probe endpoints become reachable when their HTTP
-listener starts. In particular, a managed Fitz connection can delay host startup while it
-waits for the broker.
+```csharp
+var portia = builder.Services.AddPortia();
+portia.RequireDependency<PartnerApiCheck>("partner-api");
+
+builder.Services.Configure<PortiaStartupOptions>(options =>
+{
+    options.Timeout = TimeSpan.FromSeconds(60);
+    options.CheckTimeout = TimeSpan.FromSeconds(5);
+});
+```
+
+Implement `IStartupDependency.CheckAsync(ct)` as one cancellable attempt using scoped DI.
+Return `Ready`, `TemporarilyUnavailable`, or `PermanentlyFailed`. Every requirement must report
+ready in the same pass. Portia retries temporary failures with capped jitter, stops immediately on
+permanent failures, and reports pending names when the budget expires. An attempt that outlives its
+timeout keeps its scope and cannot overlap another attempt for that requirement.
+
+Use `RequireDependency<MyFitzCheck>("fitz")` to replace the default Fitz check in either
+registration order. `RemoveRequiredDependency("fitz")` also skips Portia's automatic provider
+setup. The application then owns connecting or initializing the provider before it can be used.
+
+Use the normal `AddWorkers()` setup for workers. After startup, readiness rechecks required
+dependencies and runs ordinary `AddReadinessCheck()` registrations. An ordinary readiness check
+can wait for a committed bootstrap outcome or projection without blocking the worker that produces
+it. Tenant-specific conditions belong in the affected operation's guard or authorizer.
 
 ## Worker deployment
 

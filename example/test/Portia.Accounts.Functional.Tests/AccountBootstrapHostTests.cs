@@ -54,7 +54,7 @@ public sealed class AccountBootstrapHostTests(PortiaXunitFixture fixture, FitzTe
 
         async ValueTask<HttpStatusCode> ReadinessStatusAsync(CancellationToken token)
         {
-            using var response = await http.GetAsync("/readyz", token);
+            using var response = await http.GetAsync("/healthz", token);
             return response.StatusCode;
         }
     }

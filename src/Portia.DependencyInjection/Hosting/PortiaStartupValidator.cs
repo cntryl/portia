@@ -15,7 +15,8 @@ sealed class PortiaStartupValidator(
     RequestRegistry requests,
     PortiaStartupValidationRegistry validations,
     IServiceProviderIsService available,
-    PortiaBuilder builder) : IHostedService
+    PortiaBuilder builder,
+    PortiaDependencyStartup startup) : IHostedLifecycleService
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
@@ -74,6 +75,11 @@ sealed class PortiaStartupValidator(
 
         return Task.CompletedTask;
     }
+
+    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StartedAsync(CancellationToken cancellationToken) => startup.RunOrJoinAsync(cancellationToken);
+    public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

@@ -39,6 +39,7 @@ public static class AccountsApplication
 
         var tenant = new TenantId(configured);
         var application = services.AddPortia().AddAccountsFeature(tenant, configuration).AddTransactionsFeature();
+        services.Configure<PortiaStartupOptions>(configuration.GetSection("Portia:Startup"));
         var probes = services.AddPortiaProbes();
 
         _ = configuration["Accounts:ProjectionProvider"] switch

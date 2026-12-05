@@ -101,3 +101,17 @@ Cntryl.Portia.PortiaRetryOptions.PortiaRetryOptions() -> void
 static Cntryl.Portia.PortiaRetry.RunAsync(System.IServiceProvider! services, System.Func<System.IServiceProvider!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! work, Cntryl.Portia.PortiaRetryOptions? options = null, System.TimeProvider? timeProvider = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
 static Cntryl.Portia.PortiaRetry.RunAsync<T>(System.IServiceProvider! services, System.Func<System.IServiceProvider!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<T>>>! work, Cntryl.Portia.PortiaRetryOptions? options = null, System.TimeProvider? timeProvider = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<T>>
 Cntryl.Portia.PortiaBuilder.AddBootstrap<THandler>(string! name, Cntryl.Portia.WorkloadScope scope = Cntryl.Portia.WorkloadScope.Global) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.IStartupDependency
+Cntryl.Portia.IStartupDependency.CheckAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.StartupDependencyStatus>
+Cntryl.Portia.PortiaBuilder.RemoveRequiredDependency(string! name) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.RequireDependency<TCheck>(string! name) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaStartupOptions
+Cntryl.Portia.PortiaStartupOptions.CheckTimeout.get -> System.TimeSpan
+Cntryl.Portia.PortiaStartupOptions.CheckTimeout.set -> void
+Cntryl.Portia.PortiaStartupOptions.PortiaStartupOptions() -> void
+Cntryl.Portia.PortiaStartupOptions.Timeout.get -> System.TimeSpan
+Cntryl.Portia.PortiaStartupOptions.Timeout.set -> void
+Cntryl.Portia.StartupDependencyStatus
+Cntryl.Portia.StartupDependencyStatus.PermanentlyFailed = 2 -> Cntryl.Portia.StartupDependencyStatus
+Cntryl.Portia.StartupDependencyStatus.Ready = 1 -> Cntryl.Portia.StartupDependencyStatus
+Cntryl.Portia.StartupDependencyStatus.TemporarilyUnavailable = 0 -> Cntryl.Portia.StartupDependencyStatus

@@ -21,7 +21,7 @@ sealed class FitzApplicationWorkers(
     ILogger<FitzScheduledRequestConsumer>? scheduleLogger = null,
     ILogger<QueueRunner>? runnerLogger = null,
     ILogger<RequestNotificationRunner>? notificationLogger = null,
-    PortiaStartupValidationRegistry? validations = null,
+    PortiaDependencyStartup? startup = null,
     IEnumerable<BootstrapRegistration>? bootstraps = null)
     : BackgroundService, IHostedLifecycleService, IAsyncDisposable
 {
@@ -29,7 +29,6 @@ sealed class FitzApplicationWorkers(
     readonly ILogger<FitzApplicationWorkers>? _logger = logger;
     readonly IReadOnlyList<FitzWorkerDefinition> _workers = configuration.Workers;
     readonly WorkloadRegistration[] _workloads = [.. workloads];
-    bool _deferredStart;
     IAsyncDisposable? _rpc;
     int _stopRequested;
 
@@ -96,14 +95,8 @@ sealed class FitzApplicationWorkers(
         // Also validate for callers that start the hosted service directly.
         await StartingAsync(cancellationToken).ConfigureAwait(false);
 
-        if (validations?.HasPendingEndpointValidations is true)
-        {
-            _deferredStart = true;
-            return;
-        }
-
-
-        await StartWorkersAsync(cancellationToken).ConfigureAwait(false);
+        if (startup is null)
+            await StartWorkersAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public override async Task StopAsync(CancellationToken cancellationToken)
@@ -124,12 +117,13 @@ sealed class FitzApplicationWorkers(
 
     public async Task StartedAsync(CancellationToken cancellationToken)
     {
-        if (!_deferredStart)
+        if (startup is null)
             return;
 
-        _deferredStart = false;
-        await validations!.WaitForEndpointValidationsAsync(cancellationToken).ConfigureAwait(false);
-        await StartWorkersAsync(cancellationToken).ConfigureAwait(false);
+        await startup.RunOrJoinAsync(cancellationToken).ConfigureAwait(false);
+
+        if (startup.IsAcceptingWork)
+            await StartWorkersAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
@@ -140,8 +134,6 @@ sealed class FitzApplicationWorkers(
         // A stop that arrived while a deferred start waited must not be followed by workers.
         if (Volatile.Read(ref _stopRequested) != 0)
             return;
-
-        await connection.StartAsync(cancellationToken).ConfigureAwait(false);
 
         try
         {

@@ -13,6 +13,58 @@ namespace Cntryl.Portia.Tests;
 public sealed class McpScenarioTests
 {
     [Fact]
+    public async Task ShouldWaitToStartSessionGivenRequiredDependencyIsPending()
+    {
+        // Arrange
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        var ready = Path.Combine(Path.GetTempPath(), $"portia-mcp-ready-{Guid.NewGuid():N}");
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var messages = 0;
+        var options = new StdioClientTransportOptions
+        {
+            Command = "dotnet",
+            Arguments = [StdioTestHost.AssemblyPath, "--wait-for-dependency", ready],
+            Name = "Portia stdio startup dependency",
+            StandardErrorLines = line =>
+            {
+                if (line.Contains("Waiting for startup dependencies", StringComparison.Ordinal) &&
+                    Interlocked.Increment(ref messages) == 2)
+                {
+                    waiting.TrySetResult();
+                }
+            }
+        };
+
+        // Act
+        McpScenario? session = null;
+        bool completedWhileWaiting;
+
+        try
+        {
+            var connecting = McpScenario.ConnectStdioAsync(options, ct).AsTask();
+            _ = await Task.WhenAny(waiting.Task, connecting).WaitAsync(ct);
+            completedWhileWaiting = connecting.IsCompleted;
+            await File.WriteAllTextAsync(ready, "ready", ct);
+            session = await connecting;
+            _ = await session.ListTools(ct).ExpectExactly("stdio.greetings.read");
+        }
+        finally
+        {
+            if (session is not null)
+                await session.DisposeAsync();
+
+            File.Delete(ready);
+        }
+
+        // Assert
+
+        Assert.False(completedWhileWaiting);
+        Assert.True(waiting.Task.IsCompletedSuccessfully);
+    }
+
+    [Fact]
     public async Task ShouldTerminateStdioChildGivenScenarioDisposal()
     {
         // Arrange

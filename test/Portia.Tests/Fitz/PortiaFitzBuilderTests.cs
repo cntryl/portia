@@ -109,23 +109,26 @@ public sealed class PortiaFitzBuilderTests
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
         _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Queue]));
         await using var client = new FitzClient(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")));
-        _ = application.UseFitzClient(client, fitz => _ = fitz.AddQueueWorkers()).AddWorkers();
+        _ = application.UseFitzClient(client, fitz => _ = fitz.AddQueueWorkers())
+            .RemoveRequiredDependency("fitz").AddWorkers();
         await using var provider = services.BuildServiceProvider();
 
-        // Act
         var validation = provider.GetRequiredService<PortiaStartupValidationRegistry>().BeginEndpointValidation();
+        var worker = provider.GetServices<IHostedService>().OfType<FitzApplicationWorkers>().Single();
+        var ct = TestContext.Current.CancellationToken;
+        await worker.StartAsync(ct);
+
+        // Act
+        var starting = worker.StartedAsync(ct);
+        var activeBeforeValidation = worker.ExecuteTask is not null;
+        validation.Complete();
+        await starting.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        var activeAfterValidation = worker.ExecuteTask is not null;
+        await worker.StopAsync(ct);
 
         // Assert
-        var worker = Assert.IsType<FitzApplicationWorkers>(
-            Assert.Single(provider.GetServices<IHostedService>(), service => service is FitzApplicationWorkers));
-
-        await worker.StartAsync(TestContext.Current.CancellationToken);
-
-        Assert.Null(worker.ExecuteTask);
-        validation.Complete();
-        await worker.StartedAsync(TestContext.Current.CancellationToken);
-        Assert.NotNull(worker.ExecuteTask);
-        await worker.StopAsync(TestContext.Current.CancellationToken);
+        Assert.False(activeBeforeValidation);
+        Assert.True(activeAfterValidation);
     }
 
     /// <summary>A worker stopped while its deferred start waits for validation must not start afterwards.</summary>
@@ -140,7 +143,8 @@ public sealed class PortiaFitzBuilderTests
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
         _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Queue]));
         await using var client = new FitzClient(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")));
-        _ = application.UseFitzClient(client, fitz => _ = fitz.AddQueueWorkers()).AddWorkers();
+        _ = application.UseFitzClient(client, fitz => _ = fitz.AddQueueWorkers())
+            .RemoveRequiredDependency("fitz").AddWorkers();
         await using var provider = services.BuildServiceProvider();
         var validation = provider.GetRequiredService<PortiaStartupValidationRegistry>().BeginEndpointValidation();
         var worker = Assert.IsType<FitzApplicationWorkers>(

@@ -39,7 +39,7 @@ public sealed class FitzCombinedWorkerFailureTests(FitzBrokerFixture broker)
             _ = configuration.AddNoticeWorkers();
 
         await using var provider = services.BuildServiceProvider();
-        await using var connection = new FitzApplicationConnection(client, false, TimeSpan.FromSeconds(5));
+        await using var connection = new FitzApplicationConnection(client, false);
         var worker = new FitzApplicationWorkers(connection, configuration,
             provider.GetRequiredService<IServiceScopeFactory>(),
             provider.GetRequiredService<IServiceProviderIsService>(), [], catalog, serializer);

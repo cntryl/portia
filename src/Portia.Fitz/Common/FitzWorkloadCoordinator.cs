@@ -14,7 +14,6 @@ sealed class FitzWorkloadCoordinator(
         CancellationToken ct = default
     )
     {
-        await connection.StartAsync(ct).ConfigureAwait(false);
         var options = configuration.Fleet ?? new FleetRunOptions
         { MembershipSelector = "lease://portia/portia-members/*" };
         await new ShardedWorkloadCoordinator(new FitzPartitionLeaseCompetitor(connection.Coordination.Lease),

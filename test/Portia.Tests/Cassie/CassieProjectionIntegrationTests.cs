@@ -218,6 +218,7 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
 
         try
         {
+            await provider.GetRequiredService<PortiaDependencyStartup>().RunOrJoinAsync(TestContext.Current.CancellationToken);
             await worker.StartAsync(TestContext.Current.CancellationToken);
 
             if (transient)
@@ -296,19 +297,13 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
             _ = services.AddPortia().AddCassie(database.Source.ConnectionString, table);
             await using var provider = services.BuildServiceProvider();
 
-            var error = await Assert.ThrowsAsync<NotSupportedException>(async () =>
-            {
-                foreach (var hosted in provider.GetServices<IHostedService>())
-                {
-                    if (hosted is IHostedLifecycleService lifecycle)
-                        await lifecycle.StartingAsync(TestContext.Current.CancellationToken);
+            var startup = provider.GetRequiredService<PortiaDependencyStartup>();
+            var error = await Record.ExceptionAsync(() => startup.RunOrJoinAsync(TestContext.Current.CancellationToken));
 
-                    await hosted.StartAsync(TestContext.Current.CancellationToken);
-                }
-            });
-
-            Assert.Contains(table, error.Message, StringComparison.Ordinal);
-            Assert.False(error.Message.Contains("drop", StringComparison.OrdinalIgnoreCase));
+            var failure = Assert.IsType<InvalidOperationException>(error);
+            Assert.Contains("cassie", failure.Message, StringComparison.Ordinal);
+            Assert.Contains(nameof(NotSupportedException), failure.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("drop", failure.Message, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {

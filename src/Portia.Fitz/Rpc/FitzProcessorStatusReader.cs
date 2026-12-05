@@ -10,15 +10,20 @@ sealed class FitzProcessorStatusReader(
     RequestTransportCatalog catalog,
     Func<string> application,
     ILogger<FitzProcessorStatusReader>? logger,
-    TimeProvider clock) : BackgroundService
+    TimeProvider clock,
+    PortiaDependencyStartup startup) : BackgroundService
 {
-    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
-        FitzApplicationWorkers.RetryAsync(nameof(FitzProcessorStatusReader), ServeAsync, TimeSpan.FromSeconds(1),
-            clock, logger, stoppingToken);
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (await startup.WaitForAdmissionAsync(stoppingToken).ConfigureAwait(false))
+        {
+            await FitzApplicationWorkers.RetryAsync(nameof(FitzProcessorStatusReader), ServeAsync, TimeSpan.FromSeconds(1),
+                clock, logger, stoppingToken).ConfigureAwait(false);
+        }
+    }
 
     async Task ServeAsync(CancellationToken ct)
     {
-        await connection.StartAsync(ct).ConfigureAwait(false);
         var route = FitzProcessorStatusRoutes.ReaderRoute(application());
         await using var reader = await new FitzRpcRequestServer(connection.Client.Rpc, scopes, catalog)
             .RegisterAsync<GetProcessorStatus, ProcessorStatus>(route,

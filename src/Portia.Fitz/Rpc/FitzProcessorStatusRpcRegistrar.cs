@@ -15,7 +15,6 @@ sealed class FitzProcessorStatusRpcRegistrar(
 {
     // One native endpoint per shard route, shared by the workloads this worker runs in that shard.
     readonly ConcurrentDictionary<string, ShardEndpoint> _endpoints = new(StringComparer.Ordinal);
-    readonly Func<CancellationToken, Task> _connect = static _ => Task.CompletedTask;
     readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
     readonly ConcurrentDictionary<string, RpcWorkerRegistration> _withdrawals = new(StringComparer.Ordinal);
     readonly CancellationTokenSource _cleanupLifetime = new();
@@ -33,15 +32,15 @@ sealed class FitzProcessorStatusRpcRegistrar(
         TimeProvider? timeProvider = null,
         Func<int>? shardCount = null
     )
-        : this(connection.Client.Rpc, scopes, catalog, application, logger, timeProvider, shardCount) =>
-        _connect = connection.StartAsync;
+        : this(connection.Client.Rpc, scopes, catalog, application, logger, timeProvider, shardCount)
+    {
+    }
 
     public async ValueTask<IAsyncDisposable> RegisterAsync(WorkloadIdentity workload, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(workload);
         lock (_cleanupGate)
             ObjectDisposedException.ThrowIf(_disposed, this);
-        await _connect(ct).ConfigureAwait(false);
         var route = FitzProcessorStatusRoutes.Route(application(), workload,
             shardCount?.Invoke() ?? FleetRunOptions.DefaultShardCount);
         var endpoint = _endpoints.GetOrAdd(route, static key => new ShardEndpoint(key));

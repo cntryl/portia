@@ -4,6 +4,27 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.20.2
+
+### Added
+
+- Portia HTTP and MCP bind before waiting for required infrastructure. Readiness and authorized
+  application routes return `503` during startup, while liveness remains reachable. The same
+  process admits work when its dependencies recover within the startup budget.
+- `RequireDependency<TCheck>(name)`, `RemoveRequiredDependency(name)`, and `PortiaStartupOptions`
+  configure scoped checks and provider startup for APIs, workers, and MCP stdio. Fitz and Cassie
+  supply defaults. Replacing a check keeps provider setup. Removing the requirement transfers
+  setup ownership to the application.
+
+### Changed
+
+- `MapPortiaProbes(readinessPath: "/healthz")` selects the readiness route. The default remains
+  `/readyz`. Accounts API and MCP HTTP expose anonymous `/healthz` for load balancers.
+- `PortiaStartupOptions` replaces Fitz-specific startup timeouts. Cassie retries its built-in
+  metadata initialization on transient failures, then runs application schema callbacks once.
+- After startup, readiness rechecks required dependencies alongside ordinary health checks.
+  Bootstrap and other worker workloads can run while ordinary readiness checks wait for their outcomes.
+
 ## 0.20.1
 
 ### Added

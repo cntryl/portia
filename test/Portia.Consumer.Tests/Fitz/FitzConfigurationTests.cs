@@ -48,44 +48,6 @@ public sealed class FitzConfigurationTests
     }
 
     [Theory]
-    [InlineData("soon")]
-    [InlineData("0")]
-    [InlineData("-1")]
-    [InlineData("3601")]
-    [InlineData("NaN")]
-    [InlineData("Infinity")]
-    public void ShouldRejectStartupTimeoutGivenNonPositiveNonFiniteOrOverAnHour(string seconds)
-    {
-        // Arrange
-        var services = new ServiceCollection();
-
-        // Act
-        var error = Record.Exception(() => services.AddPortia().AddFitz(
-            Configuration(("Endpoint", "ws://127.0.0.1:4090/ws"), ("StartupTimeoutSeconds", seconds))));
-
-        // Assert
-        var invalid = Assert.IsType<ArgumentException>(error);
-        Assert.Contains("between zero and 3600 seconds", invalid.Message, StringComparison.Ordinal);
-    }
-
-    [Theory]
-    [InlineData("0.5")]
-    [InlineData("30")]
-    [InlineData("3600")]
-    public void ShouldAcceptStartupTimeoutGivenPositiveValueWithinAnHour(string seconds)
-    {
-        // Arrange
-        var services = new ServiceCollection();
-
-        // Act
-        _ = services.AddPortia().AddFitz(
-            Configuration(("Endpoint", "ws://127.0.0.1:4090/ws"), ("StartupTimeoutSeconds", seconds)));
-
-        // Assert
-        Assert.Contains(services, item => item.ServiceType.Name == "FitzApplicationConnection");
-    }
-
-    [Theory]
     [InlineData("")]
     [InlineData("   ")]
     [InlineData("two words")]

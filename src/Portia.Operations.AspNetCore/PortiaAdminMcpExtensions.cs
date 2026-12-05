@@ -72,11 +72,9 @@ public static class PortiaAdminMcpExtensions
         {
             if (endpoint.RequestDelegate is { } next)
             {
-                endpoint.RequestDelegate = context => OperatorAccessFailure(context) is { } denied
+                endpoint.RequestDelegate = context => RejectAdministrativeRequest(context) is { } denied
                     ? denied.ExecuteAsync(context)
-                    : RejectOrigin(context)
-                        ? Results.StatusCode(StatusCodes.Status403Forbidden).ExecuteAsync(context)
-                        : next(context);
+                    : next(context);
             }
         });
         return builder;
@@ -113,11 +111,8 @@ public static class PortiaAdminMcpExtensions
 
     static async Task<IResult> ApproveAsync(HttpContext context, Guid planId, bool revoke)
     {
-        if (OperatorAccessFailure(context) is { } denied)
+        if (RejectAdministrativeRequest(context) is { } denied)
             return denied;
-
-        if (RejectOrigin(context))
-            return Results.StatusCode(StatusCodes.Status403Forbidden);
 
         try
         {
@@ -154,6 +149,21 @@ public static class PortiaAdminMcpExtensions
         {
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         }
+    }
+
+    static IResult? RejectAdministrativeRequest(HttpContext context)
+    {
+        if (OperatorAccessFailure(context) is { } denied)
+            return denied;
+
+        if (RejectOrigin(context))
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+        if (context.RequestServices.GetRequiredService<PortiaDependencyStartup>().IsAcceptingHttpWork)
+            return null;
+
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
     }
 
     static IResult? OperatorAccessFailure(HttpContext context)

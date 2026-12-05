@@ -12,11 +12,11 @@ namespace Cntryl.Portia;
 /// <typeparam name="TWorkload">The typed workload resolved inside each tenant scope.</typeparam>
 /// <param name="runner">The tenant lifecycle runner.</param>
 /// <param name="scopeFactory">Creates one scope per active tenant.</param>
-/// <param name="validations">Delays work until configured HTTP endpoint validation completes.</param>
+/// <param name="startup">Waits for validated endpoints and required dependencies.</param>
 sealed class MultiTenantRunnerHostedService<TWorkload>(
     MultiTenantRunner runner,
     IServiceScopeFactory scopeFactory,
-    PortiaStartupValidationRegistry? validations = null) : BackgroundService
+    PortiaDependencyStartup? startup = null) : BackgroundService
     where TWorkload : class, ITenantWorkload
 {
     readonly MultiTenantRunner _runner = runner ?? throw new ArgumentNullException(nameof(runner));
@@ -24,8 +24,8 @@ sealed class MultiTenantRunnerHostedService<TWorkload>(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (validations is not null)
-            await validations.WaitForEndpointValidationsAsync(stoppingToken).ConfigureAwait(false);
+        if (startup is not null && !await startup.WaitForAdmissionAsync(stoppingToken).ConfigureAwait(false))
+            return;
 
         await _runner.RunAsync(RunTenantAsync, static (_, _) => Task.CompletedTask, stoppingToken)
             .ConfigureAwait(false);

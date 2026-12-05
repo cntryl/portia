@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
@@ -17,6 +18,70 @@ namespace Cntryl.Portia.Tests;
 public sealed class AdminMcpTests
 {
     const string AdministratorRole = "platform-operators";
+
+    [Fact]
+    public async Task ShouldGateAdministrativeRequestsGivenAnAuthorizedOperatorDuringStartup()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var gate = new AdminStartupGate();
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Configuration["PORTIA_SYSTEM_ADMIN_ROLE"] = AdministratorRole;
+        var store = new ApprovalStore();
+        builder.Services.AddSingleton(gate);
+        builder.Services.AddSingleton<IPortiaOperations>(PortiaOperations.Create(builder.Configuration, store,
+            new OperationalOptions(), new EmptyTopology(), new ApprovalPolicy(), null));
+        _ = builder.Services.AddPortia().RequireDependency<AdminStartupCheck>("operations").AddAdminMcpHttp();
+        await using var app = builder.Build();
+        app.Use((context, next) =>
+        {
+            var role = context.Request.Headers.ContainsKey("X-Operator") ? AdministratorRole : "application-user";
+            context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, role)], "test"));
+            return next(context);
+        });
+        app.MapPortiaAdminMcp().AllowAnonymous();
+        app.MapPortiaRepairApprovals().AllowAnonymous();
+        var approvalPath = $"/admin/repairs/{Guid.NewGuid()}/approve";
+        const string initial =
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}""";
+
+        // Act
+        var starting = app.StartAsync(ct);
+        await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        using var http = app.GetTestClient();
+        http.DefaultRequestHeaders.Accept.ParseAdd("application/json, text/event-stream");
+        using var input = new StringContent(initial, System.Text.Encoding.UTF8, "application/json");
+        using var invalidApproval = new StringContent("invalid-json", System.Text.Encoding.UTF8, "application/json");
+        using var denied = await http.PostAsync("/admin/mcp", input, ct);
+        http.DefaultRequestHeaders.Add("X-Operator", "true");
+        using var mcp = await http.PostAsync("/admin/mcp", input, ct);
+        using var approval = await http.PostAsync(approvalPath, invalidApproval, ct);
+        gate.Release.SetResult();
+        await starting.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, mcp.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, approval.StatusCode);
+        Assert.Empty(store.State.Approvals);
+    }
+
+    sealed class AdminStartupGate
+    {
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    sealed class AdminStartupCheck(AdminStartupGate gate) : IStartupDependency
+    {
+        public async ValueTask<StartupDependencyStatus> CheckAsync(CancellationToken ct)
+        {
+            gate.Entered.TrySetResult();
+            await gate.Release.Task.WaitAsync(ct);
+            return StartupDependencyStatus.Ready;
+        }
+    }
 
     [Theory]
     [InlineData("initialize")]

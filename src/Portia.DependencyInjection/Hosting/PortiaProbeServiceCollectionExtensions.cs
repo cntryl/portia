@@ -16,7 +16,8 @@ public static class PortiaProbeServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         services.TryAddSingleton(static provider => new PortiaProbes(
-            provider.GetRequiredService<IHostApplicationLifetime>(), provider.GetRequiredService<HealthCheckService>()));
+            provider.GetRequiredService<IHostApplicationLifetime>(), provider.GetRequiredService<HealthCheckService>(),
+            provider.GetService<PortiaDependencyStartup>()));
         return services.AddHealthChecks();
     }
 

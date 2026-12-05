@@ -28,11 +28,13 @@ public sealed class PortiaProbes
 
     readonly IHostApplicationLifetime _lifetime;
     readonly HealthCheckService _checks;
+    readonly PortiaDependencyStartup? _startup;
 
-    internal PortiaProbes(IHostApplicationLifetime lifetime, HealthCheckService checks)
+    internal PortiaProbes(IHostApplicationLifetime lifetime, HealthCheckService checks, PortiaDependencyStartup? startup)
     {
         _lifetime = lifetime;
         _checks = checks;
+        _startup = startup;
     }
 
     /// <summary>Evaluates a probe and returns its health report.</summary>
@@ -58,11 +60,37 @@ public sealed class PortiaProbes
             return Draining;
 
         if (!_lifetime.ApplicationStarted.IsCancellationRequested)
-            return Starting;
+            return _startup?.StartupReport() ?? Starting;
 
-        var report = await _checks.CheckHealthAsync(static registration => registration.Tags.Contains(ReadinessTag), ct)
-            .ConfigureAwait(false);
-        return _lifetime.ApplicationStopping.IsCancellationRequested ? Draining : report;
+        var ordinary = _checks.CheckHealthAsync(static registration => registration.Tags.Contains(ReadinessTag), ct);
+
+        if (_startup is null)
+        {
+            var report = await ordinary.ConfigureAwait(false);
+            return _lifetime.ApplicationStopping.IsCancellationRequested ? Draining : report;
+        }
+
+
+        var dependencies = _startup.CheckReadinessAsync(ct);
+        await Task.WhenAll(ordinary, dependencies).ConfigureAwait(false);
+
+        if (_lifetime.ApplicationStopping.IsCancellationRequested)
+            return Draining;
+
+
+        var entries = new Dictionary<string, HealthReportEntry>(ordinary.Result.Entries, StringComparer.Ordinal);
+
+        foreach (var entry in dependencies.Result.Entries)
+        {
+            var name = entry.Key;
+
+            while (!entries.TryAdd(name, entry.Value))
+                name = "dependency:" + name;
+        }
+
+        var elapsed = ordinary.Result.TotalDuration > dependencies.Result.TotalDuration
+            ? ordinary.Result.TotalDuration : dependencies.Result.TotalDuration;
+        return new HealthReport(entries, elapsed);
     }
 
     static HealthReport Unhealthy(string description) => new(

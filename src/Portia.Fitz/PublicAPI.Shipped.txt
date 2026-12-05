@@ -114,8 +114,8 @@ override Cntryl.Portia.FleetRunOptions.GetHashCode() -> int
 override Cntryl.Portia.FleetRunOptions.ToString() -> string!
 static Cntryl.Portia.FleetRunOptions.operator !=(Cntryl.Portia.FleetRunOptions? left, Cntryl.Portia.FleetRunOptions? right) -> bool
 static Cntryl.Portia.FleetRunOptions.operator ==(Cntryl.Portia.FleetRunOptions? left, Cntryl.Portia.FleetRunOptions? right) -> bool
-static Cntryl.Portia.PortiaFitzApplicationExtensions.AddFitz(this Cntryl.Portia.PortiaBuilder! application, Cntryl.Fitz.ClientConfig! configuration, System.Action<Cntryl.Portia.PortiaFitzBuilder!>! configure, System.TimeSpan? startupTimeout = null) -> Cntryl.Portia.PortiaBuilder!
-static Cntryl.Portia.PortiaFitzApplicationExtensions.AddFitz(this Cntryl.Portia.PortiaBuilder! application, Cntryl.Fitz.ClientConfig! configuration, System.TimeSpan? startupTimeout = null) -> Cntryl.Portia.PortiaBuilder!
+static Cntryl.Portia.PortiaFitzApplicationExtensions.AddFitz(this Cntryl.Portia.PortiaBuilder! application, Cntryl.Fitz.ClientConfig! configuration, System.Action<Cntryl.Portia.PortiaFitzBuilder!>! configure) -> Cntryl.Portia.PortiaBuilder!
+static Cntryl.Portia.PortiaFitzApplicationExtensions.AddFitz(this Cntryl.Portia.PortiaBuilder! application, Cntryl.Fitz.ClientConfig! configuration) -> Cntryl.Portia.PortiaBuilder!
 static Cntryl.Portia.PortiaFitzApplicationExtensions.AddFitz(this Cntryl.Portia.PortiaBuilder! application, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Cntryl.Portia.PortiaBuilder!
 static Cntryl.Portia.PortiaFitzApplicationExtensions.AddFitz(this Cntryl.Portia.PortiaBuilder! application, Microsoft.Extensions.Configuration.IConfiguration! configuration, System.Action<Cntryl.Portia.PortiaFitzBuilder!>! configure) -> Cntryl.Portia.PortiaBuilder!
 static Cntryl.Portia.PortiaFitzApplicationExtensions.UseFitzClient(this Cntryl.Portia.PortiaBuilder! application, Cntryl.Fitz.FitzClient! client) -> Cntryl.Portia.PortiaBuilder!

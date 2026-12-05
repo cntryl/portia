@@ -41,6 +41,7 @@ public sealed partial class OperationalJourneyIntegrationTests(FitzBrokerFixture
         await using (var provider = Services(client, events, control, route).BuildServiceProvider())
         {
             var worker = provider.GetServices<IHostedService>().OfType<PortiaWorkloadService>().Single();
+            await provider.GetRequiredService<PortiaDependencyStartup>().RunOrJoinAsync(TestContext.Current.CancellationToken);
             await worker.StartAsync(TestContext.Current.CancellationToken);
 
             try
@@ -67,6 +68,7 @@ public sealed partial class OperationalJourneyIntegrationTests(FitzBrokerFixture
         await using (var provider = Services(client, events, control, route).BuildServiceProvider())
         {
             var worker = provider.GetServices<IHostedService>().OfType<PortiaWorkloadService>().Single();
+            await provider.GetRequiredService<PortiaDependencyStartup>().RunOrJoinAsync(TestContext.Current.CancellationToken);
             await worker.StartAsync(TestContext.Current.CancellationToken);
 
             try

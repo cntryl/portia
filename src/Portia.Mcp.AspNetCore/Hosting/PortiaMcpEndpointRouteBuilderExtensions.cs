@@ -59,6 +59,7 @@ public static class PortiaMcpEndpointRouteBuilderExtensions
                 ? rejection.ExecuteAsync(context)
                 : PortiaMcpHttpMarker.InvokeAsync(() => next(context));
         });
+        PortiaHttpBinding.ApplyStartupAdmission(builder);
         return builder;
     }
 
