@@ -57,7 +57,7 @@ public sealed class AccountCompositionTests
 
         // Assert
         var error = Assert.IsType<InvalidOperationException>(exception);
-        Assert.Contains(AccountFeature.ProjectorName, error.Message, StringComparison.Ordinal);
+        Assert.Contains(AccountsPortiaExtensions.ProjectorName, error.Message, StringComparison.Ordinal);
         Assert.Equal(registrations, builder.Services.Count);
     }
 

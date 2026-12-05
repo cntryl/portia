@@ -4,9 +4,9 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Testcontainers"/>
-    <PackageReference Include="Cntryl.Fitz.Core"/>
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../Portia.Fitz/Portia.Fitz.csproj"/>
     <ProjectReference Include="../Portia.Testing/Portia.Testing.csproj"/>
   </ItemGroup>
   <ItemGroup>

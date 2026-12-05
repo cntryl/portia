@@ -14,7 +14,6 @@ public sealed class PortiaFitzBuilder
         [RequestTransportId.Callable, RequestTransportId.Queue, RequestTransportId.Notice, RequestTransportId.Schedule];
 
     readonly PortiaBuilder _application;
-    readonly FitzClient? _borrowedClient;
     readonly HashSet<string> _capabilities = [with(StringComparer.Ordinal)];
     readonly HashSet<RequestTransportId> _requiredWorkerTransports = [];
     readonly HashSet<RequestTransportId> _workerTransports = [.. AllBuiltInTransports];
@@ -50,11 +49,10 @@ public sealed class PortiaFitzBuilder
         _operations = true;
         _checkpointRoute = route;
         _checkpointDurability = KvDurability.Sync;
-        _ = AddKvClient();
         var services = _application.Services;
         _ = services.AddSingleton(options);
         _ = services.AddSingleton(provider =>
-            new FitzOperationalStore(provider.GetRequiredService<IKvClient>(), route));
+            new FitzOperationalStore(provider.GetRequiredService<IFitzClientAccessor>().Client.Kv, route));
         _ = services.AddSingleton<IOperationalStore>(p => p.GetRequiredService<FitzOperationalStore>());
         _ = services.AddSingleton<IOperationalReactionCheckpointStore>(p =>
             p.GetRequiredService<FitzOperationalStore>());
@@ -68,10 +66,9 @@ public sealed class PortiaFitzBuilder
         return this;
     }
 
-    internal PortiaFitzBuilder(PortiaBuilder application, FitzClient? borrowedClient = null)
+    internal PortiaFitzBuilder(PortiaBuilder application)
     {
         _application = application;
-        _borrowedClient = borrowedClient;
         _workers = new Lazy<IReadOnlyList<FitzWorkerDefinition>>(() => [.. BuildWorkers()],
             LazyThreadSafetyMode.ExecutionAndPublication);
         _ = application.ConfigureWorker("Portia.Fitz", services =>
@@ -116,55 +113,6 @@ public sealed class PortiaFitzBuilder
         return this;
     }
 
-    /// <summary>
-    ///     Publishes the shared connection's KV client, so an application repository that derives from
-    ///     <see cref="FitzKvProjectionStore" /> takes <see cref="IKvClient" /> as an ordinary constructor
-    ///     dependency instead of owning a second connection to the same broker.
-    /// </summary>
-    internal PortiaFitzBuilder AddKvClient()
-    {
-        if (!_capabilities.Add("kv"))
-            return this;
-
-
-        if (_borrowedClient is { } borrowed)
-        {
-            _application.Services.TryAddSingleton<IKvClient>(borrowed.Kv);
-        }
-        else
-        {
-            _application.Services.TryAddSingleton<IKvClient>(provider =>
-                provider.GetRequiredService<FitzApplicationConnection>().Client.Kv);
-        }
-
-        return this;
-    }
-
-    /// <summary>
-    ///     Publishes the shared connection's stream client, so an application adapter that needs broker
-    ///     positions the event store does not expose (realm and global offsets, captured watermarks) takes
-    ///     <see cref="IStreamClient" /> as an ordinary constructor dependency instead of owning a second
-    ///     connection to the same broker.
-    /// </summary>
-    internal PortiaFitzBuilder AddStreamClient()
-    {
-        if (!_capabilities.Add("stream"))
-            return this;
-
-
-        if (_borrowedClient is { } borrowed)
-        {
-            _application.Services.TryAddSingleton<IStreamClient>(borrowed.Stream);
-        }
-        else
-        {
-            _application.Services.TryAddSingleton<IStreamClient>(provider =>
-                provider.GetRequiredService<FitzApplicationConnection>().Client.Stream);
-        }
-
-        return this;
-    }
-
     /// <summary>Registers outbound RPC, queue, notice, and scheduling clients without starting listeners.</summary>
     internal PortiaFitzBuilder AddRequestClients()
     {
@@ -174,16 +122,6 @@ public sealed class PortiaFitzBuilder
         _ = _application.AddProcessorStatus();
         var services = _application.Services;
         AddSerializers(services);
-
-        if (_borrowedClient is { } borrowed)
-        {
-            services.TryAddSingleton<IScheduleClient>(borrowed.Schedule);
-        }
-        else
-        {
-            services.TryAddSingleton<IScheduleClient>(provider =>
-                provider.GetRequiredService<FitzApplicationConnection>().Client.Schedule);
-        }
 
         services.TryAddSingleton<IRemoteRequestSender>(provider => new FitzRemoteRequestSender(
             provider.GetRequiredService<FitzApplicationConnection>().Client.Rpc,
@@ -208,7 +146,7 @@ public sealed class PortiaFitzBuilder
             provider.GetRequiredService<IRequestSerializer>(),
             provider.GetRequiredService<RequestTransportCatalog>()));
         services.TryAddSingleton<IRequestScheduler>(provider => new FitzRequestScheduler(
-            provider.GetRequiredService<IScheduleClient>(),
+            provider.GetRequiredService<IFitzClientAccessor>().Client.Schedule,
             provider.GetRequiredService<IRequestSerializer>(),
             provider.GetRequiredService<RequestTransportCatalog>()));
         return this;
@@ -372,9 +310,8 @@ public sealed class PortiaFitzBuilder
 
         _checkpointRoute = validated;
         _checkpointDurability = durability;
-        _ = AddKvClient();
         _application.Services.TryAddSingleton<IProjectionCheckpointStore>(provider =>
-            new FitzKvCheckpointStore(provider.GetRequiredService<IKvClient>(), validated, durability));
+            new FitzKvCheckpointStore(provider.GetRequiredService<IFitzClientAccessor>().Client.Kv, validated, durability));
         return this;
     }
 
@@ -420,9 +357,8 @@ public sealed class PortiaFitzBuilder
 
         _tenantSnapshotRoute = validated;
         _tenantSnapshotDurability = durability;
-        _ = AddKvClient();
         _application.Services.TryAddSingleton<ITenantDirectorySnapshotStore>(provider =>
-            new FitzKvTenantDirectorySnapshotStore(provider.GetRequiredService<IKvClient>(), validated, durability));
+            new FitzKvTenantDirectorySnapshotStore(provider.GetRequiredService<IFitzClientAccessor>().Client.Kv, validated, durability));
         return this;
     }
 

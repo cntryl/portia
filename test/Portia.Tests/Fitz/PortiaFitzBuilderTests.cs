@@ -247,9 +247,9 @@ public sealed class PortiaFitzBuilderTests
         Assert.Contains("does not expose durable attempt counts", error.Message, StringComparison.Ordinal);
     }
 
-    /// <summary>The native schedule API is published from Portia's shared Fitz connection.</summary>
+    /// <summary>The portable scheduling contract is registered for Fitz transport.</summary>
     [Fact]
-    public void ShouldRegisterNativeScheduleClientAliasGivenRequestClients()
+    public void ShouldRegisterTypedSchedulerGivenRequestClients()
     {
         // Arrange
         var services = new ServiceCollection();
@@ -259,7 +259,8 @@ public sealed class PortiaFitzBuilderTests
         _ = fitz.AddRequestClients();
 
         // Assert
-        Assert.Contains(services, descriptor => descriptor.ServiceType == typeof(IScheduleClient));
+        Assert.Contains(services, descriptor => descriptor.ServiceType == typeof(IRequestScheduler));
+        Assert.DoesNotContain(services, descriptor => descriptor.ServiceType == typeof(IScheduleClient));
     }
 
     /// <summary>An explicit transport selector is deployment intent, not an optional filter.</summary>

@@ -1,7 +1,8 @@
 # Shared application setup
 
-The application is configured once in a shared project. The HTTP deployment and
-worker deployment call that same setup; only the worker calls `AddWorkers()`.
+Each entry point composes the Core features it serves. Accounts shares provider setup in
+`Portia.Accounts.Host` and calls it from `Host.Api`, `Host.Mcp`, and `Host.Worker`. The worker calls
+`AddWorkers()` to start processing.
 
 ## Choose packages
 
@@ -18,7 +19,7 @@ packages for the application and keep their versions aligned.
 | Validate delivered JWT actors | `Cntryl.Portia.Jwt` |
 | Register framework traces, metrics, and logs | `Cntryl.Portia.OpenTelemetry` |
 
-## Shared application project
+## Shared host composition
 
 Reference `Cntryl.Portia.Fitz`; it brings the core and dependency-injection packages. Add
 `Cntryl.Portia.Analyzers` to projects that use Portia's diagnostics and typed-dispatch generator.
@@ -29,31 +30,30 @@ analyzer package independently.
 using Cntryl.Portia;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
+using Portia.Accounts.Core.Features.Accounts;
+using Portia.Accounts.Core.Features.Transactions;
+using Portia.Accounts.Host.Persistence;
 
 public static class ApplicationSetup
 {
     public static PortiaBuilder AddAccountsApplication(
         this IServiceCollection services,
         IConfiguration configuration,
-        IHostEnvironment environment)
+        TenantId tenant,
+        bool projectBalances)
     {
-        // Application-specific dependencies are ordinary DI registrations.
-        // ActorValidator implements IRequestActorValidator using the application's identity policy.
-        services.AddScoped<IRequestActorValidator, ActorValidator>();
-
-        services.AddScoped<IPlatformSummaryRepository, PlatformSummaryRepository>();
-        services.AddSingleton<ITenantDirectory, AccountTenantDirectory>();
-
         return services.AddPortia()
-            .AddRequestHandler<DepositAccountHandler>()
-            .AddProjector<AccountProjector>("AccountProjector", WorkloadScope.PerTenant)
-            .AddProjector<PlatformSummaryProjector>("PlatformSummaryProjector", WorkloadScope.Global)
-            .AddReactor<AccountReactor, MoneyDeposited>("AccountReactor", EventStreamPattern.ForTenant("accounts"))
-            .AddFitz(configuration.GetSection("Fitz"), fitz => fitz.UseKvCheckpoints("kv://accounts/progress/reactors"));
+            .AddAccountsFeature(tenant, configuration)
+            .AddTransactionsFeature()
+            .AddAccountsFitzStorage(configuration, projectBalances)
+            .AddFitz(configuration.GetSection("Fitz"), fitz => fitz.DisableRequestWorkers());
     }
 }
 ```
+
+Core owns handler registration. The shared host supplies the storage adapter and Fitz connection.
+The running example also selects PostgreSQL from configuration and registers startup and readiness
+checks. [Accounts composition](../example/src/Portia.Accounts.Host/AccountsApplication.cs)
 
 `AddFitz()` supplies one event store through `IEventStore`, `IDomainEventReader`,
 and `IDomainEventWriter`, plus outbound RPC, queue, notice, and scheduling clients.
@@ -216,6 +216,46 @@ operation-ID collisions across route groups, feature assemblies, ordinary endpoi
 transformers without making an unavailable specification fatal to application boot; excluded
 endpoints do not participate. A composition that fails is not cached, so the collision is reported
 on every request until it is resolved.
+
+## Host probes
+
+Register probes through the same API on an ASP.NET Core or generic .NET host. Add standard
+`IHealthCheck` implementations for conditions the whole host requires before accepting work.
+
+```csharp
+builder.Services.AddPortiaProbes()
+    .AddReadinessCheck<SystemAccessReady>("system-access");
+
+// On a web host or an explicit management HTTP listener.
+app.MapPortiaProbes().AllowAnonymous();
+```
+
+| Path | Healthy when |
+| --- | --- |
+| `/startupz` | The host has completed its local startup. This stays healthy for the life of the process. |
+| `/livez` | The process can answer the probe, including while it drains or a dependency recovers. |
+| `/readyz` | Startup has completed, the host is accepting work, and every registered readiness check is healthy. |
+
+Both GET and HEAD return 200 or 503 with an empty body and `Cache-Control: no-store`. The
+returned endpoint builder supports ordinary ASP.NET Core conventions, including host restrictions
+and authorization. Call `AllowAnonymous()` when the management network uses unauthenticated
+probes. Readiness checks use .NET's cancellation-based timeout, five seconds by default per
+check. Readiness stops evaluating dependencies when the host drains. Ordinary diagnostic
+health checks can be registered separately with `AddHealthChecks()`.
+
+Workers and stdio MCP hosts can resolve `PortiaProbes` and call
+`CheckAsync(PortiaProbeKind.Readiness, ct)` for the same verdict in process. A worker deployed
+with Kubernetes HTTP probes can host `AddWorkers()` in a slim web host and map the same routes
+on its management listener. Probe reporting and application admission are separate. For a
+specific operation, reuse the scoped business check in its request guard or authorizer. A
+consumer that waits on a prerequisite should check it before reserving broker work.
+
+Bootstrap can establish a host-wide prerequisite in the background while probes report
+progress. The check can verify its committed outcome and any read model callers need.
+Tenant-specific requirements belong on the affected operations so healthy tenants can continue
+using the host. Probe endpoints become reachable when their HTTP
+listener starts. In particular, a managed Fitz connection can delay host startup while it
+waits for the broker.
 
 ## Worker deployment
 
@@ -433,6 +473,19 @@ Each owned workload pass receives a fresh DI scope and reloads its checkpoint.
 The component's bound event-stream pattern must stay the same across those scopes, including
 when notification subscriptions are unavailable and the worker polls instead. Terminal pass failures
 retain their original diagnostic when notification cleanup also fails.
+
+`AddBootstrap<THandler>` assigns startup logic through the same coordinator. Global handlers are
+assigned by name. Per-tenant handlers are assigned with their tenant's projectors and reactors and
+can inject `WorkloadContext` to get the tenant. Each attempt uses a fresh scope and shares
+`PortiaWorkerOptions.MaxConcurrentPasses` with the worker's processor passes. Portia releases the
+scope and its permit before retrying or waiting for reassignment.
+
+Portia makes up to three attempts per assignment for confirmed write contention or explicitly
+transient `Unavailable` failures. A terminal failure is logged with the bootstrap name, tenant
+when applicable, attempt count, and failure kind. The assignment stays idle and other work
+continues. Ownership loss cancels pending or active work. On reassignment, reuse the same business
+identities and reconcile any uncertain commits through the authoritative command or store.
+
 When the directory supports `IResumableTenantDirectory`, Portia keeps one cursor across watch
 reconnects; its offset is in-process state and is not a durable restart checkpoint. Ordinary
 removal shares one `MultiTenantRunnerOptions.TenantStopTimeout` deadline between awaiting the

@@ -1,1 +1,25 @@
 #nullable enable
+Cntryl.Portia.Testing.PortiaTest.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.PortiaTest
+Cntryl.Portia.Testing.PortiaTestHost
+Cntryl.Portia.Testing.PortiaHostOptions
+Cntryl.Portia.Testing.PortiaHostOptions.PortiaHostOptions() -> void
+Cntryl.Portia.Testing.PortiaXunitFixture
+Cntryl.Portia.Testing.PortiaTest.StartHostAsync<TProgram>(string! name, Cntryl.Portia.Testing.PortiaHostOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.PortiaTestHost!>
+Cntryl.Portia.Testing.PortiaTestHost.Services.get -> System.IServiceProvider!
+Cntryl.Portia.Testing.PortiaTestHost.Name.get -> string!
+Cntryl.Portia.Testing.PortiaTestHost.WaitForProcessorAsync(Cntryl.Portia.WorkloadIdentity! identity, System.TimeSpan? timeout = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.PortiaTestHost.WaitForProcessorAsync<T>(Cntryl.Portia.TenantId? tenant = null, System.TimeSpan? timeout = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.PortiaTestHost.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.PortiaXunitFixture.PortiaXunitFixture() -> void
+Cntryl.Portia.Testing.PortiaHostOptions.Settings.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>?
+Cntryl.Portia.Testing.PortiaHostOptions.Settings.init -> void
+Cntryl.Portia.Testing.PortiaHostOptions.ContentRoot.get -> string?
+Cntryl.Portia.Testing.PortiaHostOptions.ContentRoot.init -> void
+Cntryl.Portia.Testing.PortiaHostOptions.ConfigureServices.get -> System.Action<Microsoft.Extensions.DependencyInjection.IServiceCollection!>?
+Cntryl.Portia.Testing.PortiaHostOptions.ConfigureServices.init -> void
+Cntryl.Portia.Testing.PortiaXunitFixture.DisposeAsync() -> System.Threading.Tasks.ValueTask
+static Cntryl.Portia.Testing.PortiaTest.WaitForOutcomeAsync<T>(string! description, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<T>>! observe, System.Func<T, bool>! isComplete, System.TimeSpan? timeout = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<T>
+Cntryl.Portia.Testing.PortiaTest.GetResource<T>() -> T!
+Cntryl.Portia.Testing.PortiaTest.Settings.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>!
+Cntryl.Portia.Testing.PortiaXunitFixture.CreateTestAsync(System.Func<Cntryl.Portia.Testing.TestResources!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>? setup = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.PortiaTest!>

@@ -1,6 +1,6 @@
 # Integration and functional tests with xUnit v3
 
-These fixtures describe unreleased Portia 0.20.0. For installed 0.19.0 packages, use the
+These fixtures describe Portia 0.20 and later. For installed 0.19.0 packages, use the
 [provider guide at the v0.19.0 tag](https://github.com/cntryl/portia/blob/v0.19.0/docs/parallel-integration-testing.md).
 The published 0.19.0 xUnit package uses `PortiaXunitFixture.CreateDatabaseAsync`,
 `PortiaTestOptions.UseFitz`, `PortiaTestCassie.Database`, and `PortiaHostOptions`. If your

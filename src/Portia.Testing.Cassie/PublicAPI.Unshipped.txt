@@ -1,16 +1,1 @@
 #nullable enable
-Cntryl.Portia.Testing.CassieTestDatabase
-Cntryl.Portia.Testing.CassieTestDatabase.Application.get -> Cntryl.Portia.Testing.ApplicationFixture!
-Cntryl.Portia.Testing.CassieTestDatabase.ConnectionString.get -> string!
-Cntryl.Portia.Testing.CassieTestDatabase.DisposeAsync() -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.Testing.CassieTestDatabase.WriteProjectionAsync<TRepository>(Cntryl.Portia.CheckpointIdentity! identity, System.Func<TRepository!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! write, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.Testing.CassieTestFixture
-Cntryl.Portia.Testing.CassieTestFixture.AddDatabaseAsync(Cntryl.Portia.Testing.TestResources! resources, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.Testing.CassieTestFixture.AddServerAsync(Cntryl.Portia.Testing.TestResources! resources, bool persistent = false, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.Testing.CassieTestFixture.CassieTestFixture() -> void
-Cntryl.Portia.Testing.CassieTestFixture.CreateDatabaseAsync(System.Action<Cntryl.Portia.PortiaBuilder!>! configure, Cntryl.Portia.CassieProjectionWritePolicy writePolicy = Cntryl.Portia.CassieProjectionWritePolicy.CassieDefault, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.CassieTestDatabase!>
-Cntryl.Portia.Testing.CassieTestFixture.DisposeAsync() -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.Testing.CassieTestServer
-Cntryl.Portia.Testing.CassieTestServer.ConnectionString.get -> string!
-Cntryl.Portia.Testing.CassieTestServer.DisposeAsync() -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.Testing.CassieTestServer.RestartAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask

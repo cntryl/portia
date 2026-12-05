@@ -13,13 +13,9 @@ public sealed class FitzKvRegistrationTests
 {
     const string Route = "kv://accounts/progress/checkpoints";
 
-    /// <summary>
-    ///     A repository deriving from <see cref="FitzKvProjectionStore" /> needs the same connection the
-    ///     event store reads through, so its projection writes and its checkpoint share one transaction
-    ///     against a broker the host already connects and disposes.
-    /// </summary>
+    /// <summary>Fitz-specific adapters share one opt-in client accessor.</summary>
     [Fact]
-    public void ShouldPublishKvClientGivenFitzRegistration()
+    public void ShouldRegisterManagedClientAccessorGivenFitzRegistration()
     {
         // Arrange
         var services = new ServiceCollection();
@@ -28,27 +24,10 @@ public sealed class FitzKvRegistrationTests
         _ = services.AddPortia().AddFitz(Configuration());
 
         // Assert
-        var descriptor = Assert.Single(services, item => item.ServiceType == typeof(IKvClient));
+        var descriptor = Assert.Single(services, item => item.ServiceType == typeof(IFitzClientAccessor));
         Assert.Equal(ServiceLifetime.Singleton, descriptor.Lifetime);
-    }
-
-    /// <summary>
-    ///     An application adapter that needs realm or global broker positions (a source-fact resolver, a
-    ///     fixed-cut reader) reads through the same connection the event store uses, so it never opens a
-    ///     second connection to learn what the first one already knows.
-    /// </summary>
-    [Fact]
-    public void ShouldPublishStreamClientGivenFitzRegistration()
-    {
-        // Arrange
-        var services = new ServiceCollection();
-
-        // Act
-        _ = services.AddPortia().AddFitz(Configuration());
-
-        // Assert
-        var descriptor = Assert.Single(services, item => item.ServiceType == typeof(IStreamClient));
-        Assert.Equal(ServiceLifetime.Singleton, descriptor.Lifetime);
+        Assert.DoesNotContain(services, item => item.ServiceType == typeof(IKvClient) ||
+            item.ServiceType == typeof(IStreamClient) || item.ServiceType == typeof(IScheduleClient));
     }
 
     /// <summary>

@@ -4,7 +4,6 @@ Cntryl.Portia.Communications.Twilio.ITwilioTenantResolver.ResolveAsync(Cntryl.Po
 Cntryl.Portia.Communications.Twilio.TwilioSmsBuilder
 Cntryl.Portia.Communications.Twilio.TwilioSmsBuilder.TwilioSmsBuilder() -> void
 Cntryl.Portia.Communications.Twilio.TwilioSmsBuilder.UseHttpClient(System.Net.Http.HttpClient! client) -> Cntryl.Portia.Communications.Twilio.TwilioSmsBuilder!
-Cntryl.Portia.Communications.Twilio.TwilioSmsBuilder.UseStatusCallbacks(System.Uri! publicAddress) -> Cntryl.Portia.Communications.Twilio.TwilioSmsBuilder!
 Cntryl.Portia.Communications.Twilio.TwilioSmsSender
 Cntryl.Portia.Communications.Twilio.TwilioSmsSender.SendAsync(Cntryl.Portia.TenantId tenant, Cntryl.Portia.Communications.SendId id, Cntryl.Portia.Communications.SmsMessage! message, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Communications.SendOutcome!>
 Cntryl.Portia.Communications.Twilio.TwilioSmsSender.TwilioSmsSender(System.Net.Http.HttpClient! client, Cntryl.Portia.Communications.Twilio.ITwilioTenantResolver! tenantResolver, System.Uri? statusCallbackAddress) -> void
@@ -21,3 +20,4 @@ Cntryl.Portia.Communications.Twilio.TwilioTenant.TwilioTenant(string! accountSid
 override Cntryl.Portia.Communications.Twilio.TwilioTenant.ToString() -> string!
 static Cntryl.Portia.Communications.Twilio.TwilioSmsServiceCollectionExtensions.AddTwilioSms(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Cntryl.Portia.Communications.Twilio.TwilioSmsBuilder!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Cntryl.Portia.Communications.Twilio.TwilioStatusCallbackEndpointRouteBuilderExtensions.MapTwilioStatusCallbacks(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! pattern) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
+Cntryl.Portia.Communications.Twilio.TwilioSmsBuilder.UseStatusCallbacks(System.Uri! publicAddress, System.Collections.Generic.IReadOnlyCollection<string!>? insecureHttpHosts = null) -> Cntryl.Portia.Communications.Twilio.TwilioSmsBuilder!

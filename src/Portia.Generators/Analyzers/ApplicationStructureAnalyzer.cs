@@ -41,7 +41,7 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
     static readonly string[] CoreFolders =
     [
         "Aggregates", "Handlers", "Capabilities", "Reactors", "Projectors", "Repositories", "Authorization", "Events",
-        "Ports", "Values", "Models", "Execution", "Sources", "Actions", "Errors", "Serialization"
+        "Ports", "Values", "Models", "Execution", "Actions", "Errors", "Serialization"
     ];
 
     static readonly string[] CoreSharedFolders = ["Events", "Execution", "Hosting"];
@@ -162,9 +162,14 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
         if (featureProject && path.Length != 0 && !featureFile && !registrationFile && !featureRegistrationFile
             && !featureJsonContextFile && !sharedCoreFile && !assemblyContextFile)
         {
-            var detail = path.Length >= 3 && path[0] == "Features"
-                ? $"'{path[2]}' is not a supported role; allowed roles: {string.Join(", ", folders)}"
-                : $"use Features/{{Feature}}/{{Role}}; allowed roles: {string.Join(", ", folders)}";
+            var featureRole = path.Length >= 3 && path[0] == "Features" ? path[2] : null;
+            var detail = featureRole switch
+            {
+                "Sources" => "move external dependency interfaces to Core Ports and their implementations to host adapters. " +
+                             "Put projection reads in Core Repositories and keep private helpers with their owner",
+                not null => $"'{featureRole}' is not a supported role; allowed roles: {string.Join(", ", folders)}",
+                _ => $"use Features/{{Feature}}/{{Role}}; allowed roles: {string.Join(", ", folders)}"
+            };
             context.ReportDiagnostic(Diagnostic.Create(FeaturePath, Identifier(declarations[0]).GetLocation(), filename,
                 detail));
         }
@@ -314,9 +319,8 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
             "Execution" => reactor && !handler && !projector
                            || executionComponent && !handler && !reactor && !projector && !authorizer
                            || plain && symbol.TypeKind == TypeKind.Class && !IsDataOnly(symbol)
-                           && !IsErrorType(symbol) && !IsActionType(symbol) && !IsSourceType(symbol)
+                           && !IsErrorType(symbol) && !IsActionType(symbol)
                            && !aggregateReferences.Contains(feature, symbol, cancellationToken),
-            "Sources" => plain && symbol.TypeKind == TypeKind.Class && !symbol.IsRecord && IsSourceType(symbol),
             "Actions" => plain && IsActionType(symbol),
             "Errors" => plain && IsErrorType(symbol),
             "Serialization" => IsJsonContext(symbol),
@@ -391,9 +395,6 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
 
     static bool IsErrorType(INamedTypeSymbol symbol) => symbol.Name.EndsWith("Errors", StringComparison.Ordinal)
                                                         || symbol.Name.EndsWith("ErrorCodes", StringComparison.Ordinal);
-
-    static bool IsSourceType(INamedTypeSymbol symbol) => symbol.Name.EndsWith("Source", StringComparison.Ordinal)
-                                                         || symbol.Name.EndsWith("Sources", StringComparison.Ordinal);
 
     static bool IsDataOnly(INamedTypeSymbol symbol)
     {
@@ -560,7 +561,6 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
         "Values" => "immutable record values belong here",
         "Execution" =>
             "execution coordination and unowned behavior helpers belong here; directly owned aggregate helpers belong with their root",
-        "Sources" => "feature source helpers belong here",
         "Actions" => "feature action types and operation catalogs belong here",
         "Errors" => "feature error factories belong here",
         "Serialization" => "source-generated JSON contexts belong here",

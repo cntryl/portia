@@ -31,6 +31,11 @@ public sealed class ApplicationFixture : IAsyncDisposable
         services.TryAddSingleton<IDomainEventReader>(static provider => provider.GetRequiredService<IEventStore>());
         services.TryAddSingleton<IDomainEventWriter>(static provider => provider.GetRequiredService<IEventStore>());
         services.TryAddSingleton<IProjectionCheckpointStore, InMemoryProjectionCheckpointStore>();
+        services.TryAddSingleton<InMemoryRequestTransports>();
+        services.TryAddSingleton<IRequestQueuePublisher>(static provider => provider.GetRequiredService<InMemoryRequestTransports>());
+        services.TryAddSingleton<INoticeRequestSender>(static provider => provider.GetRequiredService<InMemoryRequestTransports>());
+        services.TryAddSingleton<IRemoteRequestSender>(static provider => provider.GetRequiredService<InMemoryRequestTransports>());
+        services.TryAddSingleton<IRequestScheduler>(static provider => provider.GetRequiredService<InMemoryRequestTransports>());
         _provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
         _scope = _provider.CreateAsyncScope();
         _resources = resources;

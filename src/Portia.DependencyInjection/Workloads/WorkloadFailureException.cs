@@ -1,7 +1,7 @@
 namespace Cntryl.Portia;
 
 /// <summary>
-///     Thrown when a hosted projector or reactor reports a permanent failure or exhausts its retry budget.
+///     Thrown when a hosted workload reports a terminal failure or exhausts its retry budget.
 ///     The worker faults and retains the pass diagnostic; uncertain commits require authoritative reload.
 /// </summary>
 /// <param name="identity">The workload that stopped.</param>

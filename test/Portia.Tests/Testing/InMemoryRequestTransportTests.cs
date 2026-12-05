@@ -1,0 +1,50 @@
+namespace Cntryl.Portia;
+
+/// <summary>Tests the fixture's broker-free transport boundaries.</summary>
+public sealed class InMemoryRequestTransportTests
+{
+    /// <summary>Queue and notice publication preserve logical request identity.</summary>
+    [Fact]
+    public async Task ShouldCaptureIdentityGivenQueueAndNoticePublications()
+    {
+        // Arrange
+        await using var app = new ApplicationFixture(builder => builder.AddRequestHandler<UniversalActionHandler>());
+        var queue = app.Services.GetRequiredService<IRequestQueuePublisher>();
+        var notice = app.Services.GetRequiredService<INoticeRequestSender>();
+        var observed = app.Services.GetRequiredService<InMemoryRequestTransports>();
+        var request = new UniversalAction(42);
+        var metadata = RequestMetadata.FromRequest(request);
+        var ct = TestContext.Current.CancellationToken;
+
+        // Act
+        await queue.EnqueueAsync(request, RequestRouteValues.None, null, metadata, ct);
+        await notice.PublishAsync(request, RequestRouteValues.None, null, metadata, ct);
+
+        // Assert
+        Assert.Same(metadata, Assert.Single(observed.Queued).Metadata);
+        Assert.Same(metadata, Assert.Single(observed.Notices).Metadata);
+    }
+
+    /// <summary>Ensuring a definition keeps one cancellation identity.</summary>
+    [Fact]
+    public async Task ShouldPreserveCancellationIdentityGivenAnIdenticalSchedule()
+    {
+        // Arrange
+        await using var app = new ApplicationFixture(builder => builder.AddRequestHandler<UniversalActionHandler>());
+        var scheduler = app.Services.GetRequiredService<IRequestScheduler>();
+        var observed = app.Services.GetRequiredService<InMemoryRequestTransports>();
+        var request = new UniversalAction(42);
+        var spec = new RequestScheduleSpec("0 * * * *");
+        var actor = RequestActor.System;
+        var ct = TestContext.Current.CancellationToken;
+        var first = await scheduler.EnsureAsync(request, spec, RequestRouteValues.None, actor, ct);
+        var metadata = observed.Schedules[first].Metadata;
+
+        // Act
+        var second = await scheduler.EnsureAsync(request, spec, RequestRouteValues.None, actor, ct);
+
+        // Assert
+        Assert.Equal(first, second);
+        Assert.Equal(metadata, Assert.Single(observed.Schedules).Value.Metadata);
+    }
+}

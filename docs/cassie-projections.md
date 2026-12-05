@@ -13,7 +13,7 @@ services.AddPortia()
     .AddCassie(connectionString)
     .AddCassieSchema("accounts", InitializeAccountsAsync)
     .AddProjector<AccountProjector, AccountRepository>(
-        AccountRepository.ProjectorName, EventStreamPattern.ForTenant("accounts"),
+        AccountRepository.ProjectorName, EventStreamPattern.ForTenant("ledger"),
         static (repository, _) => new AccountProjector(repository))
     .AddFitz(configuration.GetSection("Fitz"))
     .AddWorkers();
@@ -40,7 +40,7 @@ A query port describes what its callers read. A projector's port describes what 
 or write during a batch. The real repository can implement both ports, and the projector's factory
 can pass the same scoped instance to the handler through its projection port. Portia opens and
 commits that instance as an `IProjectionStore`. See the
-[Accounts projection registration](../example/src/Portia.Accounts.Core/Accounts/AccountFeature.cs).
+[Accounts projection registration](../example/src/Portia.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs).
 
 ### Upgrade to 0.19.0 from earlier releases
 
@@ -162,7 +162,7 @@ public sealed class AccountRepository(CassieProjectionDatabase database)
         return Result.Success;
     }
 
-    public async ValueTask<Result> ApplyDepositAsync(Uuid accountId, long amountCents, CancellationToken ct)
+    public async ValueTask<Result> ApplyPostingAsync(Uuid accountId, long amountCents, CancellationToken ct)
     {
         await using var command = CreateCommand(
             "UPDATE account_balances SET balance_cents = balance_cents + @amount WHERE account_key = @key");
@@ -170,12 +170,12 @@ public sealed class AccountRepository(CassieProjectionDatabase database)
         AddParameter(command, "amount", amountCents);
         return await command.ExecuteNonQueryAsync(ct) == 1
             ? Result.Success
-            : RequestError.Validation("A deposit was projected before its account was opened.");
+            : RequestError.Validation("A posting was projected before its account was opened.");
     }
 
     public async ValueTask<AccountReadModel?> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
     {
-        var identity = new CheckpointIdentity(ProjectorName, EventStreamPattern.ForPattern(tenant.Value, "accounts"));
+        var identity = new CheckpointIdentity(ProjectorName, EventStreamPattern.ForPattern(tenant.Value, "ledger"));
         await using var read = await OpenReadAsync(ct);
         await using var command = read.CreateCommand("SELECT balance_cents FROM account_balances WHERE account_key = @key");
         AddParameter(command, "key", GetProjectionKey(identity) + accountId);
@@ -236,18 +236,18 @@ unless enabled.
 
 ## Typed projector
 
-These handlers use the Account feature's `AccountOpened` and `FundsDeposited` events. Register
+These handlers use the ledger's `AccountOpened` and `TransactionPosted` events. Register
 their stable discriminators and source-generated JSON roots as for any other Portia events.
 
 ```csharp
 public sealed class AccountProjector(AccountRepository accounts)
-    : IProjectorHandler<AccountOpened>, IProjectorHandler<FundsDeposited>
+    : IProjectorHandler<AccountOpened>, IProjectorHandler<TransactionPosted>
 {
     public ValueTask<Result> HandleAsync(IProjectorContext<AccountOpened> context, CancellationToken ct) =>
-        accounts.OpenAsync(context.Trigger.Metadata.AggregateId, context.Trigger.InitialBalanceCents, ct);
+        accounts.OpenAsync(context.Trigger.Metadata.AggregateId, 0, ct);
 
-    public ValueTask<Result> HandleAsync(IProjectorContext<FundsDeposited> context, CancellationToken ct) =>
-        accounts.ApplyDepositAsync(context.Trigger.Metadata.AggregateId, context.Trigger.AmountCents, ct);
+    public ValueTask<Result> HandleAsync(IProjectorContext<TransactionPosted> context, CancellationToken ct) =>
+        accounts.ApplyPostingAsync(context.Trigger.AccountId, context.Trigger.AmountCents, ct);
 }
 ```
 

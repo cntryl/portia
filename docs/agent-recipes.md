@@ -1,7 +1,7 @@
 # Build a Portia feature with a coding agent
 
 Give the agent a business promise and a case that could break it. For example, ask it to reject a
-zero deposit while preserving the existing balance and recording no funds-deposited event. Ask it
+zero deposit while preserving the existing balance and recording no posting. Ask it
 to show where the rule is enforced and which test proves it. Use the [developer journey](getting-started.md)
 to see the existing Accounts feature run.
 
@@ -26,10 +26,18 @@ assumption that still needs human confirmation. Let it use local naming and layo
 [Accounts composition] and [Portia project structure](project-structure.md) when the project has
 yet to establish its conventions.
 
+When `PORTIA203` reports a feature's `Sources/` folder, ask the agent to list each type's caller,
+the data it reads, and the decision that uses it. Have it propose a destination by responsibility
+before moving files.
+For example, a projected balance lookup belongs with the projection repository. An external
+service belongs behind a feature port and a host adapter. A helper used for one rule belongs
+with the handler or aggregate that owns the rule. Review each move against authorization and
+freshness requirements. [Place dependencies by what they do](project-structure.md#place-dependencies-by-what-they-do)
+
 ## Add or change an account rule
 
-1. Find the authoritative command and its aggregate. Start with [Account] and the
-   [command handler], which uses `IAggregateExecutor` to hydrate, decide, and commit.
+1. Find the authoritative command and its aggregate. Follow the [opening handler] to see how
+   `IAggregateExecutor` hydrates [Account] and commits its ownership decision.
 2. Add an `AggregateScenario<T>` case for the boundary and its adjacent valid value. Assert the
    decision and the resulting events. Make the invalid case prove that the balance and recorded
    facts are preserved. [Account feature tests]
@@ -45,7 +53,7 @@ Run the existing rejection case before changing the rule.
 
 ```sh
 dotnet test --project example/test/Portia.Accounts.Core.Tests/Portia.Accounts.Core.Tests.csproj -c Release \
-  --filter-method '*ShouldKeepBalanceUnchangedGivenZeroDepositWhenDepositing'
+  --filter-method '*ShouldRejectZeroPostingGivenNewTransaction'
 ```
 
 A request result and a commit are separate decisions. Select the intended `AggregateOutcome` and
@@ -55,14 +63,17 @@ without recording another opening. [Aggregate decisions](aggregates.md) · [Acco
 ## Add a query or a projection
 
 1. Name the information the caller needs and how stale it may be. Shape a read model and place its
-   query behind a read-only repository interface. [Account read model and projector]
+   query behind a read-only repository interface. [Account read model]
 2. Apply committed facts in a deterministic projector. Store its changes and source checkpoint in
    the same backend transaction. Include the component, tenant and pattern, and rebuild generation
-   when selecting the stored model and checkpoint. [Projectors and reactors](projectors-and-reactors.md)
-3. Test two facts in source order, the projected value, and the checkpoint. For a lifecycle change,
+   when selecting the stored model and checkpoint. [Account projector] · [Projectors and reactors](projectors-and-reactors.md)
+3. When the caller needs advisory freshness, use `IFreshness<TQuery, TModel>` so the repository
+   can measure the whole projection from the checkpoint captured with the model. Let application
+   policy decide how to use `CaughtUp`, `Behind`, and `Unknown`. [Advisory reads](projectors-and-reactors.md#observe-freshness-for-an-advisory-read)
+4. Test two facts in source order, the projected value, and the checkpoint. For a lifecycle change,
    verify that a worker starting late or restarting catches up from committed progress.
    [Account feature tests] · [Accounts host tests]
-4. Give a quoted query latency or catch-up rate only after measuring a representative workload.
+5. Give a quoted query latency or catch-up rate only after measuring a representative workload.
    Include the backend, event and tenant counts, batch settings, and projection freshness with
    the timing. [Performance and scaling](performance-and-scaling.md)
 
@@ -72,16 +83,34 @@ without recording another opening. [Aggregate decisions](aggregates.md) · [Acco
    operation requires. Specify a visible pending state before issuing follow-up requests.
 2. Treat a lookup outside the write boundary as preflight. Even after the lookup succeeds,
    dispatch an authoritative participant command with a stable business operation ID.
+   For a business rule that permits overdrafts, the Accounts withdrawal uses freshness as a preflight
+   and commits one independent debit. Its race test projects the actual negative balance after both
+   debits commit. [Projection preflight] · [Ledger race]
 3. Apply the committed outcome through the parent aggregate's command. Record a rejection,
    compensation request, or intervention outcome when a participant refuses. A missing response
    keeps the operation pending until its outcome can be reconciled.
 4. On replay, reuse the same command and effect identity and reconcile the participant's stored
    decision. Return processing success once the required business decision is recorded. A failed
    processing result means work remains incomplete and the processor cannot advance.
-5. Write the race first. Let the preflight pass, let another operation consume the resource,
-   and replay the original trigger. Assert one durable refusal, one terminal parent decision,
+5. Write the race first. Let the preflight pass with a caught-up observation, let another operation
+   consume the resource, and replay the original trigger. Assert one durable refusal, one terminal parent decision,
    and no completion without the required positive outcome. [Validation authority] ·
    [Executable reservation race]
+
+## Run startup business logic
+
+Register an `IBootstrapHandler` with `AddBootstrap<THandler>(name)` alongside the worker's reactors.
+Choose `WorkloadScope.PerTenant` for an invariant each tenant owns and read the tenant from
+`WorkloadContext`. Dispatch commands through the normal request bus and reuse their business
+identities across assignments. Test that only the assigned worker runs the handler and that a new
+owner leaves an already-committed operation intact.
+
+Use `PortiaRetry.RunAsync` when re-evaluating application work in a fresh scope is safe. Confirmed
+write contention and explicitly transient processing failures can retry within the configured bound.
+Business refusals and unknown commits return for application resolution.
+
+[Developer journey](getting-started.md#6-bootstrap-on-startup) ·
+[Accounts startup test](../example/test/Portia.Accounts.Functional.Tests/AccountBootstrapHostTests.cs)
 
 ## Diagnose a failed processor
 
@@ -95,11 +124,14 @@ When handing back a change, state the business promise, its decision owner, the 
 and any unverified behavior. If performance was part of the brief, include the measured result
 and the conditions that produced it.
 
-[Account]: ../example/src/Portia.Accounts.Core/Accounts/Account.cs
-[command handler]: ../example/src/Portia.Accounts.Core/Accounts/AccountRequests.cs
-[Accounts composition]: ../example/src/Portia.Accounts.Core/Accounts/AccountFeature.cs
-[Account read model and projector]: ../example/src/Portia.Accounts.Core/Accounts/AccountProjection.cs
+[Account]: ../example/src/Portia.Accounts.Core/Features/Accounts/Aggregates/Account.cs
+[opening handler]: ../example/src/Portia.Accounts.Core/Features/Accounts/Handlers/OpenAccountHandler.cs
+[Accounts composition]: ../example/src/Portia.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs
+[Account read model]: ../example/src/Portia.Accounts.Common/Features/Accounts/Models/AccountReadModel.cs
+[Account projector]: ../example/src/Portia.Accounts.Core/Features/Accounts/Projectors/AccountProjector.cs
 [Account feature tests]: ../example/test/Portia.Accounts.Core.Tests/AccountFeatureTests.cs
 [Accounts host tests]: ../example/test/Portia.Accounts.Functional.Tests/AccountHostTests.cs
 [Validation authority]: validation-authority.md
 [Executable reservation race]: ../test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs
+[Projection preflight]: ../example/src/Portia.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs
+[Ledger race]: ../example/test/Portia.Accounts.Core.Tests/TransactionFeatureTests.cs

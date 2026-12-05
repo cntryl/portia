@@ -1,1 +1,5 @@
 #nullable enable
+Cntryl.Portia.Testing.PortiaWebTestExtensions
+static Cntryl.Portia.Testing.PortiaWebTestExtensions.StartWebHostAsync<TProgram>(this Cntryl.Portia.Testing.PortiaTest! test, string! name, Cntryl.Portia.Testing.PortiaHostOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.PortiaTestHost!>
+static Cntryl.Portia.Testing.PortiaWebTestExtensions.CreateClient(this Cntryl.Portia.Testing.PortiaTestHost! host) -> System.Net.Http.HttpClient!
+static Cntryl.Portia.Testing.PortiaWebTestExtensions.CreateClientAsAsync(this Cntryl.Portia.Testing.PortiaTestHost! host, System.Security.Claims.ClaimsPrincipal! user, string! scheme) -> System.Threading.Tasks.ValueTask<System.Net.Http.HttpClient!>

@@ -18,7 +18,7 @@ static class AccountsCapture
 {
     static readonly JsonSerializerOptions PrettyJson = new() { WriteIndented = true };
     public const string Format = "portia-accounts-capture-1";
-    public static readonly string[] Projects = ["Core", "Infrastructure", "Api", "Worker"];
+    public static readonly string[] Projects = ["Common", "Core", "Host", "Host.Api", "Host.Mcp", "Host.Worker"];
 
     public static AccountsManifest Read(string directory)
     {

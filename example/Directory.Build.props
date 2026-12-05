@@ -1,0 +1,17 @@
+<Project>
+  <Import Project="../Directory.Build.props" />
+
+  <PropertyGroup>
+    <IsPortiaExampleProject>true</IsPortiaExampleProject>
+    <RootNamespace>$(MSBuildProjectName)</RootNamespace>
+    <PortiaProjectStructure>true</PortiaProjectStructure>
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <Import Project="../src/Portia.Analyzers/buildTransitive/Cntryl.Portia.Analyzers.props" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+
+  <ItemGroup>
+    <PackageReference Include="Cntryl.Portia.Analyzers" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" PrivateAssets="all" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Portia.Generators/Portia.Generators.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

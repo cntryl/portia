@@ -9,23 +9,35 @@ Cntryl.Portia.CassiePasswordProviderOptions.PasswordProvider.get -> System.Func<
 Cntryl.Portia.CassiePasswordProviderOptions.PasswordProvider.init -> void
 Cntryl.Portia.CassiePortiaBuilderExtensions
 Cntryl.Portia.CassieProjectionDatabase
-Cntryl.Portia.CassieProjectionDatabase.CassieProjectionDatabase(Cntryl.Cassie.Connection.CassieDataSource! dataSource, string! checkpointTable = "portia_projection_checkpoints") -> void
 Cntryl.Portia.CassieProjectionDatabase.DataSource.get -> Cntryl.Cassie.Connection.CassieDataSource!
 Cntryl.Portia.CassieProjectionDatabase.Dispose() -> void
 Cntryl.Portia.CassieProjectionDatabase.InitializeAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.CassieProjectionReadSession
-Cntryl.Portia.CassieProjectionReadSession.CreateCommand(string! sql) -> Cntryl.Cassie.Commands.CassieCommand!
 Cntryl.Portia.CassieProjectionReadSession.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.CassieProjectionRepository
 Cntryl.Portia.CassieProjectionRepository.BeginAsync(Cntryl.Portia.ProjectionBatchContext! context, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.IProjectionBatch!>
 Cntryl.Portia.CassieProjectionRepository.CassieProjectionRepository(Cntryl.Portia.CassieProjectionDatabase! database, string! componentName) -> void
-Cntryl.Portia.CassieProjectionRepository.CreateCommand(string! sql) -> Cntryl.Cassie.Commands.CassieCommand!
 Cntryl.Portia.CassieProjectionRepository.CurrentProjectionKey.get -> string!
 Cntryl.Portia.CassieProjectionRepository.GetProjectionKey(Cntryl.Portia.CheckpointIdentity! identity) -> string!
 Cntryl.Portia.CassieProjectionRepository.Identity.get -> Cntryl.Portia.CheckpointIdentity!
 Cntryl.Portia.CassieProjectionRepository.LoadCheckpointAsync(Cntryl.Portia.CheckpointIdentity! identity, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ProjectionCheckpoint>
 Cntryl.Portia.CassieProjectionRepository.OpenReadAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.CassieProjectionReadSession!>
 static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassie(this Cntryl.Portia.PortiaBuilder! builder, Cntryl.Portia.CassiePasswordProviderOptions! options) -> Cntryl.Portia.PortiaBuilder!
-static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassie(this Cntryl.Portia.PortiaBuilder! builder, string! connectionString, string! checkpointTable = "portia_projection_checkpoints") -> Cntryl.Portia.PortiaBuilder!
-static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassieProjection<TProjector, TRepository>(this Cntryl.Portia.PortiaBuilder! builder, string! name, Cntryl.Portia.WorkloadScope scope, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
 virtual Cntryl.Portia.CassieProjectionRepository.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.CassieSchemaInitialization
+static Cntryl.Portia.CassieSchemaInitialization.InitializeCassieSchemasAsync(this System.IServiceProvider! services, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassieSchema(this Cntryl.Portia.PortiaBuilder! builder, string! name, System.Func<System.IServiceProvider!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! initialize, params string![]! dependencies) -> Cntryl.Portia.PortiaBuilder!
+static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassieProjection<TProjector, TRepository>(this Cntryl.Portia.PortiaBuilder! builder, string! name, Cntryl.Portia.WorkloadScope scope, string! schemaName, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.CassieProjectionWritePolicy
+Cntryl.Portia.CassieProjectionWritePolicy.CassieDefault = 0 -> Cntryl.Portia.CassieProjectionWritePolicy
+Cntryl.Portia.CassieProjectionWritePolicy.Replayable = 1 -> Cntryl.Portia.CassieProjectionWritePolicy
+Cntryl.Portia.CassiePasswordProviderOptions.WritePolicy.get -> Cntryl.Portia.CassieProjectionWritePolicy
+Cntryl.Portia.CassiePasswordProviderOptions.WritePolicy.init -> void
+Cntryl.Portia.CassieProjectionDatabase.WritePolicy.get -> Cntryl.Portia.CassieProjectionWritePolicy
+Cntryl.Portia.CassieProjectionDatabase.CassieProjectionDatabase(Cntryl.Cassie.Connection.CassieDataSource! dataSource, string! checkpointTable = "portia_projection_checkpoints", Cntryl.Portia.CassieProjectionWritePolicy writePolicy = Cntryl.Portia.CassieProjectionWritePolicy.CassieDefault) -> void
+static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassie(this Cntryl.Portia.PortiaBuilder! builder, string! connectionString, string! checkpointTable = "portia_projection_checkpoints", Cntryl.Portia.CassieProjectionWritePolicy writePolicy = Cntryl.Portia.CassieProjectionWritePolicy.CassieDefault) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.CassieProjectionRepository.BulkCopyAsync(string! table, System.Data.DataTable! rows, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<int>!
+Cntryl.Portia.CassieProjectionRepository.BulkCopyAsync<T>(string! table, System.Collections.Generic.IAsyncEnumerable<T>! rows, System.Collections.Generic.IReadOnlyList<(string! ColumnName, System.Func<T, object?>! Value)>! columns, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<int>!
+Cntryl.Portia.CassieProjectionRepository.BulkCopyAsync<T>(string! table, System.Collections.Generic.IEnumerable<T>! rows, System.Collections.Generic.IReadOnlyList<(string! ColumnName, System.Func<T, object?>! Value)>! columns, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<int>!
+Cntryl.Portia.CassieProjectionReadSession.CreateCommand(string! sql) -> System.Data.Common.DbCommand!
+Cntryl.Portia.CassieProjectionRepository.CreateCommand(string! sql) -> System.Data.Common.DbCommand!

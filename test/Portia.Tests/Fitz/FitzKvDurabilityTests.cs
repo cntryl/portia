@@ -87,7 +87,7 @@ public sealed class FitzKvDurabilityTests
         // Arrange
         var services = new ServiceCollection();
         var client = new FakeKvClient();
-        _ = services.AddSingleton<IKvClient>(client);
+        _ = services.AddSingleton<IFitzClientAccessor>(new KvTestAccessor(client));
         _ = services.AddPortia().AddFitz(Configuration(), builder =>
             builder.UseKvCheckpoints(Route, durability).UseKvCheckpoints(Route, durability));
         using var provider = services.BuildServiceProvider();
@@ -108,7 +108,7 @@ public sealed class FitzKvDurabilityTests
         // Arrange
         var services = new ServiceCollection();
         var client = new FakeKvClient();
-        _ = services.AddSingleton<IKvClient>(client);
+        _ = services.AddSingleton<IFitzClientAccessor>(new KvTestAccessor(client));
         _ = services.AddPortia().AddFitz(Configuration(), builder => builder.UseKvCheckpoints(Route));
         using var provider = services.BuildServiceProvider();
 
@@ -176,4 +176,28 @@ public sealed class FitzKvDurabilityTests
     {
         public Task WriteAsync() => Transaction.PutAsync("value"u8.ToArray(), new byte[] { 42 });
     }
+
+    sealed class KvTestAccessor(IKvClient kv) : IFitzClientAccessor
+    {
+        public IFitzClient Client { get; } = new KvTestClient(kv);
+    }
+
+    sealed class KvTestClient(IKvClient kv) : IFitzClient
+    {
+        public IKvClient Kv { get; } = kv;
+        public bool IsConnected => true;
+        public IReadOnlyList<uint> CapabilityIds => [];
+        public ConnectionState State => ConnectionState.Authenticated;
+        public ILeaseClient Lease => throw new NotSupportedException();
+        public INoticeClient Notice => throw new NotSupportedException();
+        public IQueueClient Queue => throw new NotSupportedException();
+        public IRpcClient Rpc => throw new NotSupportedException();
+        public IScheduleClient Schedule => throw new NotSupportedException();
+        public IStreamClient Stream => throw new NotSupportedException();
+        public Task ConnectAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task ConnectWhenReadyAsync(ConnectWhenReadyOptions? options = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task CloseAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
 }

@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Cntryl.Portia;
 using Cntryl.Portia.Testing;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using PortiaSmoke.ExternalContracts;
 
 var generatedCatalog = new DomainEventTypeCatalog().AddPortiaGeneratedDomainEvents();
@@ -27,6 +28,7 @@ void AddSmokeProjection(PortiaBuilder portia)
 
 var builder = WebApplication.CreateSlimBuilder(args);
 builder.WebHost.UseUrls("http://127.0.0.1:0");
+_ = builder.Services.AddPortiaProbes().AddReadinessCheck<SmokeReadiness>("native-consumer");
 _ = builder.Services.AddSingleton<SmokeGuardProbe>();
 _ = builder.Services.AddSingleton<SmokeContinuationProbe>();
 var portia = builder.Services.AddPortia();
@@ -78,6 +80,7 @@ using (var scope = app.Services.CreateScope())
         throw new InvalidOperationException("Native typed dispatch lost event order.");
 }
 _ = app.UseCors("smoke");
+_ = app.MapPortiaProbes();
 _ = app.MapPortiaOpenApi();
 _ = app.MapPortiaGet<SmokeExternalRequest, App_A.FirstPayload>("/external-contract");
 _ = app.MapPortiaGet<SmokeRequest, SmokePayload>("/smoke", endpoint => endpoint
@@ -142,6 +145,9 @@ finally
 await app.StartAsync();
 using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
 {
+    using var readiness = await client.GetAsync("/readyz");
+    _ = readiness.EnsureSuccessStatusCode();
+
     if (!string.Equals(exportedYaml, await client.GetStringAsync("/openapi/v1.yml"), StringComparison.Ordinal))
         throw new InvalidOperationException("Exported native OpenAPI YAML differs from the served document.");
 
@@ -451,6 +457,12 @@ static bool HasSchemaType(JsonElement schema, string expected)
     return type.ValueKind == JsonValueKind.Array
         ? type.EnumerateArray().Any(value => value.GetString() == expected)
         : type.GetString() == expected;
+}
+
+sealed class SmokeReadiness : IHealthCheck
+{
+    public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default) =>
+        Task.FromResult(HealthCheckResult.Healthy());
 }
 
 [Discriminator("portia.smoke.native-aot.request")]

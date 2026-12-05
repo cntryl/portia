@@ -5,6 +5,9 @@ using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace Cntryl.Portia;
 
@@ -17,6 +20,139 @@ namespace Cntryl.Portia;
 public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
 {
     readonly FitzBrokerFixture _broker = broker;
+
+    /// <summary>A permanent tenant refusal is isolated before and after explicit ownership handoff.</summary>
+    [Fact]
+    public async Task ShouldKeepBothWorkersHealthyGivenPermanentBootstrapRefusalAcrossHandoff()
+    {
+        // Arrange
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        var ct = deadline.Token;
+        await using var firstClient = await _broker.CreateClientAsync();
+        await using var secondClient = await _broker.CreateClientAsync();
+        var tenant = new TenantId("refused");
+        var healthy = new TenantId("healthy");
+        var identity = new WorkloadIdentity("reference-data", tenant);
+        var fleet = new FleetRunOptions
+        {
+            MembershipSelector = $"lease://test/bootstrap-refusal-{Uuid.CreateVersion4()}/*",
+            ShardCount = 1,
+            ReconciliationInterval = TimeSpan.FromMilliseconds(100)
+        };
+        string[] workerIds = ["first", "second"];
+        var shard = FitzWorkloadShards.Route(fleet, identity);
+        var assignment = new FleetAssignmentCache();
+        var ownerId = workerIds.Single(id => assignment.GetAssignments([shard], workerIds, id).Contains(shard));
+        var successorId = workerIds.Single(id => id != ownerId);
+        var owner = new BootstrapWorkloadTests.StartupProbe();
+        var successor = new BootstrapWorkloadTests.StartupProbe();
+        successor.Finish.TrySetResult(RequestError.Conflict("Reference data differs."));
+        var ownerDirectory = new BootstrapTenantDirectory(tenant);
+        var successorDirectory = new BootstrapTenantDirectory(tenant);
+        var ownerLog = new BootstrapWorkloadTests.BootstrapFailureLog();
+        var successorLog = new BootstrapWorkloadTests.BootstrapFailureLog();
+        using var first = BootstrapWorkloadTests.BuildHost(identity.Name, owner, app =>
+        {
+            _ = app.Services.AddSingleton<ITenantDirectory>(ownerDirectory);
+            _ = app.Services.AddSingleton<ILogger<PortiaWorkloadService>>(ownerLog);
+            _ = app.UseFitzClient(firstClient, fitz => fitz.UseFleet(fleet with { WorkerId = ownerId }).DisableRequestWorkers());
+        }, scope: WorkloadScope.PerTenant);
+        using var second = BootstrapWorkloadTests.BuildHost(identity.Name, successor, app =>
+        {
+            _ = app.Services.AddSingleton<ITenantDirectory>(successorDirectory);
+            _ = app.Services.AddSingleton<ILogger<PortiaWorkloadService>>(successorLog);
+            _ = app.UseFitzClient(secondClient, fitz => fitz.UseFleet(fleet with { WorkerId = successorId }).DisableRequestWorkers());
+        }, scope: WorkloadScope.PerTenant);
+        var firstStopping = first.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+        var secondStopping = second.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+        await first.StartAsync(ct);
+        var owned = await owner.Started.Reader.ReadAsync(ct);
+        await second.StartAsync(ct);
+
+        // Act
+        owner.Finish.TrySetResult(RequestError.Conflict("Reference data differs."));
+        var firstTerminal = await Task.WhenAny(ownerLog.Failure.Task, Task.Delay(Timeout.InfiniteTimeSpan, firstStopping)).WaitAsync(ct);
+        WorkloadIdentity? healthyRun = null;
+
+        if (ReferenceEquals(firstTerminal, ownerLog.Failure.Task))
+        {
+            owner.Run = static _ => ValueTask.FromResult(Result.Success);
+            ownerDirectory.Changes.Writer.TryWrite(new TenantLifecycleChange(TenantLifecycleChangeKind.Added, healthy));
+            healthyRun = await owner.Started.Reader.ReadAsync(ct);
+        }
+
+        await first.StopAsync(ct);
+        var reassigned = await successor.Started.Reader.ReadAsync(ct);
+        var secondTerminal = await Task.WhenAny(successorLog.Failure.Task, Task.Delay(Timeout.InfiniteTimeSpan, secondStopping)).WaitAsync(ct);
+        var stoppedBeforeShutdown = secondStopping.IsCancellationRequested;
+        await second.StopAsync(ct);
+
+        // Assert
+        Assert.Equal(identity, owned);
+        Assert.Same(ownerLog.Failure.Task, firstTerminal);
+        Assert.Equal(new WorkloadIdentity(identity.Name, healthy), healthyRun);
+        Assert.Equal(identity, reassigned);
+        Assert.Same(successorLog.Failure.Task, secondTerminal);
+        Assert.False(stoppedBeforeShutdown);
+    }
+
+    sealed class BootstrapTenantDirectory(TenantId initial) : ITenantDirectory
+    {
+        internal Channel<TenantLifecycleChange> Changes { get; } = Channel.CreateUnbounded<TenantLifecycleChange>();
+
+        public IAsyncEnumerable<TenantId> GetActiveTenantsAsync(CancellationToken ct = default) =>
+            new FixedTenantDirectory(initial).GetActiveTenantsAsync(ct);
+
+        public IAsyncEnumerable<TenantLifecycleChange> WatchAsync(CancellationToken ct = default) =>
+            Changes.Reader.ReadAllAsync(ct);
+    }
+
+    /// <summary>The fleet reassigns a bootstrap handler after cancelling its former owner.</summary>
+    [Fact]
+    public async Task ShouldTransferBootstrapGivenItsOwningWorkerStops()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        await using var firstClient = await _broker.CreateClientAsync();
+        await using var secondClient = await _broker.CreateClientAsync();
+        var identity = new WorkloadIdentity("reference-data");
+        var fleet = new FleetRunOptions
+        {
+            MembershipSelector = $"lease://test/bootstrap-{Uuid.CreateVersion4()}/*",
+            ShardCount = 1,
+            ReconciliationInterval = TimeSpan.FromMilliseconds(100)
+        };
+        string[] workerIds = ["first", "second"];
+        var shard = FitzWorkloadShards.Route(fleet, identity);
+        var assignment = new FleetAssignmentCache();
+        var ownerId = workerIds.Single(id => assignment.GetAssignments([shard], workerIds, id).Contains(shard));
+        var successorId = workerIds.Single(id => id != ownerId);
+        var owner = new BootstrapWorkloadTests.StartupProbe();
+        var successor = new BootstrapWorkloadTests.StartupProbe();
+        successor.Finish.TrySetResult(Result.Success);
+        using var first = BootstrapWorkloadTests.BuildHost(identity.Name, owner,
+            app => app.UseFitzClient(firstClient, fitz => fitz.UseFleet(fleet with { WorkerId = ownerId }).DisableRequestWorkers()));
+        using var second = BootstrapWorkloadTests.BuildHost(identity.Name, successor,
+            app => app.UseFitzClient(secondClient, fitz => fitz.UseFleet(fleet with { WorkerId = successorId }).DisableRequestWorkers()));
+        await first.StartAsync(deadline.Token);
+        var firstIdentity = await owner.Started.Reader.ReadAsync(deadline.Token);
+        await second.StartAsync(deadline.Token);
+        var startedBeforeHandoff = successor.Started.Reader.TryPeek(out _);
+
+        // Act
+        await first.StopAsync(deadline.Token);
+        var secondIdentity = await successor.Started.Reader.ReadAsync(deadline.Token);
+        await second.StopAsync(deadline.Token);
+
+        // Assert
+        Assert.Equal(identity, firstIdentity);
+        Assert.False(startedBeforeHandoff);
+        Assert.True(owner.Cancelled.Task.IsCompletedSuccessfully);
+        Assert.Equal(identity, secondIdentity);
+    }
 
     /// <summary>Two replicas upsert one route, changed desired state replaces it, and cancellation removes it.</summary>
     [Fact]

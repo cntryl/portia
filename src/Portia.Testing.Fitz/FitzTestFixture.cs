@@ -59,10 +59,7 @@ public sealed class FitzTestFixture : IAsyncDisposable
             application = new ApplicationFixture(builder =>
             {
                 configure(builder);
-                builder.Services.TryAddSingleton(client);
-                builder.Services.TryAddSingleton<IFitzClient>(client);
-                builder.Services.TryAddSingleton(client.Kv);
-                builder.Services.TryAddSingleton(client.Stream);
+                builder.Services.TryAddSingleton<IFitzClientAccessor>(new FixtureClientAccessor(client));
             }, resources);
             deadline.Token.ThrowIfCancellationRequested();
             return application;
@@ -89,4 +86,9 @@ public sealed class FitzTestFixture : IAsyncDisposable
 
     /// <summary>Stops provisioning and waits for the test owners to release their brokers.</summary>
     public ValueTask DisposeAsync() => _brokers.ShutdownAsync(_timeout);
+
+    sealed class FixtureClientAccessor(IFitzClient client) : IFitzClientAccessor
+    {
+        public IFitzClient Client { get; } = client;
+    }
 }

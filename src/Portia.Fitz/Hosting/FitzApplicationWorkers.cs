@@ -21,7 +21,8 @@ sealed class FitzApplicationWorkers(
     ILogger<FitzScheduledRequestConsumer>? scheduleLogger = null,
     ILogger<QueueRunner>? runnerLogger = null,
     ILogger<RequestNotificationRunner>? notificationLogger = null,
-    PortiaStartupValidationRegistry? validations = null)
+    PortiaStartupValidationRegistry? validations = null,
+    IEnumerable<BootstrapRegistration>? bootstraps = null)
     : BackgroundService, IHostedLifecycleService, IAsyncDisposable
 {
     readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
@@ -41,7 +42,7 @@ sealed class FitzApplicationWorkers(
 
     public Task StartingAsync(CancellationToken cancellationToken)
     {
-        if (_workloads.Length != 0)
+        if (_workloads.Length != 0 || bootstraps?.Any() == true)
         {
             using var scope = scopes.CreateScope();
             var coordinator = scope.ServiceProvider.GetService<IWorkloadCoordinator>();

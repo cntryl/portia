@@ -26,6 +26,10 @@ public sealed class RequestError(RequestErrorKind kind, string message, bool isT
     /// <summary>
     ///     Gets whether retrying the request might succeed.
     /// </summary>
+    /// <remarks>
+    ///     Eligibility also depends on the error kind. <c>PortiaRetry.RunAsync</c> from
+    ///     <c>Cntryl.Portia.DependencyInjection</c> retries transient <see cref="RequestErrorKind.Unavailable" /> outcomes.
+    /// </remarks>
     public bool IsTransient { get; } = isTransient;
 
     /// <summary>Creates a <see cref="RequestErrorKind.Validation" /> error: the input was rejected.</summary>

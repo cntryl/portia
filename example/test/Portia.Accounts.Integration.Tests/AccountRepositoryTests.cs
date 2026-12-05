@@ -1,5 +1,11 @@
+using System.Collections.Generic;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Portia.Accounts.Common.Features.Transactions.Commands;
+using Portia.Accounts.Common.Features.Transactions.Events;
+using Portia.Accounts.Core.Features.Accounts.Aggregates;
+using Portia.Accounts.Core.Features.Transactions;
+using Portia.Accounts.Core.Features.Transactions.Aggregates;
 
 [assembly: AssemblyFixture(typeof(FitzTestFixture))]
 
@@ -21,9 +27,10 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         await using var app = await fitz.CreateApplicationAsync(builder =>
         {
             _ = builder.Services.AddSingleton<IAccountProjectionRepository>(new UnrelatedWriter());
-            _ = builder.AddAccountsFeature(tenant, configuration).AddAccountsFitzStorage(configuration);
+            _ = builder.AddAccountsFeature(tenant, configuration).AddTransactionsFeature().AddAccountsFitzStorage(configuration);
         }, ct);
-        Assert.True((await app.SendAsync(new OpenAccount(tenant, account, 500), RequestActor.System, ct)).IsSuccess);
+        Assert.True((await app.SendAsync(new OpenAccount(tenant, account), RequestActor.System, ct)).IsSuccess);
+        Assert.True((await app.SendAsync(new DepositFunds(tenant, account, 500, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
 
         // Act
         await app.RunUntilIdleAsync([tenant], ct);
@@ -55,7 +62,8 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         var account = Uuid.CreateVersion4();
         await using var app = await CreateApplicationAsync(tenant, ct);
         var reader = app.Services.GetRequiredService<IAccountReadRepository>();
-        var opened = await app.SendAsync(new OpenAccount(tenant, account, 500), RequestActor.System, ct);
+        var opened = await app.SendAsync(new OpenAccount(tenant, account), RequestActor.System, ct);
+        Assert.True((await app.SendAsync(new DepositFunds(tenant, account, 500, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
         await app.RunUntilIdleAsync([tenant], ct);
         var openingBalance = await reader.GetAsync(tenant, account, ct);
 
@@ -71,6 +79,59 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         Assert.Equal(new AccountReadModel(account, 625), balance.Value);
     }
 
+    /// <summary>The freshness sample uses the checkpoint captured with the balance even if the projector advances first.</summary>
+    [Fact]
+    public async Task ShouldMeasureCapturedBalanceGivenProjectionAdvancesBeforeSampling()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var tenant = new TenantId("north");
+        var account = Uuid.CreateVersion4();
+        var configuration = new ConfigurationBuilder().Build();
+        await using var app = await fitz.CreateApplicationAsync(builder =>
+        {
+            _ = builder.Services.AddScoped<ProgressAfterProjection>();
+            _ = builder.Services.AddScoped<IDomainEventProgressReader>(provider => provider.GetRequiredService<ProgressAfterProjection>());
+            _ = builder.AddAccountsFeature(tenant, configuration).AddTransactionsFeature().AddAccountsFitzStorage(configuration);
+        }, ct);
+        var repository = app.Services.GetRequiredService<FitzAccountRepository>();
+        var accounts = app.Services.GetRequiredService<IFreshness<AccountLookup, AccountReadModel?>>();
+        var progress = app.Services.GetRequiredService<ProgressAfterProjection>();
+        var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
+            EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea));
+        Assert.True((await app.SendAsync(new OpenAccount(tenant, account), RequestActor.System, ct)).IsSuccess);
+        Assert.True((await app.SendAsync(new DepositFunds(tenant, account, 500, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
+        await app.RunUntilIdleAsync([tenant], ct);
+        var opening = (await repository.ReadAsync(identity, account, ct)).Value;
+        Assert.True((await app.SendAsync(new DepositFunds(tenant, account, 125, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
+        progress.Advance = token => app.RunUntilIdleAsync([tenant], token);
+
+        // Act
+        var observation = await accounts.ObserveAsync(new AccountLookup(tenant, account), ct);
+
+        // Assert
+        var latest = (await repository.ReadAsync(identity, account, ct)).Value;
+        Assert.Equal(new AccountReadModel(account, 625), latest.Balance);
+        Assert.NotEqual(opening.Checkpoint, latest.Checkpoint);
+        Assert.Equal(opening.Checkpoint.Cursor, Assert.Single(progress.Positions));
+        Assert.Equal(new AccountReadModel(account, 500), observation.Value.Model);
+        Assert.Equal(ProjectionFreshnessStatus.Behind, observation.Value.Freshness.Status);
+        Assert.Equal(1UL, observation.Value.Freshness.PendingEvents);
+    }
+
+    sealed class ProgressAfterProjection(IDomainEventReader reader) : IDomainEventProgressReader
+    {
+        internal Func<CancellationToken, ValueTask> Advance { get; set; } = _ => ValueTask.CompletedTask;
+        internal List<EventCursor> Positions { get; } = [];
+
+        public async ValueTask<EventStreamProgress> GetProgressAsync(EventStreamPattern pattern, EventCursor position, CancellationToken ct)
+        {
+            Positions.Add(position);
+            await Advance(ct);
+            return await ((IDomainEventProgressReader)reader).GetProgressAsync(pattern, position, ct);
+        }
+    }
+
     /// <summary>Each tenant reads its own balance when tenants use the same account identifier.</summary>
     [Fact]
     public async Task ShouldReadTenantBalanceGivenSameAccountInTwoTenants()
@@ -82,13 +143,20 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         var account = Uuid.CreateVersion4();
         await using var app = await CreateApplicationAsync(north, ct);
         var events = app.Services.GetRequiredService<IEventStore>();
-        await events.AppendAsync(new EventStreamAddress(north.Value, AccountFeature.StreamArea, account.ToString()), 0,
-            [DomainEventSeed.Attach(new AccountOpened(625), account, 1)], ct);
-        await events.AppendAsync(new EventStreamAddress(south.Value, AccountFeature.StreamArea, account.ToString()), 0,
-            [DomainEventSeed.Attach(new AccountOpened(250), account, 1)], ct);
+        var owner = new ActorAttribution("account-owner", "accounts.test");
+
+        foreach (var (tenant, amount) in new[] { (north, 625L), (south, 250L) })
+        {
+            var transaction = Uuid.CreateVersion4();
+            await events.AppendAsync(Account.StreamFor(tenant, account), 0,
+                [DomainEventSeed.Attach(new AccountOpened(owner), account, 1)], ct);
+            await events.AppendAsync(Transaction.StreamFor(tenant, transaction), 0,
+                [DomainEventSeed.Attach(new TransactionPosted(account, amount), transaction, 1)], ct);
+        }
+
         var accounts = app.Services.GetRequiredService<FitzAccountRepository>();
         CheckpointIdentity Identity(TenantId tenant) =>
-            new(AccountFeature.ProjectorName, EventStreamPattern.ForPattern(tenant.Value, AccountFeature.StreamArea));
+            new(AccountsPortiaExtensions.ProjectorName, EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea));
 
         // Act
         await app.RunUntilIdleAsync([north, south], ct);
@@ -105,6 +173,7 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         var configuration = new ConfigurationBuilder().Build();
         return fitz.CreateApplicationAsync(builder => builder
             .AddAccountsFeature(tenant, configuration)
+            .AddTransactionsFeature()
             .AddAccountsFitzStorage(configuration), ct);
     }
 }

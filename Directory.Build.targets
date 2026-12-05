@@ -32,7 +32,7 @@
            Text="Packages that include an assembly must include its generated XML documentation."/>
   </Target>
 
-  <Target Name="ValidatePortiaRootNamespace" BeforeTargets="PrepareForBuild">
+  <Target Name="ValidatePortiaRootNamespace" BeforeTargets="PrepareForBuild" Condition="'$(IsPortiaExampleProject)' != 'true'">
     <Error Condition="'$(RootNamespace)' != 'Cntryl.Portia'"
            Text="All Portia projects must use RootNamespace 'Cntryl.Portia' from the repository Directory.Build.props."/>
   </Target>

@@ -2,6 +2,9 @@ using System.Collections.Generic;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using Portia.Accounts.Common.Features.Accounts.Queries;
+using Portia.Accounts.Common.Features.Transactions.Commands;
+using Portia.Accounts.Core.Features.Transactions;
 using Portia.Accounts.Tests.Support;
 
 namespace Portia.Accounts.Integration.Tests;
@@ -11,7 +14,7 @@ namespace Portia.Accounts.Integration.Tests;
 public sealed class PostgresProjectionTests
 {
     static readonly TenantId Tenant = new("north");
-    static readonly CheckpointIdentity Identity = new(AccountFeature.ProjectorName, EventStreamPattern.ForPattern(Tenant.Value, "accounts"));
+    static readonly CheckpointIdentity Identity = new(AccountsPortiaExtensions.ProjectorName, EventStreamPattern.ForPattern(Tenant.Value, AccountsPortiaExtensions.StreamArea));
 
     /// <summary>A failed checkpoint write rolls back the balance staged in that transaction.</summary>
     [Fact]
@@ -23,7 +26,7 @@ public sealed class PostgresProjectionTests
         await using var source = NpgsqlDataSource.Create(database.ConnectionString);
         await PostgresAccountRepository.InitializeAsync(source, ct);
         await using (var reject = source.CreateCommand(
-                         "ALTER TABLE accounts_balance_checkpoint ADD CHECK (cursor <> 'reject')"))
+                         "ALTER TABLE account_ledger_checkpoint ADD CHECK (cursor <> 'reject')"))
         {
             _ = await reject.ExecuteNonQueryAsync(ct);
         }
@@ -61,7 +64,7 @@ public sealed class PostgresProjectionTests
         await using var database = await PostgresTestDatabase.StartAsync(ct);
         await using var source = NpgsqlDataSource.Create(database.ConnectionString);
         await PostgresAccountRepository.InitializeAsync(source, ct);
-        await using var reject = source.CreateCommand("ALTER TABLE accounts_balance_checkpoint ADD CHECK (cursor <> 'reject')");
+        await using var reject = source.CreateCommand("ALTER TABLE account_ledger_checkpoint ADD CHECK (cursor <> 'reject')");
         _ = await reject.ExecuteNonQueryAsync(ct);
         var probe = new ProjectionProbe(source);
 
@@ -86,11 +89,13 @@ public sealed class PostgresProjectionTests
         await using var app = new ApplicationFixture(builder =>
         {
             _ = builder.AddAccountsFeature(Tenant, new ConfigurationBuilder().Build())
+                .AddTransactionsFeature()
                 .AddAccountsPostgresStorage(database.ConnectionString, projectBalances: false)
                 .AddAccountProjection<UnreliableStore>();
             _ = builder.Services.AddScoped(provider => new UnreliableStore(provider.GetRequiredService<PostgresAccountRepository>(), dropResponse));
         });
-        Assert.True((await app.SendAsync(new OpenAccount(Tenant, id, 500), RequestActor.System, ct)).IsSuccess);
+        Assert.True((await app.SendAsync(new OpenAccount(Tenant, id), RequestActor.System, ct)).IsSuccess);
+        Assert.True((await app.SendAsync(new DepositFunds(Tenant, id, 500, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
         await app.RunUntilIdleAsync([Tenant], ct);
         Assert.True((await app.SendAsync(new DepositFunds(Tenant, id, 125, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
         dropResponse.Armed = true;
@@ -121,8 +126,9 @@ public sealed class PostgresProjectionTests
         await PostgresAccountRepository.InitializeAsync(source, ct);
         await using var app = new ApplicationFixture(builder => builder
             .AddAccountsFeature(Tenant, new ConfigurationBuilder().Build())
+            .AddTransactionsFeature()
             .AddAccountsPostgresStorage(database.ConnectionString));
-        var opened = await app.SendAsync(new OpenAccount(Tenant, id, 500), RequestActor.System, ct);
+        var opened = await app.SendAsync(new OpenAccount(Tenant, id), RequestActor.System, ct);
         Assert.True(opened.IsSuccess);
         var events = app.Services.GetRequiredService<IDomainEventReader>();
         var checkpoint = new ProjectionCheckpoint(await events.GetTailCursorAsync(Identity.Pattern, ct));
@@ -173,7 +179,7 @@ public sealed class PostgresProjectionTests
             await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("7")), ct);
         }
 
-        await using var alter = source.CreateCommand("ALTER TABLE accounts_balance_checkpoint ALTER COLUMN cursor TYPE bigint USING cursor::bigint");
+        await using var alter = source.CreateCommand("ALTER TABLE account_ledger_checkpoint ALTER COLUMN cursor TYPE bigint USING cursor::bigint");
         _ = await alter.ExecuteNonQueryAsync(ct);
 
         // Act
@@ -181,12 +187,12 @@ public sealed class PostgresProjectionTests
 
         // Assert
         Assert.Contains("cursor", Assert.IsType<NotSupportedException>(error).Message, StringComparison.Ordinal);
-        await using var balance = source.CreateCommand("SELECT balance_cents FROM accounts_balance");
-        Assert.Equal(500L, await balance.ExecuteScalarAsync(ct));
+        await using var balance = source.CreateCommand("SELECT balance_cents FROM account_ledger_balance");
+        Assert.Equal(500m, await balance.ExecuteScalarAsync(ct));
     }
 
     static DomainEventPosition SourceFor(Uuid account) =>
-        new(new EventStreamAddress(Tenant.Value, AccountFeature.StreamArea, account.ToString()), 0, Uuid.CreateVersion4());
+        new(new EventStreamAddress(Tenant.Value, AccountsPortiaExtensions.StreamArea, account.ToString()), 0, Uuid.CreateVersion4());
 
     static AccountProjectionHistory HistoryFor(Uuid account)
     {
@@ -205,7 +211,7 @@ public sealed class PostgresProjectionTests
         public async ValueTask ResetAsync(CancellationToken ct = default)
         {
             await using var command = source.CreateCommand(
-                "TRUNCATE accounts_balance, accounts_balance_history, accounts_balance_checkpoint, accounts_balance_source");
+                "TRUNCATE account_ledger_balance, account_ledger_history, account_ledger_checkpoint, account_ledger_source");
             _ = await command.ExecuteNonQueryAsync(ct);
         }
 
@@ -235,13 +241,13 @@ public sealed class PostgresProjectionTests
             public async ValueTask<string?> ReadValueAsync(CheckpointIdentity identity, CancellationToken ct = default)
             {
                 await using var command = source.CreateCommand("""
-                    SELECT balance_cents FROM accounts_balance
+                    SELECT balance_cents FROM account_ledger_balance
                     WHERE pattern = @pattern AND generation = @generation AND account_id = @account
                     """);
                 _ = command.Parameters.AddWithValue("pattern", identity.Pattern.ToString());
                 _ = command.Parameters.AddWithValue("generation", identity.RebuildId ?? "");
                 _ = command.Parameters.AddWithValue("account", account.ToGuid());
-                return await command.ExecuteScalarAsync(ct) is long index ? labels[checked((int)index)] : null;
+                return await command.ExecuteScalarAsync(ct) is decimal index ? labels[checked((int)index)] : null;
             }
 
             public ValueTask FailNextCommitAsync(CancellationToken ct = default)

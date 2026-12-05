@@ -1,10 +1,1 @@
 #nullable enable
-Cntryl.Portia.Testing.FitzTestBroker
-Cntryl.Portia.Testing.FitzTestBroker.DisposeAsync() -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.Testing.FitzTestBroker.Endpoint.get -> System.Uri!
-Cntryl.Portia.Testing.FitzTestBroker.RestartAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.Testing.FitzTestFixture
-Cntryl.Portia.Testing.FitzTestFixture.AddBrokerAsync(Cntryl.Portia.Testing.TestResources! resources, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.Testing.FitzTestFixture.CreateApplicationAsync(System.Action<Cntryl.Portia.PortiaBuilder!>! configure, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Testing.ApplicationFixture!>
-Cntryl.Portia.Testing.FitzTestFixture.DisposeAsync() -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.Testing.FitzTestFixture.FitzTestFixture() -> void

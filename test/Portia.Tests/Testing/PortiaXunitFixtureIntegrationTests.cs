@@ -166,9 +166,8 @@ public sealed class PortiaXunitFixtureIntegrationTests
         await using var fitz = new FitzTestFixture(2, TimeSpan.FromMinutes(2));
         await using var first = await fitz.CreateApplicationAsync(_ => { }, ct);
         await using var second = await fitz.CreateApplicationAsync(_ => { }, ct);
-        var firstClient = first.Services.GetRequiredService<FitzClient>();
-        var firstKv = first.Services.GetRequiredService<IKvClient>();
-        var clientKv = firstClient.Kv;
+        var firstClient = first.Services.GetRequiredService<IFitzClientAccessor>().Client;
+        var firstKv = firstClient.Kv;
         await using (var write = await firstKv.BeginAsync(route, ct: ct))
         {
             await write.PutAsync(new byte[] { 1 }, new byte[] { 7 }, ct);
@@ -178,14 +177,13 @@ public sealed class PortiaXunitFixtureIntegrationTests
         // Act
         KvGetResult secondValue;
 
-        await using (var read = await second.Services.GetRequiredService<IKvClient>().BeginAsync(route, ct: ct))
+        await using (var read = await second.Services.GetRequiredService<IFitzClientAccessor>().Client.Kv.BeginAsync(route, ct: ct))
             secondValue = await read.GetAsync(new byte[] { 1 }, ct);
 
         await first.DisposeAsync();
         await second.DisposeAsync();
 
         // Assert
-        Assert.Same(clientKv, firstKv);
         Assert.Equal(ConnectionState.Closed, firstClient.State);
         Assert.Equal(KvNotFound.Instance, secondValue);
         Assert.Equal(2, fitz.Starts);
@@ -209,7 +207,7 @@ public sealed class PortiaXunitFixtureIntegrationTests
         // Assert
         Assert.Same(failure, error);
         Assert.True(string.IsNullOrWhiteSpace(containers), $"Fixture-owned containers remain: {containers}");
-        Assert.Same(recovered.Services.GetRequiredService<FitzClient>(), recovered.Services.GetRequiredService<IFitzClient>());
+        Assert.Equal(ConnectionState.Authenticated, recovered.Services.GetRequiredService<IFitzClientAccessor>().Client.State);
         Assert.Equal(2, fitz.Starts);
     }
 

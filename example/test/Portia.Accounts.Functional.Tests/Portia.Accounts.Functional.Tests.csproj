@@ -3,14 +3,13 @@
     <OutputType>Exe</OutputType>
     <IsTestProject>true</IsTestProject>
     <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
-    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
-    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="../Support/PostgresTestDatabase.cs" Link="PostgresTestDatabase.cs" />
-    <ProjectReference Include="../../src/Portia.Accounts.Api/Portia.Accounts.Api.csproj" />
-    <ProjectReference Include="../../src/Portia.Accounts.Worker/Portia.Accounts.Worker.csproj" />
+    <Compile Include="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../Support/PostgresTestDatabase.cs'))" Link="PostgresTestDatabase.cs" />
+    <ProjectReference Include="../../src/Portia.Accounts.Host.Api/Portia.Accounts.Host.Api.csproj" />
+    <ProjectReference Include="../../src/Portia.Accounts.Host.Mcp/Portia.Accounts.Host.Mcp.csproj" />
+    <ProjectReference Include="../../src/Portia.Accounts.Host.Worker/Portia.Accounts.Host.Worker.csproj" />
     <PackageReference Include="Cntryl.Portia.Testing.Xunit.AspNetCore" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
     <ProjectReference Include="../../../src/Portia.Testing.Xunit.AspNetCore/Portia.Testing.Xunit.AspNetCore.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
     <PackageReference Include="Cntryl.Portia.Testing.Fitz" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />

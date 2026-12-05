@@ -7,6 +7,7 @@ sealed class ApplicationComponentCatalog
     internal Dictionary<string, Action<IServiceCollection>> Workers { get; } = [with(StringComparer.Ordinal)];
     internal Dictionary<Type, WorkloadRegistration> Workloads { get; } = [];
     internal Dictionary<string, Type> WorkloadNames { get; } = [with(StringComparer.Ordinal)];
+    internal Dictionary<string, BootstrapRegistration> Bootstraps { get; } = [with(StringComparer.Ordinal)];
     internal HashSet<Type> ComponentDescriptors { get; } = [];
     internal Dictionary<Type, RequestTransportRegistration> Requests { get; } = [];
     internal Dictionary<Type, Type> HandlerRequests { get; } = [];

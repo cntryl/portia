@@ -138,11 +138,11 @@ export PORTIA_COMPILER_ACCOUNTS="$PWD/artifacts/compiler/accounts-input"
 dotnet bench/Portia.Compiler.Benchmarks/bin/Release/net11.0/Portia.Compiler.Benchmarks.dll verify --corpus accounts
 ```
 
-Capture builds Application, Api and Worker, obtains their SDK compiler arguments and freezes sources,
+Capture builds Common, Core, Host, Api, Mcp, and Worker, obtains their SDK compiler arguments and freezes sources,
 additional files, analyzer configuration, references, external generators and adjacent dependencies.
 It requires access to the repository's configured package sources. Replay substitutes the Portia
 generator assemblies under test. Every captured DLL must match its manifest hash; missing registry
-entries and escaping paths are rejected. The six Accounts cases cover cold generation and populated
+entries and escaping paths are rejected. The eleven Accounts cases cover cold generation and populated
 driver body edits, followed by clean-output parity and consumer emission. Use `--corpus accounts`
 with other commands; its size is always `captured`. Capture revision and SDK are provenance; the
 manifest hash identifies exact inputs, including uncommitted source captured at that revision.

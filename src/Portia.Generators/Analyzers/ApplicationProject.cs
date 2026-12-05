@@ -23,7 +23,20 @@ sealed class ApplicationProject(
     public string Role { get; } = explicitRole ?? (CoreLayerApplication(name) is null ? name.Split('.').Last() : "Core");
 
     public string ApplicationName { get; } = CoreLayerApplication(name)
-                                             ?? (name.Contains('.') ? name.Substring(0, name.LastIndexOf('.')) : name);
+                                             ?? NameWithoutRole(name, name.Split('.').Last()) ?? name;
+
+    public static string? NameWithoutRole(string name, string role)
+    {
+        var suffix = "." + role;
+
+        if (!name.EndsWith(suffix, StringComparison.Ordinal))
+            return null;
+
+        var application = name.Substring(0, name.Length - suffix.Length);
+        return role is "Api" or "Worker" or "Mcp" && application.EndsWith(".Host", StringComparison.Ordinal)
+            ? application.Substring(0, application.Length - ".Host".Length)
+            : application;
+    }
 
     // The application a Core layer belongs to, from a project or assembly name such as Shop.Core.Billing. A name
     // that ends in a role names that role, even when the application's own name contains Core: Contoso.Core.Api.

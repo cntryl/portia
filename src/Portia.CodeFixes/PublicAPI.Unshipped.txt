@@ -1,6 +1,1 @@
 #nullable enable
-*REMOVED*Cntryl.Portia.JsonMetadataCodeFixProvider
-*REMOVED*Cntryl.Portia.JsonMetadataCodeFixProvider.JsonMetadataCodeFixProvider() -> void
-*REMOVED*override Cntryl.Portia.JsonMetadataCodeFixProvider.FixableDiagnosticIds.get -> System.Collections.Immutable.ImmutableArray<string!>
-*REMOVED*override Cntryl.Portia.JsonMetadataCodeFixProvider.GetFixAllProvider() -> Microsoft.CodeAnalysis.CodeFixes.FixAllProvider!
-*REMOVED*override Cntryl.Portia.JsonMetadataCodeFixProvider.RegisterCodeFixesAsync(Microsoft.CodeAnalysis.CodeFixes.CodeFixContext context) -> System.Threading.Tasks.Task!

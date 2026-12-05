@@ -146,6 +146,10 @@ public sealed class ApplicationBoundaryAnalyzerTests
     [InlineData("Shop.Api", "Shop.Worker", "Shop.Api")]
     [InlineData("Shop.Worker", "Shop.Api", "Shop.Worker")]
     [InlineData("Shop.Api", "Example.Shop.Worker", "Example.Shop.Api")]
+    [InlineData("Shop.Host.Api", "Shop.Host.Worker", "Shop.Host.Api")]
+    [InlineData("Shop.Host.Worker", "Shop.Api", "Shop.Host.Worker")]
+    [InlineData("Shop.Api", "Shop.Host.Mcp", "Shop.Api")]
+    [InlineData("Shop.Host.Mcp", "Example.Shop.Host.Api", "Example.Shop.Host.Mcp")]
     public void ShouldRejectSiblingHostReferenceGivenApplicationPrefix(
         string project,
         string dependency,

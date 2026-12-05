@@ -8,6 +8,35 @@ fixtures use `ghcr.io/cntryl/fitz:latest` by default. Set `FITZ_TEST_IMAGE` to u
 See [application setup](application-setup.md) for registration and worker hosting.
 Broker storage and protocol upgrades follow the [broker migration guide](https://github.com/cntryl/fitz/blob/main/docs/operations/migration-guide.md).
 
+## Provider replacement points
+
+`AddFitz` and `UseFitzClient` register portable defaults with `TryAdd`. Register a replacement before
+calling either method. Replacing one capability leaves the other defaults available. Choose
+route-specific projection, checkpoint, tenant snapshot, and operations stores explicitly. Select
+managed request workers by transport when a host supplies a different inbound consumer.
+
+| Capability | Application contract and delivery |
+| --- | --- |
+| Workload coordination | `IWorkloadCoordinator` controls placement and checkpoint fencing. Fitz uses renewable leases tied to live sessions. |
+| Streams | `IEventStore` provides ordered committed events, expected positions, and unknown commit outcomes. |
+| KV | Use the existing projection, checkpoint, tenant snapshot, and operations contracts. An application's repository owns native query semantics. Transactional projectors commit model writes and their checkpoint together. |
+| Queues | `IRequestQueuePublisher` and `IRequestQueueConsumer` expose typed work. Fitz acceptance is best effort across crashes. Use durable intent and stable operation IDs for required work. |
+| Notices | `INoticeRequestSender`, `IRequestNotificationConsumer`, and event wakeups provide live notification. Processors read committed events to recover after a missed wakeup. |
+| RPC | `IRemoteRequestSender` distinguishes completed requests, confirmed non-dispatch, and unknown outcomes. |
+| Schedules | `IRequestScheduler` ensures, schedules, and cancels definitions. Fitz persists definitions and delivers their firings live. |
+
+Fitz-specific adapters take `IFitzClientAccessor` explicitly. Use `Client.Kv`, `Client.Stream`, or
+`Client.Schedule` when your adapter needs native domain features, such as broker-specific cursor
+positions. Portia supplies no separate raw domain client registrations.
+
+`AddBootstrap` joins the fleet's workload assignment. Fitz places global handlers by name and
+per-tenant handlers with the rest of that tenant's workloads. A new owner can run the handler again.
+
+`ApplicationFixture` provides broker-free outbound transports via `InMemoryRequestTransports`. Tests
+can inspect accepted queue and notice publications and current schedule definitions. Its remote sender
+enters a fresh receiver scope and runs the ordinary request pipeline. Use broker integration tests
+for notification delivery, reservations, schedule firings, and unknown transport outcomes.
+
 ## Events and KV durability
 
 Event batches commit with `StreamCommitMode.Sync`. `FitzKvProjectionStore`, `UseKvCheckpoints`, and
@@ -104,8 +133,8 @@ services.AddPortia()
 `IRequestScheduler.ScheduleAsync` for causal scheduling. Fitz uses the resolved concrete route as
 the schedule and cancellation identity. Reapplying an identical definition keeps its firing cursor;
 changing it at the same route uses Fitz's native last-write-wins upsert. Removing a declaration does
-not cancel it: explicitly call `IScheduleClient.CancelAsync` with the concrete route. The native
-client is available from DI for listing and administration over Portia's shared Fitz connection.
+not cancel it: explicitly call `IRequestScheduler.CancelAsync` with the concrete route. Use the shared
+`IFitzClientAccessor.Client.Schedule` from an explicit adapter for listing and administration.
 A durable schedule definition produces live, non-backlogged Fitz firing deliveries. Fitz queues
 add reservations, acknowledgment and redelivery, with best-effort persistence in Fitz.
 Applications that require crash-safe work admission need durable intent and recovery independent

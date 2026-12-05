@@ -14,3 +14,4 @@ Cntryl.Portia.Storage.Azure.AzureObjectStorageBuilder.AzureObjectStorageBuilder(
 Cntryl.Portia.Storage.Azure.AzureObjectStorageBuilder.UseClient(Azure.Storage.Blobs.BlobServiceClient! client) -> Cntryl.Portia.Storage.Azure.AzureObjectStorageBuilder!
 Cntryl.Portia.Storage.Azure.AzureObjectStorageServiceCollectionExtensions
 static Cntryl.Portia.Storage.Azure.AzureObjectStorageServiceCollectionExtensions.AddAzureObjectStorage(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Cntryl.Portia.Storage.Azure.AzureObjectStorageBuilder!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+Cntryl.Portia.Storage.Azure.AzureObjectStorage.AzureObjectStorage(Azure.Storage.Blobs.BlobServiceClient! client, Cntryl.Portia.Storage.IObjectStorageTenantResolver! tenantResolver, Microsoft.AspNetCore.DataProtection.IDataProtector! sessionProtector, System.TimeProvider! timeProvider) -> void

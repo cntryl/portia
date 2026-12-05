@@ -169,15 +169,21 @@ public static class PortiaFitzApplicationExtensions
 
             PortiaFitzBuilder? configured = null;
             _ = services.AddSingleton(provider => connection(provider).WithCoordination(configured!.CoordinationClient));
+
+            if (identity is FitzClient borrowed)
+                services.TryAddSingleton<IFitzClientAccessor>(new BorrowedFitzClientAccessor(borrowed));
+            else
+                services.TryAddSingleton<IFitzClientAccessor>(static provider => provider.GetRequiredService<FitzApplicationConnection>());
+
             _ = services.AddSingleton<IHostedService>(provider =>
                 provider.GetRequiredService<FitzApplicationConnection>());
-            var builder = configured = new PortiaFitzBuilder(application, identity as FitzClient);
+            var builder = configured = new PortiaFitzBuilder(application);
             Setups.Add(application, new FitzSetup(identity, builder));
             services.TryAddSingleton<IWorkloadCoordinator>(provider => new FitzWorkloadCoordinator(
                 provider.GetRequiredService<FitzApplicationConnection>(), builder,
                 provider.GetService<ILogger<FleetPartitionRunner>>(),
                 provider.GetService<TimeProvider>()));
-            _ = builder.AddEventStore().AddKvClient().AddStreamClient().AddRequestClients();
+            _ = builder.AddEventStore().AddRequestClients();
             configure(builder);
             return application;
         }
@@ -192,4 +198,9 @@ public static class PortiaFitzApplicationExtensions
     }
 
     sealed record FitzSetup(object Identity, PortiaFitzBuilder Builder);
+
+    sealed class BorrowedFitzClientAccessor(FitzClient client) : IFitzClientAccessor
+    {
+        public IFitzClient Client { get; } = client;
+    }
 }

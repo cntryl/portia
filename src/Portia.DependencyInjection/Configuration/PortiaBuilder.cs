@@ -10,7 +10,7 @@ using Microsoft.Extensions.Hosting;
 namespace Cntryl.Portia;
 
 /// <summary>Composes shared application services and explicitly activated worker services.</summary>
-public sealed class PortiaBuilder
+public sealed partial class PortiaBuilder
 {
     readonly ApplicationComponentCatalog _catalog = new();
     readonly Lock _generatedRegistrationGate = new();
@@ -508,7 +508,8 @@ public sealed class PortiaBuilder
                 : throw new InvalidOperationException($"Conflicting workload registration '{registration.Name}'.");
         }
 
-        if (_catalog.WorkloadNames.TryGetValue(registration.Name, out var owner) && owner != registration.ComponentType)
+        if (_catalog.Bootstraps.ContainsKey(registration.Name) ||
+            (_catalog.WorkloadNames.TryGetValue(registration.Name, out var owner) && owner != registration.ComponentType))
         {
             throw new InvalidOperationException($"Conflicting workload registration '{registration.Name}'.");
         }
@@ -640,7 +641,7 @@ public sealed class PortiaBuilder
     }
 
     /// <summary>Activates the worker registrations with worker-wide limits for this host.</summary>
-    /// <param name="configure">Sets limits shared by every hosted projector and reactor.</param>
+    /// <param name="configure">Sets limits shared by hosted projectors, reactors, and bootstrap handlers.</param>
     /// <returns>This builder, for chaining.</returns>
     /// <remarks>A later call replaces the limits an earlier call set.</remarks>
     public PortiaBuilder AddWorkers(Action<PortiaWorkerOptions> configure)
