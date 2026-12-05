@@ -1,15 +1,1 @@
 #nullable enable
-Cntryl.Portia.IStartupDependency
-Cntryl.Portia.IStartupDependency.CheckAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.StartupDependencyStatus>
-Cntryl.Portia.PortiaBuilder.RemoveRequiredDependency(string! name) -> Cntryl.Portia.PortiaBuilder!
-Cntryl.Portia.PortiaBuilder.RequireDependency<TCheck>(string! name) -> Cntryl.Portia.PortiaBuilder!
-Cntryl.Portia.PortiaStartupOptions
-Cntryl.Portia.PortiaStartupOptions.CheckTimeout.get -> System.TimeSpan
-Cntryl.Portia.PortiaStartupOptions.CheckTimeout.set -> void
-Cntryl.Portia.PortiaStartupOptions.PortiaStartupOptions() -> void
-Cntryl.Portia.PortiaStartupOptions.Timeout.get -> System.TimeSpan
-Cntryl.Portia.PortiaStartupOptions.Timeout.set -> void
-Cntryl.Portia.StartupDependencyStatus
-Cntryl.Portia.StartupDependencyStatus.PermanentlyFailed = 2 -> Cntryl.Portia.StartupDependencyStatus
-Cntryl.Portia.StartupDependencyStatus.Ready = 1 -> Cntryl.Portia.StartupDependencyStatus
-Cntryl.Portia.StartupDependencyStatus.TemporarilyUnavailable = 0 -> Cntryl.Portia.StartupDependencyStatus

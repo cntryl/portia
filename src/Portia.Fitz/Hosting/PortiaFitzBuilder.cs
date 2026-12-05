@@ -25,6 +25,7 @@ public sealed class PortiaFitzBuilder
     bool _workerSelectionExplicit;
     bool _operations;
     string? _processorStatusNamespace;
+    ServiceDescriptor? _coordinatorRegistration;
 
     /// <summary>
     /// Enables durable diagnosis and worker-owned recovery with synchronous completion receipts.
@@ -83,11 +84,21 @@ public sealed class PortiaFitzBuilder
 
     internal FitzClient? CoordinationClient { get; private set; }
 
-    internal bool RequiresCoordination => Fleet is not null &&
+    internal bool RequiresCoordination => Fleet is not null && _coordinatorRegistration is not null &&
+        _application.Services.LastOrDefault(static registration => !registration.IsKeyedService &&
+            registration.ServiceType == typeof(IWorkloadCoordinator)) == _coordinatorRegistration &&
         (_capabilities.Contains("processor-status-reader") ||
          (_application.Services.Any(static registration => registration.ImplementationType == typeof(PortiaWorkloadService)) &&
           _application.Services.Any(static registration =>
               registration.ServiceType == typeof(WorkloadRegistration) || registration.ServiceType == typeof(BootstrapRegistration))));
+
+    internal void RegisterCoordinator()
+    {
+        _coordinatorRegistration = ServiceDescriptor.Singleton<IWorkloadCoordinator>(provider => new FitzWorkloadCoordinator(
+            provider.GetRequiredService<FitzApplicationConnection>(), this, provider.GetService<ILogger<FleetPartitionRunner>>(),
+            provider.GetService<TimeProvider>()));
+        _application.Services.TryAdd(_coordinatorRegistration);
+    }
 
     internal string ProcessorStatusNamespace => _processorStatusNamespace ?? Fleet?.MembershipSelector
         ?? "lease://portia/portia-members/*";

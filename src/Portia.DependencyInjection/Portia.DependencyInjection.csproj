@@ -7,6 +7,7 @@
     <InternalsVisibleTo Include="Portia.Fitz"/>
     <InternalsVisibleTo Include="Portia.Cassie"/>
     <InternalsVisibleTo Include="Portia.Mcp"/>
+    <InternalsVisibleTo Include="Portia.Operations.AspNetCore"/>
     <InternalsVisibleTo Include="Portia.AspNetCore"/>
     <InternalsVisibleTo Include="Portia.Testing"/>
     <InternalsVisibleTo Include="Portia.Tests"/>

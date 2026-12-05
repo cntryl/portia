@@ -10,6 +10,7 @@ builder.Services.AddSingleton<IPortiaOperations>(PortiaOperations.Create(builder
     new OperationalOptions(), new EmptyOperationalTopology(), new OperationalReadPolicy(), null));
 builder.WebHost.UseUrls("http://127.0.0.1:0");
 _ = builder.Services.AddPortia()
+    .RequireDependency<SmokeDependency>("native-startup")
     .AddExample("normal", new ReadGreeting("example"), use: PortiaContractUse.Input)
     .AddRequestHandler<ReadGreetingHandler>()
     .AddMcpTool<ReadGreeting>(tool => tool.ReadOnly())
@@ -93,6 +94,12 @@ var issues = await admin.CallToolAsync("list_issues", new Dictionary<string, obj
 if (issues.IsError == true)
     throw new InvalidOperationException("The native administrative scoped read failed.");
 await app.StopAsync();
+
+sealed class SmokeDependency : IStartupDependency
+{
+    public ValueTask<StartupDependencyStatus> CheckAsync(CancellationToken ct) =>
+        ValueTask.FromResult(StartupDependencyStatus.Ready);
+}
 
 /// <summary>Reads a greeting without changing application state.</summary>
 [System.ComponentModel.Description("Reads an attributed greeting.")]

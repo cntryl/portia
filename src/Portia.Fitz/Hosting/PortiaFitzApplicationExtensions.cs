@@ -2,7 +2,6 @@ using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Logging;
 
 namespace Cntryl.Portia;
 
@@ -148,10 +147,7 @@ public static class PortiaFitzApplicationExtensions
             application.RequireProviderDependency<FitzStartupDependency>("fitz", new StartupDependencySetup(
                 ConnectAsync: static (provider, ct) => provider.GetRequiredService<FitzApplicationConnection>().ConnectAsync(ct)));
             Setups.Add(application, new FitzSetup(identity, builder));
-            services.TryAddSingleton<IWorkloadCoordinator>(provider => new FitzWorkloadCoordinator(
-                provider.GetRequiredService<FitzApplicationConnection>(), builder,
-                provider.GetService<ILogger<FleetPartitionRunner>>(),
-                provider.GetService<TimeProvider>()));
+            builder.RegisterCoordinator();
             _ = builder.AddEventStore().AddRequestClients();
             configure(builder);
             return application;

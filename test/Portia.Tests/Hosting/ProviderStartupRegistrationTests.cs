@@ -78,6 +78,44 @@ public sealed class ProviderStartupRegistrationTests
         Assert.Equal(0, schemas);
     }
 
+    /// <summary>Disabled checks are not constructed or validated by development-mode DI.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldStartGivenAnInactiveCheckHasMissingDependencies(bool remove)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { EnvironmentName = Environments.Development });
+        var calls = new CheckCalls();
+        builder.Services.AddSingleton(calls);
+        var portia = builder.Services.AddPortia();
+        _ = portia.RequireDependency<UnconfiguredCheck>("partner");
+        _ = remove ? portia.RemoveRequiredDependency("partner") : portia.RequireDependency<ReadyCheck>("partner");
+
+        // Act
+        var error = await Record.ExceptionAsync(async () =>
+        {
+            using var host = builder.Build();
+            await host.StartAsync(ct);
+            await host.StopAsync(ct);
+        });
+
+        // Assert
+        Assert.Null(error);
+        Assert.Equal(remove ? 0 : 1, calls.Count);
+    }
+
+    interface IMissingCheckPrerequisite
+    {
+        StartupDependencyStatus Status { get; }
+    }
+
+    sealed class UnconfiguredCheck(IMissingCheckPrerequisite prerequisite) : IStartupDependency
+    {
+        public ValueTask<StartupDependencyStatus> CheckAsync(CancellationToken ct) => ValueTask.FromResult(prerequisite.Status);
+    }
+
     sealed class CheckCalls
     {
         internal int Count;

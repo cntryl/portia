@@ -29,9 +29,11 @@ void AddSmokeProjection(PortiaBuilder portia)
 var builder = WebApplication.CreateSlimBuilder(args);
 builder.WebHost.UseUrls("http://127.0.0.1:0");
 _ = builder.Services.AddPortiaProbes().AddReadinessCheck<SmokeReadiness>("native-consumer");
+var startupGate = new SmokeStartupGate();
+_ = builder.Services.AddSingleton(startupGate);
 _ = builder.Services.AddSingleton<SmokeGuardProbe>();
 _ = builder.Services.AddSingleton<SmokeContinuationProbe>();
-var portia = builder.Services.AddPortia();
+var portia = builder.Services.AddPortia().RequireDependency<SmokeDependency>("native-startup");
 AddSmokeProjection(portia);
 _ = portia.ConfigureJson(options =>
     {
@@ -142,9 +144,17 @@ finally
     File.Delete(yamlPath);
 }
 
-await app.StartAsync();
+var starting = app.StartAsync();
+await startupGate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
 using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
 {
+    using var pending = await client.GetAsync("/readyz");
+    using var blocked = await client.GetAsync("/external-contract");
+    if (pending.StatusCode != HttpStatusCode.ServiceUnavailable || blocked.StatusCode != HttpStatusCode.ServiceUnavailable)
+        throw new InvalidOperationException("The packed native API admitted work before its dependency was ready.");
+
+    startupGate.Release.SetResult();
+    await starting;
     using var readiness = await client.GetAsync("/readyz");
     _ = readiness.EnsureSuccessStatusCode();
 
@@ -457,6 +467,22 @@ static bool HasSchemaType(JsonElement schema, string expected)
     return type.ValueKind == JsonValueKind.Array
         ? type.EnumerateArray().Any(value => value.GetString() == expected)
         : type.GetString() == expected;
+}
+
+sealed class SmokeStartupGate
+{
+    internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+}
+
+sealed class SmokeDependency(SmokeStartupGate gate) : IStartupDependency
+{
+    public async ValueTask<StartupDependencyStatus> CheckAsync(CancellationToken ct)
+    {
+        gate.Entered.TrySetResult();
+        await gate.Release.Task.WaitAsync(ct).ConfigureAwait(false);
+        return StartupDependencyStatus.Ready;
+    }
 }
 
 sealed class SmokeReadiness : IHealthCheck

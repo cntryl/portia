@@ -21,6 +21,46 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
 {
     readonly FitzBrokerFixture _broker = broker;
 
+    /// <summary>Dependency readiness includes a borrowed coordination connection only when Fitz owns fleet decisions.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldCheckBorrowedCoordinationGivenFitzIsTheFleetCoordinator(bool fitzCoordinates)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var primary = await _broker.CreateClientAsync();
+        await using var coordination = new FitzClient(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")));
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.Configure<PortiaStartupOptions>(options => options.Timeout = TimeSpan.FromSeconds(2));
+        var portia = builder.Services.AddPortia();
+
+        if (!fitzCoordinates)
+            _ = portia.UseSingleProcessWorkloads();
+
+
+        _ = portia.UseFitzClient(primary, fitz => fitz.UseFleet(new FleetRunOptions
+        {
+            MembershipSelector = "lease://startup-coordination/portia-members/*"
+        }).UseCoordinationClient(coordination).AddProcessorStatusReader());
+        var host = builder.Build();
+        await using var owned = (IAsyncDisposable)host;
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => host.StartAsync(ct));
+        await host.StopAsync(ct);
+        await owned.DisposeAsync();
+        var borrowed = coordination.State;
+
+        // Assert
+        if (fitzCoordinates)
+            Assert.Contains("fitz", Assert.IsType<TimeoutException>(failure).Message, StringComparison.Ordinal);
+        else
+            Assert.Null(failure);
+
+        Assert.Equal(ConnectionState.Disconnected, borrowed);
+    }
+
     /// <summary>A permanent tenant refusal is isolated before and after explicit ownership handoff.</summary>
     [Fact]
     public async Task ShouldKeepBothWorkersHealthyGivenPermanentBootstrapRefusalAcrossHandoff()

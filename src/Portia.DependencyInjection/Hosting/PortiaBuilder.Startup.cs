@@ -14,8 +14,7 @@ public sealed partial class PortiaBuilder
         where TCheck : class, IStartupDependency
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        Services.AddScoped<TCheck>();
-        Services.AddSingleton(new StartupDependencyRegistration(name, Resolve<TCheck>, IsDefault: false));
+        RegisterDependency<TCheck>(name, setup: null);
         return this;
     }
 
@@ -34,14 +33,21 @@ public sealed partial class PortiaBuilder
             string name,
             StartupDependencySetup setup
         )
+        where TCheck : class, IStartupDependency => RegisterDependency<TCheck>(name, setup);
+
+    void RegisterDependency<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TCheck>(
+            string name,
+            StartupDependencySetup? setup
+        )
         where TCheck : class, IStartupDependency
     {
-        Services.AddScoped<TCheck>();
-        Services.AddSingleton(new StartupDependencyRegistration(name, Resolve<TCheck>, IsDefault: true, setup));
+        // Resolve only the selected registration. ValidateOnBuild must not activate checks that an application removed.
+        var key = new object();
+        Services.AddKeyedScoped<TCheck>(key, static (provider, _) => ActivatorUtilities.CreateInstance<TCheck>(provider));
+        Services.AddSingleton(new StartupDependencyRegistration(name,
+            provider => provider.GetRequiredKeyedService<TCheck>(key), IsDefault: setup is not null, setup));
     }
-
-    static IStartupDependency Resolve<TCheck>(IServiceProvider services) where TCheck : class, IStartupDependency =>
-        services.GetRequiredService<TCheck>();
 }
 
 sealed record StartupDependencyRegistration(

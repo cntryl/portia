@@ -223,3 +223,4 @@ Cntryl.Portia.PortiaPutBodyCasesBase.AddGeneratedCase<TRequest>(string! value, C
 static Cntryl.Portia.PortiaHttpExtensions.WritePortiaOpenApiYamlAsync(this Microsoft.AspNetCore.Builder.WebApplication! app, string! path = "openapi.yml", System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 Cntryl.Portia.PortiaProbeEndpointExtensions
 static Cntryl.Portia.PortiaProbeEndpointExtensions.MapPortiaProbes(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! readinessPath = "/readyz") -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
+static Cntryl.Portia.PortiaHttpBinding.ApplyStartupAdmission(Microsoft.AspNetCore.Builder.IEndpointConventionBuilder! builder) -> void
