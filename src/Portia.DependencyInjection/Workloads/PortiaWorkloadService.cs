@@ -16,7 +16,7 @@ sealed class PortiaWorkloadService(
     TimeProvider? timeProvider = null,
     ILogger<PortiaWorkloadService>? logger = null,
     ILogger<MultiTenantRunner>? tenantLogger = null,
-    PortiaStartupValidationRegistry? validations = null,
+    PortiaDependencyStartup? startup = null,
     IOperationalStore? operationalStore = null,
     OperationalOptions? operationalOptions = null,
     IApplicationTopology? topology = null,
@@ -166,8 +166,8 @@ sealed class PortiaWorkloadService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (validations is not null)
-            await validations.WaitForEndpointValidationsAsync(stoppingToken).ConfigureAwait(false);
+        if (startup is not null && !await startup.WaitForAdmissionAsync(stoppingToken).ConfigureAwait(false))
+            return;
 
         if (!HasWorkloads)
         {

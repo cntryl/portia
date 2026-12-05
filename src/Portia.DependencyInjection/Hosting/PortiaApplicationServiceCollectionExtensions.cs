@@ -57,6 +57,8 @@ public static class PortiaApplicationServiceCollectionExtensions
             provider.GetRequiredService<PortiaBuilder>().AuthorizationRequirement(),
             provider.GetRequiredService<PortiaBuilder>().RequestActorAuthorizationRequired));
         services.TryAddSingleton<PortiaStartupValidationRegistry>();
+        services.AddOptions<PortiaStartupOptions>();
+        services.TryAddSingleton<PortiaDependencyStartup>();
         // Keyed, so an application's own JsonSerializerOptions never becomes Portia's wire format.
         services.TryAddKeyedSingleton(PortiaServiceKeys.Json,
             static (provider, _) => provider.GetRequiredService<PortiaBuilder>().BuildJsonOptions());

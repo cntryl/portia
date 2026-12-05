@@ -5,9 +5,8 @@ namespace Cntryl.Portia;
 sealed class RequestScheduleStartupService(
     IEnumerable<IRequestScheduleDeclaration> declarations,
     IServiceProvider services,
-    PortiaStartupValidationRegistry validations) : IHostedLifecycleService
+    PortiaDependencyStartup startup) : IHostedLifecycleService
 {
-    bool _deferred;
     IRequestScheduler? _scheduler;
 
     public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
@@ -21,21 +20,15 @@ sealed class RequestScheduleStartupService(
                      ?? throw new InvalidOperationException(
                          "Portia startup schedules require an IRequestScheduler. Configure a scheduling provider, such as AddFitz(), before starting workers.");
 
-        if (!validations.HasPendingEndpointValidations)
-            return EnsureAsync(_scheduler, cancellationToken);
-
-        _deferred = true;
         return Task.CompletedTask;
     }
 
     public async Task StartedAsync(CancellationToken cancellationToken)
     {
-        if (!_deferred)
-            return;
+        await startup.RunOrJoinAsync(cancellationToken).ConfigureAwait(false);
 
-        _deferred = false;
-        await validations.WaitForEndpointValidationsAsync(cancellationToken).ConfigureAwait(false);
-        await EnsureAsync(_scheduler!, cancellationToken).ConfigureAwait(false);
+        if (startup.IsAcceptingWork)
+            await EnsureAsync(_scheduler!, cancellationToken).ConfigureAwait(false);
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;

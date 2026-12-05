@@ -16,5 +16,5 @@ await using var app = builder.Build();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapPortiaMcp();
-app.MapPortiaProbes().AllowAnonymous();
+app.MapPortiaProbes(readinessPath: "/healthz").AllowAnonymous();
 await app.RunAsync();

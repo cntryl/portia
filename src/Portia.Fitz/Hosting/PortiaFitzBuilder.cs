@@ -83,6 +83,12 @@ public sealed class PortiaFitzBuilder
 
     internal FitzClient? CoordinationClient { get; private set; }
 
+    internal bool RequiresCoordination => Fleet is not null &&
+        (_capabilities.Contains("processor-status-reader") ||
+         (_application.Services.Any(static registration => registration.ImplementationType == typeof(PortiaWorkloadService)) &&
+          _application.Services.Any(static registration =>
+              registration.ServiceType == typeof(WorkloadRegistration) || registration.ServiceType == typeof(BootstrapRegistration))));
+
     internal string ProcessorStatusNamespace => _processorStatusNamespace ?? Fleet?.MembershipSelector
         ?? "lease://portia/portia-members/*";
 
@@ -253,7 +259,8 @@ public sealed class PortiaFitzBuilder
             provider.GetRequiredService<FitzApplicationConnection>(), provider.GetRequiredService<IServiceScopeFactory>(),
             provider.GetRequiredService<RequestTransportCatalog>(), () => ProcessorStatusNamespace,
             provider.GetService<ILogger<FitzProcessorStatusReader>>(),
-            provider.GetService<TimeProvider>() ?? TimeProvider.System));
+            provider.GetService<TimeProvider>() ?? TimeProvider.System,
+            provider.GetRequiredService<PortiaDependencyStartup>()));
         return this;
     }
 

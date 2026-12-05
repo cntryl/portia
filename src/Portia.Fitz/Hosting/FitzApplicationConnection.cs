@@ -1,114 +1,100 @@
-using Microsoft.Extensions.Hosting;
+using System.Net.Sockets;
+using System.Net.WebSockets;
 
 namespace Cntryl.Portia;
 
-// Fleet coordination (membership, shard leases, owner probes) runs on its own connection when one is
-// available, so lease renewals never queue behind processor and request traffic on a busy client.
+// Fleet coordination runs on its own connection when one is available.
 sealed class FitzApplicationConnection(
     FitzClient client,
     bool owned,
-    TimeSpan timeout,
     FitzClient? coordination = null,
-    bool ownsCoordination = false)
-    : IHostedService, IAsyncDisposable, IFitzClientAccessor
+    bool ownsCoordination = false,
+    bool requiresCoordination = false) : IAsyncDisposable, IFitzClientAccessor
 {
-    readonly SemaphoreSlim _gate = new(1);
-    bool _connected;
-    bool _disposed;
+    int _disposed;
 
     internal FitzClient Client { get; } = client;
 
     IFitzClient IFitzClientAccessor.Client => Client;
 
-    internal FitzClient Coordination { get; private set; } = coordination ?? client;
+    internal FitzClient Coordination { get; } = coordination ?? client;
 
-    bool OwnsCoordination { get; set; } = ownsCoordination && coordination is not null;
-
-    /// <summary>Uses a caller-owned coordination client in place of an owned or shared one.</summary>
-    internal FitzApplicationConnection WithCoordination(FitzClient? borrowed)
+    internal StartupDependencyStatus Status
     {
-        if (borrowed is null)
-            return this;
+        get
+        {
+            if (Client.State == ConnectionState.Closed ||
+                (requiresCoordination && Coordination.State == ConnectionState.Closed))
+            {
+                return StartupDependencyStatus.PermanentlyFailed;
+            }
 
-        Coordination = borrowed;
-        OwnsCoordination = false;
-        return this;
+            return Client.IsConnected && (!requiresCoordination || Coordination.IsConnected)
+                ? StartupDependencyStatus.Ready
+                : StartupDependencyStatus.TemporarilyUnavailable;
+        }
+    }
+
+    internal async ValueTask<StartupDependencyStatus> ConnectAsync(CancellationToken ct)
+    {
+        if (owned && !Client.IsConnected)
+        {
+            var primary = await ConnectOnceAsync(Client, ct).ConfigureAwait(false);
+
+            if (primary != StartupDependencyStatus.Ready)
+                return primary;
+        }
+
+        if (requiresCoordination && ownsCoordination && !Coordination.IsConnected)
+            return await ConnectOnceAsync(Coordination, ct).ConfigureAwait(false);
+
+        return StartupDependencyStatus.Ready;
+    }
+
+    static async ValueTask<StartupDependencyStatus> ConnectOnceAsync(FitzClient client, CancellationToken ct)
+    {
+        try
+        {
+            await client.ConnectAsync(ct).ConfigureAwait(false);
+            return StartupDependencyStatus.Ready;
+        }
+        catch (AuthenticationException)
+        {
+            return StartupDependencyStatus.PermanentlyFailed;
+        }
+        catch (ConnectionException) when (client.State == ConnectionState.Closed)
+        {
+            return StartupDependencyStatus.PermanentlyFailed;
+        }
+        catch (Exception ex) when (ex is ConnectionException or TimeoutException or IOException or SocketException or WebSocketException)
+        {
+            return StartupDependencyStatus.TemporarilyUnavailable;
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
-        await _gate.WaitAsync().ConfigureAwait(false);
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
 
         try
         {
-            if (_disposed)
-            {
-                return;
-            }
-
-            _disposed = true;
-
             if (owned)
-            {
                 await Client.DisposeAsync().ConfigureAwait(false);
-            }
-
-            if (OwnsCoordination)
+        }
+        finally
+        {
+            if (ownsCoordination)
                 await Coordination.DisposeAsync().ConfigureAwait(false);
         }
-        finally
-        {
-            _ = _gate.Release();
-        }
     }
+}
 
-    public async Task StartAsync(CancellationToken cancellationToken)
+sealed class FitzStartupDependency(FitzApplicationConnection connection) : IStartupDependency
+{
+    public ValueTask<StartupDependencyStatus> CheckAsync(CancellationToken ct)
     {
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-
-        try
-        {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-
-            if (_connected)
-            {
-                return;
-            }
-
-
-            if (owned)
-            {
-                await Client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(timeout), cancellationToken)
-                    .ConfigureAwait(false);
-            }
-
-            if (OwnsCoordination)
-            {
-                await Coordination.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(timeout), cancellationToken)
-                    .ConfigureAwait(false);
-            }
-
-            _connected = true;
-        }
-        catch
-        {
-            if (owned && !_disposed)
-            {
-                _disposed = true;
-                await Client.DisposeAsync().ConfigureAwait(false);
-
-                if (OwnsCoordination)
-                    await Coordination.DisposeAsync().ConfigureAwait(false);
-            }
-
-            throw;
-        }
-        finally
-        {
-            _ = _gate.Release();
-        }
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(connection.Status);
     }
-
-    // Disposal follows hosted-service shutdown, including concurrent StopAsync settings.
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

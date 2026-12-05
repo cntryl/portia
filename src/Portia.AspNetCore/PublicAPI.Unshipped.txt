@@ -1,1 +1,2 @@
 #nullable enable
+static Cntryl.Portia.PortiaHttpBinding.ApplyStartupAdmission(Microsoft.AspNetCore.Builder.IEndpointConventionBuilder! builder) -> void

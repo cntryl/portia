@@ -119,6 +119,45 @@ dotnet test --solution example/Account.slnx --configuration Release --no-build \
   -p:PortiaSmokePackageVersion="$portia_version"
 ```
 
+## Launch the hosts before Fitz
+
+Build the Accounts solution first, then leave Fitz stopped. In three terminals, start the Worker,
+API, and MCP HTTP processes using the same environment. The two web hosts bind immediately.
+The longer budget below leaves time to run the manual probes.
+
+```sh
+export DOTNET_ENVIRONMENT=Development
+export Accounts__Tenant=demo
+export Fitz__Endpoint=ws://127.0.0.1:4090/ws
+export Fitz__ApplicationName=portia-accounts
+export Portia__Startup__Timeout=00:02:00
+```
+
+Run one command per terminal after setting those variables.
+
+```sh
+dotnet run --no-build -c Release --project example/src/Portia.Accounts.Host.Worker
+ASPNETCORE_URLS=http://127.0.0.1:5088 dotnet run --no-build -c Release --project example/src/Portia.Accounts.Host.Api
+ASPNETCORE_URLS=http://127.0.0.1:5089 dotnet run --no-build -c Release --project example/src/Portia.Accounts.Host.Mcp
+```
+
+Use `/healthz` as the load balancer's readiness probe on both hosts. It returns `503` while
+Fitz is down, and `/livez` returns `200`. Authorized requests to Accounts and `/mcp` receive
+`503` during startup. The Worker logs that it is waiting for Fitz before starting its workloads.
+
+```sh
+curl -i http://127.0.0.1:5088/healthz
+curl -i http://127.0.0.1:5089/healthz
+curl -i http://127.0.0.1:5088/livez
+docker compose -f example/compose.yaml up -d fitz
+```
+
+Repeat both readiness probes until they return `200`. The original Worker starts projecting and
+both original web hosts can serve requests. Use the account commands below to see a committed
+opening and its projected balance. Stop Fitz with `docker compose -f example/compose.yaml stop fitz`
+to see readiness return to `503` while both liveness probes still answer. The same startup
+contract applies when the processes and infrastructure run together in Compose or production.
+
 ## Run the telemetry demo
 
 ```sh

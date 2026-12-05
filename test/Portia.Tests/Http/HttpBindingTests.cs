@@ -7,6 +7,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -27,6 +28,60 @@ namespace Cntryl.Portia;
 public sealed class HttpBindingTests : IAsyncDisposable
 {
     WebApplication? _app;
+
+    /// <summary>ASP.NET Core challenges unauthenticated traffic before the startup gate rejects authorized route work.</summary>
+    [Fact]
+    public async Task ShouldPreserveAuthorizationGivenDependencyIsPending()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var gate = new HttpDependencyGate();
+        var builder = WebApplication.CreateBuilder();
+        _ = builder.WebHost.UseTestServer();
+        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddSingleton<IPermissionEvaluator>(TestPermissionEvaluator.AllowAll());
+        _ = builder.Services.AddSingleton(gate);
+        _ = builder.Services.AddPortia().RequireDependency<HttpStartupCheck>("test");
+        _ = builder.Services.AddAuthentication("Audit").AddScheme<AuthenticationSchemeOptions, AuditAuthHandler>("Audit", null);
+        _ = builder.Services.AddAuthorization();
+        _app = builder.Build();
+        _app.UseAuthentication();
+        _app.UseAuthorization();
+        _ = _app.MapPortiaGet<HttpGetWidget, string>("/widgets/{widget_id}").RequireAuthorization();
+        var path = $"/widgets/{Uuid.CreateVersion4()}";
+
+        // Act
+        var starting = _app.StartAsync(ct);
+        await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        using var client = _app.GetTestClient();
+        using var denied = await client.GetAsync(path, ct);
+        client.DefaultRequestHeaders.Add("X-Audit", "true");
+        using var pending = await client.GetAsync(path, ct);
+        gate.Release.SetResult();
+        await starting.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        using var ready = await client.GetAsync(path, ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, pending.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+    }
+
+    sealed class HttpDependencyGate
+    {
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    sealed class HttpStartupCheck(HttpDependencyGate gate) : IStartupDependency
+    {
+        public async ValueTask<StartupDependencyStatus> CheckAsync(CancellationToken ct)
+        {
+            gate.Entered.TrySetResult();
+            await gate.Release.Task.WaitAsync(ct);
+            return StartupDependencyStatus.Ready;
+        }
+    }
 
     /// <summary>Queue acceptance carries the route identity through both authorization and enqueue metadata.</summary>
     [Fact]

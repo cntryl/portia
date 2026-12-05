@@ -7,15 +7,6 @@ sealed class PortiaStartupValidationRegistry
     int _pendingEndpointValidations;
     bool _validated;
 
-    public bool HasPendingEndpointValidations
-    {
-        get
-        {
-            lock (_validations)
-                return _pendingEndpointValidations != 0;
-        }
-    }
-
     public EndpointValidationRegistration BeginEndpointValidation()
     {
         lock (_validations)

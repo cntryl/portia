@@ -19,7 +19,7 @@ _ = portia.AddHttp();
 await using var app = builder.Build();
 app.UseAuthentication();
 app.UseAuthorization();
-app.MapPortiaProbes().AllowAnonymous();
+app.MapPortiaProbes(readinessPath: "/healthz").AllowAnonymous();
 app.MapPortiaPost<OpenAccount, PortiaCreateOutcome>("/tenants/{tenant}/accounts/{account_id}/open",
     endpoint => endpoint.Created("/tenants/{tenant}/accounts/{account_id}", includePayload: false));
 app.MapPortiaPost<DepositFunds>("/tenants/{tenant}/accounts/{account_id}/deposits");

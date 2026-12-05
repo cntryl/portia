@@ -957,7 +957,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
 
             try
             {
-                var connection = new FitzApplicationConnection(client, false, TimeSpan.Zero);
+                var connection = new FitzApplicationConnection(client, false);
                 var configuration = new PortiaFitzBuilder(new ServiceCollection().AddPortia());
                 _ = configuration.UseFleet(new FleetRunOptions
                 {

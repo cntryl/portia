@@ -144,18 +144,18 @@ public sealed partial class CassieProjectionIntegrationTests
         // Arrange
         await using var database = await Database.OpenAsync();
         var calls = 0;
-        var services = new ServiceCollection();
-        _ = services.AddPortia().AddCassie(database.Source.ConnectionString, database.Checkpoints)
+        var builder = Host.CreateApplicationBuilder();
+        _ = builder.Services.AddPortia().AddCassie(database.Source.ConnectionString, database.Checkpoints)
             .AddCassieSchema("accounts", (_, _) =>
             {
                 calls++;
                 return ValueTask.CompletedTask;
             });
-        await using var provider = services.BuildServiceProvider();
-        var startup = provider.GetServices<IHostedService>().OfType<IHostedLifecycleService>().Single();
+        var host = builder.Build();
+        await using var ownedHost = (IAsyncDisposable)host;
 
         // Act
-        await startup.StartingAsync(TestContext.Current.CancellationToken);
+        await host.StartAsync(TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal(1, calls);

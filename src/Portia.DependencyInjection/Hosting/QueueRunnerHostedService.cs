@@ -8,15 +8,15 @@ sealed class QueueRunnerHostedService(
     QueueRunner runner,
     TimeProvider? timeProvider = null,
     ILogger<QueueRunnerHostedService>? logger = null,
-    PortiaStartupValidationRegistry? validations = null) : BackgroundService
+    PortiaDependencyStartup? startup = null) : BackgroundService
 {
     readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
     readonly QueueRunner _runner = runner ?? throw new ArgumentNullException(nameof(runner));
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (validations is not null)
-            await validations.WaitForEndpointValidationsAsync(stoppingToken).ConfigureAwait(false);
+        if (startup is not null && !await startup.WaitForAdmissionAsync(stoppingToken).ConfigureAwait(false))
+            return;
 
         while (!stoppingToken.IsCancellationRequested)
         {

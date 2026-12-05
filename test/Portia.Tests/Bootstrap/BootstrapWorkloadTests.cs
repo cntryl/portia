@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -7,6 +8,69 @@ namespace Cntryl.Portia;
 /// <summary>Verifies bootstrap admission and execution through the worker workload service.</summary>
 public sealed class BootstrapWorkloadTests
 {
+    /// <summary>Dependencies gate fleet entry and ordinary readiness can observe committed bootstrap work.</summary>
+    [Fact]
+    public async Task ShouldRunBootstrapGivenDependenciesRecoverBeforeOrdinaryReadiness()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var probe = new StartupProbe();
+        var dependency = new StartupDependencyGate();
+        var coordinator = new TestWorkloadCoordinator(assign: true);
+        using var host = BuildHost("reference-data", probe, app =>
+        {
+            _ = app.Services.AddSingleton<IWorkloadCoordinator>(coordinator);
+            _ = app.Services.AddSingleton(dependency);
+            _ = app.RequireDependency<PendingDependency>("broker");
+            _ = app.Services.AddPortiaProbes().AddReadinessCheck<BootstrapReadiness>("reference-data");
+            app.Services.Configure<HostOptions>(options => options.ServicesStartConcurrently = true);
+        });
+        var readiness = host.Services.GetRequiredService<PortiaProbes>();
+
+        // Act
+        var starting = host.StartAsync(ct);
+        await dependency.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        var pending = await readiness.CheckAsync(PortiaProbeKind.Readiness, ct);
+        var enteredFleetEarly = coordinator.Declared.Task.IsCompleted;
+        dependency.Release.SetResult();
+        await starting.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        var needsBootstrap = await readiness.CheckAsync(PortiaProbeKind.Readiness, ct);
+        probe.Finish.SetResult(Result.Success);
+        await probe.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        var acceptsWork = await readiness.CheckAsync(PortiaProbeKind.Readiness, ct);
+        await host.StopAsync(ct);
+
+        // Assert
+        Assert.False(enteredFleetEarly);
+        Assert.Equal(HealthStatus.Unhealthy, pending.Status);
+        Assert.Contains("broker", pending.Entries.Keys);
+        Assert.DoesNotContain("reference-data", pending.Entries.Keys);
+        Assert.Equal(HealthStatus.Unhealthy, needsBootstrap.Entries["reference-data"].Status);
+        Assert.Equal(HealthStatus.Healthy, acceptsWork.Status);
+    }
+
+    sealed class StartupDependencyGate
+    {
+        internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    sealed class PendingDependency(StartupDependencyGate gate) : IStartupDependency
+    {
+        public async ValueTask<StartupDependencyStatus> CheckAsync(CancellationToken ct)
+        {
+            gate.Entered.TrySetResult();
+            await gate.Release.Task.WaitAsync(ct);
+            return StartupDependencyStatus.Ready;
+        }
+    }
+
+    sealed class BootstrapReadiness(StartupProbe probe) : IHealthCheck
+    {
+        public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken) =>
+            Task.FromResult(probe.Disposed.Task.IsCompletedSuccessfully ? HealthCheckResult.Healthy() : HealthCheckResult.Unhealthy());
+    }
+
     /// <summary>Only the coordinator's assigned worker runs a global bootstrap handler.</summary>
     [Fact]
     public async Task ShouldSkipBootstrapGivenTheWorkloadCoordinatorDoesNotAssignIt()

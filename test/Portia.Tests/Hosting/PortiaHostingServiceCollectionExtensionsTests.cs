@@ -50,15 +50,15 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
                 new RequestRouteValues("second"), RequestActor.System)
             .AddWorkers().UseSingleProcessWorkloads();
 
-        // Act
         using var provider = services.BuildServiceProvider();
+        var hosted = provider.GetServices<IHostedService>().OfType<RequestScheduleStartupService>().Single();
+        var ct = TestContext.Current.CancellationToken;
+        await hosted.StartAsync(ct);
+
+        // Act
+        await hosted.StartedAsync(ct);
 
         // Assert
-        var hosted = Assert.Single(provider.GetServices<IHostedService>(),
-            service => service is RequestScheduleStartupService);
-
-        await hosted.StartAsync(TestContext.Current.CancellationToken);
-
         Assert.Equal(["first", "second"], scheduler.Requests);
     }
 
@@ -121,16 +121,16 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
                 new RequestScheduleSpec("0 0 * * *"), new RequestRouteValues("tenant-123"), RequestActor.System)
             .AddWorkers().UseSingleProcessWorkloads();
 
-        // Act
         using var provider = services.BuildServiceProvider();
+        var hosted = provider.GetServices<IHostedService>().OfType<RequestScheduleStartupService>().Single();
+        var ct = TestContext.Current.CancellationToken;
+        await hosted.StartAsync(ct);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => hosted.StartedAsync(ct));
 
         // Assert
-        var hosted = Assert.Single(provider.GetServices<IHostedService>(),
-            service => service is RequestScheduleStartupService);
-
-        var error = await Assert.ThrowsAsync<IOException>(() => hosted.StartAsync(TestContext.Current.CancellationToken));
-
-        Assert.Equal("broker unavailable", error.Message);
+        Assert.Equal("broker unavailable", Assert.IsType<IOException>(error).Message);
     }
 
     /// <summary>Hosted composition fails before serving when permission-protected requests have no evaluator.</summary>

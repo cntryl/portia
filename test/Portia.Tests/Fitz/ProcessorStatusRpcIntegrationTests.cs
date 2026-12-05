@@ -37,6 +37,8 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
         var client = caller.GetRequiredService<IProcessorStatusClient>();
         var worker = provider.GetServices<IHostedService>().OfType<PortiaWorkloadService>().Single();
         var reader = readerHost.GetServices<IHostedService>().OfType<FitzProcessorStatusReader>().Single();
+        await provider.GetRequiredService<PortiaDependencyStartup>().RunOrJoinAsync(TestContext.Current.CancellationToken);
+        await readerHost.GetRequiredService<PortiaDependencyStartup>().RunOrJoinAsync(TestContext.Current.CancellationToken);
         await reader.StartAsync(TestContext.Current.CancellationToken);
         await worker.StartAsync(TestContext.Current.CancellationToken);
 

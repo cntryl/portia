@@ -1,9 +1,7 @@
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Cntryl.Portia;
@@ -23,11 +21,11 @@ public static class PortiaFitzApplicationExtensions
     public static PortiaBuilder AddFitz(this PortiaBuilder application, IConfiguration configuration) =>
         application.AddFitz(configuration, static _ => { });
 
-    /// <summary>Configures an owned client from Endpoint and optional Token and StartupTimeoutSeconds settings.</summary>
+    /// <summary>Configures an owned client from Endpoint and optional Token and ApplicationName settings.</summary>
     /// <param name="application">The application composition root to connect to Fitz.</param>
     /// <param name="configuration">
     ///     The <c>Fitz</c> configuration section, supplying <c>Endpoint</c> and
-    ///     optionally <c>Token</c>, <c>StartupTimeoutSeconds</c>, and <c>ApplicationName</c>.
+    ///     optionally <c>Token</c> and <c>ApplicationName</c>.
     /// </param>
     /// <param name="configure">Selects which workers run and how the fleet is composed.</param>
     /// <returns>The same composition root, for chaining.</returns>
@@ -49,21 +47,6 @@ public static class PortiaFitzApplicationExtensions
 
 
         var token = configuration["Token"];
-        var timeout = TimeSpan.FromSeconds(15);
-
-        if (configuration["StartupTimeoutSeconds"] is { } text)
-        {
-            if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
-                || !double.IsFinite(seconds) || seconds <= 0 || seconds > 3600)
-            {
-                throw new ArgumentException("Fitz:StartupTimeoutSeconds must be between zero and 3600 seconds.",
-                    nameof(configuration));
-            }
-
-            timeout = TimeSpan.FromSeconds(seconds);
-        }
-
-
         var settings = new ClientConfig(uri) { TokenProvider = token is null ? null : _ => ValueTask.FromResult(token) };
         return Register(application, builder =>
         {
@@ -79,45 +62,32 @@ public static class PortiaFitzApplicationExtensions
             }
 
             configure(builder);
-        }, provider => Owned(settings, provider, timeout), (uri, token, timeout));
+        }, (provider, fitz) => Owned(settings, provider, fitz), (uri, token));
     }
 
     /// <summary>Configures an owned client, including an optional rotating backend token provider.</summary>
     /// <param name="application">The application composition root to connect to Fitz.</param>
     /// <param name="configuration">The Fitz client settings.</param>
-    /// <param name="startupTimeout">
-    ///     How long the host waits for the connection, or
-    ///     <see langword="null" /> for 15 seconds.
-    /// </param>
     /// <returns>The same composition root, for chaining.</returns>
     public static PortiaBuilder AddFitz(
         this PortiaBuilder application,
-        ClientConfig configuration,
-        TimeSpan? startupTimeout = null
+        ClientConfig configuration
     ) =>
-        application.AddFitz(configuration, static _ => { }, startupTimeout);
+        application.AddFitz(configuration, static _ => { });
 
     /// <summary>Configures an owned client with optional worker selection or fleet membership.</summary>
     /// <param name="application">The application composition root to connect to Fitz.</param>
     /// <param name="configuration">The Fitz client settings.</param>
     /// <param name="configure">Selects which workers run and how the fleet is composed.</param>
-    /// <param name="startupTimeout">
-    ///     How long the host waits for the connection, or
-    ///     <see langword="null" /> for 15 seconds.
-    /// </param>
     /// <returns>The same composition root, for chaining.</returns>
     public static PortiaBuilder AddFitz(
         this PortiaBuilder application,
         ClientConfig configuration,
-        Action<PortiaFitzBuilder> configure,
-        TimeSpan? startupTimeout = null
+        Action<PortiaFitzBuilder> configure
     )
     {
         ArgumentNullException.ThrowIfNull(configuration);
-        var timeout = startupTimeout ?? TimeSpan.FromSeconds(15);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
-        return Register(application, configure, provider => Owned(configuration, provider, timeout),
-            (configuration, timeout));
+        return Register(application, configure, (provider, fitz) => Owned(configuration, provider, fitz), configuration);
     }
 
     /// <summary>Uses an already connected client and hosts every selected request transport.</summary>
@@ -139,14 +109,14 @@ public static class PortiaFitzApplicationExtensions
     )
     {
         ArgumentNullException.ThrowIfNull(client);
-        return Register(application, configure, _ => new FitzApplicationConnection(client, false, TimeSpan.Zero),
-            client);
+        return Register(application, configure, (_, fitz) => new FitzApplicationConnection(client, false,
+            fitz.CoordinationClient, requiresCoordination: fitz.RequiresCoordination), client);
     }
 
     static PortiaBuilder Register(
         PortiaBuilder application,
         Action<PortiaFitzBuilder> configure,
-        Func<IServiceProvider, FitzApplicationConnection> connection,
+        Func<IServiceProvider, PortiaFitzBuilder, FitzApplicationConnection> connection,
         object identity
     )
     {
@@ -167,17 +137,16 @@ public static class PortiaFitzApplicationExtensions
                 return application;
             }
 
-            PortiaFitzBuilder? configured = null;
-            _ = services.AddSingleton(provider => connection(provider).WithCoordination(configured!.CoordinationClient));
+            var builder = new PortiaFitzBuilder(application);
+            _ = services.AddSingleton(provider => connection(provider, builder));
 
             if (identity is FitzClient borrowed)
                 services.TryAddSingleton<IFitzClientAccessor>(new BorrowedFitzClientAccessor(borrowed));
             else
                 services.TryAddSingleton<IFitzClientAccessor>(static provider => provider.GetRequiredService<FitzApplicationConnection>());
 
-            _ = services.AddSingleton<IHostedService>(provider =>
-                provider.GetRequiredService<FitzApplicationConnection>());
-            var builder = configured = new PortiaFitzBuilder(application);
+            application.RequireProviderDependency<FitzStartupDependency>("fitz", new StartupDependencySetup(
+                ConnectAsync: static (provider, ct) => provider.GetRequiredService<FitzApplicationConnection>().ConnectAsync(ct)));
             Setups.Add(application, new FitzSetup(identity, builder));
             services.TryAddSingleton<IWorkloadCoordinator>(provider => new FitzWorkloadCoordinator(
                 provider.GetRequiredService<FitzApplicationConnection>(), builder,
@@ -190,11 +159,14 @@ public static class PortiaFitzApplicationExtensions
     }
 
     // An owned connection opens a second client from the same settings for fleet coordination.
-    static FitzApplicationConnection Owned(ClientConfig settings, IServiceProvider provider, TimeSpan timeout)
+    static FitzApplicationConnection Owned(ClientConfig settings, IServiceProvider provider, PortiaFitzBuilder fitz)
     {
         var clock = provider.GetService<TimeProvider>() ?? TimeProvider.System;
-        return new FitzApplicationConnection(new FitzClient(settings, clock), true, timeout,
-            new FitzClient(settings, clock), ownsCoordination: true);
+        var required = fitz.RequiresCoordination;
+        var ownsCoordination = fitz.CoordinationClient is null &&
+                              provider.GetRequiredService<PortiaDependencyStartup>().Requires("fitz");
+        return new FitzApplicationConnection(new FitzClient(settings, clock), true,
+            ownsCoordination ? new FitzClient(settings, clock) : fitz.CoordinationClient, ownsCoordination, required);
     }
 
     sealed record FitzSetup(object Identity, PortiaFitzBuilder Builder);

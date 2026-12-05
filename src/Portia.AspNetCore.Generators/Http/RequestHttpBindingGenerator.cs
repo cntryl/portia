@@ -833,7 +833,9 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
                 _ = source.AppendLine("        configuration.ApplyMetadata(app, builder);");
             }
 
-            _ = source.AppendLine("        return builder;").AppendLine();
+            _ = source
+                .AppendLine("        global::Cntryl.Portia.PortiaHttpBinding.ApplyStartupAdmission(builder);")
+                .AppendLine("        return builder;").AppendLine();
 
         }
 

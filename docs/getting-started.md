@@ -135,9 +135,9 @@ A reassigned worker can run the handler again. Use the same account ID and syste
 account aggregate can confirm an existing opening. An opening owned by another actor produces a
 conflict and leaves the assignment idle for operator investigation.
 
-The API's `/readyz` returns 503 until the system-owned opening is committed and the account
+The API's `/healthz` returns 503 until the system-owned opening is committed and the account
 projection can be confirmed against its source. `/livez` stays healthy while the worker does this work.
-The Worker uses the same readiness check through `PortiaProbes`. See [host probes](application-setup.md#host-probes).
+The Worker uses the same readiness check through `PortiaProbes`. See [host probes](application-setup.md#host-startup-and-probes).
 
 [Accounts Worker composition](../example/src/Portia.Accounts.Host/AccountsApplication.cs) ·
 [Accounts startup test](../example/test/Portia.Accounts.Functional.Tests/AccountBootstrapHostTests.cs)
