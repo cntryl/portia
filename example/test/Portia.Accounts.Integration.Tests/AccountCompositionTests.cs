@@ -27,16 +27,10 @@ public sealed class AccountCompositionTests
         using var host = builder.Build();
 
         // Assert
-        var workloads = host.Services.GetServices<WorkloadRegistration>();
-
-        if (worker)
-        {
-            Assert.Equal(AccountsPortiaExtensions.ProjectorName, Assert.Single(workloads).Name);
-        }
-        else
-        {
-            Assert.Empty(workloads);
-        }
+        var registered = host.Services.GetRequiredService<IServiceProviderIsService>();
+        Assert.True(registered.IsService(typeof(IAccountReadRepository)));
+        string[] expectedWorkloads = worker ? [AccountsPortiaExtensions.ProjectorName] : [];
+        Assert.Equal(expectedWorkloads, host.Services.GetServices<WorkloadRegistration>().Select(workload => workload.Name));
     }
 
     /// <summary>An omitted repository fails at build time with the affected handler named.</summary>
@@ -55,23 +49,6 @@ public sealed class AccountCompositionTests
         Assert.Contains(failure.Flatten().InnerExceptions, error =>
             error.Message.Contains(nameof(GetAccountHandler), StringComparison.Ordinal) &&
             error.Message.Contains(nameof(IAccountReadRepository), StringComparison.Ordinal));
-    }
-
-    /// <summary>A read repository registration is independent of the selected hosted projection.</summary>
-    [Fact]
-    public void ShouldExposeMissingWorkloadGivenOnlyAccountReadRepositoryIsRegistered()
-    {
-        // Arrange
-        var builder = ComposeHost(false);
-
-        // Act
-        using var host = builder.Build();
-
-        // Assert
-        var registered = host.Services.GetRequiredService<IServiceProviderIsService>();
-        Assert.True(registered.IsService(typeof(IAccountReadRepository)));
-        Assert.DoesNotContain(host.Services.GetServices<WorkloadRegistration>(),
-            registration => registration.Name == AccountsPortiaExtensions.ProjectorName);
     }
 
     /// <summary>Query hosts can use credentials without schema or checkpoint write privileges.</summary>

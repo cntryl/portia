@@ -99,10 +99,11 @@ own dispatch, execution, and checkpoints. See [project structure](project-struct
 ### Check host composition before startup
 
 Build each host's production registrations with `ValidateOnBuild` and `ValidateScopes` enabled.
-Building catches missing constructor dependencies without calling `StartAsync`, connecting to
-providers, or initializing schemas. Then read `host.Services.GetServices<WorkloadRegistration>()`
-and assert the workload names the application expects that host to run. A repository can resolve
-in the API while the workload that maintains its rows is missing from the Worker.
+This checks constructor dependency graphs at build time. Leave provider connections and schema
+initialization in startup so the composition test can stop before `StartAsync`. Then read
+`host.Services.GetServices<WorkloadRegistration>()` and assert the workload names the application
+expects that host to run. A repository can resolve in the API while the workload that maintains
+its rows is missing from the Worker.
 
 When a registration supplies a factory, DI build validation cannot see dependencies resolved by
 that factory. Resolve the affected service in a scope if its factory can run without a provider
