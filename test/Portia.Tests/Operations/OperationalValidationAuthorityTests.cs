@@ -161,6 +161,9 @@ public sealed partial class OperationalValidationAuthorityTests
         var savedCheckpoint = await checkpoints.LoadAsync(identity, ct);
         var pending = await repository.HydrateAsync(new Order(order.Id), ct);
         var committed = await events.ReadRecordAsync(inventory.Stream, 0, ct);
+        var replenished = await repository.HydrateAsync(new Inventory(inventory.Id), ct);
+        replenished.AddStock();
+        await repository.SaveAsync(replenished, new RequestDispatchContext(RequestActor.System), ct);
         var resolvedCheckpoint = await runner.RunAsync(recovered, savedCheckpoint, ct: ct);
 
         // Assert
@@ -169,7 +172,8 @@ public sealed partial class OperationalValidationAuthorityTests
         Assert.Equal("pending", pending.State);
         var placed = Assert.IsType<OrderPlaced>((await events.ReadRecordAsync(order.Stream, 0, ct))?.Event);
         Assert.Equal(placed.Metadata.EventId, Assert.IsType<ReservationRefused>(committed?.Event).Reservation);
-        Assert.Null(await events.ReadRecordAsync(inventory.Stream, 1, ct));
+        Assert.IsType<StockAdded>((await events.ReadRecordAsync(inventory.Stream, 1, ct))?.Event);
+        Assert.Null(await events.ReadRecordAsync(inventory.Stream, 2, ct));
         Assert.IsType<OrderRejected>((await events.ReadRecordAsync(order.Stream, 1, ct))?.Event);
         Assert.Null(await events.ReadRecordAsync(order.Stream, 2, ct));
         Assert.NotEqual(ProjectionCheckpoint.Start, resolvedCheckpoint);
