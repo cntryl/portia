@@ -15,6 +15,8 @@ sealed class WorkloadPass(
     ILogger? logger)
 {
     EventStreamPattern? _boundPattern;
+    readonly ProjectionVersionOwner? _versionOwner = registration.Processing.Version is null
+        ? null : new ProjectionVersionOwner();
 
     internal async ValueTask<Result> RunAsync(OperationalSession? session, bool woken, CancellationToken ct)
     {
@@ -70,7 +72,7 @@ sealed class WorkloadPass(
             {
                 Next = Disposition.Failed,
                 Failure = new ProcessorFailureException(
-                    new CheckpointIdentity(identity.Name, _boundPattern!, registration.Processing.RebuildId),
+                    new CheckpointIdentity(identity.Name, _boundPattern!, registration.Processing.GenerationId),
                     result.ConfirmedCheckpoint, ProcessorFailureStage.Disposing, innerException: disposalFailure)
             };
         }
@@ -113,13 +115,16 @@ sealed class WorkloadPass(
         ct.ThrowIfCancellationRequested();
         var processing = registration.Processing;
 
+        if (processing.Version is not null)
+            processing = processing with { VersionOwner = _versionOwner };
+
         if (journal is not null && session is null)
         {
             var target = new OperationalTarget(registration.Name, pattern.ToString(),
-                new OperationalScope(identity.Tenant?.Value), processing.RebuildId);
+                new OperationalScope(identity.Tenant?.Value), processing.GenerationId);
             var recorded = await journal.ReadAsync(target, ct).ConfigureAwait(false);
             var probe = await descriptor.LoadCheckpoint(provider, processing, ct).ConfigureAwait(false);
-            var needsJournal = recorded is not null && !IsQuiet(recorded, probe)
+            var needsJournal = processing.Version is not null || recorded is not null && !IsQuiet(recorded, probe)
                                || await HasEventsAsync(provider, pattern, probe, ct).ConfigureAwait(false);
             return needsJournal ? new Result(Disposition.AcquireJournal, target) : new Result(Disposition.WaitForEvents);
         }

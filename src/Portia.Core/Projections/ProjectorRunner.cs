@@ -59,7 +59,17 @@ public sealed class ProjectorRunner(IDomainEventReader reader)
 
         var startingCheckpoint = checkpoint;
         var batchSize = projector.IsBatch ? options.MaxBatchSize : 1;
-        var identity = new CheckpointIdentity(projector.Name, projector.Pattern, options.RebuildId);
+        var identity = new CheckpointIdentity(projector.Name, projector.Pattern, options.GenerationId);
+        IVersionedProjectionStore? versioned = null;
+
+        if (options.Version is { } version)
+        {
+            versioned = projector.Store as IVersionedProjectionStore
+                ?? throw new NotSupportedException("This projection store does not support automatic version activation.");
+            await versioned.PrepareVersionAsync(identity, version, options.VersionOwner ?? new ProjectionVersionOwner(), _reader, ct)
+                .ConfigureAwait(false);
+        }
+
         await VerifyResumeAsync(projector.Store, identity, checkpoint, ct).ConfigureAwait(false);
         var records = new List<DomainEventRecord>(Math.Min(batchSize, options.MaxEventsPerPass));
         var processed = 0;
@@ -96,6 +106,10 @@ public sealed class ProjectorRunner(IDomainEventReader reader)
 
             source.Checkpoint = checkpoint;
             session?.EnsureRecoveryCompleted(checkpoint);
+
+            if (versioned is not null)
+                await versioned.ActivateVersionAsync(checkpoint, !budgetExhausted, ct).ConfigureAwait(false);
+
             return new ProjectionPassResult(checkpoint, budgetExhausted && checkpoint != startingCheckpoint, processed);
         }
         catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
