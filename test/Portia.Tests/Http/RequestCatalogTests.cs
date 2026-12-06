@@ -169,6 +169,7 @@ public sealed class RequestCatalogTests
         MapStatus(app, "SetCatalogStatus");
         MapStatus(app.MapGroup("/other"), "SetOtherCatalogStatus");
         _ = app.MapPortiaOpenApi();
+        var catalog = app.CreatePortiaRequestCatalog();
         await app.StartAsync(ct);
         using var client = app.GetTestClient();
 
@@ -184,6 +185,8 @@ public sealed class RequestCatalogTests
         var paths = doc.RootElement.GetProperty("paths");
         var status = AuthorizationAt("/status");
         Assert.Equal(status.GetRawText(), AuthorizationAt("/other/status").GetRawText());
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(status.GetRawText()),
+            Entry(catalog, typeof(CatalogChangeStatus))["authorization"]));
         var policy = Assert.Single(status.GetProperty("authorizerPermissions").EnumerateArray());
         Assert.Equal("status", policy.GetProperty("selector").GetString());
         var cases = policy.GetProperty("cases");
