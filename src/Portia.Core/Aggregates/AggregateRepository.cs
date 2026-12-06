@@ -40,7 +40,11 @@ sealed class AggregateRepository(IEventStore store) : IAggregateReader, IAggrega
                 }
 
 
-                (events ??= []).Add(ev);
+                if (events is null)
+                    events = [ev];
+                else
+                    events.Add(ev);
+
                 eventCount++;
                 position = checked(position + 1);
             }

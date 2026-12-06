@@ -84,7 +84,7 @@ public static class AccountsStorage
         if (shareBalanceReads)
         {
             _ = builder.AddLocalReadCache<AccountSnapshotKey, Result<AccountProjectionSnapshot>>(BalanceSnapshots,
-                new LocalReadCacheOptions(sizeLimit: 1, pendingLimit: 64, maximumAge: TimeSpan.Zero),
+                new LocalReadCacheOptions(sizeLimit: 1, pendingLimit: 8, maximumAge: TimeSpan.Zero),
                 static (scope, key, ct) => scope.GetRequiredService<TRepository>().ReadAsync(key.Identity, key.AccountId, ct));
         }
 

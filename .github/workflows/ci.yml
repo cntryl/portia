@@ -104,7 +104,8 @@ jobs:
 
           trap stop_providers EXIT
           baseline_tree="$RUNNER_TEMP/accounts-baseline"
-          for ordinal in 1 2 3 4; do
+          run_accounts "$baseline_tree" "$ACCOUNTS_BASELINE_SHA" "campaign-warmup"
+          for ordinal in 1 2 3 4 5 6; do
             run_accounts "$baseline_tree" "$ACCOUNTS_BASELINE_SHA" "calibration-$ordinal"
           done
           for pair in 1 2 3 4 5 6; do

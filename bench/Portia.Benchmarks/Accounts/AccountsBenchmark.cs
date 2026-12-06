@@ -60,6 +60,8 @@ static class AccountsBenchmark
         using var http = api.CreateClient();
         var accounts = Enumerable.Range(0, width * rounds)
             .Select(_ => new Account(http, tenant, Uuid.CreateVersion4())).ToArray();
+        var absent = Enumerable.Range(0, width * rounds)
+            .Select(_ => new Account(http, tenant, Uuid.CreateVersion4())).ToArray();
         var hot = accounts[0];
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(artifact))!);
@@ -87,20 +89,21 @@ static class AccountsBenchmark
         }
 
         var tag = (await hot.ReadAsync(null, ct)).Tag ?? "\"baseline\"";
-        _ = await ReadBatchesAsync(_ => hot, null, roundsToRead: 2);
-        _ = await ReadBatchesAsync(index => accounts[index], null, roundsToRead: 2);
+        _ = await ReadBatchesAsync(_ => hot, null, roundsToRead: 8);
+        _ = await ReadBatchesAsync(index => accounts[index], null, roundsToRead: 8);
+        _ = await ReadBatchesAsync(index => absent[index], null, roundsToRead: 8, expected: HttpStatusCode.NotFound);
+        _ = await ReadBatchesAsync(_ => hot, tag, roundsToRead: 8);
         await MeasureAsync("hot-key", () => ReadBatchesAsync(_ => hot, null));
         await MeasureAsync("high-cardinality", () => ReadBatchesAsync(index => accounts[index], null));
-        await MeasureAsync("cold", async () => new Observations(await Task.WhenAll(
-            Enumerable.Range(0, rounds).Select(async index =>
-            {
-                var missing = new Account(http, tenant, Uuid.CreateVersion4());
-                return await missing.ReadAsync(null, ct, HttpStatusCode.NotFound);
-            }))));
+        await MeasureAsync("cold", () => ReadBatchesAsync(index => absent[index], null, expected: HttpStatusCode.NotFound));
         await MeasureAsync("conditional", () => ReadBatchesAsync(_ => hot, tag));
 
         var replay = Uuid.CreateVersion4();
         _ = await hot.DepositAsync(replay, 1, ct);
+
+        for (var index = 0; index < width; index++)
+            _ = await hot.DepositAsync(replay, 1, ct);
+
         await MeasureAsync("command-replay", async () =>
         {
             var samples = new RequestSample[rounds * width];
@@ -124,8 +127,24 @@ static class AccountsBenchmark
             expected[accountIndex]++;
         }
 
-        await using var restarted = await MeasureCatchUpAsync();
-        await MeasureAsync("mixed", async () =>
+        await using (await MeasureCatchUpAsync())
+            await MeasureAsync("mixed", MeasureMixedAsync);
+
+        await MeasureAsync("command-append", async () =>
+        {
+            var samples = new RequestSample[backlog];
+
+            for (var index = 0; index < samples.Length; index++)
+                samples[index] = await hot.DepositAsync(Uuid.CreateVersion4(), 1, ct);
+
+            return new Observations(samples);
+        });
+
+        await SaveAsync(incomplete, complete: true);
+        File.Move(incomplete, artifact, overwrite: true);
+        return 0;
+
+        async Task<Observations> MeasureMixedAsync()
         {
             var reads = new List<RequestSample>();
             var writes = new List<RequestSample>();
@@ -151,11 +170,7 @@ static class AccountsBenchmark
             }
 
             return new Observations([.. reads], [.. writes], [.. visibility]);
-        });
-
-        await SaveAsync(incomplete, complete: true);
-        File.Move(incomplete, artifact, overwrite: true);
-        return 0;
+        }
 
         async Task<PortiaTestHost> MeasureCatchUpAsync()
         {
@@ -183,16 +198,21 @@ static class AccountsBenchmark
             }
         }
 
-        async Task<Observations> ReadBatchesAsync(Func<int, Account> select, string? ifNoneMatch, int? roundsToRead = null)
+        async Task<Observations> ReadBatchesAsync(
+            Func<int, Account> select,
+            string? ifNoneMatch,
+            int? roundsToRead = null,
+            HttpStatusCode expected = HttpStatusCode.OK
+        )
         {
-            var count = roundsToRead ?? rounds;
+            var count = Math.Min(roundsToRead ?? rounds, rounds);
             var requests = new List<RequestSample>(count * width);
 
             for (var round = 0; round < count; round++)
             {
                 var start = round * width;
                 requests.AddRange(await Task.WhenAll(Enumerable.Range(start, width)
-                    .Select(index => select(index).ReadAsync(ifNoneMatch, ct))));
+                    .Select(index => select(index).ReadAsync(ifNoneMatch, ct, expected))));
             }
 
             return new Observations([.. requests]);

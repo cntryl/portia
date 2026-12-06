@@ -116,8 +116,8 @@ runtime, broker, durability, workload count, and history size.
 
 Dispatch the `CI` workflow on the candidate branch with the `accounts_baseline` commit input.
 Each native Linux Arm64 job builds both revisions with the candidate's benchmark source, pins
-the provider image digests, and starts fresh providers for every independent process run. Four
-same-build observations precede six paired comparisons, with the two run orders used equally.
+the provider image digests, and starts fresh providers for every independent process run. A warmup
+and six same-build observations precede six paired comparisons, with the two run orders used equally.
 Download both `accounts-performance` artifacts, including incomplete runs if a process fails.
 
 The workload starts the Accounts API and worker entry points. It sends demo-authenticated requests
