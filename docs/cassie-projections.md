@@ -42,6 +42,40 @@ can pass the same scoped instance to the handler through its projection port. Po
 commits that instance as an `IProjectionStore`. See the
 [Accounts projection registration](../example/src/Portia.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs).
 
+### Choose a database per read model
+
+Each repository receives a `CassieProjectionDatabase`. Its queries, projection writes, schema,
+and checkpoint use that database. Two repositories can share a connection pool or each use a
+pool with its own connection string. `Host` and `Port` select the server and `Database` selects
+the database on that server.
+
+For an application with multiple databases, compose the pools and repositories explicitly.
+Keep one pool per destination for the life of the host.
+
+```csharp
+RegisterReadDatabase(services, "accounts", accountsConnectionString);
+RegisterReadDatabase(services, "reporting", reportingConnectionString);
+
+services.AddScoped(sp => new AccountRepository(
+    sp.GetRequiredKeyedService<CassieProjectionDatabase>("accounts")));
+services.AddScoped(sp => new ReportingRepository(
+    sp.GetRequiredKeyedService<CassieProjectionDatabase>("reporting")));
+
+static void RegisterReadDatabase(IServiceCollection services, string name, string connectionString)
+{
+    services.AddKeyedSingleton<CassieDataSource>(name, (_, _) => new CassieDataSource(connectionString));
+    services.AddKeyedSingleton<CassieProjectionDatabase>(name, (sp, key) =>
+        new CassieProjectionDatabase(sp.GetRequiredKeyedService<CassieDataSource>(key)));
+}
+```
+
+Bind each projector to its repository with `AddProjector<TProjector, TRepository>`. Query
+handlers inject the repository for the model they need. Portia initializes checkpoint metadata
+on first use for databases composed this way. Versioned models create their owned schema during
+rebuild. For other models, run the application schema initializer against that model's database
+before running its projector. Each projector commits within its own Cassie database.
+An application query that combines results from separate databases owns its consistency policy.
+
 ### Upgrade to 0.19.0 from earlier releases
 
 Earlier releases let a base-class projector omit the schema name.
@@ -208,7 +242,7 @@ and secondary indexes. Bind the schema declaration to the version's preparation 
 
 ```csharp
 static readonly CassieProjectionTable<AccountReadModel, string> Balances = new(
-    "account_balances_v2",
+    "account_balances",
     [
         new("account_id", CassieProjectionColumnType.Text, static row => row.AccountId.ToString(), static key => key),
         new("balance_cents", CassieProjectionColumnType.BigInt, static row => row.BalanceCents)
@@ -216,11 +250,12 @@ static readonly CassieProjectionTable<AccountReadModel, string> Balances = new(
     static row => new AccountReadModel(Uuid.Parse(row.GetString(0)), row.GetInt64(1)));
 ```
 
-Use `Balances.CreateSchemaAsync` in the versioned constructor's preparation callback. Within a batch,
+Call `schema.CreateTableAsync(Balances, ct)` from the versioned constructor's preparation callback. Within a batch,
 `UpsertRowAsync` replaces the row and `DeleteRowAsync` removes its key, in the same transaction
 as the checkpoint. Use `ReadStagedRowAsync` to see staged writes. Committed reads
-take an explicit checkpoint identity and a read session from the same repository. For a versioned table, use `OpenVersionedReadAsync` to obtain the session after activation and
-`GetVersionedProjectionIdentity` to address that same generation.
+take an explicit checkpoint identity and a read session from the same repository. For a versioned
+table, materialize the result inside a `ReadVersionedAsync` callback and use
+`GetVersionedProjectionIdentity` to address that version.
 `ReadRowAsync` returns null for an absent key. `ReadRowsAsync` returns the rows found for distinct
 keys without preserving input order. Large lookups may span several committed reads. Use the
 same repository's native SQL commands for custom queries or operations.
@@ -329,5 +364,5 @@ and vector index visibility remain separate delivery gates.
 Ordinary queries read committed projection data and are eventually consistent with Fitz.
 
 For an automatically rebuilt schema, use the versioned repository constructor and set
-`ProjectionRunOptions.Version` on the workload. The application supplies the generation's
-schema and routes queries through its readiness check. See [versioned rebuilds](projection-rebuild-design.md).
+`ProjectionRunOptions.Version` on the workload. The application supplies the owned tables
+and their current schema and routes queries through the versioned read callback. See [versioned rebuilds](projection-rebuild-design.md).

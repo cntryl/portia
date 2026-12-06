@@ -43,7 +43,6 @@ public sealed class CassieProjectionDatabase : IDisposable
         CheckpointTable = "\"" + checkpointTable + "\"";
         var namespaceHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(checkpointTable)))[..32];
         VersionTable = "\"portia_versions_" + namespaceHash + "\"";
-        SchemaTable = "\"portia_schemas_" + namespaceHash + "\"";
     }
 
     /// <summary>Gets the borrowed native Cassie data source.</summary>
@@ -54,7 +53,28 @@ public sealed class CassieProjectionDatabase : IDisposable
 
     internal string CheckpointTable { get; }
     internal string VersionTable { get; }
-    internal string SchemaTable { get; }
+    internal const string OwnedTables = "\"portia_projection_owned_tables\"";
+
+    internal string GetOwnedTableIdentifier(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+
+        if (name.Length > 63 || !(char.IsAsciiLetter(name[0]) || name[0] == '_') ||
+            name.Any(static c => !(char.IsAsciiLetterOrDigit(c) || c == '_')))
+        {
+            throw new ArgumentException("Use an unqualified SQL identifier of at most 63 ASCII characters.", nameof(name));
+        }
+
+        var quoted = "\"" + name + "\"";
+
+        if (quoted == CheckpointTable || quoted == OwnedTables ||
+            name.StartsWith("portia_versions_", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Projection metadata cannot be used as an owned read-model table.", nameof(name));
+        }
+
+        return quoted;
+    }
 
     internal async ValueTask InitializeVersionsAsync(CancellationToken ct)
     {
@@ -70,12 +90,25 @@ public sealed class CassieProjectionDatabase : IDisposable
             await using var command = connection.CreateCommand();
             command.CommandText = $"CREATE TABLE IF NOT EXISTS {VersionTable} "
                 + "(identity TEXT PRIMARY KEY, requested BIGINT NOT NULL, binding TEXT NOT NULL, "
-                + "active BIGINT NOT NULL, active_binding TEXT NOT NULL, target TEXT NOT NULL, "
+                + "active BIGINT NOT NULL, prepared BIGINT NOT NULL, target TEXT NOT NULL, "
                 + "owner TEXT NOT NULL, fence BIGINT NOT NULL, write_count BIGINT NOT NULL, reached BOOLEAN NOT NULL)";
             _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            command.CommandText = $"CREATE TABLE IF NOT EXISTS {SchemaTable} "
-                + "(identity TEXT PRIMARY KEY, component TEXT NOT NULL, version BIGINT NOT NULL, ready BOOLEAN NOT NULL)";
+            command.CommandText = $"CREATE TABLE IF NOT EXISTS {OwnedTables} "
+                + "(table_name TEXT PRIMARY KEY, owner TEXT NOT NULL)";
             _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            command.CommandText = $"SELECT prepared FROM {VersionTable} WHERE 1 = 0";
+
+            try
+            {
+                _ = await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
+            }
+            catch (CassieException ex) when (IsCheckpointSchemaFailure(ex))
+            {
+                throw new NotSupportedException(
+                    $"Cassie projection version table {VersionTable} has an unsupported schema. "
+                    + "Configure a new checkpoint table and rebuild from retained history.", ex);
+            }
+
             _versionsInitialized = true;
         }
         finally

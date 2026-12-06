@@ -7,7 +7,7 @@ namespace Cntryl.Portia;
 
 public sealed partial class CassieProjectionIntegrationTests
 {
-    /// <summary>A new schema becomes queryable only after its own replay reaches the captured source end.</summary>
+    /// <summary>A new schema replaces the same table and serves reads only after replay reaches the captured source end.</summary>
     [Fact]
     public async Task ShouldActivateOnlyAfterReplayGivenNewProjectionVersion()
     {
@@ -31,7 +31,14 @@ public sealed partial class CassieProjectionIntegrationTests
         var v2Projector = Bind(v2);
         var v1Progress = await runner.RunAsync(v1Projector, ProjectionCheckpoint.Start,
             new ProjectionRunOptions { Version = 1 }, ct);
-        await using var admittedReader = (await v1.OpenReadyReadAsync(pattern, ct)).Value;
+        var admitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var admittedRead = v1.ReadAsync(pattern, ct, async token =>
+        {
+            admitted.SetResult();
+            await resume.Task.WaitAsync(TimeSpan.FromSeconds(15), token);
+        }).AsTask();
+        await admitted.Task.WaitAsync(TimeSpan.FromSeconds(15), ct);
         var unrelated = Identity(stream.Realm);
         await using var unrelatedStore = new AccountRepository(database);
         var unrelatedCheckpoint = await runner.RunAsync(Adapt(unrelatedStore, unrelated), ProjectionCheckpoint.Start, ct: ct);
@@ -44,7 +51,8 @@ public sealed partial class CassieProjectionIntegrationTests
         var secondPass = await runner.RunAsync(v2Projector, firstPass, second, ct);
         var afterActivation = await v2.ReadAsync(pattern, ct);
         var superseded = await v1.ReadAsync(pattern, ct);
-        var admittedBalance = await v1.ReadBalanceAsync(admittedReader, pattern, ct);
+        resume.SetResult();
+        var racedRead = await admittedRead;
         var continued = await runner.RunAsync(v2Projector, secondPass, second, ct);
         await using var reopened = new VersionedAccountRepository(database, 2);
         var restarted = await runner.RunAsync(Bind(reopened), continued, second, ct);
@@ -54,9 +62,9 @@ public sealed partial class CassieProjectionIntegrationTests
         var replayError = Assert.IsType<RequestError>(whileReplaying.Error);
         Assert.Equal(RequestErrorKind.Unavailable, replayError.Kind);
         Assert.True(replayError.IsTransient);
-        Assert.Equal(625L, previous.Value);
+        Assert.Equal(RequestErrorKind.Unavailable, Assert.IsType<RequestError>(previous.Error).Kind);
         Assert.Equal(625L, afterActivation.Value);
-        Assert.Equal(625L, admittedBalance);
+        Assert.Equal(RequestErrorKind.Unavailable, Assert.IsType<RequestError>(racedRead.Error).Kind);
         Assert.Equal(RequestErrorKind.Unavailable, Assert.IsType<RequestError>(superseded.Error).Kind);
         Assert.Equal(v1Progress, secondPass);
         Assert.NotEqual(secondPass, continued);
@@ -69,6 +77,44 @@ public sealed partial class CassieProjectionIntegrationTests
         Projector Bind(VersionedAccountRepository store) =>
             ProjectorDispatch<VersionedAccountProjector>.Create(new VersionedAccountProjector(store), store,
                 "VersionedAccounts", pattern);
+    }
+
+    /// <summary>A missing source offset keeps the last physical model intact and the new version unavailable.</summary>
+    [Fact]
+    public async Task ShouldPreserveTableGivenMissingSourceHistory()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+        await using var client = await broker.CreateClientAsync();
+        var events = new FitzEventStore(client.Stream, TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueChanged>(1, "test.value.changed")));
+        var first = new EventStreamAddress("projection-gap-" + Uuid.CreateVersion4(), "accounts", "first");
+        var second = new EventStreamAddress(first.Realm, first.Area, "second");
+        var pattern = EventStreamPattern.ForPattern(first.Realm, first.Area);
+        var runner = new ProjectorRunner(events);
+        var account = Uuid.CreateVersion4();
+        await events.AppendAsync(first, 0, [DomainEventSeed.Attach(new ValueChanged(500), account, 1)], ct);
+        await using var v1 = new VersionedAccountRepository(database, 1);
+        await using var v2 = new VersionedAccountRepository(database, 2);
+        var initial = ProjectorDispatch<VersionedAccountProjector>.Create(new VersionedAccountProjector(v1), v1,
+            "VersionedAccounts", pattern);
+        var replacement = ProjectorDispatch<VersionedAccountProjector>.Create(new VersionedAccountProjector(v2), v2,
+            "VersionedAccounts", pattern);
+        await runner.RunAsync(initial, ProjectionCheckpoint.Start, new ProjectionRunOptions { Version = 1 }, ct);
+        await events.AppendAsync(second, 0, [DomainEventSeed.Attach(new ValueChanged(625), account, 2)], ct);
+        await client.Stream.DropAsync(first.ToString(), StreamCommitMode.Sync, ct);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() =>
+            runner.RunAsync(replacement, ProjectionCheckpoint.Start, new ProjectionRunOptions { Version = 2 }, ct)
+                .AsTask());
+        var read = await v2.ReadAsync(pattern, ct);
+
+        // Assert
+        Assert.IsType<InvalidEventCursorException>(failure);
+        Assert.Equal(RequestErrorKind.Unavailable, Assert.IsType<RequestError>(read.Error).Kind);
+        Assert.Equal(500L, await ReadLegacyBalanceAsync(database, ct));
     }
 
     /// <summary>A replacement owner can resume while a stale owner loses both its batch and ability to claim again.</summary>
@@ -106,6 +152,45 @@ public sealed partial class CassieProjectionIntegrationTests
         Assert.Equal(0L, (await replacement.ReadAsync(pattern, ct)).Value);
     }
 
+    /// <summary>The reset fences writes from the old shape and rejects a different source using the same model tables.</summary>
+    [Fact]
+    public async Task ShouldFencePreviousWriterAndRejectAnotherSourceGivenRebuiltTables()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+        await using var client = await broker.CreateClientAsync();
+        var events = new FitzEventStore(client.Stream, TestJson.DomainSerializer(new DomainEventTypeCatalog()));
+        var pattern = EventStreamPattern.ForPattern("projection-replace-" + Uuid.CreateVersion4(), "accounts");
+        var otherPattern = EventStreamPattern.ForPattern(pattern.Realm, "other");
+        var first = new CheckpointIdentity("VersionedAccounts", pattern, CheckpointIdentity.VersionId(1));
+        var second = new CheckpointIdentity("VersionedAccounts", pattern, CheckpointIdentity.VersionId(2));
+        var other = new CheckpointIdentity("VersionedAccounts", otherPattern, CheckpointIdentity.VersionId(2));
+        await using var v1 = new VersionedAccountRepository(database, 1);
+        await using var v2 = new VersionedAccountRepository(database, 2);
+        await using var intruder = new VersionedAccountRepository(database, 2);
+        var start = ProjectionCheckpoint.Start;
+        await ((IVersionedProjectionStore)v1).PrepareVersionAsync(first, 1, new ProjectionVersionOwner(), events, ct);
+        await ((IVersionedProjectionStore)v1).ActivateVersionAsync(start, true, ct);
+        await using var pending = await v1.BeginAsync(new ProjectionBatchContext(first, start), ct);
+        await v1.SetAsync(10, ct);
+
+        // Act
+        await ((IVersionedProjectionStore)v2).PrepareVersionAsync(second, 2, new ProjectionVersionOwner(), events, ct);
+        var rejected = await Record.ExceptionAsync(() => pending.CommitAsync(start, ct).AsTask());
+        await pending.DisposeAsync();
+        await ((IVersionedProjectionStore)v2).ActivateVersionAsync(start, true, ct);
+        var overlap = await Record.ExceptionAsync(() =>
+            ((IVersionedProjectionStore)intruder).PrepareVersionAsync(other, 2, new ProjectionVersionOwner(), events, ct)
+                .AsTask());
+
+        // Assert
+        Assert.IsType<ProjectionConcurrencyException>(rejected);
+        Assert.Contains("owned by a different projector or source", Assert.IsType<InvalidOperationException>(overlap).Message);
+        Assert.Equal(0L, (await v2.ReadAsync(pattern, ct)).Value);
+        Assert.Equal(RequestErrorKind.Unavailable, Assert.IsType<RequestError>((await v1.ReadAsync(pattern, ct)).Error).Kind);
+    }
+
     /// <summary>A replacement hosted worker resumes preparation and activates the same requested version.</summary>
     [Fact]
     public async Task ShouldResumeOnWorkerRestartGivenInterruptedPreparation()
@@ -120,6 +205,11 @@ public sealed partial class CassieProjectionIntegrationTests
         var stream = new EventStreamAddress(pattern.Realm, "accounts", "one");
         await events.AppendAsync(stream, 0,
             [DomainEventSeed.Attach(new ValueChanged(400), Uuid.CreateVersion4(), 1)], ct);
+        await using var v1 = new VersionedAccountRepository(database, 1);
+        var initial = ProjectorDispatch<VersionedAccountProjector>.Create(new VersionedAccountProjector(v1), v1,
+            "VersionedAccounts", pattern);
+        await new ProjectorRunner(events).RunAsync(initial, ProjectionCheckpoint.Start,
+            new ProjectionRunOptions { Version = 1 }, ct);
         var preparing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var initialServices = CreateWorker(async token =>
         {
@@ -136,6 +226,7 @@ public sealed partial class CassieProjectionIntegrationTests
         await preparing.Task.WaitAsync(TimeSpan.FromSeconds(15), ct);
         var whilePreparing = await query.ReadAsync(pattern, ct);
         await initialWorker.StopAsync(ct);
+        var rolledBack = await ReadLegacyBalanceAsync(database, ct);
         await recoveryWorker.StartAsync(ct);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
@@ -144,6 +235,7 @@ public sealed partial class CassieProjectionIntegrationTests
 
         // Assert
         Assert.Equal(RequestErrorKind.Unavailable, Assert.IsType<RequestError>(whilePreparing.Error).Kind);
+        Assert.Equal(400L, rolledBack);
         Assert.Equal(400L, resumed);
         var identity = new CheckpointIdentity("VersionedAccounts", pattern, CheckpointIdentity.VersionId(2));
         Assert.Equal(await events.GetTailCursorAsync(pattern, ct), (await query.LoadCheckpointAsync(identity, ct)).Cursor);
@@ -266,6 +358,14 @@ public sealed partial class CassieProjectionIntegrationTests
         }
     }
 
+    static async ValueTask<long> ReadLegacyBalanceAsync(Database database, CancellationToken ct)
+    {
+        await using var connection = await database.Source.OpenConnectionAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT legacy_balance FROM {database.VersionedAccounts}";
+        return (long)(await command.ExecuteScalarAsync(ct))!;
+    }
+
     internal sealed class VersionedAccountProjector(VersionedAccountRepository store, Action? onWrite = null)
         : IProjectorHandler<ValueChanged>
     {
@@ -284,10 +384,11 @@ public sealed partial class CassieProjectionIntegrationTests
         bool loseBatchReply = false
     )
         : CassieProjectionRepository(database.Persistence, "VersionedAccounts", version,
-            database.Accounts + "_v" + version,
-            (connection, ct) => PrepareAsync(database, version, connection, beforeSchema, ct)), IProjectionStore
+            [database.VersionedAccounts],
+            (schema, ct) => PrepareAsync(database, version, schema, beforeSchema, ct)), IProjectionStore
     {
-        string Table => database.Accounts + "_v" + version;
+        string Table => database.VersionedAccounts;
+        string BalanceColumn => version == 1 ? "legacy_balance" : "balance";
 
         async ValueTask<IProjectionBatch> IProjectionStore.BeginAsync(ProjectionBatchContext context, CancellationToken ct)
         {
@@ -298,44 +399,36 @@ public sealed partial class CassieProjectionIntegrationTests
         public async ValueTask SetAsync(long amount, CancellationToken ct)
         {
             await using var command = CreateCommand(
-                $"INSERT INTO {Table} (identity, balance) VALUES (@identity, @balance) ON CONFLICT (identity) DO UPDATE SET balance = EXCLUDED.balance");
+                $"INSERT INTO {Table} (identity, {BalanceColumn}) VALUES (@identity, @balance) "
+                + $"ON CONFLICT (identity) DO UPDATE SET {BalanceColumn} = EXCLUDED.{BalanceColumn}");
             _ = command.Parameters.Add(new Cntryl.Cassie.Commands.CassieParameter { ParameterName = "identity", Value = CurrentProjectionKey });
             _ = command.Parameters.Add(new Cntryl.Cassie.Commands.CassieParameter { ParameterName = "balance", Value = amount });
             _ = await command.ExecuteNonQueryAsync(ct);
         }
 
-        internal ValueTask<Result<CassieProjectionReadSession>> OpenReadyReadAsync(EventStreamPattern pattern, CancellationToken ct) =>
-            OpenVersionedReadAsync(pattern, ct);
-
-        public async ValueTask<Result<long>> ReadAsync(EventStreamPattern pattern, CancellationToken ct)
-        {
-            var result = await OpenReadyReadAsync(pattern, ct);
-
-            if (!result.IsSuccess)
-                return Result<long>.Failure(result.Error);
-
-            await using var read = result.Value;
-            return Result<long>.Success(await ReadBalanceAsync(read, pattern, ct));
-        }
-
-        internal async ValueTask<long> ReadBalanceAsync(
-            CassieProjectionReadSession read,
+        public ValueTask<Result<long>> ReadAsync(
             EventStreamPattern pattern,
-            CancellationToken ct
-        )
+            CancellationToken ct,
+            Func<CancellationToken, ValueTask>? beforeQuery = null
+        ) => ReadVersionedAsync(pattern, async (read, token) =>
         {
-            await using var command = read.CreateCommand(version == 1
-                ? $"SELECT balance FROM {Table} WHERE identity = @identity"
-                : $"SELECT balance + rewards FROM {Table} WHERE identity = @identity");
+            if (beforeQuery is not null)
+                await beforeQuery(token);
+
+            await using var command = read.CreateCommand(
+                $"SELECT {BalanceColumn} FROM {Table} WHERE identity = @identity");
             _ = command.Parameters.Add(new Cntryl.Cassie.Commands.CassieParameter
-            { ParameterName = "identity", Value = GetVersionedProjectionKey(pattern) });
-            return (long?)await command.ExecuteScalarAsync(ct) ?? 0;
-        }
+            {
+                ParameterName = "identity",
+                Value = GetVersionedProjectionKey(pattern)
+            });
+            return (long?)await command.ExecuteScalarAsync(token) ?? 0;
+        }, ct);
 
         static async ValueTask PrepareAsync(
             Database database,
             int version,
-            CassieConnection connection,
+            CassieProjectionSchema schema,
             Func<CancellationToken, ValueTask>? beforeSchema,
             CancellationToken ct
         )
@@ -343,11 +436,9 @@ public sealed partial class CassieProjectionIntegrationTests
             if (beforeSchema is not null)
                 await beforeSchema(ct);
 
-            await using var command = connection.CreateCommand();
-            command.CommandText = $"CREATE TABLE IF NOT EXISTS {database.Accounts}_v{version} "
-                + (version == 1
-                    ? "(identity TEXT PRIMARY KEY, balance BIGINT NOT NULL)"
-                    : "(identity TEXT PRIMARY KEY, balance BIGINT NOT NULL, rewards BIGINT NOT NULL DEFAULT 0)");
+            var column = version == 1 ? "legacy_balance" : "balance";
+            await using var command = schema.CreateCommand(
+                $"CREATE TABLE {database.VersionedAccounts} (identity TEXT PRIMARY KEY, {column} BIGINT NOT NULL)");
             _ = await command.ExecuteNonQueryAsync(ct);
         }
     }

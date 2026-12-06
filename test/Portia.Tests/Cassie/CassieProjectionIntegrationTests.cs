@@ -378,6 +378,7 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
         public CassieDataSource Source { get; } = source;
         public string Checkpoints { get; } = prefix + "_checkpoints";
         public string Accounts { get; } = prefix + "_accounts";
+        public string VersionedAccounts { get; } = prefix + "_versioned_accounts";
         public CassieProjectionDatabase Persistence { get; } = new(source, prefix + "_checkpoints");
 
         public static async Task<Database> OpenAsync()
@@ -403,6 +404,10 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
                 await using var connection = await Source.OpenConnectionAsync();
                 await using var command = connection.CreateCommand();
                 command.CommandText = $"DROP TABLE {Accounts}";
+                _ = await command.ExecuteNonQueryAsync();
+                command.CommandText = $"DROP TABLE IF EXISTS {VersionedAccounts}";
+                _ = await command.ExecuteNonQueryAsync();
+                command.CommandText = $"DROP TABLE IF EXISTS {Persistence.VersionTable}";
                 _ = await command.ExecuteNonQueryAsync();
                 command.CommandText = $"DROP TABLE {Checkpoints}";
                 _ = await command.ExecuteNonQueryAsync();

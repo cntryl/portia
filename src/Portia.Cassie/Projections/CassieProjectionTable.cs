@@ -151,10 +151,9 @@ public sealed partial class CassieProjectionTable<TRow, TKey> where TRow : class
         _schema = [.. statements];
     }
 
-    /// <summary>Creates the table and indexes idempotently inside a generation's schema preparation.</summary>
-    /// <param name="connection">The provided open schema connection.</param>
+    /// <summary>Creates the table and indexes idempotently on an open connection.</summary>
+    /// <param name="connection">The open connection.</param>
     /// <param name="ct">Cancels the schema work.</param>
-    /// <remarks>Use a new table name when changing a versioned schema.</remarks>
     public async ValueTask CreateSchemaAsync(DbConnection connection, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(connection);
@@ -163,6 +162,15 @@ public sealed partial class CassieProjectionTable<TRow, TKey> where TRow : class
         foreach (var sql in _schema)
         {
             command.CommandText = sql;
+            _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+    }
+
+    internal async ValueTask CreateSchemaAsync(CassieProjectionSchema schema, CancellationToken ct)
+    {
+        foreach (var sql in _schema)
+        {
+            await using var command = schema.CreateCommand(sql);
             _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
     }
