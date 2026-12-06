@@ -1,1 +1,3 @@
 #nullable enable
+Cntryl.Portia.CassieProjectionPage<TRow>.CassieProjectionPage(System.Collections.Generic.IReadOnlyList<TRow>! rows, string? cursor, long? total) -> void
+Cntryl.Portia.CassieProjectionRepository.ReadPageAsync<TRow, TKey>(Cntryl.Portia.CassieProjectionReadSession! read, Cntryl.Portia.CassieProjectionTable<TRow!, TKey>! table, Cntryl.Portia.CheckpointIdentity! identity, Cntryl.Portia.CassieProjectionPageOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.CassieProjectionPage<TRow!>!>>

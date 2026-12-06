@@ -17,38 +17,73 @@ public sealed class CassieProjectionPageOrder(string column, bool descending = f
 }
 
 /// <summary>Describes one keyset page over a scoped typed projection table.</summary>
-/// <param name="order">The unique sort order. Include all logical key columns.</param>
-/// <param name="limit">The requested row count from 1 to 200.</param>
-/// <param name="cursor">The continuation returned by a previous page.</param>
-/// <param name="includeTotal">Whether to count all matching rows in a separate committed read.</param>
-/// <param name="filter">Optional application-owned SQL predicate with bound parameters.</param>
-/// <param name="parameters">Values referenced by the predicate, without the @ prefix.</param>
-public sealed class CassieProjectionPageOptions(
-    IReadOnlyList<CassieProjectionPageOrder> order,
-    int limit,
-    string? cursor = null,
-    bool includeTotal = false,
-    string? filter = null,
-    IReadOnlyDictionary<string, object?>? parameters = null
-)
+public sealed class CassieProjectionPageOptions
 {
-    internal CassieProjectionPageOrder[] Order { get; } = order?.ToArray() ?? throw new ArgumentNullException(nameof(order));
-    internal int Limit { get; } = limit;
-    internal string? Cursor { get; } = cursor;
-    internal bool IncludeTotal { get; } = includeTotal;
-    internal string? Filter { get; } = filter;
-    internal KeyValuePair<string, object?>[] Parameters { get; } = parameters?
-        .OrderBy(static pair => pair.Key, StringComparer.Ordinal)
-        .Select(static pair => pair.Value is byte[] bytes ? new KeyValuePair<string, object?>(pair.Key, bytes.ToArray()) : pair)
-        .ToArray() ?? [];
+    /// <summary>Creates options for a page of committed rows.</summary>
+    /// <param name="order">The unique sort order. Include all logical key columns.</param>
+    /// <param name="limit">The requested row count from 1 to 200.</param>
+    /// <param name="cursor">The continuation returned by a previous page.</param>
+    /// <param name="includeTotal">Whether to count all matching rows in a separate committed read.</param>
+    /// <param name="filter">Optional application-owned SQL predicate with bound parameters.</param>
+    /// <param name="parameters">Values referenced by the predicate, without the @ prefix. The names scope and page_* are reserved.</param>
+    public CassieProjectionPageOptions(
+        IReadOnlyList<CassieProjectionPageOrder> order,
+        int limit,
+        string? cursor = null,
+        bool includeTotal = false,
+        string? filter = null,
+        IReadOnlyDictionary<string, object?>? parameters = null
+    )
+    {
+        ArgumentNullException.ThrowIfNull(order);
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, 200);
+        Order = order.ToArray();
+        Limit = limit;
+        Cursor = cursor;
+        IncludeTotal = includeTotal;
+        Filter = filter;
+        Parameters = parameters?
+            .OrderBy(static pair => pair.Key, StringComparer.Ordinal)
+            .Select(static pair => pair.Value is byte[] bytes ? new KeyValuePair<string, object?>(pair.Key, bytes.ToArray()) : pair)
+            .ToArray() ?? [];
+
+        if (Parameters.Length == 0)
+            return;
+
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (name, _) in Parameters)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(name, nameof(parameters));
+
+            if (!names.Add(name) || name.Equals("scope", StringComparison.OrdinalIgnoreCase) ||
+                name.StartsWith("page_", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException("Filter parameter names must be unique and may not use scope or page_*.", nameof(parameters));
+            }
+        }
+    }
+
+    internal CassieProjectionPageOrder[] Order { get; }
+    internal int Limit { get; }
+    internal string? Cursor { get; }
+    internal bool IncludeTotal { get; }
+    internal string? Filter { get; }
+    internal KeyValuePair<string, object?>[] Parameters { get; }
 }
 
 /// <summary>A page of rows in the declared order.</summary>
 /// <typeparam name="TRow">The materialized application row.</typeparam>
 public sealed class CassieProjectionPage<TRow>
 {
-    internal CassieProjectionPage(IReadOnlyList<TRow> rows, string? cursor, long? total)
+    /// <summary>Creates a materialized page from already ordered rows.</summary>
+    /// <param name="rows">The ordered rows to expose.</param>
+    /// <param name="cursor">The continuation when there are more rows.</param>
+    /// <param name="total">The count when it was requested.</param>
+    public CassieProjectionPage(IReadOnlyList<TRow> rows, string? cursor, long? total)
     {
+        ArgumentNullException.ThrowIfNull(rows);
         Rows = rows;
         NextCursor = cursor;
         Total = total;
@@ -66,10 +101,9 @@ public sealed class CassieProjectionPage<TRow>
 
 public sealed partial class CassieProjectionTable<TRow, TKey>
 {
-    const int MaxPageSize = 200;
     const int MaxCursorLength = 65536;
 
-    internal async ValueTask<CassieProjectionPage<TRow>> PageAsync(
+    internal async ValueTask<Result<CassieProjectionPage<TRow>>> PageAsync(
         CassieProjectionReadSession read,
         string scope,
         CassieProjectionPageOptions options,
@@ -77,8 +111,6 @@ public sealed partial class CassieProjectionTable<TRow, TKey>
     )
     {
         var limit = options.Limit;
-        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, MaxPageSize);
         var order = ResolveOrder(options.Order);
         var query = $"FROM {_table} WHERE {Scope} = @scope";
 
@@ -90,6 +122,10 @@ public sealed partial class CassieProjectionTable<TRow, TKey>
         var fingerprint = Fingerprint(options, scope, ordering, query);
         var cursor = options.Cursor;
         var boundary = cursor is null ? null : DecodeCursor(cursor, order, fingerprint);
+
+        if (cursor is not null && boundary is null)
+            return RequestError.Validation("The cursor does not match this page query.");
+
         var after = boundary is null ? "" : " AND " + SeekPredicate(order);
         var rows = new List<TRow>(limit);
         string? next = null;
@@ -191,18 +227,10 @@ public sealed partial class CassieProjectionTable<TRow, TKey>
         writer.WriteStringValue(scope);
         writer.WriteStringValue(query);
         writer.WriteStringValue(ordering);
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var (name, value) in options.Parameters)
         {
             _ = Identifier(name);
-
-            if (!names.Add(name) || name.Equals("scope", StringComparison.OrdinalIgnoreCase) ||
-                name.StartsWith("page_", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new ArgumentException("Filter parameter names must be unique and may not use the paging parameters.", nameof(options));
-            }
-
             writer.WriteStringValue(name);
             writer.WriteStringValue(value?.GetType().FullName);
             WriteScalar(writer, value);
@@ -234,18 +262,18 @@ public sealed partial class CassieProjectionTable<TRow, TKey>
         return cursor;
     }
 
-    static object[] DecodeCursor(string cursor, SortField[] order, string fingerprint)
+    static object[]? DecodeCursor(string cursor, SortField[] order, string fingerprint)
     {
         try
         {
             if (cursor.Length > MaxCursorLength)
-                throw new FormatException();
+                return null;
 
             using var document = JsonDocument.Parse(Base64Url.DecodeFromChars(cursor));
             var data = document.RootElement;
 
             if (data.GetArrayLength() != order.Length + 2 || data[0].GetInt32() != 1 || data[1].GetString() != fingerprint)
-                throw new FormatException();
+                return null;
 
             var boundary = new object[order.Length];
 
@@ -256,7 +284,7 @@ public sealed partial class CassieProjectionTable<TRow, TKey>
         }
         catch (Exception error) when (error is FormatException or JsonException or InvalidOperationException or ArgumentException)
         {
-            throw new ArgumentException("The cursor does not match this page query.", nameof(cursor), error);
+            return null;
         }
     }
 
