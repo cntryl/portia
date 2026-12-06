@@ -74,6 +74,54 @@ public sealed partial class OperationalValidationAuthorityTests
         Assert.DoesNotContain(outcomes, outcome => outcome is OrderConfirmed);
     }
 
+    /// <summary>Replay completes the parent transition without recording the participant's refusal twice.</summary>
+    [Fact]
+    public async Task ShouldLeaveOrderPendingGivenFailureAfterParticipantRefusal()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var events = new InMemoryEventStore();
+        var repository = new AggregateRepository(events);
+        var inventory = new Inventory(Uuid.CreateVersion4());
+        var order = new Order(Uuid.CreateVersion4());
+        order.Place(inventory.Id);
+        await repository.SaveAsync(order, new RequestDispatchContext(RequestActor.System), ct);
+        var checkpoints = new InMemoryProjectionCheckpointStore();
+        var reactor = new ReservationReactor(checkpoints, repository, new UnavailableOrderWriter(repository));
+        var identity = new CheckpointIdentity(reactor.Name, reactor.Pattern);
+        var runner = new ReactorRunner(events);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => runner.RunAsync(reactor, ProjectionCheckpoint.Start, ct: ct).AsTask());
+        var checkpoint = await checkpoints.LoadAsync(identity, ct);
+        var pending = await repository.HydrateAsync(new Order(order.Id), ct);
+        var committedRefusal = await events.ReadRecordAsync(inventory.Stream, 0, ct);
+        var resumed = await runner.RunAsync(new ReservationReactor(checkpoints, repository), checkpoint, ct: ct);
+
+        // Assert
+        Assert.IsType<IOException>(Assert.IsType<ProcessorFailureException>(failure).InnerException);
+        Assert.Equal(ProjectionCheckpoint.Start, checkpoint);
+        Assert.Equal("pending", pending.State);
+        var refusal = Assert.IsType<ReservationRefused>(committedRefusal?.Event);
+        Assert.NotEqual(ProjectionCheckpoint.Start, resumed);
+        var resolved = await repository.HydrateAsync(new Order(order.Id), ct);
+        Assert.Equal("rejected", resolved.State);
+        var placed = await events.ReadRecordAsync(order.Stream, 0, ct);
+        Assert.Equal(Assert.IsType<OrderPlaced>(placed?.Event).Metadata.EventId, refusal.Reservation);
+        Assert.Null(await events.ReadRecordAsync(inventory.Stream, 1, ct));
+        var rejected = await events.ReadRecordAsync(order.Stream, 1, ct);
+        _ = Assert.IsType<OrderRejected>(rejected?.Event);
+        Assert.Null(await events.ReadRecordAsync(order.Stream, 2, ct));
+    }
+
+    sealed class UnavailableOrderWriter(IAggregateWriter repository) : IAggregateWriter
+    {
+        public ValueTask SaveAsync<TAggregate>(TAggregate aggregate, IExecutionContext context, CancellationToken ct)
+            where TAggregate : Aggregate => aggregate is Order
+            ? ValueTask.FromException(new IOException("The order write is unavailable."))
+            : repository.SaveAsync(aggregate, context, ct);
+    }
+
     [Discriminator("test.authority.stockadded")]
     internal sealed record StockAdded(int Quantity) : DomainEvent;
 
