@@ -47,7 +47,7 @@ public static class AccountsApplication
             null or "Fitz" => application.AddAccountsFitzStorage(configuration, projectBalances),
             "Postgres" => application.AddAccountsPostgresStorage(configuration.GetConnectionString("AccountsProjection")
                 ?? throw new InvalidOperationException("Configuration value 'ConnectionStrings:AccountsProjection' is required."),
-                projectBalances, configuration["Accounts:ProjectionGeneration"]),
+                projectBalances, configuration["Accounts:ProjectionGeneration"], configuration.GetValue<bool>("Accounts:ShareBalanceReads")),
             var provider => throw new InvalidOperationException($"Unsupported Accounts projection provider '{provider}'.")
         };
 
@@ -55,7 +55,7 @@ public static class AccountsApplication
         {
             var accountId = Uuid.Parse(bootstrapAccountId, null);
             services.TryAddScoped(provider => new StartupAccountReadiness(provider.GetRequiredService<IDomainEventReader>(),
-                provider.GetRequiredService<IAccountReadRepository>(), tenant, accountId));
+                provider.GetRequiredService<AccountProjectionReader>(), tenant, accountId));
             _ = probes.AddReadinessCheck<StartupAccountReadiness>("reference-account");
 
             if (projectBalances)

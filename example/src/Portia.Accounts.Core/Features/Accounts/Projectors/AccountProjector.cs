@@ -1,10 +1,11 @@
+using System.Collections.Generic;
 using Portia.Accounts.Common.Features.Transactions.Events;
 
 namespace Portia.Accounts.Core.Features.Accounts.Projectors;
 
 /// <summary>Builds account balances from committed openings and postings.</summary>
 public sealed class AccountProjector(IAccountProjectionRepository accounts)
-    : IProjectorHandler<AccountOpened>, IProjectorHandler<TransactionPosted>
+    : IProjectorHandler<AccountOpened>, IBatchProjectorHandler<TransactionPosted>
 {
     /// <inheritdoc />
     public async ValueTask<Result> HandleAsync(IProjectorContext<AccountOpened> context, CancellationToken ct)
@@ -22,17 +23,28 @@ public sealed class AccountProjector(IAccountProjectionRepository accounts)
     }
 
     /// <inheritdoc />
-    public async ValueTask<Result> HandleAsync(IProjectorContext<TransactionPosted> context, CancellationToken ct)
+    public async ValueTask<Result> HandleAsync(IReadOnlyList<IProjectorContext<TransactionPosted>> contexts, CancellationToken ct)
     {
-        var posting = context.Trigger;
-        var (balance, history) = await accounts.GetForUpdateAsync(posting.AccountId, ct).ConfigureAwait(false);
+        var touched = new HashSet<Uuid>();
 
-        if (balance is null || history is null)
-            return RequestError.Unavailable("The posting's projected account opening is unconfirmed.");
+        foreach (var context in contexts)
+            _ = touched.Add(context.Trigger.AccountId);
 
-        var updated = balance with { BalanceCents = balance.BalanceCents + posting.AmountCents };
-        await accounts.SaveAsync(updated, history with { Latest = DomainEventPosition.FromRecord(context.Source) }, ct)
-            .ConfigureAwait(false);
+        var updates = await accounts.LoadBatchAsync(touched, ct).ConfigureAwait(false);
+
+        foreach (var context in contexts)
+        {
+            var posting = context.Trigger;
+
+            if (!updates.TryGetValue(posting.AccountId, out var entry))
+                return RequestError.Unavailable("The posting's projected account opening is unconfirmed.");
+
+            updates[posting.AccountId] = new AccountProjectionEntry(
+                entry.Balance with { BalanceCents = entry.Balance.BalanceCents + posting.AmountCents },
+                entry.History with { Latest = DomainEventPosition.FromRecord(context.Source) });
+        }
+
+        await accounts.SaveBatchAsync(updates.Values, ct).ConfigureAwait(false);
         return Result.Success;
     }
 }

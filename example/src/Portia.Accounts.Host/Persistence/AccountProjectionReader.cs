@@ -6,16 +6,18 @@ namespace Portia.Accounts.Host.Persistence;
 
 sealed class AccountProjectionReader(
     IDomainEventReader events,
-    IAccountProjectionView projection,
+    Func<IAccountProjectionView> projection,
     ProjectionFreshnessObserver observer,
-    string? generation
+    string? generation,
+    LocalReadCache<AccountSnapshotKey, Result<AccountProjectionEntry?>>? cache,
+    SemaphoreSlim? verificationSlots
 ) : IAccountReadRepository, IFreshness<AccountLookup, AccountReadModel?>
 {
     public async ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ObserveAsync(AccountLookup query, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(query);
         var identity = Identity(query.Tenant);
-        var snapshot = await projection.ReadAsync(identity, query.AccountId, ct).ConfigureAwait(false);
+        var snapshot = await projection().ReadAsync(identity, query.AccountId, ct).ConfigureAwait(false);
 
         if (!snapshot.IsSuccess)
             return snapshot.Error;
@@ -26,14 +28,51 @@ sealed class AccountProjectionReader(
 
     public async ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
     {
-        var snapshot = await projection.ReadAsync(Identity(tenant), accountId, ct).ConfigureAwait(false);
+        var identity = Identity(tenant);
+        var snapshot = cache is null
+            ? await projection().ReadBalanceAsync(identity, accountId, ct).ConfigureAwait(false)
+            : await cache.GetAsync(new AccountSnapshotKey(identity, accountId), ct).ConfigureAwait(false);
 
         if (!snapshot.IsSuccess)
             return snapshot.Error;
 
+        // A shared snapshot must finish loading before a caller takes a slot for its own live checks.
+        if (verificationSlots is not null)
+            await verificationSlots.WaitAsync(ct).ConfigureAwait(false);
+
         try
         {
-            if (!await VerifyAccountSnapshotAsync(tenant, accountId, snapshot.Value, ct).ConfigureAwait(false))
+            return await VerifyAsync(tenant, accountId, snapshot.Value, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            verificationSlots?.Release();
+        }
+    }
+
+    internal async ValueTask<Result<AccountReadModel>> GetDirectAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
+    {
+        var snapshot = await projection().ReadAsync(Identity(tenant), accountId, ct).ConfigureAwait(false);
+
+        if (!snapshot.IsSuccess)
+            return snapshot.Error;
+
+        var balance = snapshot.Value.ForBalanceRead();
+        return balance.IsSuccess
+            ? await VerifyAsync(tenant, accountId, balance.Value, ct).ConfigureAwait(false)
+            : balance.Error;
+    }
+
+    async ValueTask<Result<AccountReadModel>> VerifyAsync(
+        TenantId tenant,
+        Uuid accountId,
+        AccountProjectionEntry? snapshot,
+        CancellationToken ct
+    )
+    {
+        try
+        {
+            if (!await VerifyAccountSnapshotAsync(tenant, accountId, snapshot, ct).ConfigureAwait(false))
                 return RequestError.Unavailable("The selected balance projection cannot be confirmed against its event source.");
         }
         catch (InvalidEventCursorException)
@@ -46,25 +85,28 @@ sealed class AccountProjectionReader(
             return RequestError.Unavailable("The account event source is temporarily unavailable.");
         }
 
-        return snapshot.Value.Balance is { } balance ? balance : RequestError.NotFound("The account was not found.");
+        return snapshot?.Balance is { } balance ? balance : RequestError.NotFound("The account was not found.");
     }
 
     async ValueTask<bool> VerifyAccountSnapshotAsync(
         TenantId tenant,
         Uuid accountId,
-        AccountProjectionSnapshot snapshot,
+        AccountProjectionEntry? snapshot,
         CancellationToken ct
     )
     {
         var opening = await events.ReadRecordAsync(Account.StreamFor(tenant, accountId), 0, ct).ConfigureAwait(false);
 
-        if (snapshot.Balance is null)
+        if (snapshot is null)
             return opening is null;
 
         var history = snapshot.History;
 
-        if (opening?.Event is not AccountOpened || history is null || history.Opening != DomainEventPosition.FromRecord(opening))
+        if (opening?.Event is not AccountOpened || history is not { Latest.Stream: not null } ||
+            history.Opening != DomainEventPosition.FromRecord(opening))
+        {
             return false;
+        }
 
         if (history.Latest == history.Opening)
             return true;

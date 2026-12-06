@@ -82,6 +82,7 @@ dimensions.
 | `portia.processor.batch.duration` | Histogram | `s` | `portia.component.name`, `portia.runner.name`, `portia.outcome` |
 | `portia.processor.event.count` | Counter | `{event}` | `portia.component.name`, `portia.runner.name` |
 | `portia.processor.lag` | Histogram | `s` | `portia.component.name`, `portia.runner.name` |
+| `portia.read_cache.operation` | Counter | `{operation}` | `portia.cache.name`, `portia.operation` |
 | `portia.tenant_directory.operation.duration` | Histogram | `s` | `portia.operation`, `portia.phase`, `portia.outcome` |
 | `portia.tenant_directory.event.count` | Counter | `{event}` | `portia.operation`, `portia.phase`, `portia.outcome` |
 | `portia.tenant_directory.active.count` | Histogram | `{tenant}` | `portia.operation`, `portia.phase`, `portia.outcome` |
@@ -102,6 +103,10 @@ Delivery outcomes are closed by transport. RPC records `completed` only after th
 written. Queue records exactly one of `completed`, `abandoned`, `terminal`, `canceled`, or `fault`
 per reservation. Notice and schedule record exactly one of `completed` or `lost`; malformed
 envelopes and failed dispatches are lost.
+
+Read cache operations record `miss` for a newly tracked load, `shared-load` for joining that load,
+`hit` for an unexpired retained value, `bypass` for an untracked load at the pending limit, and
+`eviction` for a value removed at lookup expiry or when the cache reaches its retention limit.
 
 Registered request and component names are startup-bounded. Never use tenant, aggregate, partition,
 worker, request, correlation, or execution IDs; concrete routes; exception types or messages;

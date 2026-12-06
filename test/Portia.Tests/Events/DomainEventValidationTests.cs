@@ -211,6 +211,23 @@ public sealed class DomainEventValidationTests
         Assert.Null(exception);
     }
 
+    /// <summary>A valid singleton needs no per-append validation allocation.</summary>
+    [Fact]
+    public void ShouldValidateWithoutAllocationGivenSingletonBatch()
+    {
+        // Arrange
+        DomainEvent[] events = [Event(Metadata())];
+        DomainEventValidation.ValidateBatch(events);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        // Act
+        DomainEventValidation.ValidateBatch(events);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        // Assert
+        Assert.Equal(0, allocated);
+    }
+
     /// <summary>
     ///     Verifies that a batch mixing aggregates, mixing audits with state changes, or skipping a
     ///     version is refused as a whole — a store that wrote any of these would leave a stream whose

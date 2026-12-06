@@ -63,13 +63,27 @@ the same procedure.
 For a cutover, keep the current API and worker running. Start the replacement worker with the new
 projection settings, a distinct `Fitz__ApplicationName`, and an `Accounts__ProjectionGeneration`
 such as `candidate`. Keep its Fitz event source and tenant settings the same as the live deployment.
+This rebuild is required for a Fitz projection created before the versioned balance format. The
+candidate identifies that format from its checkpoint source evidence. A reader aimed at an older
+generation returns retryable `503`, and the candidate worker leaves that generation's checkpoint in place.
 Use [processor status](../docs/projectors-and-reactors.md#operator-inspection-of-a-projector-or-reactor)
 on the replacement worker's application to confirm `AccountProjector` reports
 `Progress.IsCaughtUp == true` for the tenant.
-Probe a replacement API configured to read that provider and generation with read-only credentials.
-After that API serves representative balances, direct reads to it and retire the old worker when
-its projection is no longer serving reads. The replacement worker continues writing the selected
-generation as new events commit.
+
+Probe the replacement API and MCP hosts with the candidate's provider and generation settings.
+Compare representative balances on both generations, including accounts that have recent postings.
+Route reads to the candidate hosts after the worker catches up and both hosts verify those balances.
+Keep the original binary and generation available through cutover, with the original worker consuming
+the same event source. To roll back, route reads to those original API and MCP hosts. Retire the old
+worker after the rollback window closes.
+
+Set `Accounts__ShareBalanceReads=true` on the API and MCP hosts to share overlapping snapshot
+loads within each process. Each authorized caller independently verifies the balance against Fitz.
+This setting keeps zero completed snapshots in memory. Set `Accounts__BalanceConditionalRequests=true`
+on the API to send a weak `ETag` and `Cache-Control: private, no-cache` on a verified balance. A
+matching `If-None-Match` yields an empty `304` after the query succeeds, and a changed balance yields
+`200` with the current model. [Read reuse recipe](../docs/agent-recipes.md#reuse-a-local-read) ·
+[HTTP conditional requests](https://www.rfc-editor.org/rfc/rfc9110.html#section-13)
 
 Deposit checks the account's committed opening before posting the credit. Withdrawal also requires
 a caught-up balance for a new debit. It returns `503` when it cannot confirm freshness and `409`

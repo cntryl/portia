@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Diagnostics.Metrics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -31,6 +32,7 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         Settings = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["Accounts:Tenant"] = Tenant,
+            ["Accounts:ShareBalanceReads"] = "true",
             ["Fitz:ApplicationName"] = "portia-accounts-tests"
         }
     };
@@ -59,6 +61,234 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         Assert.NotNull(balance);
         Assert.Equal(account, balance.AccountId);
         Assert.Equal(0, balance.BalanceCents);
+    }
+
+    /// <summary>A conditional GET revalidates the balance and preserves request admission and errors.</summary>
+    [Fact]
+    public async Task ShouldReturnBodylessNotModifiedGivenMatchingVerifiedBalance()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var pending = Uuid.CreateVersion4();
+        var missing = Uuid.CreateVersion4();
+        var options = new PortiaHostOptions
+        {
+            Settings = new Dictionary<string, string>(Settings.Settings!, StringComparer.Ordinal)
+            {
+                ["Accounts:BalanceConditionalRequests"] = "true",
+                ["Accounts:ShareBalanceReads"] = "true"
+            }
+        };
+        await using var test = await fixture.CreateTestAsync(fitz.AddBrokerAsync, ct);
+        await using var api = await test.StartWebHostAsync<AccountsApi>("api", options, ct);
+        using var client = AuthenticatedClient(api, account);
+        using var pendingClient = AuthenticatedClient(api, pending);
+        using var missingClient = AuthenticatedClient(api, missing);
+        using var outsideTenant = AuthenticatedClient(api, account);
+        _ = outsideTenant.DefaultRequestHeaders.Remove("X-Demo-Tenant");
+        outsideTenant.DefaultRequestHeaders.Add("X-Demo-Tenant", "outside-scope");
+        outsideTenant.DefaultRequestHeaders.IfNoneMatch.ParseAdd("*");
+        using var opened = await OpenFundedAsync(client, account, ct);
+        using var pendingOpening = await OpenAsync(pendingClient, pending, ct);
+        using var beforeProjection = await ConditionalAsync(pendingClient, pending, "*", ct);
+        await using var worker = await test.StartHostAsync<AccountsWorker>("worker", options, ct);
+        _ = await WaitForBalanceAsync(client, account, 500, ct);
+        using var initial = await client.GetAsync(Route(account), ct);
+        var initialTag = initial.Headers.ETag?.Tag ?? "\"missing\"";
+
+        // Act
+        using var unchanged = await ConditionalAsync(client, account, $"\"other\", {initialTag}", ct);
+        using var forbidden = await ConditionalAsync(missingClient, account, "*", ct);
+        using var guarded = await outsideTenant.GetAsync($"/tenants/outside-scope/accounts/{account}", ct);
+        using var notFound = await ConditionalAsync(missingClient, missing, "*", ct);
+        using var deposit = await DepositAsync(client, account, 125, ct);
+        _ = await WaitForBalanceAsync(client, account, 625, ct);
+        using var changed = await ConditionalAsync(client, account, initialTag, ct);
+        using var openApi = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json", ct));
+
+        // Assert
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, beforeProjection.StatusCode);
+        Assert.Equal("true", Assert.Single(beforeProjection.Headers.GetValues(ResultHttpExtensions.TransientHeaderName)));
+        Assert.Equal(HttpStatusCode.NotModified, unchanged.StatusCode);
+        Assert.Empty(await unchanged.Content.ReadAsByteArrayAsync(ct));
+        Assert.True(initial.Headers.ETag?.IsWeak);
+        Assert.Equal(initial.Headers.ETag, unchanged.Headers.ETag);
+        Assert.True(unchanged.Headers.CacheControl?.Private);
+        Assert.True(unchanged.Headers.CacheControl?.NoCache);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, guarded.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, notFound.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        Assert.NotEqual(initial.Headers.ETag, changed.Headers.ETag);
+        Assert.Equal(new AccountReadModel(account, 625),
+            await changed.Content.ReadFromJsonAsync(AccountsJsonContext.Default.AccountReadModel, ct));
+        var responses = openApi.RootElement.GetProperty("paths").GetProperty("/tenants/{tenant}/accounts/{account_id}")
+            .GetProperty("get").GetProperty("responses");
+        Assert.True(responses.GetProperty("200").GetProperty("content").TryGetProperty("application/json", out _));
+        Assert.False(responses.GetProperty("304").TryGetProperty("content", out _));
+    }
+
+    static async Task<HttpResponseMessage> ConditionalAsync(HttpClient client, Uuid account, string tags, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, Route(account));
+        request.Headers.IfNoneMatch.ParseAdd(tags);
+        return await client.SendAsync(request, ct);
+    }
+
+    /// <summary>Two authorized queries can share the database read and still verify their evidence independently.</summary>
+    [Fact]
+    public async Task ShouldVerifyForEachCallerGivenOneSharedSnapshotLoad()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        await using var test = await fixture.CreateTestAsync(AddFitzAndPostgresAsync, ct);
+        var database = test.GetResource<PostgresTestDatabase>();
+        var settings = PostgresSettings(database.ConnectionString);
+        var options = new PortiaHostOptions
+        {
+            Settings = settings.Settings,
+            ConfigureServices = services => services.AddSingleton<IDomainEventReader>(static scope =>
+                new BalanceEvidenceCounter(scope.GetRequiredService<IEventStore>()))
+        };
+        await using var api = await test.StartWebHostAsync<AccountsApi>("api", options, ct);
+        await using var worker = await test.StartHostAsync<AccountsWorker>("worker", settings, ct);
+        using var client = AuthenticatedClient(api, account);
+        using var outsider = AuthenticatedClient(api, Uuid.CreateVersion4());
+        using var opened = await OpenFundedAsync(client, account, ct);
+        _ = await WaitForBalanceAsync(client, account, 500, ct);
+        var evidence = (BalanceEvidenceCounter)api.Services.GetRequiredService<IDomainEventReader>();
+        var before = evidence.ExactReads;
+        await using var connection = new NpgsqlConnection(database.ConnectionString);
+        await connection.OpenAsync(ct);
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+        await using var command = new NpgsqlCommand("LOCK TABLE account_ledger_balance IN ACCESS EXCLUSIVE MODE", connection, transaction);
+        _ = await command.ExecuteNonQueryAsync(ct);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var joined = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var metrics = new MeterListener
+        {
+            InstrumentPublished = static (instrument, owner) =>
+            {
+                if (instrument.Meter.Name == PortiaTelemetry.SourceName && instrument.Name == "portia.read_cache.operation")
+                    owner.EnableMeasurementEvents(instrument);
+            }
+        };
+        metrics.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+        {
+            foreach (var (key, value) in tags)
+            {
+                if (key == "portia.operation" && value is "miss")
+                    _ = started.TrySetResult();
+
+                if (key == "portia.operation" && value is "shared-load")
+                    _ = joined.TrySetResult();
+            }
+        });
+        metrics.Start();
+
+        // Act
+        var firstRead = client.GetAsync(Route(account), ct);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        var secondRead = client.GetAsync(Route(account), ct);
+        await joined.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        using var denied = await outsider.GetAsync(Route(account), ct);
+        await transaction.CommitAsync(ct);
+        using var first = await firstRead;
+        using var second = await secondRead;
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Equal(4, evidence.ExactReads - before);
+    }
+
+    sealed class BalanceEvidenceCounter(IDomainEventReader inner) : IDomainEventReader
+    {
+        int _exactReads;
+
+        internal int ExactReads => Volatile.Read(ref _exactReads);
+
+        public ValueTask<DomainEventRecord?> ReadRecordAsync(EventStreamAddress stream, ulong offset, CancellationToken ct)
+        {
+            _ = Interlocked.Increment(ref _exactReads);
+            return inner.ReadRecordAsync(stream, offset, ct);
+        }
+
+        public IAsyncEnumerable<DomainEventRecord> ReadAsync(EventStreamAddress stream, ulong fromOffset, CancellationToken ct) =>
+            inner.ReadAsync(stream, fromOffset, ct);
+
+        public IAsyncEnumerable<DomainEventRecord> ReadAsync(EventStreamPattern pattern, EventCursor cursor, CancellationToken ct) =>
+            inner.ReadAsync(pattern, cursor, ct);
+    }
+
+    /// <summary>A Fitz candidate reconstructs the same balance and evidence before API and MCP cutover.</summary>
+    [Fact]
+    public async Task ShouldVerifyBalanceAndEvidenceGivenFitzCandidateReplay()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var other = Uuid.CreateVersion4();
+        await using var test = await fixture.CreateTestAsync(fitz.AddBrokerAsync, ct);
+        await using var liveApi = await test.StartWebHostAsync<AccountsApi>("live-api", Settings, ct);
+        using var liveClient = AuthenticatedClient(liveApi, account);
+        using var otherClient = AuthenticatedClient(liveApi, other);
+        using var opened = await OpenFundedAsync(liveClient, account, ct);
+        using var openedOther = await OpenFundedAsync(otherClient, other, ct);
+        using var posted = await DepositAsync(liveClient, account, 75, ct);
+        using var postedOther = await DepositAsync(otherClient, other, 50, ct);
+        using var postedAgain = await DepositAsync(liveClient, account, 25, ct);
+        await using var liveWorker = await test.StartHostAsync<AccountsWorker>("live-worker", Settings, ct);
+        _ = await WaitForBalanceAsync(liveClient, account, 600, ct);
+        _ = await WaitForBalanceAsync(otherClient, other, 550, ct);
+        var candidateOptions = new PortiaHostOptions
+        {
+            Settings = new Dictionary<string, string>(Settings.Settings!, StringComparer.Ordinal)
+            {
+                ["Fitz:ApplicationName"] = "portia-accounts-candidate",
+                ["Accounts:ProjectionGeneration"] = "candidate"
+            }
+        };
+        await using var candidateApi = await test.StartWebHostAsync<AccountsApi>("candidate-api", candidateOptions, ct);
+        using var candidateHttp = AuthenticatedClient(candidateApi, account);
+        using var before = await candidateHttp.GetAsync(Route(account), ct);
+
+        // Act
+        await using var candidateWorker = await test.StartHostAsync<AccountsWorker>("candidate-worker", candidateOptions, ct);
+        var balance = await WaitForBalanceAsync(candidateHttp, account, 600, ct);
+        await using var mcpHost = await test.StartWebHostAsync<AccountsMcp>("candidate-mcp", candidateOptions, ct);
+        using var mcpHttp = AuthenticatedClient(mcpHost, other);
+        await using var mcp = await ConnectMcpAsync(mcpHttp, ct);
+        var result = await mcp.CallToolAsync("accounts.get_account", new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["tenant"] = Tenant,
+            ["account_id"] = other.ToString()
+        }, cancellationToken: ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, before.StatusCode);
+        Assert.Equal(new AccountReadModel(account, 600), balance);
+        Assert.False(result.IsError);
+        Assert.Equal(550, result.StructuredContent?.GetProperty("result").GetProperty("balance_cents").GetInt64());
+        await using var liveScope = liveApi.Services.CreateAsyncScope();
+        await using var candidateScope = candidateApi.Services.CreateAsyncScope();
+        var live = liveScope.ServiceProvider.GetRequiredService<FitzAccountRepository>();
+        var candidate = candidateScope.ServiceProvider.GetRequiredService<FitzAccountRepository>();
+        var pattern = EventStreamPattern.ForPattern(Tenant, AccountsPortiaExtensions.StreamArea);
+        var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName, pattern);
+        var candidateIdentity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName, pattern, "candidate");
+        var tail = await liveApi.Services.GetRequiredService<IDomainEventReader>().GetTailCursorAsync(pattern, ct);
+
+        foreach (var id in new[] { account, other })
+        {
+            var liveSnapshot = (await live.ReadAsync(identity, id, ct)).Value;
+            var candidateSnapshot = (await candidate.ReadAsync(candidateIdentity, id, ct)).Value;
+            Assert.Equal(tail, candidateSnapshot.Checkpoint.Cursor);
+            Assert.Equal(liveSnapshot, candidateSnapshot);
+        }
     }
 
     /// <summary>The MCP host reads the same projected balance and enforces the account grant.</summary>

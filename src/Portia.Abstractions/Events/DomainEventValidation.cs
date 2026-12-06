@@ -36,13 +36,22 @@ static class DomainEventValidation
 
     public static void ValidateBatch(IReadOnlyList<DomainEvent> events)
     {
-        var eventIds = new HashSet<Uuid>();
+        if (events.Count == 0)
+            return;
 
-        for (var index = 0; index < events.Count; index++)
+        Validate(events[0]);
+
+        if (events.Count == 1)
+            return;
+
+        var first = events[0].Metadata;
+        var eventIds = new HashSet<Uuid>();
+        _ = eventIds.Add(first.EventId);
+
+        for (var index = 1; index < events.Count; index++)
         {
             var ev = events[index];
             Validate(ev);
-            var first = events[0].Metadata;
             var expectedVersion = checked(first.AggregateVersion + (first.IsAudit ? 0 : (ulong)index));
 
             if (ev.Metadata.AggregateId != first.AggregateId || ev.Metadata.IsAudit != first.IsAudit

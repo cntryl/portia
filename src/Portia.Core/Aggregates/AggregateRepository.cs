@@ -25,7 +25,7 @@ sealed class AggregateRepository(IEventStore store) : IAggregateReader, IAggrega
             }
 
 
-            var events = new List<DomainEvent>();
+            List<DomainEvent>? events = null;
             var position = aggregate.CommittedStreamPosition;
 
             await foreach (var record in store.ReadAsync(aggregate.Stream, position, ct).ConfigureAwait(false))
@@ -40,14 +40,18 @@ sealed class AggregateRepository(IEventStore store) : IAggregateReader, IAggrega
                 }
 
 
-                events.Add(ev);
+                if (events is null)
+                    events = [ev];
+                else
+                    events.Add(ev);
+
                 eventCount++;
                 position = checked(position + 1);
             }
 
 
             ct.ThrowIfCancellationRequested();
-            aggregate.LoadDuringOperation(events, position);
+            aggregate.LoadDuringOperation(events is null ? [] : events, position);
             outcome = "success";
             return aggregate;
         }

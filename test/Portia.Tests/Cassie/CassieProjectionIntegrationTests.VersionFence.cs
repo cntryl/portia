@@ -31,6 +31,7 @@ public sealed partial class CassieProjectionIntegrationTests
         var v2Projector = Bind(v2);
         var v1Progress = await runner.RunAsync(v1Projector, ProjectionCheckpoint.Start,
             new ProjectionRunOptions { Version = 1 }, ct);
+        await using var admittedReader = (await v1.OpenReadyReadAsync(pattern, ct)).Value;
         var unrelated = Identity(stream.Realm);
         await using var unrelatedStore = new AccountRepository(database);
         var unrelatedCheckpoint = await runner.RunAsync(Adapt(unrelatedStore, unrelated), ProjectionCheckpoint.Start, ct: ct);
@@ -43,6 +44,7 @@ public sealed partial class CassieProjectionIntegrationTests
         var secondPass = await runner.RunAsync(v2Projector, firstPass, second, ct);
         var afterActivation = await v2.ReadAsync(pattern, ct);
         var superseded = await v1.ReadAsync(pattern, ct);
+        var admittedBalance = await v1.ReadBalanceAsync(admittedReader, pattern, ct);
         var continued = await runner.RunAsync(v2Projector, secondPass, second, ct);
         await using var reopened = new VersionedAccountRepository(database, 2);
         var restarted = await runner.RunAsync(Bind(reopened), continued, second, ct);
@@ -54,6 +56,7 @@ public sealed partial class CassieProjectionIntegrationTests
         Assert.True(replayError.IsTransient);
         Assert.Equal(625L, previous.Value);
         Assert.Equal(625L, afterActivation.Value);
+        Assert.Equal(625L, admittedBalance);
         Assert.Equal(RequestErrorKind.Unavailable, Assert.IsType<RequestError>(superseded.Error).Kind);
         Assert.Equal(v1Progress, secondPass);
         Assert.NotEqual(secondPass, continued);
@@ -301,20 +304,32 @@ public sealed partial class CassieProjectionIntegrationTests
             _ = await command.ExecuteNonQueryAsync(ct);
         }
 
+        internal ValueTask<Result<CassieProjectionReadSession>> OpenReadyReadAsync(EventStreamPattern pattern, CancellationToken ct) =>
+            OpenVersionedReadAsync(pattern, ct);
+
         public async ValueTask<Result<long>> ReadAsync(EventStreamPattern pattern, CancellationToken ct)
         {
-            var result = await OpenVersionedReadAsync(pattern, ct);
+            var result = await OpenReadyReadAsync(pattern, ct);
 
             if (!result.IsSuccess)
                 return Result<long>.Failure(result.Error);
 
             await using var read = result.Value;
+            return Result<long>.Success(await ReadBalanceAsync(read, pattern, ct));
+        }
+
+        internal async ValueTask<long> ReadBalanceAsync(
+            CassieProjectionReadSession read,
+            EventStreamPattern pattern,
+            CancellationToken ct
+        )
+        {
             await using var command = read.CreateCommand(version == 1
                 ? $"SELECT balance FROM {Table} WHERE identity = @identity"
                 : $"SELECT balance + rewards FROM {Table} WHERE identity = @identity");
             _ = command.Parameters.Add(new Cntryl.Cassie.Commands.CassieParameter
             { ParameterName = "identity", Value = GetVersionedProjectionKey(pattern) });
-            return Result<long>.Success((long?)await command.ExecuteScalarAsync(ct) ?? 0);
+            return (long?)await command.ExecuteScalarAsync(ct) ?? 0;
         }
 
         static async ValueTask PrepareAsync(

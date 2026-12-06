@@ -42,6 +42,7 @@ public sealed class ObservabilityContractTests
             ("portia.processor.batch.duration", "s"),
             ("portia.processor.event.count", "{event}"),
             ("portia.processor.lag", "s"),
+            ("portia.read_cache.operation", "{operation}"),
             ("portia.request.active", "{request}"),
             ("portia.request.delivery.count", "{delivery}"),
             ("portia.request.duration", "s"),

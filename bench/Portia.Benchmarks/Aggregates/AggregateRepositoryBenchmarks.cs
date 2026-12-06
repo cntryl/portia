@@ -16,7 +16,7 @@ public class AggregateRepositoryBenchmarks
     EventStreamAddress _stream = null!;
 
     /// <summary>Gets or sets the aggregate history length.</summary>
-    [Params(0, 32, 512)]
+    [Params(0, 1, 32, 512)]
     public int EventCount { get; set; }
 
     /// <summary>Creates a stable valid history.</summary>
