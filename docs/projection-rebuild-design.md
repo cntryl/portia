@@ -15,8 +15,8 @@ routing for the requested version. [Projection storage contract](projectors-and-
 
 Register one stable projection name, its desired version, its source pattern and scope, and
 an application-owned schema and repository binding for that version. The application opts in
-to activation when replay catches up. Keep the stable workload name across deployments, and
-derive the candidate's `CheckpointIdentity.RebuildId` from the version. A different version
+to activation when replay reaches its recorded target. Keep the stable workload name across
+deployments and derive the candidate's `CheckpointIdentity.RebuildId` from the version. A different version
 selects a separate checkpoint and physical read-model objects for that projection. The provider
 binding supplies the native schema and queries. One set of physical objects must belong to one
 projection generation. Shared reference tables remain outside the lifecycle.
@@ -52,9 +52,12 @@ Record a finite replay target from the exact bound pattern when the candidate st
 source can keep appending faster than a replay closes the final gap, so activation must not depend
 on observing a moment with no pending work. Prove the candidate consumed the target and committed
 its rows and checkpoint. With opaque cursors, prove this through the provider or by observing
-the target cursor in the ordered replay and recording its passage with the checkpoint. Verify the
-target's source record when available so truncation or reuse of a position cannot create false
-evidence. An unknown or invalid replay target leaves the model unavailable. After activation,
+the target cursor in the ordered replay and recording its passage with the checkpoint. A
+nonempty target needs a verifiable source record and the complete required history. A valid
+tail cursor alone cannot show that earlier records are still retained. A source that cannot
+establish the required history, including one whose earliest records have expired, leaves the
+candidate unavailable. An empty source can activate at `EventCursor.Start` once the source
+establishes that the relevant history is complete. After activation,
 the worker continues from the candidate's committed checkpoint. The normal freshness contract
 reports any remaining lag and applications can require fresher data for a given read.
 [Freshness semantics](projectors-and-reactors.md#observe-freshness-for-an-advisory-read)
