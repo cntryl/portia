@@ -82,7 +82,7 @@ public sealed partial class CassieProjectionIntegrationTests
                 new("currency", CassieProjectionColumnType.Text, static row => row.Key.Currency, static key => key.Currency),
                 new("balance", CassieProjectionColumnType.BigInt, static row => row.Balance)
             ],
-            static reader => new AccountRow(new AccountKey(reader.GetString(0), reader.GetString(1)), reader.GetInt64(2)));
+            static reader => new AccountRow(new AccountKey(reader.GetString(0), reader.GetString(1)), reader.GetInt64(2) + 100));
         await using var connection = await database.Source.OpenConnectionAsync(ct);
         await using var cleanup = new TypedTableCleanup(connection, tableName);
         await table.CreateSchemaAsync(connection, ct);
@@ -119,10 +119,13 @@ public sealed partial class CassieProjectionIntegrationTests
             new CassieProjectionPageOptions([new("account_id"), new("currency")], 0), ct).AsTask());
 
         // Assert
-        Assert.Equal([high, euro], first.Rows);
+        Assert.Equal([high with { Balance = 150 }, euro with { Balance = 125 }], first.Rows);
+        Assert.Equal(["CAD", "EUR"], first.Rows.Select(row => row.Key.Currency));
         Assert.NotNull(first.NextCursor);
         Assert.Equal(3, first.Total);
-        Assert.Equal(dollar, Assert.Single(last.Rows));
+        var remaining = Assert.Single(last.Rows);
+        Assert.Equal(dollar with { Balance = 125 }, remaining);
+        Assert.Equal("USD", remaining.Key.Currency);
         Assert.Null(last.NextCursor);
         Assert.Equal(4, last.Total);
         Assert.Empty(empty.Rows);

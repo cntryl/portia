@@ -233,9 +233,20 @@ all of the table's logical key columns. Add further sort columns before the key 
 as newest first. Provide any additional SQL predicate as application code and bind its values through
 `parameters`. Page sizes are 1 through 200.
 
+```csharp
+var page = await ReadPageAsync(read, Balances, GetVersionedProjectionIdentity(pattern),
+    new CassieProjectionPageOptions(
+        [new("balance_cents", descending: true), new("account_id")],
+        limit: 30,
+        cursor: continuation,
+        filter: "balance_cents >= @minimum",
+        parameters: new Dictionary<string, object?> { ["minimum"] = minimumBalance }), ct);
+```
+
 Return `NextCursor` to continue the same query. The cursor binds to the projection scope, table,
 filter values, and ordering. The method rejects malformed cursors and cursors for a different
-query. With `includeTotal`, the count describes all matching rows in a separate committed read.
+query. Portia reads continuation values from the database row used by the sort. With
+`includeTotal`, the count describes all matching rows in a separate committed read.
 A concurrent write can make that count differ from the state observed by the page.
 
 ## Bulk writes

@@ -91,7 +91,8 @@ public sealed partial class CassieProjectionTable<TRow, TKey>
         var cursor = options.Cursor;
         var boundary = cursor is null ? null : DecodeCursor(cursor, order, fingerprint);
         var after = boundary is null ? "" : " AND " + SeekPredicate(order);
-        var rows = new List<TRow>(limit + 1);
+        var rows = new List<TRow>(limit);
+        string? next = null;
 
         await using (var select = read.CreateCommand($"SELECT {_fields} {query}{after} ORDER BY {ordering} LIMIT @page_limit"))
         {
@@ -106,16 +107,16 @@ public sealed partial class CassieProjectionTable<TRow, TKey>
 
             await using var reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
 
-            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            while (rows.Count < limit && await reader.ReadAsync(ct).ConfigureAwait(false))
                 rows.Add(_materialize(reader));
-        }
 
-        string? next = null;
+            if (rows.Count == limit)
+            {
+                var key = order.Select(field => reader.GetValue(field.Ordinal)).ToArray();
 
-        if (rows.Count > limit)
-        {
-            rows.RemoveAt(limit);
-            next = EncodeCursor(order, rows[^1], fingerprint);
+                if (await reader.ReadAsync(ct).ConfigureAwait(false))
+                    next = EncodeCursor(key, fingerprint);
+            }
         }
 
         long? total = null;
@@ -139,7 +140,8 @@ public sealed partial class CassieProjectionTable<TRow, TKey>
         {
             var sort = order[index];
             ArgumentNullException.ThrowIfNull(sort);
-            var column = _columns.FirstOrDefault(column => column.Name == sort.Column);
+            var ordinal = Array.FindIndex(_columns, column => column.Name == sort.Column);
+            var column = ordinal < 0 ? null : _columns[ordinal];
 
             if (column is null || column.Nullable || column.Type is CassieProjectionColumnType.Json or CassieProjectionColumnType.DoublePrecision ||
                 !names.Add(sort.Column))
@@ -147,7 +149,7 @@ public sealed partial class CassieProjectionTable<TRow, TKey>
                 throw new ArgumentException("Paging requires distinct, declared non-null columns with a stable ordering.", nameof(order));
             }
 
-            fields[index] = new SortField(Identifier(column.Name), column, sort.Descending);
+            fields[index] = new SortField(Identifier(column.Name), column.Type, ordinal, sort.Descending);
         }
 
         if (_keys.Any(key => !names.Contains(key.Name)))
@@ -211,7 +213,7 @@ public sealed partial class CassieProjectionTable<TRow, TKey>
         return Convert.ToHexString(SHA256.HashData(data.WrittenSpan));
     }
 
-    static string EncodeCursor(SortField[] order, TRow row, string fingerprint)
+    static string EncodeCursor(object[] key, string fingerprint)
     {
         var data = new ArrayBufferWriter<byte>();
         using var writer = new Utf8JsonWriter(data);
@@ -219,8 +221,8 @@ public sealed partial class CassieProjectionTable<TRow, TKey>
         writer.WriteNumberValue(1);
         writer.WriteStringValue(fingerprint);
 
-        foreach (var field in order)
-            WriteScalar(writer, field.Column.ReadValue(row));
+        foreach (var value in key)
+            WriteScalar(writer, value);
 
         writer.WriteEndArray();
         writer.Flush();
@@ -248,7 +250,7 @@ public sealed partial class CassieProjectionTable<TRow, TKey>
             var boundary = new object[order.Length];
 
             for (var index = 0; index < order.Length; index++)
-                boundary[index] = ReadScalar(data[index + 2], order[index].Column.Type);
+                boundary[index] = ReadScalar(data[index + 2], order[index].Type);
 
             return boundary;
         }
@@ -302,6 +304,9 @@ public sealed partial class CassieProjectionTable<TRow, TKey>
             case byte[] bytes:
                 writer.WriteBase64StringValue(bytes);
                 break;
+            case DateTime time:
+                writer.WriteStringValue(time);
+                break;
             case DateTimeOffset time:
                 writer.WriteStringValue(time);
                 break;
@@ -310,5 +315,5 @@ public sealed partial class CassieProjectionTable<TRow, TKey>
         }
     }
 
-    readonly record struct SortField(string Name, CassieProjectionColumn<TRow, TKey> Column, bool Descending);
+    readonly record struct SortField(string Name, CassieProjectionColumnType Type, int Ordinal, bool Descending);
 }
