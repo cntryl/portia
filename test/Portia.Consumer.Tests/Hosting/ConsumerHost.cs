@@ -131,6 +131,7 @@ static class ConsumerHost
     sealed class AccountRepository(ProjectionStorage storage, IConsumerEffects effects)
         : IAccountRepository, IAsyncDisposable
     {
+        readonly SemaphoreSlim _batchGate = new(1, 1);
         Batch? _batch;
 
         public void Add(Uuid aggregateId, int amount, Guid scopeId) =>
@@ -154,19 +155,33 @@ static class ConsumerHost
                 storage.Checkpoints.GetValueOrDefault(identity, ProjectionCheckpoint.Start));
         }
 
-        public ValueTask<IProjectionBatch> BeginAsync(ProjectionBatchContext context, CancellationToken ct = default)
+        public async ValueTask<IProjectionBatch> BeginAsync(ProjectionBatchContext context, CancellationToken ct = default)
         {
-            _batch = new Batch(context.Identity, storage, effects, () => _batch = null);
-            return ValueTask.FromResult<IProjectionBatch>(_batch);
+            await _batchGate.WaitAsync(ct);
+            _batch = new Batch(context.Identity, storage, effects, ReleaseBatch);
+            return _batch;
         }
 
-        public ValueTask DisposeAsync() => _batch?.DisposeAsync() ?? ValueTask.CompletedTask;
+        public async ValueTask DisposeAsync()
+        {
+            if (_batch is { } batch)
+                await batch.DisposeAsync();
+
+            _batchGate.Dispose();
+        }
+
+        void ReleaseBatch()
+        {
+            _batch = null;
+            _ = _batchGate.Release();
+        }
     }
 
     sealed class Batch(CheckpointIdentity name, ProjectionStorage storage, IConsumerEffects effects, Action release)
         : IProjectionBatch
     {
         readonly List<(Uuid Id, int Amount, Guid ScopeId)> _pending = [];
+        Action? _release = release;
 
         public ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
         {
@@ -188,7 +203,7 @@ static class ConsumerHost
 
         public ValueTask DisposeAsync()
         {
-            release();
+            Interlocked.Exchange(ref _release, null)?.Invoke();
             return ValueTask.CompletedTask;
         }
 

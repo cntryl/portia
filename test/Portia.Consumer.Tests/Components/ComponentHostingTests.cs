@@ -492,6 +492,31 @@ public sealed partial class ComponentHostingTests
         }
     }
 
+    [Fact]
+    public async Task ShouldKeepFirstBatchActiveGivenAnotherProjectorStartsOnSharedPort()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var provider = ConsumerHost.Build(ConsumerHost.CreateServices(scoped: false));
+        var repository = provider.GetRequiredService<IAccountRepository>();
+        var pattern = EventStreamPattern.ForPattern("test", "accounts");
+        var first = new CheckpointIdentity("first-projector", pattern);
+        var second = new CheckpointIdentity("second-projector", pattern);
+        Task<IProjectionBatch> requested;
+        bool overlapped;
+
+        await using (await repository.BeginAsync(new ProjectionBatchContext(first, ProjectionCheckpoint.Start), ct))
+        {
+            // Act
+            requested = repository.BeginAsync(new ProjectionBatchContext(second, ProjectionCheckpoint.Start), ct).AsTask();
+            overlapped = requested.IsCompleted;
+        }
+
+        // Assert
+        await using var next = await requested.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.False(overlapped);
+    }
+
     sealed class BlockingReader : IDomainEventReader
     {
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
