@@ -55,8 +55,7 @@ might need to record that the learner no longer qualifies. Both can consume expl
 outcomes. Their completion rules belong to the workflows. Typed dispatch and returning the parent
 command result cover the shared mechanics observed here.
 
-The
-[retry and recovery contract](projectors-and-reactors.md#results-and-failure-recovery) and
+The [retry and recovery contract](projectors-and-reactors.md#results-and-failure-recovery) and
 [operational journal](operations.md#failure-and-durability-semantics) already cover unresolved
 processing.
 

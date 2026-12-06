@@ -134,7 +134,38 @@ public sealed partial class OperationalValidationAuthorityTests
         Assert.Null(await events.ReadRecordAsync(order.Stream, 2, ct));
     }
 
-    static ServiceProvider CreateApplication(IEventStore events, IAggregateWriter? writer = null)
+    /// <summary>A rejected authorization leaves the participant and parent decisions unresolved.</summary>
+    [Fact]
+    public async Task ShouldPreservePendingOrderGivenParticipantAuthorizationFailure()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var events = new InMemoryEventStore();
+        var repository = new AggregateRepository(events);
+        var inventory = new Inventory(Uuid.CreateVersion4());
+        var order = new Order(Uuid.CreateVersion4());
+        order.Place(inventory.Id);
+        await repository.SaveAsync(order, new RequestDispatchContext(RequestActor.System), ct);
+        var checkpoints = new InMemoryProjectionCheckpointStore();
+        using var services = CreateApplication(events, forbidReservation: true);
+        using var scope = services.CreateScope();
+        var reactor = new ReservationReactor(checkpoints, scope.ServiceProvider.GetRequiredService<IRequestBus>());
+
+        // Act
+        var failure = await Record.ExceptionAsync(() =>
+            new ReactorRunner(events).RunAsync(reactor, ProjectionCheckpoint.Start, ct: ct).AsTask());
+
+        // Assert
+        var incomplete = Assert.IsType<ProcessorFailureException>(failure);
+        Assert.Equal(RequestErrorKind.Forbidden, Assert.IsType<RequestError>(incomplete.Error).Kind);
+        Assert.Equal(ProjectionCheckpoint.Start,
+            await checkpoints.LoadAsync(new CheckpointIdentity(reactor.Name, reactor.Pattern), ct));
+        Assert.Equal("pending", (await repository.HydrateAsync(new Order(order.Id), ct)).State);
+        Assert.Null(await events.ReadRecordAsync(inventory.Stream, 0, ct));
+        Assert.Null(await events.ReadRecordAsync(order.Stream, 1, ct));
+    }
+
+    static ServiceProvider CreateApplication(IEventStore events, IAggregateWriter? writer = null, bool forbidReservation = false)
     {
         var services = new ServiceCollection();
         _ = services.AddSingleton(events);
@@ -142,8 +173,12 @@ public sealed partial class OperationalValidationAuthorityTests
         if (writer is not null)
             _ = services.AddSingleton(writer);
 
-        _ = services.AddPortia().RequireRequestActors().AddRequestHandler<ReserveInventoryHandler>()
+        var application = services.AddPortia().RequireRequestActors().AddRequestHandler<ReserveInventoryHandler>()
             .AddRequestHandler<CompleteOrderReservationHandler>();
+
+        if (forbidReservation)
+            _ = application.AddRequestAuthorizer<ReservationAuthorizer>();
+
         return services.BuildServiceProvider();
     }
 
@@ -254,6 +289,12 @@ public sealed partial class OperationalValidationAuthorityTests
 
     internal sealed record CompleteOrderReservation(Uuid OrderId, ReservationDecision Decision, Uuid RequestId)
         : IRequest, IIdentifiedRequest, ISystemRequest;
+
+    internal sealed class ReservationAuthorizer : IRequestAuthorizer<ReserveInventory>
+    {
+        public ValueTask<Result> AuthorizeAsync(IRequestContext<ReserveInventory> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result.Failure(RequestError.Forbidden("Reservation access was denied.")));
+    }
 
     internal sealed class ReserveInventoryHandler(IAggregateReader reader, IAggregateWriter writer)
         : IRequestHandler<ReserveInventory, ReservationDecision>
