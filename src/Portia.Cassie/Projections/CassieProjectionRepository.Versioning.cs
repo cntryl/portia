@@ -73,10 +73,16 @@ public abstract partial class CassieProjectionRepository
     /// <summary>Builds the configured generation's key for an application query predicate.</summary>
     /// <param name="pattern">The query's bound source.</param>
     /// <returns>The key used by writes for the same version and pattern.</returns>
-    protected string GetVersionedProjectionKey(EventStreamPattern pattern)
+    protected string GetVersionedProjectionKey(EventStreamPattern pattern) =>
+        GetProjectionKey(GetVersionedProjectionIdentity(pattern));
+
+    /// <summary>Builds the configured generation's identity for a typed read once that generation is ready.</summary>
+    /// <param name="pattern">The query's bound source.</param>
+    /// <returns>The identity that scopes the configured generation's reads and writes.</returns>
+    protected CheckpointIdentity GetVersionedProjectionIdentity(EventStreamPattern pattern)
     {
         var version = _version ?? throw new InvalidOperationException("Configure a version for this projection repository.");
-        return GetProjectionKey(new CheckpointIdentity(_componentName, pattern, CheckpointIdentity.VersionId(version)));
+        return new CheckpointIdentity(_componentName, pattern, CheckpointIdentity.VersionId(version));
     }
 
     async ValueTask IVersionedProjectionStore.PrepareVersionAsync(

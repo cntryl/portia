@@ -21,3 +21,4 @@ Cntryl.Portia.CassieProjectionRepository.UpsertRowAsync<TRow, TKey>(Cntryl.Porti
 Cntryl.Portia.CassieProjectionTable<TRow, TKey>
 Cntryl.Portia.CassieProjectionTable<TRow, TKey>.CassieProjectionTable(string! name, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.CassieProjectionColumn<TRow!, TKey>!>! columns, System.Func<System.Data.Common.DbDataReader!, TRow!>! materialize, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.CassieProjectionIndex!>? indexes = null) -> void
 Cntryl.Portia.CassieProjectionTable<TRow, TKey>.CreateSchemaAsync(System.Data.Common.DbConnection! connection, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.CassieProjectionRepository.GetVersionedProjectionIdentity(Cntryl.Portia.EventStreamPattern! pattern) -> Cntryl.Portia.CheckpointIdentity!
