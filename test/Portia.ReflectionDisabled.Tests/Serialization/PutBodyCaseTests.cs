@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -115,6 +116,27 @@ public sealed class PutBodyCaseTests
     }
 
     [Fact]
+    public async Task ShouldBindSelectorGivenAnotherBuiltInStringConverterInstance()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var converter = (JsonConverter<string?>)Activator.CreateInstance(
+            JsonMetadataServices.StringConverter.GetType(), nonPublic: true)!;
+        var probe = new HandlingProbe();
+        await using var app = ConfigureHost(probe, allowArchive: false, stringConverter: converter);
+        await app.StartAsync(ct);
+        using var client = app.GetTestClient();
+        using var body = new StringContent("""{"mode":"rename","name":"A"}""", Encoding.UTF8, "application/json");
+
+        // Act
+        using var response = await client.PutAsync("/assets/1?revision=2", body, ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.StartsWith("rename:1:2:", Assert.Single(probe.Handled), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ShouldReturnSharedJsonPayloadGivenTypedResultCase()
     {
         // Arrange
@@ -160,13 +182,24 @@ public sealed class PutBodyCaseTests
             StringComparison.Ordinal);
     }
 
-    static WebApplication ConfigureHost(HandlingProbe probe, bool allowArchive, string archiveCredential = "test")
+    static WebApplication ConfigureHost(
+        HandlingProbe probe,
+        bool allowArchive,
+        string archiveCredential = "test",
+        JsonConverter<string?>? stringConverter = null
+    )
     {
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
         _ = builder.Services.AddSingleton(probe);
         _ = builder.Services.AddSingleton<IPermissionEvaluator, AssetPermissions>();
-        _ = builder.Services.AddPortia().AddHttp(options =>
+        var portia = builder.Services.AddPortia();
+
+        if (stringConverter is not null)
+            _ = portia.ConfigureJson(options => options.Converters.Add(stringConverter));
+
+
+        _ = portia.AddHttp(options =>
         {
             options.OpenApi.SecuritySchemes["test"] = new OpenApiSecurityScheme
             { Type = SecuritySchemeType.Http, Scheme = "bearer" };
