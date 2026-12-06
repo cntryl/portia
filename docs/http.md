@@ -104,6 +104,23 @@ contract. Return `true` or `false` for the representation type; return `null` fo
 serializer metadata already describes their value nullability. Unspecified collection elements are
 non-nullable by default, so absent property metadata does not silently add `null` to a schema.
 
+## Request catalog and authorization metadata
+
+After mapping routes, use `app.CreatePortiaRequestCatalog()` to inspect the HTTP host's request
+inventory. In a worker or another host without HTTP, use `host.Services.CreatePortiaRequestCatalog()`.
+The versioned JSON includes selected handlers, send-only registrations, declared transport routes,
+and final HTTP path and method bindings. Typed PUT entries also name their selector and case.
+The snapshot includes internal requests and routes excluded from OpenAPI. Use it for build
+artifacts or composition assertions, and explicitly select the fields and entries if publishing it.
+
+Set `options.OpenApi.IncludeRequestAuthorization = true` in `AddHttp` to emit
+`x-portia-authorization` for mapped requests in JSON and YAML. A body-selected PUT includes
+the extension on each case's schema. The extension describes the actor declaration, whether a
+standard Portia actor policy applies, a static permission or a dynamic permission indicator,
+and whether an application authorizer applies. ASP.NET still supplies the OpenAPI credential
+`security` requirements. Supply application-owned text for resource scope or other contextual
+decisions.
+
 ## Choosing where the document is served
 
 The routes are served only when the application explicitly calls `MapPortiaOpenApi()`.

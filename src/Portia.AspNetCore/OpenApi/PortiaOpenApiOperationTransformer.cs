@@ -74,12 +74,23 @@ sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
         operation.Parameters = [];
         var httpOptions = context.ApplicationServices.GetRequiredService<IOptions<PortiaHttpOptions>>().Value;
         var descriptions = httpOptions.OpenApi;
+        var registry = descriptions.IncludeRequestAuthorization
+            ? context.ApplicationServices.GetRequiredService<RequestRegistry>()
+            : null;
         var endpointDescriptions = endpointMetadata.OfType<PortiaOpenApiDescriptions>().SingleOrDefault();
         var jsonOptions =
             context.ApplicationServices.GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json);
 
         if (putBody is null && metadata.RequestType is { } operationRequest)
         {
+            if (registry is not null)
+            {
+                (operation.Extensions ??= new Dictionary<string, IOpenApiExtension>(StringComparer.Ordinal))
+                    ["x-portia-authorization"] = new JsonNodeExtension(
+                    PortiaRequestCatalogExtensions.DescribeAuthorization(registry, operationRequest));
+            }
+
+
             operation.Description ??= PortiaJsonDescriptions.Type(jsonOptions, operationRequest);
             operation.Deprecated |= PortiaJsonDescriptions.Metadata(jsonOptions, operationRequest)?.Deprecated == true;
         }
@@ -386,6 +397,14 @@ sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
                     (schema.Extensions ??= new Dictionary<string, IOpenApiExtension>(StringComparer.Ordinal))
                         ["x-portia-permission"] = new JsonNodeExtension(System.Text.Json.Nodes.JsonValue.Create(permission)!);
                 }
+
+                if (registry is not null)
+                {
+                    (schema.Extensions ??= new Dictionary<string, IOpenApiExtension>(StringComparer.Ordinal))
+                        ["x-portia-authorization"] = new JsonNodeExtension(
+                        PortiaRequestCatalogExtensions.DescribeAuthorization(registry, typed.RequestType));
+                }
+
 
                 var suffix = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
                     System.Text.Encoding.UTF8.GetBytes(metadata.OperationId)))[..16];

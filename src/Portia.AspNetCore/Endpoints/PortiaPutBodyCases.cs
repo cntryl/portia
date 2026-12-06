@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -177,7 +176,7 @@ public abstract class PortiaPutBodyCasesBase : IEndpointConventionBuilder
                 if (string.Equals(binding.Name, _selector, comparison) &&
                     (binding.Name != _selector || parameter.Type != typeof(string) || !binding.Input ||
                      sources.Query(i) || sources.Header(i) is not null ||
-                     !ReferenceEquals(binding.Options.GetTypeInfo<string>().Converter, JsonMetadataServices.StringConverter)))
+                     !PortiaHttpBinding.UsesOrdinaryStringConverter(binding.Options)))
                 {
                     throw new InvalidOperationException($"Typed PUT selector '{_selector}' needs ordinary string JSON binding.");
                 }

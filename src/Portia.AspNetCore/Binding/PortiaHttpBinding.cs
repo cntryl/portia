@@ -74,13 +74,16 @@ public static partial class PortiaHttpBinding
             var binding = ResolveBodyMember(options, type, memberType, index, members[index].Name, fallback);
 
             if (!binding.Input || expectedOptional && binding.Required || !ReferenceEquals(binding.Options, options) ||
-                memberType == typeof(string) &&
-                !ReferenceEquals(options.GetTypeInfo<string>().Converter, JsonMetadataServices.StringConverter))
+                memberType == typeof(string) && !UsesOrdinaryStringConverter(options))
             {
                 throw new InvalidOperationException($"RequiredWhen member '{name}' needs ordinary JSON value binding.");
             }
         }
     }
+
+    // Parallel first use can create separate instances of the built-in converter.
+    internal static bool UsesOrdinaryStringConverter(JsonSerializerOptions options) =>
+        options.GetTypeInfo<string>().Converter.GetType() == JsonMetadataServices.StringConverter.GetType();
 
     /// <summary>Prepares a configured create URI and validates route and request values before dispatch.</summary>
     public static Func<object?, string>? ResolveCreatedLocation<TRequest>(HttpContext context, TRequest request) =>

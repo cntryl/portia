@@ -1,1 +1,5 @@
 #nullable enable
+Cntryl.Portia.PortiaHttpRequestCatalogExtensions
+Cntryl.Portia.PortiaOpenApiOptions.IncludeRequestAuthorization.get -> bool
+Cntryl.Portia.PortiaOpenApiOptions.IncludeRequestAuthorization.set -> void
+static Cntryl.Portia.PortiaHttpRequestCatalogExtensions.CreatePortiaRequestCatalog(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! app) -> System.Text.Json.Nodes.JsonObject!
