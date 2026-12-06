@@ -31,3 +31,4 @@ Cntryl.Portia.CassieProjectionPageOptions.CassieProjectionPageOptions(System.Col
 Cntryl.Portia.CassieProjectionPageOrder
 Cntryl.Portia.CassieProjectionPageOrder.CassieProjectionPageOrder(string! column, bool descending = false) -> void
 Cntryl.Portia.CassieProjectionRepository.ReadPageAsync<TRow, TKey>(Cntryl.Portia.CassieProjectionReadSession! read, Cntryl.Portia.CassieProjectionTable<TRow!, TKey>! table, Cntryl.Portia.CheckpointIdentity! identity, Cntryl.Portia.CassieProjectionPageOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.CassieProjectionPage<TRow!>!>
+Cntryl.Portia.CassieProjectionRepository.ReadStagedRowAsync<TRow, TKey>(Cntryl.Portia.CassieProjectionTable<TRow!, TKey>! table, TKey key, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<TRow?>

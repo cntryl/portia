@@ -57,7 +57,10 @@ public abstract partial class CassieProjectionRepository
             _ = command.Parameters.Add(new CassieParameter { ParameterName = "version", Value = _version.Value });
 
             if (await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is string binding && binding == _schemaIdentity)
+            {
+                read.VersionedIdentity = GetVersionedProjectionIdentity(pattern);
                 return Result<CassieProjectionReadSession>.Success(read);
+            }
         }
         catch
         {

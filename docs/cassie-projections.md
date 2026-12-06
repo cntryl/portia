@@ -218,8 +218,8 @@ static readonly CassieProjectionTable<AccountReadModel, string> Balances = new(
 
 Use `Balances.CreateSchemaAsync` in the versioned constructor's preparation callback. Within a batch,
 `UpsertRowAsync` replaces the row and `DeleteRowAsync` removes its key, in the same transaction
-as the checkpoint. Reads take an explicit checkpoint identity and a committed read session. For a
-versioned table, use `OpenVersionedReadAsync` to obtain the session after activation and
+as the checkpoint. Use `ReadStagedRowAsync` to see staged writes. Committed reads
+take an explicit checkpoint identity and a read session from the same repository. For a versioned table, use `OpenVersionedReadAsync` to obtain the session after activation and
 `GetVersionedProjectionIdentity` to address that same generation.
 `ReadRowAsync` returns null for an absent key. `ReadRowsAsync` returns the rows found for distinct
 keys without preserving input order. Large lookups may span several committed reads. Use the

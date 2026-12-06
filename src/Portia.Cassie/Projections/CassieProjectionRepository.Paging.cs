@@ -11,9 +11,8 @@ public abstract partial class CassieProjectionRepository
         CancellationToken ct = default
     ) where TRow : class where TKey : notnull
     {
-        ArgumentNullException.ThrowIfNull(read);
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(options);
-        return table.PageAsync(read, GetProjectionKey(identity), options, ct);
+        return table.PageAsync(read, GetTypedReadScope(read, identity), options, ct);
     }
 }

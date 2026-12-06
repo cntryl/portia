@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using System.Data.Common;
 
@@ -182,15 +183,15 @@ public sealed partial class CassieProjectionTable<TRow, TKey> where TRow : class
     {
         await using var delete = command(_delete);
         Bind(delete, "scope", scope);
-        BindKey(delete, key, 0);
+        BindKey(delete, ReadKey(key), 0);
         _ = await delete.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
-    internal async ValueTask<TRow?> ReadAsync(CassieProjectionReadSession read, string scope, TKey key, CancellationToken ct)
+    internal async ValueTask<TRow?> ReadAsync(Func<string, DbCommand> createCommand, string scope, TKey key, CancellationToken ct)
     {
-        await using var command = read.CreateCommand(_select + KeyPredicate(0));
+        await using var command = createCommand(_select + KeyPredicate(0));
         Bind(command, "scope", scope);
-        BindKey(command, key, 0);
+        BindKey(command, ReadKey(key), 0);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         return await reader.ReadAsync(ct).ConfigureAwait(false) ? _materialize(reader) : null;
     }
@@ -206,7 +207,7 @@ public sealed partial class CassieProjectionTable<TRow, TKey> where TRow : class
         ct.ThrowIfCancellationRequested();
         var rows = new List<TRow>();
 
-        foreach (var batch in keys.Distinct().Chunk(KeyBatchSize))
+        foreach (var batch in keys.Select(ReadKey).Distinct().Chunk(KeyBatchSize))
         {
             var filter = string.Join(" OR ", Enumerable.Range(0, batch.Length).Select(KeyPredicate));
             await using var command = read.CreateCommand(_select + '(' + filter + ')');
@@ -227,15 +228,28 @@ public sealed partial class CassieProjectionTable<TRow, TKey> where TRow : class
     string KeyPredicate(int row) =>
         "(" + string.Join(" AND ", _keys.Select((column, index) => $"{Identifier(column.Name)} = @key{row}_{index}")) + ")";
 
-    void BindKey(DbCommand command, TKey key, int row)
+    NativeKey ReadKey(TKey key)
     {
         ArgumentNullException.ThrowIfNull(key);
+        var values = new object[_keys.Length];
 
-        for (var index = 0; index < _keys.Length; index++)
-        {
-            var value = _keys[index].ReadKey!(key) ?? throw new ArgumentException("A key value must not be null.", nameof(key));
-            Bind(command, $"key{row}_{index}", value);
-        }
+        for (var index = 0; index < values.Length; index++)
+            values[index] = _keys[index].ReadKey!(key) ?? throw new ArgumentException("A key value must not be null.", nameof(key));
+
+        return new NativeKey(values);
+    }
+
+    static void BindKey(DbCommand command, NativeKey key, int row)
+    {
+        for (var index = 0; index < key.Values.Length; index++)
+            Bind(command, $"key{row}_{index}", key.Values[index]);
+    }
+
+    readonly record struct NativeKey(object[] Values)
+    {
+        public bool Equals(NativeKey other) => StructuralComparisons.StructuralEqualityComparer.Equals(Values, other.Values);
+
+        public override int GetHashCode() => StructuralComparisons.StructuralEqualityComparer.GetHashCode(Values);
     }
 
     static void Bind(DbCommand command, string name, object? value)
