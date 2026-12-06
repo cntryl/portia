@@ -113,13 +113,35 @@ and final HTTP path and method bindings. Typed PUT entries also name their selec
 The snapshot includes internal requests and routes excluded from OpenAPI. Use it for build
 artifacts or composition assertions, and explicitly select the fields and entries if publishing it.
 
-Set `options.OpenApi.IncludeRequestAuthorization = true` in `AddHttp` to emit
-`x-portia-authorization` for mapped requests in JSON and YAML. A body-selected PUT includes
+Set `options.OpenApi.IncludeRequestAuthorization = true` in `AddHttp` to emit the custom
+`x-authorization` extension for mapped requests in JSON and YAML. A body-selected PUT includes
 the extension on each case's schema. The extension describes the actor declaration, whether a
 standard Portia actor policy applies, a static permission or a dynamic permission indicator,
-and whether an application authorizer applies. ASP.NET still supplies the OpenAPI credential
-`security` requirements. Supply application-owned text for resource scope or other contextual
-decisions.
+and whether an application authorizer applies. ASP.NET supplies the OpenAPI credential
+`security` requirements.
+
+Implement `IRequestPermissionAuthorizer<TRequest>` and register it with `AddRequestAuthorizer`
+to publish application permission checks. Declare the policy once. Portia passes the selected
+checks into `AuthorizeAsync`, where the application resolves the resource and evaluates those
+checks. The scope is an application-defined kind such as `system` or `account`. The request
+catalog and OpenAPI publish the declarations under `authorizerPermissions` without constructing
+the authorizer or reading a resource.
+
+```csharp
+public static RequestPermissionPolicy<ChangeStatus> Permissions { get; } =
+    new("status", request => request.Status, new Dictionary<string, RequestPermissionCheck[]>
+    {
+        ["suspended"] = [new("accounts:suspend", "system")],
+        ["active"] = [new("accounts:reactivate", "account")]
+    });
+```
+
+The selector is the name exposed to API callers. Its extractor reads the matching value from
+the typed request. An unsupported value is a validation failure and the handler does not run.
+For a body-selected PUT with a distinct request type per case, declare each type's checks
+directly with `new(new RequestPermissionCheck("accounts:suspend", "system"))`. Clients can
+use the declarations to inform affordances. Resource lookup, additional conditions, and the
+final authorization decision belong to the application.
 
 ## Choosing where the document is served
 

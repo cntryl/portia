@@ -17,7 +17,7 @@ static class PortiaComponentRoles
         ["IRequestHandler`1", "IRequestHandler`2", "IStreamRequestHandler`2"];
 
     /// <summary>Request authorizers.</summary>
-    public static readonly string[] Authorizer = ["IRequestAuthorizer`1"];
+    public static readonly string[] Authorizer = ["IRequestAuthorizer`1", "IRequestPermissionAuthorizer`1"];
 
     /// <summary>Unary request guards.</summary>
     public static readonly string[] Guard = ["IRequestGuard`1"];

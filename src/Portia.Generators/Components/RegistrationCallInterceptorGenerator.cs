@@ -242,6 +242,13 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
                 DiagnosticLocation.From(invocation.GetLocation()));
         }
 
+        if (role == "authorizer" &&
+            selected.GroupBy(iface => iface.TypeArguments[0], SymbolEqualityComparer.Default).Any(group => group.Count() > 1))
+        {
+            return new Call(InterceptableLocationModel.From(location), role, null,
+                "use only one authorizer interface per request type", DiagnosticLocation.From(invocation.GetLocation()));
+        }
+
         var body = new StringBuilder();
         var permissionDiagnostic = role == "handler"
             ? selected.Select(iface => PermissionDiagnostic(iface.TypeArguments[0], invocation.GetLocation(),
@@ -262,8 +269,11 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
         {
             if (role == "authorizer")
             {
-                _ = body.Append(
-                        "_ = builder.AddGeneratedAuthorizer(new global::Cntryl.Portia.RequestAuthorizerRegistration<")
+                var authorizerDescriptor = iface.OriginalDefinition.MetadataName == "IRequestPermissionAuthorizer`1"
+                    ? "RequestPermissionAuthorizerRegistration"
+                    : "RequestAuthorizerRegistration";
+                _ = body.Append("_ = builder.AddGeneratedAuthorizer(new global::Cntryl.Portia.")
+                    .Append(authorizerDescriptor).Append('<')
                     .Append(Type(iface.TypeArguments[0])).Append(", ").Append(Type(type)).AppendLine(">(stage));");
                 continue;
             }
