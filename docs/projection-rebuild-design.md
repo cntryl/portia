@@ -39,7 +39,7 @@ checkpoint. A worker configured for a superseded version cannot reactivate that 
 | --- | --- | --- |
 | Preparing | The requested generation and its expected binding are recorded. The application creates its generation-specific objects. | Queries requesting that version receive `RequestError.Unavailable` before issuing SQL for those objects. |
 | Replaying | The schema preparation receipt is committed. The generation starts at `EventCursor.Start` and advances only with its own rows. | Queries for that version remain unavailable. Any old version still served uses its own schema and checkpoint. |
-| Active | The candidate proved it consumed the required source range. A conditional update selects it for the logical projection. | Queries for that version can open a read against the selected generation. The projection continues to observe normal event lag. |
+| Active | The candidate proved it consumed the required source range. A conditional update selects it for the logical projection. | Queries for that version can open a read against the selected generation and report any remaining lag. |
 
 Preparation must be idempotent. If a worker fails after creating some objects or loses the receipt
 reply, a later owner runs the same preparation for the same generation and observes the durable
@@ -48,11 +48,15 @@ implementation can use generation-specific tables in one Cassie database so sche
 be retried independently of the receipt. An unexpected binding or unsupported state fails with a
 projection-specific diagnostic.
 
-Use the source reader's existing progress capability on a committed candidate checkpoint. Require
-a successful caught-up sample for the exact bound pattern and candidate, with the verified
-source record where one exists. An unknown source position or invalid checkpoint leaves the model
-unavailable. That sample means replay reached the observed source at that time. Later appends
-flow through the same candidate checkpoint when it is active.
+Record a finite replay target from the exact bound pattern when the candidate starts. A busy
+source can keep appending faster than a replay closes the final gap, so activation must not depend
+on observing a moment with no pending work. Prove the candidate consumed the target and committed
+its rows and checkpoint. With opaque cursors, prove this through the provider or by observing
+the target cursor in the ordered replay and recording its passage with the checkpoint. Verify the
+target's source record when available so truncation or reuse of a position cannot create false
+evidence. An unknown or invalid replay target leaves the model unavailable. After activation,
+the worker continues from the candidate's committed checkpoint. The normal freshness contract
+reports any remaining lag and applications can require fresher data for a given read.
 [Freshness semantics](projectors-and-reactors.md#observe-freshness-for-an-advisory-read)
 
 Record activation with a conditional write for the expected active and candidate generations,
