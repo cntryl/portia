@@ -14,6 +14,9 @@ public sealed partial class PortiaOpenApiOptions
     /// <summary>Gets or sets whether document generation rejects missing operation, parameter, response, object schema or property descriptions.</summary>
     public bool RequireDescriptions { get; set; }
 
+    /// <summary>Includes selected request-bus authorization declarations in mapped OpenAPI operations.</summary>
+    public bool IncludeRequestAuthorization { get; set; }
+
     /// <summary>Customizes document information, servers, contact, license, terms, and external documentation.</summary>
     public Action<OpenApiDocument>? ConfigureDocument { get; set; }
 

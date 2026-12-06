@@ -1,1 +1,3 @@
 #nullable enable
+Cntryl.Portia.PortiaRequestCatalogExtensions
+static Cntryl.Portia.PortiaRequestCatalogExtensions.CreatePortiaRequestCatalog(this System.IServiceProvider! services) -> System.Text.Json.Nodes.JsonObject!

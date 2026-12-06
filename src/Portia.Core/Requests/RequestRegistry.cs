@@ -225,9 +225,10 @@ public sealed class RequestRegistry
         (typeof(IPublicRequest).IsAssignableFrom(type) ? 1 : 0);
 
     internal RequestHandlerRegistration Handler(Type requestType) =>
-        _handlers.TryGetValue(requestType, out var registration)
-            ? registration
-            : throw new InvalidOperationException($"No handler is registered for request type '{requestType}'.");
+        FindHandler(requestType) ??
+        throw new InvalidOperationException($"No handler is registered for request type '{requestType}'.");
+
+    internal RequestHandlerRegistration? FindHandler(Type requestType) => _handlers.GetValueOrDefault(requestType);
 
     internal RequestPolicies Policies(Type requestType) => _policies.GetOrAdd(requestType, static (type, registry) =>
             new RequestPolicies(
