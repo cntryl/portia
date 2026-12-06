@@ -30,6 +30,7 @@ public abstract class RequestAuthorizerRegistration(
     internal virtual string ComponentName { get; } = authorizerType.Name;
 
     internal virtual JsonObject? DescribePermissions() => null;
+    internal virtual bool RequiresScopedPermissionEvaluator => false;
 
     // Fixed for the life of the process, so it is rendered once rather than on every dispatch.
     internal string StageName { get; } = PortiaTelemetry.StageName(stage);

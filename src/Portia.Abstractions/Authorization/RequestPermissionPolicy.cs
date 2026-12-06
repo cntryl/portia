@@ -2,7 +2,7 @@ using System.Collections.ObjectModel;
 
 namespace Cntryl.Portia;
 
-/// <summary>Declares the permission checks an application authorizer performs for a request.</summary>
+/// <summary>Declares the permission checks Portia enforces for a request.</summary>
 /// <typeparam name="TRequest">The request or request family.</typeparam>
 public sealed class RequestPermissionPolicy<TRequest>
     where TRequest : IRequestBase
@@ -49,8 +49,13 @@ public sealed class RequestPermissionPolicy<TRequest>
         Cases = new ReadOnlyDictionary<string, IReadOnlyList<RequestPermissionCheck>>(copy);
     }
 
-    internal IReadOnlyList<RequestPermissionCheck>? Select(TRequest request)
+    /// <summary>Gets the checks selected for the request, or null for an unsupported selector value.</summary>
+    /// <param name="request">The request whose policy applies.</param>
+    /// <returns>The read-only list of required checks.</returns>
+    public IReadOnlyList<RequestPermissionCheck>? Select(TRequest request)
     {
+        ArgumentNullException.ThrowIfNull(request);
+
         if (Cases is null)
             return Permissions;
 
