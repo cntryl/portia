@@ -6,7 +6,7 @@ namespace Portia.Accounts.Host.Persistence;
 
 sealed class AccountProjectionReader(
     IDomainEventReader events,
-    IAccountProjectionView projection,
+    Func<IAccountProjectionView> projection,
     ProjectionFreshnessObserver observer,
     string? generation,
     LocalReadCache<AccountSnapshotKey, Result<AccountProjectionEntry?>>? cache
@@ -16,7 +16,7 @@ sealed class AccountProjectionReader(
     {
         ArgumentNullException.ThrowIfNull(query);
         var identity = Identity(query.Tenant);
-        var snapshot = await projection.ReadAsync(identity, query.AccountId, ct).ConfigureAwait(false);
+        var snapshot = await projection().ReadAsync(identity, query.AccountId, ct).ConfigureAwait(false);
 
         if (!snapshot.IsSuccess)
             return snapshot.Error;
@@ -29,14 +29,14 @@ sealed class AccountProjectionReader(
     {
         var identity = Identity(tenant);
         var snapshot = cache is null
-            ? await projection.ReadBalanceAsync(identity, accountId, ct).ConfigureAwait(false)
+            ? await projection().ReadBalanceAsync(identity, accountId, ct).ConfigureAwait(false)
             : await cache.GetAsync(new AccountSnapshotKey(identity, accountId), ct).ConfigureAwait(false);
         return await VerifyAsync(tenant, accountId, snapshot, ct).ConfigureAwait(false);
     }
 
     internal async ValueTask<Result<AccountReadModel>> GetDirectAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
     {
-        var snapshot = await projection.ReadAsync(Identity(tenant), accountId, ct).ConfigureAwait(false);
+        var snapshot = await projection().ReadAsync(Identity(tenant), accountId, ct).ConfigureAwait(false);
         return snapshot.IsSuccess
             ? await VerifyAsync(tenant, accountId, snapshot.Value.ForBalanceRead(), ct).ConfigureAwait(false)
             : snapshot.Error;

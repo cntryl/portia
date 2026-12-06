@@ -13,6 +13,70 @@ public sealed class TransactionFeatureTests
 {
     static readonly TenantId Tenant = new("transaction-tenant");
 
+    /// <summary>A committed retry can confirm its terms from one validated history.</summary>
+    [Fact]
+    public async Task ShouldReplayCommittedDepositGivenOneHistoryRead()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var request = new DepositFunds(Tenant, account, 125, Uuid.CreateVersion4());
+        var stream = Transaction.StreamFor(Tenant, request.RequestId);
+        var reads = 0;
+        await using var app = CreateApplication(new AdvisoryBalance(), portia =>
+        {
+            var original = portia.Services.Last(service => service.ServiceType == typeof(IAggregateReader));
+            _ = portia.Services.Remove(original);
+            _ = portia.Services.AddScoped<IAggregateReader>(scope => new CountingReader(
+                (IAggregateReader)original.ImplementationFactory!(scope), stream, () => reads++));
+        });
+        Assert.True((await app.SendAsync(new OpenAccount(Tenant, account), RequestActor.System, ct)).IsSuccess);
+        Assert.True((await app.SendAsync(request, RequestActor.System, ct)).IsSuccess);
+        reads = 0;
+
+        // Act
+        var result = await app.SendAsync(request, RequestActor.System, ct);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(1, reads);
+        Assert.Equal(125, (await ReadPostingAsync(app, request.RequestId, ct)).AmountCents);
+    }
+
+    /// <summary>A new request rechecks its transaction after admission and can confirm a competing commit.</summary>
+    [Fact]
+    public async Task ShouldConfirmPostingGivenSameWithdrawalCommitsDuringDeniedAdmission()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var request = new WithdrawFunds(Tenant, account, Uuid.CreateVersion4(), 125);
+        var balance = new AdvisoryBalance();
+        await using var app = CreateApplication(balance);
+        Assert.True((await app.SendAsync(new OpenAccount(Tenant, account), RequestActor.System, ct)).IsSuccess);
+        balance.Read = async token =>
+        {
+            if (balance.Reads == 1)
+            {
+                Assert.True((await app.SendAsync(request, RequestActor.System, token)).IsSuccess);
+                return Observation(0);
+            }
+
+            return Observation(500);
+        };
+
+        // Act
+        var result = await app.SendAsync(request, RequestActor.System, ct);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(2, balance.Reads);
+        Assert.Equal(-125, (await ReadPostingAsync(app, request.RequestId, ct)).AmountCents);
+
+        ProjectionObservation<AccountReadModel?> Observation(long cents) => new(new AccountReadModel(account, cents),
+            new ProjectionFreshness(ProjectionFreshnessStatus.CaughtUp, 0, 0, null));
+    }
+
     /// <summary>Competing debits can both pass advisory checks and produce a signed balance.</summary>
     [Fact]
     public async Task ShouldProjectOverdraftGivenTwoDebitsPassTheSameAdvisoryCheck()
@@ -195,6 +259,18 @@ public sealed class TransactionFeatureTests
 
             if (context is IRequestContext<WithdrawFunds> && interrupt())
                 throw new EventStreamCommitUnknownException("The debit acknowledgment was lost.", new InvalidOperationException());
+        }
+    }
+
+    sealed class CountingReader(IAggregateReader inner, EventStreamAddress stream, Action seen) : IAggregateReader
+    {
+        public ValueTask<TAggregate> HydrateAsync<TAggregate>(TAggregate aggregate, CancellationToken ct = default)
+            where TAggregate : Aggregate
+        {
+            if (aggregate.Stream == stream)
+                seen();
+
+            return inner.HydrateAsync(aggregate, ct);
         }
     }
 }

@@ -16,6 +16,39 @@ public sealed class PostgresProjectionTests
     static readonly TenantId Tenant = new("north");
     static readonly CheckpointIdentity Identity = new(AccountsPortiaExtensions.ProjectorName, EventStreamPattern.ForPattern(Tenant.Value, AccountsPortiaExtensions.StreamArea));
 
+    /// <summary>An account lookup uses the model tables and its own history.</summary>
+    [Fact]
+    public async Task ShouldReadVerifiedSnapshotGivenReadRoleCanAccessOnlyAccountTables()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await PostgresTestDatabase.StartAsync(ct);
+        var readerConnection = await database.CreateReadOnlyConnectionStringAsync(ct);
+        await using var source = NpgsqlDataSource.Create(database.ConnectionString);
+        await PostgresAccountRepository.InitializeAsync(source, ct);
+        await using var revoke = source.CreateCommand("REVOKE SELECT ON account_ledger_checkpoint, account_ledger_source FROM accounts_reader");
+        _ = await revoke.ExecuteNonQueryAsync(ct);
+        var id = Uuid.CreateVersion4();
+        var balance = new AccountReadModel(id, 250);
+        var history = HistoryFor(id);
+        var writer = new PostgresAccountRepository(source);
+        await using (var batch = await writer.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct))
+        {
+            await writer.SaveAsync(balance, history, ct);
+            await writer.StageCheckpointSourceAsync(history.Latest, ct);
+            await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("seen")), ct);
+        }
+
+        await using var readerSource = NpgsqlDataSource.Create(readerConnection);
+        var reader = new PostgresAccountRepository(readerSource);
+
+        // Act
+        var read = await reader.ReadBalanceAsync(Identity, id, ct);
+
+        // Assert
+        Assert.Equal(new AccountProjectionEntry(balance, history), read.Value);
+    }
+
     /// <summary>A failed checkpoint write rolls back the balance staged in that transaction.</summary>
     [Fact]
     public async Task ShouldRollBackBalanceGivenRejectedCheckpointUpdate()

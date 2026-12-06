@@ -24,16 +24,20 @@ public sealed class Transaction : Aggregate
     /// <summary>Records a posting or confirms a replay with identical terms and actor.</summary>
     public Result Post(Uuid accountId, long signedAmountCents, ActorAttribution actor)
     {
-        if (_posting is { } existing)
-        {
-            return existing.AccountId == accountId && existing.AmountCents == signedAmountCents && existing.Metadata.Actor == actor
-                ? Result.Success : RequestError.Conflict("The transaction ID already identifies a different posting.");
-        }
+        if (_posting is not null)
+            return ConfirmPosting(accountId, signedAmountCents, actor);
 
         if (accountId == Uuid.Empty || signedAmountCents is 0 or < -MaximumAmountCents or > MaximumAmountCents)
             return RequestError.Validation("A posting requires an account and a nonzero amount within the posting limit.");
 
         RaiseEvent(new TransactionPosted(accountId, signedAmountCents));
         return Result.Success;
+    }
+
+    internal Result ConfirmPosting(Uuid accountId, long signedAmountCents, ActorAttribution actor)
+    {
+        var existing = _posting ?? throw new InvalidOperationException("The loaded transaction has no posting.");
+        return existing.AccountId == accountId && existing.AmountCents == signedAmountCents && existing.Metadata.Actor == actor
+            ? Result.Success : RequestError.Conflict("The transaction ID already identifies a different posting.");
     }
 }

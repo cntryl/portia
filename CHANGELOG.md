@@ -21,7 +21,8 @@ alerts are as breaking to change as an API.
   PostgreSQL updates sets of accounts using the existing schema. Rebuild a Fitz candidate generation
   from retained history before moving API and MCP readers. [Accounts cutover](example/README.md)
 - Fitz replay reuses the cursor's route binding. Empty aggregate replays skip the replay buffer,
-  and singleton append validation avoids allocating a duplicate-ID set.
+  and singleton append validation avoids allocating a duplicate-ID set. Accounts confirms a
+  previously committed retry from one validated history and rechecks new postings after admission.
 
 ## 0.20.4
 

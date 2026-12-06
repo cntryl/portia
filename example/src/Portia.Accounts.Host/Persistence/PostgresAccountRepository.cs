@@ -78,19 +78,55 @@ public sealed class PostgresAccountRepository(DbDataSource source)
             var history = reader.IsDBNull(3) ? null : DecodeHistory(reader.GetString(3));
             return new AccountProjectionSnapshot(checkpoint, balance, proof, history);
         }
-        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.UndefinedTable)
+        catch (Exception error) when (IsReadFailure(error))
         {
-            return RequestError.Unavailable("The selected balance projection has not been initialized.");
-        }
-        catch (DbException error) when (error.IsTransient)
-        {
-            return RequestError.Unavailable("The balance database is temporarily unavailable.");
-        }
-        catch (TimeoutException)
-        {
-            return RequestError.Unavailable("Reading the balance projection timed out.");
+            ct.ThrowIfCancellationRequested();
+            return ReadUnavailable(error);
         }
     }
+
+    /// <summary>Reads the balance and its account history from one PostgreSQL snapshot.</summary>
+    public async ValueTask<Result<AccountProjectionEntry?>> ReadBalanceAsync(
+        CheckpointIdentity identity,
+        Uuid account,
+        CancellationToken ct
+    )
+    {
+        try
+        {
+            await using var connection = await DataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var command = Command(connection, null, """
+                SELECT balance.balance_cents, history.history
+                FROM account_ledger_balance AS balance
+                LEFT JOIN account_ledger_history AS history USING (pattern, generation, account_id)
+                WHERE balance.pattern = @pattern AND balance.generation = @generation AND balance.account_id = @account
+                """, ("pattern", identity.Pattern.ToString()), ("generation", identity.RebuildId ?? ""), ("account", account.ToGuid()));
+            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+
+            if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+                return Result<AccountProjectionEntry?>.Success(null);
+
+            return !reader.IsDBNull(1) && DecodeHistory(reader.GetString(1)) is { } history
+                ? new AccountProjectionEntry(new AccountReadModel(account, reader.GetDecimal(0)), history)
+                : RequestError.Unavailable("The balance projection is missing account history.");
+        }
+        catch (Exception error) when (IsReadFailure(error))
+        {
+            ct.ThrowIfCancellationRequested();
+            return ReadUnavailable(error);
+        }
+    }
+
+    static bool IsReadFailure(Exception error) =>
+        error is PostgresException { SqlState: PostgresErrorCodes.UndefinedTable } or DbException { IsTransient: true } or TimeoutException;
+
+    static RequestError ReadUnavailable(Exception error) => error switch
+    {
+        PostgresException { SqlState: PostgresErrorCodes.UndefinedTable } =>
+            RequestError.Unavailable("The selected balance projection has not been initialized."),
+        TimeoutException => RequestError.Unavailable("Reading the balance projection timed out."),
+        _ => RequestError.Unavailable("The balance database is temporarily unavailable.")
+    };
 
     /// <inheritdoc />
     public ValueTask<(AccountReadModel? Balance, AccountProjectionHistory? History)> GetForUpdateAsync(
