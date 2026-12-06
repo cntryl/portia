@@ -425,14 +425,15 @@ Tests that discover application contracts by assembly should use a type defined 
 ## Declaring read-only requests
 
 Add `IReadOnlyRequest` to a unary or streaming query alongside its usual Portia request interface.
-A handler for a marked request receives `PORTIA034` if it holds or takes an `IAggregateExecutor`
-or `IRequestBus` dependency. Give the handler a read-only repository or projection interface.
-The check covers those Portia dependencies in handler declarations. Application-owned store
-interfaces and behavior inside those stores remain an application responsibility.
+A handler for a marked request receives `PORTIA034` if it depends on `IAggregateExecutor`,
+`IRequestBus`, `IAggregateWriter`, or `IDomainEventWriter`. This includes `IEventStore`, which
+implements the event writer. The same diagnostic reports calls to open or commit a projection
+write batch in the handler. Give the handler a read-only repository interface. Application-owned
+store interfaces and behavior behind those interfaces remain an application responsibility.
 
 `MapPortiaGet`, `MapPortiaGetStream`, and `MapPortiaGetSse` require the marker under `PORTIA035`.
 When an existing GET intentionally records a side effect, declare `[AllowGetSideEffects]` on that
-request. Use POST for ordinary commands. Authorization and validation still run through the
+request. That opts out of the GET mapping check. Use POST for ordinary commands. Authorization and validation still run through the
 normal request pipeline.
 
 The Accounts example maps `GetAccount` as a read-only request backed by `IAccountReadRepository`.

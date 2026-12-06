@@ -3,6 +3,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Cntryl.Portia;
 
@@ -41,9 +42,18 @@ public sealed class ReadOnlyRequestAnalyzer : DiagnosticAnalyzer
             var dependencies = new[]
             {
                 compilation.GetTypeByMetadataName("Cntryl.Portia.IAggregateExecutor"),
-                compilation.GetTypeByMetadataName("Cntryl.Portia.IRequestBus")
+                compilation.GetTypeByMetadataName("Cntryl.Portia.IRequestBus"),
+                compilation.GetTypeByMetadataName("Cntryl.Portia.IAggregateWriter"),
+                compilation.GetTypeByMetadataName("Cntryl.Portia.IDomainEventWriter")
             };
             start.RegisterSymbolAction(symbol => AnalyzeHandler(symbol, marker, handlers, dependencies), SymbolKind.NamedType);
+
+            var begin = compilation.GetTypeByMetadataName("Cntryl.Portia.IProjectionStore")?
+                .GetMembers("BeginAsync").OfType<IMethodSymbol>().SingleOrDefault();
+            var commit = compilation.GetTypeByMetadataName("Cntryl.Portia.IProjectionBatch")?
+                .GetMembers("CommitAsync").OfType<IMethodSymbol>().SingleOrDefault();
+            start.RegisterSyntaxNodeAction(node => AnalyzeWriteCall(node, marker, handlers, begin, commit),
+                SyntaxKind.InvocationExpression);
 
             var mappings = compilation.GetTypeByMetadataName("Cntryl.Portia.PortiaEndpointRouteBuilderExtensions");
             var optOut = compilation.GetTypeByMetadataName("Cntryl.Portia.AllowGetSideEffectsAttribute");
@@ -55,6 +65,49 @@ public sealed class ReadOnlyRequestAnalyzer : DiagnosticAnalyzer
                     SyntaxKind.GenericName);
             }
         });
+    }
+
+    static void AnalyzeWriteCall(
+        SyntaxNodeAnalysisContext context,
+        INamedTypeSymbol marker,
+        INamedTypeSymbol?[] handlers,
+        IMethodSymbol? begin,
+        IMethodSymbol? commit
+    )
+    {
+        var invocation = (InvocationExpressionSyntax)context.Node;
+        var name = invocation.Expression switch
+        {
+            MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText,
+            MemberBindingExpressionSyntax member => member.Name.Identifier.ValueText,
+            IdentifierNameSyntax identifier => identifier.Identifier.ValueText,
+            _ => null
+        };
+        var contract = name switch
+        {
+            "BeginAsync" => begin,
+            "CommitAsync" => commit,
+            _ => null
+        };
+
+        if (contract is null || context.ContainingSymbol?.ContainingType is not { } handler ||
+            !HandlesReadOnly(handler, marker, handlers) ||
+            context.SemanticModel.GetOperation(invocation, context.CancellationToken) is not IInvocationOperation call)
+        {
+            return;
+        }
+
+
+        var target = call.TargetMethod.OriginalDefinition;
+
+        if (SymbolEqualityComparer.Default.Equals(target, contract) ||
+            call.Instance?.Type is INamedTypeSymbol receiver &&
+            receiver.FindImplementationForInterfaceMember(contract) is IMethodSymbol implementation &&
+            SymbolEqualityComparer.Default.Equals(implementation.OriginalDefinition, target))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Dependency, invocation.GetLocation(), handler.Name,
+                $"{contract.ContainingType.Name}.{contract.Name}"));
+        }
     }
 
     static void AnalyzeHandler(

@@ -160,7 +160,7 @@ public sealed class QualifiedChangeHandler(IAggregateExecutor executor, Qualifie
 }
 
 public sealed class QualifiedReadHandler(
-    IEventStore store,
+    IDomainEventReader store,
     QualifiedObservations observations,
     QualifiedWaitScope scope)
     : IRequestHandler<QualifiedRead, QualifiedState>
