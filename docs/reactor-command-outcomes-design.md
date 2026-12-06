@@ -38,8 +38,9 @@ case occurred. A failed reactor `Result` still leaves its checkpoint unchanged.
 4. Compare the resulting call sites with a second workflow. Extract a framework helper only
    if it removes repeated mechanics without encoding an application's refusal policy.
 
-The [reservation race test](../test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs)
-shows a committed refusal resolving a parent operation and allowing progress. The
+The [reservation tests](../test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs)
+show both an advisory race and an interrupted parent write. Replay completes the parent
+rejection once after the participant's refusal commits. The
 [retry and recovery contract](projectors-and-reactors.md#results-and-failure-recovery) and
 [operational journal](operations.md#failure-and-durability-semantics) already cover unresolved
 processing.
