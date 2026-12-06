@@ -1,15 +1,19 @@
 using Cntryl.Portia;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using OpenTelemetry.Trace;
 using Portia.Accounts.Common.Features.Accounts.Commands;
 using Portia.Accounts.Common.Features.Accounts.Models;
 using Portia.Accounts.Common.Features.Accounts.Queries;
 using Portia.Accounts.Common.Features.Transactions.Commands;
 using Portia.Accounts.Host;
+using Portia.Accounts.Host.Api;
 using Portia.Accounts.Host.Authentication;
 using Portia.Accounts.Host.Telemetry;
 
 var builder = WebApplication.CreateBuilder(args);
+var conditionalBalance = builder.Configuration.GetValue<bool>("Accounts:BalanceConditionalRequests");
 var portia = builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment, projectBalances: false);
 builder.Services.AddAccountsTelemetry("portia.accounts.api",
     tracing => tracing.AddAspNetCoreInstrumentation());
@@ -24,6 +28,14 @@ app.MapPortiaPost<OpenAccount, PortiaCreateOutcome>("/tenants/{tenant}/accounts/
     endpoint => endpoint.Created("/tenants/{tenant}/accounts/{account_id}", includePayload: false));
 app.MapPortiaPost<DepositFunds>("/tenants/{tenant}/accounts/{account_id}/deposits");
 app.MapPortiaPost<WithdrawFunds>("/tenants/{tenant}/accounts/{account_id}/withdrawals");
-app.MapPortiaGet<GetAccount, AccountReadModel>("/tenants/{tenant}/accounts/{account_id}");
+var balance = app.MapPortiaGet<GetAccount, AccountReadModel>("/tenants/{tenant}/accounts/{account_id}", endpoint =>
+{
+    if (conditionalBalance)
+        _ = endpoint.OnResult(AccountBalanceConditional.Apply);
+});
+
+if (conditionalBalance)
+    balance.Add(static endpoint => endpoint.Metadata.Add(new ProducesResponseTypeMetadata(StatusCodes.Status304NotModified, typeof(void), [])));
+
 app.MapPortiaOpenApi();
 await app.RunAsync();

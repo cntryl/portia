@@ -61,6 +61,73 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         Assert.Equal(0, balance.BalanceCents);
     }
 
+    /// <summary>A conditional GET revalidates the balance and preserves request admission and errors.</summary>
+    [Fact]
+    public async Task ShouldReturnBodylessNotModifiedGivenMatchingVerifiedBalance()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var pending = Uuid.CreateVersion4();
+        var missing = Uuid.CreateVersion4();
+        var options = new PortiaHostOptions
+        {
+            Settings = new Dictionary<string, string>(Settings.Settings!, StringComparer.Ordinal)
+            {
+                ["Accounts:BalanceConditionalRequests"] = "true",
+                ["Accounts:ShareBalanceReads"] = "true"
+            }
+        };
+        await using var test = await fixture.CreateTestAsync(fitz.AddBrokerAsync, ct);
+        await using var api = await test.StartWebHostAsync<AccountsApi>("api", options, ct);
+        using var client = AuthenticatedClient(api, account);
+        using var pendingClient = AuthenticatedClient(api, pending);
+        using var missingClient = AuthenticatedClient(api, missing);
+        using var opened = await OpenFundedAsync(client, account, ct);
+        using var pendingOpening = await OpenAsync(pendingClient, pending, ct);
+        using var beforeProjection = await ConditionalAsync(pendingClient, pending, "*", ct);
+        await using var worker = await test.StartHostAsync<AccountsWorker>("worker", options, ct);
+        _ = await WaitForBalanceAsync(client, account, 500, ct);
+        using var initial = await client.GetAsync(Route(account), ct);
+        var initialTag = initial.Headers.ETag?.Tag ?? "\"missing\"";
+
+        // Act
+        using var unchanged = await ConditionalAsync(client, account, $"\"other\", {initialTag}", ct);
+        using var forbidden = await ConditionalAsync(missingClient, account, "*", ct);
+        using var notFound = await ConditionalAsync(missingClient, missing, "*", ct);
+        using var deposit = await DepositAsync(client, account, 125, ct);
+        _ = await WaitForBalanceAsync(client, account, 625, ct);
+        using var changed = await ConditionalAsync(client, account, initialTag, ct);
+        using var openApi = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json", ct));
+
+        // Assert
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, beforeProjection.StatusCode);
+        Assert.Equal("true", Assert.Single(beforeProjection.Headers.GetValues(ResultHttpExtensions.TransientHeaderName)));
+        Assert.Equal(HttpStatusCode.NotModified, unchanged.StatusCode);
+        Assert.Empty(await unchanged.Content.ReadAsByteArrayAsync(ct));
+        Assert.True(initial.Headers.ETag?.IsWeak);
+        Assert.Equal(initial.Headers.ETag, unchanged.Headers.ETag);
+        Assert.True(unchanged.Headers.CacheControl?.Private);
+        Assert.True(unchanged.Headers.CacheControl?.NoCache);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, notFound.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        Assert.NotEqual(initial.Headers.ETag, changed.Headers.ETag);
+        Assert.Equal(new AccountReadModel(account, 625),
+            await changed.Content.ReadFromJsonAsync(AccountsJsonContext.Default.AccountReadModel, ct));
+        var responses = openApi.RootElement.GetProperty("paths").GetProperty("/tenants/{tenant}/accounts/{account_id}")
+            .GetProperty("get").GetProperty("responses");
+        Assert.True(responses.GetProperty("200").GetProperty("content").TryGetProperty("application/json", out _));
+        Assert.False(responses.GetProperty("304").TryGetProperty("content", out _));
+    }
+
+    static async Task<HttpResponseMessage> ConditionalAsync(HttpClient client, Uuid account, string tags, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, Route(account));
+        request.Headers.IfNoneMatch.ParseAdd(tags);
+        return await client.SendAsync(request, ct);
+    }
+
     /// <summary>The MCP host reads the same projected balance and enforces the account grant.</summary>
     [Fact]
     public async Task ShouldReadBalanceGivenMcpCallerHasAccountGrant()
