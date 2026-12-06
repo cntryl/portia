@@ -11,12 +11,31 @@ namespace Cntryl.Portia;
 public sealed class CassieProjectionReadSession : IAsyncDisposable
 {
     readonly CassieConnection _connection;
+    readonly CassieProjectionRepository _repository;
     CassieProjectionActivityGate.ReadLease? _lease;
 
-    internal CassieProjectionReadSession(CassieConnection connection, CassieProjectionActivityGate.ReadLease lease)
+    internal CheckpointIdentity? VersionedIdentity { get; set; }
+
+    internal CassieProjectionReadSession(
+        CassieConnection connection,
+        CassieProjectionActivityGate.ReadLease lease,
+        CassieProjectionRepository repository
+    )
     {
         _connection = connection;
         _lease = lease;
+        _repository = repository;
+    }
+
+    internal void ValidateScope(CassieProjectionRepository repository, CheckpointIdentity identity)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _lease) is null, this);
+
+        if (_repository != repository)
+            throw new ArgumentException("The read session belongs to a different projection repository.", nameof(repository));
+
+        if (VersionedIdentity is { } bound && bound != identity)
+            throw new ArgumentException("The read session is ready for a different projection identity.", nameof(identity));
     }
 
     /// <summary>Creates an ADO.NET command on this read's connection.</summary>

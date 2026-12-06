@@ -26,6 +26,17 @@ public abstract partial class CassieProjectionRepository
         return table.DeleteAsync(CreateCommand, CurrentProjectionKey, key, ct);
     }
 
+    /// <summary>Finds a typed row inside the active batch, including its staged writes.</summary>
+    protected ValueTask<TRow?> ReadStagedRowAsync<TRow, TKey>(
+        CassieProjectionTable<TRow, TKey> table,
+        TKey key,
+        CancellationToken ct = default
+    ) where TRow : class where TKey : notnull
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        return table.ReadAsync(CreateCommand, CurrentProjectionKey, key, ct);
+    }
+
     /// <summary>Finds a typed row in the explicitly selected projection scope.</summary>
     protected ValueTask<TRow?> ReadRowAsync<TRow, TKey>(
         CassieProjectionReadSession read,
@@ -35,9 +46,9 @@ public abstract partial class CassieProjectionRepository
         CancellationToken ct = default
     ) where TRow : class where TKey : notnull
     {
-        ArgumentNullException.ThrowIfNull(read);
         ArgumentNullException.ThrowIfNull(table);
-        return table.ReadAsync(read, GetProjectionKey(identity), key, ct);
+        var scope = GetTypedReadScope(read, identity);
+        return table.ReadAsync(read.CreateCommand, scope, key, ct);
     }
 
     /// <summary>Finds the existing rows for distinct keys in the selected projection scope.</summary>
@@ -50,8 +61,15 @@ public abstract partial class CassieProjectionRepository
         CancellationToken ct = default
     ) where TRow : class where TKey : notnull
     {
-        ArgumentNullException.ThrowIfNull(read);
         ArgumentNullException.ThrowIfNull(table);
-        return table.ReadManyAsync(read, GetProjectionKey(identity), keys, ct);
+        return table.ReadManyAsync(read, GetTypedReadScope(read, identity), keys, ct);
+    }
+
+    string GetTypedReadScope(CassieProjectionReadSession read, CheckpointIdentity identity)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        var scope = GetProjectionKey(identity);
+        read.ValidateScope(this, identity);
+        return scope;
     }
 }

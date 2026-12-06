@@ -32,11 +32,13 @@ public sealed partial class CassieProjectionIntegrationTests
         var checkpoint = new ProjectionCheckpoint(new EventCursor("1"));
 
         // Act
+        AccountRow? staged;
         await using (var batch = await writer.BeginAsync(new ProjectionBatchContext(live, ProjectionCheckpoint.Start), ct))
         {
             await writer.PutAsync(new AccountRow(dollar, 1), ct);
             await writer.PutAsync(new AccountRow(dollar, 25), ct);
             await writer.PutAsync(new AccountRow(euro, 75), ct);
+            staged = await writer.GetStagedAsync(dollar, ct);
             await batch.CommitAsync(checkpoint, ct);
         }
 
@@ -57,7 +59,12 @@ public sealed partial class CassieProjectionIntegrationTests
             await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("2")), ct);
         }
 
+        await using var foreignRead = await writer.StartReadAsync(ct);
+        var foreignSession = await Record.ExceptionAsync(() => reader.GetAsync(foreignRead, live, dollar, ct).AsTask());
+
         // Assert
+        Assert.IsType<ArgumentException>(foreignSession);
+        Assert.Equal(new AccountRow(dollar, 25), staged);
         Assert.Equal(new AccountRow(dollar, 25), one);
         Assert.Contains(new AccountRow(dollar, 25), rows);
         Assert.Contains(new AccountRow(euro, 75), rows);
@@ -78,7 +85,13 @@ public sealed partial class CassieProjectionIntegrationTests
         }
     }
 
-    sealed record AccountKey(string Account, string Currency);
+    sealed record AccountKey(string Account, string Currency)
+    {
+        // Application equality ignores currency. The declared storage key uses both columns.
+        public bool Equals(AccountKey? other) => other?.Account == Account;
+
+        public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(Account);
+    }
 
     sealed record AccountRow(AccountKey Key, long Balance);
 
@@ -90,6 +103,17 @@ public sealed partial class CassieProjectionIntegrationTests
         internal ValueTask PutAsync(AccountRow row, CancellationToken ct) => UpsertRowAsync(table, row, ct);
 
         internal ValueTask RemoveAsync(AccountKey key, CancellationToken ct) => DeleteRowAsync(table, key, ct);
+
+        internal ValueTask<AccountRow?> GetStagedAsync(AccountKey key, CancellationToken ct) => ReadStagedRowAsync(table, key, ct);
+
+        internal ValueTask<CassieProjectionReadSession> StartReadAsync(CancellationToken ct) => OpenReadAsync(ct);
+
+        internal ValueTask<AccountRow?> GetAsync(
+            CassieProjectionReadSession read,
+            CheckpointIdentity identity,
+            AccountKey key,
+            CancellationToken ct
+        ) => ReadRowAsync(read, table, identity, key, ct);
 
         internal async ValueTask<AccountRow?> GetAsync(CheckpointIdentity identity, AccountKey key, CancellationToken ct)
         {
