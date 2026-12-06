@@ -95,10 +95,10 @@ and the timeline retains all three events.
 [Finding aggregate](https://github.com/bdgrz/compliance-core/blob/552eea12012c1411687332b42fcbf8f0a0aa8116/src/Compliance.Core/Features/Remediation/Aggregates/FindingAggregate.cs#L188) ·
 [Finding reader](https://github.com/bdgrz/compliance-core/blob/552eea12012c1411687332b42fcbf8f0a0aa8116/src/Compliance.Core/Features/Remediation/Readers/FindingReader.cs#L67)
 
-A switch and an accumulator occur in both parts of that loop. Review the accumulator's
-business meaning before flagging the code. Aggregate rehydration, owned child entities,
-projector reducers, generated reaction dispatch, ordered history views, and checks for one
-committed fact all have legitimate reasons to inspect event types.
+The same switch builds the timeline and recovers current state. Review what each accumulator
+represents before flagging the code. Aggregate rehydration, owned child entities, projector
+reducers, generated reaction dispatch, ordered history views, and checks for one committed fact
+all have legitimate reasons to inspect event types.
 
 ## Coordinate decisions across business records
 
