@@ -109,7 +109,7 @@ public sealed partial class CassieProjectionIntegrationTests
         }
 
         // Act
-        var first = await repository.GetPageAsync(identity, Page(20), ct);
+        var first = (await repository.GetPageAsync(identity, Page(20), ct)).Value;
         await using (var batch = await repository.BeginAsync(
             new ProjectionBatchContext(identity, new ProjectionCheckpoint(new EventCursor("1"))), ct))
         {
@@ -117,13 +117,12 @@ public sealed partial class CassieProjectionIntegrationTests
             await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("2")), ct);
         }
 
-        var last = await repository.GetPageAsync(identity, Page(20, first.NextCursor), ct);
-        var empty = await repository.GetPageAsync(identity, Page(101), ct);
-        var foreign = await Record.ExceptionAsync(() => repository.GetPageAsync(other, Page(20, first.NextCursor), ct).AsTask());
-        var filter = await Record.ExceptionAsync(() => repository.GetPageAsync(identity, Page(21, first.NextCursor), ct).AsTask());
-        var malformed = await Record.ExceptionAsync(() => repository.GetPageAsync(identity, Page(20, "%"), ct).AsTask());
-        var limit = await Record.ExceptionAsync(() => repository.GetPageAsync(identity,
-            new CassieProjectionPageOptions([new("account_id"), new("currency")], 0), ct).AsTask());
+        var last = (await repository.GetPageAsync(identity, Page(20, first.NextCursor), ct)).Value;
+        var empty = (await repository.GetPageAsync(identity, Page(101), ct)).Value;
+        var foreign = await repository.GetPageAsync(other, Page(20, first.NextCursor), ct);
+        var filter = await repository.GetPageAsync(identity, Page(21, first.NextCursor), ct);
+        var malformed = await repository.GetPageAsync(identity, Page(20, "%"), ct);
+        var limit = Record.Exception(() => new CassieProjectionPageOptions([new("account_id"), new("currency")], 0));
 
         // Assert
         Assert.Equal([high with { Balance = 150 }, euro with { Balance = 125 }], first.Rows);
@@ -137,9 +136,9 @@ public sealed partial class CassieProjectionIntegrationTests
         Assert.Equal(4, last.Total);
         Assert.Empty(empty.Rows);
         Assert.Equal(0, empty.Total);
-        Assert.Equal("cursor", Assert.IsType<ArgumentException>(foreign).ParamName);
-        Assert.Equal("cursor", Assert.IsType<ArgumentException>(filter).ParamName);
-        Assert.Equal("cursor", Assert.IsType<ArgumentException>(malformed).ParamName);
+        Assert.Equal(RequestErrorKind.Validation, Assert.IsType<RequestError>(foreign.Error).Kind);
+        Assert.Equal(RequestErrorKind.Validation, Assert.IsType<RequestError>(filter.Error).Kind);
+        Assert.Equal(RequestErrorKind.Validation, Assert.IsType<RequestError>(malformed.Error).Kind);
         Assert.Equal("limit", Assert.IsType<ArgumentOutOfRangeException>(limit).ParamName);
 
         static CassieProjectionPageOptions Page(long minimum, string? cursor = null) =>
@@ -177,7 +176,7 @@ public sealed partial class CassieProjectionIntegrationTests
 
         internal ValueTask RemoveAsync(AccountKey key, CancellationToken ct) => DeleteRowAsync(table, key, ct);
 
-        internal async ValueTask<CassieProjectionPage<AccountRow>> GetPageAsync(
+        internal async ValueTask<Result<CassieProjectionPage<AccountRow>>> GetPageAsync(
             CheckpointIdentity identity,
             CassieProjectionPageOptions options,
             CancellationToken ct

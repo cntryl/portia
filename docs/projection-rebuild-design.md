@@ -69,3 +69,10 @@ The application owns the schema and the business decisions that use it. A rebuil
 advisory for cross-aggregate decisions. The owning aggregate and the workflow remain responsible
 for enforcing invariants and resolving authoritative outcomes.
 [Validation authority](validation-authority.md)
+### Existing version metadata
+
+The generated `portia_versions_*` table name uses a lowercase hash. If a database still has the
+uppercase form, Portia reports both names and declines to initialize that projection. Stop all
+readers and workers that use the database, then use Cassie's `ALTER TABLE ... RENAME TO ...` to
+rename the quoted old table to the reported lowercase name. Keep its rows, checkpoints and owned
+read-model tables together. Run the updated applications before resuming traffic.

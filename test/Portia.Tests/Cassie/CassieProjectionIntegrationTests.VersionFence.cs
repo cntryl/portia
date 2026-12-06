@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text;
 using Cntryl.Cassie.Connection;
 using Cntryl.Cassie.Data;
 using Microsoft.Extensions.Hosting;
@@ -7,6 +8,33 @@ namespace Cntryl.Portia;
 
 public sealed partial class CassieProjectionIntegrationTests
 {
+    /// <summary>Initialization does not introduce a second fence beside existing version metadata.</summary>
+    [Fact]
+    public async Task ShouldRejectLegacyVersionTableGivenUppercaseHash()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+        await using var connection = await database.Source.OpenConnectionAsync(ct);
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(database.Checkpoints)))[..32];
+        var legacy = $"\"portia_versions_{hash}\"";
+        await using var cleanup = new TypedTableCleanup(connection, legacy);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"CREATE TABLE {legacy} (identity TEXT PRIMARY KEY, requested BIGINT NOT NULL, binding TEXT NOT NULL, "
+            + "active BIGINT NOT NULL, prepared BIGINT NOT NULL, target TEXT NOT NULL, owner TEXT NOT NULL, "
+            + "fence BIGINT NOT NULL, write_count BIGINT NOT NULL, reached BOOLEAN NOT NULL)";
+        _ = await command.ExecuteNonQueryAsync(ct);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => database.Persistence.InitializeVersionsAsync(ct).AsTask());
+
+        // Assert
+        var error = Assert.IsType<NotSupportedException>(failure);
+        Assert.Contains(legacy, error.Message, StringComparison.Ordinal);
+        command.CommandText = $"SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'portia_versions_{hash.ToLowerInvariant()}'";
+        Assert.Equal(0L, await command.ExecuteScalarAsync(ct));
+    }
+
     /// <summary>A new schema replaces the same table and serves reads only after replay reaches the captured source end.</summary>
     [Fact]
     public async Task ShouldActivateOnlyAfterReplayGivenNewProjectionVersion()

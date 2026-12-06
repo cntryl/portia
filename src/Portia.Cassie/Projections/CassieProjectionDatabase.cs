@@ -11,6 +11,7 @@ namespace Cntryl.Portia;
 public sealed class CassieProjectionDatabase : IDisposable
 {
     readonly SemaphoreSlim _initialization = new(1, 1);
+    readonly string _legacyVersionTable;
     bool _initialized;
     bool _versionsInitialized;
     bool _disposed;
@@ -41,8 +42,9 @@ public sealed class CassieProjectionDatabase : IDisposable
         DataSource = dataSource;
         WritePolicy = writePolicy;
         CheckpointTable = "\"" + checkpointTable + "\"";
-        var namespaceHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(checkpointTable)))[..32];
-        VersionTable = "\"portia_versions_" + namespaceHash + "\"";
+        var namespaceHash = SHA256.HashData(Encoding.UTF8.GetBytes(checkpointTable)).AsSpan(0, 16);
+        VersionTable = "\"portia_versions_" + Convert.ToHexStringLower(namespaceHash) + "\"";
+        _legacyVersionTable = "\"portia_versions_" + Convert.ToHexString(namespaceHash) + "\"";
     }
 
     /// <summary>Gets the borrowed native Cassie data source.</summary>
@@ -88,6 +90,7 @@ public sealed class CassieProjectionDatabase : IDisposable
 
             await using var connection = await DataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
+            await RejectLegacyVersionTableAsync(command, ct).ConfigureAwait(false);
             command.CommandText = $"CREATE TABLE IF NOT EXISTS {VersionTable} "
                 + "(identity TEXT PRIMARY KEY, requested BIGINT NOT NULL, binding TEXT NOT NULL, "
                 + "active BIGINT NOT NULL, prepared BIGINT NOT NULL, target TEXT NOT NULL, "
@@ -115,6 +118,27 @@ public sealed class CassieProjectionDatabase : IDisposable
         {
             _initialization.Release();
         }
+    }
+
+    async ValueTask RejectLegacyVersionTableAsync(System.Data.Common.DbCommand command, CancellationToken ct)
+    {
+        if (_legacyVersionTable == VersionTable)
+            return;
+
+        command.CommandText = $"SELECT 1 FROM {_legacyVersionTable} WHERE 1 = 0";
+
+        try
+        {
+            _ = await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        }
+        catch (CassieException error) when (!error.IsTransient && error.SqlState == "42P01")
+        {
+            return;
+        }
+
+        throw new NotSupportedException(
+            $"Cassie projection version table {_legacyVersionTable} uses an unsupported identifier. "
+            + $"Stop all readers and workers, then rename it to {VersionTable} before restarting.");
     }
 
     /// <summary>Creates the metadata table once and verifies that an existing table can hold Portia's metadata.</summary>
