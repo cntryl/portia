@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      accounts_baseline:
+        description: Accounts comparison baseline commit (optional)
+        type: string
 
 permissions:
   contents: read
@@ -21,6 +25,105 @@ env:
   SQRZL_TEST_IMAGE: ${{ vars.SQRZL_TEST_IMAGE || 'ghcr.io/sqrzl/sqrzl:latest' }}
 
 jobs:
+  accounts_performance:
+    name: Accounts performance (${{ matrix.provider }}, Arm64)
+    if: github.event_name == 'workflow_dispatch' && inputs.accounts_baseline != ''
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [Fitz, Postgres]
+    env:
+      PORTIA_ACCOUNTS_FITZ_IMAGE: ghcr.io/cntryl/fitz@sha256:edec8bdc798d8c43b965220d6919d7888b3c33aa4ef26a34fb535e9ea9c4e2d5
+      PORTIA_ACCOUNTS_POSTGRES_IMAGE: postgres@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+      PORTIA_ACCOUNTS_FITZ_METRICS: http://127.0.0.1:9090/metrics
+      PORTIA_ACCOUNTS_POSTGRES: Host=127.0.0.1;Username=postgres;Password=local-benchmark
+      FITZ_TEST_ENDPOINT: ws://127.0.0.1:4090/ws
+      ACCOUNTS_PROVIDER: ${{ matrix.provider }}
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Build both revisions with the candidate benchmark source
+        shell: bash
+        env:
+          ACCOUNTS_BASELINE: ${{ inputs.accounts_baseline }}
+        run: |
+          test "$(uname -m)" = aarch64
+          baseline=$(git rev-parse --verify --end-of-options "$ACCOUNTS_BASELINE^{commit}")
+          git worktree add --detach "$RUNNER_TEMP/accounts-baseline" "$baseline"
+          git -C "$RUNNER_TEMP/accounts-baseline" restore --source="$GITHUB_SHA" --worktree -- bench/Portia.Benchmarks
+          dotnet build "$RUNNER_TEMP/accounts-baseline/bench/Portia.Benchmarks" --configuration Release
+          dotnet build bench/Portia.Benchmarks --configuration Release
+          echo "ACCOUNTS_BASELINE_SHA=$baseline" >> "$GITHUB_ENV"
+
+      - name: Pull pinned Arm64 providers
+        shell: bash
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "$PORTIA_ACCOUNTS_FITZ_IMAGE"
+          docker pull "$PORTIA_ACCOUNTS_POSTGRES_IMAGE"
+
+      - name: Calibrate and compare independent processes
+        shell: bash
+        run: |
+          mkdir -p artifacts/accounts-performance
+          dotnet --info > artifacts/accounts-performance/dotnet.txt
+          lscpu > artifacts/accounts-performance/cpu.txt
+          docker image inspect --format '{{.Id}} {{.Os}} {{.Architecture}} {{json .RepoDigests}}' \
+            "$PORTIA_ACCOUNTS_FITZ_IMAGE" "$PORTIA_ACCOUNTS_POSTGRES_IMAGE" > artifacts/accounts-performance/images.txt
+          export PORTIA_ACCOUNTS_HARNESS="$GITHUB_SHA"
+
+          stop_providers() {
+            docker rm -f accounts-perf-fitz accounts-perf-db >/dev/null 2>&1 || true
+          }
+
+          run_accounts() {
+            local tree="$1" revision="$2" observation="$3"
+            stop_providers
+            docker run -d --name accounts-perf-fitz -p 127.0.0.1:4090:4090 -p 127.0.0.1:9090:9090 \
+              -e FITZ_ADMIN_AUTH_MODE=open -e FITZ_AUTH_REQUIRED=false -e FITZ_TCP_ENABLED=false \
+              -e FITZ_HTTP_PORT=4090 -e FITZ_METRICS_BIND_ADDR=0.0.0.0 -e FITZ_METRICS_PORT=9090 \
+              -e FITZ_STORAGE_MODE=local -e FITZ_STORAGE_PATH=/tmp/fitz "$PORTIA_ACCOUNTS_FITZ_IMAGE" >/dev/null
+            if [[ "$ACCOUNTS_PROVIDER" == Postgres ]]; then
+              docker run -d --name accounts-perf-db -p 127.0.0.1:5432:5432 \
+                -e POSTGRES_PASSWORD=local-benchmark "$PORTIA_ACCOUNTS_POSTGRES_IMAGE" >/dev/null
+              timeout 45s bash -c 'until docker exec accounts-perf-db pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; do sleep 1; done'
+            fi
+            PORTIA_ACCOUNTS_REVISION="$revision" dotnet "$tree/bench/Portia.Benchmarks/bin/Release/net11.0/Portia.Benchmarks.dll" \
+              accounts "$ACCOUNTS_PROVIDER" "artifacts/accounts-performance/$observation.json"
+          }
+
+          trap stop_providers EXIT
+          baseline_tree="$RUNNER_TEMP/accounts-baseline"
+          for ordinal in 1 2 3 4; do
+            run_accounts "$baseline_tree" "$ACCOUNTS_BASELINE_SHA" "calibration-$ordinal"
+          done
+          for pair in 1 2 3 4 5 6; do
+            if (( pair % 2 )); then
+              run_accounts "$baseline_tree" "$ACCOUNTS_BASELINE_SHA" "pair-$pair-baseline"
+              run_accounts "$GITHUB_WORKSPACE" "$GITHUB_SHA" "pair-$pair-candidate"
+            else
+              run_accounts "$GITHUB_WORKSPACE" "$GITHUB_SHA" "pair-$pair-candidate"
+              run_accounts "$baseline_tree" "$ACCOUNTS_BASELINE_SHA" "pair-$pair-baseline"
+            fi
+          done
+
+      - name: Upload Accounts measurements
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: accounts-performance-${{ matrix.provider }}-${{ github.run_attempt }}
+          path: artifacts/accounts-performance
+
   checks:
     name: Formatting, dependencies, and runtime
     runs-on: ubuntu-latest

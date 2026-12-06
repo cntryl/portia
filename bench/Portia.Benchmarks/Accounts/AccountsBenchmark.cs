@@ -28,6 +28,7 @@ static class AccountsBenchmark
         var share = Environment.GetEnvironmentVariable("PORTIA_ACCOUNTS_SHARE_READS") != "0";
         var conditional = Environment.GetEnvironmentVariable("PORTIA_ACCOUNTS_CONDITIONAL") != "0";
         var revision = Required("PORTIA_ACCOUNTS_REVISION");
+        var harnessRevision = Environment.GetEnvironmentVariable("PORTIA_ACCOUNTS_HARNESS") ?? revision;
         var fitzImage = Required("PORTIA_ACCOUNTS_FITZ_IMAGE");
         var postgresImage = provider == "Postgres" ? Required("PORTIA_ACCOUNTS_POSTGRES_IMAGE") : null;
         var tenant = $"accounts-{Guid.NewGuid():N}";
@@ -86,6 +87,8 @@ static class AccountsBenchmark
         }
 
         var tag = (await hot.ReadAsync(null, ct)).Tag ?? "\"baseline\"";
+        _ = await ReadBatchesAsync(_ => hot, null, roundsToRead: 2);
+        _ = await ReadBatchesAsync(index => accounts[index], null, roundsToRead: 2);
         await MeasureAsync("hot-key", () => ReadBatchesAsync(_ => hot, null));
         await MeasureAsync("high-cardinality", () => ReadBatchesAsync(index => accounts[index], null));
         await MeasureAsync("cold", async () => new Observations(await Task.WhenAll(
@@ -180,11 +183,12 @@ static class AccountsBenchmark
             }
         }
 
-        async Task<Observations> ReadBatchesAsync(Func<int, Account> select, string? ifNoneMatch)
+        async Task<Observations> ReadBatchesAsync(Func<int, Account> select, string? ifNoneMatch, int? roundsToRead = null)
         {
-            var requests = new List<RequestSample>(rounds * width);
+            var count = roundsToRead ?? rounds;
+            var requests = new List<RequestSample>(count * width);
 
-            for (var round = 0; round < rounds; round++)
+            for (var round = 0; round < count; round++)
             {
                 var start = round * width;
                 requests.AddRange(await Task.WhenAll(Enumerable.Range(start, width)
@@ -215,6 +219,7 @@ static class AccountsBenchmark
             complete,
             provider,
             revision,
+            harnessRevision,
             fitzImage,
             postgresImage,
             settings = new { smoke, share, conditional, width, rounds, backlog, fitzProjectionDurability = "Buffered" },
