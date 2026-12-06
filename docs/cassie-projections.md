@@ -200,6 +200,31 @@ Misuse of this kind (reading through `OpenReadAsync` or writing through `CreateC
 batch's lifetime, or overlapping batches on one repository) throws `NotSupportedException`, which stops
 the hosted worker without retries.
 
+## Typed keyed rows
+
+Declare a table with row accessors, key accessors, and a row reader. A composite key supplies
+an accessor for each key column. The table includes the projection scope in its primary key
+and secondary indexes. Bind the schema declaration to the version's preparation callback.
+
+```csharp
+static readonly CassieProjectionTable<AccountReadModel, string> Balances = new(
+    "account_balances_v2",
+    [
+        new("account_id", CassieProjectionColumnType.Text, static row => row.AccountId.ToString(), static key => key),
+        new("balance_cents", CassieProjectionColumnType.BigInt, static row => row.BalanceCents)
+    ],
+    static row => new AccountReadModel(Uuid.Parse(row.GetString(0)), row.GetInt64(1)));
+```
+
+Use `Balances.CreateSchemaAsync` in the versioned constructor's preparation callback. Within a batch,
+`UpsertRowAsync` replaces the row and `DeleteRowAsync` removes its key, in the same transaction
+as the checkpoint. Use `ReadStagedRowAsync` to see staged writes. Committed reads
+take an explicit checkpoint identity and a read session from the same repository. For a versioned table, use `OpenVersionedReadAsync` to obtain the session after activation and
+`GetVersionedProjectionIdentity` to address that same generation.
+`ReadRowAsync` returns null for an absent key. `ReadRowsAsync` returns the rows found for distinct
+keys without preserving input order. Large lookups may span several committed reads. Use the
+same repository's native SQL commands for custom queries or operations.
+
 ## Bulk writes
 
 Use the repository's protected `BulkCopyAsync` for batches of inserts. It accepts typed sequences,

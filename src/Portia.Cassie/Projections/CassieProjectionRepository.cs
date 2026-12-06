@@ -111,7 +111,7 @@ public abstract partial class CassieProjectionRepository : IProjectionStore, IPr
         {
             await _database.InitializeAsync(ct).ConfigureAwait(false);
             var connection = await _database.DataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-            return new CassieProjectionReadSession(connection, lease);
+            return new CassieProjectionReadSession(connection, lease, this);
         }
         catch
         {
