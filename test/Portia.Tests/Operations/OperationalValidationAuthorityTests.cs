@@ -134,6 +134,47 @@ public sealed partial class OperationalValidationAuthorityTests
         Assert.Null(await events.ReadRecordAsync(order.Stream, 2, ct));
     }
 
+    /// <summary>A lost receiver reply leaves progress pending until replay recovers its committed refusal.</summary>
+    [Fact]
+    public async Task ShouldResolveCommittedRefusalOnReplayGivenReceiverLostItsReply()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var events = new InMemoryEventStore();
+        var repository = new AggregateRepository(events);
+        var inventory = new Inventory(Uuid.CreateVersion4());
+        var order = new Order(Uuid.CreateVersion4());
+        order.Place(inventory.Id);
+        await repository.SaveAsync(order, new RequestDispatchContext(RequestActor.System), ct);
+        var checkpoints = new InMemoryProjectionCheckpointStore();
+        using var unreliable = CreateApplication(events, new LostReservationReplyWriter(repository));
+        using var unreliableScope = unreliable.CreateScope();
+        var reactor = new ReservationReactor(checkpoints, unreliableScope.ServiceProvider.GetRequiredService<IRequestBus>());
+        var runner = new ReactorRunner(events);
+        var identity = new CheckpointIdentity(reactor.Name, reactor.Pattern);
+        using var live = CreateApplication(events);
+        using var liveScope = live.CreateScope();
+        var recovered = new ReservationReactor(checkpoints, liveScope.ServiceProvider.GetRequiredService<IRequestBus>());
+
+        // Act
+        var error = await Record.ExceptionAsync(() => runner.RunAsync(reactor, ProjectionCheckpoint.Start, ct: ct).AsTask());
+        var savedCheckpoint = await checkpoints.LoadAsync(identity, ct);
+        var pending = await repository.HydrateAsync(new Order(order.Id), ct);
+        var committed = await events.ReadRecordAsync(inventory.Stream, 0, ct);
+        var resolvedCheckpoint = await runner.RunAsync(recovered, savedCheckpoint, ct: ct);
+
+        // Assert
+        Assert.IsType<IOException>(Assert.IsType<ProcessorFailureException>(error).InnerException);
+        Assert.Equal(ProjectionCheckpoint.Start, savedCheckpoint);
+        Assert.Equal("pending", pending.State);
+        var placed = Assert.IsType<OrderPlaced>((await events.ReadRecordAsync(order.Stream, 0, ct))?.Event);
+        Assert.Equal(placed.Metadata.EventId, Assert.IsType<ReservationRefused>(committed?.Event).Reservation);
+        Assert.Null(await events.ReadRecordAsync(inventory.Stream, 1, ct));
+        Assert.IsType<OrderRejected>((await events.ReadRecordAsync(order.Stream, 1, ct))?.Event);
+        Assert.Null(await events.ReadRecordAsync(order.Stream, 2, ct));
+        Assert.NotEqual(ProjectionCheckpoint.Start, resolvedCheckpoint);
+    }
+
     /// <summary>A rejected authorization leaves the participant and parent decisions unresolved.</summary>
     [Fact]
     public async Task ShouldPreservePendingOrderGivenParticipantAuthorizationFailure()
@@ -188,6 +229,18 @@ public sealed partial class OperationalValidationAuthorityTests
             where TAggregate : Aggregate => aggregate is Order
             ? ValueTask.FromException(new IOException("The order write is unavailable."))
             : repository.SaveAsync(aggregate, context, ct);
+    }
+
+    sealed class LostReservationReplyWriter(IAggregateWriter repository) : IAggregateWriter
+    {
+        public async ValueTask SaveAsync<TAggregate>(TAggregate aggregate, IExecutionContext context, CancellationToken ct)
+            where TAggregate : Aggregate
+        {
+            await repository.SaveAsync(aggregate, context, ct);
+
+            if (aggregate is Inventory)
+                throw new IOException("The receiver committed before its reply was lost.");
+        }
     }
 
     sealed class RecordingDecisionWriter(IAggregateWriter repository) : IAggregateWriter
