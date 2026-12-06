@@ -4,6 +4,8 @@ namespace Cntryl.Portia;
 // participate in automatic promotion.
 interface IVersionedProjectionStore
 {
+    void ValidateVersion(long? version);
+
     ValueTask PrepareVersionAsync(
         CheckpointIdentity identity,
         long version,

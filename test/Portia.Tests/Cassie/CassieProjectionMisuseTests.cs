@@ -85,6 +85,58 @@ public sealed partial class CassieProjectionMisuseTests
         Assert.Contains("'Probe'", error.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>A registered version needs the same version declared by the native repository.</summary>
+    [Fact]
+    public async Task ShouldRejectStartupGivenRepositoryVersionMismatch()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IDomainEventReader>(new InMemoryEventStore());
+        _ = services.AddScoped(sp =>
+            new ProbeRepository(sp.GetRequiredService<CassieProjectionDatabase>(), "Probe"));
+        _ = services.AddPortia().AddCassie(UnreachableServer)
+            .AddCassieSchema("Probe", static (_, _) => ValueTask.CompletedTask)
+            .AddCassieProjection<ProbeProjector, ProbeRepository>("Probe", WorkloadScope.Global, "Probe",
+                options => options.Processing = new ProjectionRunOptions { Version = 1 })
+            .AddWorkers().UseSingleProcessWorkloads();
+        await using var provider = services.BuildServiceProvider();
+        var worker = Assert.IsAssignableFrom<IHostedLifecycleService>(
+            Assert.Single(provider.GetServices<IHostedService>().OfType<BackgroundService>()));
+
+        // Act
+        var error = await Record.ExceptionAsync(() => worker.StartingAsync(TestContext.Current.CancellationToken));
+
+        // Assert
+        var failure = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains("'Probe'", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("version", failure.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The repository declaration supplies the registration name and version without a startup schema.</summary>
+    [Fact]
+    public async Task ShouldUseDeclaredVersionGivenVersionedCassieRegistration()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IDomainEventReader>(new InMemoryEventStore());
+        _ = services.AddPortia().AddCassie(UnreachableServer)
+            .AddCassieProjection<DeclaredProjector, DeclaredRepository>(WorkloadScope.Global,
+                options => options.Processing = new ProjectionRunOptions { MaxEventsPerPass = 7 })
+            .AddWorkers().UseSingleProcessWorkloads();
+        await using var provider = services.BuildServiceProvider();
+        var worker = Assert.IsAssignableFrom<IHostedLifecycleService>(
+            Assert.Single(provider.GetServices<IHostedService>().OfType<BackgroundService>()));
+
+        // Act
+        await worker.StartingAsync(TestContext.Current.CancellationToken);
+
+        // Assert
+        var registration = Assert.Single(provider.GetServices<WorkloadRegistration>());
+        Assert.Equal("declared", registration.Name);
+        Assert.Equal(2L, registration.Processing.Version);
+        Assert.Equal(7, registration.Processing.MaxEventsPerPass);
+    }
+
     /// <summary>Rejects competing authentication settings before any services are registered.</summary>
     [Fact]
     public void ShouldRejectFixedPasswordGivenProviderWhenRegisteringCassie()
@@ -157,6 +209,21 @@ public sealed partial class CassieProjectionMisuseTests
     internal sealed partial class ProbeProjector(ProbeRepository repository)
         : BatchProjector(repository, EventStreamPattern.ForPattern("misuse", "accounts"), "Probe"),
             IProjectorHandler<ValueChanged>
+    {
+        public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result.Success);
+    }
+
+    internal sealed class DeclaredRepository(CassieProjectionDatabase database)
+        : CassieProjectionRepository(database, ProjectionVersion, ["declared"], static (_, _) => ValueTask.CompletedTask),
+            ICassieVersionedProjectionRepository
+    {
+        public static CassieProjectionVersion ProjectionVersion { get; } = new("declared", 2);
+    }
+
+    internal sealed partial class DeclaredProjector(DeclaredRepository repository)
+        : BatchProjector(repository, EventStreamPattern.ForPattern("misuse", "accounts"),
+            DeclaredRepository.ProjectionVersion.ComponentName), IProjectorHandler<ValueChanged>
     {
         public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct) =>
             ValueTask.FromResult(Result.Success);

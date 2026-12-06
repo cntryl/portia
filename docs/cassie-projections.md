@@ -256,6 +256,10 @@ as the checkpoint. Use `ReadStagedRowAsync` to see staged writes. Committed read
 take an explicit checkpoint identity and a read session from the same repository. For a versioned
 table, materialize the result inside a `ReadVersionedAsync` callback and use
 `GetVersionedProjectionIdentity` to address that version.
+`ReadVersionedRowAsync` and `ReadVersionedPageAsync` handle ordinary typed queries when the
+repository constructor receives a bound read pattern. They use the same readiness checks
+as `ReadVersionedAsync`. Use `Result<T>.Map` to transform successful rows or pages while
+preserving an unavailable or validation result.
 `ReadRowAsync` returns null for an absent key. `ReadRowsAsync` returns the rows found for distinct
 keys without preserving input order. Large lookups may span several committed reads. Use the
 same repository's native SQL commands for custom queries or operations.

@@ -29,7 +29,8 @@ interface IWorkloadDescriptor
     /// </summary>
     /// <param name="services">A validation scope.</param>
     /// <param name="componentName">The name the component is registered under.</param>
-    void Validate(IServiceProvider services, string componentName);
+    /// <param name="processing">The configured projection or reaction processing settings.</param>
+    void Validate(IServiceProvider services, string componentName, ProjectionRunOptions processing);
 
     ValueTask<ProjectionCheckpoint> LoadCheckpoint(
         IServiceProvider services,

@@ -17,7 +17,7 @@ sealed class WorkloadLifecycleDescriptor(
     public EventStreamPattern Pattern(IServiceProvider services) =>
         pattern?.Invoke() ?? EventStreamPattern.ForPattern("test", "events");
 
-    public void Validate(IServiceProvider services, string componentName) => validate?.Invoke();
+    public void Validate(IServiceProvider services, string componentName, ProjectionRunOptions processing) => validate?.Invoke();
 
     public ValueTask<ProjectionCheckpoint> LoadCheckpoint(
         IServiceProvider services,

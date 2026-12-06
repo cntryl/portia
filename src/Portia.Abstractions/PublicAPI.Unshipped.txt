@@ -1,1 +1,2 @@
 #nullable enable
+Cntryl.Portia.Result<T>.Map<TOut>(System.Func<T, TOut>! map) -> Cntryl.Portia.Result<TOut>

@@ -10,6 +10,7 @@ namespace Cntryl.Portia;
 public abstract partial class CassieProjectionRepository
 {
     readonly long? _version;
+    readonly EventStreamPattern? _readPattern;
     readonly string[] _ownedTables = [];
     readonly string _binding = "";
     readonly Func<CassieProjectionSchema, CancellationToken, ValueTask>? _prepareSchema;
@@ -17,27 +18,31 @@ public abstract partial class CassieProjectionRepository
 
     /// <summary>Configures a single read model to be rebuilt in place when its version increases.</summary>
     /// <param name="database">The database containing the model and its checkpoint.</param>
-    /// <param name="componentName">The stable projector name shared by all versions.</param>
-    /// <param name="version">The positive, increasing projection version.</param>
+    /// <param name="version">The stable projector name and positive, increasing projection version.</param>
     /// <param name="tables">The unqualified SQL table names exclusively owned by this projector and bound source.</param>
     /// <param name="prepareSchema">Creates the declared tables and indexes in the reset transaction.</param>
+    /// <param name="readPattern">The bound event source for this repository's typed reads.</param>
     protected CassieProjectionRepository(
         CassieProjectionDatabase database,
-        string componentName,
-        long version,
+        CassieProjectionVersion version,
         IReadOnlyCollection<string> tables,
-        Func<CassieProjectionSchema, CancellationToken, ValueTask> prepareSchema
-    ) : this(database, componentName)
+        Func<CassieProjectionSchema, CancellationToken, ValueTask> prepareSchema,
+        EventStreamPattern? readPattern = null
+    ) : this(database, (version ?? throw new ArgumentNullException(nameof(version))).ComponentName)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(version);
         ArgumentNullException.ThrowIfNull(tables);
         ArgumentNullException.ThrowIfNull(prepareSchema);
+
+        if (readPattern?.IsTenantTemplate == true)
+            throw new ArgumentException("Bind the read pattern to a tenant before constructing the repository.", nameof(readPattern));
+
         _ownedTables = tables.Select(database.GetOwnedTableIdentifier).Order(StringComparer.Ordinal).ToArray();
 
         if (_ownedTables.Length == 0 || _ownedTables.Distinct(StringComparer.Ordinal).Count() != _ownedTables.Length)
             throw new ArgumentException("Declare at least one table and list each table once.", nameof(tables));
 
-        _version = version;
+        _version = version.Version;
+        _readPattern = readPattern;
         _binding = string.Join(',', _ownedTables);
         _prepareSchema = prepareSchema;
     }
@@ -48,13 +53,23 @@ public abstract partial class CassieProjectionRepository
     /// <param name="query">A read-only operation that materializes its result before returning.</param>
     /// <param name="ct">Cancels the query or its readiness checks.</param>
     /// <returns>The query result, or a retryable unavailable result if a rebuild overlaps the read.</returns>
-    protected async ValueTask<Result<T>> ReadVersionedAsync<T>(
+    protected ValueTask<Result<T>> ReadVersionedAsync<T>(
         EventStreamPattern pattern,
         Func<CassieProjectionReadSession, CancellationToken, ValueTask<T>> query,
         CancellationToken ct = default
     )
     {
         ArgumentNullException.ThrowIfNull(query);
+        return ReadVersionedResultAsync<T>(pattern, async (read, token) =>
+            Result<T>.Success(await query(read, token).ConfigureAwait(false)), ct);
+    }
+
+    async ValueTask<Result<T>> ReadVersionedResultAsync<T>(
+        EventStreamPattern pattern,
+        Func<CassieProjectionReadSession, CancellationToken, ValueTask<Result<T>>> query,
+        CancellationToken ct
+    )
+    {
         var identity = GetVersionedProjectionIdentity(pattern);
         var key = GetProjectionKey(new CheckpointIdentity(_componentName, pattern));
         await _database.InitializeVersionsAsync(ct).ConfigureAwait(false);
@@ -64,11 +79,11 @@ public abstract partial class CassieProjectionRepository
             return Unavailable();
 
         read.VersionedIdentity = identity;
-        T value;
+        Result<T> result;
 
         try
         {
-            value = await query(read, ct).ConfigureAwait(false);
+            result = await query(read, ct).ConfigureAwait(false);
         }
         catch (Exception error) when (error is CassieException { IsTransient: false, SqlState: not null }
                                      or InvalidCastException or IndexOutOfRangeException)
@@ -80,7 +95,7 @@ public abstract partial class CassieProjectionRepository
             throw;
         }
 
-        return await IsReadyAsync().ConfigureAwait(false) ? Result<T>.Success(value) : Unavailable();
+        return await IsReadyAsync().ConfigureAwait(false) ? result : Unavailable();
 
         async ValueTask<bool> IsReadyAsync()
         {
@@ -94,6 +109,19 @@ public abstract partial class CassieProjectionRepository
 
         Result<T> Unavailable() => Result<T>.Failure(RequestError.Unavailable(
             $"Projection '{_componentName}' version {_version} is unavailable."));
+    }
+
+    EventStreamPattern RequireReadPattern() => _readPattern
+        ?? throw new InvalidOperationException("Bind a read pattern when constructing this repository to use typed versioned reads.");
+
+    void IVersionedProjectionStore.ValidateVersion(long? version)
+    {
+        if (_version != version)
+        {
+            throw new InvalidOperationException(
+                $"Projector '{_componentName}' uses version {version?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "none"}, "
+                + $"but its repository declares version {_version?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "none"}.");
+        }
     }
 
     /// <summary>Builds the configured generation's key for an application query predicate.</summary>

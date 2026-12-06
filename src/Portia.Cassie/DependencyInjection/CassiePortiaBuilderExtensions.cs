@@ -134,4 +134,41 @@ public static class CassiePortiaBuilderExtensions
         builder.Services.TryAddScoped<TRepository>();
         return builder.AddProjector<TProjector>(name, scope, configure);
     }
+
+    /// <summary>Registers a versioned projector that creates its owned tables during rebuild.</summary>
+    /// <typeparam name="TProjector">The application's projector.</typeparam>
+    /// <typeparam name="TRepository">The repository that declares the projection version.</typeparam>
+    /// <param name="builder">The host composition.</param>
+    /// <param name="scope">Whether to run globally or per tenant.</param>
+    /// <param name="configure">Optional batching, polling, and retry settings.</param>
+    /// <returns>The same builder for further composition.</returns>
+    [SuppressMessage("ApiDesign", "RS0026", Justification = "The overloads have different required arguments.")]
+    public static PortiaBuilder AddCassieProjection<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TProjector,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TRepository>(
+        this PortiaBuilder builder,
+        WorkloadScope scope,
+        Action<WorkloadOptions>? configure = null
+    )
+        where TProjector : Projector
+        where TRepository : CassieProjectionRepository, ICassieVersionedProjectionRepository
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        var declared = TRepository.ProjectionVersion;
+        ArgumentNullException.ThrowIfNull(declared);
+        _ = builder.AddProjector<TProjector>(declared.ComponentName, scope, options =>
+        {
+            configure?.Invoke(options);
+
+            if (options.Processing.Version is { } version && version != declared.Version)
+            {
+                throw new InvalidOperationException(
+                    $"Projector '{declared.ComponentName}' uses version {declared.Version} from its repository, not {version}.");
+            }
+
+            options.Processing = options.Processing with { Version = declared.Version };
+        });
+        builder.Services.TryAddScoped<TRepository>();
+        return builder;
+    }
 }
