@@ -341,8 +341,10 @@ initial delay, and is preserved across redelivery. Omitting options preserves `E
 See [queue publication options](fitz.md#queue-publication-options) for identity propagation
 and provider support.
 
-Generated endpoints return the advertised RFC 9457 problem body for binding
-and execution failures before a response starts. An unconfirmed event-stream commit returns `500`
-with `type` set to `urn:portia:problem:commit-outcome-unknown`. Use the original business operation
-ID to [reconcile the commit](aggregates.md#handle-concurrent-writes).
+Generated endpoints return the advertised RFC 9457 problem body for binding and execution
+failures before a response starts. A database exception classified as transient by its provider
+returns `503` with `transient: true` and `Portia-Transient: true`. Portia reports dependency
+availability without resubmitting the operation. An unconfirmed event-stream commit returns
+`500` with `type` set to `urn:portia:problem:commit-outcome-unknown`. Use the original business
+operation ID to [reconcile the commit](aggregates.md#handle-concurrent-writes).
 Once streaming output has started, Portia logs the failure and aborts the connection.
