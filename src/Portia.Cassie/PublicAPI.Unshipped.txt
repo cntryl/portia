@@ -1,4 +1,1 @@
 #nullable enable
-Cntryl.Portia.CassieProjectionRepository.CassieProjectionRepository(Cntryl.Portia.CassieProjectionDatabase! database, string! componentName, long version, string! schemaIdentity, System.Func<Cntryl.Cassie.Connection.CassieConnection!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! prepareSchema) -> void
-Cntryl.Portia.CassieProjectionRepository.GetVersionedProjectionKey(Cntryl.Portia.EventStreamPattern! pattern) -> string!
-Cntryl.Portia.CassieProjectionRepository.OpenVersionedReadAsync(Cntryl.Portia.EventStreamPattern! pattern, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.CassieProjectionReadSession!>>

@@ -115,3 +115,5 @@ Cntryl.Portia.StartupDependencyStatus
 Cntryl.Portia.StartupDependencyStatus.PermanentlyFailed = 2 -> Cntryl.Portia.StartupDependencyStatus
 Cntryl.Portia.StartupDependencyStatus.Ready = 1 -> Cntryl.Portia.StartupDependencyStatus
 Cntryl.Portia.StartupDependencyStatus.TemporarilyUnavailable = 0 -> Cntryl.Portia.StartupDependencyStatus
+Cntryl.Portia.PortiaRequestCatalogExtensions
+static Cntryl.Portia.PortiaRequestCatalogExtensions.CreatePortiaRequestCatalog(this System.IServiceProvider! services) -> System.Text.Json.Nodes.JsonObject!

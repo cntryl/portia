@@ -1,18 +1,1 @@
 #nullable enable
-Cntryl.Portia.IRequestPermissionAuthorizer<TRequest>
-Cntryl.Portia.IRequestPermissionAuthorizer<TRequest>.AuthorizeAsync(Cntryl.Portia.IRequestContext<TRequest>! context, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.RequestPermissionCheck!>! permissions, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
-Cntryl.Portia.IRequestPermissionAuthorizer<TRequest>.Permissions.get -> Cntryl.Portia.RequestPermissionPolicy<TRequest>!
-Cntryl.Portia.RequestPermissionCheck
-Cntryl.Portia.RequestPermissionCheck.<Clone>$() -> Cntryl.Portia.RequestPermissionCheck!
-Cntryl.Portia.RequestPermissionCheck.Equals(Cntryl.Portia.RequestPermissionCheck? other) -> bool
-Cntryl.Portia.RequestPermissionCheck.Name.get -> string!
-Cntryl.Portia.RequestPermissionCheck.RequestPermissionCheck(string! name, string! scope) -> void
-Cntryl.Portia.RequestPermissionCheck.Scope.get -> string!
-Cntryl.Portia.RequestPermissionPolicy<TRequest>
-Cntryl.Portia.RequestPermissionPolicy<TRequest>.RequestPermissionPolicy(params Cntryl.Portia.RequestPermissionCheck![]! permissions) -> void
-Cntryl.Portia.RequestPermissionPolicy<TRequest>.RequestPermissionPolicy(string! selector, System.Func<TRequest, string?>! select, System.Collections.Generic.IReadOnlyDictionary<string!, Cntryl.Portia.RequestPermissionCheck![]!>! cases) -> void
-override Cntryl.Portia.RequestPermissionCheck.Equals(object? obj) -> bool
-override Cntryl.Portia.RequestPermissionCheck.GetHashCode() -> int
-override Cntryl.Portia.RequestPermissionCheck.ToString() -> string!
-static Cntryl.Portia.RequestPermissionCheck.operator !=(Cntryl.Portia.RequestPermissionCheck? left, Cntryl.Portia.RequestPermissionCheck? right) -> bool
-static Cntryl.Portia.RequestPermissionCheck.operator ==(Cntryl.Portia.RequestPermissionCheck? left, Cntryl.Portia.RequestPermissionCheck? right) -> bool

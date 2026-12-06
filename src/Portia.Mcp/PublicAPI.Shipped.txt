@@ -152,3 +152,10 @@ override Cntryl.Portia.McpEntryDescriptor.GetHashCode() -> int
 override Cntryl.Portia.McpEntryDescriptor.ToString() -> string!
 static Cntryl.Portia.McpEntryDescriptor.operator !=(Cntryl.Portia.McpEntryDescriptor? left, Cntryl.Portia.McpEntryDescriptor? right) -> bool
 static Cntryl.Portia.McpEntryDescriptor.operator ==(Cntryl.Portia.McpEntryDescriptor? left, Cntryl.Portia.McpEntryDescriptor? right) -> bool
+Cntryl.Portia.McpToolRegistration.Visibility.get -> Cntryl.Portia.McpVisibilityKind
+Cntryl.Portia.McpToolRegistration.VisibilityPolicyType.get -> System.Type?
+Cntryl.Portia.McpVisibilityKind
+Cntryl.Portia.McpVisibilityKind.Authenticated = 2 -> Cntryl.Portia.McpVisibilityKind
+Cntryl.Portia.McpVisibilityKind.Default = 0 -> Cntryl.Portia.McpVisibilityKind
+Cntryl.Portia.McpVisibilityKind.Policy = 3 -> Cntryl.Portia.McpVisibilityKind
+Cntryl.Portia.McpVisibilityKind.Public = 1 -> Cntryl.Portia.McpVisibilityKind

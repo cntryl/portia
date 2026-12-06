@@ -4,16 +4,29 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
-## Unreleased
+## 0.20.4
 
 ### Added
 
-- Application permission authorizers can publish named checks and scope kinds from the policy
-  used for request dispatch, including checks selected by a request field.
+- Cassie projectors can opt into version-triggered rebuilds from Fitz area and realm streams
+  with native pattern metadata. Portia prepares an isolated schema supplied by the application,
+  fences projection writes, and activates the new generation after replay reaches its recorded
+  source position. Queries for that version return a retryable unavailable result during preparation
+  and replay.
+- `IRequestPermissionAuthorizer<TRequest>` shares application permission names and scope kinds
+  between dispatch, the request catalog, and OpenAPI metadata. Declare fixed checks, checks
+  selected by a request field, or different checks for each typed PUT case.
 
 ### Changed
 
 - Renamed the opt-in OpenAPI extension from `x-portia-authorization` to `x-authorization`.
+
+### Documentation
+
+- The reservation workflow tests and guide show how typed command outcomes settle business
+  refusals and resume after an interrupted parent write.
+- Added a review recipe for finding event-history folds that duplicate current state owned by
+  an aggregate or projector.
 
 ## 0.20.3
 
