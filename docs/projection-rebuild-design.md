@@ -1,37 +1,46 @@
 # Versioned projection rebuilds
 
-This proposal for [Portia #406](https://github.com/cntryl/portia/issues/406) starts with
-Cassie. Changing an application read model's version should build the new shape from committed
-events. During the rebuild, a query for the new shape should receive a retryable unavailable
-result. The previous generation can continue to serve hosts that understand its schema.
+Versioned projection rebuilds start with Cassie and a Fitz area or realm source with native
+pattern metadata. Changing a registered projection version builds its new schema from committed
+events. During replay, a query for the new schema receives a retryable unavailable result. The
+previous generation can serve hosts that understand its schema until activation.
+[Portia #406](https://github.com/cntryl/portia/issues/406)
 
 Portia already runs work against an independent checkpoint when given a rebuild ID. Cassie
 commits the rows and checkpoint together. The application can manually select a generation today.
-The missing pieces are generation-aware schema preparation, durable activation, and query
-routing for the requested version. [Projection storage contract](projectors-and-reactors.md#storage-implementations) ·
+Automatic activation adds application-owned schema preparation, a durable activation record, and
+query routing for the requested version. [Projection storage contract](projectors-and-reactors.md#storage-implementations) ·
 [Cassie projection contract](cassie-projections.md#supported-boundary)
 
 ## Registration and ownership
 
 Register one stable projection name, its desired version, its source pattern and scope, and
-an application-owned schema and repository binding for that version. The application opts in
-to activation when replay reaches its recorded target. Keep the stable workload name across
-deployments and derive the candidate's `CheckpointIdentity.RebuildId` from the version. A different version
-selects a separate checkpoint and physical read-model objects for that projection. The provider
-binding supplies the native schema and queries. One set of physical objects must belong to one
-projection generation. Shared reference tables remain outside the lifecycle.
+an application-owned schema and repository binding for that version. Set
+`options.Processing = options.Processing with { Version = AccountsVersion }` in
+`AddProjector`. Pass the same version, a stable physical binding name, and an idempotent schema
+preparation callback to the versioned `CassieProjectionRepository` constructor. Keep the
+workload name across deployments. Portia derives the checkpoint generation from the declared
+version and claims each physical binding for one generation. The application supplies the
+physical table names, DDL, and queries. Give each version its own tables and keep shared
+reference tables outside the lifecycle.
 
-Use the existing workload ownership mechanism to schedule candidate work. Persist schema
-preparation once per physical projection binding and version, and track replay and activation
+Open a ready read using `OpenVersionedReadAsync(pattern, ct)` and propagate its unavailable
+result. Use `GetVersionedProjectionKey(pattern)` in application query predicates and
+`CurrentProjectionKey` in writes. Tenants can share the physical tables with independent
+keys, readiness records, and checkpoints. Readiness makes the schema safe to query. Use the
+normal projection freshness contract when the caller also needs a sufficiently recent result.
+
+The workload coordinator schedules candidate work. Cassie persists one schema preparation
+receipt per physical binding and version, and tracks replay and activation
 separately for each bound source and tenant. Tenant workloads that share generation tables wait
 on the same preparation receipt and keep independent checkpoints and row scopes. The rollout
 replaces old workers so they surrender their workload ownership. Old readers can still use the
 prior generation while its state lags.
 
-A backend preflight must prove that a stale worker loses its authority at the commit boundary.
-A current lease is useful for scheduling and cancellation, while Cassie has to enforce the
-transaction's generation and ownership condition in the same commit as the changed rows and
-checkpoint. A worker configured for a superseded version cannot reactivate that version.
+Cassie checks the requested generation and owner fence in the same transaction as the changed
+rows and checkpoint. A replacement advances the fence before replay. The previous worker loses
+authority for its staged writes and activation. Only increasing version requests can replace
+the current candidate. To return to an earlier schema shape, register it under a newer version.
 
 ## Prepare, replay, and activate
 

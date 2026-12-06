@@ -27,7 +27,7 @@ public sealed record WorkloadRegistration
         if (!descriptor.SupportsRebuild &&
             // Asked of the descriptor rather than tested against a known descriptor type, so a
             // component kind added later answers for itself instead of silently gaining rebuilds.
-            options.Processing.RebuildId is not null)
+            options.Processing.GenerationId is not null)
         {
             throw new ArgumentException("Reactors do not support projection rebuild generations.", nameof(configure));
         }

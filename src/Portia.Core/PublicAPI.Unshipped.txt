@@ -1,1 +1,3 @@
 #nullable enable
+Cntryl.Portia.ProjectionRunOptions.Version.get -> long?
+Cntryl.Portia.ProjectionRunOptions.Version.init -> void

@@ -1,4 +1,6 @@
 using System.Runtime.ExceptionServices;
+using System.Security.Cryptography;
+using System.Text;
 using Cntryl.Cassie;
 using Cntryl.Cassie.Connection;
 
@@ -10,6 +12,7 @@ public sealed class CassieProjectionDatabase : IDisposable
 {
     readonly SemaphoreSlim _initialization = new(1, 1);
     bool _initialized;
+    bool _versionsInitialized;
     bool _disposed;
 
     /// <summary>Creates a shared projection database.</summary>
@@ -38,6 +41,9 @@ public sealed class CassieProjectionDatabase : IDisposable
         DataSource = dataSource;
         WritePolicy = writePolicy;
         CheckpointTable = "\"" + checkpointTable + "\"";
+        var namespaceHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(checkpointTable)))[..32];
+        VersionTable = "\"portia_versions_" + namespaceHash + "\"";
+        SchemaTable = "\"portia_schemas_" + namespaceHash + "\"";
     }
 
     /// <summary>Gets the borrowed native Cassie data source.</summary>
@@ -47,6 +53,36 @@ public sealed class CassieProjectionDatabase : IDisposable
     public CassieProjectionWritePolicy WritePolicy { get; }
 
     internal string CheckpointTable { get; }
+    internal string VersionTable { get; }
+    internal string SchemaTable { get; }
+
+    internal async ValueTask InitializeVersionsAsync(CancellationToken ct)
+    {
+        await InitializeAsync(ct).ConfigureAwait(false);
+        await _initialization.WaitAsync(ct).ConfigureAwait(false);
+
+        try
+        {
+            if (_versionsInitialized)
+                return;
+
+            await using var connection = await DataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var command = connection.CreateCommand();
+            command.CommandText = $"CREATE TABLE IF NOT EXISTS {VersionTable} "
+                + "(identity TEXT PRIMARY KEY, requested BIGINT NOT NULL, binding TEXT NOT NULL, "
+                + "active BIGINT NOT NULL, active_binding TEXT NOT NULL, target TEXT NOT NULL, "
+                + "owner TEXT NOT NULL, fence BIGINT NOT NULL, write_count BIGINT NOT NULL, reached BOOLEAN NOT NULL)";
+            _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            command.CommandText = $"CREATE TABLE IF NOT EXISTS {SchemaTable} "
+                + "(identity TEXT PRIMARY KEY, component TEXT NOT NULL, version BIGINT NOT NULL, ready BOOLEAN NOT NULL)";
+            _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            _versionsInitialized = true;
+        }
+        finally
+        {
+            _initialization.Release();
+        }
+    }
 
     /// <summary>Creates the metadata table once and verifies that an existing table can hold Portia's metadata.</summary>
     /// <param name="ct">Cancels initialization or waiting for another initializer.</param>

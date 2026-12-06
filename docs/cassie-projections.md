@@ -275,6 +275,10 @@ recreation, and hosted retry and permanent-failure handling. See
 [the integration test setup](../CONTRIBUTING.md) to run them.
 
 Rebuild IDs select isolated data and checkpoints; query code can explicitly address a candidate
-identity to preview it. Automatic generation promotion, read-your-writes fences, crash/restart
-durability, and graph, time-series, and vector index visibility remain separate delivery gates.
+identity to preview it. Read-your-writes fences, crash/restart durability, and graph, time-series,
+and vector index visibility remain separate delivery gates.
 Ordinary queries read committed projection data and are eventually consistent with Fitz.
+
+For an automatically rebuilt schema, use the versioned repository constructor and set
+`ProjectionRunOptions.Version` on the workload. The application supplies the generation's
+schema and routes queries through its readiness check. See [versioned rebuilds](projection-rebuild-design.md).

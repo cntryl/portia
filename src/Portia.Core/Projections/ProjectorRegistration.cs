@@ -62,7 +62,7 @@ public sealed class ProjectorRegistration : IWorkloadDescriptor
     {
         var component = _resolve(services);
         return ProcessorCheckpoints.LoadAsync(component.Store,
-            new CheckpointIdentity(component.Name, component.Pattern, options.RebuildId), ct);
+            new CheckpointIdentity(component.Name, component.Pattern, options.GenerationId), ct);
     }
 
     async ValueTask<ProjectionPassResult> IWorkloadDescriptor.RunPass(
@@ -76,7 +76,7 @@ public sealed class ProjectorRegistration : IWorkloadDescriptor
         var projector = _resolve(services);
         WorkloadBinding.Apply(services, projector.BindWorkload);
         checkpoint ??= await ProcessorCheckpoints.LoadAsync(projector.Store,
-            new CheckpointIdentity(projector.Name, projector.Pattern, options.RebuildId), ct).ConfigureAwait(false);
+            new CheckpointIdentity(projector.Name, projector.Pattern, options.GenerationId), ct).ConfigureAwait(false);
         return await services.GetRequiredService<ProjectorRunner>().RunPassAsync(
                 services.GetService<OperationalExecution>()?.Session, projector, checkpoint.Value, options, ct)
             .ConfigureAwait(false);

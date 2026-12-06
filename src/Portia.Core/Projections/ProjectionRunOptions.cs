@@ -23,6 +23,13 @@ public sealed record ProjectionRunOptions
     /// </summary>
     public string? RebuildId { get; init; }
 
+    /// <summary>Automatically prepares, replays, and activates this positive version using a versioned store.</summary>
+    public long? Version { get; init; }
+
+    internal string? GenerationId => Version is { } version ? CheckpointIdentity.VersionId(version) : RebuildId;
+
+    internal ProjectionVersionOwner? VersionOwner { get; init; }
+
     /// <summary>Rejects invalid batching and generation settings before work starts.</summary>
     /// <exception cref="ArgumentException"><see cref="RebuildId" /> is present but blank or contains NUL or malformed UTF-16 text.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -30,9 +37,17 @@ public sealed record ProjectionRunOptions
     /// </exception>
     public void Validate()
     {
+        if (Version is <= 0 || Version is not null && RebuildId is not null)
+        {
+            throw new ArgumentException("Select a positive projection version or a manual rebuild ID.", nameof(Version));
+        }
+
         if (RebuildId is not null)
         {
             _ = IdentityText.Require(RebuildId, nameof(RebuildId));
+
+            if (RebuildId.StartsWith("version:", StringComparison.Ordinal))
+                throw new ArgumentException("Manual rebuild IDs cannot use the automatic version prefix.", nameof(RebuildId));
         }
 
         if (MaxBatchSize <= 0)

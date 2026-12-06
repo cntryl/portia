@@ -18,7 +18,8 @@ namespace Cntryl.Portia;
 ///     opened by this repository to be disposed. Each repository serves one explicitly named projector,
 ///     and each batch has an independent tenant, pattern, and generation key.
 /// </remarks>
-public abstract class CassieProjectionRepository : IProjectionStore, IProjectorBoundStore, IAsyncDisposable
+public abstract partial class CassieProjectionRepository : IProjectionStore, IProjectorBoundStore, IAsyncDisposable,
+    IVersionedProjectionStore
 {
     readonly CassieProjectionDatabase _database;
     readonly string _componentName;
@@ -93,7 +94,15 @@ public abstract class CassieProjectionRepository : IProjectionStore, IProjectorB
     /// <param name="ct">Cancels opening the read's connection.</param>
     /// <returns>The read, which the query method must dispose before a batch can begin.</returns>
     /// <exception cref="NotSupportedException">This repository has a projection batch open; read through <see cref="CreateCommand" />.</exception>
-    protected async ValueTask<CassieProjectionReadSession> OpenReadAsync(CancellationToken ct = default)
+    protected ValueTask<CassieProjectionReadSession> OpenReadAsync(CancellationToken ct = default)
+    {
+        if (_version is not null)
+            throw new InvalidOperationException("Use OpenVersionedReadAsync for a versioned projection.");
+
+        return OpenReadCoreAsync(ct);
+    }
+
+    async ValueTask<CassieProjectionReadSession> OpenReadCoreAsync(CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var lease = _activity.EnterRead();
@@ -134,7 +143,7 @@ public abstract class CassieProjectionRepository : IProjectionStore, IProjectorB
     )
     {
         var key = GetProjectionKey(identity);
-        await using var read = await OpenReadAsync(ct).ConfigureAwait(false);
+        await using var read = await OpenReadCoreAsync(ct).ConfigureAwait(false);
         await using var command =
             read.CreateCommand($"SELECT cursor FROM {_database.CheckpointTable} WHERE identity = @identity");
         _ = command.Parameters.Add(new CassieParameter { ParameterName = "identity", Value = key });
@@ -159,6 +168,10 @@ public abstract class CassieProjectionRepository : IProjectionStore, IProjectorB
         ArgumentNullException.ThrowIfNull(context);
         ObjectDisposedException.ThrowIf(_disposed, this);
         var key = GetProjectionKey(context.Identity);
+
+        if (_version is not null && _versionState?.Identity != context.Identity)
+            throw new InvalidOperationException("Prepare the configured Cassie projection version before starting a batch.");
+
         await _activity.EnterBatchAsync(ct).ConfigureAwait(false);
         CassieConnection? connection = null;
         CassieTransaction? transaction = null;
@@ -374,6 +387,7 @@ public abstract class CassieProjectionRepository : IProjectionStore, IProjectorB
 
             try
             {
+                await owner.FenceVersionWriteAsync(Connection, Transaction, checkpoint, ct).ConfigureAwait(false);
                 await using var command = Command(Connection, Transaction,
                     $"UPDATE {owner._database.CheckpointTable} SET cursor = @cursor, revision = revision + 1 WHERE identity = @identity AND revision = @revision",
                     ("cursor", checkpoint.Cursor.Value ?? ""), ("identity", key), ("revision", revision));

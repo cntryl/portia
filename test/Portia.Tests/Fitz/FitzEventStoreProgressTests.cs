@@ -6,6 +6,44 @@ namespace Cntryl.Portia;
 /// <summary>Verifies bounded source-progress observations without replaying business payloads.</summary>
 public sealed class FitzEventStoreProgressTests
 {
+    /// <summary>The retained record count can be zero while a rebuild still has required source positions.</summary>
+    [Theory]
+    [InlineData(0UL)]
+    [InlineData(7UL)]
+    public async Task ShouldUseAllocatedSourceEndGivenNoRetainedRecords(ulong head)
+    {
+        // Arrange
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders");
+        var metadata = new StreamMetadata(0, 0, 0) { Scope = StreamMetadataScope.Area, NextOffset = head };
+        var client = new ProgressClient(Page(true), metadata);
+        IProjectionRebuildSource source = Store(client);
+
+        // Act
+        var target = await source.CaptureRebuildTargetAsync(pattern, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(head == 0 ? EventCursor.Start : Cursor(pattern, head), target);
+        Assert.Equal(pattern.ToString(), Assert.Single(client.MetadataRoutes));
+        Assert.Empty(client.Reads);
+    }
+
+    /// <summary>Metadata without a durable source end cannot qualify an empty rebuild.</summary>
+    [Fact]
+    public async Task ShouldRejectRebuildGivenBrokerWithoutPatternMetadata()
+    {
+        // Arrange
+        var client = new ProgressClient(Page(true));
+        IProjectionRebuildSource source = Store(client);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => source.CaptureRebuildTargetAsync(
+            EventStreamPattern.ForPattern("tenant", "orders"), TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        Assert.IsType<NotSupportedException>(error);
+        Assert.Empty(client.Reads);
+    }
+
     /// <summary>A source evidence check requests one physical record, even when more records follow.</summary>
     [Fact]
     public async Task ShouldRequestOneRecordGivenSourceEvidenceLookup()

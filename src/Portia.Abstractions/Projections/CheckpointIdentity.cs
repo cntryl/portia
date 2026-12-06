@@ -36,4 +36,7 @@ public sealed record CheckpointIdentity
 
     /// <summary>Gets the rebuild generation, or null for live processing.</summary>
     public string? RebuildId { get; }
+
+    internal static string VersionId(long version) =>
+        "version:" + version.ToString(System.Globalization.CultureInfo.InvariantCulture);
 }

@@ -8,7 +8,8 @@ namespace Cntryl.Portia;
 /// <summary>
 ///     Persists aggregate event histories in Fitz streams.
 /// </summary>
-public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainEventProgressReader, IDomainEventCursorComparer
+public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainEventProgressReader, IDomainEventCursorComparer,
+    IProjectionRebuildSource
 {
     const ulong ReadPageSize = 1024;
     const ulong ProgressReadByteBudget = 256 * 1024;
@@ -201,6 +202,23 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             throw new ArgumentException("Bind the source pattern's tenant before comparing cursors.", nameof(pattern));
 
         return FitzEventCursor.Decode(left, pattern.ToString()).CompareTo(FitzEventCursor.Decode(right, pattern.ToString()));
+    }
+
+    async ValueTask<EventCursor> IProjectionRebuildSource.CaptureRebuildTargetAsync(
+        EventStreamPattern pattern,
+        CancellationToken ct
+    )
+    {
+        if (pattern.IsTenantTemplate || pattern.Scope == EventStreamPatternScope.Resource)
+            throw new NotSupportedException("Versioned projection replay requires a bound Fitz realm or area pattern.");
+
+        var metadata = await _streams.MetadataAsync(pattern.ToString(), ct).ConfigureAwait(false);
+
+        // The native counter includes expired positions. A fallback tail can make a lost history look empty.
+        if (!TryGetPatternHead(metadata, pattern, out var head))
+            throw new NotSupportedException("Versioned projection replay requires Fitz pattern metadata.");
+
+        return head == 0 ? EventCursor.Start : Cursor(pattern, head);
     }
 
     /// <inheritdoc />
