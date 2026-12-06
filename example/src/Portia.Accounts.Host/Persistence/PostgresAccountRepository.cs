@@ -1,5 +1,7 @@
+using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
+using System.Linq;
 using Npgsql;
 
 namespace Portia.Accounts.Host.Persistence;
@@ -166,6 +168,67 @@ public sealed class PostgresAccountRepository(DbDataSource source)
             """, [("pattern", pattern), ("generation", generation), ("account", account.AccountId.ToGuid()),
                 ("balance", account.BalanceCents), ("history", JsonSerializer.Serialize(history, AccountsJsonContext.Default.AccountProjectionHistory))],
             ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public ValueTask<Dictionary<Uuid, AccountProjectionEntry>> LoadBatchAsync(IReadOnlySet<Uuid> accountIds, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(accountIds.Count, IAccountProjectionRepository.MaxBatchSize);
+        var identity = BatchIdentity;
+        return QueryBatchAsync("""
+            SELECT balance.account_id, balance.balance_cents, history.history
+            FROM account_ledger_balance AS balance
+            JOIN account_ledger_history AS history USING (pattern, generation, account_id)
+            WHERE balance.pattern = @pattern AND balance.generation = @generation AND balance.account_id = ANY(@accounts)
+            """, [("pattern", identity.Pattern.ToString()), ("generation", identity.RebuildId ?? ""),
+                ("accounts", accountIds.Select(static id => id.ToGuid()).ToArray())],
+            async (reader, token) =>
+            {
+                var loaded = new Dictionary<Uuid, AccountProjectionEntry>(accountIds.Count);
+
+                while (await reader.ReadAsync(token).ConfigureAwait(false))
+                {
+                    var id = Uuid.FromGuid(reader.GetGuid(0));
+
+                    if (DecodeHistory(reader.GetString(2)) is { } history)
+                        loaded.Add(id, new AccountProjectionEntry(new AccountReadModel(id, reader.GetDecimal(1)), history));
+                }
+
+                return loaded;
+            }, ct);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask SaveBatchAsync(IReadOnlyCollection<AccountProjectionEntry> updates, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(updates.Count, IAccountProjectionRepository.MaxBatchSize);
+        var identity = BatchIdentity;
+        var accounts = new Guid[updates.Count];
+        var balances = new decimal[updates.Count];
+        var histories = new string[updates.Count];
+        var index = 0;
+
+        foreach (var entry in updates)
+        {
+            accounts[index] = entry.Balance.AccountId.ToGuid();
+            balances[index] = entry.Balance.BalanceCents;
+            histories[index] = JsonSerializer.Serialize(entry.History, AccountsJsonContext.Default.AccountProjectionHistory);
+            index++;
+        }
+
+        _ = await ExecuteBatchAsync("""
+            WITH staged AS (
+                SELECT * FROM unnest(@accounts, @balances, @histories) AS model(account_id, balance_cents, history)
+            ), upsert_balances AS (
+                INSERT INTO account_ledger_balance (pattern, generation, account_id, balance_cents)
+                SELECT @pattern, @generation, account_id, balance_cents FROM staged
+                ON CONFLICT (pattern, generation, account_id) DO UPDATE SET balance_cents = EXCLUDED.balance_cents
+            )
+            INSERT INTO account_ledger_history (pattern, generation, account_id, history)
+            SELECT @pattern, @generation, account_id, history FROM staged
+            ON CONFLICT (pattern, generation, account_id) DO UPDATE SET history = EXCLUDED.history
+            """, [("pattern", identity.Pattern.ToString()), ("generation", identity.RebuildId ?? ""), ("accounts", accounts),
+                ("balances", balances), ("histories", histories)], ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />

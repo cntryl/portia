@@ -300,6 +300,12 @@ public sealed class PostgresProjectionTests
         public ValueTask SaveAsync(AccountReadModel account, AccountProjectionHistory history, CancellationToken ct) =>
             inner.SaveAsync(account, history, ct);
 
+        public ValueTask<Dictionary<Uuid, AccountProjectionEntry>> LoadBatchAsync(IReadOnlySet<Uuid> accountIds, CancellationToken ct) =>
+            inner.LoadBatchAsync(accountIds, ct);
+
+        public ValueTask SaveBatchAsync(IReadOnlyCollection<AccountProjectionEntry> updates, CancellationToken ct) =>
+            inner.SaveBatchAsync(updates, ct);
+
         public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(CheckpointIdentity identity, CancellationToken ct = default) =>
             inner.LoadCheckpointAsync(identity, ct);
 

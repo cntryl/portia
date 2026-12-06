@@ -8,4 +8,5 @@ namespace Portia.Accounts.Host.Persistence;
 [JsonSerializable(typeof(AccountReadModel))]
 [JsonSerializable(typeof(DomainEventPosition))]
 [JsonSerializable(typeof(AccountProjectionHistory))]
+[JsonSerializable(typeof(AccountProjectionEntry))]
 public sealed partial class AccountsJsonContext : JsonSerializerContext;

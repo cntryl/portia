@@ -1,6 +1,9 @@
 using System.Collections.Generic;
+using System.Text.Json;
+using Cntryl.Fitz;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Portia.Accounts.Common.Features.Accounts.Queries;
 using Portia.Accounts.Common.Features.Transactions.Commands;
 using Portia.Accounts.Common.Features.Transactions.Events;
 using Portia.Accounts.Core.Features.Accounts.Aggregates;
@@ -15,6 +18,50 @@ namespace Portia.Accounts.Integration.Tests;
 [Trait("Category", "DockerIntegration")]
 public sealed class AccountRepositoryTests(FitzTestFixture fitz)
 {
+    /// <summary>A previous projection generation must rebuild before it serves or advances.</summary>
+    [Fact]
+    public async Task ShouldRequireRebuildGivenLegacyCheckpointEvidenceWithCurrentSource()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var tenant = new TenantId("north");
+        var account = Uuid.CreateVersion4();
+        await using var app = await CreateApplicationAsync(tenant, ct);
+        Assert.True((await app.SendAsync(new OpenAccount(tenant, account), RequestActor.System, ct)).IsSuccess);
+        await app.RunUntilIdleAsync([tenant], ct);
+        var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
+            EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea));
+        var repository = app.Services.GetRequiredService<FitzAccountRepository>();
+        var before = (await repository.ReadAsync(identity, account, ct)).Value;
+        var legacy = new LegacyProjection(app.Services.GetRequiredService<IFitzClientAccessor>().Client.Kv);
+        await using (var batch = await legacy.BeginAsync(new ProjectionBatchContext(identity, before.Checkpoint), ct))
+        {
+            await legacy.StageAsync(before.Source!, ct);
+            await batch.CommitAsync(before.Checkpoint, ct);
+        }
+
+        Assert.True((await app.SendAsync(new DepositFunds(tenant, account, 125, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
+
+        // Act
+        var read = await app.SendAsync(new GetAccount(tenant, account), RequestActor.System, ct);
+        var error = await Record.ExceptionAsync(() => app.RunUntilIdleAsync([tenant], ct).AsTask());
+
+        // Assert
+        Assert.Equal(RequestErrorKind.Unavailable, read.Error?.Kind);
+        Assert.Contains("rebuild", read.Error?.Message, StringComparison.OrdinalIgnoreCase);
+        var failure = Assert.IsType<ProcessorFailureException>(error);
+        Assert.Equal(ProcessorFailureStage.Reading, failure.Stage);
+        Assert.Contains("rebuild", failure.InnerException?.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(before.Checkpoint, await repository.LoadCheckpointAsync(identity, ct));
+    }
+
+    sealed class LegacyProjection(IKvClient client)
+        : FitzKvProjectionStore(client, "kv://portia/accounts/read-model", AccountsPortiaExtensions.ProjectorName)
+    {
+        public ValueTask StageAsync(DomainEventPosition source, CancellationToken ct) => WriteBatchValueAsync("source"u8.ToArray(),
+            JsonSerializer.SerializeToUtf8Bytes(source, AccountsJsonContext.Default.DomainEventPosition), ct);
+    }
+
     /// <summary>Projection writes use the repository that owns the checkpoint.</summary>
     [Fact]
     public async Task ShouldCommitBalanceGivenAnUnrelatedWriterRegistration()
@@ -50,6 +97,12 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
 
         public ValueTask SaveAsync(AccountReadModel account, AccountProjectionHistory history, CancellationToken ct) =>
             ValueTask.CompletedTask;
+
+        public ValueTask<Dictionary<Uuid, AccountProjectionEntry>> LoadBatchAsync(IReadOnlySet<Uuid> accountIds, CancellationToken ct) =>
+            throw new InvalidOperationException("Only the registered projection store can load this batch.");
+
+        public ValueTask SaveBatchAsync(IReadOnlyCollection<AccountProjectionEntry> updates, CancellationToken ct) =>
+            throw new InvalidOperationException("Only the registered projection store can save this batch.");
     }
 
     /// <summary>Reads the projection after a deposit updates the previously committed balance.</summary>
