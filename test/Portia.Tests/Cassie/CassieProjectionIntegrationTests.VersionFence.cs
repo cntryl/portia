@@ -175,7 +175,7 @@ public sealed partial class CassieProjectionIntegrationTests
         }
     }
 
-    /// <summary>Recovery activates an already-committed candidate without applying its target event again.</summary>
+    /// <summary>Recovery activates a committed candidate after losing the batch reply.</summary>
     [Fact]
     public async Task ShouldRecoverCommittedReplayGivenInterruptedActivation()
     {
@@ -188,32 +188,36 @@ public sealed partial class CassieProjectionIntegrationTests
         var pattern = EventStreamPattern.ForPattern("projection-activation-" + Uuid.CreateVersion4(), "accounts");
         await events.AppendAsync(new EventStreamAddress(pattern.Realm, "accounts", "one"), 0,
             [DomainEventSeed.Attach(new ValueChanged(250), Uuid.CreateVersion4(), 1)], ct);
-        await using var initial = new VersionedAccountRepository(database, 2);
+        await using var initial = new VersionedAccountRepository(database, 2, loseBatchReply: true);
         var identity = new CheckpointIdentity("VersionedAccounts", pattern, CheckpointIdentity.VersionId(2));
-        await ((IVersionedProjectionStore)initial).PrepareVersionAsync(identity, 2, new ProjectionVersionOwner(), events, ct);
         var checkpoint = new ProjectionCheckpoint(await events.GetTailCursorAsync(pattern, ct));
-        await using (var batch = await initial.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), ct))
-        {
-            await initial.SetAsync(250, ct);
-            await batch.CommitAsync(checkpoint, ct);
-        }
-
+        var options = new ProjectionRunOptions { Version = 2 };
+        var runner = new ProjectorRunner(events);
         await using var recovered = new VersionedAccountRepository(database, 2);
         var repeatedWrites = 0;
-        var projector = ProjectorDispatch<VersionedAccountProjector>.Create(
-            new VersionedAccountProjector(recovered, () => repeatedWrites++), recovered, identity.ComponentName, pattern);
+        var initialProjector = Bind(initial);
+        var recoveredProjector = Bind(recovered, () => repeatedWrites++);
 
         // Act
+        var lostReply = await Record.ExceptionAsync(() =>
+            runner.RunAsync(initialProjector, ProjectionCheckpoint.Start, options, ct).AsTask());
         var before = await recovered.ReadAsync(pattern, ct);
-        var resumed = await new ProjectorRunner(events).RunAsync(projector,
-            await recovered.LoadCheckpointAsync(identity, ct), new ProjectionRunOptions { Version = 2 }, ct);
+        var resumed = await runner.RunAsync(recoveredProjector, await recovered.LoadCheckpointAsync(identity, ct),
+            options, ct);
         var after = await recovered.ReadAsync(pattern, ct);
 
         // Assert
+        var failure = Assert.IsType<ProcessorFailureException>(lostReply);
+        Assert.True(failure.CommitOutcomeUnknown);
+        Assert.Equal(ProcessorFailureStage.Committing, failure.Stage);
         Assert.Equal(RequestErrorKind.Unavailable, Assert.IsType<RequestError>(before.Error).Kind);
         Assert.Equal(checkpoint, resumed);
         Assert.Equal(250L, after.Value);
         Assert.Equal(0, repeatedWrites);
+
+        Projector Bind(VersionedAccountRepository store, Action? onWrite = null) =>
+            ProjectorDispatch<VersionedAccountProjector>.Create(new VersionedAccountProjector(store, onWrite),
+                store, identity.ComponentName, pattern);
     }
 
     /// <summary>The transaction that stages rows cannot publish them after losing its generation fence.</summary>
@@ -273,13 +277,20 @@ public sealed partial class CassieProjectionIntegrationTests
     internal sealed class VersionedAccountRepository(
         Database database,
         int version,
-        Func<CancellationToken, ValueTask>? beforeSchema = null
+        Func<CancellationToken, ValueTask>? beforeSchema = null,
+        bool loseBatchReply = false
     )
         : CassieProjectionRepository(database.Persistence, "VersionedAccounts", version,
             database.Accounts + "_v" + version,
-            (connection, ct) => PrepareAsync(database, version, connection, beforeSchema, ct))
+            (connection, ct) => PrepareAsync(database, version, connection, beforeSchema, ct)), IProjectionStore
     {
         string Table => database.Accounts + "_v" + version;
+
+        async ValueTask<IProjectionBatch> IProjectionStore.BeginAsync(ProjectionBatchContext context, CancellationToken ct)
+        {
+            var batch = await base.BeginAsync(context, ct);
+            return loseBatchReply ? new LostReplyBatch(batch) : batch;
+        }
 
         public async ValueTask SetAsync(long amount, CancellationToken ct)
         {
@@ -324,5 +335,18 @@ public sealed partial class CassieProjectionIntegrationTests
                     : "(identity TEXT PRIMARY KEY, balance BIGINT NOT NULL, rewards BIGINT NOT NULL DEFAULT 0)");
             _ = await command.ExecuteNonQueryAsync(ct);
         }
+    }
+
+    sealed class LostReplyBatch(IProjectionBatch native) : IProjectionBatch, IProjectionCommitEvidence
+    {
+        public ProjectionCommitOutcome CommitOutcome => ProjectionCommitOutcome.Unconfirmed;
+
+        public async ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
+        {
+            await native.CommitAsync(checkpoint, ct);
+            throw new IOException("The caller did not receive the projection commit acknowledgement.");
+        }
+
+        public ValueTask DisposeAsync() => native.DisposeAsync();
     }
 }
