@@ -80,6 +80,37 @@ unavailable before issuing an incompatible query is part of the store binding. R
 preceding generation in the first implementation so an in-flight reader cannot lose its tables.
 Retirement requires an explicit policy and proof that readers and writers have drained.
 
+## Proposal for retiring a generation
+
+The deployment owner chooses when a binding can be retired. An application supplies the exact
+physical tables it owns exclusively and identifies the component, version, and binding from the
+schema receipt. A checkpoint identity change alone supplies no evidence about who still uses
+those tables. For a binding shared across tenants, retirement needs drain evidence for every
+tenant using the binding.
+
+The existing activation fence prevents a superseded writer from committing. An old reader
+that opened before activation can still issue SQL after activation. A later read for that old
+version returns retryable unavailable. The real-provider activation test keeps one old read
+open across the version change and verifies both outcomes.
+
+Use these requirements to decide the retirement policy:
+
+- For retirement after activation, retain the old binding while any admitted readers can still
+  use it. Start retirement only after the replacement has proved replay and the deployment
+  owner has fenced old writes, closed read admission, and proved drain across replicas.
+- A deployment that needs to drop before replay must explicitly quiesce the affected read and
+  write paths. The owner proves drain and exclusive ownership before deleting the binding. Serve
+  retryable unavailability for the rebuilding projection until activation succeeds.
+- Record the chosen binding and ownership revision durably before issuing DDL. An interrupted
+  retirement retries the same idempotent operation after reloading the receipt. Reject stale
+  ownership and keep retirement scoped to the declared binding and its progress.
+- Exercise a lost response, a stale worker, an admitted reader, and an unrelated model with
+  the same test database. The unrelated model keeps its rows and checkpoint through the
+  retirement and replay.
+
+[Portia retirement issue](https://github.com/cntryl/portia/issues/435) ·
+[Coco deployment requirement](https://github.com/Comfort-Connect/coco-platform-core/issues/1145)
+
 ## Prove the first delivery
 
 1. Use real Cassie and the Fitz event reader. Populate one projection at version 1 and another
