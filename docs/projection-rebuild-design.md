@@ -101,9 +101,11 @@ Use these requirements to decide the retirement policy:
 - A deployment that needs to drop before replay must explicitly quiesce the affected read and
   write paths. The owner proves drain and exclusive ownership before deleting the binding. Serve
   retryable unavailability for the rebuilding projection until activation succeeds.
-- Record the chosen binding and ownership revision durably before issuing DDL. An interrupted
-  retirement retries the same idempotent operation after reloading the receipt. Reject stale
-  ownership and keep retirement scoped to the declared binding and its progress.
+- Record the retired binding and ownership revision durably before issuing DDL, so a recovering
+  owner targets the same objects. Reconcile uncertain DDL by checking whether those objects
+  still exist. Record completion after confirming their removal, and keep the binding retired
+  when a worker restarts or a deployment returns to an earlier shape under a new version.
+  Reject stale ownership and keep retirement scoped to the declared binding and its progress.
 - Exercise a lost response, a stale worker, an admitted reader, and an unrelated model with
   the same test database. The unrelated model keeps its rows and checkpoint through the
   retirement and replay.
