@@ -21,12 +21,12 @@ public sealed class ProjectedAggregateRevisionTests
         });
         var executor = app.Services.GetRequiredService<IAggregateExecutor>();
         var context = new RequestDispatchContext(RequestActor.System);
-        _ = await Execute(orderId, order => order.SetLineLabel(1, "First"));
+        Assert.True((await Execute(orderId, order => order.SetLineLabel(1, "First"))).IsSuccess);
         await app.RunUntilIdleAsync([], ct);
         var (_, originalRevision) = rows.Read(orderId, 1);
-        _ = await Execute(orderId, order => order.SetLineLabel(2, "Second"));
-        _ = await Execute(orderId, order => order.RecordInspection());
-        _ = await Execute(otherOrder, order => order.SetLineLabel(1, "Unrelated"));
+        Assert.True((await Execute(orderId, order => order.SetLineLabel(2, "Second"))).IsSuccess);
+        Assert.True((await Execute(orderId, order => order.RecordInspection())).IsSuccess);
+        Assert.True((await Execute(otherOrder, order => order.SetLineLabel(1, "Unrelated"))).IsSuccess);
         await app.RunUntilIdleAsync([], ct);
         var (label, currentRevision) = rows.Read(orderId, 1);
 
@@ -42,18 +42,12 @@ public sealed class ProjectedAggregateRevisionTests
         Assert.Equal(useCurrentRevision, changed.IsSuccess);
         var saved = await app.Services.Aggregates().HydrateAsync(new RevisionOrder(orderId), ct);
         Assert.NotNull(saved);
+        Assert.Equal(useCurrentRevision ? "Updated" : "First", saved.Label(1));
+        Assert.Equal(useCurrentRevision ? 3UL : 2UL, saved.Version);
 
-        if (useCurrentRevision)
-        {
-            Assert.Equal("Updated", saved.Label(1));
-            Assert.Equal(3UL, saved.Version);
-        }
-        else
-        {
+        if (!useCurrentRevision)
             Assert.Equal(RequestErrorKind.Conflict, Assert.IsType<RequestError>(changed.Error).Kind);
-            Assert.Equal("First", saved.Label(1));
-            Assert.Equal(2UL, saved.Version);
-        }
+
 
         ValueTask<Result> Execute(Uuid id, Func<RevisionOrder, Result> decide) =>
             executor.ExecuteAsync(new RevisionOrder(id), order => AggregateOutcome.CommitOnSuccess(decide(order)),
@@ -105,6 +99,7 @@ sealed record OrderLinesInspected : DomainEvent;
 
 sealed class ProjectedOrderLines : InMemoryProjectionStore
 {
+    // This fixture records deterministic writes. A production store commits them with its checkpoint.
     readonly Dictionary<Uuid, ulong> _rootVersions = [];
     readonly Dictionary<(Uuid OrderId, int Line), string> _labels = [];
 
