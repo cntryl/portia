@@ -89,6 +89,28 @@ session UUID. An audit before the first raised event leaves aggregate loading ab
 
 ## Handle concurrent writes
 
+### Return the owning aggregate's revision
+
+If an application chooses the aggregate's state-event version as its write token, capture
+`context.Trigger.Metadata.AggregateVersion` from the root's state-changing events. The
+projector's `context.Source.Stream` identifies the concrete source. Track the latest revision
+for that root within the selected tenant and projection, and return it along with child rows.
+A change to line 2 of an order can advance the order from revision 1 to 2 while line 1 stays
+unchanged. A response for line 1 still carries revision 2 because a write acts on the order.
+Keep the revision, rows, and projection checkpoint in the same batch, and read the row and
+its revision together. Audit records, physical offsets, and projection checkpoints serve
+other purposes and should not advance this token.
+
+Authorize the request, apply the application's exact-retry rules, and compare the supplied
+version with the hydrated aggregate inside the write operation. A projection can lag and the
+stream can advance after that comparison, so the aggregate decision and the event store's
+append check still apply. If the application exposes a business revision that advances on a
+specific subset of changes, project and validate that revision according to its own rules.
+[Runnable child-row example](../test/Portia.Tests/Testing/ProjectedAggregateRevisionTests.cs) ·
+[Request identity and retry](request-identities.md)
+
+### Resolve append conflicts and unknown commits
+
 Do not emit or save concurrently on one aggregate instance. An OCC conflict throws
 `EventStreamConcurrencyException`; Portia does not rerun business commands.
 Generated HTTP and MCP ingress treat that commit-time exception as a safe, transient conflict:
