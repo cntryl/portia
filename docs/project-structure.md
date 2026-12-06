@@ -117,6 +117,15 @@ withdrawal handler asks that repository for freshness. [Accounts ledger](getting
 
 ### Organize aggregate behavior
 
+When reviewing a consumer of event history, look at what it does with successive events.
+Hydration restores the owning aggregate and its child entities. A projector builds a read
+model and commits its progress with that model. A handler that folds those same facts to
+reconstruct the owner's state can arrive at a different decision as the owner changes.
+Use the owning aggregate for its decision and a projector for derived state. Inspecting
+one fact to verify a projection snapshot, or mapping committed facts to change notifications,
+does not reconstruct the owner's state. For a cross-aggregate workflow, the participant's
+committed outcome governs completion. [Validation authority](validation-authority.md)
+
 Start aggregate sizing decisions with the invariants and their owners. Extract an entity when it has
 its own identity and lifecycle and participates in an atomic rule with its root. Entity methods may
 propose facts about the entity's own lifecycle; the root decides whether those facts fit
