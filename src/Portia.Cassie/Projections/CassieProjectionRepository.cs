@@ -295,6 +295,9 @@ public abstract partial class CassieProjectionRepository : IProjectionStore, IPr
             throw new ArgumentException("Use this repository's registered projector name and a bound stream pattern.",
                 nameof(identity));
         }
+
+        if (_readPattern is not null && _readPattern != identity.Pattern)
+            throw new ArgumentException("Use the stream pattern bound to this repository.", nameof(identity));
     }
 
     static CassieCommand Command(

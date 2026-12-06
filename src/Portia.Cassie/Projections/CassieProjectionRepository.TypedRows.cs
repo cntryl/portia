@@ -4,6 +4,20 @@ namespace Cntryl.Portia;
 
 public abstract partial class CassieProjectionRepository
 {
+    /// <summary>Finds a row while the version configured for this repository is available.</summary>
+    /// <returns>The row when found, or a retryable failure if the model is being rebuilt.</returns>
+    protected ValueTask<Result<TRow?>> ReadVersionedRowAsync<TRow, TKey>(
+        CassieProjectionTable<TRow, TKey> table,
+        TKey key,
+        CancellationToken ct = default
+    ) where TRow : class where TKey : notnull
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        return ReadVersionedResultAsync<TRow?>(RequireReadPattern(), async (read, token) =>
+            Result<TRow?>.Success(await ReadRowAsync(read, table, read.VersionedIdentity!, key, token)
+                .ConfigureAwait(false)), ct);
+    }
+
     /// <summary>Inserts or replaces a typed row inside the active batch's projection scope.</summary>
     protected ValueTask UpsertRowAsync<TRow, TKey>(
         CassieProjectionTable<TRow, TKey> table,

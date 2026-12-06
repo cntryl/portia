@@ -139,7 +139,7 @@ sealed class PortiaWorkloadService(
             }
 
 
-            registration.Descriptor.Validate(scope.ServiceProvider, registration.Name);
+            registration.Descriptor.Validate(scope.ServiceProvider, registration.Name, registration.Processing);
         }
 
         return;

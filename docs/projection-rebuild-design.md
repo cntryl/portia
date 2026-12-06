@@ -8,17 +8,18 @@ store remains the source of truth throughout the rebuild.
 ## Register the model
 
 Use the same projector name, bound Fitz area or realm pattern, database, and owned table
-names across versions. Pass the desired version to the repository and set the same value
-on `ProjectionRunOptions.Version` when registering the projector. The initial version also
-builds the model from events. Stop any old code that accesses the tables outside this
-contract before adopting it for an existing model.
+names across versions. Declare the version on the repository and use that declaration in
+its base constructor. Register the workload with `AddCassieProjection` to take the name and
+version from the repository. Its preparation callback creates the schema during replay.
+The initial version also builds the model from events. Stop any old code that accesses the
+tables outside this contract before adopting it for an existing model.
 
 ```csharp
 public sealed class AccountBalances(CassieProjectionDatabase database)
-    : CassieProjectionRepository(database, ProjectorName, Version, ["account_balances"], CreateSchemaAsync)
+    : CassieProjectionRepository(database, ProjectionVersion, ["account_balances"], CreateSchemaAsync),
+        ICassieVersionedProjectionRepository
 {
-    public const string ProjectorName = "AccountBalances";
-    public const long Version = 2;
+    public static CassieProjectionVersion ProjectionVersion { get; } = new("AccountBalances", 2);
 
     static async ValueTask CreateSchemaAsync(CassieProjectionSchema schema, CancellationToken ct)
     {
@@ -31,6 +32,10 @@ public sealed class AccountBalances(CassieProjectionDatabase database)
         await command.ExecuteNonQueryAsync(ct);
     }
 }
+```
+
+```csharp
+portia.AddCassieProjection<AccountBalancesProjector, AccountBalances>(WorkloadScope.Global);
 ```
 
 Declare only tables this projector owns exclusively. One bound source owns the table set.

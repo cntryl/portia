@@ -2,6 +2,42 @@ namespace Cntryl.Portia;
 
 public sealed partial class CassieProjectionIntegrationTests
 {
+    /// <summary>Bound typed reads use the same version and scope for data and cursor validation.</summary>
+    [Fact]
+    public async Task ShouldReadTypedRowsGivenBoundVersionedRepository()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+        await using var client = await broker.CreateClientAsync();
+        var events = new FitzEventStore(client.Stream, TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueChanged>(1, "test.value.changed")));
+        var stream = new EventStreamAddress("typed-version-" + Uuid.CreateVersion4(), "accounts", "one");
+        var pattern = EventStreamPattern.ForPattern(stream.Realm, stream.Area);
+        var aggregate = Uuid.CreateVersion4();
+        var account = aggregate.ToGuid();
+        await events.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueChanged(500), aggregate, 1)], ct);
+        await using var repository = new VersionedTypedRepository(database, pattern);
+        var projector = ProjectorDispatch<TypedVersionProjector>.Create(
+            new TypedVersionProjector(repository), repository, "typed-accounts", pattern);
+        var runner = new ProjectorRunner(events);
+
+        // Act
+        var beforeActivation = await repository.FindAsync(account, ct);
+        _ = await runner.RunAsync(projector, ProjectionCheckpoint.Start,
+            new ProjectionRunOptions { Version = 1 }, ct);
+        var row = await repository.FindAsync(account, ct);
+        var page = await repository.PageAsync(cursor: null, ct);
+        var invalid = await repository.PageAsync(cursor: "%", ct);
+
+        // Assert
+        Assert.Equal(RequestErrorKind.Unavailable, beforeActivation.Error?.Kind);
+        Assert.Equal(500L, row.Map(value => value?.Amount).Value);
+        Assert.Equal(new VersionedTypedRow(account, 500), Assert.Single(page.Value.Rows));
+        Assert.Equal(RequestErrorKind.Validation, invalid.Error?.Kind);
+        Assert.Same(invalid.Error, invalid.Map(value => value.Rows).Error);
+    }
+
     /// <summary>Generated row commands commit with progress and scope every key.</summary>
     [Fact]
     public async Task ShouldCommitAndReadTypedRowsGivenSharedKeysAcrossProjectionScopes()
@@ -166,6 +202,39 @@ public sealed partial class CassieProjectionIntegrationTests
     }
 
     sealed record AccountRow(AccountKey Key, long Balance);
+
+    internal sealed record VersionedTypedRow(Guid Account, long Amount);
+
+    internal sealed class TypedVersionProjector(VersionedTypedRepository repository) : IProjectorHandler<ValueChanged>
+    {
+        public async ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)
+        {
+            await repository.SetAsync(new VersionedTypedRow(context.Trigger.Metadata.AggregateId.ToGuid(), context.Trigger.Value), ct);
+            return Result.Success;
+        }
+    }
+
+    internal sealed class VersionedTypedRepository(Database database, EventStreamPattern pattern)
+        : CassieProjectionRepository(database.Persistence, new CassieProjectionVersion("typed-accounts", 1),
+            [database.VersionedAccounts], (schema, ct) => Table(database.VersionedAccounts).CreateSchemaAsync(schema, ct),
+            readPattern: pattern)
+    {
+        readonly CassieProjectionTable<VersionedTypedRow, Guid> _table = Table(database.VersionedAccounts);
+
+        static CassieProjectionTable<VersionedTypedRow, Guid> Table(string tableName) => new(tableName,
+            [
+                new("account", CassieProjectionColumnType.Uuid, row => row.Account, key => key),
+                new("amount", CassieProjectionColumnType.BigInt, row => row.Amount)
+            ], reader => new VersionedTypedRow(reader.GetGuid(0), reader.GetInt64(1)));
+
+        internal ValueTask SetAsync(VersionedTypedRow row, CancellationToken ct) => UpsertRowAsync(_table, row, ct);
+
+        internal ValueTask<Result<VersionedTypedRow?>> FindAsync(Guid account, CancellationToken ct) =>
+            ReadVersionedRowAsync(_table, account, ct);
+
+        internal ValueTask<Result<CassieProjectionPage<VersionedTypedRow>>> PageAsync(string? cursor, CancellationToken ct) =>
+            ReadVersionedPageAsync(_table, new CassieProjectionPageOptions([new("account")], 10, cursor), ct);
+    }
 
     sealed class TypedAccountRepository(
         CassieProjectionDatabase database,

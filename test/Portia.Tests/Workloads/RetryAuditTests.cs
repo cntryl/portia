@@ -371,7 +371,7 @@ public sealed class RetryAuditTests
         internal int Runs => Volatile.Read(ref _runs);
         public void Bind(IServiceProvider services, WorkloadIdentity identity, string? componentName) { }
         public EventStreamPattern Pattern(IServiceProvider services) => Source;
-        public void Validate(IServiceProvider services, string componentName) { }
+        public void Validate(IServiceProvider services, string componentName, ProjectionRunOptions processing) { }
         public ValueTask<ProjectionCheckpoint> LoadCheckpoint(
             IServiceProvider services,
             ProjectionRunOptions options,

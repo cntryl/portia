@@ -581,7 +581,7 @@ public sealed class WorkloadJournalAcquisitionTests
 
         public EventStreamPattern Pattern(IServiceProvider services) => Source;
 
-        public void Validate(IServiceProvider services, string componentName)
+        public void Validate(IServiceProvider services, string componentName, ProjectionRunOptions processing)
         {
         }
 

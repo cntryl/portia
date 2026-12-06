@@ -1,3 +1,13 @@
 #nullable enable
+Cntryl.Portia.CassieProjectionRepository.CassieProjectionRepository(Cntryl.Portia.CassieProjectionDatabase! database, Cntryl.Portia.CassieProjectionVersion! version, System.Collections.Generic.IReadOnlyCollection<string!>! tables, System.Func<Cntryl.Portia.CassieProjectionSchema!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! prepareSchema, Cntryl.Portia.EventStreamPattern? readPattern = null) -> void
+Cntryl.Portia.CassieProjectionRepository.ReadVersionedPageAsync<TRow, TKey>(Cntryl.Portia.CassieProjectionTable<TRow!, TKey>! table, Cntryl.Portia.CassieProjectionPageOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.CassieProjectionPage<TRow!>!>>
+Cntryl.Portia.CassieProjectionRepository.ReadVersionedRowAsync<TRow, TKey>(Cntryl.Portia.CassieProjectionTable<TRow!, TKey>! table, TKey key, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<TRow?>>
+Cntryl.Portia.CassieProjectionVersion
+Cntryl.Portia.CassieProjectionVersion.CassieProjectionVersion(string! componentName, long version) -> void
+Cntryl.Portia.CassieProjectionVersion.ComponentName.get -> string!
+Cntryl.Portia.CassieProjectionVersion.Version.get -> long
+Cntryl.Portia.ICassieVersionedProjectionRepository
+static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassieProjection<TProjector, TRepository>(this Cntryl.Portia.PortiaBuilder! builder, Cntryl.Portia.WorkloadScope scope, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.ICassieVersionedProjectionRepository.ProjectionVersion.get -> Cntryl.Portia.CassieProjectionVersion!
 Cntryl.Portia.CassieProjectionPage<TRow>.CassieProjectionPage(System.Collections.Generic.IReadOnlyList<TRow>! rows, string? cursor, long? total) -> void
 Cntryl.Portia.CassieProjectionRepository.ReadPageAsync<TRow, TKey>(Cntryl.Portia.CassieProjectionReadSession! read, Cntryl.Portia.CassieProjectionTable<TRow!, TKey>! table, Cntryl.Portia.CheckpointIdentity! identity, Cntryl.Portia.CassieProjectionPageOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.CassieProjectionPage<TRow!>!>>

@@ -133,6 +133,16 @@ public readonly struct Result<T>
         ResultState.Uninitialized or _ => throw UninitializedResult.Exception()
     };
 
+    /// <summary>Maps a successful value while preserving the original failure.</summary>
+    /// <typeparam name="TOut">The mapped value type.</typeparam>
+    /// <param name="map">The transformation to apply on success.</param>
+    /// <returns>The mapped result.</returns>
+    public Result<TOut> Map<TOut>(Func<T, TOut> map)
+    {
+        ArgumentNullException.ThrowIfNull(map);
+        return IsSuccess ? Result<TOut>.Success(map(Value)) : Result<TOut>.Failure(Error);
+    }
+
     // CA1000 (no static members on generic types) is the wrong call for a Result<T> factory —
     // Result<T>.Success(value)/.Failure(error) at the call site is exactly the point of the
     // pattern (mirrors ErrorOr/FluentResults, which suppress the same rule for the same reason).

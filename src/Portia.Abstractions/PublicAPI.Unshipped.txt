@@ -4,3 +4,4 @@ Cntryl.Portia.IRequestPermissionAuthorizer<TRequest>.ResolveScopeAsync(Cntryl.Po
 Cntryl.Portia.IScopedPermissionEvaluator
 Cntryl.Portia.IScopedPermissionEvaluator.EvaluateAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.RequestPermissionCheck! permission, string! scopeId, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
 Cntryl.Portia.RequestPermissionPolicy<TRequest>.Select(TRequest request) -> System.Collections.Generic.IReadOnlyList<Cntryl.Portia.RequestPermissionCheck!>?
+Cntryl.Portia.Result<T>.Map<TOut>(System.Func<T, TOut>! map) -> Cntryl.Portia.Result<TOut>

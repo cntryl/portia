@@ -442,7 +442,7 @@ public sealed partial class CassieProjectionIntegrationTests
         Func<CancellationToken, ValueTask>? beforeSchema = null,
         bool loseBatchReply = false
     )
-        : CassieProjectionRepository(database.Persistence, "VersionedAccounts", version,
+        : CassieProjectionRepository(database.Persistence, new CassieProjectionVersion("VersionedAccounts", version),
             [database.VersionedAccounts],
             (schema, ct) => PrepareAsync(database, version, schema, beforeSchema, ct)), IProjectionStore
     {

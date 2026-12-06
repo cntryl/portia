@@ -48,10 +48,17 @@ public sealed class ProjectorRegistration : IWorkloadDescriptor
 
     EventStreamPattern IWorkloadDescriptor.Pattern(IServiceProvider services) => _resolve(services).Pattern;
 
-    void IWorkloadDescriptor.Validate(IServiceProvider services, string componentName)
+    void IWorkloadDescriptor.Validate(IServiceProvider services, string componentName, ProjectionRunOptions processing)
     {
-        if (_resolve(services).Store is IProjectorBoundStore store)
-            store.EnsureServes(componentName);
+        var store = _resolve(services).Store;
+
+        if (store is IProjectorBoundStore bound)
+            bound.EnsureServes(componentName);
+
+        if (store is IVersionedProjectionStore versioned)
+            versioned.ValidateVersion(processing.Version);
+        else if (processing.Version is not null)
+            throw new InvalidOperationException($"Projector '{componentName}' requires a store that supports version activation.");
     }
 
     ValueTask<ProjectionCheckpoint> IWorkloadDescriptor.LoadCheckpoint(
