@@ -55,6 +55,8 @@ public sealed class CassieProjectionPageOptions
 
         foreach (var (name, _) in Parameters)
         {
+            ArgumentException.ThrowIfNullOrWhiteSpace(name, nameof(parameters));
+
             if (!names.Add(name) || name.Equals("scope", StringComparison.OrdinalIgnoreCase) ||
                 name.StartsWith("page_", StringComparison.OrdinalIgnoreCase))
             {
