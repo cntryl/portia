@@ -30,8 +30,13 @@ public sealed partial class OperationalValidationAuthorityTests
             TimeProvider.System);
         await session.AcquireAsync(target, "reactor", new OperationalProcessingSettings(512, 4096, 3, 1, 1),
             ProjectionCheckpoint.Start, ct);
-        var reactor = new ReservationReactor(journal, repository);
+        var writer = new RecordingDecisionWriter(repository);
+        using var services = CreateApplication(events, writer);
+        using var scope = services.CreateScope();
+        var reactor = new ReservationReactor(journal, scope.ServiceProvider.GetRequiredService<IRequestBus>());
         reactor.BindWorkload(new WorkloadIdentity(target.Processor), target.Processor);
+        using var replayServices = CreateApplication(events);
+        using var replayScope = replayServices.CreateScope();
 
         // Act
         var advisory = await observer.ObserveAsync(identity, projectedCount, new ProjectionCheckpoint(stock.NextCursor),
@@ -46,7 +51,8 @@ public sealed partial class OperationalValidationAuthorityTests
         var checkpoint = await new ReactorRunner(events).RunAsync(session, reactor, ProjectionCheckpoint.Start, ct: ct);
         var resolved = (await repository.HydrateAsync(new Order(orderId), ct)).State;
         _ = await new ReactorRunner(events).RunAsync(
-            new ReservationReactor(new InMemoryProjectionCheckpointStore(), repository), ProjectionCheckpoint.Start, ct: ct);
+            new ReservationReactor(new InMemoryProjectionCheckpointStore(),
+                replayScope.ServiceProvider.GetRequiredService<IRequestBus>()), ProjectionCheckpoint.Start, ct: ct);
 
         // Assert
         Assert.Equal(ProjectionFreshnessStatus.CaughtUp, advisory.Freshness.Status);
@@ -57,6 +63,9 @@ public sealed partial class OperationalValidationAuthorityTests
         Assert.Null(session.State.Block);
         Assert.All(session.State.Attempts, a => Assert.Equal("committed", a.Outcome));
         Assert.Equal("rejected", resolved);
+        Assert.Collection(writer.Decisions,
+            attempt => Assert.IsAssignableFrom<IRequestContext<ReserveInventory>>(attempt),
+            attempt => Assert.IsAssignableFrom<IRequestContext<CompleteOrderReservation>>(attempt));
         var decisions = new List<DomainEvent>();
 
         await foreach (var record in events.ReadAsync(inventory.Stream, 0, ct))
@@ -68,8 +77,14 @@ public sealed partial class OperationalValidationAuthorityTests
             outcomes.Add(record.Event);
 
         Assert.Equal(competingId, Assert.Single(decisions.OfType<ReservationAccepted>()).Reservation);
-        Assert.Equal(Assert.Single(outcomes.OfType<OrderPlaced>()).Metadata.EventId,
-            Assert.Single(decisions.OfType<ReservationRefused>()).Reservation);
+        var triggerId = Assert.Single(outcomes.OfType<OrderPlaced>()).Metadata.EventId;
+        Assert.Equal(triggerId, Assert.Single(decisions.OfType<ReservationRefused>()).Reservation);
+        Assert.All(writer.Decisions, context =>
+        {
+            var request = Assert.IsAssignableFrom<IRequestContext>(context);
+            Assert.Equal(triggerId, request.CausationId);
+            Assert.True(RequestActor.IsSystem(request.Actor));
+        });
         Assert.Single(outcomes.OfType<OrderRejected>());
         Assert.DoesNotContain(outcomes, outcome => outcome is OrderConfirmed);
     }
@@ -87,16 +102,21 @@ public sealed partial class OperationalValidationAuthorityTests
         order.Place(inventory.Id);
         await repository.SaveAsync(order, new RequestDispatchContext(RequestActor.System), ct);
         var checkpoints = new InMemoryProjectionCheckpointStore();
-        var reactor = new ReservationReactor(checkpoints, repository, new UnavailableOrderWriter(repository));
+        using var failingServices = CreateApplication(events, new UnavailableOrderWriter(repository));
+        using var failingScope = failingServices.CreateScope();
+        var reactor = new ReservationReactor(checkpoints, failingScope.ServiceProvider.GetRequiredService<IRequestBus>());
         var identity = new CheckpointIdentity(reactor.Name, reactor.Pattern);
         var runner = new ReactorRunner(events);
+        using var recoveredServices = CreateApplication(events);
+        using var recoveredScope = recoveredServices.CreateScope();
+        var recovered = new ReservationReactor(checkpoints, recoveredScope.ServiceProvider.GetRequiredService<IRequestBus>());
 
         // Act
         var failure = await Record.ExceptionAsync(() => runner.RunAsync(reactor, ProjectionCheckpoint.Start, ct: ct).AsTask());
         var checkpoint = await checkpoints.LoadAsync(identity, ct);
         var pending = await repository.HydrateAsync(new Order(order.Id), ct);
         var committedRefusal = await events.ReadRecordAsync(inventory.Stream, 0, ct);
-        var resumed = await runner.RunAsync(new ReservationReactor(checkpoints, repository), checkpoint, ct: ct);
+        var resumed = await runner.RunAsync(recovered, checkpoint, ct: ct);
 
         // Assert
         Assert.IsType<IOException>(Assert.IsType<ProcessorFailureException>(failure).InnerException);
@@ -114,12 +134,72 @@ public sealed partial class OperationalValidationAuthorityTests
         Assert.Null(await events.ReadRecordAsync(order.Stream, 2, ct));
     }
 
+    /// <summary>A rejected authorization leaves the participant and parent decisions unresolved.</summary>
+    [Fact]
+    public async Task ShouldPreservePendingOrderGivenParticipantAuthorizationFailure()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var events = new InMemoryEventStore();
+        var repository = new AggregateRepository(events);
+        var inventory = new Inventory(Uuid.CreateVersion4());
+        var order = new Order(Uuid.CreateVersion4());
+        order.Place(inventory.Id);
+        await repository.SaveAsync(order, new RequestDispatchContext(RequestActor.System), ct);
+        var checkpoints = new InMemoryProjectionCheckpointStore();
+        using var services = CreateApplication(events, forbidReservation: true);
+        using var scope = services.CreateScope();
+        var reactor = new ReservationReactor(checkpoints, scope.ServiceProvider.GetRequiredService<IRequestBus>());
+
+        // Act
+        var failure = await Record.ExceptionAsync(() =>
+            new ReactorRunner(events).RunAsync(reactor, ProjectionCheckpoint.Start, ct: ct).AsTask());
+
+        // Assert
+        var incomplete = Assert.IsType<ProcessorFailureException>(failure);
+        Assert.Equal(RequestErrorKind.Forbidden, Assert.IsType<RequestError>(incomplete.Error).Kind);
+        Assert.Equal(ProjectionCheckpoint.Start,
+            await checkpoints.LoadAsync(new CheckpointIdentity(reactor.Name, reactor.Pattern), ct));
+        Assert.Equal("pending", (await repository.HydrateAsync(new Order(order.Id), ct)).State);
+        Assert.Null(await events.ReadRecordAsync(inventory.Stream, 0, ct));
+        Assert.Null(await events.ReadRecordAsync(order.Stream, 1, ct));
+    }
+
+    static ServiceProvider CreateApplication(IEventStore events, IAggregateWriter? writer = null, bool forbidReservation = false)
+    {
+        var services = new ServiceCollection();
+        _ = services.AddSingleton(events);
+
+        if (writer is not null)
+            _ = services.AddSingleton(writer);
+
+        var application = services.AddPortia().RequireRequestActors().AddRequestHandler<ReserveInventoryHandler>()
+            .AddRequestHandler<CompleteOrderReservationHandler>();
+
+        if (forbidReservation)
+            _ = application.AddRequestAuthorizer<ReservationAuthorizer>();
+
+        return services.BuildServiceProvider();
+    }
+
     sealed class UnavailableOrderWriter(IAggregateWriter repository) : IAggregateWriter
     {
         public ValueTask SaveAsync<TAggregate>(TAggregate aggregate, IExecutionContext context, CancellationToken ct)
             where TAggregate : Aggregate => aggregate is Order
             ? ValueTask.FromException(new IOException("The order write is unavailable."))
             : repository.SaveAsync(aggregate, context, ct);
+    }
+
+    sealed class RecordingDecisionWriter(IAggregateWriter repository) : IAggregateWriter
+    {
+        public List<IExecutionContext> Decisions { get; } = [];
+
+        public ValueTask SaveAsync<TAggregate>(TAggregate aggregate, IExecutionContext context, CancellationToken ct)
+            where TAggregate : Aggregate
+        {
+            Decisions.Add(context);
+            return repository.SaveAsync(aggregate, context, ct);
+        }
     }
 
     [Discriminator("test.authority.stockadded")]
@@ -198,27 +278,65 @@ public sealed partial class OperationalValidationAuthorityTests
         }
     }
 
-    internal sealed partial class ReservationReactor(
-        IProjectionCheckpointStore checkpoints,
-        IAggregateReader reader,
-        IAggregateWriter writer) : Reactor(checkpoints, EventStreamPattern.ForPattern("authority", "orders")),
-        IReactorHandler<OrderPlaced>
+    internal enum ReservationDecision
     {
-        internal ReservationReactor(IProjectionCheckpointStore checkpoints, AggregateRepository repository)
-            : this(checkpoints, repository, repository)
-        {
-        }
+        Accepted,
+        Refused
+    }
 
-        public async ValueTask<Result> HandleAsync(IReactorContext<OrderPlaced> context, CancellationToken ct)
+    internal sealed record ReserveInventory(Uuid InventoryId, Uuid RequestId)
+        : IRequest<ReservationDecision>, IIdentifiedRequest, ISystemRequest;
+
+    internal sealed record CompleteOrderReservation(Uuid OrderId, ReservationDecision Decision, Uuid RequestId)
+        : IRequest, IIdentifiedRequest, ISystemRequest;
+
+    internal sealed class ReservationAuthorizer : IRequestAuthorizer<ReserveInventory>
+    {
+        public ValueTask<Result> AuthorizeAsync(IRequestContext<ReserveInventory> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result.Failure(RequestError.Forbidden("Reservation access was denied.")));
+    }
+
+    internal sealed class ReserveInventoryHandler(IAggregateReader reader, IAggregateWriter writer)
+        : IRequestHandler<ReserveInventory, ReservationDecision>
+    {
+        public async ValueTask<Result<ReservationDecision>> HandleAsync(
+            IRequestContext<ReserveInventory> context,
+            CancellationToken ct
+        )
         {
-            var inventory = await reader.HydrateAsync(new Inventory(context.Trigger.Inventory), ct);
-            // This is the participant's atomic business decision, committed before completing Order.
-            var accepted = inventory.Reserve(context.Trigger.Metadata.EventId);
+            var inventory = await reader.HydrateAsync(new Inventory(context.Request.InventoryId), ct);
+            var accepted = inventory.Reserve(context.Request.RequestId);
             await writer.SaveAsync(inventory, context, ct);
-            var order = await reader.HydrateAsync(new Order(context.Trigger.Metadata.AggregateId), ct);
-            order.Complete(accepted);
+            return Result<ReservationDecision>.Success(accepted ? ReservationDecision.Accepted : ReservationDecision.Refused);
+        }
+    }
+
+    internal sealed class CompleteOrderReservationHandler(IAggregateReader reader, IAggregateWriter writer)
+        : IRequestHandler<CompleteOrderReservation>
+    {
+        public async ValueTask<Result> HandleAsync(IRequestContext<CompleteOrderReservation> context, CancellationToken ct)
+        {
+            var order = await reader.HydrateAsync(new Order(context.Request.OrderId), ct);
+            order.Complete(context.Request.Decision == ReservationDecision.Accepted);
             await writer.SaveAsync(order, context, ct);
             return Result.Success;
+        }
+    }
+
+    internal sealed partial class ReservationReactor(IProjectionCheckpointStore checkpoints, IRequestBus requests)
+        : Reactor(checkpoints, EventStreamPattern.ForPattern("authority", "orders")),
+        IReactorHandler<OrderPlaced>
+    {
+        public async ValueTask<Result> HandleAsync(IReactorContext<OrderPlaced> context, CancellationToken ct)
+        {
+            var outcome = await requests.SendAsync(new ReserveInventory(context.Trigger.Inventory,
+                context.Trigger.Metadata.EventId), context, ct);
+
+            if (!outcome.IsSuccess)
+                return Result.Failure(outcome.Error);
+
+            return await requests.SendReactionAsync(new CompleteOrderReservation(context.Trigger.Metadata.AggregateId,
+                outcome.Value, CreateEffectId(context, "complete-order-reservation")), context, ct);
         }
     }
 }

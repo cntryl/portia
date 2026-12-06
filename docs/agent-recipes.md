@@ -88,7 +88,9 @@ without recording another opening. [Aggregate decisions](aggregates.md) · [Acco
    debits commit. [Projection preflight] · [Ledger race]
 3. Apply the committed outcome through the parent aggregate's command. Record a rejection,
    compensation request, or intervention outcome when a participant refuses. A missing response
-   keeps the operation pending until its outcome can be reconciled.
+   keeps the operation pending until its outcome can be reconciled. Use typed
+   `SendAsync(command, reactorContext, ct)` to obtain the participant's decision and carry the
+   actor and causation. [Reactor command outcomes](reactor-command-outcomes-design.md)
 4. On replay, reuse the same command and effect identity and reconcile the participant's stored
    decision. Return processing success once the required business decision is recorded. A failed
    processing result means work remains incomplete and the processor cannot advance.
