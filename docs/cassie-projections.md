@@ -225,6 +225,19 @@ versioned table, use `OpenVersionedReadAsync` to obtain the session after activa
 keys without preserving input order. Large lookups may span several committed reads. Use the
 same repository's native SQL commands for custom queries or operations.
 
+## Page typed rows
+
+Use `ReadPageAsync` with a committed read session, a typed table, its projection identity, and a
+`CassieProjectionPageOptions`. Specify the order using distinct, non-nullable columns and include
+all of the table's logical key columns. Add further sort columns before the key for views such
+as newest first. Provide any additional SQL predicate as application code and bind its values through
+`parameters`. Page sizes are 1 through 200.
+
+Return `NextCursor` to continue the same query. The cursor binds to the projection scope, table,
+filter values, and ordering. The method rejects malformed cursors and cursors for a different
+query. With `includeTotal`, the count describes all matching rows in a separate committed read.
+A concurrent write can make that count differ from the state observed by the page.
+
 ## Bulk writes
 
 Use the repository's protected `BulkCopyAsync` for batches of inserts. It accepts typed sequences,

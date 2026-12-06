@@ -22,3 +22,12 @@ Cntryl.Portia.CassieProjectionTable<TRow, TKey>
 Cntryl.Portia.CassieProjectionTable<TRow, TKey>.CassieProjectionTable(string! name, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.CassieProjectionColumn<TRow!, TKey>!>! columns, System.Func<System.Data.Common.DbDataReader!, TRow!>! materialize, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.CassieProjectionIndex!>? indexes = null) -> void
 Cntryl.Portia.CassieProjectionTable<TRow, TKey>.CreateSchemaAsync(System.Data.Common.DbConnection! connection, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.CassieProjectionRepository.GetVersionedProjectionIdentity(Cntryl.Portia.EventStreamPattern! pattern) -> Cntryl.Portia.CheckpointIdentity!
+Cntryl.Portia.CassieProjectionPage<TRow>
+Cntryl.Portia.CassieProjectionPage<TRow>.NextCursor.get -> string?
+Cntryl.Portia.CassieProjectionPage<TRow>.Rows.get -> System.Collections.Generic.IReadOnlyList<TRow>!
+Cntryl.Portia.CassieProjectionPage<TRow>.Total.get -> long?
+Cntryl.Portia.CassieProjectionPageOptions
+Cntryl.Portia.CassieProjectionPageOptions.CassieProjectionPageOptions(System.Collections.Generic.IReadOnlyList<Cntryl.Portia.CassieProjectionPageOrder!>! order, int limit, string? cursor = null, bool includeTotal = false, string? filter = null, System.Collections.Generic.IReadOnlyDictionary<string!, object?>? parameters = null) -> void
+Cntryl.Portia.CassieProjectionPageOrder
+Cntryl.Portia.CassieProjectionPageOrder.CassieProjectionPageOrder(string! column, bool descending = false) -> void
+Cntryl.Portia.CassieProjectionRepository.ReadPageAsync<TRow, TKey>(Cntryl.Portia.CassieProjectionReadSession! read, Cntryl.Portia.CassieProjectionTable<TRow!, TKey>! table, Cntryl.Portia.CheckpointIdentity! identity, Cntryl.Portia.CassieProjectionPageOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.CassieProjectionPage<TRow!>!>

@@ -1,0 +1,314 @@
+using System.Buffers;
+using System.Buffers.Text;
+using System.Collections.Generic;
+using System.Data.Common;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace Cntryl.Portia;
+
+/// <summary>Selects a declared table column and its paging direction.</summary>
+/// <param name="column">A non-nullable column participating in the unique order.</param>
+/// <param name="descending">Whether larger values appear first.</param>
+public sealed class CassieProjectionPageOrder(string column, bool descending = false)
+{
+    internal string Column { get; } = column;
+    internal bool Descending { get; } = descending;
+}
+
+/// <summary>Describes one keyset page over a scoped typed projection table.</summary>
+/// <param name="order">The unique sort order. Include all logical key columns.</param>
+/// <param name="limit">The requested row count from 1 to 200.</param>
+/// <param name="cursor">The continuation returned by a previous page.</param>
+/// <param name="includeTotal">Whether to count all matching rows in a separate committed read.</param>
+/// <param name="filter">Optional application-owned SQL predicate with bound parameters.</param>
+/// <param name="parameters">Values referenced by the predicate, without the @ prefix.</param>
+public sealed class CassieProjectionPageOptions(
+    IReadOnlyList<CassieProjectionPageOrder> order,
+    int limit,
+    string? cursor = null,
+    bool includeTotal = false,
+    string? filter = null,
+    IReadOnlyDictionary<string, object?>? parameters = null
+)
+{
+    internal CassieProjectionPageOrder[] Order { get; } = order?.ToArray() ?? throw new ArgumentNullException(nameof(order));
+    internal int Limit { get; } = limit;
+    internal string? Cursor { get; } = cursor;
+    internal bool IncludeTotal { get; } = includeTotal;
+    internal string? Filter { get; } = filter;
+    internal KeyValuePair<string, object?>[] Parameters { get; } = parameters?
+        .OrderBy(static pair => pair.Key, StringComparer.Ordinal)
+        .Select(static pair => pair.Value is byte[] bytes ? new KeyValuePair<string, object?>(pair.Key, bytes.ToArray()) : pair)
+        .ToArray() ?? [];
+}
+
+/// <summary>A page of rows in the declared order.</summary>
+/// <typeparam name="TRow">The materialized application row.</typeparam>
+public sealed class CassieProjectionPage<TRow>
+{
+    internal CassieProjectionPage(IReadOnlyList<TRow> rows, string? cursor, long? total)
+    {
+        Rows = rows;
+        NextCursor = cursor;
+        Total = total;
+    }
+
+    /// <summary>Gets the rows on this page.</summary>
+    public IReadOnlyList<TRow> Rows { get; }
+
+    /// <summary>Gets the continuation when another row was observed.</summary>
+    public string? NextCursor { get; }
+
+    /// <summary>Gets the separately observed count when requested.</summary>
+    public long? Total { get; }
+}
+
+public sealed partial class CassieProjectionTable<TRow, TKey>
+{
+    const int MaxPageSize = 200;
+    const int MaxCursorLength = 65536;
+
+    internal async ValueTask<CassieProjectionPage<TRow>> PageAsync(
+        CassieProjectionReadSession read,
+        string scope,
+        CassieProjectionPageOptions options,
+        CancellationToken ct
+    )
+    {
+        var limit = options.Limit;
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, MaxPageSize);
+        var order = ResolveOrder(options.Order);
+        var query = $"FROM {_table} WHERE {Scope} = @scope";
+
+        if (!string.IsNullOrWhiteSpace(options.Filter))
+            query += $" AND ({options.Filter})";
+
+        var ordering = string.Join(", ", order.Select(static field =>
+            field.Name + (field.Descending ? " DESC" : " ASC")));
+        var fingerprint = Fingerprint(options, scope, ordering, query);
+        var cursor = options.Cursor;
+        var boundary = cursor is null ? null : DecodeCursor(cursor, order, fingerprint);
+        var after = boundary is null ? "" : " AND " + SeekPredicate(order);
+        var rows = new List<TRow>(limit + 1);
+
+        await using (var select = read.CreateCommand($"SELECT {_fields} {query}{after} ORDER BY {ordering} LIMIT @page_limit"))
+        {
+            BindFilter(select, scope, options);
+            Bind(select, "page_limit", limit + 1);
+
+            if (boundary is not null)
+            {
+                for (var index = 0; index < boundary.Length; index++)
+                    Bind(select, $"page_after_{index}", boundary[index]);
+            }
+
+            await using var reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
+
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                rows.Add(_materialize(reader));
+        }
+
+        string? next = null;
+
+        if (rows.Count > limit)
+        {
+            rows.RemoveAt(limit);
+            next = EncodeCursor(order, rows[^1], fingerprint);
+        }
+
+        long? total = null;
+
+        if (options.IncludeTotal)
+        {
+            await using var count = read.CreateCommand($"SELECT COUNT(*) {query}");
+            BindFilter(count, scope, options);
+            total = (long)(await count.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+        }
+
+        return new CassieProjectionPage<TRow>(rows.AsReadOnly(), next, total);
+    }
+
+    SortField[] ResolveOrder(CassieProjectionPageOrder[] order)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var fields = new SortField[order.Length];
+
+        for (var index = 0; index < order.Length; index++)
+        {
+            var sort = order[index];
+            ArgumentNullException.ThrowIfNull(sort);
+            var column = _columns.FirstOrDefault(column => column.Name == sort.Column);
+
+            if (column is null || column.Nullable || column.Type is CassieProjectionColumnType.Json or CassieProjectionColumnType.DoublePrecision ||
+                !names.Add(sort.Column))
+            {
+                throw new ArgumentException("Paging requires distinct, declared non-null columns with a stable ordering.", nameof(order));
+            }
+
+            fields[index] = new SortField(Identifier(column.Name), column, sort.Descending);
+        }
+
+        if (_keys.Any(key => !names.Contains(key.Name)))
+            throw new ArgumentException("The sort order must include all key columns.", nameof(order));
+
+        return fields;
+    }
+
+    static string SeekPredicate(SortField[] order)
+    {
+        var prefix = new List<string>();
+        var comparisons = new List<string>();
+
+        for (var index = 0; index < order.Length; index++)
+        {
+            var field = order[index];
+            var parameter = $"@page_after_{index}";
+            var operatorText = field.Descending ? "<" : ">";
+            comparisons.Add("(" + string.Join(" AND ", prefix.Append($"{field.Name} {operatorText} {parameter}")) + ")");
+            prefix.Add($"{field.Name} = {parameter}");
+        }
+
+        return "(" + string.Join(" OR ", comparisons) + ")";
+    }
+
+    static void BindFilter(DbCommand command, string scope, CassieProjectionPageOptions options)
+    {
+        Bind(command, "scope", scope);
+
+        foreach (var (name, value) in options.Parameters)
+            Bind(command, name, value);
+    }
+
+    static string Fingerprint(CassieProjectionPageOptions options, string scope, string ordering, string query)
+    {
+        var data = new ArrayBufferWriter<byte>();
+        using var writer = new Utf8JsonWriter(data);
+        writer.WriteStartArray();
+        writer.WriteStringValue(scope);
+        writer.WriteStringValue(query);
+        writer.WriteStringValue(ordering);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (name, value) in options.Parameters)
+        {
+            _ = Identifier(name);
+
+            if (!names.Add(name) || name.Equals("scope", StringComparison.OrdinalIgnoreCase) ||
+                name.StartsWith("page_", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException("Filter parameter names must be unique and may not use the paging parameters.", nameof(options));
+            }
+
+            writer.WriteStringValue(name);
+            writer.WriteStringValue(value?.GetType().FullName);
+            WriteScalar(writer, value);
+        }
+
+        writer.WriteEndArray();
+        writer.Flush();
+        return Convert.ToHexString(SHA256.HashData(data.WrittenSpan));
+    }
+
+    static string EncodeCursor(SortField[] order, TRow row, string fingerprint)
+    {
+        var data = new ArrayBufferWriter<byte>();
+        using var writer = new Utf8JsonWriter(data);
+        writer.WriteStartArray();
+        writer.WriteNumberValue(1);
+        writer.WriteStringValue(fingerprint);
+
+        foreach (var field in order)
+            WriteScalar(writer, field.Column.ReadValue(row));
+
+        writer.WriteEndArray();
+        writer.Flush();
+        var cursor = Base64Url.EncodeToString(data.WrittenSpan);
+
+        if (cursor.Length > MaxCursorLength)
+            throw new InvalidOperationException("The page key is too large to encode as a continuation.");
+
+        return cursor;
+    }
+
+    static object[] DecodeCursor(string cursor, SortField[] order, string fingerprint)
+    {
+        try
+        {
+            if (cursor.Length > MaxCursorLength)
+                throw new FormatException();
+
+            using var document = JsonDocument.Parse(Base64Url.DecodeFromChars(cursor));
+            var data = document.RootElement;
+
+            if (data.GetArrayLength() != order.Length + 2 || data[0].GetInt32() != 1 || data[1].GetString() != fingerprint)
+                throw new FormatException();
+
+            var boundary = new object[order.Length];
+
+            for (var index = 0; index < order.Length; index++)
+                boundary[index] = ReadScalar(data[index + 2], order[index].Column.Type);
+
+            return boundary;
+        }
+        catch (Exception error) when (error is FormatException or JsonException or InvalidOperationException or ArgumentException)
+        {
+            throw new ArgumentException("The cursor does not match this page query.", nameof(cursor), error);
+        }
+    }
+
+    static object ReadScalar(JsonElement value, CassieProjectionColumnType type) => type switch
+    {
+        CassieProjectionColumnType.Text => value.GetString() ?? throw new FormatException(),
+        CassieProjectionColumnType.Signed32 => value.GetInt32(),
+        CassieProjectionColumnType.BigInt => value.GetInt64(),
+        CassieProjectionColumnType.Numeric => value.GetDecimal(),
+        CassieProjectionColumnType.Boolean => value.GetBoolean(),
+        CassieProjectionColumnType.Uuid => value.GetGuid(),
+        CassieProjectionColumnType.Bytes => value.GetBytesFromBase64(),
+        CassieProjectionColumnType.Timestamp => value.GetDateTimeOffset(),
+        _ => throw new FormatException()
+    };
+
+    static void WriteScalar(Utf8JsonWriter writer, object? value)
+    {
+        switch (value)
+        {
+            case null or DBNull:
+                writer.WriteNullValue();
+                break;
+            case string text:
+                writer.WriteStringValue(text);
+                break;
+            case int number:
+                writer.WriteNumberValue(number);
+                break;
+            case long number:
+                writer.WriteNumberValue(number);
+                break;
+            case decimal number:
+                writer.WriteNumberValue(number);
+                break;
+            case double number:
+                writer.WriteNumberValue(number);
+                break;
+            case bool flag:
+                writer.WriteBooleanValue(flag);
+                break;
+            case Guid id:
+                writer.WriteStringValue(id);
+                break;
+            case byte[] bytes:
+                writer.WriteBase64StringValue(bytes);
+                break;
+            case DateTimeOffset time:
+                writer.WriteStringValue(time);
+                break;
+            default:
+                throw new ArgumentException("This paging value type is unsupported.", nameof(value));
+        }
+    }
+
+    readonly record struct SortField(string Name, CassieProjectionColumn<TRow, TKey> Column, bool Descending);
+}

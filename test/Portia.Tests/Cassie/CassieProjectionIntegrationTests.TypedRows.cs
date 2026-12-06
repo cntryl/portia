@@ -68,6 +68,76 @@ public sealed partial class CassieProjectionIntegrationTests
         Assert.Null(await reader.GetAsync(live, dollar, ct));
     }
 
+    /// <summary>Compound cursors continue through repeated sort values and bind to the same filter and scope.</summary>
+    [Fact]
+    public async Task ShouldPageKeyedRowsGivenTiesAndScopedCursor()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+        var tableName = database.Accounts + "_page";
+        var table = new CassieProjectionTable<AccountRow, AccountKey>(tableName,
+            [
+                new("account_id", CassieProjectionColumnType.Text, static row => row.Key.Account, static key => key.Account),
+                new("currency", CassieProjectionColumnType.Text, static row => row.Key.Currency, static key => key.Currency),
+                new("balance", CassieProjectionColumnType.BigInt, static row => row.Balance)
+            ],
+            static reader => new AccountRow(new AccountKey(reader.GetString(0), reader.GetString(1)), reader.GetInt64(2)));
+        await using var connection = await database.Source.OpenConnectionAsync(ct);
+        await using var cleanup = new TypedTableCleanup(connection, tableName);
+        await table.CreateSchemaAsync(connection, ct);
+        await using var repository = new TypedAccountRepository(database.Persistence, table);
+        var identity = Identity("page-live");
+        var other = Identity("page-other");
+        var dollar = new AccountRow(new AccountKey("primary", "USD"), 25);
+        var euro = new AccountRow(new AccountKey("primary", "EUR"), 25);
+        var high = new AccountRow(new AccountKey("primary", "CAD"), 50);
+        await using (var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), ct))
+        {
+            await repository.PutAsync(dollar, ct);
+            await repository.PutAsync(euro, ct);
+            await repository.PutAsync(high, ct);
+            await repository.PutAsync(new AccountRow(new AccountKey("excluded", "EUR"), 10), ct);
+            await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("1")), ct);
+        }
+
+        // Act
+        var first = await repository.GetPageAsync(identity, Page(20), ct);
+        await using (var batch = await repository.BeginAsync(
+            new ProjectionBatchContext(identity, new ProjectionCheckpoint(new EventCursor("1"))), ct))
+        {
+            await repository.PutAsync(new AccountRow(new AccountKey("earlier", "USD"), 100), ct);
+            await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("2")), ct);
+        }
+
+        var last = await repository.GetPageAsync(identity, Page(20, first.NextCursor), ct);
+        var empty = await repository.GetPageAsync(identity, Page(101), ct);
+        var foreign = await Record.ExceptionAsync(() => repository.GetPageAsync(other, Page(20, first.NextCursor), ct).AsTask());
+        var filter = await Record.ExceptionAsync(() => repository.GetPageAsync(identity, Page(21, first.NextCursor), ct).AsTask());
+        var malformed = await Record.ExceptionAsync(() => repository.GetPageAsync(identity, Page(20, "%"), ct).AsTask());
+        var limit = await Record.ExceptionAsync(() => repository.GetPageAsync(identity,
+            new CassieProjectionPageOptions([new("account_id"), new("currency")], 0), ct).AsTask());
+
+        // Assert
+        Assert.Equal([high, euro], first.Rows);
+        Assert.NotNull(first.NextCursor);
+        Assert.Equal(3, first.Total);
+        Assert.Equal(dollar, Assert.Single(last.Rows));
+        Assert.Null(last.NextCursor);
+        Assert.Equal(4, last.Total);
+        Assert.Empty(empty.Rows);
+        Assert.Equal(0, empty.Total);
+        Assert.Equal("cursor", Assert.IsType<ArgumentException>(foreign).ParamName);
+        Assert.Equal("cursor", Assert.IsType<ArgumentException>(filter).ParamName);
+        Assert.Equal("cursor", Assert.IsType<ArgumentException>(malformed).ParamName);
+        Assert.Equal("limit", Assert.IsType<ArgumentOutOfRangeException>(limit).ParamName);
+
+        static CassieProjectionPageOptions Page(long minimum, string? cursor = null) =>
+            new([new("balance", descending: true), new("account_id"), new("currency")], 2,
+                cursor, includeTotal: true, filter: "balance >= @minimum",
+                parameters: new Dictionary<string, object?>(StringComparer.Ordinal) { ["minimum"] = minimum });
+    }
+
     sealed class TypedTableCleanup(System.Data.Common.DbConnection connection, string table) : IAsyncDisposable
     {
         public async ValueTask DisposeAsync()
@@ -90,6 +160,16 @@ public sealed partial class CassieProjectionIntegrationTests
         internal ValueTask PutAsync(AccountRow row, CancellationToken ct) => UpsertRowAsync(table, row, ct);
 
         internal ValueTask RemoveAsync(AccountKey key, CancellationToken ct) => DeleteRowAsync(table, key, ct);
+
+        internal async ValueTask<CassieProjectionPage<AccountRow>> GetPageAsync(
+            CheckpointIdentity identity,
+            CassieProjectionPageOptions options,
+            CancellationToken ct
+        )
+        {
+            await using var read = await OpenReadAsync(ct);
+            return await ReadPageAsync(read, table, identity, options, ct);
+        }
 
         internal async ValueTask<AccountRow?> GetAsync(CheckpointIdentity identity, AccountKey key, CancellationToken ct)
         {

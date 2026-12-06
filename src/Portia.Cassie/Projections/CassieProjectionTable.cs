@@ -63,7 +63,7 @@ public sealed class CassieProjectionIndex(string name, IReadOnlyList<string> col
 /// <summary>Defines a typed, scoped projection table with explicit column mapping for NativeAOT.</summary>
 /// <typeparam name="TRow">The materialized application row.</typeparam>
 /// <typeparam name="TKey">The logical key inside one projection scope.</typeparam>
-public sealed class CassieProjectionTable<TRow, TKey> where TRow : class where TKey : notnull
+public sealed partial class CassieProjectionTable<TRow, TKey> where TRow : class where TKey : notnull
 {
     const string Scope = "portia_scope";
     const int KeyBatchSize = 128;
@@ -72,6 +72,8 @@ public sealed class CassieProjectionTable<TRow, TKey> where TRow : class where T
     readonly CassieProjectionColumn<TRow, TKey>[] _keys;
     readonly Func<DbDataReader, TRow> _materialize;
     readonly string[] _schema;
+    readonly string _table;
+    readonly string _fields;
     readonly string _select;
     readonly string _upsert;
     readonly string _delete;
@@ -90,7 +92,7 @@ public sealed class CassieProjectionTable<TRow, TKey> where TRow : class where T
     {
         ArgumentNullException.ThrowIfNull(columns);
         ArgumentNullException.ThrowIfNull(materialize);
-        var table = Identifier(name);
+        _table = Identifier(name);
         _materialize = materialize;
         _columns = [.. columns];
         var names = new HashSet<string>(StringComparer.Ordinal);
@@ -110,22 +112,22 @@ public sealed class CassieProjectionTable<TRow, TKey> where TRow : class where T
         if (_keys.Length == 0)
             throw new ArgumentException("A projection table requires at least one key column.", nameof(columns));
 
-        var fields = string.Join(", ", _columns.Select(static column => Identifier(column.Name)));
+        _fields = string.Join(", ", _columns.Select(static column => Identifier(column.Name)));
         var keyFields = string.Join(", ", _keys.Select(static column => Identifier(column.Name)));
         var conflict = $"{Scope}, {keyFields}";
         var values = string.Join(", ", Enumerable.Range(0, _columns.Length).Select(static i => $"@value{i}"));
         var updates = string.Join(", ", _columns.Where(static column => column.ReadKey is null)
             .Select(static column => $"{Identifier(column.Name)} = EXCLUDED.{Identifier(column.Name)}"));
-        _select = $"SELECT {fields} FROM {table} WHERE {Scope} = @scope AND ";
-        _upsert = $"INSERT INTO {table} ({Scope}, {fields}) VALUES (@scope, {values}) ON CONFLICT ({conflict}) "
+        _select = $"SELECT {_fields} FROM {_table} WHERE {Scope} = @scope AND ";
+        _upsert = $"INSERT INTO {_table} ({Scope}, {_fields}) VALUES (@scope, {values}) ON CONFLICT ({conflict}) "
             + (updates.Length == 0 ? "DO NOTHING" : $"DO UPDATE SET {updates}");
-        _delete = $"DELETE FROM {table} WHERE {Scope} = @scope AND {KeyPredicate(0)}";
+        _delete = $"DELETE FROM {_table} WHERE {Scope} = @scope AND {KeyPredicate(0)}";
 
         var schema = _columns.Select(static column =>
             $"{Identifier(column.Name)} {SqlType(column.Type)}{(column.Nullable ? "" : " NOT NULL")}");
         var statements = new List<string>
         {
-            $"CREATE TABLE IF NOT EXISTS {table} ({Scope} TEXT NOT NULL, {string.Join(", ", schema)}, PRIMARY KEY ({conflict}))"
+            $"CREATE TABLE IF NOT EXISTS {_table} ({Scope} TEXT NOT NULL, {string.Join(", ", schema)}, PRIMARY KEY ({conflict}))"
         };
         var indexNames = new HashSet<string>(StringComparer.Ordinal);
 
@@ -142,7 +144,7 @@ public sealed class CassieProjectionTable<TRow, TKey> where TRow : class where T
             }
 
             var indexFields = string.Join(", ", index.Columns.Select(Identifier));
-            statements.Add($"CREATE INDEX IF NOT EXISTS {Identifier(index.Name)} ON {table} ({Scope}, {indexFields})");
+            statements.Add($"CREATE INDEX IF NOT EXISTS {Identifier(index.Name)} ON {_table} ({Scope}, {indexFields})");
         }
 
         _schema = [.. statements];
