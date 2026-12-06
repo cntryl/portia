@@ -362,6 +362,13 @@ from the reactor lets Portia enforce its retry policy and prevents checkpointing
 Result-bearing requests use `SendAsync<T>` directly because the reactor decides how their value
 maps to its own outcome.
 
+Use the receiver's stable effect ID to interpret a replay. If a receiver committed a refusal
+before the reply went missing, the first reactor attempt leaves progress fixed. On replay,
+the receiver returns the recorded refusal for that ID even if stock is now available. The reactor records the parent
+rejection before advancing. A receiver's transport or authorization error leaves the parent
+pending. This sequence uses the existing typed result and a retry of the original effect.
+[Executable lost-reply case](../test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs)
+
 Carry a stable business identity into the command or integration call. The receipt example uses the
 source event ID for its single effect. When several effects share a source, give each a distinct
 business identity. On the `Reactor` and `BatchReactor` bases, `CreateEffectId(context, effectName)`
