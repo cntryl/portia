@@ -4,6 +4,38 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.20.3
+
+### Added
+
+- `CreatePortiaRequestCatalog()` exports deterministic JSON for the selected host, including local
+  handlers, send-only registrations, transport routes, and mapped HTTP methods and paths. Typed PUT
+  cases include their body selector and value.
+- Set `IncludeRequestAuthorization` to emit `x-portia-authorization` in OpenAPI JSON and YAML. The
+  extension describes declared actor policies, permissions, and application authorizer presence,
+  including the declarations for each typed PUT case.
+- Composition tests can inspect `McpToolRegistration.Visibility` and `VisibilityPolicyType` without
+  activating a policy. `Default` distinguishes an omitted visibility choice.
+
+### Changed
+
+- `PORTIA034` also rejects aggregate and event writers injected into read-only request handlers,
+  including `IEventStore`. It flags calls that open or commit a projection write batch. Give read-only
+  handlers a reader or a read-only repository interface.
+
+### Fixed
+
+- Generated HTTP handlers return a retryable `503` for transient database exceptions. An unknown
+  event-stream commit still returns a distinct `500` problem for reconciliation.
+- Typed PUT and `RequiredWhen` accept equivalent instances of the built-in JSON string converter,
+  avoiding intermittent endpoint setup failures.
+
+### Documentation
+
+- Added examples for validating host composition without starting providers and using projected
+  revisions as expected write versions. Recorded design proposals for version-triggered projection
+  rebuilds and reactor command outcomes.
+
 ## 0.20.2
 
 ### Added
