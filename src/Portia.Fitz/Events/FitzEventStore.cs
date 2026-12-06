@@ -92,9 +92,9 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             stream,
             nameof(stream),
             "stream",
-            () => (stream.ToString(), fromOffset),
-            (item, nextOffset) => MapResourceRecord(stream, item.Record ?? throw new InvalidOperationException(
-                $"A Fitz stream in area '{stream.Area}' contains a gap at offset '{item.Offset}'."), nextOffset),
+            () => (stream.ToString(), fromOffset, null),
+            (item, nextOffset, binding) => MapResourceRecord(stream, item.Record ?? throw new InvalidOperationException(
+                $"A Fitz stream in area '{stream.Area}' contains a gap at offset '{item.Offset}'."), nextOffset, binding),
             ct);
 
     /// <inheritdoc />
@@ -115,10 +115,10 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         if (!string.Equals(record.Route, route, StringComparison.Ordinal))
             throw new InvalidOperationException("Fitz returned a record from a different resource stream.");
 
-        return MapResourceRecord(stream, record, offset);
+        return MapResourceRecord(stream, record, offset, FitzEventCursor.Bind(route));
     }
 
-    DomainEventRecord MapResourceRecord(EventStreamAddress stream, StreamRecord record, ulong expectedOffset)
+    DomainEventRecord MapResourceRecord(EventStreamAddress stream, StreamRecord record, ulong expectedOffset, FitzEventCursor.Binding binding)
     {
         if (record.Offset != expectedOffset)
         {
@@ -128,7 +128,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
 
         var ev = _serializer.Deserialize(record.Body);
         DomainEventValidation.Validate(ev);
-        return new DomainEventRecord(stream, ev, record.Offset, FitzEventCursor.Encode(stream.ToString(), checked(record.Offset + 1)));
+        return new DomainEventRecord(stream, ev, record.Offset, binding.Encode(checked(record.Offset + 1)));
     }
 
     /// <inheritdoc />
@@ -143,14 +143,16 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         if (pattern.IsTenantTemplate)
             throw new ArgumentException("Bind the source pattern's tenant before reading events.", nameof(pattern));
 
-        var offset = FitzEventCursor.Decode(cursor, pattern.ToString());
+        var route = pattern.ToString();
+        FitzEventCursor.Binding? bound = cursor == EventCursor.Start ? null : FitzEventCursor.Bind(route);
+        var offset = bound?.Decode(cursor) ?? 0;
 
         return ReadPagesAsync(
             pattern,
             nameof(pattern),
             "pattern",
-            () => (pattern.ToString(), offset),
-            (item, nextOffset) =>
+            () => (route, offset, bound),
+            (item, nextOffset, binding) =>
             {
                 var record = item.Record ?? throw new InvalidOperationException(
                     $"A Fitz stream pattern read contains a gap at offset '{item.Offset}'.");
@@ -188,7 +190,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
 
                 var ev = _serializer.Deserialize(record.Body);
                 DomainEventValidation.Validate(ev);
-                return new DomainEventRecord(stream, ev, record.Offset, Cursor(pattern, checked(scopeOffset + 1)));
+                return new DomainEventRecord(stream, ev, record.Offset, binding.Encode(checked(scopeOffset + 1)));
             },
             ct);
     }
@@ -201,7 +203,11 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         if (pattern.IsTenantTemplate)
             throw new ArgumentException("Bind the source pattern's tenant before comparing cursors.", nameof(pattern));
 
-        return FitzEventCursor.Decode(left, pattern.ToString()).CompareTo(FitzEventCursor.Decode(right, pattern.ToString()));
+        if (left == EventCursor.Start && right == EventCursor.Start)
+            return 0;
+
+        var binding = FitzEventCursor.Bind(pattern.ToString());
+        return binding.Decode(left).CompareTo(binding.Decode(right));
     }
 
     async ValueTask<EventCursor> IProjectionRebuildSource.CaptureRebuildTargetAsync(
@@ -696,8 +702,8 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         object? source,
         string sourceName,
         string telemetryTarget,
-        Func<(string Route, ulong StartOffset)> open,
-        Func<StreamReadItem, ulong, DomainEventRecord> map,
+        Func<(string Route, ulong StartOffset, FitzEventCursor.Binding? Binding)> open,
+        Func<StreamReadItem, ulong, FitzEventCursor.Binding, DomainEventRecord> map,
         [EnumeratorCancellation] CancellationToken ct
     )
     {
@@ -713,7 +719,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                 throw new ArgumentNullException(sourceName);
             }
 
-            var (route, startOffset) = open();
+            var (route, startOffset, binding) = open();
             var nextOffset = startOffset;
 
             if (source is EventStreamPattern pattern && pattern.Scope == EventStreamPatternScope.Resource)
@@ -770,7 +776,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
 
                     try
                     {
-                        result = map(item, nextOffset);
+                        result = map(item, nextOffset, binding ??= FitzEventCursor.Bind(route));
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
                     {
@@ -800,12 +806,13 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                         }
                         else if (startOffset > 0 && !IsVerifiedPosition(route, startOffset))
                         {
-                            var progress = await GetProgressAsync(progressPattern, Cursor(progressPattern, startOffset), ct)
+                            var cursorBinding = binding ??= FitzEventCursor.Bind(route);
+                            var progress = await GetProgressAsync(progressPattern, cursorBinding.Encode(startOffset), ct)
                                 .ConfigureAwait(false);
 
                             if ((progress.SourcePosition is null && progress.IsCaughtUp is null) ||
                                 (progress.SourcePosition is { } sourcePosition &&
-                                 FitzEventCursor.Decode(sourcePosition, progressPattern.ToString()) < startOffset))
+                                 cursorBinding.Decode(sourcePosition) < startOffset))
                             {
                                 throw new InvalidEventCursorException();
                             }

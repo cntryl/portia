@@ -91,6 +91,11 @@ public static partial class PortiaTelemetry
     static readonly Histogram<double> ProcessorLag =
         Meter.CreateHistogram("portia.processor.lag", "s", null, null, LagBuckets);
 
+    static readonly Counter<long> ReadCacheOperations = Meter.CreateCounter<long>("portia.read_cache.operation", "{operation}");
+
+    internal static void ReadCacheOperation(string name, string operation) =>
+        ReadCacheOperations.Add(1, new("portia.cache.name", name), new("portia.operation", operation));
+
     static readonly Histogram<double> TenantDirectoryDuration =
         Meter.CreateHistogram("portia.tenant_directory.operation.duration", "s", null, null, LatencyBuckets);
 

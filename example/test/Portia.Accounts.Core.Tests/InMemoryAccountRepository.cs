@@ -8,6 +8,8 @@ sealed class InMemoryAccountRepository(TenantId servedTenant, AccountReadModel? 
         : new Dictionary<Uuid, AccountReadModel> { [initial.AccountId] = initial };
     readonly Dictionary<Uuid, AccountProjectionHistory> _history = [];
 
+    internal List<(Uuid Account, DomainEventPosition Latest)> Writes { get; } = [];
+
     public ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct) =>
         ValueTask.FromResult<Result<AccountReadModel>>(tenant == servedTenant && _accounts.TryGetValue(accountId, out var balance)
             ? balance
@@ -24,8 +26,28 @@ sealed class InMemoryAccountRepository(TenantId servedTenant, AccountReadModel? 
 
     public ValueTask SaveAsync(AccountReadModel account, AccountProjectionHistory history, CancellationToken ct)
     {
+        Writes.Add((account.AccountId, history.Latest));
         _accounts[account.AccountId] = account;
         _history[account.AccountId] = history;
         return ValueTask.CompletedTask;
+    }
+
+    public ValueTask<Dictionary<Uuid, AccountProjectionEntry>> LoadBatchAsync(IReadOnlySet<Uuid> accountIds, CancellationToken ct)
+    {
+        var loaded = new Dictionary<Uuid, AccountProjectionEntry>();
+
+        foreach (var id in accountIds)
+        {
+            if (_accounts.TryGetValue(id, out var balance) && _history.TryGetValue(id, out var history))
+                loaded.Add(id, new AccountProjectionEntry(balance, history));
+        }
+
+        return ValueTask.FromResult(loaded);
+    }
+
+    public async ValueTask SaveBatchAsync(IReadOnlyCollection<AccountProjectionEntry> updates, CancellationToken ct)
+    {
+        foreach (var entry in updates)
+            await SaveAsync(entry.Balance, entry.History, ct);
     }
 }

@@ -1,6 +1,9 @@
 using BenchmarkDotNet.Running;
 using Cntryl.Portia;
 
+if (args is ["accounts", var provider, var artifact])
+    return await AccountsBenchmark.RunAsync(provider, artifact);
+
 if (args is ["pattern-scale", .. var scaleArgs])
     return await PatternScaleBenchmark.RunAsync(scaleArgs);
 

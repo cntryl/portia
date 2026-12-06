@@ -20,9 +20,13 @@ sealed class TransactionPosting(IAggregateReader reader, IAggregateExecutor aggr
             return RequestError.Validation("The amount must be positive and within the posting limit.");
 
         var transaction = await reader.HydrateAsync(new Transaction(request.Tenant, request.RequestId), ct).ConfigureAwait(false);
-        var admission = transaction.IsNew ? await AdmitAsync(request, preflight, ct).ConfigureAwait(false) : Result.Success;
+        ct.ThrowIfCancellationRequested();
         var signedAmount = debit ? -request.AmountCents : request.AmountCents;
 
+        if (!transaction.IsNew)
+            return transaction.ConfirmPosting(request.AccountId, signedAmount, actor);
+
+        var admission = await AdmitAsync(request, preflight, ct).ConfigureAwait(false);
         return await aggregates.ExecuteAsync(transaction,
             current => AggregateOutcome.CommitOnSuccess(current.IsNew && !admission.IsSuccess
                 ? admission : current.Post(request.AccountId, signedAmount, actor)), context, ct).ConfigureAwait(false);

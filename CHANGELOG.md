@@ -4,6 +4,26 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.21.0
+
+### Added
+
+- `AddLocalReadCache<TKey, TValue>` lets a repository share concurrent reads by key and optionally
+  retain successful immutable results for an absolute age. Each host bounds retained values and
+  tracked loads and reports cache activity by configured name.
+- Accounts can share in-flight projection snapshots and offer conditional HTTP balance reads.
+  Each caller verifies the balance against the live event source before receiving `200` or `304`.
+
+### Changed
+
+- The Accounts projector folds contiguous postings in source order and commits one update per touched
+  account with the source evidence and checkpoint. Fitz stores balance and history together, and
+  PostgreSQL updates sets of accounts using the existing schema. Rebuild a Fitz candidate generation
+  from retained history before moving API and MCP readers. [Accounts cutover](example/README.md)
+- Fitz replay reuses the cursor's route binding. Empty aggregate replays skip the replay buffer,
+  and singleton append validation avoids allocating a duplicate-ID set. Accounts confirms a
+  previously committed retry from one validated history and rechecks new postings after admission.
+
 ## 0.20.4
 
 ### Added

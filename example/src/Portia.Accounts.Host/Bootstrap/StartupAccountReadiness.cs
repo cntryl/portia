@@ -1,11 +1,12 @@
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Portia.Accounts.Core.Features.Accounts.Aggregates;
+using Portia.Accounts.Host.Persistence;
 
 namespace Portia.Accounts.Host.Bootstrap;
 
 sealed class StartupAccountReadiness(
     IDomainEventReader events,
-    IAccountReadRepository accounts,
+    AccountProjectionReader accounts,
     TenantId tenant,
     Uuid accountId
 ) : IHealthCheck
@@ -21,7 +22,7 @@ sealed class StartupAccountReadiness(
             return HealthCheckResult.Unhealthy("The reference account opening is unconfirmed.");
         }
 
-        var balance = await accounts.GetAsync(tenant, accountId, cancellationToken).ConfigureAwait(false);
+        var balance = await accounts.GetDirectAsync(tenant, accountId, cancellationToken).ConfigureAwait(false);
         return balance.IsSuccess ? HealthCheckResult.Healthy()
             : HealthCheckResult.Unhealthy("The reference account projection is unconfirmed.");
     }
