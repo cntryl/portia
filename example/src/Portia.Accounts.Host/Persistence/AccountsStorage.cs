@@ -8,6 +8,7 @@ namespace Portia.Accounts.Host.Persistence;
 public static class AccountsStorage
 {
     const string BalanceSnapshots = "accounts.balance-snapshot";
+    const int FitzBalanceVerificationLimit = 8;
 
     /// <summary>Registers the account read and projection repositories on Portia's managed Fitz client.</summary>
     /// <param name="builder">The shared Portia application composition.</param>
@@ -20,7 +21,7 @@ public static class AccountsStorage
         var generation = configuration["Accounts:ProjectionGeneration"];
         return builder.AddAccountStorage(provider => new FitzAccountRepository(
             provider.GetRequiredService<IFitzClientAccessor>().Client.Kv, route), projectBalances, generation,
-            configuration.GetValue<bool>("Accounts:ShareBalanceReads"));
+            configuration.GetValue<bool>("Accounts:ShareBalanceReads"), FitzBalanceVerificationLimit);
     }
 
     /// <summary>Registers account projections backed by the configured PostgreSQL data source.</summary>
@@ -66,7 +67,8 @@ public static class AccountsStorage
         Func<IServiceProvider, TRepository> create,
         bool projectBalances,
         string? generation,
-        bool shareBalanceReads
+        bool shareBalanceReads,
+        int? verificationLimit = null
     )
         where TRepository : class, IAccountProjectionView, IAccountProjectionRepository, IProjectionStore
     {
@@ -88,10 +90,14 @@ public static class AccountsStorage
                 static (scope, key, ct) => scope.GetRequiredService<TRepository>().ReadBalanceAsync(key.Identity, key.AccountId, ct));
         }
 
+        if (verificationLimit is { } slots)
+            services.AddKeyedSingleton<SemaphoreSlim>(BalanceSnapshots, (_, _) => new SemaphoreSlim(slots, slots));
+
         services.TryAddScoped(create);
         services.AddScoped(provider => new AccountProjectionReader(provider.GetRequiredService<IDomainEventReader>(),
             () => provider.GetRequiredService<TRepository>(), provider.GetRequiredService<ProjectionFreshnessObserver>(), generation,
-            provider.GetKeyedService<LocalReadCache<AccountSnapshotKey, Result<AccountProjectionEntry?>>>(BalanceSnapshots)));
+            provider.GetKeyedService<LocalReadCache<AccountSnapshotKey, Result<AccountProjectionEntry?>>>(BalanceSnapshots),
+            provider.GetKeyedService<SemaphoreSlim>(BalanceSnapshots)));
         services.AddScoped<IAccountReadRepository>(static provider => provider.GetRequiredService<AccountProjectionReader>());
         services.AddScoped<IFreshness<AccountLookup, AccountReadModel?>>(static provider => provider.GetRequiredService<AccountProjectionReader>());
         return builder;

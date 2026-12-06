@@ -26,7 +26,7 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         var ct = TestContext.Current.CancellationToken;
         var tenant = new TenantId("north");
         var account = Uuid.CreateVersion4();
-        var booking = Uuid.CreateVersion4();
+        var otherAccount = Uuid.CreateVersion4();
         var configuration = new ConfigurationBuilder().Build();
         var drop = new ProjectionResponseLoss();
         await using var app = await fitz.CreateApplicationAsync(builder =>
@@ -38,38 +38,57 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
                 scope.GetRequiredService<FitzAccountRepository>(), drop));
         }, ct);
         Assert.True((await app.SendAsync(new OpenAccount(tenant, account), RequestActor.System, ct)).IsSuccess);
+        Assert.True((await app.SendAsync(new OpenAccount(tenant, otherAccount), RequestActor.System, ct)).IsSuccess);
         await app.RunUntilIdleAsync([tenant], ct);
-        Assert.True((await app.SendAsync(new DepositFunds(tenant, account, 125, booking), RequestActor.System, ct)).IsSuccess);
         var repository = app.Services.GetRequiredService<FitzAccountRepository>();
         var events = app.Services.GetRequiredService<IDomainEventReader>();
         var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
             EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea));
         var before = (await repository.ReadAsync(identity, account, ct)).Value;
-        var posting = await events.ReadRecordAsync(Transaction.StreamFor(tenant, booking), 0, ct);
-        var source = DomainEventPosition.FromRecord(posting!);
+        var otherBefore = (await repository.ReadAsync(identity, otherAccount, ct)).Value;
+        _ = await DepositAsync(account, 25);
+        _ = await DepositAsync(otherAccount, 40);
+        var source = await DepositAsync(account, 100);
         var history = before.History! with { Latest = source };
+        var otherSource = await DepositAsync(otherAccount, 10);
+        var otherHistory = otherBefore.History! with { Latest = otherSource };
         var balance = new AccountReadModel(account, 125);
+        var otherBalance = new AccountReadModel(otherAccount, 50);
 
         // Act
         await using (await repository.BeginAsync(new ProjectionBatchContext(identity, before.Checkpoint), ct))
         {
-            await repository.SaveBatchAsync([new AccountProjectionEntry(balance, history)], ct);
-            await repository.StageCheckpointSourceAsync(source, ct);
+            await repository.SaveBatchAsync([
+                new AccountProjectionEntry(balance, history), new AccountProjectionEntry(otherBalance, otherHistory)
+            ], ct);
+            await repository.StageCheckpointSourceAsync(otherSource, ct);
         }
 
         var rolledBack = (await repository.ReadAsync(identity, account, ct)).Value;
+        var otherRolledBack = (await repository.ReadAsync(identity, otherAccount, ct)).Value;
         drop.Armed = true;
         var error = await Record.ExceptionAsync(() => app.RunUntilIdleAsync([tenant], ct).AsTask());
         await app.RunUntilIdleAsync([tenant], ct);
 
         // Assert
         Assert.Equal(before, rolledBack);
+        Assert.Equal(otherBefore, otherRolledBack);
         var failure = Assert.IsType<ProcessorFailureException>(error);
         Assert.Equal(ProcessorFailureStage.Committing, failure.Stage);
         Assert.True(failure.CommitOutcomeUnknown);
         var checkpoint = new ProjectionCheckpoint(await events.GetTailCursorAsync(identity.Pattern, ct));
-        Assert.Equal(new AccountProjectionSnapshot(checkpoint, balance, source, history),
+        Assert.Equal(new AccountProjectionSnapshot(checkpoint, balance, otherSource, history),
             (await repository.ReadAsync(identity, account, ct)).Value);
+        Assert.Equal(new AccountProjectionSnapshot(checkpoint, otherBalance, otherSource, otherHistory),
+            (await repository.ReadAsync(identity, otherAccount, ct)).Value);
+
+        async ValueTask<DomainEventPosition> DepositAsync(Uuid recipient, long cents)
+        {
+            var booking = Uuid.CreateVersion4();
+            Assert.True((await app.SendAsync(new DepositFunds(tenant, recipient, cents, booking), RequestActor.System, ct)).IsSuccess);
+            var posting = await events.ReadRecordAsync(Transaction.StreamFor(tenant, booking), 0, ct);
+            return DomainEventPosition.FromRecord(posting!);
+        }
     }
 
     /// <summary>A previous projection generation must rebuild before it serves or advances.</summary>

@@ -9,7 +9,8 @@ sealed class AccountProjectionReader(
     Func<IAccountProjectionView> projection,
     ProjectionFreshnessObserver observer,
     string? generation,
-    LocalReadCache<AccountSnapshotKey, Result<AccountProjectionEntry?>>? cache
+    LocalReadCache<AccountSnapshotKey, Result<AccountProjectionEntry?>>? cache,
+    SemaphoreSlim? verificationSlots
 ) : IAccountReadRepository, IFreshness<AccountLookup, AccountReadModel?>
 {
     public async ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ObserveAsync(AccountLookup query, CancellationToken ct = default)
@@ -31,30 +32,47 @@ sealed class AccountProjectionReader(
         var snapshot = cache is null
             ? await projection().ReadBalanceAsync(identity, accountId, ct).ConfigureAwait(false)
             : await cache.GetAsync(new AccountSnapshotKey(identity, accountId), ct).ConfigureAwait(false);
-        return await VerifyAsync(tenant, accountId, snapshot, ct).ConfigureAwait(false);
+
+        if (!snapshot.IsSuccess)
+            return snapshot.Error;
+
+        // A shared snapshot must finish loading before a caller takes a slot for its own live checks.
+        if (verificationSlots is not null)
+            await verificationSlots.WaitAsync(ct).ConfigureAwait(false);
+
+        try
+        {
+            return await VerifyAsync(tenant, accountId, snapshot.Value, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            verificationSlots?.Release();
+        }
     }
 
     internal async ValueTask<Result<AccountReadModel>> GetDirectAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
     {
         var snapshot = await projection().ReadAsync(Identity(tenant), accountId, ct).ConfigureAwait(false);
-        return snapshot.IsSuccess
-            ? await VerifyAsync(tenant, accountId, snapshot.Value.ForBalanceRead(), ct).ConfigureAwait(false)
-            : snapshot.Error;
+
+        if (!snapshot.IsSuccess)
+            return snapshot.Error;
+
+        var balance = snapshot.Value.ForBalanceRead();
+        return balance.IsSuccess
+            ? await VerifyAsync(tenant, accountId, balance.Value, ct).ConfigureAwait(false)
+            : balance.Error;
     }
 
     async ValueTask<Result<AccountReadModel>> VerifyAsync(
         TenantId tenant,
         Uuid accountId,
-        Result<AccountProjectionEntry?> snapshot,
+        AccountProjectionEntry? snapshot,
         CancellationToken ct
     )
     {
-        if (!snapshot.IsSuccess)
-            return snapshot.Error;
-
         try
         {
-            if (!await VerifyAccountSnapshotAsync(tenant, accountId, snapshot.Value, ct).ConfigureAwait(false))
+            if (!await VerifyAccountSnapshotAsync(tenant, accountId, snapshot, ct).ConfigureAwait(false))
                 return RequestError.Unavailable("The selected balance projection cannot be confirmed against its event source.");
         }
         catch (InvalidEventCursorException)
@@ -67,7 +85,7 @@ sealed class AccountProjectionReader(
             return RequestError.Unavailable("The account event source is temporarily unavailable.");
         }
 
-        return snapshot.Value?.Balance is { } balance ? balance : RequestError.NotFound("The account was not found.");
+        return snapshot?.Balance is { } balance ? balance : RequestError.NotFound("The account was not found.");
     }
 
     async ValueTask<bool> VerifyAccountSnapshotAsync(

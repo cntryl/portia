@@ -28,7 +28,11 @@ public sealed class FitzBalanceReadTests
         {
             ["source"] = new KvFound(Encode(position, AccountsJsonContext.Default.DomainEventPosition)),
             [key] = new KvFound(Encode(entry, AccountsJsonContext.Default.AccountProjectionEntry))
-        }, reads);
+        }, key =>
+        {
+            reads.Add(key);
+            return Task.CompletedTask;
+        });
         var repository = new FitzAccountRepository(kv, "kv://portia/accounts/test");
         var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
             EventStreamPattern.ForPattern("north", AccountsPortiaExtensions.StreamArea));
@@ -45,21 +49,21 @@ public sealed class FitzBalanceReadTests
         Assert.Equal(["source", key], reads);
     }
 
-    static byte[] Encode<T>(T value, JsonTypeInfo<T> type) =>
+    internal static byte[] Encode<T>(T value, JsonTypeInfo<T> type) =>
         [.. "accounts-projection-v1\0"u8, .. JsonSerializer.SerializeToUtf8Bytes(value, type)];
 
     /// <summary>Records native reads issued by the repository in the snapshot transaction.</summary>
     public class ReadProbe : DispatchProxy
     {
         Dictionary<string, KvGetResult> _values = null!;
-        List<string> _reads = null!;
+        Func<string, Task> _onRead = null!;
 
-        internal static IKvClient Create(Dictionary<string, KvGetResult> values, List<string> reads)
+        internal static IKvClient Create(Dictionary<string, KvGetResult> values, Func<string, Task> onRead)
         {
             var client = Create<IKvClient, ReadProbe>();
             var probe = (ReadProbe)(object)client;
             probe._values = values;
-            probe._reads = reads;
+            probe._onRead = onRead;
             return client;
         }
 
@@ -71,19 +75,24 @@ public sealed class FitzBalanceReadTests
                 var transaction = Create<IKvTransaction, ReadProbe>();
                 var probe = (ReadProbe)(object)transaction;
                 probe._values = _values;
-                probe._reads = _reads;
+                probe._onRead = _onRead;
                 return Task.FromResult(transaction);
             }
 
             if (targetMethod?.Name == nameof(IKvTransaction.GetAsync))
             {
                 var key = Encoding.UTF8.GetString(((ReadOnlyMemory<byte>)args![0]!).Span);
-                _reads.Add(key);
-                return Task.FromResult(_values.GetValueOrDefault(key, KvNotFound.Instance));
+                return GetAsync(key);
             }
 
             return targetMethod?.Name == nameof(IAsyncDisposable.DisposeAsync)
                 ? ValueTask.CompletedTask : throw new InvalidOperationException($"Unexpected call '{targetMethod?.Name}'.");
+        }
+
+        async Task<KvGetResult> GetAsync(string key)
+        {
+            await _onRead(key);
+            return _values.GetValueOrDefault(key, KvNotFound.Instance);
         }
     }
 }
