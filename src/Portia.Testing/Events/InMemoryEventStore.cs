@@ -7,7 +7,7 @@ namespace Cntryl.Portia.Testing;
 ///     Stores ordered aggregate event histories in memory for tests.
 /// </summary>
 /// <param name="timeProvider">Provides the observation time for stream progress.</param>
-public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore, IDomainEventProgressReader, IDomainEventCursorComparer
+public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore, IDomainEventProgressReader, IProjectionRebuildSource
 {
     readonly TimeProvider _clock = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
     readonly Dictionary<(string Realm, string Area), ulong> _areaOffsets = [];
@@ -134,6 +134,10 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
             return ValueTask.FromResult(head == 0 ? EventCursor.Start : Encode(pattern.ToString(), head));
         }
     }
+
+    // Synthetic history is append-only, so its captured end remains available to replay.
+    ValueTask<EventCursor> IProjectionRebuildSource.CaptureRebuildTargetAsync(EventStreamPattern pattern, CancellationToken ct) =>
+        GetTailCursorAsync(pattern, ct);
 
     /// <inheritdoc />
     public ValueTask<EventStreamProgress> GetProgressAsync(

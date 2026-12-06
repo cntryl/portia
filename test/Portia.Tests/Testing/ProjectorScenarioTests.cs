@@ -6,6 +6,32 @@ namespace Cntryl.Portia;
 /// </summary>
 public sealed class ProjectorScenarioTests
 {
+    /// <summary>The scenario can use versioned application settings with an in-memory repository.</summary>
+    [Fact]
+    public async Task ShouldProcessGivenVersionedRegistrationWithInMemoryStore()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var user = Uuid.CreateVersion4();
+        var users = new List<Uuid>();
+        var store = new InMemoryProjectionStore();
+        var scenario = new ProjectorScenario().Given(new UserCreated(user));
+        var pattern = EventStreamPattern.ForPattern("test", "users");
+
+        // Act
+        await scenario.RunAsync<WelcomeProjector>(builder =>
+        {
+            _ = builder.Services.AddScoped(_ => new WelcomeProjector(users, store, pattern));
+            _ = builder.AddProjector<WelcomeProjector>("welcome", WorkloadScope.Global,
+                options => options.Processing = new ProjectionRunOptions { Version = 1 });
+        }, ct);
+
+        // Assert
+        Assert.Equal([user], users);
+        Assert.NotEqual(ProjectionCheckpoint.Start,
+            await store.LoadCheckpointAsync(new CheckpointIdentity("welcome", pattern), ct));
+    }
+
     /// <summary>The scenario uses the application's workload binding and writes to its registered store.</summary>
     [Fact]
     public async Task ShouldBindProjectorGivenApplicationRegistration()

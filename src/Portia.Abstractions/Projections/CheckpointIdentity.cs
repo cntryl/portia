@@ -37,6 +37,17 @@ public sealed record CheckpointIdentity
     /// <summary>Gets the rebuild generation, or null for live processing.</summary>
     public string? RebuildId { get; }
 
+    /// <summary>Identifies the checkpoint and data for an automatically managed projection generation.</summary>
+    /// <param name="componentName">The stable projector name.</param>
+    /// <param name="pattern">The bound event streams the projector consumes.</param>
+    /// <param name="version">The positive projection version.</param>
+    /// <returns>The same identity that a versioned projector run uses.</returns>
+    public static CheckpointIdentity ForVersion(string componentName, EventStreamPattern pattern, long version)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(version);
+        return new CheckpointIdentity(componentName, pattern, VersionId(version));
+    }
+
     internal static string VersionId(long version) =>
         "version:" + version.ToString(System.Globalization.CultureInfo.InvariantCulture);
 }

@@ -1,4 +1,5 @@
 #nullable enable
+static Cntryl.Portia.CheckpointIdentity.ForVersion(string! componentName, Cntryl.Portia.EventStreamPattern! pattern, long version) -> Cntryl.Portia.CheckpointIdentity!
 Cntryl.Portia.IRequestPermissionAuthorizer<TRequest>.ResolveScopeAsync(Cntryl.Portia.IRequestContext<TRequest>! context, string! scope, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<string!>>
 Cntryl.Portia.IScopedPermissionEvaluator
 Cntryl.Portia.IScopedPermissionEvaluator.EvaluateAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.RequestPermissionCheck! permission, string! scopeId, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
