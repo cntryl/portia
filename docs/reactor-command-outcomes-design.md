@@ -24,6 +24,11 @@ already succeeded, that a competing owner made a different decision, or that the
 still needs reconciliation. The command that owns the relevant state can represent which
 case occurred. A failed reactor `Result` still leaves its checkpoint unchanged.
 
+Call the typed `IRequestBus.SendAsync(command, context, ct)` overload when the reactor needs
+the participant's result. Passing the reactor context carries the system actor and causation.
+Return the failure if the outcome is unresolved. On success, pass the decision to the parent
+command with its own stable effect identity and return that command's result.
+
 ## Verify a consumer before extracting a helper
 
 1. Pick one workflow that currently groups command errors by kind. Give its participant a
@@ -39,8 +44,18 @@ case occurred. A failed reactor `Result` still leaves its checkpoint unchanged.
    if it removes repeated mechanics without encoding an application's refusal policy.
 
 The [reservation tests](../test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs)
-show both an advisory race and an interrupted parent write. Replay completes the parent
-rejection once after the participant's refusal commits. The
+run the typed reservation and parent commands through the request bus. They cover an advisory
+race and an interrupted parent write. Replay completes the parent rejection once after the
+participant's refusal commits. The
+[consumer effect test](../test/Portia.Consumer.Tests/Processing/ReactorEffectPatternsTests.cs)
+covers loss of the participant's response after commit.
+
+A card reactor might consider an already-resolved card finished, while an enrollment reactor
+might need to record that the learner no longer qualifies. Both can consume explicit receiver
+outcomes. Their completion rules belong to the workflows. Typed dispatch and returning the parent
+command result cover the shared mechanics observed here.
+
+The
 [retry and recovery contract](projectors-and-reactors.md#results-and-failure-recovery) and
 [operational journal](operations.md#failure-and-durability-semantics) already cover unresolved
 processing.
