@@ -1,1 +1,23 @@
 #nullable enable
+Cntryl.Portia.CassieProjectionColumn<TRow, TKey>
+Cntryl.Portia.CassieProjectionColumn<TRow, TKey>.CassieProjectionColumn(string! name, Cntryl.Portia.CassieProjectionColumnType type, System.Func<TRow, object?>! readValue, System.Func<TKey, object?>? readKey = null, bool nullable = false) -> void
+Cntryl.Portia.CassieProjectionColumnType
+Cntryl.Portia.CassieProjectionColumnType.Boolean = 4 -> Cntryl.Portia.CassieProjectionColumnType
+Cntryl.Portia.CassieProjectionColumnType.Bytes = 7 -> Cntryl.Portia.CassieProjectionColumnType
+Cntryl.Portia.CassieProjectionColumnType.Numeric = 3 -> Cntryl.Portia.CassieProjectionColumnType
+Cntryl.Portia.CassieProjectionColumnType.DoublePrecision = 5 -> Cntryl.Portia.CassieProjectionColumnType
+Cntryl.Portia.CassieProjectionColumnType.Signed32 = 1 -> Cntryl.Portia.CassieProjectionColumnType
+Cntryl.Portia.CassieProjectionColumnType.BigInt = 2 -> Cntryl.Portia.CassieProjectionColumnType
+Cntryl.Portia.CassieProjectionColumnType.Json = 9 -> Cntryl.Portia.CassieProjectionColumnType
+Cntryl.Portia.CassieProjectionColumnType.Text = 0 -> Cntryl.Portia.CassieProjectionColumnType
+Cntryl.Portia.CassieProjectionColumnType.Timestamp = 8 -> Cntryl.Portia.CassieProjectionColumnType
+Cntryl.Portia.CassieProjectionColumnType.Uuid = 6 -> Cntryl.Portia.CassieProjectionColumnType
+Cntryl.Portia.CassieProjectionIndex
+Cntryl.Portia.CassieProjectionIndex.CassieProjectionIndex(string! name, System.Collections.Generic.IReadOnlyList<string!>! columns) -> void
+Cntryl.Portia.CassieProjectionRepository.DeleteRowAsync<TRow, TKey>(Cntryl.Portia.CassieProjectionTable<TRow!, TKey>! table, TKey key, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.CassieProjectionRepository.ReadRowAsync<TRow, TKey>(Cntryl.Portia.CassieProjectionReadSession! read, Cntryl.Portia.CassieProjectionTable<TRow!, TKey>! table, Cntryl.Portia.CheckpointIdentity! identity, TKey key, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<TRow?>
+Cntryl.Portia.CassieProjectionRepository.ReadRowsAsync<TRow, TKey>(Cntryl.Portia.CassieProjectionReadSession! read, Cntryl.Portia.CassieProjectionTable<TRow!, TKey>! table, Cntryl.Portia.CheckpointIdentity! identity, System.Collections.Generic.IReadOnlyCollection<TKey>! keys, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<TRow!>!>
+Cntryl.Portia.CassieProjectionRepository.UpsertRowAsync<TRow, TKey>(Cntryl.Portia.CassieProjectionTable<TRow!, TKey>! table, TRow! row, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.CassieProjectionTable<TRow, TKey>
+Cntryl.Portia.CassieProjectionTable<TRow, TKey>.CassieProjectionTable(string! name, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.CassieProjectionColumn<TRow!, TKey>!>! columns, System.Func<System.Data.Common.DbDataReader!, TRow!>! materialize, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.CassieProjectionIndex!>? indexes = null) -> void
+Cntryl.Portia.CassieProjectionTable<TRow, TKey>.CreateSchemaAsync(System.Data.Common.DbConnection! connection, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
