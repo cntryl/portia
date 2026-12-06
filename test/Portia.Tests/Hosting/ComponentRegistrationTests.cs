@@ -68,6 +68,31 @@ public sealed class ComponentRegistrationTests
         Assert.NotNull(projector);
     }
 
+    /// <summary>Container validation reports missing constructor dependencies of registered workloads.</summary>
+    [Fact]
+    public void ShouldIdentifyComponentsGivenMissingWorkloadDependencies()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddPortia()
+            .AddProjector<TestProjector>("projector", WorkloadScope.Global)
+            .AddReactor<TestReactor>("reactor", WorkloadScope.Global);
+        var options = new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true };
+
+        // Act
+        var exception = Record.Exception(() => services.BuildServiceProvider(options));
+
+        // Assert
+        var failure = Assert.IsType<AggregateException>(exception);
+        var errors = failure.Flatten().InnerExceptions;
+        Assert.Contains(errors, error =>
+            error.Message.Contains(nameof(TestProjector), StringComparison.Ordinal) &&
+            error.Message.Contains(nameof(ITestProjectionRepository), StringComparison.Ordinal));
+        Assert.Contains(errors, error =>
+            error.Message.Contains(nameof(TestReactor), StringComparison.Ordinal) &&
+            error.Message.Contains(nameof(RecordingAggregateRepository), StringComparison.Ordinal));
+    }
+
     /// <summary>A projector whose workload options are invalid is refused before it is registered.</summary>
     [Fact]
     public void ShouldRejectProjectorGivenZeroPollInterval()
