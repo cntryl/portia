@@ -46,13 +46,7 @@ public sealed partial class CassieProjectionIntegrationTests
         var ct = TestContext.Current.CancellationToken;
         await using var database = await Database.OpenAsync();
         var tableName = database.Accounts + "_typed";
-        var table = new CassieProjectionTable<AccountRow, AccountKey>(tableName,
-            [
-                new("account_id", CassieProjectionColumnType.Text, static row => row.Key.Account, static key => key.Account),
-                new("currency", CassieProjectionColumnType.Text, static row => row.Key.Currency, static key => key.Currency),
-                new("balance", CassieProjectionColumnType.BigInt, static row => row.Balance)
-            ],
-            static reader => new AccountRow(new AccountKey(reader.GetString(0), reader.GetString(1)), reader.GetInt64(2)),
+        var table = AccountTable(tableName, 0,
             [new CassieProjectionIndex(database.Accounts + "_balance", ["balance"])]);
         await using var connection = await database.Source.OpenConnectionAsync(ct);
         await using var cleanup = new TypedTableCleanup(connection, tableName);
@@ -66,13 +60,15 @@ public sealed partial class CassieProjectionIntegrationTests
         var euro = new AccountKey("primary", "EUR");
         var missing = new AccountKey("absent", "USD");
         var checkpoint = new ProjectionCheckpoint(new EventCursor("1"));
+        var closedAt = new DateTimeOffset(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
+        var closed = new AccountRow(dollar, 25, closedAt);
 
         // Act
         AccountRow? staged;
         await using (var batch = await writer.BeginAsync(new ProjectionBatchContext(live, ProjectionCheckpoint.Start), ct))
         {
             await writer.PutAsync(new AccountRow(dollar, 1), ct);
-            await writer.PutAsync(new AccountRow(dollar, 25), ct);
+            await writer.PutAsync(closed, ct);
             await writer.PutAsync(new AccountRow(euro, 75), ct);
             staged = await writer.GetStagedAsync(dollar, ct);
             await batch.CommitAsync(checkpoint, ct);
@@ -100,9 +96,9 @@ public sealed partial class CassieProjectionIntegrationTests
 
         // Assert
         Assert.IsType<ArgumentException>(foreignSession);
-        Assert.Equal(new AccountRow(dollar, 25), staged);
-        Assert.Equal(new AccountRow(dollar, 25), one);
-        Assert.Contains(new AccountRow(dollar, 25), rows);
+        Assert.Equal(closed, staged);
+        Assert.Equal(closed, one);
+        Assert.Contains(closed, rows);
         Assert.Contains(new AccountRow(euro, 75), rows);
         Assert.Equal(2, rows.Count);
         Assert.Equal(checkpoint, projection);
@@ -119,13 +115,7 @@ public sealed partial class CassieProjectionIntegrationTests
         var ct = TestContext.Current.CancellationToken;
         await using var database = await Database.OpenAsync();
         var tableName = database.Accounts + "_page";
-        var table = new CassieProjectionTable<AccountRow, AccountKey>(tableName,
-            [
-                new("account_id", CassieProjectionColumnType.Text, static row => row.Key.Account, static key => key.Account),
-                new("currency", CassieProjectionColumnType.Text, static row => row.Key.Currency, static key => key.Currency),
-                new("balance", CassieProjectionColumnType.BigInt, static row => row.Balance)
-            ],
-            static reader => new AccountRow(new AccountKey(reader.GetString(0), reader.GetString(1)), reader.GetInt64(2) + 100));
+        var table = AccountTable(tableName, 100);
         await using var connection = await database.Source.OpenConnectionAsync(ct);
         await using var cleanup = new TypedTableCleanup(connection, tableName);
         await table.CreateSchemaAsync(connection, ct);
@@ -183,6 +173,31 @@ public sealed partial class CassieProjectionIntegrationTests
                 parameters: new Dictionary<string, object?>(StringComparer.Ordinal) { ["minimum"] = minimum });
     }
 
+    static CassieProjectionTable<AccountRow, AccountKey> AccountTable(
+        string name,
+        long readAdjustment,
+        IReadOnlyList<CassieProjectionIndex>? indexes = null
+    )
+    {
+        var id = CassieProjectionColumn<AccountRow, AccountKey>.Create("account_id", CassieProjectionColumnType.Text,
+            static row => row.Key.Account, static key => key.Account);
+        var currency = CassieProjectionColumn<AccountRow, AccountKey>.Create("currency", CassieProjectionColumnType.Text,
+            static row => row.Key.Currency, static key => key.Currency);
+        var balance = CassieProjectionColumn<AccountRow, AccountKey>.CreateMapped("balance", CassieProjectionColumnType.BigInt,
+            static row => row.Balance, static value => value, stored => stored + readAdjustment);
+        var closedAt = CassieProjectionColumn<AccountRow, AccountKey>.CreateMapped<DateTimeOffset?, long>(
+            "closed_at", CassieProjectionColumnType.BigInt, static row => row.ClosedAt,
+            static value => value!.Value.UtcTicks, static ticks => new DateTimeOffset(ticks, TimeSpan.Zero), nullable: true);
+        return new CassieProjectionTable<AccountRow, AccountKey>(name, [balance, closedAt, currency, id], bindings =>
+        {
+            var readId = bindings.Read(id);
+            var readCurrency = bindings.Read(currency);
+            var readBalance = bindings.Read(balance);
+            var readClosedAt = bindings.Read(closedAt);
+            return row => new AccountRow(new AccountKey(readId(row), readCurrency(row)), readBalance(row), readClosedAt(row));
+        }, indexes);
+    }
+
     sealed class TypedTableCleanup(System.Data.Common.DbConnection connection, string table) : IAsyncDisposable
     {
         public async ValueTask DisposeAsync()
@@ -201,7 +216,7 @@ public sealed partial class CassieProjectionIntegrationTests
         public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(Account);
     }
 
-    sealed record AccountRow(AccountKey Key, long Balance);
+    sealed record AccountRow(AccountKey Key, long Balance, DateTimeOffset? ClosedAt = null);
 
     internal sealed record VersionedTypedRow(Guid Account, long Amount);
 
@@ -221,11 +236,19 @@ public sealed partial class CassieProjectionIntegrationTests
     {
         readonly CassieProjectionTable<VersionedTypedRow, Guid> _table = Table(database.VersionedAccounts);
 
-        static CassieProjectionTable<VersionedTypedRow, Guid> Table(string tableName) => new(tableName,
-            [
-                new("account", CassieProjectionColumnType.Uuid, row => row.Account, key => key),
-                new("amount", CassieProjectionColumnType.BigInt, row => row.Amount)
-            ], reader => new VersionedTypedRow(reader.GetGuid(0), reader.GetInt64(1)));
+        static CassieProjectionTable<VersionedTypedRow, Guid> Table(string tableName)
+        {
+            var account = CassieProjectionColumn<VersionedTypedRow, Guid>.Create(
+                "account", CassieProjectionColumnType.Uuid, static row => row.Account, static key => key);
+            var amount = CassieProjectionColumn<VersionedTypedRow, Guid>.Create(
+                "amount", CassieProjectionColumnType.BigInt, static row => row.Amount);
+            return new CassieProjectionTable<VersionedTypedRow, Guid>(tableName, [account, amount], bindings =>
+            {
+                var readAccount = bindings.Read(account);
+                var readAmount = bindings.Read(amount);
+                return row => new VersionedTypedRow(readAccount(row), readAmount(row));
+            });
+        }
 
         internal ValueTask SetAsync(VersionedTypedRow row, CancellationToken ct) => UpsertRowAsync(_table, row, ct);
 
