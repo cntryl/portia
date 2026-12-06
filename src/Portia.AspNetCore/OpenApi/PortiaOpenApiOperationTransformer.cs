@@ -12,6 +12,8 @@ namespace Cntryl.Portia;
 
 sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
 {
+    const string RequestAuthorizationExtensionName = "x-authorization";
+
     static readonly ConditionalWeakTable<OpenApiDocument, DefaultErrorResponses> DefaultErrorResponsesByDocument = [];
 
     public async Task TransformAsync(
@@ -86,7 +88,7 @@ sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
             if (registry is not null)
             {
                 (operation.Extensions ??= new Dictionary<string, IOpenApiExtension>(StringComparer.Ordinal))
-                    ["x-portia-authorization"] = new JsonNodeExtension(
+                    [RequestAuthorizationExtensionName] = new JsonNodeExtension(
                     PortiaRequestCatalogExtensions.DescribeAuthorization(registry, operationRequest));
             }
 
@@ -401,7 +403,7 @@ sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
                 if (registry is not null)
                 {
                     (schema.Extensions ??= new Dictionary<string, IOpenApiExtension>(StringComparer.Ordinal))
-                        ["x-portia-authorization"] = new JsonNodeExtension(
+                        [RequestAuthorizationExtensionName] = new JsonNodeExtension(
                         PortiaRequestCatalogExtensions.DescribeAuthorization(registry, typed.RequestType));
                 }
 

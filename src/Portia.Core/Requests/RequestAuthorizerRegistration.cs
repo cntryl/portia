@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Cntryl.Portia;
@@ -27,6 +28,8 @@ public abstract class RequestAuthorizerRegistration(
     // registration shares one wrapper type name, so reporting that would tag every authorization
     // measurement identically and name the wrong type in an uninitialized-result error.
     internal virtual string ComponentName { get; } = authorizerType.Name;
+
+    internal virtual JsonObject? DescribePermissions() => null;
 
     // Fixed for the life of the process, so it is rendered once rather than on every dispatch.
     internal string StageName { get; } = PortiaTelemetry.StageName(stage);

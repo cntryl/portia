@@ -4,6 +4,17 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## Unreleased
+
+### Added
+
+- Application permission authorizers can publish named checks and scope kinds from the policy
+  used for request dispatch, including checks selected by a request field.
+
+### Changed
+
+- Renamed the opt-in OpenAPI extension from `x-portia-authorization` to `x-authorization`.
+
 ## 0.20.3
 
 ### Added

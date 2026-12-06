@@ -1,1 +1,3 @@
 #nullable enable
+Cntryl.Portia.RequestPermissionAuthorizerRegistration<TRequest, TAuthorizer>
+Cntryl.Portia.RequestPermissionAuthorizerRegistration<TRequest, TAuthorizer>.RequestPermissionAuthorizerRegistration(Cntryl.Portia.AuthorizationStage stage) -> void

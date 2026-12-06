@@ -80,7 +80,7 @@ public static class PortiaRequestCatalogExtensions
             _ => "ambiguous"
         };
 
-        return new JsonObject
+        var description = new JsonObject
         {
             ["actor"] = actor,
             ["standardActorPolicy"] = authorizers.Any(item => item.AuthorizerType == typeof(AuthenticatedRequestActorAuthorizer)
@@ -91,5 +91,18 @@ public static class PortiaRequestCatalogExtensions
                 && item.AuthorizerType != typeof(AuthenticatedRequestActorAuthorizer)
                 && item.AuthorizerType != typeof(SystemRequestActorAuthorizer))
         };
+
+        var permissions = new JsonArray();
+
+        foreach (var authorizer in authorizers)
+        {
+            if (authorizer.DescribePermissions() is { } policy)
+                permissions.Add((JsonNode)policy);
+        }
+
+        if (permissions.Count != 0)
+            description.Add("authorizerPermissions", permissions);
+
+        return description;
     }
 }
