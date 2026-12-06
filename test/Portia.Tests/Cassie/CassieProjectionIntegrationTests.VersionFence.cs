@@ -35,6 +35,37 @@ public sealed partial class CassieProjectionIntegrationTests
         Assert.Equal(0L, await command.ExecuteScalarAsync(ct));
     }
 
+    /// <summary>Renaming quiesced metadata retains the version identity and its fence.</summary>
+    [Fact]
+    public async Task ShouldPreserveMetadataGivenQuiescedVersionTableRename()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+        await database.Persistence.InitializeVersionsAsync(ct);
+        await using var connection = await database.Source.OpenConnectionAsync(ct);
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(database.Checkpoints)))[..32];
+        var legacy = $"\"portia_versions_{hash}\"";
+        await using var cleanup = new TypedTableCleanup(connection, legacy);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"INSERT INTO {database.Persistence.VersionTable} "
+            + "(identity, requested, binding, active, prepared, target, owner, fence, write_count, reached) "
+            + "VALUES ('retained', 2, 'accounts', 2, 2, '', 'owner', 7, 9, TRUE)";
+        _ = await command.ExecuteNonQueryAsync(ct);
+        command.CommandText = $"ALTER TABLE {database.Persistence.VersionTable} RENAME TO {legacy}";
+        _ = await command.ExecuteNonQueryAsync(ct);
+        using var reopened = new CassieProjectionDatabase(database.Source, database.Checkpoints);
+
+        // Act
+        command.CommandText = $"ALTER TABLE {legacy} RENAME TO {reopened.VersionTable}";
+        _ = await command.ExecuteNonQueryAsync(ct);
+        await reopened.InitializeVersionsAsync(ct);
+
+        // Assert
+        command.CommandText = $"SELECT fence FROM {reopened.VersionTable} WHERE identity = 'retained' AND active = 2 AND write_count = 9";
+        Assert.Equal(7L, await command.ExecuteScalarAsync(ct));
+    }
+
     /// <summary>A new schema replaces the same table and serves reads only after replay reaches the captured source end.</summary>
     [Fact]
     public async Task ShouldActivateOnlyAfterReplayGivenNewProjectionVersion()
