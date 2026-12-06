@@ -96,6 +96,22 @@ guards, and handling. Give the test explicit fakes for external ports and time, 
 own dispatch, execution, and checkpoints. See [project structure](project-structure.md) and
 [provider and host fixtures](parallel-integration-testing.md).
 
+### Check host composition before startup
+
+Build each host's production registrations with `ValidateOnBuild` and `ValidateScopes` enabled.
+Building catches missing constructor dependencies without calling `StartAsync`, connecting to
+providers, or initializing schemas. Then read `host.Services.GetServices<WorkloadRegistration>()`
+and assert the workload names the application expects that host to run. A repository can resolve
+in the API while the workload that maintains its rows is missing from the Worker.
+
+When a registration supplies a factory, DI build validation cannot see dependencies resolved by
+that factory. Resolve the affected service in a scope if its factory can run without a provider
+connection. Use a host integration test when activation needs a live provider or when testing
+startup, checkpoint bindings, and provider behavior. The
+[Accounts composition tests](../example/test/Portia.Accounts.Integration.Tests/AccountCompositionTests.cs)
+use the shared registration from both hosts and demonstrate how to identify an omitted repository
+and how to check the Worker's projection selection.
+
 ### Choose a test double
 
 Use **NSubstitute at a narrow application interface to script a response or observe an outgoing

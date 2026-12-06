@@ -2,8 +2,10 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using Portia.Accounts.Core.Features.Accounts.Handlers;
 
 namespace Portia.Accounts.Integration.Tests;
 
@@ -11,6 +13,66 @@ namespace Portia.Accounts.Integration.Tests;
 public sealed class AccountCompositionTests
 {
     static readonly TenantId Tenant = new("tenant-a");
+
+    /// <summary>API and Worker register their intended workloads without opening providers.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShouldExposeExpectedWorkloadsGivenAccountHostComposition(bool worker)
+    {
+        // Arrange
+        var builder = ComposeHost(worker);
+
+        // Act
+        using var host = builder.Build();
+
+        // Assert
+        var workloads = host.Services.GetServices<WorkloadRegistration>();
+
+        if (worker)
+        {
+            Assert.Equal(AccountsPortiaExtensions.ProjectorName, Assert.Single(workloads).Name);
+        }
+        else
+        {
+            Assert.Empty(workloads);
+        }
+    }
+
+    /// <summary>An omitted repository fails at build time with the affected handler named.</summary>
+    [Fact]
+    public void ShouldReportHandlerAndDependencyGivenMissingAccountRepository()
+    {
+        // Arrange
+        var builder = ComposeHost(true);
+        _ = builder.Services.RemoveAll<IAccountReadRepository>();
+
+        // Act
+        var exception = Record.Exception(() => builder.Build());
+
+        // Assert
+        var failure = Assert.IsType<AggregateException>(exception);
+        Assert.Contains(failure.Flatten().InnerExceptions, error =>
+            error.Message.Contains(nameof(GetAccountHandler), StringComparison.Ordinal) &&
+            error.Message.Contains(nameof(IAccountReadRepository), StringComparison.Ordinal));
+    }
+
+    /// <summary>A read repository registration is independent of the selected hosted projection.</summary>
+    [Fact]
+    public void ShouldExposeMissingWorkloadGivenOnlyAccountReadRepositoryIsRegistered()
+    {
+        // Arrange
+        var builder = ComposeHost(false);
+
+        // Act
+        using var host = builder.Build();
+
+        // Assert
+        var registered = host.Services.GetRequiredService<IServiceProviderIsService>();
+        Assert.True(registered.IsService(typeof(IAccountReadRepository)));
+        Assert.DoesNotContain(host.Services.GetServices<WorkloadRegistration>(),
+            registration => registration.Name == AccountsPortiaExtensions.ProjectorName);
+    }
 
     /// <summary>Query hosts can use credentials without schema or checkpoint write privileges.</summary>
     [Fact]
@@ -99,6 +161,33 @@ public sealed class AccountCompositionTests
 
         // Assert
         Assert.True(serves);
+    }
+
+    static HostApplicationBuilder ComposeHost(bool worker)
+    {
+        var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+        {
+            EnvironmentName = Environments.Production
+        });
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Accounts:Tenant"] = "tenant-a",
+            ["Accounts:ProjectionProvider"] = "Postgres",
+            ["ConnectionStrings:AccountsProjection"] = "Host=127.0.0.1;Database=accounts",
+            ["Fitz:Endpoint"] = "ws://127.0.0.1:4090/ws"
+        });
+        builder.ConfigureContainer(new DefaultServiceProviderFactory(new ServiceProviderOptions
+        {
+            ValidateOnBuild = true,
+            ValidateScopes = true
+        }));
+        var portia = builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment, worker);
+
+        if (worker)
+            _ = portia.AddWorkers();
+
+
+        return builder;
     }
 
     sealed class TestHostEnvironment(string environmentName) : IHostEnvironment
