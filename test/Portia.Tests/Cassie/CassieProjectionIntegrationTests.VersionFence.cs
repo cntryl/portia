@@ -175,6 +175,47 @@ public sealed partial class CassieProjectionIntegrationTests
         }
     }
 
+    /// <summary>Recovery activates an already-committed candidate without applying its target event again.</summary>
+    [Fact]
+    public async Task ShouldRecoverCommittedReplayGivenInterruptedActivation()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+        await using var client = await broker.CreateClientAsync();
+        var events = new FitzEventStore(client.Stream, TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueChanged>(1, "test.value.changed")));
+        var pattern = EventStreamPattern.ForPattern("projection-activation-" + Uuid.CreateVersion4(), "accounts");
+        await events.AppendAsync(new EventStreamAddress(pattern.Realm, "accounts", "one"), 0,
+            [DomainEventSeed.Attach(new ValueChanged(250), Uuid.CreateVersion4(), 1)], ct);
+        await using var initial = new VersionedAccountRepository(database, 2);
+        var identity = new CheckpointIdentity("VersionedAccounts", pattern, CheckpointIdentity.VersionId(2));
+        await ((IVersionedProjectionStore)initial).PrepareVersionAsync(identity, 2, new ProjectionVersionOwner(), events, ct);
+        var checkpoint = new ProjectionCheckpoint(await events.GetTailCursorAsync(pattern, ct));
+        await using (var batch = await initial.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), ct))
+        {
+            await initial.SetAsync(250, ct);
+            await batch.CommitAsync(checkpoint, ct);
+        }
+
+        await using var recovered = new VersionedAccountRepository(database, 2);
+        var repeatedWrites = 0;
+        var projector = ProjectorDispatch<VersionedAccountProjector>.Create(
+            new VersionedAccountProjector(recovered, () => repeatedWrites++), recovered, identity.ComponentName, pattern);
+
+        // Act
+        var before = await recovered.ReadAsync(pattern, ct);
+        var resumed = await new ProjectorRunner(events).RunAsync(projector,
+            await recovered.LoadCheckpointAsync(identity, ct), new ProjectionRunOptions { Version = 2 }, ct);
+        var after = await recovered.ReadAsync(pattern, ct);
+
+        // Assert
+        Assert.Equal(RequestErrorKind.Unavailable, Assert.IsType<RequestError>(before.Error).Kind);
+        Assert.Equal(checkpoint, resumed);
+        Assert.Equal(250L, after.Value);
+        Assert.Equal(0, repeatedWrites);
+    }
+
     /// <summary>The transaction that stages rows cannot publish them after losing its generation fence.</summary>
     [Theory]
     [InlineData(CassieProjectionWritePolicy.CassieDefault)]
@@ -218,10 +259,12 @@ public sealed partial class CassieProjectionIntegrationTests
         }
     }
 
-    internal sealed class VersionedAccountProjector(VersionedAccountRepository store) : IProjectorHandler<ValueChanged>
+    internal sealed class VersionedAccountProjector(VersionedAccountRepository store, Action? onWrite = null)
+        : IProjectorHandler<ValueChanged>
     {
         public async ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)
         {
+            onWrite?.Invoke();
             await store.SetAsync(context.Trigger.Value, ct);
             return Result.Success;
         }

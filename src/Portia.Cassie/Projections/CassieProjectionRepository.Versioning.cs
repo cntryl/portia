@@ -99,13 +99,15 @@ public abstract partial class CassieProjectionRepository
         var row = await ReadVersionAsync(connection, key, ct).ConfigureAwait(false);
 
         if (row is { } observed && (observed.Requested > version ||
-                observed.Requested == version && observed.Binding != _schemaIdentity))
+                observed.Requested == version && observed.Binding != _schemaIdentity ||
+                observed.Owner == owner.Id && observed.Requested != version))
         {
             throw VersionChanged();
         }
 
-        var needsPreparation = row?.Active != version;
-        var prepareSchema = needsPreparation &&
+        var target = row?.Requested == version
+            ? row.Target : await source.CaptureRebuildTargetAsync(identity.Pattern, ct).ConfigureAwait(false);
+        var prepareSchema = row?.Active != version &&
             await ClaimSchemaAsync(connection, identity, version, ct).ConfigureAwait(false);
 
         if (row?.Owner != owner.Id)
@@ -115,8 +117,6 @@ public abstract partial class CassieProjectionRepository
             if (owner.Fence is { } attempted && attempted != fence)
                 throw VersionChanged();
 
-            var target = row?.Requested == version
-                ? row.Target : await source.CaptureRebuildTargetAsync(identity.Pattern, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             owner.Fence = fence;
             await using var claim = row is null
