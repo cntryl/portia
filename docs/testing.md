@@ -437,7 +437,7 @@ repository's normal queries.
 To process another round, append to the same in-memory store instance and resume from the
 checkpoint returned by the runner. A test can also reload it from the repository using
 `CheckpointIdentity.ForVersion(projector.Name, projector.Pattern, version)`. See the
-[broker-free Cassie repository test](../test/Portia.Tests/Cassie/CassieProjectionIntegrationTests.VersionFence.cs).
+[broker-free Cassie repository test](../test/Portia.Tests/Cassie/CassieProjectionReplayTests.cs).
 
 ## Reactors
 
