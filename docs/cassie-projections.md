@@ -236,19 +236,31 @@ the hosted worker without retries.
 
 ## Typed keyed rows
 
-Declare a table with row accessors, key accessors, and a row reader. A composite key supplies
-an accessor for each key column. The table includes the projection scope in its primary key
-and secondary indexes. Bind the schema declaration to the version's preparation callback.
+Declare each column with an application value accessor and, for a key column, a key accessor.
+Bind the same column declarations in the typed row factory. The table validates its column bindings
+when constructed. A composite key supplies an accessor for each key column. The table includes
+the projection scope in its primary key and secondary indexes.
 
 ```csharp
-static readonly CassieProjectionTable<AccountReadModel, string> Balances = new(
-    "account_balances",
-    [
-        new("account_id", CassieProjectionColumnType.Text, static row => row.AccountId.ToString(), static key => key),
-        new("balance_cents", CassieProjectionColumnType.BigInt, static row => row.BalanceCents)
-    ],
-    static row => new AccountReadModel(Uuid.Parse(row.GetString(0)), row.GetInt64(1)));
+static CassieProjectionTable<AccountReadModel, Uuid> CreateBalances()
+{
+    var account = CassieProjectionColumn<AccountReadModel, Uuid>.CreateMapped(
+        "account_id", CassieProjectionColumnType.Uuid, static row => row.AccountId,
+        static value => value.ToGuid(), static stored => Uuid.FromGuid(stored), static key => key);
+    var balance = CassieProjectionColumn<AccountReadModel, Uuid>.Create(
+        "balance_cents", CassieProjectionColumnType.BigInt, static row => row.BalanceCents);
+    return new("account_balances", [account, balance], bindings =>
+    {
+        var readAccount = bindings.Read(account);
+        var readBalance = bindings.Read(balance);
+        return row => new AccountReadModel(readAccount(row), readBalance(row));
+    });
+}
 ```
+
+Use `CreateMapped` to supply both conversion directions where storage differs from the
+application type. For nullable columns, use a value type that can represent null. Both
+conversions run only for non-null values.
 
 Call `schema.CreateTableAsync(Balances, ct)` from the versioned constructor's preparation callback. Within a batch,
 `UpsertRowAsync` replaces the row and `DeleteRowAsync` removes its key, in the same transaction

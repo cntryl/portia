@@ -29,29 +29,6 @@ public enum CassieProjectionColumnType
     Json
 }
 
-/// <summary>Maps a Cassie column to a row and optionally to a key.</summary>
-/// <typeparam name="TRow">The materialized application row.</typeparam>
-/// <typeparam name="TKey">The logical key inside one projection scope.</typeparam>
-/// <param name="name">The native column name.</param>
-/// <param name="type">The column's native type.</param>
-/// <param name="readValue">Reads the value to write from an application row.</param>
-/// <param name="readKey">Reads the same value from a key for lookup when this is a key column.</param>
-/// <param name="nullable">Whether a column outside the key accepts null.</param>
-public sealed class CassieProjectionColumn<TRow, TKey>(
-    string name,
-    CassieProjectionColumnType type,
-    Func<TRow, object?> readValue,
-    Func<TKey, object?>? readKey = null,
-    bool nullable = false
-)
-{
-    internal string Name { get; } = name;
-    internal CassieProjectionColumnType Type { get; } = type;
-    internal Func<TRow, object?> ReadValue { get; } = readValue;
-    internal Func<TKey, object?>? ReadKey { get; } = readKey;
-    internal bool Nullable { get; } = nullable;
-}
-
 /// <summary>Declares a secondary index prefixed with the projection scope.</summary>
 /// <param name="name">The native index name.</param>
 /// <param name="columns">The declared columns in index order.</param>
@@ -81,27 +58,25 @@ public sealed partial class CassieProjectionTable<TRow, TKey> where TRow : class
 
     /// <summary>Creates a table declaration with keys, value columns, and secondary indexes.</summary>
     /// <param name="name">The native table name.</param>
-    /// <param name="columns">The declaration order used by the row reader. Key columns supply a key accessor.</param>
-    /// <param name="materialize">Reads the declared columns in order. The scope column is internal.</param>
+    /// <param name="columns">The columns to store. Key columns supply a key accessor.</param>
+    /// <param name="materialize">Binds the declared columns once and returns the row factory.</param>
     /// <param name="indexes">Optional secondary indexes to declare with the table.</param>
     public CassieProjectionTable(
         string name,
         IReadOnlyList<CassieProjectionColumn<TRow, TKey>> columns,
-        Func<DbDataReader, TRow> materialize,
+        Func<CassieProjectionColumnBindings<TRow, TKey>, Func<CassieProjectionRow, TRow>> materialize,
         IReadOnlyList<CassieProjectionIndex>? indexes = null
     )
     {
         ArgumentNullException.ThrowIfNull(columns);
         ArgumentNullException.ThrowIfNull(materialize);
         _table = Identifier(name);
-        _materialize = materialize;
         _columns = [.. columns];
         var names = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var column in _columns)
         {
             ArgumentNullException.ThrowIfNull(column);
-            ArgumentNullException.ThrowIfNull(column.ReadValue);
             _ = Identifier(column.Name);
 
             if (column.Name == Scope || !names.Add(column.Name) || (column.ReadKey is not null && column.Nullable))
@@ -112,6 +87,11 @@ public sealed partial class CassieProjectionTable<TRow, TKey> where TRow : class
 
         if (_keys.Length == 0)
             throw new ArgumentException("A projection table requires at least one key column.", nameof(columns));
+
+        var bindings = new CassieProjectionColumnBindings<TRow, TKey>(_columns);
+        var factory = materialize(bindings) ?? throw new ArgumentException("Provide a row factory.", nameof(materialize));
+        bindings.EnsureComplete();
+        _materialize = reader => factory(new CassieProjectionRow(reader));
 
         _fields = string.Join(", ", _columns.Select(static column => Identifier(column.Name)));
         var keyFields = string.Join(", ", _keys.Select(static column => Identifier(column.Name)));
