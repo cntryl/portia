@@ -77,6 +77,42 @@ without recording another opening. [Aggregate decisions](aggregates.md) · [Acco
    Include the backend, event and tenant counts, batch settings, and projection freshness with
    the timing. [Performance and scaling](performance-and-scaling.md)
 
+### Reuse a local read
+
+Choose the repository and document how long its caller can tolerate stale data. Register a cache
+in shared application composition and inject the named cache into that repository. This country
+label lookup can serve the same label for up to 30 seconds.
+
+```csharp
+portia.AddLocalReadCache<CountryLabelKey, CountryLabel>("reference.country-labels",
+    new LocalReadCacheOptions(sizeLimit: 256, pendingLimit: 32, maximumAge: TimeSpan.FromSeconds(30)),
+    static (scope, key, ct) => scope.GetRequiredService<CountryLabelSource>().LoadAsync(key, ct));
+
+readonly record struct CountryLabelKey(TenantId Tenant, string Country, string Language);
+
+sealed class CountryLabelRepository(
+    [FromKeyedServices("reference.country-labels")] LocalReadCache<CountryLabelKey, CountryLabel> labels)
+{
+    public ValueTask<CountryLabel?> GetAsync(CountryLabelKey key, CancellationToken ct) => labels.GetAsync(key, ct);
+}
+```
+
+Include the tenant, every query input, and any applicable visibility and generation in the immutable
+key. Run authorization before the repository. Load from the configured provider in the fresh scope
+using only that key. Successful immutable values can be reused until their age from load start
+reaches the configured limit. When retained capacity is full, the oldest retained value is evicted.
+Lookups beyond the pending-key limit run their own load. An absent result, fault, or canceled load
+can be retried. Each host has its own cache, and canceling a request only cancels its wait for a shared
+load. [Executable reference-data fixture](../test/Portia.Tests/Hosting/ReferenceDataCacheTests.cs)
+
+Accounts uses a maximum age of zero with `Accounts__ShareBalanceReads=true`. Overlapping balance
+queries can share one projection snapshot. Each query verifies its opening and latest posting against
+the live event store before serving that balance. Freshness observations and bootstrap readiness
+read directly. Observe `portia.read_cache.operation` on the `Cntryl.Portia` meter with `portia.cache.name`
+and `portia.operation` dimensions for hits, misses, shared loads, bypasses, and evictions.
+[Accounts composition](../example/src/Portia.Accounts.Host/Persistence/AccountsStorage.cs) ·
+[Account projection reader](../example/src/Portia.Accounts.Host/Persistence/AccountProjectionReader.cs)
+
 ### Review a history fold
 
 For each value a history loop carries across events, identify the decision it represents, who

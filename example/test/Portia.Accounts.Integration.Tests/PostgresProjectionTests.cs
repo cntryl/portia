@@ -32,13 +32,17 @@ public sealed class PostgresProjectionTests
         }
 
         var id = Uuid.CreateVersion4();
+        var other = Uuid.CreateVersion4();
         var repository = new PostgresAccountRepository(source);
         var batch = await repository.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct);
         Exception? error;
 
         await using (batch)
         {
-            await repository.SaveAsync(new AccountReadModel(id, 500), HistoryFor(id), ct);
+            await repository.SaveBatchAsync([
+                new AccountProjectionEntry(new AccountReadModel(id, 500), HistoryFor(id)),
+                new AccountProjectionEntry(new AccountReadModel(other, 250), HistoryFor(other))
+            ], ct);
             await repository.StageCheckpointSourceAsync(SourceFor(id), ct);
 
             // Act
@@ -53,6 +57,8 @@ public sealed class PostgresProjectionTests
         Assert.Null(snapshot.Balance);
         Assert.Null(snapshot.Source);
         Assert.Null(snapshot.History);
+        Assert.Equal(new AccountProjectionSnapshot(ProjectionCheckpoint.Start, null, null, null),
+            (await repository.ReadAsync(Identity, other, ct)).Value);
     }
 
     /// <summary>The PostgreSQL adapter passes the same projection contract as Portia's built-in stores.</summary>
@@ -85,14 +91,15 @@ public sealed class PostgresProjectionTests
         await using var source = NpgsqlDataSource.Create(database.ConnectionString);
         await PostgresAccountRepository.InitializeAsync(source, ct);
         var id = Uuid.CreateVersion4();
-        var dropResponse = new DropResponse();
+        var dropResponse = new ProjectionResponseLoss();
         await using var app = new ApplicationFixture(builder =>
         {
             _ = builder.AddAccountsFeature(Tenant, new ConfigurationBuilder().Build())
                 .AddTransactionsFeature()
                 .AddAccountsPostgresStorage(database.ConnectionString, projectBalances: false)
-                .AddAccountProjection<UnreliableStore>();
-            _ = builder.Services.AddScoped(provider => new UnreliableStore(provider.GetRequiredService<PostgresAccountRepository>(), dropResponse));
+                .AddAccountProjection<UnconfirmedAccountProjection<PostgresAccountRepository>>();
+            _ = builder.Services.AddScoped(provider => new UnconfirmedAccountProjection<PostgresAccountRepository>(
+                provider.GetRequiredService<PostgresAccountRepository>(), dropResponse));
         });
         Assert.True((await app.SendAsync(new OpenAccount(Tenant, id), RequestActor.System, ct)).IsSuccess);
         Assert.True((await app.SendAsync(new DepositFunds(Tenant, id, 500, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
@@ -110,6 +117,11 @@ public sealed class PostgresProjectionTests
         Assert.True(diagnostic.CommitOutcomeUnknown);
         var account = await app.SendAsync(new GetAccount(Tenant, id), RequestActor.System, ct);
         Assert.Equal(new AccountReadModel(id, 625), account.Value);
+        var events = app.Services.GetRequiredService<IDomainEventReader>();
+        var repository = app.Services.GetRequiredService<PostgresAccountRepository>();
+        var snapshot = (await repository.ReadAsync(Identity, id, ct)).Value;
+        Assert.Equal(await events.GetTailCursorAsync(Identity.Pattern, ct), snapshot.Checkpoint.Cursor);
+        Assert.Equal(snapshot.History?.Latest, snapshot.Source);
     }
 
     /// <summary>The worker cannot advance a checkpoint whose source evidence is missing or different.</summary>
@@ -276,60 +288,4 @@ public sealed class PostgresProjectionTests
         }
     }
 
-    sealed class DropResponse
-    {
-        public bool Armed { get; set; }
-    }
-
-    sealed class UnreliableStore(PostgresAccountRepository inner, DropResponse drop)
-        : IProjectionSourceStore, IAccountProjectionRepository
-    {
-        public ValueTask<(AccountReadModel? Balance, AccountProjectionHistory? History)> GetForUpdateAsync(
-            Uuid accountId,
-            CancellationToken ct
-        ) => inner.GetForUpdateAsync(accountId, ct);
-
-        public ValueTask<DomainEventPosition?> ReadCheckpointSourceAsync(
-            ProjectionBatchContext context,
-            CancellationToken ct
-        ) => inner.ReadCheckpointSourceAsync(context, ct);
-
-        public ValueTask StageCheckpointSourceAsync(DomainEventPosition source, CancellationToken ct) =>
-            inner.StageCheckpointSourceAsync(source, ct);
-
-        public ValueTask SaveAsync(AccountReadModel account, AccountProjectionHistory history, CancellationToken ct) =>
-            inner.SaveAsync(account, history, ct);
-
-        public ValueTask<Dictionary<Uuid, AccountProjectionEntry>> LoadBatchAsync(IReadOnlySet<Uuid> accountIds, CancellationToken ct) =>
-            inner.LoadBatchAsync(accountIds, ct);
-
-        public ValueTask SaveBatchAsync(IReadOnlyCollection<AccountProjectionEntry> updates, CancellationToken ct) =>
-            inner.SaveBatchAsync(updates, ct);
-
-        public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(CheckpointIdentity identity, CancellationToken ct = default) =>
-            inner.LoadCheckpointAsync(identity, ct);
-
-        public async ValueTask<IProjectionBatch> BeginAsync(ProjectionBatchContext context, CancellationToken ct = default) =>
-            new UnreliableBatch(await inner.BeginAsync(context, ct), drop);
-    }
-
-    sealed class UnreliableBatch(IProjectionBatch inner, DropResponse drop) : IProjectionBatch, IProjectionCommitEvidence
-    {
-        public ProjectionCommitOutcome CommitOutcome { get; private set; }
-
-        public async ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
-        {
-            await inner.CommitAsync(checkpoint, ct);
-            CommitOutcome = ProjectionCommitOutcome.Committed;
-
-            if (drop.Armed)
-            {
-                drop.Armed = false;
-                CommitOutcome = ProjectionCommitOutcome.Unconfirmed;
-                throw new InvalidOperationException("The acknowledgement was lost.");
-            }
-        }
-
-        public ValueTask DisposeAsync() => inner.DisposeAsync();
-    }
 }

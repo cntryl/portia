@@ -33,7 +33,11 @@ var startupGate = new SmokeStartupGate();
 _ = builder.Services.AddSingleton(startupGate);
 _ = builder.Services.AddSingleton<SmokeGuardProbe>();
 _ = builder.Services.AddSingleton<SmokeContinuationProbe>();
+_ = builder.Services.AddScoped<SmokeReferenceData>();
 var portia = builder.Services.AddPortia().RequireDependency<SmokeDependency>("native-startup");
+_ = portia.AddLocalReadCache<string, string>("native.reference-data",
+    new LocalReadCacheOptions(sizeLimit: 1, pendingLimit: 1, maximumAge: TimeSpan.FromMinutes(1)),
+    static (scope, key, _) => scope.GetRequiredService<SmokeReferenceData>().LoadAsync(key));
 AddSmokeProjection(portia);
 _ = portia.ConfigureJson(options =>
     {
@@ -68,6 +72,12 @@ _ = portia.ConfigureJson(options =>
     .AddRequestGuard<SmokeRequestGuard>();
 _ = builder.Services.AddCors(options => options.AddPolicy("smoke", policy => policy.WithOrigins("https://trusted.example")));
 var app = builder.Build();
+var labels = app.Services.GetRequiredKeyedService<LocalReadCache<string, string>>("native.reference-data");
+var cachedLabel = await labels.GetAsync("US");
+
+if (cachedLabel != "label:US" || !ReferenceEquals(cachedLabel, await labels.GetAsync("US")))
+    throw new InvalidOperationException("The packed local read cache did not retain its scoped result.");
+
 using (var scope = app.Services.CreateScope())
 {
     var registration = scope.ServiceProvider.GetRequiredService<ProjectorRegistration>();
@@ -468,6 +478,11 @@ static bool HasSchemaType(JsonElement schema, string expected)
     return type.ValueKind == JsonValueKind.Array
         ? type.EnumerateArray().Any(value => value.GetString() == expected)
         : type.GetString() == expected;
+}
+
+sealed class SmokeReferenceData
+{
+    internal ValueTask<string?> LoadAsync(string key) => ValueTask.FromResult<string?>($"label:{key}");
 }
 
 sealed class SmokeStartupGate

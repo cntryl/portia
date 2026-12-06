@@ -174,10 +174,10 @@ public sealed class LocalReadCacheTests
 
             foreach (var (key, value) in tags)
             {
-                if (key == "cache.name")
+                if (key == "portia.cache.name")
                     cache = value as string;
 
-                if (key == "operation")
+                if (key == "portia.operation")
                     operation = value as string;
             }
 

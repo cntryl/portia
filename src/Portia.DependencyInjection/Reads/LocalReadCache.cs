@@ -1,4 +1,3 @@
-using System.Diagnostics.Metrics;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Cntryl.Portia;
@@ -7,8 +6,6 @@ namespace Cntryl.Portia;
 /// <remarks>Use keys that include every input affecting visibility, tenant, generation, and the returned value.</remarks>
 public sealed class LocalReadCache<TKey, TValue> where TKey : notnull
 {
-    static readonly Counter<long> Operations = PortiaTelemetry.Meter.CreateCounter<long>("portia.read_cache.operation", "{operation}");
-
     readonly string _name;
     readonly LocalReadCacheOptions _options;
     readonly IServiceScopeFactory _scopes;
@@ -173,7 +170,7 @@ public sealed class LocalReadCache<TKey, TValue> where TKey : notnull
         _order.Remove(entry);
     }
 
-    void Record(string operation) => Operations.Add(1, new("cache.name", _name), new("operation", operation));
+    void Record(string operation) => PortiaTelemetry.ReadCacheOperation(_name, operation);
 
     sealed record Entry(TKey Key, TValue Value, long Started);
 }

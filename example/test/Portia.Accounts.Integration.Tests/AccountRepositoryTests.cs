@@ -18,6 +18,60 @@ namespace Portia.Accounts.Integration.Tests;
 [Trait("Category", "DockerIntegration")]
 public sealed class AccountRepositoryTests(FitzTestFixture fitz)
 {
+    /// <summary>Rollback keeps the old snapshot and replay recovers an atomic commit whose response was lost.</summary>
+    [Fact]
+    public async Task ShouldRecoverBalanceAndEvidenceGivenAbandonedBatchAndLostCommitResponse()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var tenant = new TenantId("north");
+        var account = Uuid.CreateVersion4();
+        var booking = Uuid.CreateVersion4();
+        var configuration = new ConfigurationBuilder().Build();
+        var drop = new ProjectionResponseLoss();
+        await using var app = await fitz.CreateApplicationAsync(builder =>
+        {
+            _ = builder.AddAccountsFeature(tenant, configuration).AddTransactionsFeature()
+                .AddAccountsFitzStorage(configuration, projectBalances: false)
+                .AddAccountProjection<UnconfirmedAccountProjection<FitzAccountRepository>>();
+            _ = builder.Services.AddScoped(scope => new UnconfirmedAccountProjection<FitzAccountRepository>(
+                scope.GetRequiredService<FitzAccountRepository>(), drop));
+        }, ct);
+        Assert.True((await app.SendAsync(new OpenAccount(tenant, account), RequestActor.System, ct)).IsSuccess);
+        await app.RunUntilIdleAsync([tenant], ct);
+        Assert.True((await app.SendAsync(new DepositFunds(tenant, account, 125, booking), RequestActor.System, ct)).IsSuccess);
+        var repository = app.Services.GetRequiredService<FitzAccountRepository>();
+        var events = app.Services.GetRequiredService<IDomainEventReader>();
+        var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
+            EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea));
+        var before = (await repository.ReadAsync(identity, account, ct)).Value;
+        var posting = await events.ReadRecordAsync(Transaction.StreamFor(tenant, booking), 0, ct);
+        var source = DomainEventPosition.FromRecord(posting!);
+        var history = before.History! with { Latest = source };
+        var balance = new AccountReadModel(account, 125);
+
+        // Act
+        await using (await repository.BeginAsync(new ProjectionBatchContext(identity, before.Checkpoint), ct))
+        {
+            await repository.SaveBatchAsync([new AccountProjectionEntry(balance, history)], ct);
+            await repository.StageCheckpointSourceAsync(source, ct);
+        }
+
+        var rolledBack = (await repository.ReadAsync(identity, account, ct)).Value;
+        drop.Armed = true;
+        var error = await Record.ExceptionAsync(() => app.RunUntilIdleAsync([tenant], ct).AsTask());
+        await app.RunUntilIdleAsync([tenant], ct);
+
+        // Assert
+        Assert.Equal(before, rolledBack);
+        var failure = Assert.IsType<ProcessorFailureException>(error);
+        Assert.Equal(ProcessorFailureStage.Committing, failure.Stage);
+        Assert.True(failure.CommitOutcomeUnknown);
+        var checkpoint = new ProjectionCheckpoint(await events.GetTailCursorAsync(identity.Pattern, ct));
+        Assert.Equal(new AccountProjectionSnapshot(checkpoint, balance, source, history),
+            (await repository.ReadAsync(identity, account, ct)).Value);
+    }
+
     /// <summary>A previous projection generation must rebuild before it serves or advances.</summary>
     [Fact]
     public async Task ShouldRequireRebuildGivenLegacyCheckpointEvidenceWithCurrentSource()

@@ -117,3 +117,11 @@ Cntryl.Portia.StartupDependencyStatus.Ready = 1 -> Cntryl.Portia.StartupDependen
 Cntryl.Portia.StartupDependencyStatus.TemporarilyUnavailable = 0 -> Cntryl.Portia.StartupDependencyStatus
 Cntryl.Portia.PortiaRequestCatalogExtensions
 static Cntryl.Portia.PortiaRequestCatalogExtensions.CreatePortiaRequestCatalog(this System.IServiceProvider! services) -> System.Text.Json.Nodes.JsonObject!
+Cntryl.Portia.LocalReadCache<TKey, TValue>
+Cntryl.Portia.LocalReadCache<TKey, TValue>.GetAsync(TKey key, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<TValue?>
+Cntryl.Portia.LocalReadCacheOptions
+Cntryl.Portia.LocalReadCacheOptions.LocalReadCacheOptions(int sizeLimit, int pendingLimit, System.TimeSpan maximumAge) -> void
+Cntryl.Portia.LocalReadCacheOptions.MaximumAge.get -> System.TimeSpan
+Cntryl.Portia.LocalReadCacheOptions.PendingLimit.get -> int
+Cntryl.Portia.LocalReadCacheOptions.SizeLimit.get -> int
+Cntryl.Portia.PortiaBuilder.AddLocalReadCache<TKey, TValue>(string! name, Cntryl.Portia.LocalReadCacheOptions! options, System.Func<System.IServiceProvider!, TKey, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<TValue?>>! load) -> Cntryl.Portia.PortiaBuilder!

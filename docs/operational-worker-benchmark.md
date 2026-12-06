@@ -111,3 +111,35 @@ and run the project without filter arguments. Direct mode writes timed samples a
 serialization sizes to `BenchmarkDotNet.Artifacts/results/`. Pass `PORTIA_BASELINE_COMMIT` and
 `PORTIA_BASELINE_SDK` to record provenance. Compare only like-for-like scenarios with the same
 runtime, broker, durability, workload count, and history size.
+
+## Measure Accounts requests and projection catch-up
+
+Dispatch the `CI` workflow on the candidate branch with the `accounts_baseline` commit input.
+Each native Linux Arm64 job builds both revisions with the candidate's benchmark source, pins
+the provider image digests, and starts fresh providers for every independent process run. Four
+same-build observations precede six paired comparisons, with the two run orders used equally.
+Download both `accounts-performance` artifacts, including incomplete runs if a process fails.
+
+The workload starts the Accounts API and worker entry points. It sends demo-authenticated requests
+through the HTTP pipeline and compares Fitz KV and PostgreSQL projections backed by Fitz events.
+Each row records elapsed time, individual HTTP latencies and body bytes, process-wide managed
+allocation and retained bytes after collection, provider call counts, and configured read-cache
+operations. Fitz counts requests from the broker metrics listener. PostgreSQL counts commands from
+Npgsql activities. The conditional row counts `200` responses that serialize a balance and empty
+`304` responses. The backlog row records time from an acknowledged posting through the first
+verified final balance for its account. Divide the backlog posting count by catch-up elapsed time
+to report throughput. This interval includes worker startup and balance probes.
+
+For a local run, provide `FITZ_TEST_ENDPOINT`, `PORTIA_ACCOUNTS_FITZ_METRICS` with the broker's
+`/metrics` URL, `PORTIA_ACCOUNTS_FITZ_IMAGE` with its digest, and `PORTIA_ACCOUNTS_REVISION`.
+For PostgreSQL, also set `PORTIA_ACCOUNTS_POSTGRES` to the connection string and
+`PORTIA_ACCOUNTS_POSTGRES_IMAGE` to the image digest. Use `Fitz` or `Postgres` as the provider.
+
+```sh
+dotnet run -c Release --project bench/Portia.Benchmarks -- accounts Fitz artifacts/accounts-fitz.json
+```
+
+Set `PORTIA_ACCOUNTS_SMOKE=1` for a smaller workload. Compare an individual read policy on the
+same build by setting `PORTIA_ACCOUNTS_SHARE_READS=0` or `PORTIA_ACCOUNTS_CONDITIONAL=0` for its
+control. Preserve the same cohort and durability settings for each pair. Review same-build p95
+and p99 variation against the 5% and 10% control margins before interpreting paired differences.

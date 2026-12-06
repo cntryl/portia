@@ -335,7 +335,7 @@ static class AccountsBenchmark
             {
                 foreach (var (name, outcome) in tags)
                 {
-                    if (name == "operation" && outcome is string operation)
+                    if (name == "portia.operation" && outcome is string operation)
                         _cacheCounts.AddOrUpdate(operation, value, (_, count) => count + value);
                 }
             });
