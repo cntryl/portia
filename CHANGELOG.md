@@ -4,7 +4,12 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
-## Unreleased
+## 0.21.1
+
+### Added
+
+- Cassie projection repositories support typed tables with scoped keys, bulk lookups, keyset
+  pagination, and optional totals. [Cassie projection repositories](docs/cassie-projections.md)
 
 ### Changed
 
