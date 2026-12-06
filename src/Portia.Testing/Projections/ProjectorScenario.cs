@@ -111,8 +111,14 @@ public sealed class ProjectorScenario
     )
     {
         ct.ThrowIfCancellationRequested();
+        options?.Validate();
+
+        // The in-memory test repository exercises updates and progress without a schema lifecycle.
+        if (options?.Version is not null && projector.Store is InMemoryProjectionStore)
+            options = options with { Version = null };
+
         _history.BeginRun();
-        var identity = new CheckpointIdentity(projector.Name, projector.Pattern, options?.RebuildId);
+        var identity = new CheckpointIdentity(projector.Name, projector.Pattern, options?.GenerationId);
         var checkpoint = await projector.Store.LoadCheckpointAsync(identity, ct).ConfigureAwait(false);
 
         if (checkpoint != ProjectionCheckpoint.Start)

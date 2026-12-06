@@ -421,6 +421,24 @@ contract. Use a provider integration test when the claim includes checkpoint rec
 semantics, or switching readers between generations. See the
 [Cassie recovery example](../test/Portia.Tests/Cassie/CassieProjectionPolicyTests.cs).
 
+### Test a versioned Cassie repository
+
+`ProjectorScenario` accepts a versioned registration with an `InMemoryProjectionStore` test
+double. It keeps the registration's batch and pass settings and runs with a live checkpoint
+identity. Use this mode to check the projector's application logic.
+
+For a Cassie repository test, use an isolated Cassie database and pass a fresh
+`InMemoryEventStore` to `ProjectorRunner`. Append synthetic events to the projector's bound
+streams. Run with the actual version and start at `ProjectionCheckpoint.Start` for a fresh
+repository. The real runner prepares the tables, commits data with its checkpoint, and
+activates the version once it reaches the captured source position. Assert through the
+repository's normal queries.
+
+To process another round, append to the same in-memory store instance and resume from the
+checkpoint returned by the runner. A test can also reload it from the repository using
+`CheckpointIdentity.ForVersion(projector.Name, projector.Pattern, version)`. See the
+[broker-free Cassie repository test](../test/Portia.Tests/Cassie/CassieProjectionIntegrationTests.VersionFence.cs).
+
 ## Reactors
 
 Run the registered reactor for the triggering fact. The scenario supplies a request bus that records

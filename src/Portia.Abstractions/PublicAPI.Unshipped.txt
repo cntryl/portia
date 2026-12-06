@@ -1,1 +1,2 @@
 #nullable enable
+static Cntryl.Portia.CheckpointIdentity.ForVersion(string! componentName, Cntryl.Portia.EventStreamPattern! pattern, long version) -> Cntryl.Portia.CheckpointIdentity!
