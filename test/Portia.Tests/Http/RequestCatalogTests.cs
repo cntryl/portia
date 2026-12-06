@@ -1,7 +1,10 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 
 namespace Cntryl.Portia;
@@ -78,11 +81,13 @@ public sealed class RequestCatalogTests
 
         // Act
         using var doc = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json", ct));
+        var yaml = await client.GetStringAsync("/openapi/v1.yml", ct);
 
         // Assert
         var paths = doc.RootElement.GetProperty("paths");
         var operation = paths.GetProperty("/records").GetProperty("get");
-        Assert.Equal(include, operation.TryGetProperty("x-portia-authorization", out var rule));
+        Assert.Equal(include, operation.TryGetProperty("x-authorization", out var rule));
+        Assert.Equal(include, yaml.Contains("x-authorization:", StringComparison.Ordinal));
 
         if (!include)
             return;
@@ -93,11 +98,9 @@ public sealed class RequestCatalogTests
         Assert.Equal("records:read", rule.GetProperty("permission").GetString());
         Assert.False(rule.GetProperty("dynamicPermission").GetBoolean());
         Assert.True(rule.GetProperty("hasAuthorizer").GetBoolean());
-        var dynamicRule = paths.GetProperty("/records/dynamic").GetProperty("post").GetProperty("x-portia-authorization");
+        var dynamicRule = paths.GetProperty("/records/dynamic").GetProperty("post").GetProperty("x-authorization");
         Assert.Equal(JsonValueKind.Null, dynamicRule.GetProperty("permission").ValueKind);
         Assert.True(dynamicRule.GetProperty("dynamicPermission").GetBoolean());
-        Assert.Contains("x-portia-authorization:", await client.GetStringAsync("/openapi/v1.yml", ct),
-            StringComparison.Ordinal);
     }
 
     /// <summary>One typed PUT route describes each request case with its own actor declaration.</summary>
@@ -109,7 +112,8 @@ public sealed class RequestCatalogTests
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
         _ = builder.Services.AddPortia().AddHttp(options => options.OpenApi.IncludeRequestAuthorization = true)
-            .AddRequestHandler<CatalogPublicPutHandler>().AddRequestHandler<CatalogInternalPutHandler>();
+            .AddRequestHandler<CatalogPublicPutHandler>().AddRequestHandler<CatalogInternalPutHandler>()
+            .AddRequestAuthorizer<CatalogPutAuthorizer>();
         await using var app = builder.Build();
         _ = app.MapPortiaPutByBody("/choices", "selectCatalogCase", "mode")
             .Case<CatalogPublicPut>("public").Case<CatalogInternalPut>("internal");
@@ -126,8 +130,14 @@ public sealed class RequestCatalogTests
         var schema = doc.RootElement.GetProperty("paths").GetProperty("/choices").GetProperty("put")
             .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema");
         var mapping = schema.GetProperty("discriminator").GetProperty("mapping");
-        Assert.Equal("public", Actor("public"));
-        Assert.Equal("system", Actor("internal"));
+        var publicRule = Rule("public");
+        Assert.Equal("public", publicRule.GetProperty("actor").GetString());
+        Assert.Equal("records:publish",
+            publicRule.GetProperty("authorizerPermissions")[0].GetProperty("permissions")[0].GetProperty("name").GetString());
+        var internalRule = Rule("internal");
+        Assert.Equal("system", internalRule.GetProperty("actor").GetString());
+        Assert.Equal("records:review",
+            internalRule.GetProperty("authorizerPermissions")[0].GetProperty("permissions")[0].GetProperty("name").GetString());
 
         var route = Assert.Single(Entry(catalog, typeof(CatalogInternalPut))["http"]!.AsArray());
         Assert.Equal("/choices", route!["path"]!.GetValue<string>());
@@ -135,12 +145,69 @@ public sealed class RequestCatalogTests
         Assert.Equal("mode", route["selector"]!.GetValue<string>());
         Assert.Equal("internal", route["case"]!.GetValue<string>());
 
-        string? Actor(string choice)
+        JsonElement Rule(string choice)
         {
             var reference = mapping.GetProperty(choice).GetString()!;
             return components.GetProperty(reference[(reference.LastIndexOf('/') + 1)..])
-                .GetProperty("x-portia-authorization").GetProperty("actor").GetString();
+                .GetProperty("x-authorization");
         }
+    }
+
+    /// <summary>Published checks are the same scoped permissions passed to the authorizer.</summary>
+    [Fact]
+    public async Task ShouldDescribeAndEnforceSamePermissionsGivenRequestVariants()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var builder = WebApplication.CreateBuilder();
+        _ = builder.WebHost.UseTestServer();
+        var checks = new List<RequestPermissionCheck>();
+        _ = builder.Services.AddSingleton(checks);
+        _ = builder.Services.AddPortia().AddHttp(options => options.OpenApi.IncludeRequestAuthorization = true)
+            .AddRequestHandler<CatalogChangeStatusHandler>().AddRequestAuthorizer<CatalogStatusAuthorizer>();
+        await using var app = builder.Build();
+        MapStatus(app, "SetCatalogStatus");
+        MapStatus(app.MapGroup("/other"), "SetOtherCatalogStatus");
+        _ = app.MapPortiaOpenApi();
+        var catalog = app.CreatePortiaRequestCatalog();
+        await app.StartAsync(ct);
+        using var client = app.GetTestClient();
+
+        // Act
+        using var doc = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json", ct));
+        var checksDuringExport = checks.Count;
+        using var archived = await client.PostAsJsonAsync("/status", new CatalogChangeStatus("archived"), ct);
+        using var published = await client.PostAsJsonAsync("/other/status", new CatalogChangeStatus("published"), ct);
+        using var unknown = await client.PostAsJsonAsync("/status", new CatalogChangeStatus("other"), ct);
+
+        // Assert
+        Assert.Equal(0, checksDuringExport);
+        var paths = doc.RootElement.GetProperty("paths");
+        var status = AuthorizationAt("/status");
+        Assert.Equal(status.GetRawText(), AuthorizationAt("/other/status").GetRawText());
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(status.GetRawText()),
+            Entry(catalog, typeof(CatalogChangeStatus))["authorization"]));
+        var policy = Assert.Single(status.GetProperty("authorizerPermissions").EnumerateArray());
+        Assert.Equal("status", policy.GetProperty("selector").GetString());
+        var cases = policy.GetProperty("cases");
+        Assert.Equal(HttpStatusCode.Forbidden, archived.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, published.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+        Assert.Collection(checks, check => Assert.Equal(DeclaredPermission("archived"), check),
+            check => Assert.Equal(DeclaredPermission("published"), check));
+
+        JsonElement AuthorizationAt(string path) =>
+            paths.GetProperty(path).GetProperty("post").GetProperty("x-authorization");
+
+        RequestPermissionCheck DeclaredPermission(string value)
+        {
+            var permission = Assert.Single(cases.GetProperty(value).EnumerateArray());
+            return new RequestPermissionCheck(permission.GetProperty("name").GetString()!,
+                permission.GetProperty("scope").GetString()!);
+        }
+
+        static void MapStatus(IEndpointRouteBuilder routes, string name) =>
+            routes.MapPortiaPost<CatalogChangeStatus>("/status").WithName(name);
     }
 
     static JsonNode Entry(JsonObject catalog, Type type) => catalog["requests"]!.AsArray()
@@ -200,4 +267,58 @@ sealed class CatalogInternalPutHandler : IRequestHandler<CatalogInternalPut>
 {
     public ValueTask<Result> HandleAsync(IRequestContext<CatalogInternalPut> context, CancellationToken ct) =>
         ValueTask.FromResult(Result.Success);
+}
+
+sealed class CatalogPutAuthorizer :
+    IRequestPermissionAuthorizer<CatalogPublicPut>,
+    IRequestPermissionAuthorizer<CatalogInternalPut>
+{
+    static RequestPermissionPolicy<CatalogPublicPut> IRequestPermissionAuthorizer<CatalogPublicPut>.Permissions { get; } =
+        new(new RequestPermissionCheck("records:publish", "account"));
+
+    static RequestPermissionPolicy<CatalogInternalPut> IRequestPermissionAuthorizer<CatalogInternalPut>.Permissions { get; } =
+        new(new RequestPermissionCheck("records:review", "system"));
+
+    public ValueTask<Result> AuthorizeAsync(
+        IRequestContext<CatalogPublicPut> context,
+        IReadOnlyList<RequestPermissionCheck> permissions,
+        CancellationToken ct
+    ) => throw new InvalidOperationException("Metadata must not execute authorizers.");
+
+    public ValueTask<Result> AuthorizeAsync(
+        IRequestContext<CatalogInternalPut> context,
+        IReadOnlyList<RequestPermissionCheck> permissions,
+        CancellationToken ct
+    ) => throw new InvalidOperationException("Metadata must not execute authorizers.");
+}
+
+sealed record CatalogChangeStatus(string Status) : IRequest, IPublicRequest;
+
+sealed class CatalogChangeStatusHandler : IRequestHandler<CatalogChangeStatus>
+{
+    public ValueTask<Result> HandleAsync(IRequestContext<CatalogChangeStatus> context, CancellationToken ct) =>
+        ValueTask.FromResult(Result.Success);
+}
+
+sealed class CatalogStatusAuthorizer(List<RequestPermissionCheck> checks) : IRequestPermissionAuthorizer<CatalogChangeStatus>
+{
+    public static RequestPermissionPolicy<CatalogChangeStatus> Permissions { get; } =
+        new("status", request => request.Status,
+            new Dictionary<string, RequestPermissionCheck[]>
+            {
+                ["archived"] = [new("records:archive", "system")],
+                ["published"] = [new("records:publish", "account")]
+            });
+
+    public ValueTask<Result> AuthorizeAsync(
+        IRequestContext<CatalogChangeStatus> context,
+        IReadOnlyList<RequestPermissionCheck> permissions,
+        CancellationToken ct
+    )
+    {
+        checks.AddRange(permissions);
+        return ValueTask.FromResult(permissions.Any(check => check is { Name: "records:archive", Scope: "system" })
+            ? Result.Failure(RequestError.Forbidden("Archiving is blocked."))
+            : Result.Success);
+    }
 }
