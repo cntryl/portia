@@ -83,15 +83,15 @@ public static class AccountsStorage
 
         if (shareBalanceReads)
         {
-            _ = builder.AddLocalReadCache<AccountSnapshotKey, Result<AccountProjectionSnapshot>>(BalanceSnapshots,
+            _ = builder.AddLocalReadCache<AccountSnapshotKey, Result<AccountProjectionEntry?>>(BalanceSnapshots,
                 new LocalReadCacheOptions(sizeLimit: 1, pendingLimit: 8, maximumAge: TimeSpan.Zero),
-                static (scope, key, ct) => scope.GetRequiredService<TRepository>().ReadAsync(key.Identity, key.AccountId, ct));
+                static (scope, key, ct) => scope.GetRequiredService<TRepository>().ReadBalanceAsync(key.Identity, key.AccountId, ct));
         }
 
         services.TryAddScoped(create);
         services.AddScoped(provider => new AccountProjectionReader(provider.GetRequiredService<IDomainEventReader>(),
             provider.GetRequiredService<TRepository>(), provider.GetRequiredService<ProjectionFreshnessObserver>(), generation,
-            provider.GetKeyedService<LocalReadCache<AccountSnapshotKey, Result<AccountProjectionSnapshot>>>(BalanceSnapshots)));
+            provider.GetKeyedService<LocalReadCache<AccountSnapshotKey, Result<AccountProjectionEntry?>>>(BalanceSnapshots)));
         services.AddScoped<IAccountReadRepository>(static provider => provider.GetRequiredService<AccountProjectionReader>());
         services.AddScoped<IFreshness<AccountLookup, AccountReadModel?>>(static provider => provider.GetRequiredService<AccountProjectionReader>());
         return builder;

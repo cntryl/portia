@@ -170,7 +170,17 @@ public sealed class LocalReadCache<TKey, TValue> where TKey : notnull
         _order.Remove(entry);
     }
 
-    void Record(string operation) => PortiaTelemetry.ReadCacheOperation(_name, operation);
+    void Record(string operation)
+    {
+        try
+        {
+            PortiaTelemetry.ReadCacheOperation(_name, operation);
+        }
+        catch (Exception)
+        {
+            // An observer runs inline. It cannot control a lookup or leave its waiters pending.
+        }
+    }
 
     sealed record Entry(TKey Key, TValue Value, long Started);
 }

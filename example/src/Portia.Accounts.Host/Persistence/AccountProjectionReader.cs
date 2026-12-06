@@ -9,7 +9,7 @@ sealed class AccountProjectionReader(
     IAccountProjectionView projection,
     ProjectionFreshnessObserver observer,
     string? generation,
-    LocalReadCache<AccountSnapshotKey, Result<AccountProjectionSnapshot>>? cache
+    LocalReadCache<AccountSnapshotKey, Result<AccountProjectionEntry?>>? cache
 ) : IAccountReadRepository, IFreshness<AccountLookup, AccountReadModel?>
 {
     public async ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ObserveAsync(AccountLookup query, CancellationToken ct = default)
@@ -25,24 +25,30 @@ sealed class AccountProjectionReader(
             snapshot.Value.Source, ct).ConfigureAwait(false);
     }
 
-    public ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct) =>
-        ReadVerifiedAsync(tenant, accountId, cache, ct);
+    public async ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
+    {
+        var identity = Identity(tenant);
+        var snapshot = cache is null
+            ? await projection.ReadBalanceAsync(identity, accountId, ct).ConfigureAwait(false)
+            : await cache.GetAsync(new AccountSnapshotKey(identity, accountId), ct).ConfigureAwait(false);
+        return await VerifyAsync(tenant, accountId, snapshot, ct).ConfigureAwait(false);
+    }
 
-    internal ValueTask<Result<AccountReadModel>> GetDirectAsync(TenantId tenant, Uuid accountId, CancellationToken ct) =>
-        ReadVerifiedAsync(tenant, accountId, null, ct);
+    internal async ValueTask<Result<AccountReadModel>> GetDirectAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
+    {
+        var snapshot = await projection.ReadAsync(Identity(tenant), accountId, ct).ConfigureAwait(false);
+        return snapshot.IsSuccess
+            ? await VerifyAsync(tenant, accountId, snapshot.Value.ForBalanceRead(), ct).ConfigureAwait(false)
+            : snapshot.Error;
+    }
 
-    async ValueTask<Result<AccountReadModel>> ReadVerifiedAsync(
+    async ValueTask<Result<AccountReadModel>> VerifyAsync(
         TenantId tenant,
         Uuid accountId,
-        LocalReadCache<AccountSnapshotKey, Result<AccountProjectionSnapshot>>? snapshotCache,
+        Result<AccountProjectionEntry?> snapshot,
         CancellationToken ct
     )
     {
-        var identity = Identity(tenant);
-        var snapshot = snapshotCache is null
-            ? await projection.ReadAsync(identity, accountId, ct).ConfigureAwait(false)
-            : await snapshotCache.GetAsync(new AccountSnapshotKey(identity, accountId), ct).ConfigureAwait(false);
-
         if (!snapshot.IsSuccess)
             return snapshot.Error;
 
@@ -61,25 +67,28 @@ sealed class AccountProjectionReader(
             return RequestError.Unavailable("The account event source is temporarily unavailable.");
         }
 
-        return snapshot.Value.Balance is { } balance ? balance : RequestError.NotFound("The account was not found.");
+        return snapshot.Value?.Balance is { } balance ? balance : RequestError.NotFound("The account was not found.");
     }
 
     async ValueTask<bool> VerifyAccountSnapshotAsync(
         TenantId tenant,
         Uuid accountId,
-        AccountProjectionSnapshot snapshot,
+        AccountProjectionEntry? snapshot,
         CancellationToken ct
     )
     {
         var opening = await events.ReadRecordAsync(Account.StreamFor(tenant, accountId), 0, ct).ConfigureAwait(false);
 
-        if (snapshot.Balance is null)
+        if (snapshot is null)
             return opening is null;
 
         var history = snapshot.History;
 
-        if (opening?.Event is not AccountOpened || history is null || history.Opening != DomainEventPosition.FromRecord(opening))
+        if (opening?.Event is not AccountOpened || history is not { Latest.Stream: not null } ||
+            history.Opening != DomainEventPosition.FromRecord(opening))
+        {
             return false;
+        }
 
         if (history.Latest == history.Opening)
             return true;

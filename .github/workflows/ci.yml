@@ -58,6 +58,7 @@ jobs:
           ACCOUNTS_BASELINE: ${{ inputs.accounts_baseline }}
         run: |
           test "$(uname -m)" = aarch64
+          test "$(nproc)" -ge 4
           baseline=$(git rev-parse --verify --end-of-options "$ACCOUNTS_BASELINE^{commit}")
           git worktree add --detach "$RUNNER_TEMP/accounts-baseline" "$baseline"
           git -C "$RUNNER_TEMP/accounts-baseline" restore --source="$GITHUB_SHA" --worktree -- bench/Portia.Benchmarks
@@ -78,6 +79,7 @@ jobs:
           mkdir -p artifacts/accounts-performance
           dotnet --info > artifacts/accounts-performance/dotnet.txt
           lscpu > artifacts/accounts-performance/cpu.txt
+          echo "Application CPUs 0-1, Fitz CPU 2, PostgreSQL CPU 3" >> artifacts/accounts-performance/cpu.txt
           docker image inspect --format '{{.Id}} {{.Os}} {{.Architecture}} {{json .RepoDigests}}' \
             "$PORTIA_ACCOUNTS_FITZ_IMAGE" "$PORTIA_ACCOUNTS_POSTGRES_IMAGE" > artifacts/accounts-performance/images.txt
           export PORTIA_ACCOUNTS_HARNESS="$GITHUB_SHA"
@@ -89,16 +91,16 @@ jobs:
           run_accounts() {
             local tree="$1" revision="$2" observation="$3"
             stop_providers
-            docker run -d --name accounts-perf-fitz -p 127.0.0.1:4090:4090 -p 127.0.0.1:9090:9090 \
+            docker run -d --name accounts-perf-fitz --cpuset-cpus 2 -p 127.0.0.1:4090:4090 -p 127.0.0.1:9090:9090 \
               -e FITZ_ADMIN_AUTH_MODE=open -e FITZ_AUTH_REQUIRED=false -e FITZ_TCP_ENABLED=false \
               -e FITZ_HTTP_PORT=4090 -e FITZ_METRICS_BIND_ADDR=0.0.0.0 -e FITZ_METRICS_PORT=9090 \
               -e FITZ_STORAGE_MODE=local -e FITZ_STORAGE_PATH=/tmp/fitz "$PORTIA_ACCOUNTS_FITZ_IMAGE" >/dev/null
             if [[ "$ACCOUNTS_PROVIDER" == Postgres ]]; then
-              docker run -d --name accounts-perf-db -p 127.0.0.1:5432:5432 \
+              docker run -d --name accounts-perf-db --cpuset-cpus 3 -p 127.0.0.1:5432:5432 \
                 -e POSTGRES_PASSWORD=local-benchmark "$PORTIA_ACCOUNTS_POSTGRES_IMAGE" >/dev/null
               timeout 45s bash -c 'until docker exec accounts-perf-db pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; do sleep 1; done'
             fi
-            PORTIA_ACCOUNTS_REVISION="$revision" dotnet "$tree/bench/Portia.Benchmarks/bin/Release/net11.0/Portia.Benchmarks.dll" \
+            PORTIA_ACCOUNTS_REVISION="$revision" taskset -c 0,1 dotnet "$tree/bench/Portia.Benchmarks/bin/Release/net11.0/Portia.Benchmarks.dll" \
               accounts "$ACCOUNTS_PROVIDER" "artifacts/accounts-performance/$observation.json"
           }
 
@@ -126,6 +128,7 @@ jobs:
           path: artifacts/accounts-performance
 
   checks:
+    if: github.event_name != 'workflow_dispatch' || inputs.accounts_baseline == ''
     name: Formatting, dependencies, and runtime
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -154,6 +157,7 @@ jobs:
         run: dotnet format Portia.slnx --verify-no-changes --no-restore --verbosity diagnostic
 
   build_and_test:
+    if: github.event_name != 'workflow_dispatch' || inputs.accounts_baseline == ''
     name: Build and test
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -200,6 +204,7 @@ jobs:
             --configuration Release --no-build
 
   integration:
+    if: github.event_name != 'workflow_dispatch' || inputs.accounts_baseline == ''
     name: Integration
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -327,6 +332,7 @@ jobs:
           --filter-trait "Category=CassieIntegration"
 
   packed_consumers:
+    if: github.event_name != 'workflow_dispatch' || inputs.accounts_baseline == ''
     name: Packed consumer smoke
     runs-on: ubuntu-latest
     timeout-minutes: 30

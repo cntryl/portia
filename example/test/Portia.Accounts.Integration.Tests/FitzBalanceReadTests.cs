@@ -1,0 +1,89 @@
+using System.Collections.Generic;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using Cntryl.Fitz;
+
+namespace Portia.Accounts.Integration.Tests;
+
+/// <summary>A verified balance only needs its own history and the persisted generation format.</summary>
+public sealed class FitzBalanceReadTests
+{
+    /// <summary>Once a generation is initialized, the balance snapshot needs two reads in one transaction.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldReadOnlyBalanceAndFormatGivenCurrentGeneration(bool wrongAccount)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var position = new DomainEventPosition(new EventStreamAddress("north", AccountsPortiaExtensions.StreamArea, account.ToString()),
+            0, Uuid.CreateVersion4());
+        var entry = new AccountProjectionEntry(new AccountReadModel(wrongAccount ? Uuid.CreateVersion4() : account, 25), new AccountProjectionHistory(position, position));
+        var key = "account\0" + account;
+        var reads = new List<string>();
+        var kv = ReadProbe.Create(new Dictionary<string, KvGetResult>(StringComparer.Ordinal)
+        {
+            ["source"] = new KvFound(Encode(position, AccountsJsonContext.Default.DomainEventPosition)),
+            [key] = new KvFound(Encode(entry, AccountsJsonContext.Default.AccountProjectionEntry))
+        }, reads);
+        var repository = new FitzAccountRepository(kv, "kv://portia/accounts/test");
+        var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
+            EventStreamPattern.ForPattern("north", AccountsPortiaExtensions.StreamArea));
+
+        // Act
+        var result = await repository.ReadBalanceAsync(identity, account, ct);
+
+        // Assert
+        if (wrongAccount)
+            Assert.Equal(RequestErrorKind.Unavailable, result.Error?.Kind);
+        else
+            Assert.Equal(entry, result.Value);
+
+        Assert.Equal(["source", key], reads);
+    }
+
+    static byte[] Encode<T>(T value, JsonTypeInfo<T> type) =>
+        [.. "accounts-projection-v1\0"u8, .. JsonSerializer.SerializeToUtf8Bytes(value, type)];
+
+    /// <summary>Records native reads issued by the repository in the snapshot transaction.</summary>
+    public class ReadProbe : DispatchProxy
+    {
+        Dictionary<string, KvGetResult> _values = null!;
+        List<string> _reads = null!;
+
+        internal static IKvClient Create(Dictionary<string, KvGetResult> values, List<string> reads)
+        {
+            var client = Create<IKvClient, ReadProbe>();
+            var probe = (ReadProbe)(object)client;
+            probe._values = values;
+            probe._reads = reads;
+            return client;
+        }
+
+        /// <inheritdoc />
+        protected override object Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod?.Name == nameof(IKvClient.BeginAsync))
+            {
+                var transaction = Create<IKvTransaction, ReadProbe>();
+                var probe = (ReadProbe)(object)transaction;
+                probe._values = _values;
+                probe._reads = _reads;
+                return Task.FromResult(transaction);
+            }
+
+            if (targetMethod?.Name == nameof(IKvTransaction.GetAsync))
+            {
+                var key = Encoding.UTF8.GetString(((ReadOnlyMemory<byte>)args![0]!).Span);
+                _reads.Add(key);
+                return Task.FromResult(_values.GetValueOrDefault(key, KvNotFound.Instance));
+            }
+
+            return targetMethod?.Name == nameof(IAsyncDisposable.DisposeAsync)
+                ? ValueTask.CompletedTask : throw new InvalidOperationException($"Unexpected call '{targetMethod?.Name}'.");
+        }
+    }
+}

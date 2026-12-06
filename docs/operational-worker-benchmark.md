@@ -116,8 +116,9 @@ runtime, broker, durability, workload count, and history size.
 
 Dispatch the `CI` workflow on the candidate branch with the `accounts_baseline` commit input.
 Each native Linux Arm64 job builds both revisions with the candidate's benchmark source, pins
-the provider image digests, and starts fresh providers for every independent process run. A warmup
-and six same-build observations precede six paired comparisons, with the two run orders used equally.
+the provider image digests, and starts fresh providers for every independent process run. The app
+and providers have separate CPU cores. A warmup and six same-build observations precede
+six paired comparisons, with the two run orders used equally.
 Download both `accounts-performance` artifacts, including incomplete runs if a process fails.
 
 The workload starts the Accounts API and worker entry points. It sends demo-authenticated requests
@@ -128,7 +129,8 @@ operations. Fitz counts requests from the broker metrics listener. PostgreSQL co
 Npgsql activities. The conditional row counts `200` responses that serialize a balance and empty
 `304` responses. The backlog row records time from an acknowledged posting through the first
 verified final balance for its account. Divide the backlog posting count by catch-up elapsed time
-to report throughput. This interval includes worker startup and balance probes.
+to report throughput. This interval includes worker startup and balance probes. Mixed traffic sends
+reads and postings together, then probes verified visibility after the request burst.
 
 For a local run, provide `FITZ_TEST_ENDPOINT`, `PORTIA_ACCOUNTS_FITZ_METRICS` with the broker's
 `/metrics` URL, `PORTIA_ACCOUNTS_FITZ_IMAGE` with its digest, and `PORTIA_ACCOUNTS_REVISION`.

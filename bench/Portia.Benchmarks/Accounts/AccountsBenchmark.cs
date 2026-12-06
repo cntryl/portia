@@ -47,7 +47,7 @@ static class AccountsBenchmark
             settings["ConnectionStrings:AccountsProjection"] = Required("PORTIA_ACCOUNTS_POSTGRES");
 
         var width = smoke ? 4 : 32;
-        var rounds = smoke ? 3 : 32;
+        var rounds = smoke ? 3 : 64;
         var backlog = smoke ? 16 : 512;
         var rows = new List<Row>();
         var options = new PortiaHostOptions { Settings = settings };
@@ -156,17 +156,17 @@ static class AccountsBenchmark
                 {
                     var account = accounts[index];
                     var sample = await account.DepositAsync(Uuid.CreateVersion4(), 1, ct);
-                    var at = Stopwatch.GetTimestamp();
-                    var verified = await account.WaitForBalanceAsync(++expected[index], ct);
-                    return (sample, lag: Stopwatch.GetElapsedTime(at, verified).TotalMilliseconds);
+                    return (Index: index, Sample: sample, Acknowledged: Stopwatch.GetTimestamp());
                 }).ToArray();
                 reads.AddRange(await Task.WhenAll(Enumerable.Range(0, width).Select(index => accounts[index].ReadAsync(null, ct))));
 
-                foreach (var (sample, lag) in await Task.WhenAll(posts))
+                var acknowledged = await Task.WhenAll(posts);
+                writes.AddRange(acknowledged.Select(static item => item.Sample));
+                visibility.AddRange(await Task.WhenAll(acknowledged.Select(async item =>
                 {
-                    writes.Add(sample);
-                    visibility.Add(lag);
-                }
+                    var balance = await accounts[item.Index].WaitForBalanceAsync(++expected[item.Index], ct);
+                    return Stopwatch.GetElapsedTime(item.Acknowledged, balance).TotalMilliseconds;
+                })));
             }
 
             return new Observations([.. reads], [.. writes], [.. visibility]);

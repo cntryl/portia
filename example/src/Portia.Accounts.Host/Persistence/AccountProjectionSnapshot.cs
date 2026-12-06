@@ -10,4 +10,14 @@ public sealed record AccountProjectionSnapshot(
     AccountReadModel? Balance,
     DomainEventPosition? Source,
     AccountProjectionHistory? History
-);
+)
+{
+    internal Result<AccountProjectionEntry?> ForBalanceRead()
+    {
+        if (Balance is null)
+            return Result<AccountProjectionEntry?>.Success(null);
+
+        return History is { } history ? new AccountProjectionEntry(Balance, history)
+            : RequestError.Unavailable("The balance projection is missing account history.");
+    }
+}

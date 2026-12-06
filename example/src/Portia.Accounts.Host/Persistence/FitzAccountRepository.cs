@@ -25,9 +25,37 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
             await using var transaction = await BeginReadAsync(identity, ct).ConfigureAwait(false);
             var checkpoint = await ReadCheckpointAsync(transaction, identity, ct).ConfigureAwait(false);
             var source = await ReadSourceAsync(transaction, checkpoint, ct).ConfigureAwait(false);
-            var entry = await transaction.GetAsync(Key(account), ct).ConfigureAwait(false) is KvFound found
-                ? Decode(found.Value, AccountsJsonContext.Default.AccountProjectionEntry) : null;
+            var entry = await ReadEntryAsync(transaction, account, ct).ConfigureAwait(false);
             return new AccountProjectionSnapshot(checkpoint, entry?.Balance, source, entry?.History);
+        }
+        catch (UnsupportedProjectionFormatException error)
+        {
+            return RequestError.Unavailable(error.Message);
+        }
+        catch (Exception error) when (Retryability.IsRetryable(error) || error is TimeoutException)
+        {
+            ct.ThrowIfCancellationRequested();
+            return RequestError.Unavailable("The balance store is temporarily unavailable.");
+        }
+    }
+
+    /// <summary>Reads only the account evidence required for a verified balance.</summary>
+    public async ValueTask<Result<AccountProjectionEntry?>> ReadBalanceAsync(
+        CheckpointIdentity identity,
+        Uuid account,
+        CancellationToken ct
+    )
+    {
+        try
+        {
+            await using var transaction = await BeginReadAsync(identity, ct).ConfigureAwait(false);
+
+            if (await transaction.GetAsync(SourceKey, ct).ConfigureAwait(false) is KvFound source)
+                _ = Decode(source.Value, AccountsJsonContext.Default.DomainEventPosition);
+            else if (await ReadCheckpointAsync(transaction, identity, ct).ConfigureAwait(false) != ProjectionCheckpoint.Start)
+                throw new UnsupportedProjectionFormatException();
+
+            return Result<AccountProjectionEntry?>.Success(await ReadEntryAsync(transaction, account, ct).ConfigureAwait(false));
         }
         catch (UnsupportedProjectionFormatException error)
         {
@@ -108,9 +136,22 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
         return checkpoint == ProjectionCheckpoint.Start ? null : throw new UnsupportedProjectionFormatException();
     }
 
+    static async ValueTask<AccountProjectionEntry?> ReadEntryAsync(IKvTransaction transaction, Uuid account, CancellationToken ct) =>
+        await transaction.GetAsync(Key(account), ct).ConfigureAwait(false) is KvFound found
+            ? DecodeEntry(account, found.Value) : null;
+
     async ValueTask<AccountProjectionEntry?> LoadEntryAsync(Uuid id, CancellationToken ct) =>
-        await ReadBatchValueAsync(Key(id), ct).ConfigureAwait(false) is { } data
-            ? Decode(data, AccountsJsonContext.Default.AccountProjectionEntry) : null;
+        await ReadBatchValueAsync(Key(id), ct).ConfigureAwait(false) is { } data ? DecodeEntry(id, data) : null;
+
+    static AccountProjectionEntry DecodeEntry(Uuid id, ReadOnlyMemory<byte> data)
+    {
+        var entry = Decode(data, AccountsJsonContext.Default.AccountProjectionEntry);
+
+        if (entry.Balance?.AccountId != id || entry.History is not { Opening.Stream: not null, Latest.Stream: not null })
+            throw new UnsupportedProjectionFormatException();
+
+        return entry;
+    }
 
     ValueTask WriteEntryAsync(AccountProjectionEntry entry, CancellationToken ct) =>
         WriteBatchValueAsync(Key(entry.Balance.AccountId), Encode(entry, AccountsJsonContext.Default.AccountProjectionEntry), ct);
@@ -120,7 +161,14 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
         if (!data.Span.StartsWith(Format))
             throw new UnsupportedProjectionFormatException();
 
-        return JsonSerializer.Deserialize(data.Span[Format.Length..], type) ?? throw new UnsupportedProjectionFormatException();
+        try
+        {
+            return JsonSerializer.Deserialize(data.Span[Format.Length..], type) ?? throw new UnsupportedProjectionFormatException();
+        }
+        catch (JsonException error)
+        {
+            throw new UnsupportedProjectionFormatException(error);
+        }
     }
 
     static byte[] Encode<T>(T value, JsonTypeInfo<T> type)
@@ -134,6 +182,6 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
 
     static ReadOnlyMemory<byte> Key(Uuid accountId) => Encoding.UTF8.GetBytes("account\0" + accountId);
 
-    sealed class UnsupportedProjectionFormatException()
-        : InvalidOperationException("The Fitz Accounts projection has an unsupported format. Rebuild it in a new generation.");
+    sealed class UnsupportedProjectionFormatException(Exception? cause = null)
+        : InvalidOperationException("The Fitz Accounts projection has an unsupported format. Rebuild it in a new generation.", cause);
 }

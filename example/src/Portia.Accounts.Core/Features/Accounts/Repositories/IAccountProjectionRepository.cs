@@ -17,7 +17,7 @@ public interface IAccountProjectionRepository
     /// <summary>Writes the updated balance and its source evidence in the same projection transaction.</summary>
     ValueTask SaveAsync(AccountReadModel account, AccountProjectionHistory history, CancellationToken ct);
 
-    /// <summary>Loads verified-by-construction balances and their evidence in the active batch.</summary>
+    /// <summary>Loads balances and their opening and latest posting evidence in the active batch.</summary>
     /// <remarks>The handler owns the returned dictionary. Missing or incomplete entries are absent.</remarks>
     ValueTask<Dictionary<Uuid, AccountProjectionEntry>> LoadBatchAsync(IReadOnlySet<Uuid> accountIds, CancellationToken ct);
 

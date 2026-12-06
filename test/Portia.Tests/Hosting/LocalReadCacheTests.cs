@@ -157,6 +157,45 @@ public sealed class LocalReadCacheTests
         Assert.Equal(2, loads);
     }
 
+    /// <summary>A failing observer cannot interrupt a cache fill or leave its key pending.</summary>
+    [Fact]
+    public async Task ShouldLoadGivenMetricListenerThrows()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var services = new ServiceCollection();
+        _ = services.AddPortia().AddLocalReadCache<string, string>("test-observer-failure",
+            new LocalReadCacheOptions(1, 1, TimeSpan.Zero),
+            static (_, key, _) => ValueTask.FromResult<string?>(key));
+        await using var host = services.BuildServiceProvider();
+        var cache = host.GetRequiredKeyedService<LocalReadCache<string, string>>("test-observer-failure");
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = static (instrument, owner) =>
+            {
+                if (instrument.Meter.Name == PortiaTelemetry.SourceName && instrument.Name == "portia.read_cache.operation")
+                    owner.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>(static (_, _, tags, _) =>
+        {
+            foreach (var (key, value) in tags)
+            {
+                if (key == "portia.cache.name" && value is "test-observer-failure")
+                    throw new InvalidOperationException("The metrics collector failed.");
+            }
+        });
+        listener.Start();
+        string? value = null;
+
+        // Act
+        var error = await Record.ExceptionAsync(async () => value = await cache.GetAsync("key", ct));
+
+        // Assert
+        Assert.Null(error);
+        Assert.Equal("key", value);
+    }
+
     static MeterListener Observe(string name, ConcurrentQueue<string> operations)
     {
         var listener = new MeterListener
