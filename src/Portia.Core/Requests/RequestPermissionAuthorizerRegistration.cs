@@ -27,7 +27,9 @@ TAuthorizer> : RequestAuthorizerRegistration
 
     internal override void Register(IServiceCollection services) => services.TryAddScoped<TAuthorizer>();
 
-    internal override ValueTask<Result> AuthorizeAsync(
+    internal override bool RequiresScopedPermissionEvaluator => true;
+
+    internal override async ValueTask<Result> AuthorizeAsync(
         IServiceProvider services,
         IRequestBase request,
         IRequestContext context,
@@ -38,12 +40,46 @@ TAuthorizer> : RequestAuthorizerRegistration
 
         if (permissions is null)
         {
-            return ValueTask.FromResult(Result.Failure(RequestError.Validation(
-                $"Unsupported value for the '{_policy.Selector}' authorization selector.")));
+            return RequestError.Validation($"Unsupported value for the '{_policy.Selector}' authorization selector.");
         }
 
-        return services.GetRequiredService<TAuthorizer>()
-            .AuthorizeAsync((IRequestContext<TRequest>)context, permissions, ct);
+        var evaluator = services.GetRequiredService<IScopedPermissionEvaluator>();
+        var authorizer = services.GetRequiredService<TAuthorizer>();
+        var typedContext = (IRequestContext<TRequest>)context;
+        Dictionary<string, string>? scopes = permissions.Count > 1 ? new(StringComparer.Ordinal) : null;
+
+        foreach (var permission in permissions)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            if (scopes is null || !scopes.TryGetValue(permission.Scope, out var scopeId))
+            {
+                var resolved = await authorizer.ResolveScopeAsync(typedContext, permission.Scope, ct).ConfigureAwait(false);
+                RequestResults.Validate(resolved, typeof(TAuthorizer), "permission scope resolver");
+
+                if (!resolved.IsSuccess)
+                    return resolved.Error;
+
+                scopeId = resolved.Value;
+
+                if (string.IsNullOrWhiteSpace(scopeId))
+                {
+                    throw new InvalidOperationException(
+                        $"Authorizer '{typeof(TAuthorizer)}' resolved a blank identity for scope '{permission.Scope}'.");
+                }
+
+                scopes?.Add(permission.Scope, scopeId);
+            }
+
+            ct.ThrowIfCancellationRequested();
+            var result = await evaluator.EvaluateAsync(context.Actor, permission, scopeId, ct).ConfigureAwait(false);
+            RequestResults.Validate(result, evaluator.GetType(), "scoped permission evaluator");
+
+            if (!result.IsSuccess)
+                return result;
+        }
+
+        return Result.Success;
     }
 
     internal override JsonObject DescribePermissions()

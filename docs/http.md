@@ -121,11 +121,12 @@ and whether an application authorizer applies. ASP.NET supplies the OpenAPI cred
 `security` requirements.
 
 Implement `IRequestPermissionAuthorizer<TRequest>` and register it with `AddRequestAuthorizer`
-to publish application permission checks. Declare the policy once. Portia passes the selected
-checks into `AuthorizeAsync`, where the application resolves the resource and evaluates those
-checks. The scope is an application-defined kind such as `system` or `account`. The request
-catalog and OpenAPI publish the declarations under `authorizerPermissions` without constructing
-the authorizer or reading a resource.
+to declare and enforce application permission checks. The authorizer's `ResolveScopeAsync`
+resolves the resource identity for each selected scope kind, such as `system` or `account`.
+Register the application's `IScopedPermissionEvaluator` to evaluate each declared permission
+against the request actor and that identity. Portia requires every selected check to succeed
+before running the handler. The request catalog and OpenAPI publish the same declarations under
+`authorizerPermissions` without constructing the authorizer or reading a resource.
 
 ```csharp
 public static RequestPermissionPolicy<ChangeStatus> Permissions { get; } =
@@ -140,8 +141,10 @@ The selector is the name exposed to API callers. Its extractor reads the matchin
 the typed request. An unsupported value is a validation failure and the handler does not run.
 For a body-selected PUT with a distinct request type per case, declare each type's checks
 directly with `new(new RequestPermissionCheck("accounts:suspend", "system"))`. Clients can
-use the declarations to inform affordances. Resource lookup, additional conditions, and the
-final authorization decision belong to the application.
+use the declarations to inform affordances. Application tests can call `Permissions.Select(request)`
+to inspect the checks and should dispatch through Portia to exercise enforcement. Use a separate
+`IRequestAuthorizer<TRequest>` for additional access rules. `[RequiresPermission]` continues to
+use `IPermissionEvaluator` for coarse-grained permissions.
 
 ## Choosing where the document is served
 

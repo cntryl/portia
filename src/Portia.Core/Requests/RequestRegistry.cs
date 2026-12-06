@@ -166,6 +166,10 @@ public sealed class RequestRegistry
             .Where(registration => registration.Permission is not null)
             .Select(registration => registration.RequestType)
             .ToFrozenSet();
+        var scopedAuthorizers = _authorizers.Where(authorizer => authorizer.RequiresScopedPermissionEvaluator).ToArray();
+        ScopedPermissionRequestTypes = _handlers.Keys
+            .Where(type => scopedAuthorizers.Any(authorizer => authorizer.ScopeType.IsAssignableFrom(type)))
+            .ToFrozenSet();
         RequiresAuthorization = authorization is not null;
         var unprotected = authorization is null
             ? FrozenSet<Type>.Empty
@@ -214,6 +218,7 @@ public sealed class RequestRegistry
     // This can only be known after generated registrations from every feature assembly compose.
     // Hosting validates the resulting immutable set without resolving a scoped evaluator.
     internal IReadOnlySet<Type> PermissionRequestTypes { get; }
+    internal IReadOnlySet<Type> ScopedPermissionRequestTypes { get; }
 
     internal IReadOnlySet<Type> InvalidActorClassificationTypes { get; }
 
