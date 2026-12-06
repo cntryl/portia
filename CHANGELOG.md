@@ -4,6 +4,15 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## Unreleased
+
+### Changed
+
+- A Cassie projector version increase rebuilds its owned read-model tables in place from retained
+  Fitz events. Queries return retryable unavailable until the new version reaches its replay target.
+  Register a parallel projector when two read models need to serve at once.
+  [Versioned projection rebuilds](docs/projection-rebuild-design.md)
+
 ## 0.21.0
 
 ### Added

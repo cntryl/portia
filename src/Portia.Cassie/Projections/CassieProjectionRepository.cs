@@ -97,7 +97,7 @@ public abstract partial class CassieProjectionRepository : IProjectionStore, IPr
     protected ValueTask<CassieProjectionReadSession> OpenReadAsync(CancellationToken ct = default)
     {
         if (_version is not null)
-            throw new InvalidOperationException("Use OpenVersionedReadAsync for a versioned projection.");
+            throw new InvalidOperationException("Use ReadVersionedAsync for a versioned projection.");
 
         return OpenReadCoreAsync(ct);
     }
@@ -244,7 +244,7 @@ public abstract partial class CassieProjectionRepository : IProjectionStore, IPr
 
     async ValueTask<(string Cursor, long Revision)?> ReadCheckpointAsync(
         CassieConnection connection,
-        CassieTransaction transaction,
+        CassieTransaction? transaction,
         string key,
         CancellationToken ct
     )
