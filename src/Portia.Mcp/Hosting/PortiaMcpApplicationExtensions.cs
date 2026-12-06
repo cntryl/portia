@@ -46,7 +46,7 @@ public static class PortiaMcpApplicationExtensions
         var options = new McpResourceOptions<TOut>();
         configure(options);
 
-        if (options.Access == McpAccess.Unset || options.MediaType is null)
+        if (options.Access == McpVisibilityKind.Default || options.MediaType is null)
             throw new ArgumentException("Resource requires access and a content projection.", nameof(configure));
 
         var catalog = PrimitiveCatalogs.GetValue(application, static _ => new McpPrimitiveCatalog());
@@ -93,7 +93,7 @@ public static class PortiaMcpApplicationExtensions
         var options = new McpPromptOptions();
         configure(options);
 
-        if (options.Access == McpAccess.Unset)
+        if (options.Access == McpVisibilityKind.Default)
             throw new ArgumentException("Prompt requires access.", nameof(configure));
 
         var catalog = PrimitiveCatalogs.GetValue(application, static _ => new McpPrimitiveCatalog());
@@ -288,7 +288,7 @@ public static class PortiaMcpApplicationExtensions
         left.Name == right.Name && left.Description == right.Description && left.Title == right.Title
         && left.ReadOnly == right.ReadOnly && left.Destructive == right.Destructive
         && left.Idempotent == right.Idempotent && left.OpenWorld == right.OpenWorld
-        && left.Access == right.Access && left.PolicyType == right.PolicyType
+        && left.Visibility == right.Visibility && left.VisibilityPolicyType == right.VisibilityPolicyType
         && left.PropertyDescriptions.Count == right.PropertyDescriptions.Count
         && left.PropertyDescriptions.All(pair => right.PropertyDescriptions.TryGetValue(pair.Key, out var description)
                                                  && pair.Value == description);

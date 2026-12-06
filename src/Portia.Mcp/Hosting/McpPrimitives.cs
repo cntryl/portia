@@ -75,7 +75,7 @@ public sealed record McpPromptMessage(string Role, string Text);
 /// <summary>Configures visibility for a resource or prompt.</summary>
 public abstract class McpEntryOptions
 {
-    internal McpAccess Access { get; private set; }
+    internal McpVisibilityKind Access { get; private set; }
     internal Type? PolicyType { get; private set; }
     internal string? Name { get; set; }
     internal string? Title { get; private set; }
@@ -100,24 +100,29 @@ public abstract class McpEntryOptions
     }
 
     /// <summary>Allows authenticated actors to discover and invoke the entry.</summary>
-    public void Authenticated() => Access = McpAccess.Authenticated;
+    public void Authenticated() => Access = McpVisibilityKind.Authenticated;
 
     /// <summary>Explicitly exposes the entry to anonymous actors.</summary>
-    public void Public() => Access = McpAccess.Public;
+    public void Public() => Access = McpVisibilityKind.Public;
 
     /// <summary>Uses a registered policy for discovery and invocation.</summary>
     public void VisibleTo<TPolicy>() where TPolicy : IMcpVisibilityPolicy
     {
-        Access = McpAccess.Policy;
+        Access = McpVisibilityKind.Policy;
         PolicyType = typeof(TPolicy);
     }
 }
 
-enum McpAccess
+/// <summary>The visibility selected by an MCP registration.</summary>
+public enum McpVisibilityKind
 {
-    Unset,
+    /// <summary>The tool uses the default visibility for callers admitted by the endpoint.</summary>
+    Default,
+    /// <summary>The registration allows anonymous visibility.</summary>
     Public,
+    /// <summary>The registration requires an authenticated actor for visibility.</summary>
     Authenticated,
+    /// <summary>The registration delegates visibility to an application policy.</summary>
     Policy
 }
 
@@ -226,7 +231,7 @@ static class McpVisibility
 {
     /// <summary>Errors count as not visible; caller cancellation is rethrown.</summary>
     internal static async ValueTask<bool> IsVisibleAsync(
-        McpAccess access,
+        McpVisibilityKind access,
         Type? policyType,
         McpEntryDescriptor descriptor,
         IServiceProvider services,
@@ -238,9 +243,9 @@ static class McpVisibility
         {
             return access switch
             {
-                McpAccess.Public => true,
-                McpAccess.Authenticated => actor.Identity?.IsAuthenticated == true,
-                McpAccess.Policy => await ((IMcpVisibilityPolicy)services.GetRequiredService(policyType!))
+                McpVisibilityKind.Public => true,
+                McpVisibilityKind.Authenticated => actor.Identity?.IsAuthenticated == true,
+                McpVisibilityKind.Policy => await ((IMcpVisibilityPolicy)services.GetRequiredService(policyType!))
                     .IsVisibleAsync(actor, descriptor, ct).ConfigureAwait(false),
                 _ => false
             };

@@ -100,6 +100,12 @@ the caller is not swallowed. The policy runs once per tool for each `tools/list`
 `tools/call`, in that operation's service scope. Over stdio the caller is the actor from `IMcpActorProvider`.
 Visibility only narrows discovery and invocation. The request's authorizers still decide every dispatch.
 
+A composition test can enumerate `McpToolRegistration` from the host's services and inspect
+`Visibility` and `VisibilityPolicyType`. `Default` identifies an omitted choice, so a test can
+require an explicit declaration even when the endpoint's default happens to be acceptable.
+Inspecting these declarations requires no policy activation. Run list and call tests with
+representative actors to prove the resulting visibility and authorization decisions.
+
 Tools, resources and prompts share one policy contract. Implement the overload that receives an
 `McpEntryDescriptor` to decide per entry from the caller's permissions:
 
