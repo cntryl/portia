@@ -77,6 +77,29 @@ without recording another opening. [Aggregate decisions](aggregates.md) · [Acco
    Include the backend, event and tenant counts, batch settings, and projection freshness with
    the timing. [Performance and scaling](performance-and-scaling.md)
 
+### Review a history fold
+
+For each value a history loop carries across events, identify the decision it represents, who
+already owns it, and which caller consumes it. If an aggregate already tracks the current
+state, read it through that owner for command-side work or through an owner-derived projection
+for queries. Keep the rule that changes the state in the owner. A read across aggregate
+boundaries can inform preflight. A workflow still needs the owning participant's committed
+decision before it completes. [Validation authority]
+
+In Compliance, `FindingAggregate.Closed` tracks the current closure. `FindingReader.ComposeAsync`
+also tracks the current closure while building a timeline from close and reopen facts. The
+timeline needs those facts in order. The current-closure field can use the aggregate's current
+closure fact, or a read model that carries that fact, and load its content once. A useful
+regression checks close, reopen, and close again. The current view shows the second closure
+and the timeline retains all three events.
+[Finding aggregate](https://github.com/bdgrz/compliance-core/blob/552eea12012c1411687332b42fcbf8f0a0aa8116/src/Compliance.Core/Features/Remediation/Aggregates/FindingAggregate.cs#L188) ·
+[Finding reader](https://github.com/bdgrz/compliance-core/blob/552eea12012c1411687332b42fcbf8f0a0aa8116/src/Compliance.Core/Features/Remediation/Readers/FindingReader.cs#L67)
+
+The same switch builds the timeline and recovers current state. Review what each accumulator
+represents before flagging the code. Aggregate rehydration, owned child entities, projector
+reducers, generated reaction dispatch, ordered history views, and checks for one committed fact
+all have legitimate reasons to inspect event types.
+
 ## Coordinate decisions across business records
 
 1. Describe the local rules each participant can enforce and the committed outcomes the parent
