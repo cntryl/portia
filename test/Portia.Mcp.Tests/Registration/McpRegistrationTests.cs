@@ -27,6 +27,41 @@ namespace Cntryl.Portia.Tests;
 [Collection("MCP HTTP integration")]
 public sealed class McpRegistrationTests
 {
+    [Theory]
+    [InlineData("default", false)]
+    [InlineData("public", false)]
+    [InlineData("authenticated", false)]
+    [InlineData("policy", true)]
+    public void ShouldDescribeSelectedVisibilityGivenComposedTool(string choice, bool usesPolicy)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddScoped<InspectToolPolicy>();
+        _ = services.AddPortia().AddMcpTool<ReadGreeting>(options =>
+        {
+            _ = choice switch
+            {
+                "public" => options.Public(),
+                "authenticated" => options.Authenticated(),
+                "policy" => options.VisibleTo<InspectToolPolicy>(),
+                _ => options
+            };
+        });
+        using var provider = services.BuildServiceProvider();
+
+        // Act
+        var tool = Assert.Single(provider.GetServices<McpToolRegistration>());
+
+        // Assert
+        Assert.Equal(choice, tool.Visibility.ToString(), ignoreCase: true);
+        Assert.Equal(usesPolicy ? typeof(InspectToolPolicy) : null, tool.VisibilityPolicyType);
+    }
+
+    sealed class InspectToolPolicy : IMcpVisibilityPolicy
+    {
+        public InspectToolPolicy() => throw new InvalidOperationException("Inspection must not resolve the policy.");
+    }
+
     [Fact]
     public async Task ShouldBindTypedIdentityAndRejectMissingInputGivenMcpTool()
     {

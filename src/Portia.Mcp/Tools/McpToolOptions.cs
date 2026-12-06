@@ -26,7 +26,7 @@ public sealed class McpToolOptions
     /// <summary>Gets or sets whether the tool may interact with entities outside a closed domain.</summary>
     internal bool? OpenWorldHint { get; private set; }
 
-    internal McpAccess Access { get; private set; }
+    internal McpVisibilityKind Access { get; private set; }
 
     internal Type? PolicyType { get; private set; }
 
@@ -78,11 +78,11 @@ public sealed class McpToolOptions
     }
 
     /// <summary>
-    /// Lists and allows the tool for authenticated callers only. This is the default when no visibility is chosen.
+    /// Lists and allows the tool for authenticated callers only.
     /// </summary>
     public McpToolOptions Authenticated()
     {
-        Access = McpAccess.Authenticated;
+        Access = McpVisibilityKind.Authenticated;
         PolicyType = null;
         return this;
     }
@@ -90,7 +90,7 @@ public sealed class McpToolOptions
     /// <summary>Explicitly lists and allows the tool for anonymous callers.</summary>
     public McpToolOptions Public()
     {
-        Access = McpAccess.Public;
+        Access = McpVisibilityKind.Public;
         PolicyType = null;
         return this;
     }
@@ -101,7 +101,7 @@ public sealed class McpToolOptions
     /// </summary>
     public McpToolOptions VisibleTo<TPolicy>() where TPolicy : IMcpVisibilityPolicy
     {
-        Access = McpAccess.Policy;
+        Access = McpVisibilityKind.Policy;
         PolicyType = typeof(TPolicy);
         return this;
     }

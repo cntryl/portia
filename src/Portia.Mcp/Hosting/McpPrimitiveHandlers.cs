@@ -62,7 +62,7 @@ static class McpPrimitiveHandlers
         var registrations = services.GetServices<McpToolRegistration>().ToDictionary(
             registration => registration.Name, StringComparer.Ordinal);
 
-        if (registrations.Values.All(registration => registration.Access == McpAccess.Public))
+        if (registrations.Values.All(registration => registration.Access == McpVisibilityKind.Public))
         {
             return result;
         }
@@ -75,7 +75,7 @@ static class McpPrimitiveHandlers
         foreach (var tool in result.Tools)
         {
             if (!registrations.TryGetValue(tool.Name, out var registration)
-                || registration.Access == McpAccess.Public
+                || registration.Access == McpVisibilityKind.Public
                 || await registration.VisibleAsync(services, actor, deadline.Token).ConfigureAwait(false))
             {
                 visible.Add(tool);
@@ -96,7 +96,7 @@ static class McpPrimitiveHandlers
         var registration = services.GetServices<McpToolRegistration>()
             .FirstOrDefault(candidate => string.Equals(candidate.Name, call.Params?.Name, StringComparison.Ordinal));
 
-        if (registration is null || registration.Access == McpAccess.Public)
+        if (registration is null || registration.Access == McpVisibilityKind.Public)
             return await next(call, ct).ConfigureAwait(false);
 
         using var timeout = services.GetRequiredService<McpLimits>().StartOperationTimeout(services);

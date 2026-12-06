@@ -53,26 +53,29 @@ public abstract class McpToolRegistration
         Idempotent = options.IdempotentHint;
         OpenWorld = options.OpenWorldHint;
         Invocation = new McpInvocation(Name);
-        // A tool that chooses nothing stays visible to every caller its endpoint admits, as before visibility existed.
-        Access = options.Access == McpAccess.Unset ? McpAccess.Public : options.Access;
-        PolicyType = options.PolicyType;
+        Visibility = options.Access;
+        VisibilityPolicyType = options.PolicyType;
         Descriptor = new McpEntryDescriptor(McpEntryKind.Tool, Name, requestType);
     }
 
-    internal McpAccess Access { get; }
-
-    internal Type? PolicyType { get; }
+    internal McpVisibilityKind Access => Visibility == McpVisibilityKind.Default ? McpVisibilityKind.Public : Visibility;
 
     internal McpEntryDescriptor Descriptor { get; }
 
     internal ValueTask<bool> VisibleAsync(IServiceProvider services, ClaimsPrincipal actor, CancellationToken ct) =>
-        McpVisibility.IsVisibleAsync(Access, PolicyType, Descriptor, services, actor, ct);
+        McpVisibility.IsVisibleAsync(Access, VisibilityPolicyType, Descriptor, services, actor, ct);
 
     internal string RequestName { get; }
 
     internal IReadOnlyDictionary<string, McpJsonPropertyDescription> PropertyDescriptions => _propertyDescriptions;
 
     internal McpInvocation Invocation { get; }
+
+    /// <summary>Gets the tool's configured visibility choice for host composition checks.</summary>
+    public McpVisibilityKind Visibility { get; }
+
+    /// <summary>Gets the configured visibility policy type, when the tool delegates visibility to one.</summary>
+    public Type? VisibilityPolicyType { get; }
 
     /// <summary>Gets the concrete Portia request type.</summary>
     public Type RequestType { get; }
