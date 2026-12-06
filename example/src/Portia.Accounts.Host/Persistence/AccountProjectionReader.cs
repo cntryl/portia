@@ -8,7 +8,8 @@ sealed class AccountProjectionReader(
     IDomainEventReader events,
     IAccountProjectionView projection,
     ProjectionFreshnessObserver observer,
-    string? generation
+    string? generation,
+    LocalReadCache<AccountSnapshotKey, Result<AccountProjectionSnapshot>>? cache
 ) : IAccountReadRepository, IFreshness<AccountLookup, AccountReadModel?>
 {
     public async ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ObserveAsync(AccountLookup query, CancellationToken ct = default)
@@ -24,9 +25,23 @@ sealed class AccountProjectionReader(
             snapshot.Value.Source, ct).ConfigureAwait(false);
     }
 
-    public async ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
+    public ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct) =>
+        ReadVerifiedAsync(tenant, accountId, cache, ct);
+
+    internal ValueTask<Result<AccountReadModel>> GetDirectAsync(TenantId tenant, Uuid accountId, CancellationToken ct) =>
+        ReadVerifiedAsync(tenant, accountId, null, ct);
+
+    async ValueTask<Result<AccountReadModel>> ReadVerifiedAsync(
+        TenantId tenant,
+        Uuid accountId,
+        LocalReadCache<AccountSnapshotKey, Result<AccountProjectionSnapshot>>? snapshotCache,
+        CancellationToken ct
+    )
     {
-        var snapshot = await projection.ReadAsync(Identity(tenant), accountId, ct).ConfigureAwait(false);
+        var identity = Identity(tenant);
+        var snapshot = snapshotCache is null
+            ? await projection.ReadAsync(identity, accountId, ct).ConfigureAwait(false)
+            : await snapshotCache.GetAsync(new AccountSnapshotKey(identity, accountId), ct).ConfigureAwait(false);
 
         if (!snapshot.IsSuccess)
             return snapshot.Error;
