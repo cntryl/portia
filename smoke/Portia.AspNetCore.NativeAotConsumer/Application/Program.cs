@@ -36,7 +36,7 @@ _ = builder.Services.AddSingleton<SmokeContinuationProbe>();
 _ = builder.Services.AddScoped<SmokeReferenceData>();
 var portia = builder.Services.AddPortia().RequireDependency<SmokeDependency>("native-startup");
 _ = portia.AddLocalReadCache<string, string>("native.reference-data",
-    new LocalReadCacheOptions(sizeLimit: 1, pendingLimit: 1, maximumAge: TimeSpan.FromMinutes(1)),
+    new LocalReadCacheOptions(sizeLimit: 2, pendingLimit: 1, maximumAge: TimeSpan.FromMinutes(1)),
     static (scope, key, _) => scope.GetRequiredService<SmokeReferenceData>().LoadAsync(key));
 AddSmokeProjection(portia);
 _ = portia.ConfigureJson(options =>
@@ -77,6 +77,9 @@ var cachedLabel = await labels.GetAsync("US");
 
 if (cachedLabel != "label:US" || !ReferenceEquals(cachedLabel, await labels.GetAsync("US")))
     throw new InvalidOperationException("The packed local read cache did not retain its scoped result.");
+
+if (await labels.GetAsync("CA") != "label:CA")
+    throw new InvalidOperationException("The packed local read cache did not create a fresh load scope.");
 
 using (var scope = app.Services.CreateScope())
 {
@@ -482,7 +485,16 @@ static bool HasSchemaType(JsonElement schema, string expected)
 
 sealed class SmokeReferenceData
 {
-    internal ValueTask<string?> LoadAsync(string key) => ValueTask.FromResult<string?>($"label:{key}");
+    bool _loaded;
+
+    internal ValueTask<string?> LoadAsync(string key)
+    {
+        if (_loaded)
+            throw new InvalidOperationException("The scoped source was reused for another fill.");
+
+        _loaded = true;
+        return ValueTask.FromResult<string?>($"label:{key}");
+    }
 }
 
 sealed class SmokeStartupGate
