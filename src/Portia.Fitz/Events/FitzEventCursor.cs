@@ -11,25 +11,27 @@ namespace Cntryl.Portia;
 /// </remarks>
 static class FitzEventCursor
 {
-    const string Prefix = "fitz";
+    internal static Binding Bind(string route) => new($"fitz:{Convert.ToHexStringLower(
+        SHA256.HashData(Encoding.UTF8.GetBytes(route)).AsSpan(0, 8))}:");
 
-    internal static EventCursor Encode(string route, ulong offset) =>
-        new($"{Prefix}:{Binding(route)}:{offset.ToString(CultureInfo.InvariantCulture)}");
+    internal static EventCursor Encode(string route, ulong offset) => Bind(route).Encode(offset);
 
-    internal static ulong Decode(EventCursor cursor, string route)
+    internal static ulong Decode(EventCursor cursor, string route) => cursor == EventCursor.Start ? 0 : Bind(route).Decode(cursor);
+
+    internal readonly struct Binding(string prefix)
     {
-        if (cursor == EventCursor.Start)
-            return 0;
+        internal EventCursor Encode(ulong offset) => new(string.Create(CultureInfo.InvariantCulture, $"{prefix}{offset}"));
 
-        var parts = cursor.Value!.Split(':');
+        internal ulong Decode(EventCursor cursor)
+        {
+            if (cursor == EventCursor.Start)
+                return 0;
 
-        return parts.Length == 3 && parts[0] == Prefix &&
-               string.Equals(parts[1], Binding(route), StringComparison.Ordinal) &&
-               ulong.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var offset)
-            ? offset
-            : throw new InvalidEventCursorException();
+            var value = cursor.Value!;
+            return value.StartsWith(prefix, StringComparison.Ordinal) &&
+                   ulong.TryParse(value.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var offset)
+                ? offset
+                : throw new InvalidEventCursorException();
+        }
     }
-
-    static string Binding(string route) =>
-        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(route)).AsSpan(0, 8));
 }
