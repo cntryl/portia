@@ -1,5 +1,1 @@
 #nullable enable
-Cntryl.Portia.ProjectionRunOptions.Version.get -> long?
-Cntryl.Portia.ProjectionRunOptions.Version.init -> void
-Cntryl.Portia.RequestPermissionAuthorizerRegistration<TRequest, TAuthorizer>
-Cntryl.Portia.RequestPermissionAuthorizerRegistration<TRequest, TAuthorizer>.RequestPermissionAuthorizerRegistration(Cntryl.Portia.AuthorizationStage stage) -> void

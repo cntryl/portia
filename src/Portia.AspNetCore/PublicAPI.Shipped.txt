@@ -224,3 +224,7 @@ static Cntryl.Portia.PortiaHttpExtensions.WritePortiaOpenApiYamlAsync(this Micro
 Cntryl.Portia.PortiaProbeEndpointExtensions
 static Cntryl.Portia.PortiaProbeEndpointExtensions.MapPortiaProbes(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! readinessPath = "/readyz") -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
 static Cntryl.Portia.PortiaHttpBinding.ApplyStartupAdmission(Microsoft.AspNetCore.Builder.IEndpointConventionBuilder! builder) -> void
+Cntryl.Portia.PortiaHttpRequestCatalogExtensions
+Cntryl.Portia.PortiaOpenApiOptions.IncludeRequestAuthorization.get -> bool
+Cntryl.Portia.PortiaOpenApiOptions.IncludeRequestAuthorization.set -> void
+static Cntryl.Portia.PortiaHttpRequestCatalogExtensions.CreatePortiaRequestCatalog(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! app) -> System.Text.Json.Nodes.JsonObject!

@@ -739,3 +739,7 @@ abstract Cntryl.Portia.RelationalProjectionStore.WriteCheckpointAsync(System.Dat
 Cntryl.Portia.ProjectionFreshnessObserver
 Cntryl.Portia.ProjectionFreshnessObserver.ObserveAsync<TModel>(Cntryl.Portia.CheckpointIdentity! identity, TModel model, Cntryl.Portia.ProjectionCheckpoint checkpoint, Cntryl.Portia.DomainEventPosition? source, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ProjectionObservation<TModel>!>
 Cntryl.Portia.ProjectionFreshnessObserver.ProjectionFreshnessObserver(Cntryl.Portia.IDomainEventReader? reader = null, Cntryl.Portia.IDomainEventProgressReader? progressReader = null) -> void
+Cntryl.Portia.ProjectionRunOptions.Version.get -> long?
+Cntryl.Portia.ProjectionRunOptions.Version.init -> void
+Cntryl.Portia.RequestPermissionAuthorizerRegistration<TRequest, TAuthorizer>
+Cntryl.Portia.RequestPermissionAuthorizerRegistration<TRequest, TAuthorizer>.RequestPermissionAuthorizerRegistration(Cntryl.Portia.AuthorizationStage stage) -> void

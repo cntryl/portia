@@ -41,3 +41,6 @@ Cntryl.Portia.CassieProjectionRepository.BulkCopyAsync<T>(string! table, System.
 Cntryl.Portia.CassieProjectionRepository.BulkCopyAsync<T>(string! table, System.Collections.Generic.IEnumerable<T>! rows, System.Collections.Generic.IReadOnlyList<(string! ColumnName, System.Func<T, object?>! Value)>! columns, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<int>!
 Cntryl.Portia.CassieProjectionReadSession.CreateCommand(string! sql) -> System.Data.Common.DbCommand!
 Cntryl.Portia.CassieProjectionRepository.CreateCommand(string! sql) -> System.Data.Common.DbCommand!
+Cntryl.Portia.CassieProjectionRepository.CassieProjectionRepository(Cntryl.Portia.CassieProjectionDatabase! database, string! componentName, long version, string! schemaIdentity, System.Func<Cntryl.Cassie.Connection.CassieConnection!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! prepareSchema) -> void
+Cntryl.Portia.CassieProjectionRepository.GetVersionedProjectionKey(Cntryl.Portia.EventStreamPattern! pattern) -> string!
+Cntryl.Portia.CassieProjectionRepository.OpenVersionedReadAsync(Cntryl.Portia.EventStreamPattern! pattern, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.CassieProjectionReadSession!>>
