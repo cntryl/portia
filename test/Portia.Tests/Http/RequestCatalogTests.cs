@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
@@ -111,6 +112,8 @@ public sealed class RequestCatalogTests
         var ct = TestContext.Current.CancellationToken;
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
+        _ = builder.Services.AddSingleton<IScopedPermissionEvaluator, CatalogScopedPermissionEvaluator>();
+        _ = builder.Services.AddSingleton(new CatalogScopeTrace());
         _ = builder.Services.AddPortia().AddHttp(options => options.OpenApi.IncludeRequestAuthorization = true)
             .AddRequestHandler<CatalogPublicPutHandler>().AddRequestHandler<CatalogInternalPutHandler>()
             .AddRequestAuthorizer<CatalogPutAuthorizer>();
@@ -161,8 +164,9 @@ public sealed class RequestCatalogTests
         var ct = TestContext.Current.CancellationToken;
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
-        var checks = new List<RequestPermissionCheck>();
-        _ = builder.Services.AddSingleton(checks);
+        var trace = new CatalogScopeTrace();
+        _ = builder.Services.AddSingleton(trace);
+        _ = builder.Services.AddSingleton<IScopedPermissionEvaluator, CatalogScopedPermissionEvaluator>();
         _ = builder.Services.AddPortia().AddHttp(options => options.OpenApi.IncludeRequestAuthorization = true)
             .AddRequestHandler<CatalogChangeStatusHandler>().AddRequestAuthorizer<CatalogStatusAuthorizer>();
         await using var app = builder.Build();
@@ -175,9 +179,10 @@ public sealed class RequestCatalogTests
 
         // Act
         using var doc = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json", ct));
-        var checksDuringExport = checks.Count;
+        var checksDuringExport = trace.Checks.Count;
         using var archived = await client.PostAsJsonAsync("/status", new CatalogChangeStatus("archived"), ct);
         using var published = await client.PostAsJsonAsync("/other/status", new CatalogChangeStatus("published"), ct);
+        using var missing = await client.PostAsJsonAsync("/status", new CatalogChangeStatus("missing"), ct);
         using var unknown = await client.PostAsJsonAsync("/status", new CatalogChangeStatus("other"), ct);
 
         // Assert
@@ -192,19 +197,21 @@ public sealed class RequestCatalogTests
         var cases = policy.GetProperty("cases");
         Assert.Equal(HttpStatusCode.Forbidden, archived.StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, published.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
-        Assert.Collection(checks, check => Assert.Equal(DeclaredPermission("archived"), check),
-            check => Assert.Equal(DeclaredPermission("published"), check));
+        Assert.Equal(["system", "account", "account"], trace.ResolvedScopes);
+        Assert.Equal(DeclaredPermissions("archived").Select(permission => (permission, "workspace"))
+            .Concat(DeclaredPermissions("published").Select(permission => (permission, "account-1"))), trace.Checks);
+        Assert.Equal(DeclaredPermissions("published"),
+            CatalogStatusAuthorizer.Permissions.Select(new CatalogChangeStatus("published")));
+        Assert.Null(CatalogStatusAuthorizer.Permissions.Select(new CatalogChangeStatus("other")));
 
         JsonElement AuthorizationAt(string path) =>
             paths.GetProperty(path).GetProperty("post").GetProperty("x-authorization");
 
-        RequestPermissionCheck DeclaredPermission(string value)
-        {
-            var permission = Assert.Single(cases.GetProperty(value).EnumerateArray());
-            return new RequestPermissionCheck(permission.GetProperty("name").GetString()!,
-                permission.GetProperty("scope").GetString()!);
-        }
+        RequestPermissionCheck[] DeclaredPermissions(string value) => cases.GetProperty(value).EnumerateArray()
+            .Select(permission => new RequestPermissionCheck(permission.GetProperty("name").GetString()!,
+                permission.GetProperty("scope").GetString()!)).ToArray();
 
         static void MapStatus(IEndpointRouteBuilder routes, string name) =>
             routes.MapPortiaPost<CatalogChangeStatus>("/status").WithName(name);
@@ -212,6 +219,28 @@ public sealed class RequestCatalogTests
 
     static JsonNode Entry(JsonObject catalog, Type type) => catalog["requests"]!.AsArray()
         .Single(request => request!["type"]!.GetValue<string>() == type.ToString())!;
+
+    /// <summary>Hosted permission policies require a runtime evaluator before requests can be accepted.</summary>
+    [Fact]
+    public async Task ShouldRejectStartupGivenPermissionPolicyWithoutScopedEvaluator()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var builder = WebApplication.CreateBuilder();
+        _ = builder.WebHost.UseTestServer();
+        _ = builder.Services.AddSingleton(new CatalogScopeTrace());
+        _ = builder.Services.AddPortia()
+            .AddRequestHandler<CatalogChangeStatusHandler>().AddRequestAuthorizer<CatalogStatusAuthorizer>();
+        await using var app = builder.Build();
+
+        // Act
+        var error = await Record.ExceptionAsync(() => app.StartAsync(ct));
+
+        // Assert
+        var failure = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains("IScopedPermissionEvaluator", failure.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(CatalogChangeStatus), failure.Message, StringComparison.Ordinal);
+    }
 }
 
 interface ICatalogRequest : IRequestBase;
@@ -279,15 +308,15 @@ sealed class CatalogPutAuthorizer :
     static RequestPermissionPolicy<CatalogInternalPut> IRequestPermissionAuthorizer<CatalogInternalPut>.Permissions { get; } =
         new(new RequestPermissionCheck("records:review", "system"));
 
-    public ValueTask<Result> AuthorizeAsync(
+    public ValueTask<Result<string>> ResolveScopeAsync(
         IRequestContext<CatalogPublicPut> context,
-        IReadOnlyList<RequestPermissionCheck> permissions,
+        string scope,
         CancellationToken ct
     ) => throw new InvalidOperationException("Metadata must not execute authorizers.");
 
-    public ValueTask<Result> AuthorizeAsync(
+    public ValueTask<Result<string>> ResolveScopeAsync(
         IRequestContext<CatalogInternalPut> context,
-        IReadOnlyList<RequestPermissionCheck> permissions,
+        string scope,
         CancellationToken ct
     ) => throw new InvalidOperationException("Metadata must not execute authorizers.");
 }
@@ -300,24 +329,49 @@ sealed class CatalogChangeStatusHandler : IRequestHandler<CatalogChangeStatus>
         ValueTask.FromResult(Result.Success);
 }
 
-sealed class CatalogStatusAuthorizer(List<RequestPermissionCheck> checks) : IRequestPermissionAuthorizer<CatalogChangeStatus>
+sealed class CatalogStatusAuthorizer(CatalogScopeTrace trace) : IRequestPermissionAuthorizer<CatalogChangeStatus>
 {
     public static RequestPermissionPolicy<CatalogChangeStatus> Permissions { get; } =
         new("status", request => request.Status,
             new Dictionary<string, RequestPermissionCheck[]>
             {
-                ["archived"] = [new("records:archive", "system")],
-                ["published"] = [new("records:publish", "account")]
+                ["archived"] = [new("records:read", "system"), new("records:archive", "system")],
+                ["published"] = [new("records:publish", "account")],
+                ["missing"] = [new("records:publish", "account")]
             });
 
-    public ValueTask<Result> AuthorizeAsync(
+    public ValueTask<Result<string>> ResolveScopeAsync(
         IRequestContext<CatalogChangeStatus> context,
-        IReadOnlyList<RequestPermissionCheck> permissions,
+        string scope,
         CancellationToken ct
     )
     {
-        checks.AddRange(permissions);
-        return ValueTask.FromResult(permissions.Any(check => check is { Name: "records:archive", Scope: "system" })
+        trace.ResolvedScopes.Add(scope);
+
+        if (context.Request.Status == "missing")
+            return ValueTask.FromResult<Result<string>>(RequestError.NotFound("The account does not exist."));
+
+        return ValueTask.FromResult<Result<string>>(scope == "system" ? "workspace" : "account-1");
+    }
+}
+
+sealed class CatalogScopeTrace
+{
+    internal List<string> ResolvedScopes { get; } = [];
+    internal List<(RequestPermissionCheck Permission, string ScopeId)> Checks { get; } = [];
+}
+
+sealed class CatalogScopedPermissionEvaluator(CatalogScopeTrace trace) : IScopedPermissionEvaluator
+{
+    public ValueTask<Result> EvaluateAsync(
+        ClaimsPrincipal actor,
+        RequestPermissionCheck permission,
+        string scopeId,
+        CancellationToken ct
+    )
+    {
+        trace.Checks.Add((permission, scopeId));
+        return ValueTask.FromResult(permission is { Name: "records:archive", Scope: "system" }
             ? Result.Failure(RequestError.Forbidden("Archiving is blocked."))
             : Result.Success);
     }

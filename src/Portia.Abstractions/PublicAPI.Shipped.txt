@@ -1330,7 +1330,6 @@ static Cntryl.Portia.ProjectionFreshness.operator ==(Cntryl.Portia.ProjectionFre
 static Cntryl.Portia.ProjectionObservation<TModel>.operator !=(Cntryl.Portia.ProjectionObservation<TModel>? left, Cntryl.Portia.ProjectionObservation<TModel>? right) -> bool
 static Cntryl.Portia.ProjectionObservation<TModel>.operator ==(Cntryl.Portia.ProjectionObservation<TModel>? left, Cntryl.Portia.ProjectionObservation<TModel>? right) -> bool
 Cntryl.Portia.IRequestPermissionAuthorizer<TRequest>
-Cntryl.Portia.IRequestPermissionAuthorizer<TRequest>.AuthorizeAsync(Cntryl.Portia.IRequestContext<TRequest>! context, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.RequestPermissionCheck!>! permissions, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
 Cntryl.Portia.IRequestPermissionAuthorizer<TRequest>.Permissions.get -> Cntryl.Portia.RequestPermissionPolicy<TRequest>!
 Cntryl.Portia.RequestPermissionCheck
 Cntryl.Portia.RequestPermissionCheck.<Clone>$() -> Cntryl.Portia.RequestPermissionCheck!
