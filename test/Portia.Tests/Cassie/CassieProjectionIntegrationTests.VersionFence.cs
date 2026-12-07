@@ -1,5 +1,6 @@
 using System.Data;
 using System.Text;
+using System.Text.Json;
 using Cntryl.Cassie.Connection;
 using Cntryl.Cassie.Data;
 using Microsoft.Extensions.Hosting;
@@ -136,6 +137,59 @@ public sealed partial class CassieProjectionIntegrationTests
         Projector Bind(VersionedAccountRepository store) =>
             ProjectorDispatch<VersionedAccountProjector>.Create(new VersionedAccountProjector(store), store,
                 "VersionedAccounts", pattern);
+    }
+
+    /// <summary>A conversion failure during a version change is reported as temporary unavailability.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldReportUnavailableGivenConversionFailureDuringVersionChange(bool json)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+        await using var client = await broker.CreateClientAsync();
+        var events = new FitzEventStore(client.Stream, TestJson.DomainSerializer(new DomainEventTypeCatalog()));
+        var pattern = EventStreamPattern.ForPattern("projection-conversion-" + Uuid.CreateVersion4(), "accounts");
+        var first = CheckpointIdentity.ForVersion("VersionedAccounts", pattern, 1);
+        var second = CheckpointIdentity.ForVersion("VersionedAccounts", pattern, 2);
+        await using var v1 = new VersionedAccountRepository(database, 1);
+        await using var v2 = new VersionedAccountRepository(database, 2);
+        await ((IVersionedProjectionStore)v1).PrepareVersionAsync(first, 1, new ProjectionVersionOwner(), events, ct);
+        await ((IVersionedProjectionStore)v1).ActivateVersionAsync(ProjectionCheckpoint.Start, true, ct);
+        Exception decodeError = json ? new JsonException("Could not decode the projection row.")
+            : new FormatException("Could not decode the projection row.");
+        var admitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // Act
+        var healthyFailure = await Record.ExceptionAsync(() =>
+            v1.ReadAsync(pattern, ct, _ => ValueTask.FromException(decodeError)).AsTask());
+        var inFlight = v1.ReadAsync(pattern, ct, async token =>
+        {
+            admitted.SetResult();
+            await resume.Task.WaitAsync(TimeSpan.FromSeconds(15), token);
+            throw decodeError;
+        }).AsTask();
+        await admitted.Task.WaitAsync(TimeSpan.FromSeconds(15), ct);
+
+        try
+        {
+            await ((IVersionedProjectionStore)v2).PrepareVersionAsync(second, 2, new ProjectionVersionOwner(), events, ct);
+            await ((IVersionedProjectionStore)v2).ActivateVersionAsync(ProjectionCheckpoint.Start, true, ct);
+        }
+        finally
+        {
+            resume.SetResult();
+        }
+
+        var raced = await inFlight;
+
+        // Assert
+        Assert.Same(decodeError, healthyFailure);
+        var error = Assert.IsType<RequestError>(raced.Error);
+        Assert.Equal(RequestErrorKind.Unavailable, error.Kind);
+        Assert.True(error.IsTransient);
     }
 
     /// <summary>A missing source offset keeps the last physical model intact and the new version unavailable.</summary>
