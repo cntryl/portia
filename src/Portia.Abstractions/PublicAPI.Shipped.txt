@@ -1344,3 +1344,66 @@ static Cntryl.Portia.CheckpointIdentity.ForVersion(string! componentName, Cntryl
 Cntryl.Portia.IScopedPermissionEvaluator
 Cntryl.Portia.RequestPermissionPolicy<TRequest>.Select(TRequest request) -> System.Collections.Generic.IReadOnlyList<Cntryl.Portia.RequestPermissionCheck!>?
 Cntryl.Portia.Result<T>.Map<TOut>(System.Func<T, TOut>! map) -> Cntryl.Portia.Result<TOut>
+Cntryl.Portia.IReactor
+Cntryl.Portia.IReactorContext.CreateEffectId(string! effectName) -> Cntryl.Portia.Uuid
+Cntryl.Portia.ReactionExecutionContext.CreateEffectId(string! effectName) -> Cntryl.Portia.Uuid
+Cntryl.Portia.ReactorContext<TEvent>.CreateEffectId(string! effectName) -> Cntryl.Portia.Uuid
+Cntryl.Portia.ReactorDispatch<T>
+static Cntryl.Portia.ReactorDispatch<T>.Register(System.Func<T!, Cntryl.Portia.IProjectionCheckpointStore!, string!, Cntryl.Portia.EventStreamPattern!, Cntryl.Portia.Reactor!>! factory, params string![]! subscriptions) -> void
+Cntryl.Portia.ProjectionFreshness.Diagnostic.get -> Cntryl.Portia.ProjectionFreshnessDiagnostic
+Cntryl.Portia.ProjectionFreshness.Diagnostic.init -> void
+Cntryl.Portia.ProjectionFreshnessDiagnostic
+Cntryl.Portia.ProjectionFreshnessDiagnostic.None = 0 -> Cntryl.Portia.ProjectionFreshnessDiagnostic
+Cntryl.Portia.ProjectionFreshnessDiagnostic.SourceUnavailable = 1 -> Cntryl.Portia.ProjectionFreshnessDiagnostic
+Cntryl.Portia.ProjectionFreshnessDiagnostic.SourceEvidenceMissing = 2 -> Cntryl.Portia.ProjectionFreshnessDiagnostic
+Cntryl.Portia.ProjectionFreshnessDiagnostic.InvalidSourceCursor = 3 -> Cntryl.Portia.ProjectionFreshnessDiagnostic
+Cntryl.Portia.ProjectionFreshnessDiagnostic.TenantTemplateUnbound = 4 -> Cntryl.Portia.ProjectionFreshnessDiagnostic
+Cntryl.Portia.ProjectionSnapshot<TModel>
+Cntryl.Portia.ProjectionSnapshot<TModel>.<Clone>$() -> Cntryl.Portia.ProjectionSnapshot<TModel>!
+Cntryl.Portia.ProjectionSnapshot<TModel>.Checkpoint.get -> Cntryl.Portia.ProjectionCheckpoint
+Cntryl.Portia.ProjectionSnapshot<TModel>.Checkpoint.init -> void
+Cntryl.Portia.ProjectionSnapshot<TModel>.Deconstruct(out TModel Model, out Cntryl.Portia.CheckpointIdentity! Identity, out Cntryl.Portia.ProjectionCheckpoint Checkpoint, out Cntryl.Portia.DomainEventPosition? Source) -> void
+Cntryl.Portia.ProjectionSnapshot<TModel>.Equals(Cntryl.Portia.ProjectionSnapshot<TModel>? other) -> bool
+Cntryl.Portia.ProjectionSnapshot<TModel>.Identity.get -> Cntryl.Portia.CheckpointIdentity!
+Cntryl.Portia.ProjectionSnapshot<TModel>.Identity.init -> void
+Cntryl.Portia.ProjectionSnapshot<TModel>.Model.get -> TModel
+Cntryl.Portia.ProjectionSnapshot<TModel>.Model.init -> void
+Cntryl.Portia.ProjectionSnapshot<TModel>.ProjectionSnapshot(TModel Model, Cntryl.Portia.CheckpointIdentity! Identity, Cntryl.Portia.ProjectionCheckpoint Checkpoint, Cntryl.Portia.DomainEventPosition? Source) -> void
+Cntryl.Portia.ProjectionSnapshot<TModel>.Source.get -> Cntryl.Portia.DomainEventPosition?
+Cntryl.Portia.ProjectionSnapshot<TModel>.Source.init -> void
+override Cntryl.Portia.ProjectionSnapshot<TModel>.Equals(object? obj) -> bool
+override Cntryl.Portia.ProjectionSnapshot<TModel>.GetHashCode() -> int
+override Cntryl.Portia.ProjectionSnapshot<TModel>.ToString() -> string!
+static Cntryl.Portia.ProjectionSnapshot<TModel>.operator !=(Cntryl.Portia.ProjectionSnapshot<TModel>? left, Cntryl.Portia.ProjectionSnapshot<TModel>? right) -> bool
+static Cntryl.Portia.ProjectionSnapshot<TModel>.operator ==(Cntryl.Portia.ProjectionSnapshot<TModel>? left, Cntryl.Portia.ProjectionSnapshot<TModel>? right) -> bool
+Cntryl.Portia.GeneratedRequestComponent<T>
+Cntryl.Portia.IPortiaComponentRegistration
+Cntryl.Portia.IPortiaComponentRegistration.AddAuthorizer<TRequest, TAuthorizer>() -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddEvent<TEvent>(int version, string! name) -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddGuard<TRequest, TGuard>() -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddPermissionAuthorizer<TRequest, TAuthorizer>() -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddRequest(Cntryl.Portia.RequestTransportRegistration! registration) -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddRequestHandler<TRequest, THandler, TResult>(System.Func<TRequest, string!>? permission, string? staticPermission) -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddRequestHandler<TRequest, THandler>(System.Func<TRequest, string!>? permission, string? staticPermission) -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddStreamHandler<TRequest, THandler, TResult>(System.Func<TRequest, string!>? permission, string? staticPermission) -> void
+static Cntryl.Portia.GeneratedRequestComponent<T>.Register(System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? handler, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? authorizer, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? guard, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? events) -> void
+Cntryl.Portia.CheckpointIdentity.BindTenant(Cntryl.Portia.TenantId tenant) -> Cntryl.Portia.CheckpointIdentity!
+Cntryl.Portia.IRequestPermissionAuthorizer<TRequest>.ResolveScopeAsync(Cntryl.Portia.IRequestContext<TRequest>! context, string? scopeKind, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.RequestPermissionScope>>
+Cntryl.Portia.IScopedPermissionEvaluator.EvaluateAsync(System.Security.Claims.ClaimsPrincipal! actor, string! permission, Cntryl.Portia.RequestPermissionScope scope, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
+Cntryl.Portia.RequestPermissionCheck.AllowedScopeKinds.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Cntryl.Portia.RequestPermissionCheck.Scope.get -> string?
+Cntryl.Portia.RequestPermissionScope
+Cntryl.Portia.RequestPermissionScope.Deconstruct(out string! Kind, out string! Id) -> void
+Cntryl.Portia.RequestPermissionScope.Equals(Cntryl.Portia.RequestPermissionScope other) -> bool
+Cntryl.Portia.RequestPermissionScope.Id.get -> string!
+Cntryl.Portia.RequestPermissionScope.Id.init -> void
+Cntryl.Portia.RequestPermissionScope.Kind.get -> string!
+Cntryl.Portia.RequestPermissionScope.Kind.init -> void
+Cntryl.Portia.RequestPermissionScope.RequestPermissionScope() -> void
+Cntryl.Portia.RequestPermissionScope.RequestPermissionScope(string! Kind, string! Id) -> void
+override Cntryl.Portia.RequestPermissionScope.GetHashCode() -> int
+static Cntryl.Portia.RequestPermissionCheck.ForRecord(string! name, params string![]! allowedScopeKinds) -> Cntryl.Portia.RequestPermissionCheck!
+static Cntryl.Portia.RequestPermissionScope.operator !=(Cntryl.Portia.RequestPermissionScope left, Cntryl.Portia.RequestPermissionScope right) -> bool
+static Cntryl.Portia.RequestPermissionScope.operator ==(Cntryl.Portia.RequestPermissionScope left, Cntryl.Portia.RequestPermissionScope right) -> bool
+~override Cntryl.Portia.RequestPermissionScope.Equals(object obj) -> bool
+~override Cntryl.Portia.RequestPermissionScope.ToString() -> string
