@@ -36,6 +36,7 @@ public sealed class AccountProjectionBatchTests
         await DepositAsync(second, 50);
         var firstGroupEnd = await DepositAsync(first, 20);
         Assert.True((await app.SendAsync(new OpenAccount(tenant, third), RequestActor.System, ct)).IsSuccess);
+        await DepositAsync(third, 15);
         await DepositAsync(first, 30);
         await DepositAsync(second, 70);
         var secondGroupEnd = await DepositAsync(first, 40);
@@ -44,12 +45,13 @@ public sealed class AccountProjectionBatchTests
         await app.RunUntilIdleAsync([tenant], ct);
 
         // Assert
-        Assert.Equal(5, repository.Writes.Count);
+        Assert.Equal(6, repository.Writes.Count);
         Assert.Equal(third, repository.Writes[2].Account);
         Assert.Equal(new[] { firstGroupEnd, secondGroupEnd }, repository.Writes.Where(write => write.Account == first)
             .Select(write => write.Latest.EventId));
         Assert.Equal(100, (await repository.GetAsync(tenant, first, ct)).Value.BalanceCents);
         Assert.Equal(120, (await repository.GetAsync(tenant, second, ct)).Value.BalanceCents);
+        Assert.Equal(15, (await repository.GetAsync(tenant, third, ct)).Value.BalanceCents);
 
         async Task<Uuid> DepositAsync(Uuid account, long cents)
         {

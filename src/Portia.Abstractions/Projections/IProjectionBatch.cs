@@ -6,6 +6,10 @@ namespace Cntryl.Portia;
 /// </summary>
 public interface IProjectionBatch : IAsyncDisposable
 {
+    /// <summary>Gets an optional store-defined session for use by projection handlers during this batch.</summary>
+    /// <remarks>Expose only operations that can participate in the batch. Portia owns commit and disposal.</remarks>
+    object? Session => null;
+
     /// <summary>
     ///     Atomically commits repository changes and the next checkpoint. A failed response can be
     ///     ambiguous: the next attempt must reload authoritative progress before applying events again.

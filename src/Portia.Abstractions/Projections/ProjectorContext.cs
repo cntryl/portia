@@ -1,9 +1,10 @@
 namespace Cntryl.Portia;
 
-sealed class ProjectorContext(CheckpointIdentity identity) : IProjectorContext
+sealed class ProjectorContext(CheckpointIdentity identity, object? session = null) : IProjectorContext
 {
     public CheckpointIdentity Identity { get; } = identity;
     public bool IsRebuild => Identity.RebuildId is not null;
+    public object? Session { get; } = session;
 }
 
 /// <summary>The typed view of a source event and its projection batch, supplied by generated dispatch.</summary>
@@ -47,4 +48,7 @@ public sealed class ProjectorContext<TEvent> : IProjectorContext<TEvent>
 
     /// <inheritdoc />
     public bool IsRebuild => Batch.IsRebuild;
+
+    /// <inheritdoc />
+    public object? Session => Batch.Session;
 }

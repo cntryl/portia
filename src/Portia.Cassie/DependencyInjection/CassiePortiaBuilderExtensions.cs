@@ -201,4 +201,37 @@ public static class CassiePortiaBuilderExtensions
 
             options.Processing = options.Processing with { Version = declared.Version };
         };
+
+    /// <summary>Registers a scoped typed projector and its application-owned Cassie schema.</summary>
+    /// <typeparam name="TProjector">The application's typed projector.</typeparam>
+    /// <typeparam name="TStore">The scoped projection store owned by the projector.</typeparam>
+    /// <param name="builder">The application's Portia composition.</param>
+    /// <param name="name">The stable projector and checkpoint name.</param>
+    /// <param name="source">The event streams consumed by the projector.</param>
+    /// <param name="create">Constructs the projector with the store Portia opens and commits.</param>
+    /// <param name="schemaName">The registered application-owned Cassie schema required by this projector.</param>
+    /// <param name="configure">Optional processing, polling, and retry settings.</param>
+    /// <param name="resolveStore">Optional resolver for a named or otherwise selected store.</param>
+    /// <returns>The same builder for further composition.</returns>
+    public static PortiaBuilder AddProjector<
+        TProjector,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>(
+        this PortiaBuilder builder,
+        string name,
+        EventStreamPattern source,
+        Func<TStore, IServiceProvider, TProjector> create,
+        string schemaName,
+        Action<WorkloadOptions>? configure = null,
+        Func<IServiceProvider, TStore>? resolveStore = null
+    )
+        where TProjector : class, IProjector
+        where TStore : CassieProjectionRepository
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(schemaName);
+        _ = builder.AddProjector(name, source, create, configure, resolveStore);
+        builder.Services.AddSingleton(new CassieSchemaRequirement(schemaName));
+        builder.Services.TryAddScoped<TStore>();
+        return builder;
+    }
 }

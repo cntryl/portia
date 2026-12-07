@@ -1,1 +1,3 @@
 #nullable enable
+Cntryl.Portia.Testing.InMemoryProjectionStore.GetBatchState<TState>(System.Func<TState!>! create) -> TState!
+Cntryl.Portia.Testing.InMemoryProjectionStore.StageWrite(System.Action! apply, System.Action! rollback) -> void

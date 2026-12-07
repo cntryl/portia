@@ -7,6 +7,8 @@ sealed class RecordingProjectionBatch(
 {
     public TestProjection Projection { get; } = projection;
 
+    public object Session => Projection;
+
     public ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();

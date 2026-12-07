@@ -8,6 +8,9 @@ public interface IProjectorContext
 
     /// <summary>Gets whether this execution is building a separate projection generation.</summary>
     bool IsRebuild { get; }
+
+    /// <summary>Gets the active store-defined session when the store provides one.</summary>
+    object? Session => null;
 }
 
 /// <summary>Carries one source event and the shared metadata of its projection batch.</summary>

@@ -9,6 +9,34 @@ public sealed partial class CassieProjectionMisuseTests
     const string UnreachableServer = "Host=127.0.0.1;Port=1;Database=postgres;Username=root;Password=unused";
     static readonly CheckpointIdentity Identity = new("Probe", EventStreamPattern.ForPattern("misuse", "accounts"));
 
+    /// <summary>A typed Cassie projector must declare the application schema it initializes.</summary>
+    [Fact]
+    public async Task ShouldRejectMissingTypedCassieSchemaGivenProjectorComposition()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IDomainEventReader>(new InMemoryEventStore());
+        _ = services.AddScoped(sp =>
+            new ProbeRepository(sp.GetRequiredService<CassieProjectionDatabase>(), "Probe"));
+        _ = services.AddPortia().AddCassie(UnreachableServer)
+            .AddProjector<TypedProbeProjector, ProbeRepository>(
+                "Probe",
+                EventStreamPattern.ForPattern("misuse", "accounts"),
+                static (repository, _) => new TypedProbeProjector(repository),
+                "Probe")
+            .AddWorkers().UseSingleProcessWorkloads();
+        await using var provider = services.BuildServiceProvider();
+
+        // Act
+        var failure = await Record.ExceptionAsync(() =>
+            provider.InitializeCassieSchemasAsync(TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        var error = Assert.IsType<InvalidOperationException>(failure);
+        Assert.Contains("Probe", error.Message, StringComparison.Ordinal);
+        Assert.Contains("schema", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Reading through the query path inside an open batch is a defect a retry cannot fix.</summary>
     [Fact]
     public async Task ShouldClassifyMisuseAsPermanentGivenQueryReadDuringBatch()
@@ -225,6 +253,15 @@ public sealed partial class CassieProjectionMisuseTests
         : BatchProjector(repository, EventStreamPattern.ForPattern("misuse", "accounts"),
             DeclaredRepository.ProjectionVersion.ComponentName), IProjectorHandler<ValueChanged>
     {
+        public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result.Success);
+    }
+
+    internal sealed class TypedProbeProjector(ProbeRepository repository)
+        : IProjectorHandler<ValueChanged>
+    {
+        public ProbeRepository Repository { get; } = repository;
+
         public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct) =>
             ValueTask.FromResult(Result.Success);
     }

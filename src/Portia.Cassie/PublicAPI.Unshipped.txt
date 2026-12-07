@@ -1,1 +1,2 @@
 #nullable enable
+static Cntryl.Portia.CassiePortiaBuilderExtensions.AddProjector<TProjector, TStore>(this Cntryl.Portia.PortiaBuilder! builder, string! name, Cntryl.Portia.EventStreamPattern! source, System.Func<TStore!, System.IServiceProvider!, TProjector!>! create, string! schemaName, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null, System.Func<System.IServiceProvider!, TStore!>? resolveStore = null) -> Cntryl.Portia.PortiaBuilder!

@@ -1,1 +1,30 @@
 #nullable enable
+Cntryl.Portia.IProjectionBatch.Session.get -> object?
+Cntryl.Portia.IProjectorContext.Session.get -> object?
+Cntryl.Portia.ProjectorContext<TEvent>.Session.get -> object?
+Cntryl.Portia.ProjectionFreshness.Diagnostic.get -> Cntryl.Portia.ProjectionFreshnessDiagnostic
+Cntryl.Portia.ProjectionFreshness.Diagnostic.init -> void
+Cntryl.Portia.ProjectionFreshnessDiagnostic
+Cntryl.Portia.ProjectionFreshnessDiagnostic.None = 0 -> Cntryl.Portia.ProjectionFreshnessDiagnostic
+Cntryl.Portia.ProjectionFreshnessDiagnostic.SourceUnavailable = 1 -> Cntryl.Portia.ProjectionFreshnessDiagnostic
+Cntryl.Portia.ProjectionFreshnessDiagnostic.SourceEvidenceMissing = 2 -> Cntryl.Portia.ProjectionFreshnessDiagnostic
+Cntryl.Portia.ProjectionFreshnessDiagnostic.InvalidSourceCursor = 3 -> Cntryl.Portia.ProjectionFreshnessDiagnostic
+Cntryl.Portia.ProjectionFreshnessDiagnostic.TenantTemplateUnbound = 4 -> Cntryl.Portia.ProjectionFreshnessDiagnostic
+Cntryl.Portia.ProjectionSnapshot<TModel>
+Cntryl.Portia.ProjectionSnapshot<TModel>.<Clone>$() -> Cntryl.Portia.ProjectionSnapshot<TModel>!
+Cntryl.Portia.ProjectionSnapshot<TModel>.Checkpoint.get -> Cntryl.Portia.ProjectionCheckpoint
+Cntryl.Portia.ProjectionSnapshot<TModel>.Checkpoint.init -> void
+Cntryl.Portia.ProjectionSnapshot<TModel>.Deconstruct(out TModel Model, out Cntryl.Portia.CheckpointIdentity! Identity, out Cntryl.Portia.ProjectionCheckpoint Checkpoint, out Cntryl.Portia.DomainEventPosition? Source) -> void
+Cntryl.Portia.ProjectionSnapshot<TModel>.Equals(Cntryl.Portia.ProjectionSnapshot<TModel>? other) -> bool
+Cntryl.Portia.ProjectionSnapshot<TModel>.Identity.get -> Cntryl.Portia.CheckpointIdentity!
+Cntryl.Portia.ProjectionSnapshot<TModel>.Identity.init -> void
+Cntryl.Portia.ProjectionSnapshot<TModel>.Model.get -> TModel
+Cntryl.Portia.ProjectionSnapshot<TModel>.Model.init -> void
+Cntryl.Portia.ProjectionSnapshot<TModel>.ProjectionSnapshot(TModel Model, Cntryl.Portia.CheckpointIdentity! Identity, Cntryl.Portia.ProjectionCheckpoint Checkpoint, Cntryl.Portia.DomainEventPosition? Source) -> void
+Cntryl.Portia.ProjectionSnapshot<TModel>.Source.get -> Cntryl.Portia.DomainEventPosition?
+Cntryl.Portia.ProjectionSnapshot<TModel>.Source.init -> void
+override Cntryl.Portia.ProjectionSnapshot<TModel>.Equals(object? obj) -> bool
+override Cntryl.Portia.ProjectionSnapshot<TModel>.GetHashCode() -> int
+override Cntryl.Portia.ProjectionSnapshot<TModel>.ToString() -> string!
+static Cntryl.Portia.ProjectionSnapshot<TModel>.operator !=(Cntryl.Portia.ProjectionSnapshot<TModel>? left, Cntryl.Portia.ProjectionSnapshot<TModel>? right) -> bool
+static Cntryl.Portia.ProjectionSnapshot<TModel>.operator ==(Cntryl.Portia.ProjectionSnapshot<TModel>? left, Cntryl.Portia.ProjectionSnapshot<TModel>? right) -> bool

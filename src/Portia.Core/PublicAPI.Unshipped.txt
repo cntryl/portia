@@ -1,1 +1,2 @@
 #nullable enable
+Cntryl.Portia.ProjectionFreshnessObserver.ObserveAsync<TModel>(Cntryl.Portia.ProjectionSnapshot<TModel>! snapshot, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ProjectionObservation<TModel>!>

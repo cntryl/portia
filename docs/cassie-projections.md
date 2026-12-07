@@ -8,27 +8,25 @@ contract returned by those queries. A projector applies committed events through
 
 ```csharp
 services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(new TenantId("demo")));
-services.AddScoped<AccountRepository>();
 services.AddPortia()
     .AddCassie(connectionString)
     .AddCassieSchema("accounts", InitializeAccountsAsync)
     .AddProjector<AccountProjector, AccountRepository>(
         AccountRepository.ProjectorName, EventStreamPattern.ForTenant("ledger"),
-        static (repository, _) => new AccountProjector(repository))
+        static (repository, _) => new AccountProjector(repository), "accounts")
     .AddFitz(configuration.GetSection("Fitz"))
     .AddWorkers();
 ```
 
 `AddCassie` registers one shared native data source and `CassieProjectionDatabase`.
-Register `AccountRepository` as a scoped service before building the host. Portia resolves the typed
-projector and the explicitly bound store together. For an application-owned startup schema, the
-`AddCassieProjection` overload that takes a schema name accepts subclasses of `Projector`. Startup
-fails if that schema was never registered. For versioned models, use the repository's schema
-callback and [versioned registration](projection-rebuild-design.md#register-the-model).
-A typed `AddProjector` registration cannot name a schema. If its `AddCassieSchema` call is missing or
-misspelled, startup succeeds and the first projector pass fails on the missing table. Keep the schema
-registration beside the projector registration, as above, and cover it with a test that runs the
-projector against `CassieTestFixture`.
+The schema-aware typed `AddProjector` registers the scoped repository and makes the named schema
+a startup requirement. Startup rejects missing schemas, duplicate schema registrations, and
+dependency cycles. Projectors that derive from `Projector` and declare their own source can use
+`AddCassieProjection` with a schema name. For versioned models, use the repository's schema callback
+and [versioned registration](projection-rebuild-design.md#register-the-model).
+
+Keep schema registration beside projector registration and exercise the projector against
+`CassieTestFixture`.
 Queries can inject `AccountRepository` directly. Define and register a narrow application port
 when a handler or test needs to select its implementation.
 

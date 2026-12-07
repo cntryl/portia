@@ -34,6 +34,10 @@ A projector context carries its typed `Trigger`, the actual `Source` record, and
 shared by every event in that atomic unit of work. `Identity` and `IsRebuild` forward to `Batch`.
 Each event gets its own context, including in batch handlers. The shared non-generic
 `IProjectorContext` describes the batch and contains no event or execution authority.
+Stores can provide a batch-scoped object through `IProjectionBatch.Session`. Handlers can pass it
+to a repository through `IProjectorContext.Session` to stage writes in the active batch. Portia
+commits the writes and checkpoint after all handlers succeed and disposes the batch on failure.
+Manual contexts and stores without a session return null.
 Reactor contexts carry independent system execution authority for each triggering event.
 
 A dependent reaction sequence has one checkpoint. If creation and cancellation of the same
