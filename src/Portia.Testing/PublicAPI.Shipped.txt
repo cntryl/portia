@@ -244,3 +244,5 @@ static Cntryl.Portia.Testing.TestRequestPublication.operator !=(Cntryl.Portia.Te
 static Cntryl.Portia.Testing.TestRequestPublication.operator ==(Cntryl.Portia.Testing.TestRequestPublication? left, Cntryl.Portia.Testing.TestRequestPublication? right) -> bool
 static Cntryl.Portia.Testing.TestRequestSchedule.operator !=(Cntryl.Portia.Testing.TestRequestSchedule? left, Cntryl.Portia.Testing.TestRequestSchedule? right) -> bool
 static Cntryl.Portia.Testing.TestRequestSchedule.operator ==(Cntryl.Portia.Testing.TestRequestSchedule? left, Cntryl.Portia.Testing.TestRequestSchedule? right) -> bool
+Cntryl.Portia.Testing.InMemoryProjectionStore.GetBatchState<TState>(System.Func<TState!>! create) -> TState!
+Cntryl.Portia.Testing.InMemoryProjectionStore.StageWrite(System.Action! apply, System.Action! rollback) -> void

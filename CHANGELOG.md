@@ -4,6 +4,47 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.22.0
+
+### Added
+
+- Use `RequestPermissionCheck.ForRecord` to authorize a request at the scope stored on the
+  record. Portia evaluates all selected fixed checks first, reads the scope once, and validates
+  the kind against every selected record check before evaluating those checks. OpenAPI and the
+  request catalog publish the allowed kinds. [HTTP authorization](docs/http.md)
+- In-memory projection repositories can stage writes and read batch-local state. Committing
+  applies the staged writes with the checkpoint. A failed batch rolls back attempted writes and
+  leaves its checkpoint available for replay. [Projector tests](docs/testing.md#projectors)
+
+### Changed
+
+- Return `RequestPermissionScope` from `IRequestPermissionAuthorizer.ResolveScopeAsync`.
+  A null kind requests the stored scope. Implement `IScopedPermissionEvaluator` with the
+  permission name and the validated scope. [HTTP authorization](docs/http.md)
+- Select request handlers, authorizers, and guards from feature extensions, generic helpers, and
+  method groups. Enable the generator in the declaring assembly and rebuild component libraries
+  with the new packages. Assemblies with no request components skip the request initializer.
+  In NativeAOT, the initializer retains the declaring assembly's request components and public
+  constructors. [Application composition](docs/application-setup.md#select-application-components)
+- Replace typed projector factory arguments with constructor injection. Register the repository
+  as scoped and pass `storeKey` for keyed registrations. Both typed `AddCassieProjection` overloads
+  provide a scoped default for concrete, unkeyed repositories. Portia uses the same instance for
+  injection, projection writes, and checkpoint commits. [Cassie composition](docs/cassie-projections.md#composition)
+- Replace `IFreshness<TQuery, TModel>` and `CassieProjectionSnapshot<TRow>` with repository reads
+  that return `Result<ProjectionSnapshot<TModel>>`. Pass the read result to
+  `ProjectionFreshnessObserver.ObserveAsync`. Repository errors propagate, and inconclusive source
+  progress returns unknown freshness with a diagnostic. Accounts uses one checkpoint identity
+  for the reader and worker and binds tenant templates before reading.
+  [Projection freshness](docs/projectors-and-reactors.md#observe-freshness-for-an-advisory-read)
+- Register a typed reactor with `AddReactor<TReactor>(name, source)`. Handler interfaces select
+  events and opt into batch processing. Replace `SendReactionAsync` with
+  `SendAsync(command, context, ct)`, and derive the same stable replay keys with
+  `context.CreateEffectId(effectName)`. Reactors with only single-event handlers checkpoint after
+  each event. Batch reactors checkpoint after the bounded batch succeeds.
+  [Reactor authoring](docs/projectors-and-reactors.md#reactions)
+- Generated JSON binding parses through the configured HTTP body limit using the parser's
+  pooled buffer. Optional UTF-8 preambles are accepted, and oversized chunked bodies return 413.
+
 ## 0.21.2
 
 ### Added

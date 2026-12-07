@@ -742,3 +742,4 @@ Cntryl.Portia.ProjectionRunOptions.Version.get -> long?
 Cntryl.Portia.ProjectionRunOptions.Version.init -> void
 Cntryl.Portia.RequestPermissionAuthorizerRegistration<TRequest, TAuthorizer>
 Cntryl.Portia.RequestPermissionAuthorizerRegistration<TRequest, TAuthorizer>.RequestPermissionAuthorizerRegistration(Cntryl.Portia.AuthorizationStage stage) -> void
+Cntryl.Portia.ProjectionFreshnessObserver.ObserveAsync<TModel>(Cntryl.Portia.Result<Cntryl.Portia.ProjectionSnapshot<TModel>!> read, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.ProjectionObservation<TModel>!>>
