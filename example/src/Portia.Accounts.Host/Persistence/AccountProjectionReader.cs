@@ -22,8 +22,7 @@ sealed class AccountProjectionReader(
         if (!snapshot.IsSuccess)
             return snapshot.Error;
 
-        return await observer.ObserveAsync(identity, snapshot.Value.Balance, snapshot.Value.Checkpoint,
-            snapshot.Value.Source, ct).ConfigureAwait(false);
+        return await observer.ObserveAsync(snapshot.Value.Map(static entry => entry?.Balance), ct).ConfigureAwait(false);
     }
 
     public async ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
@@ -57,10 +56,7 @@ sealed class AccountProjectionReader(
         if (!snapshot.IsSuccess)
             return snapshot.Error;
 
-        var balance = snapshot.Value.ForBalanceRead();
-        return balance.IsSuccess
-            ? await VerifyAsync(tenant, accountId, balance.Value, ct).ConfigureAwait(false)
-            : balance.Error;
+        return await VerifyAsync(tenant, accountId, snapshot.Value.Model, ct).ConfigureAwait(false);
     }
 
     async ValueTask<Result<AccountReadModel>> VerifyAsync(

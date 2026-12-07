@@ -18,6 +18,7 @@ Cntryl.Portia.ProjectionSnapshot<TModel>.Deconstruct(out TModel Model, out Cntry
 Cntryl.Portia.ProjectionSnapshot<TModel>.Equals(Cntryl.Portia.ProjectionSnapshot<TModel>? other) -> bool
 Cntryl.Portia.ProjectionSnapshot<TModel>.Identity.get -> Cntryl.Portia.CheckpointIdentity!
 Cntryl.Portia.ProjectionSnapshot<TModel>.Identity.init -> void
+Cntryl.Portia.ProjectionSnapshot<TModel>.Map<TOut>(System.Func<TModel, TOut>! map) -> Cntryl.Portia.ProjectionSnapshot<TOut>!
 Cntryl.Portia.ProjectionSnapshot<TModel>.Model.get -> TModel
 Cntryl.Portia.ProjectionSnapshot<TModel>.Model.init -> void
 Cntryl.Portia.ProjectionSnapshot<TModel>.ProjectionSnapshot(TModel Model, Cntryl.Portia.CheckpointIdentity! Identity, Cntryl.Portia.ProjectionCheckpoint Checkpoint, Cntryl.Portia.DomainEventPosition? Source) -> void

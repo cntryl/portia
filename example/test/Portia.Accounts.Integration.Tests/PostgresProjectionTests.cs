@@ -49,6 +49,32 @@ public sealed class PostgresProjectionTests
         Assert.Equal(new AccountProjectionEntry(balance, history), read.Value);
     }
 
+    /// <summary>A captured balance requires its account history before it can inform an advisory decision.</summary>
+    [Fact]
+    public async Task ShouldReportUnavailableGivenSnapshotHasBalanceWithoutHistory()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var id = Uuid.CreateVersion4();
+        await using var database = await PostgresTestDatabase.StartAsync(ct);
+        await using var source = NpgsqlDataSource.Create(database.ConnectionString);
+        await PostgresAccountRepository.InitializeAsync(source, ct);
+        await using var insert = source.CreateCommand("""
+            INSERT INTO account_ledger_balance (pattern, generation, account_id, balance_cents)
+            VALUES (@pattern, '', @account, 250)
+            """);
+        _ = insert.Parameters.AddWithValue("pattern", Identity.Pattern.ToString());
+        _ = insert.Parameters.AddWithValue("account", id.ToGuid());
+        _ = await insert.ExecuteNonQueryAsync(ct);
+        var repository = new PostgresAccountRepository(source);
+
+        // Act
+        var result = await repository.ReadAsync(Identity, id, ct);
+
+        // Assert
+        Assert.Equal(RequestErrorKind.Unavailable, result.Error?.Kind);
+    }
+
     /// <summary>A failed checkpoint write rolls back the balance staged in that transaction.</summary>
     [Fact]
     public async Task ShouldRollBackBalanceGivenRejectedCheckpointUpdate()
@@ -87,10 +113,9 @@ public sealed class PostgresProjectionTests
         Assert.Equal(ProjectionCommitOutcome.NotCommitted, ((IProjectionCommitEvidence)batch).CommitOutcome);
         Assert.Equal(ProjectionCheckpoint.Start, await repository.LoadCheckpointAsync(Identity, ct));
         var snapshot = (await repository.ReadAsync(Identity, id, ct)).Value;
-        Assert.Null(snapshot.Balance);
+        Assert.Null(snapshot.Model);
         Assert.Null(snapshot.Source);
-        Assert.Null(snapshot.History);
-        Assert.Equal(new AccountProjectionSnapshot(ProjectionCheckpoint.Start, null, null, null),
+        Assert.Equal(new ProjectionSnapshot<AccountProjectionEntry?>(null, Identity, ProjectionCheckpoint.Start, null),
             (await repository.ReadAsync(Identity, other, ct)).Value);
     }
 
@@ -154,7 +179,7 @@ public sealed class PostgresProjectionTests
         var repository = app.Services.GetRequiredService<PostgresAccountRepository>();
         var snapshot = (await repository.ReadAsync(Identity, id, ct)).Value;
         Assert.Equal(await events.GetTailCursorAsync(Identity.Pattern, ct), snapshot.Checkpoint.Cursor);
-        Assert.Equal(snapshot.History?.Latest, snapshot.Source);
+        Assert.Equal(snapshot.Model?.History.Latest, snapshot.Source);
     }
 
     /// <summary>The worker cannot advance a checkpoint whose source evidence is missing or different.</summary>
@@ -201,9 +226,9 @@ public sealed class PostgresProjectionTests
         Assert.Contains("source record is missing or has changed", failure.InnerException?.Message, StringComparison.Ordinal);
         var snapshot = (await repository.ReadAsync(Identity, id, ct)).Value;
         Assert.Equal(checkpoint, snapshot.Checkpoint);
-        Assert.Equal(new AccountReadModel(id, 900), snapshot.Balance);
+        Assert.Equal(new AccountReadModel(id, 900), snapshot.Model?.Balance);
         Assert.Equal(hasEvidence ? wrongSource : null, snapshot.Source);
-        Assert.Equal(history, snapshot.History);
+        Assert.Equal(history, snapshot.Model?.History);
     }
 
     /// <summary>A persisted cursor with an incompatible type cannot restart a live projection from its origin.</summary>

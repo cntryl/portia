@@ -49,9 +49,9 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         _ = await DepositAsync(account, 25);
         _ = await DepositAsync(otherAccount, 40);
         var source = await DepositAsync(account, 100);
-        var history = before.History! with { Latest = source };
+        var history = before.Model!.History with { Latest = source };
         var otherSource = await DepositAsync(otherAccount, 10);
-        var otherHistory = otherBefore.History! with { Latest = otherSource };
+        var otherHistory = otherBefore.Model!.History with { Latest = otherSource };
         var balance = new AccountReadModel(account, 125);
         var otherBalance = new AccountReadModel(otherAccount, 50);
 
@@ -77,9 +77,9 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         Assert.Equal(ProcessorFailureStage.Committing, failure.Stage);
         Assert.True(failure.CommitOutcomeUnknown);
         var checkpoint = new ProjectionCheckpoint(await events.GetTailCursorAsync(identity.Pattern, ct));
-        Assert.Equal(new AccountProjectionSnapshot(checkpoint, balance, otherSource, history),
+        Assert.Equal(new ProjectionSnapshot<AccountProjectionEntry?>(new AccountProjectionEntry(balance, history), identity, checkpoint, otherSource),
             (await repository.ReadAsync(identity, account, ct)).Value);
-        Assert.Equal(new AccountProjectionSnapshot(checkpoint, otherBalance, otherSource, otherHistory),
+        Assert.Equal(new ProjectionSnapshot<AccountProjectionEntry?>(new AccountProjectionEntry(otherBalance, otherHistory), identity, checkpoint, otherSource),
             (await repository.ReadAsync(identity, otherAccount, ct)).Value);
 
         async ValueTask<DomainEventPosition> DepositAsync(Uuid recipient, long cents)
@@ -237,7 +237,7 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
 
         // Assert
         var latest = (await repository.ReadAsync(identity, account, ct)).Value;
-        Assert.Equal(new AccountReadModel(account, 625), latest.Balance);
+        Assert.Equal(new AccountReadModel(account, 625), latest.Model?.Balance);
         Assert.NotEqual(opening.Checkpoint, latest.Checkpoint);
         Assert.Equal(opening.Checkpoint.Cursor, Assert.Single(progress.Positions));
         Assert.Equal(new AccountReadModel(account, 500), observation.Value.Model);
@@ -290,8 +290,8 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         // Assert
         var northBalance = await accounts.ReadAsync(Identity(north), account, ct);
         var southBalance = await accounts.ReadAsync(Identity(south), account, ct);
-        Assert.Equal(new AccountReadModel(account, 625), northBalance.Value.Balance);
-        Assert.Equal(new AccountReadModel(account, 250), southBalance.Value.Balance);
+        Assert.Equal(new AccountReadModel(account, 625), northBalance.Value.Model?.Balance);
+        Assert.Equal(new AccountReadModel(account, 250), southBalance.Value.Model?.Balance);
     }
 
     ValueTask<ApplicationFixture> CreateApplicationAsync(TenantId tenant, CancellationToken ct)

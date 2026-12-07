@@ -15,14 +15,16 @@ public sealed class ProjectionFreshnessObserverTests
         var store = new InMemoryEventStore();
         var source = await AppendAsync(store, "north", ct);
         var checkpoint = new ProjectionCheckpoint(await store.GetTailCursorAsync(Identity.Pattern, ct));
-        var snapshot = new ProjectionSnapshot<string>("25", Identity, checkpoint, source);
+        var snapshot = new ProjectionSnapshot<string>("25", Identity, checkpoint, source)
+            .Map(static model => model.Length);
         var observer = new ProjectionFreshnessObserver(store);
 
         // Act
         var observation = await observer.ObserveAsync(snapshot, ct);
 
         // Assert
-        Assert.Equal("25", observation.Model);
+        Assert.Equal(new ProjectionSnapshot<int>(2, Identity, checkpoint, source), snapshot);
+        Assert.Equal(2, observation.Model);
         Assert.Equal(ProjectionFreshnessStatus.CaughtUp, observation.Freshness.Status);
     }
 
@@ -33,17 +35,16 @@ public sealed class ProjectionFreshnessObserverTests
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         var observer = new ProjectionFreshnessObserver();
-
-        // Act
-        var observation = await observer.ObserveAsync(
-            Identity,
-            25,
+        var snapshot = new ProjectionSnapshot<int>(
+            25, Identity,
             new ProjectionCheckpoint(new EventCursor("1")),
             new DomainEventPosition(
                 new EventStreamAddress("north", "inventory", "stock"),
                 0,
-                Uuid.CreateVersion4()),
-            ct);
+                Uuid.CreateVersion4()));
+
+        // Act
+        var observation = await observer.ObserveAsync(snapshot, ct);
 
         // Assert
         Assert.Equal(ProjectionFreshnessStatus.Unknown, observation.Freshness.Status);
@@ -69,7 +70,7 @@ public sealed class ProjectionFreshnessObserverTests
         var observer = scope.ServiceProvider.GetRequiredService<ProjectionFreshnessObserver>();
 
         // Act
-        var observation = await observer.ObserveAsync(Identity, 25, checkpoint, source, ct);
+        var observation = await observer.ObserveAsync(new ProjectionSnapshot<int>(25, Identity, checkpoint, source), ct);
 
         // Assert
         Assert.Equal((Identity.Pattern, checkpoint.Cursor), Assert.Single(progress.Samples));
@@ -92,7 +93,7 @@ public sealed class ProjectionFreshnessObserverTests
         var observer = new ProjectionFreshnessObserver(store);
 
         // Act
-        var observation = await observer.ObserveAsync(Identity, 25, checkpoint, source, ct);
+        var observation = await observer.ObserveAsync(new ProjectionSnapshot<int>(25, Identity, checkpoint, source), ct);
 
         // Assert
         Assert.Equal(25, observation.Model);
@@ -127,7 +128,7 @@ public sealed class ProjectionFreshnessObserverTests
         var observer = new ProjectionFreshnessObserver(store, progress);
 
         // Act
-        var observation = await observer.ObserveAsync(Identity, 25, checkpoint, source, ct);
+        var observation = await observer.ObserveAsync(new ProjectionSnapshot<int>(25, Identity, checkpoint, source), ct);
 
         // Assert
         Assert.Equal(25, observation.Model);
@@ -150,7 +151,7 @@ public sealed class ProjectionFreshnessObserverTests
             : new ProjectionFreshnessObserver();
 
         // Act
-        var observation = await observer.ObserveAsync<string?>(Identity, null, ProjectionCheckpoint.Start, null, ct);
+        var observation = await observer.ObserveAsync(new ProjectionSnapshot<string?>(null, Identity, ProjectionCheckpoint.Start, null), ct);
 
         // Assert
         Assert.Null(observation.Model);
@@ -174,8 +175,8 @@ public sealed class ProjectionFreshnessObserverTests
         }));
 
         // Act
-        var error = await Record.ExceptionAsync(async () =>
-            await observer.ObserveAsync(Identity, 25, ProjectionCheckpoint.Start, null, cancellation.Token));
+        var error = await Record.ExceptionAsync(async () => await observer.ObserveAsync(
+            new ProjectionSnapshot<int>(25, Identity, ProjectionCheckpoint.Start, null), cancellation.Token));
 
         // Assert
         Assert.Equal(cancellation.Token, Assert.IsAssignableFrom<OperationCanceledException>(error).CancellationToken);

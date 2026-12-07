@@ -19,7 +19,7 @@ public sealed partial class CassieProjectionMisuseTests
         _ = services.AddScoped(sp =>
             new ProbeRepository(sp.GetRequiredService<CassieProjectionDatabase>(), "Probe"));
         _ = services.AddPortia().AddCassie(UnreachableServer)
-            .AddProjector<TypedProbeProjector, ProbeRepository>(
+            .AddCassieProjection<TypedProbeProjector, ProbeRepository>(
                 "Probe",
                 EventStreamPattern.ForPattern("misuse", "accounts"),
                 static (repository, _) => new TypedProbeProjector(repository),
@@ -48,7 +48,7 @@ public sealed partial class CassieProjectionMisuseTests
             new ProbeRepository(sp.GetRequiredService<CassieProjectionDatabase>(), "Probe"));
         _ = services.AddPortia().AddCassie(UnreachableServer)
             .AddCassieSchema("Probe", static (_, _) => ValueTask.CompletedTask)
-            .AddProjector<TypedProbeProjector, CassieProjectionRepository>(
+            .AddCassieProjection<TypedProbeProjector, CassieProjectionRepository>(
                 "Probe",
                 Identity.Pattern,
                 static (store, _) => new TypedProbeProjector(store),

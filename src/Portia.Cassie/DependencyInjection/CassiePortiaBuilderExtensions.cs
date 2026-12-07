@@ -213,7 +213,8 @@ public static class CassiePortiaBuilderExtensions
     /// <param name="configure">Optional processing, polling, and retry settings.</param>
     /// <param name="resolveStore">Optional resolver for an application-registered store. Without it, the repository is registered as scoped.</param>
     /// <returns>The same builder for further composition.</returns>
-    public static PortiaBuilder AddProjector<
+    [SuppressMessage("ApiDesign", "RS0026", Justification = "The explicit source and schema name distinguish this registration.")]
+    public static PortiaBuilder AddCassieProjection<
         TProjector,
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>(
         this PortiaBuilder builder,

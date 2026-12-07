@@ -20,7 +20,7 @@ public abstract partial class CassieProjectionRepository
 
     /// <summary>Captures a typed model and its checkpoint evidence while the configured version is active.</summary>
     /// <returns>The committed snapshot, or retryable unavailability if a rebuild overlaps the read.</returns>
-    protected ValueTask<Result<CassieProjectionSnapshot<TRow>>> ReadVersionedSnapshotAsync<TRow, TKey>(
+    protected ValueTask<Result<ProjectionSnapshot<TRow?>>> ReadVersionedSnapshotAsync<TRow, TKey>(
         CassieProjectionTable<TRow, TKey> table,
         TKey key,
         CancellationToken ct = default

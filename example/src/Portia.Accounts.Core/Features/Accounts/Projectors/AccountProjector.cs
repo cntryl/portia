@@ -10,7 +10,7 @@ public sealed class AccountProjector(IAccountProjectionRepository accounts)
     /// <inheritdoc />
     public async ValueTask<Result> HandleAsync(IProjectorContext<AccountOpened> context, CancellationToken ct)
     {
-        var id = context.Source.Event.Metadata.AggregateId;
+        var id = context.Trigger.Metadata.AggregateId;
         var (balance, _) = await accounts.GetForUpdateAsync(id, ct).ConfigureAwait(false);
 
         if (balance is not null)

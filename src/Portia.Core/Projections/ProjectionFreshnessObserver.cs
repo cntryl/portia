@@ -14,37 +14,15 @@ public sealed class ProjectionFreshnessObserver(
     /// <typeparam name="TModel">The application read-model type.</typeparam>
     /// <param name="snapshot">The model, identity, checkpoint, and source evidence captured together.</param>
     /// <param name="ct">Cancels the observation.</param>
-    public ValueTask<ProjectionObservation<TModel>> ObserveAsync<TModel>(
-        ProjectionSnapshot<TModel> snapshot,
-        CancellationToken ct
-    )
-    {
-        ArgumentNullException.ThrowIfNull(snapshot);
-        return ObserveAsync(
-            snapshot.Identity,
-            snapshot.Model,
-            snapshot.Checkpoint,
-            snapshot.Source,
-            ct);
-    }
-
-    /// <summary>Samples the source once relative to the checkpoint captured with the model.</summary>
-    /// <param name="identity">The component, bound source pattern, and generation used to capture the snapshot.</param>
-    /// <param name="model">The model read from the snapshot, which may be absent.</param>
-    /// <param name="checkpoint">The checkpoint read from the same snapshot.</param>
-    /// <param name="source">The last applied source event read from that snapshot, or null at the origin.</param>
-    /// <param name="ct">Cancels the observation.</param>
     /// <remarks>Unavailable evidence yields unknown freshness. Cancellation propagates to the caller.</remarks>
     public async ValueTask<ProjectionObservation<TModel>> ObserveAsync<TModel>(
-        CheckpointIdentity identity,
-        TModel model,
-        ProjectionCheckpoint checkpoint,
-        DomainEventPosition? source,
+        ProjectionSnapshot<TModel> snapshot,
         CancellationToken ct = default
     )
     {
-        ArgumentNullException.ThrowIfNull(identity);
+        ArgumentNullException.ThrowIfNull(snapshot);
         ct.ThrowIfCancellationRequested();
+        var (model, identity, checkpoint, source) = snapshot;
         var pattern = identity.Pattern;
         var starting = checkpoint == ProjectionCheckpoint.Start;
         var freshness = new ProjectionFreshness(ProjectionFreshnessStatus.Unknown, null, null, null);

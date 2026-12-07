@@ -14,7 +14,7 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
     }
 
     /// <summary>Reads the account and its checkpoint from one committed projection snapshot.</summary>
-    public async ValueTask<Result<AccountProjectionSnapshot>> ReadAsync(
+    public async ValueTask<Result<ProjectionSnapshot<AccountProjectionEntry?>>> ReadAsync(
         CheckpointIdentity identity,
         Uuid account,
         CancellationToken ct
@@ -26,7 +26,7 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
             var checkpoint = await ReadCheckpointAsync(transaction, identity, ct).ConfigureAwait(false);
             var source = await ReadSourceAsync(transaction, checkpoint, ct).ConfigureAwait(false);
             var entry = await ReadEntryAsync(transaction, account, ct).ConfigureAwait(false);
-            return new AccountProjectionSnapshot(checkpoint, entry?.Balance, source, entry?.History);
+            return new ProjectionSnapshot<AccountProjectionEntry?>(entry, identity, checkpoint, source);
         }
         catch (UnsupportedProjectionFormatException error)
         {

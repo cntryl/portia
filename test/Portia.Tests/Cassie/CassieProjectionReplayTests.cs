@@ -105,11 +105,10 @@ public sealed class CassieProjectionReplayTests
         }
 
         var captured = (await reading).Value;
-        var observation = await observer.ObserveAsync(captured.Identity, captured.Model, captured.Checkpoint, captured.Source, ct);
+        var observation = await observer.ObserveAsync(captured, ct);
         var current = (await reader.SnapshotAsync(account.ToGuid(), ct)).Value;
-        var caughtUp = await observer.ObserveAsync(current.Identity, current.Model, current.Checkpoint, current.Source, ct);
-        var unknown = await new ProjectionFreshnessObserver(replaced).ObserveAsync(captured.Identity, captured.Model,
-            captured.Checkpoint, captured.Source, ct);
+        var caughtUp = await observer.ObserveAsync(current, ct);
+        var unknown = await new ProjectionFreshnessObserver(replaced).ObserveAsync(captured, ct);
         var absent = (await reader.SnapshotAsync(Guid.NewGuid(), ct)).Value;
 
         // Assert

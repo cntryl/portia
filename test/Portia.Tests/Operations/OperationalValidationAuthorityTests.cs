@@ -23,6 +23,8 @@ public sealed partial class OperationalValidationAuthorityTests
         Assert.True(await stockProjection.MoveNextAsync());
         var stock = stockProjection.Current;
         var projectedCount = Assert.IsType<StockAdded>(stock.Event).Quantity;
+        var snapshot = new ProjectionSnapshot<int>(projectedCount, identity, new ProjectionCheckpoint(stock.NextCursor),
+            DomainEventPosition.FromRecord(stock));
         var observer = new ProjectionFreshnessObserver(events);
         var journal = new MemoryOperationalStore();
         var target = new OperationalTarget("reservations", "stream://authority/orders/*", OperationalScope.Global);
@@ -39,8 +41,7 @@ public sealed partial class OperationalValidationAuthorityTests
         using var replayScope = replayServices.CreateScope();
 
         // Act
-        var advisory = await observer.ObserveAsync(identity, projectedCount, new ProjectionCheckpoint(stock.NextCursor),
-            DomainEventPosition.FromRecord(stock), ct);
+        var advisory = await observer.ObserveAsync(snapshot, ct);
         var order = new Order(orderId);
         order.Place(inventoryId);
         await repository.SaveAsync(order, principal, ct);

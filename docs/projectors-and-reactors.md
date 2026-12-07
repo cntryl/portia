@@ -294,8 +294,9 @@ repository. `ObserveAsync(query, ct)` returns the captured `Model` and its `Fres
 1. Select a `CheckpointIdentity` with the projection name, bound tenant or global source pattern,
    and rebuild generation. In one storage snapshot, read the model, the checkpoint, and the last
    applied `DomainEventPosition` that the projector committed with it.
-2. Return the repository error if reading the snapshot fails. Otherwise pass the captured values
-   to `ProjectionFreshnessObserver.ObserveAsync(identity, model, checkpoint, source, ct)`. `AddPortia()`
+2. Return the repository error if reading the snapshot fails. Otherwise pass its
+   `ProjectionSnapshot<TModel>` to `ProjectionFreshnessObserver.ObserveAsync(snapshot, ct)`. Use
+   `snapshot.Map` to shape the model for callers while keeping the captured evidence. `AddPortia()`
    registers the observer. It uses a registered `IDomainEventProgressReader` or the event reader's
    progress capability for one sample at the supplied checkpoint. It verifies the last applied
    event's identity at its physical stream offset so reused offsets alone cannot establish freshness.

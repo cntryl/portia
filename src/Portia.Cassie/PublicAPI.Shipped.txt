@@ -76,12 +76,6 @@ Cntryl.Portia.CassieProjectionRepository.ReadVersionedAsync<T>(Cntryl.Portia.Eve
 Cntryl.Portia.CassieProjectionSchema
 Cntryl.Portia.CassieProjectionSchema.CreateCommand(string! sql) -> System.Data.Common.DbCommand!
 Cntryl.Portia.CassieProjectionSchema.CreateTableAsync<TRow, TKey>(Cntryl.Portia.CassieProjectionTable<TRow!, TKey>! table, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.CassieProjectionRepository.ReadVersionedSnapshotAsync<TRow, TKey>(Cntryl.Portia.CassieProjectionTable<TRow!, TKey>! table, TKey key, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.CassieProjectionSnapshot<TRow!>!>>
-Cntryl.Portia.CassieProjectionSnapshot<TRow>
-Cntryl.Portia.CassieProjectionSnapshot<TRow>.Checkpoint.get -> Cntryl.Portia.ProjectionCheckpoint
-Cntryl.Portia.CassieProjectionSnapshot<TRow>.Identity.get -> Cntryl.Portia.CheckpointIdentity!
-Cntryl.Portia.CassieProjectionSnapshot<TRow>.Model.get -> TRow?
-Cntryl.Portia.CassieProjectionSnapshot<TRow>.Source.get -> Cntryl.Portia.DomainEventPosition?
 Cntryl.Portia.CassieProjectionRepository.ReadStagedRowsAsync<TRow, TKey>(Cntryl.Portia.CassieProjectionTable<TRow!, TKey>! table, System.Collections.Generic.IReadOnlyCollection<TKey>! keys, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<TRow!>!>
 Cntryl.Portia.CassieProjectionRepository.UpsertRowsAsync<TRow, TKey>(Cntryl.Portia.CassieProjectionTable<TRow!, TKey>! table, System.Collections.Generic.IReadOnlyCollection<TRow!>! rows, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.CassieProjectionRepository.CassieProjectionRepository(Cntryl.Portia.CassieProjectionDatabase! database, Cntryl.Portia.CassieProjectionVersion! version, System.Collections.Generic.IReadOnlyCollection<string!>! tables, System.Func<Cntryl.Portia.CassieProjectionSchema!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! prepareSchema, Cntryl.Portia.EventStreamPattern? readPattern = null) -> void

@@ -271,7 +271,7 @@ public sealed partial class CassieProjectionTable<TRow, TKey> where TRow : class
     // The wire protocol uses a signed 16-bit parameter count. One parameter is the scope.
     static int RowsPerCommand(int columns) => Math.Clamp((short.MaxValue - 1) / columns, 1, BatchSize);
 
-    internal async ValueTask<CassieProjectionSnapshot<TRow>> ReadSnapshotAsync(
+    internal async ValueTask<ProjectionSnapshot<TRow?>> ReadSnapshotAsync(
         CassieProjectionReadSession read,
         string checkpointTable,
         CheckpointIdentity identity,
@@ -292,12 +292,12 @@ public sealed partial class CassieProjectionTable<TRow, TKey> where TRow : class
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
 
         if (!await reader.ReadAsync(ct).ConfigureAwait(false))
-            return new CassieProjectionSnapshot<TRow>(identity, null, ProjectionCheckpoint.Start, null);
+            return new ProjectionSnapshot<TRow?>(null, identity, ProjectionCheckpoint.Start, null);
 
         var model = reader.IsDBNull(_columns.Length) ? null : _materialize(reader);
         var checkpoint = CassieProjectionRepository.DecodeCheckpoint(reader.GetString(_columns.Length + 1));
         var source = CassieProjectionRepository.DecodeSource(reader, _columns.Length + 2);
-        return new CassieProjectionSnapshot<TRow>(identity, model, checkpoint, source);
+        return new ProjectionSnapshot<TRow?>(model, identity, checkpoint, source);
     }
 
     string KeyPredicate(int row) => KeyPredicate(row, "");
