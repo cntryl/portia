@@ -8,6 +8,28 @@ namespace Cntryl.Portia.Consumer;
 public sealed class HttpBindingShapeTests
 {
     [Fact]
+    public void ShouldReadRouteValueOnceGivenGeneratedBinding()
+    {
+        // Arrange
+        const string source = """
+            using Cntryl.Portia;
+            using Microsoft.AspNetCore.Routing;
+            public sealed record Lookup(string Id) : IRequest<string>, IReadOnlyRequest;
+            public static class Endpoints
+            {
+                public static void Map(IEndpointRouteBuilder app) => app.MapPortiaGet<Lookup, string>("/items/{id}");
+            }
+            """;
+
+        // Act
+        var generated = GeneratorCompilation.GeneratedSource(source, new RequestHttpBindingGenerator());
+
+        // Assert
+        Assert.Contains("RouteValues.TryGetValue(\"id\", out var route0)", generated, StringComparison.Ordinal);
+        Assert.DoesNotContain("RouteValues[\"id\"]", generated, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ShouldCarryNullableResultIntoOpenApiMetadataGivenNullableReferenceResult()
     {
         // Arrange

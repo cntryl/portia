@@ -219,7 +219,8 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
             ? "protected override async global::System.Threading.Tasks.ValueTask<global::Cntryl.Portia.Result> ProjectBatchAsync(global::System.Collections.Generic.IReadOnlyList<global::Cntryl.Portia.DomainEventRecord> records, global::Cntryl.Portia.IProjectorContext context, global::System.Threading.CancellationToken ct)"
             : "protected override async global::System.Threading.Tasks.ValueTask<global::Cntryl.Portia.Result> ReactBatchAsync(global::System.Collections.Generic.IReadOnlyList<global::Cntryl.Portia.IReactorContext> records, global::System.Threading.CancellationToken ct)");
         Line(source, depth, "{");
-        Line(source, depth + 1, "for (var i = 0; i < records.Count;)");
+        Line(source, depth + 1, "var count = records.Count;");
+        Line(source, depth + 1, "for (var i = 0; i < count;)");
         Line(source, depth + 1, "{");
         Line(source, depth + 2, "ct.ThrowIfCancellationRequested();");
         var ev = processor.Projector ? "records[i].Event" : "records[i].Source.Event";
@@ -236,22 +237,24 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
                 var type = processor.Projector
                     ? "global::Cntryl.Portia.IProjectorContext<" + handler.Type + ">"
                     : "global::Cntryl.Portia.IReactorContext<" + handler.Type + ">";
-                var itemEvent = processor.Projector ? "records[index].Event" : "records[index].Source.Event";
                 _ = source.Append(' ', (depth + 3) * 4).Append("case ").Append(i).Append(":\n");
                 Line(source, depth + 3, "{");
                 Line(source, depth + 4, "var start = i++;");
-                _ = source.Append(' ', (depth + 4) * 4).Append("while (i < records.Count && PortiaHandlerKind(")
+                _ = source.Append(' ', (depth + 4) * 4).Append("while (i < count && PortiaHandlerKind(")
                     .Append(ev).Append(") == ").Append(i).Append(")\n");
                 Line(source, depth + 5, "i++;");
                 Line(source, depth + 4, "var batch = new " + type + "[i - start];");
                 Line(source, depth + 4, "for (var index = start; index < i; index++)");
+                Line(source, depth + 4, "{");
+                Line(source, depth + 5, "var item = records[index];");
+
+                if (!processor.Projector)
+                    Line(source, depth + 5, "var record = item.Source;");
+
                 Line(source, depth + 5, "batch[index - start] = " + (processor.Projector
-                    ? "new global::Cntryl.Portia.ProjectorContext<" + handler.Type + ">((" + handler.Type + ")" +
-                      itemEvent +
-                      ", records[index], context);"
-                    : "new global::Cntryl.Portia.ReactorContext<" + handler.Type + ">((" + handler.Type + ")" +
-                      itemEvent +
-                      ", records[index].Source, records[index]);"));
+                    ? "new global::Cntryl.Portia.ProjectorContext<" + handler.Type + ">((" + handler.Type + ")item.Event, item, context);"
+                    : "new global::Cntryl.Portia.ReactorContext<" + handler.Type + ">((" + handler.Type + ")record.Event, record, item);"));
+                Line(source, depth + 4, "}");
                 _ = source.Append(' ', (depth + 4) * 4)
                     .Append("var result = await global::Cntryl.Portia.ProcessingObservation.InvokeAsync(")
                     .Append(SymbolDisplay.FormatLiteral(handler.InterfaceType, true))

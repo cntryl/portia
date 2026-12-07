@@ -45,7 +45,7 @@ public static partial class PortiaHttpBinding
             throw new HttpPayloadTooLargeException();
 
         var hint = Math.Min(Math.Min(context.Request.ContentLength ?? 0, maximum), MaximumInitialBodyBytes);
-        await using var buffer = new MemoryStream((int)hint);
+        using var buffer = new MemoryStream((int)hint);
         var chunk = ArrayPool<byte>.Shared.Rent(BodyChunkBytes);
 
         try
@@ -65,7 +65,7 @@ public static partial class PortiaHttpBinding
                     throw new HttpPayloadTooLargeException();
                 }
 
-                await buffer.WriteAsync(chunk.AsMemory(0, read), ct).ConfigureAwait(false);
+                buffer.Write(chunk.AsSpan(0, read));
             }
         }
         catch (BadHttpRequestException ex) when (IsServerBodyLimit(ex))
@@ -88,13 +88,20 @@ public static partial class PortiaHttpBinding
         if (!declaresJson)
             throw new HttpUnsupportedMediaTypeException(JsonMediaTypeRequired);
 
-        buffer.Position = 0;
+        // The document borrows this request's private array. The buffer is never modified
+        // after this point, and disposing the stream leaves the array owned by the document.
+        ct.ThrowIfCancellationRequested();
+        ReadOnlyMemory<byte> body = buffer.GetBuffer().AsMemory(0, checked((int)buffer.Length));
+
+        if (body.Span.StartsWith("\uFEFF"u8))
+            body = body[3..];
+
         var json = GetJsonOptions(context);
-        return await JsonDocument.ParseAsync(buffer, new JsonDocumentOptions
+        return JsonDocument.Parse(body, new JsonDocumentOptions
         {
             AllowTrailingCommas = json.AllowTrailingCommas,
             CommentHandling = json.ReadCommentHandling,
             MaxDepth = json.MaxDepth
-        }, ct).ConfigureAwait(false);
+        });
     }
 }

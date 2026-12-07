@@ -1141,8 +1141,8 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
                     var raw = parameter.Source switch
                     {
                         ParameterSource.Route =>
-                            // Convert.ToString(null) returns an empty string; an absent route is still missing.
-                            $"(httpContext.Request.RouteValues[{Literal(parameter.RouteToken!)}] is null ? null : global::System.Convert.ToString(httpContext.Request.RouteValues[{Literal(parameter.RouteToken!)}], global::System.Globalization.CultureInfo.InvariantCulture))",
+                            $"(httpContext.Request.RouteValues.TryGetValue({Literal(parameter.RouteToken!)}, out var route{i}) && route{i} is not null " +
+                            $"? route{i} as string ?? global::System.Convert.ToString(route{i}, global::System.Globalization.CultureInfo.InvariantCulture) : null)",
                         // An empty form field is how a browser submits a blank non-text input.
                         ParameterSource.Body when form && IsBoolean(parameter.UnderlyingType) =>
                             $"memberSources.Query({i}) ? global::Cntryl.Portia.PortiaHttpBinding.ReadQuery(httpContext, {name}) : " +
