@@ -13,13 +13,14 @@ sealed class GeneratedApplicationTopology(
         {
             var component = w.ComponentType.FullName ?? w.ComponentType.Name;
 
-            if (w.Descriptor is ReactorRegistration { TypedSubscription: { } subscription })
+            var subscriptions = w.Descriptor switch
             {
-                return new ProcessorTopology(w.Name, component, w.Descriptor.Kind, w.Scope.ToString(),
-                    [subscription], "typed dispatch; opaque dependencies unknown");
-            }
+                ReactorRegistration reactor => reactor.Subscriptions,
+                ProjectorRegistration projector => projector.Subscriptions,
+                _ => null
+            };
 
-            if (w.Descriptor is ProjectorRegistration { Subscriptions: { } subscriptions })
+            if (subscriptions is not null)
             {
                 return new ProcessorTopology(w.Name, component, w.Descriptor.Kind, w.Scope.ToString(),
                     subscriptions.ToArray(), "generated dispatch; opaque dependencies unknown");

@@ -117,6 +117,21 @@ public sealed class ReactorContextTests
         _ = Assert.IsType<ArgumentNullException>(exception);
     }
 
+    /// <summary>Synthetic execution metadata cannot derive an effect ID without a reactor identity.</summary>
+    [Fact]
+    public void ShouldRejectEffectIdGivenStandaloneExecutionContext()
+    {
+        // Arrange
+        var record = Record(out var ev);
+        var context = new ReactorContext<ValueChanged>(ev, record, new ReactionExecutionContext(record, RequestActor.System));
+
+        // Act
+        var error = Xunit.Record.Exception(() => context.CreateEffectId("notify"));
+
+        // Assert
+        Assert.Contains("reactor execution", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+    }
+
     static DomainEventRecord Record(out ValueChanged ev)
     {
         var aggregateId = Uuid.CreateVersion4();

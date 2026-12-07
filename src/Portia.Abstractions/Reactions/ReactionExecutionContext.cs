@@ -5,6 +5,8 @@ namespace Cntryl.Portia;
 /// <summary>Execution information created for one event reaction.</summary>
 public sealed class ReactionExecutionContext : IReactorContext
 {
+    readonly ReactionEffectIdentity? _effectIdentity;
+
     /// <summary>Creates a system execution for a triggering event using the receiver's clock.</summary>
     /// <param name="source">The stored record whose event triggers the reaction.</param>
     /// <param name="actor">The system principal the reaction's effects run as.</param>
@@ -13,15 +15,22 @@ public sealed class ReactionExecutionContext : IReactorContext
     ///     <see cref="TimeProvider.System" />.
     /// </param>
     /// <exception cref="ArgumentException"><paramref name="actor" /> is not a system principal.</exception>
+    /// <remarks>Portia supplies the reactor identity for effect ID derivation when it runs a reactor.</remarks>
     public ReactionExecutionContext(DomainEventRecord source, ClaimsPrincipal actor, TimeProvider? timeProvider = null)
         : this(source, timeProvider ?? TimeProvider.System, SnapshotSystemActor(actor))
     {
     }
 
-    ReactionExecutionContext(DomainEventRecord source, TimeProvider timeProvider, ClaimsPrincipal actorSnapshot)
+    ReactionExecutionContext(
+        DomainEventRecord source,
+        TimeProvider timeProvider,
+        ClaimsPrincipal actorSnapshot,
+        ReactionEffectIdentity? effectIdentity = null
+    )
     {
         ArgumentNullException.ThrowIfNull(source);
         ActorSnapshot = actorSnapshot;
+        _effectIdentity = effectIdentity;
         DomainEventValidation.Validate(source.Event);
         Source = source;
         CauseId = source.Event.Metadata.EventId;
@@ -50,11 +59,17 @@ public sealed class ReactionExecutionContext : IReactorContext
     /// <inheritdoc />
     public DomainEventRecord Source { get; }
 
+    /// <inheritdoc />
+    public Uuid CreateEffectId(string effectName) => _effectIdentity is { } identity
+        ? identity.Create(CauseId, effectName)
+        : throw new InvalidOperationException("Effect IDs require a reactor execution.");
+
     internal static ReactionExecutionContext FromSystemSnapshot(
         DomainEventRecord source,
         ClaimsPrincipal actorSnapshot,
-        TimeProvider timeProvider
-    ) => new(source, timeProvider, actorSnapshot);
+        TimeProvider timeProvider,
+        ReactionEffectIdentity effectIdentity
+    ) => new(source, timeProvider, actorSnapshot, effectIdentity);
 
     static ClaimsPrincipal SnapshotSystemActor(ClaimsPrincipal actor)
     {

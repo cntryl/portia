@@ -8,6 +8,7 @@ application operations and the contract Portia needs to manage progress.
 | Plain typed projector | Ordered single or contiguous bulk handlers | One checkpoint and atomic commit per bounded batch |
 | `Projector` | One event | Atomic projection-data/checkpoint commit per event |
 | `BatchProjector` | Bounded batch | Atomic projection-data/checkpoint commit per batch |
+| Plain typed reactor | One event at a time, or contiguous groups with a batch handler | Checkpoint after all reactions in the unit succeed |
 | `Reactor` | One event | Checkpoint after the reaction succeeds |
 | `BatchReactor` | Bounded batch | Checkpoint after all reactions in the batch succeed |
 
@@ -346,7 +347,7 @@ public sealed class AccountReactor(IRequestBus bus) : IReactorHandler<MoneyDepos
 {
     public ValueTask<Result> HandleAsync(IReactorContext<MoneyDeposited> context, CancellationToken ct) =>
         bus.SendReactionAsync(
-            new SendDepositReceipt(context.Trigger.Metadata.AggregateId, context.Trigger.Metadata.EventId),
+            new SendDepositReceipt(context.Trigger.Metadata.AggregateId, context.CreateEffectId("deposit-receipt")),
             context, ct);
 }
 ```
@@ -355,7 +356,7 @@ Register it alongside the application's other workloads:
 
 ```csharp
 services.AddPortia()
-    .AddReactor<AccountReactor, MoneyDeposited>("AccountReactor", EventStreamPattern.ForTenant("balances"))
+    .AddReactor<AccountReactor>("AccountReactor", EventStreamPattern.ForTenant("balances"))
     .AddFitz(configuration, fitz => fitz.UseKvCheckpoints("kv://accounts/progress/checkpoints"))
     .AddWorkers();
 ```
@@ -363,14 +364,14 @@ services.AddPortia()
 The stable name identifies worker ownership and its checkpoint. When moving a single-event reactor
 to this registration, keep the name, source pattern, and effect identities used by recipients.
 A tenant template selects one workload per active tenant, and a fixed realm pattern selects a
-global workload. The checkpoint store is host configuration. The runner skips unrelated events in
-the source and preserves the bound tenant, execution, and causation when it invokes the handler.
+global workload. The checkpoint store is host configuration. Implement a handler interface for
+each event the reactor needs under that checkpoint. The runner skips unrelated events and
+preserves each handled event's execution and causation.
 
 `SendReactionAsync` creates a child request from that event's reaction context, preserving its
-system actor, correlation, and causation. It returns the command's `Result`; returning that outcome
-from the reactor lets Portia enforce its retry policy and prevents checkpointing a failed effect.
-Result-bearing requests use `SendAsync<T>` directly because the reactor decides how their value
-maps to its own outcome.
+system actor, correlation, and causation. Forward the command's `Result` when it completes the
+reaction's required work. Use `SendAsync<T>` to consume a participant's returned decision and
+record the required follow-up before returning processing success.
 
 Use the receiver's stable effect ID to interpret a replay. If a receiver committed a refusal
 before the reply went missing, the first reactor attempt leaves progress fixed. On replay,
@@ -379,20 +380,20 @@ rejection before advancing. A receiver's transport or authorization error leaves
 pending. This sequence uses the existing typed result and a retry of the original effect.
 [Executable lost-reply case](../test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs)
 
-Carry a stable business identity into the command or integration call. The receipt example uses the
-source event ID for its single effect. When several effects share a source, give each a distinct
-business identity. On the `Reactor` and `BatchReactor` bases, `CreateEffectId(context, effectName)`
-derives a stable UUID from the reactor/checkpoint identity, source event ID, and effect name for an
-idempotent target. Each effect still commits independently of the checkpoint.
+Carry a stable business identity into the command or integration call.
+`context.CreateEffectId(effectName)` derives a stable UUID from the reactor/checkpoint identity,
+source event ID, and effect name. Give each effect caused by the same event a distinct name.
+Each effect commits independently of the checkpoint.
 Its workload name, tenant, reactor name, source event ID, and effect name are explicitly
 length-prefixed before UUID derivation. The format is independent of record `ToString()` output;
 valid names containing colons, UUIDs, or record-formatting text cannot consume adjacent fields.
 Effect names must contain well-formed UTF-16. The helper derives only a key; the application owns
 any deduplication, tracking, and resolution of pending or unknown external effects.
 
-Use the same single-event handler shape for a direct integration call. Use `BatchReactor` when
-you need a bounded group of events for bulk I/O. A batch handler can also call an injected
-integration service directly:
+Use the same single-event handler shape for a direct integration call. Implement a batch handler
+when you need a bounded group of events for bulk I/O. A reactor with only single-event handlers
+checkpoints after each event. A reactor with a batch handler checkpoints after each bounded
+batch and dispatches contiguous handler groups in source order:
 
 ```csharp
 public interface IAccountReactions
@@ -400,9 +401,7 @@ public interface IAccountReactions
     ValueTask SendReceiptAsync(MoneyDeposited ev, IExecutionContext context, CancellationToken ct);
 }
 
-public sealed partial class AccountReactor(IAccountReactions accounts, IProjectionCheckpointStore checkpoints)
-    : BatchReactor(checkpoints, EventStreamPattern.ForTenant("balances")),
-      IBatchReactorHandler<MoneyDeposited>
+public sealed class AccountReactor(IAccountReactions accounts) : IBatchReactorHandler<MoneyDeposited>
 {
     public async ValueTask<Result> HandleAsync(
         IReadOnlyList<IReactorContext<MoneyDeposited>> contexts, CancellationToken ct)

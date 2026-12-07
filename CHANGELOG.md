@@ -4,6 +4,20 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## Unreleased
+
+### Changed
+
+- Register a plain typed reactor with `AddReactor<TReactor>(name, source)`. Its handler interfaces
+  select the events, and Portia supplies the checkpoint store. Implement a batch handler to opt into
+  bounded batches. Use `context.CreateEffectId(effectName)` for a stable effect key. Reactor
+  registrations with the same workload name, tenant, source event, and effect name derive the same
+  key as before. [Reactor authoring](docs/projectors-and-reactors.md#reactions)
+- Register typed projectors with their source and repository. Portia injects the scoped repository
+  that commits their writes and progress. Freshness reads pass a
+  `Result<ProjectionSnapshot<TModel>>` to `ProjectionFreshnessObserver` across providers.
+  [Projection authoring and freshness](docs/projectors-and-reactors.md)
+
 ## 0.21.2
 
 ### Added

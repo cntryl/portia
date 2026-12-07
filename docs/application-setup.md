@@ -104,8 +104,9 @@ Select handlers, authorizers, guards, and pipeline behaviors through the stable 
 `AddRequestPipelineBehavior<T>(order)`.
 The generator replaces each call
 with its typed descriptor and reports a compile error when the type does not implement that role.
-Select projectors with `AddProjector<T>("T", ...)`. Select an ordinary single-event reactor with
-`AddReactor<THandler, TEvent>(name, source)`, where the source selects global or per-tenant execution.
+Select typed projectors with `AddProjector<TProjector, TStore>(name, source)` and typed reactors
+with `AddReactor<TReactor>(name, source)`. The handler interfaces on each class select its event
+types, and the source pattern selects global or per-tenant execution.
 
 Registering a handler also registers its request's transport descriptor. A contract used only
 by a sending application is inferred from strongly typed `SendAsync`, `StreamAsync`,
@@ -440,13 +441,12 @@ The Accounts example maps `GetAccount` as a read-only request backed by `IAccoun
 
 ## Projectors and reactors across worker replicas
 
-Workload registration belongs in shared setup. Projectors specify their scope, and single-event
-reactors select it through the source pattern:
+Workload registration belongs in shared setup. Typed projectors and reactors take their scope
+from the source pattern:
 
 ```csharp
-portia.AddProjector<AccountProjector>("AccountProjector", WorkloadScope.PerTenant);
-portia.AddProjector<PlatformSummaryProjector>("PlatformSummaryProjector", WorkloadScope.Global);
-portia.AddReactor<AccountReactor, MoneyDeposited>("AccountReactor", EventStreamPattern.ForTenant("accounts"));
+portia.AddProjector<AccountProjector, AccountRepository>("AccountProjector", EventStreamPattern.ForTenant("accounts"));
+portia.AddReactor<AccountReactor>("AccountReactor", EventStreamPattern.ForTenant("accounts"));
 ```
 
 `WorkloadScope.PerTenant` creates an independently owned workload for each active `ITenantDirectory`

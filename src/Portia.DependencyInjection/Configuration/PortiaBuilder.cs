@@ -356,7 +356,7 @@ public sealed partial class PortiaBuilder
     ///     everyone except the configured system-administrator role. It is served only once a transport
     ///     activates worker endpoints. See "Operator inspection of a projector or reactor" in the projectors and reactors guide.
     /// </remarks>
-    [SuppressMessage("ApiDesign", "RS0027", Justification = "The reactor overloads have distinct generic arities.")]
+    [SuppressMessage("ApiDesign", "RS0026", Justification = "The source and scope overloads have distinct required argument types.")]
     public PortiaBuilder AddReactor<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
     TReactor>(
@@ -371,42 +371,27 @@ public sealed partial class PortiaBuilder
         return AddWorkload(registration);
     }
 
-    /// <summary>Registers a scoped handler for one event type using the host's reactor checkpoint store.</summary>
-    /// <typeparam name="THandler">The application handler for this reaction.</typeparam>
-    /// <typeparam name="TEvent">The event type selected for this reaction.</typeparam>
-    /// <param name="name">The stable hosted ownership and checkpoint identity.</param>
-    /// <param name="source">The watched stream pattern. Tenant templates run once per active tenant.</param>
-    /// <returns>This builder, for chaining.</returns>
-    public PortiaBuilder AddReactor<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] THandler, TEvent>(
-            string name,
-            EventStreamPattern source
-        )
-        where THandler : class, IReactorHandler<TEvent>
-        where TEvent : DomainEvent => AddReactor<THandler, TEvent>(name, source, null);
-
-    /// <summary>Registers a scoped handler for one event type and configures its workload.</summary>
-    /// <typeparam name="THandler">The application handler for this reaction.</typeparam>
-    /// <typeparam name="TEvent">The event type selected for this reaction.</typeparam>
-    /// <param name="name">The stable hosted ownership and checkpoint identity.</param>
+    /// <summary>Registers a typed reactor using the host's reactor checkpoint store.</summary>
+    /// <typeparam name="TReactor">The application reactor implementing its typed handlers.</typeparam>
+    /// <param name="name">The stable hosted ownership, checkpoint, and effect identity.</param>
     /// <param name="source">The watched stream pattern. Tenant templates run once per active tenant.</param>
     /// <param name="configure">Workload polling and failure settings.</param>
     /// <returns>This builder, for chaining.</returns>
+    [SuppressMessage("ApiDesign", "RS0026", Justification = "The source and scope overloads have distinct required argument types.")]
     public PortiaBuilder AddReactor<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] THandler, TEvent>(
-            string name,
-            EventStreamPattern source,
-            Action<WorkloadOptions>? configure
-        )
-        where THandler : class, IReactorHandler<TEvent>
-        where TEvent : DomainEvent
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TReactor>(
+        string name,
+        EventStreamPattern source,
+        Action<WorkloadOptions>? configure = null
+    )
+        where TReactor : class, IReactor
     {
         ArgumentNullException.ThrowIfNull(source);
         var scope = source.IsTenantTemplate ? WorkloadScope.PerTenant : WorkloadScope.Global;
-        var registration = new WorkloadRegistration(ReactorRegistration.Create<THandler, TEvent>(source), name, scope,
+        var registration = new WorkloadRegistration(ReactorRegistration.Create<TReactor>(name, source), name, scope,
             configure);
         _ = AddWorkload(registration);
-        Services.TryAddScoped<THandler>();
+        Services.TryAddScoped<TReactor>();
         return this;
     }
 

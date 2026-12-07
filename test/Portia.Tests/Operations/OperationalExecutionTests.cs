@@ -354,7 +354,7 @@ public sealed partial class OperationalExecutionTests
             if (effects.Fail && context.Trigger.Value == 2)
                 return Result.Failure(new RequestError(RequestErrorKind.Validation, "private failure"));
 
-            _ = effects.Ids.Add(CreateEffectId(context, "effect"));
+            _ = effects.Ids.Add(context.CreateEffectId("effect"));
             return Result.Success;
         }
     }

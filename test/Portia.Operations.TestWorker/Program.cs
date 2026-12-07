@@ -125,7 +125,7 @@ static partial class Program
             if (control.Mode == "blocked" && context.Trigger.Value == 2)
                 return Result.Failure(RequestError.Validation("qualification failure"));
 
-            var id = CreateEffectId(context, "effect");
+            var id = context.CreateEffectId("effect");
             var stream = new EventStreamAddress(Realm, "effects", id.ToString());
             var exists = false;
 

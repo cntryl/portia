@@ -28,32 +28,42 @@ public sealed partial class ProcessorOutcomeTests
     {
         // Arrange
         var source = await SeedAsync();
+        var conflict = RequestError.Conflict("private failure", transient);
+        var state = new State { Error = conflict };
 
         // Act
-        var state = new State { Error = RequestError.Conflict("private failure", transient) };
+        var error = await Record.ExceptionAsync(() => RunAsync(source, state, projection, mode));
+        var failedCheckpoint = state.Checkpoint;
+        var failedSeen = state.Seen.ToArray();
+        var failedValue = state.Value;
+        var failedDisposals = state.Disposals;
+        state.Error = null;
+        await RunAsync(source, state, projection, mode);
 
         // Assert
-        var failure =
-            await Assert.ThrowsAsync<ProcessorFailureException>(() => RunAsync(source, state, projection, mode));
-
-        Assert.Same(state.Error, failure.Error);
+        var failure = Assert.IsType<ProcessorFailureException>(error);
+        Assert.Same(conflict, failure.Error);
         Assert.Equal(transient, failure.IsTransient);
         Assert.Equal(ProcessorFailureStage.Handling, failure.Stage);
         Assert.Equal("outcomes", failure.Identity.ComponentName);
-        Assert.Equal(state.Checkpoint, failure.Checkpoint);
+        Assert.Equal(failedCheckpoint, failure.Checkpoint);
         Assert.Equal(mode == 0 ? await source.CursorAfterAsync(Source, 1) : EventCursor.Start, failure.Checkpoint!.Value.Cursor);
         Assert.Equal(mode == 0 ? 1UL : 0UL, failure.FirstSource?.ResourceOffset);
         Assert.Equal(mode == 0 ? 1UL : 2UL, failure.LastSource?.ResourceOffset);
-        Assert.Equal([1, 2], state.Seen);
-        Assert.Equal(projection ? (mode == 0 ? 1 : 0) : 3, state.Value);
+        Assert.Equal([1, 2], failedSeen);
+        Assert.Equal(projection ? (mode == 0 ? 1 : 0) : 3, failedValue);
         Assert.DoesNotContain("private failure", failure.Message, StringComparison.Ordinal);
 
         if (projection)
-            Assert.Equal(mode == 0 ? 2 : 1, state.Disposals);
+            Assert.Equal(mode == 0 ? 2 : 1, failedDisposals);
 
+        if (!projection && mode == 2)
+        {
+            Assert.Equal(5, state.EffectIds.Count);
+            Assert.Equal(3, state.EffectIds.Distinct().Count());
+            Assert.Equal(state.EffectIds.Take(2), state.EffectIds.Skip(2).Take(2));
+        }
 
-        state.Error = null;
-        await RunAsync(source, state, projection, mode);
         Assert.Equal(await source.CursorAfterAsync(Source, 3), state.Checkpoint.Cursor);
         Assert.Equal(projection ? 6 : (mode == 0 ? 8 : 9), state.Value);
         Assert.Equal<int>(mode == 0 ? [1, 2, 2, 3] : [1, 2, 1, 2, 3], state.Seen);
@@ -447,14 +457,19 @@ public sealed partial class ProcessorOutcomeTests
             };
             _ = await new ProjectorRunner(source).RunAsync(component, state.Checkpoint);
         }
+        else if (mode == 2)
+        {
+            var services = new ServiceCollection();
+            _ = services.AddSingleton(state).AddSingleton<IProjectionCheckpointStore>(state);
+            _ = services.AddPortia().AddReactor<BulkReaction>("outcomes", Source);
+            using var provider = services.BuildServiceProvider();
+            using var scope = provider.CreateScope();
+            var component = scope.ServiceProvider.GetRequiredService<ReactorRegistration>().Resolve(scope.ServiceProvider);
+            _ = await new ReactorRunner(source).RunAsync(component, state.Checkpoint);
+        }
         else
         {
-            Reactor component = mode switch
-            {
-                0 => new SingleReaction(state),
-                1 => new GroupedReaction(state),
-                _ => new BulkReaction(state)
-            };
+            Reactor component = mode == 0 ? new SingleReaction(state) : new GroupedReaction(state);
             _ = await new ReactorRunner(source).RunAsync(component, state.Checkpoint);
         }
     }

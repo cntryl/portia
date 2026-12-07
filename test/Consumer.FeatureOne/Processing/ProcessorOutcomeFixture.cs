@@ -22,6 +22,7 @@ public static partial class ProcessorOutcomeFixture
         public int Loads { get; private set; }
         public int Disposals { get; private set; }
         public List<int> Seen { get; } = [];
+        public List<Uuid> EffectIds { get; } = [];
         public List<IProjectorContext<Changed>> Contexts { get; } = [];
 
         public Result Apply(IProjectorContext<Changed> context)
@@ -170,14 +171,13 @@ public static partial class ProcessorOutcomeFixture
             ValueTask.FromResult(state.Apply(context.Trigger.Value));
     }
 
-    public sealed partial class BulkReaction(State state)
-        : BatchReactor(state, EventStreamPattern.ForPattern("outcome-source"), "outcomes"),
-            IBatchReactorHandler<Changed>
+    public sealed class BulkReaction(State state) : IBatchReactorHandler<Changed>
     {
         public ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<Changed>> contexts, CancellationToken ct)
         {
             foreach (var context in contexts)
             {
+                state.EffectIds.Add(context.CreateEffectId("apply"));
                 var result = state.Apply(context.Trigger.Value);
 
                 if (!result.IsSuccess)

@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace Cntryl.Portia;
 
 /// <summary>
@@ -48,7 +46,9 @@ public abstract class Reactor
 
     internal IProjectionCheckpointStore Checkpoints { get; }
     internal virtual bool IsBatch => false;
-    internal virtual Type ComponentType => GetType();
+    internal Type ComponentType => ApplicationType ?? GetType();
+    internal Type? ApplicationType { get; set; }
+    internal ReactionEffectIdentity EffectIdentity => new(Name, _boundIdentity);
 
     /// <summary>
     ///     Applies the running workload's tenant and, when the workload is hosted, its name.
@@ -73,58 +73,9 @@ public abstract class Reactor
         }
     }
 
-    /// <summary>
-    ///     Creates a stable idempotency key for one named effect of the source event. The same
-    ///     reactor, tenant, source event, and effect name always produce the same key, so an effect
-    ///     replayed after a failed checkpoint can be recognized as one already performed.
-    /// </summary>
-    /// <param name="context">The reaction whose source event causes the effect.</param>
-    /// <param name="effectName">A name distinguishing this effect from others the same reaction causes.</param>
-    /// <returns>The idempotency key for this effect of this source event.</returns>
-    /// <remarks>
-    ///     Workload, tenant, reactor, source-event, and effect fields are length-prefixed before hashing.
-    ///     Field boundaries are explicit and do not depend on record formatting or reserved delimiters.
-    /// </remarks>
-    /// <exception cref="ArgumentException">The effect name contains malformed UTF-16.</exception>
-    protected Uuid CreateEffectId(IReactorContext context, string effectName)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        ArgumentException.ThrowIfNullOrWhiteSpace(effectName);
-
-        if (HasMalformedUtf16(effectName))
-            throw new ArgumentException("An effect name cannot contain malformed UTF-16 text.", nameof(effectName));
-
-        return Uuid.CreateVersion5(Uuid.UrlNamespace,
-            "portia:effect:v2:" + EffectField(_boundIdentity?.Name) + EffectField(_boundIdentity?.Tenant?.Value)
-            + EffectField(Name) + EffectField(context.Source.Event.Metadata.EventId.ToString()) +
-            EffectField(effectName));
-    }
-
-    static string EffectField(string? value) => value is null
-        ? "-:"
-        : value.Length.ToString(CultureInfo.InvariantCulture) + ":" + value;
-
-    static bool HasMalformedUtf16(string value)
-    {
-        for (var index = 0; index < value.Length; index++)
-        {
-            var character = value[index];
-
-            if (char.IsLowSurrogate(character))
-                return true;
-
-            if (char.IsHighSurrogate(character)
-                && (++index == value.Length || !char.IsLowSurrogate(value[index])))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    internal ValueTask<Result> ReactAsync(DomainEventRecord record, CancellationToken ct)
-        => ReactToEventAsync(record, new ReactionExecutionContext(record, RequestActor.System), ct);
+    internal ValueTask<Result> ReactAsync(DomainEventRecord record, CancellationToken ct) =>
+        ReactToEventAsync(record,
+            ReactionExecutionContext.FromSystemSnapshot(record, RequestActor.System, TimeProvider.System, EffectIdentity), ct);
 
     internal ValueTask<Result> ReactAsync(IReadOnlyList<IReactorContext> contexts, CancellationToken ct) =>
         ReactBatchAsync(contexts, ct);

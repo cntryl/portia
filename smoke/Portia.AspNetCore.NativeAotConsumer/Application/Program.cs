@@ -94,6 +94,18 @@ using (var scope = app.Services.CreateScope())
     if (smokeStore.Events != "OC" || checkpoint == ProjectionCheckpoint.Start)
         throw new InvalidOperationException("The native projector did not commit the ordered events and checkpoint.");
 }
+
+List<string> smokeEffects = [];
+await new ReactorScenario().Given(new SmokeCatalogChanged(), new SmokeCatalogChanged(), new SmokeCatalogConfirmed())
+    .RunAsync<SmokeReactor>(builder =>
+    {
+        _ = builder.Services.AddSingleton(smokeEffects);
+        _ = builder.AddReactor<SmokeReactor>("SmokeReactor", source);
+    });
+
+if (!smokeEffects.SequenceEqual(["changed:2", "confirmed"]))
+    throw new InvalidOperationException("The native reactor did not deliver batch and single handlers in source order.");
+
 _ = app.UseCors("smoke");
 _ = app.MapPortiaProbes();
 _ = app.MapPortiaOpenApi();
@@ -757,6 +769,25 @@ sealed class SmokeProjector(SmokeProjectionStore store)
     public ValueTask<Result> HandleAsync(IProjectorContext<SmokeCatalogConfirmed> context, CancellationToken ct)
     {
         store.Append("C");
+        return ValueTask.FromResult(Result.Success);
+    }
+}
+
+sealed class SmokeReactor(List<string> effects)
+    : IBatchReactorHandler<SmokeCatalogChanged>, IReactorHandler<SmokeCatalogConfirmed>
+{
+    public ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<SmokeCatalogChanged>> contexts, CancellationToken ct)
+    {
+        effects.Add($"changed:{contexts.Count}");
+        return ValueTask.FromResult(Result.Success);
+    }
+
+    public ValueTask<Result> HandleAsync(IReactorContext<SmokeCatalogConfirmed> context, CancellationToken ct)
+    {
+        if (context.CreateEffectId("confirm") == default)
+            throw new InvalidOperationException("The native reactor did not receive its stable effect identity.");
+
+        effects.Add("confirmed");
         return ValueTask.FromResult(Result.Success);
     }
 }

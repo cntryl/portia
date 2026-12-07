@@ -1,5 +1,3 @@
-using System.Reflection;
-
 namespace Cntryl.Portia.Consumer;
 
 public sealed class BatchDispatchTests
@@ -65,8 +63,8 @@ public sealed class BatchDispatchTests
                                       return ValueTask.FromResult(Result.Success);
                                   }
                               }
-                              public sealed partial class Reaction(Repository repository)
-                                  : BatchReactor(repository, EventStreamPattern.ForPattern("batch")), IBatchReactorHandler<Root>, IBatchReactorHandler<Child>
+                              public sealed class Reaction(Repository repository)
+                                  : IBatchReactorHandler<Root>, IReactorHandler<Child>
                               {
                                   public ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<Root>> contexts, CancellationToken ct)
                                   {
@@ -76,12 +74,12 @@ public sealed class BatchDispatchTests
                                       repository.Calls.Add("root:" + string.Join(",", contexts.Select(c => c.Trigger.Amount)));
                                       return ValueTask.FromResult(Result.Success);
                                   }
-                                  public ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<Child>> contexts, CancellationToken ct)
+                                  public ValueTask<Result> HandleAsync(IReactorContext<Child> context, CancellationToken ct)
                                   {
-                                      if (ct != repository.Token || contexts.Any(c => !ReferenceEquals(c.Trigger, c.Source.Event)))
+                                      if (ct != repository.Token || !ReferenceEquals(context.Trigger, context.Source.Event))
                                           throw new Exception("Lost reactor source or cancellation token");
-                                      repository.Reactions.AddRange(contexts);
-                                      repository.Calls.Add("child:" + string.Join(",", contexts.Select(c => c.Trigger.Amount)));
+                                      repository.Reactions.Add(context);
+                                      repository.Calls.Add("child:" + context.Trigger.Amount);
                                       return ValueTask.FromResult(Result.Success);
                                   }
                               }
@@ -100,20 +98,25 @@ public sealed class BatchDispatchTests
                                       services.AddSingleton(repository);
                                       services.AddPortia().AddProjector<Projector, Repository>("Projector", EventStreamPattern.ForPattern("batch"),
                                           static (store, _) => new Projector(store))
+                                          .AddReactor<Reaction>("Reaction", EventStreamPattern.ForPattern("batch"))
                                           .AddFitz(new Cntryl.Fitz.ClientConfig(new Uri("ws://127.0.0.1:1/ws")), fitz => fitz.UseOperations("kv://test/state/progress"));
+                                      services.AddSingleton<IProjectionCheckpointStore>(repository);
                                       using var provider = services.BuildServiceProvider();
                                       using var scope = provider.CreateScope();
-                                      var topology = provider.GetRequiredService<IApplicationTopology>().Describe().Processors.Single();
-                                      if (topology.Component != "Projector" || !topology.Subscriptions.SequenceEqual(new[] { "Child [batch]", "Root [batch]" })) return false;
+                                      var topology = provider.GetRequiredService<IApplicationTopology>().Describe().Processors;
+                                      if (!topology.Single(p => p.Component == "Projector").Subscriptions.SequenceEqual(new[] { "Child [batch]", "Root [batch]" })
+                                          || !topology.Single(p => p.Component == "Reaction").Subscriptions.SequenceEqual(new[] { "Child [single]", "Root [batch]" })) return false;
                                       var projector = provider.GetRequiredService<ProjectorRegistration>().Resolve(scope.ServiceProvider);
                                       await new ProjectorRunner(store).RunAsync(projector, ProjectionCheckpoint.Start, new ProjectionRunOptions { RebuildId = "new" }, cancellation.Token);
-                                      await new ReactorRunner(store).RunAsync(new Reaction(repository), ProjectionCheckpoint.Start, ct: cancellation.Token);
+                                      var reactor = provider.GetRequiredService<ReactorRegistration>().Resolve(scope.ServiceProvider);
+                                      await new ReactorRunner(store).RunAsync(reactor, ProjectionCheckpoint.Start, ct: cancellation.Token);
                                       return string.Join("|", repository.Calls) == "root:1,2|child:3|root:4|root:1,2|child:3|root:4"
                                           && repository.Projections.Count == 4
                                           && repository.Projections.Distinct().Count() == 4
                                           && repository.Projections.All(c => ReferenceEquals(c.Batch, repository.Projections[0].Batch))
                                           && repository.Projections.All(c => ReferenceEquals(c.Identity, c.Batch.Identity))
                                           && repository.Reactions.Select(c => c.CauseId).SequenceEqual(events.Select(e => e.Metadata.EventId))
+                                          && repository.Reactions.Select(c => c.CreateEffectId("receipt")).Distinct().Count() == 4
                                           && repository.Reactions.Select(c => c.ExecutionId).Distinct().Count() == 4
                                           && repository.Reactions.All(c => RequestActor.IsSystem(c.Actor));
                                   }
@@ -124,12 +127,9 @@ public sealed class BatchDispatchTests
 
         // Act
         var passed = await assembly.GetType("Scenario")!.GetMethod("Run")!.CreateDelegate<Func<Task<bool>>>()();
-        var reactionSubscriptions = assembly.GetType("Reaction")!.GetCustomAttribute<ProcessorTopologyAttribute>()!
-            .Subscriptions;
 
         // Assert
         Assert.True(passed);
-        Assert.Equal(["Child [batch]", "Root [batch]"], reactionSubscriptions);
     }
 
     [Theory]

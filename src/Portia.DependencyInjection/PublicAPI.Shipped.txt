@@ -69,8 +69,6 @@ Cntryl.Portia.PortiaBuilder.UseSingleProcessWorkloads() -> Cntryl.Portia.PortiaB
 Cntryl.Portia.PortiaBuilder.AddGeneratedRegistrations(object! identity, System.Action<Cntryl.Portia.PortiaBuilder!>! register) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddEventSourcedTenantDirectory<TStartEvent, TStopEvent>(Cntryl.Portia.EventStreamPattern! pattern, System.Func<Cntryl.Portia.DomainEvent!, Cntryl.Portia.TenantId>! getTenantId) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddExample<T>(string! name, T value, string? summary = null, Cntryl.Portia.PortiaContractUse use = Cntryl.Portia.PortiaContractUse.Both) -> Cntryl.Portia.PortiaBuilder!
-Cntryl.Portia.PortiaBuilder.AddReactor<THandler, TEvent>(string! name, Cntryl.Portia.EventStreamPattern! source) -> Cntryl.Portia.PortiaBuilder!
-Cntryl.Portia.PortiaBuilder.AddReactor<THandler, TEvent>(string! name, Cntryl.Portia.EventStreamPattern! source, System.Action<Cntryl.Portia.WorkloadOptions!>? configure) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaProbeKind
 Cntryl.Portia.PortiaProbeKind.Liveness = 1 -> Cntryl.Portia.PortiaProbeKind
 Cntryl.Portia.PortiaProbeKind.Readiness = 2 -> Cntryl.Portia.PortiaProbeKind

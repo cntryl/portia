@@ -1,4 +1,10 @@
 #nullable enable
+Cntryl.Portia.IReactor
+Cntryl.Portia.IReactorContext.CreateEffectId(string! effectName) -> Cntryl.Portia.Uuid
+Cntryl.Portia.ReactionExecutionContext.CreateEffectId(string! effectName) -> Cntryl.Portia.Uuid
+Cntryl.Portia.ReactorContext<TEvent>.CreateEffectId(string! effectName) -> Cntryl.Portia.Uuid
+Cntryl.Portia.ReactorDispatch<T>
+static Cntryl.Portia.ReactorDispatch<T>.Register(System.Func<T!, Cntryl.Portia.IProjectionCheckpointStore!, string!, Cntryl.Portia.EventStreamPattern!, Cntryl.Portia.Reactor!>! factory, params string![]! subscriptions) -> void
 Cntryl.Portia.ProjectionFreshness.Diagnostic.get -> Cntryl.Portia.ProjectionFreshnessDiagnostic
 Cntryl.Portia.ProjectionFreshness.Diagnostic.init -> void
 Cntryl.Portia.ProjectionFreshnessDiagnostic

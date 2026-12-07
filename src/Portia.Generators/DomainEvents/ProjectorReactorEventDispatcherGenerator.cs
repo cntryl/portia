@@ -53,11 +53,15 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
 
 
         var projector = InheritsFrom(symbol, "Cntryl.Portia.Projector");
-        var plain = !projector && symbol.AllInterfaces.Any(i => SymbolNames.Is(i, "Cntryl.Portia.IProjector"));
-        projector |= plain;
+        var plain = !projector && !InheritsFrom(symbol, "Cntryl.Portia.Reactor");
 
-        if (!projector && !InheritsFrom(symbol, "Cntryl.Portia.Reactor"))
-            return null;
+        if (plain)
+        {
+            projector = symbol.AllInterfaces.Any(i => SymbolNames.Is(i, "Cntryl.Portia.IProjector"));
+
+            if (!projector && !symbol.AllInterfaces.Any(i => SymbolNames.Is(i, "Cntryl.Portia.IReactor")))
+                return null;
+        }
 
 
         var singleName = projector ? "IProjectorHandler" : "IReactorHandler";
@@ -326,10 +330,14 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
         {
             var target = "global::" + processor.DisplayName;
             var adapter = processor.HintName + "_PortiaDispatch";
-            Line(source, processor.Parents.Length, $"internal sealed class {adapter}({target} target, global::Cntryl.Portia.IProjectionStore store, string name, global::Cntryl.Portia.EventStreamPattern source) : global::Cntryl.Portia.BatchProjector(store, source, name)");
+            var store = processor.Projector ? "IProjectionStore" : "IProjectionCheckpointStore";
+            var component = processor.Projector ? "Projector" : "Reactor";
+            var batches = processor.Projector || processor.Handlers.Any(handler => handler.Batch);
+            var baseType = batches ? "Batch" + component : component;
+            Line(source, processor.Parents.Length, $"internal sealed class {adapter}({target} target, global::Cntryl.Portia.{store} store, string name, global::Cntryl.Portia.EventStreamPattern source) : global::Cntryl.Portia.{baseType}(store, source, name)");
             Line(source, processor.Parents.Length, "{");
             Line(source, processor.Parents.Length + 1, "[global::System.Runtime.CompilerServices.ModuleInitializer]");
-            Line(source, processor.Parents.Length + 1, $"internal static void Register() => global::Cntryl.Portia.ProjectorDispatch<{target}>.Register(static (value, store, name, source) => new {adapter}(value, store, name, source), {subscriptions});");
+            Line(source, processor.Parents.Length + 1, $"internal static void Register() => global::Cntryl.Portia.{component}Dispatch<{target}>.Register(static (value, store, name, source) => new {adapter}(value, store, name, source), {subscriptions});");
             return source;
         }
 

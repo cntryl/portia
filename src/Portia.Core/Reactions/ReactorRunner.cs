@@ -123,6 +123,7 @@ public sealed class ReactorRunner(
 
         var startingCheckpoint = checkpoint;
         var identity = new CheckpointIdentity(reactor.Name, reactor.Pattern);
+        var effectIdentity = reactor.EffectIdentity;
         var batchSize = reactor.IsBatch ? options.MaxBatchSize : 1;
         var contexts = new List<IReactorContext>(Math.Min(batchSize, options.MaxEventsPerPass));
         var processed = 0;
@@ -134,7 +135,7 @@ public sealed class ReactorRunner(
             while (await source.MoveNextAsync().ConfigureAwait(false))
             {
                 var record = source.Current;
-                contexts.Add(ReactionExecutionContext.FromSystemSnapshot(record, actor, _clock));
+                contexts.Add(ReactionExecutionContext.FromSystemSnapshot(record, actor, _clock, effectIdentity));
                 processed++;
 
                 if (contexts.Count == batchSize)
