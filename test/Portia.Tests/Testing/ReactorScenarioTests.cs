@@ -53,16 +53,16 @@ public sealed partial class ReactorScenarioTests
 
         // Act
         await scenario.RunAsync<WelcomeHandler>(portia =>
-            portia.AddReactor<WelcomeHandler, UserCreated>("welcome", EventStreamPattern.ForTenant("users")), ct);
+            portia.AddReactor<WelcomeHandler>("welcome", EventStreamPattern.ForTenant("users")), ct);
 
         // Assert
         Assert.Equal(new SendWelcomeEmail(user), Assert.Single(scenario.SentRequests));
     }
 
-    sealed class WelcomeHandler(IRequestBus requests) : IReactorHandler<UserCreated>
+    internal sealed class WelcomeHandler(IRequestBus requests) : IReactorHandler<UserCreated>
     {
         public ValueTask<Result> HandleAsync(IReactorContext<UserCreated> context, CancellationToken ct) =>
-            requests.SendReactionAsync(new SendWelcomeEmail(context.Trigger.UserId), context, ct);
+            requests.SendAsync(new SendWelcomeEmail(context.Trigger.UserId), context, ct);
     }
 
     /// <summary>Replay keeps the effect and its causal identity while recording a new dispatch attempt.</summary>
@@ -78,7 +78,7 @@ public sealed partial class ReactorScenarioTests
         var first = new ReactorScenario().Given(trigger);
         var replay = new ReactorScenario().Given(trigger);
         static void Configure(PortiaBuilder builder) => builder.AddReactor<ReplayWelcomeReactor>(
-            "replay-welcome", WorkloadScope.Global);
+            "replay-welcome", EventStreamPattern.ForPattern("test", "users"));
 
         // Act
         await first.RunAsync<ReplayWelcomeReactor>(Configure, ct);
@@ -101,12 +101,11 @@ public sealed partial class ReactorScenarioTests
 
     internal sealed record ReplayWelcomeEmail(Uuid RequestId, Uuid UserId) : IRequest, IIdentifiedRequest;
 
-    internal sealed partial class ReplayWelcomeReactor(IRequestBus requests, IProjectionCheckpointStore checkpoints)
-        : Reactor(checkpoints, EventStreamPattern.ForPattern("test", "users")), IReactorHandler<UserCreated>
+    internal sealed class ReplayWelcomeReactor(IRequestBus requests) : IReactorHandler<UserCreated>
     {
         public ValueTask<Result> HandleAsync(IReactorContext<UserCreated> context, CancellationToken ct) =>
-            requests.SendReactionAsync(
-                new ReplayWelcomeEmail(CreateEffectId(context, "send-welcome"), context.Trigger.UserId), context, ct);
+            requests.SendAsync(
+                new ReplayWelcomeEmail(context.CreateEffectId("send-welcome"), context.Trigger.UserId), context, ct);
     }
 
     /// <summary>Finite histories drain beyond the runtime pass budget without gaps or duplicate effects.</summary>
@@ -324,7 +323,7 @@ public sealed partial class ReactorScenarioTests
 
         // Act
         var error = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeHandler>(builder =>
-            builder.AddReactor<WelcomeHandler, UserCreated>("welcome", EventStreamPattern.ForTenant("users")),
+            builder.AddReactor<WelcomeHandler>("welcome", EventStreamPattern.ForTenant("users")),
             TestContext.Current.CancellationToken));
 
         // Assert
@@ -439,7 +438,7 @@ public sealed partial class ReactorScenarioTests
 
         // Act
         await scenario.RunAsync<WelcomeHandler>(builder =>
-            builder.AddReactor<WelcomeHandler, UserCreated>("welcome", EventStreamPattern.ForPattern("test", "users")),
+            builder.AddReactor<WelcomeHandler>("welcome", EventStreamPattern.ForPattern("test", "users")),
             TestContext.Current.CancellationToken);
 
         // Assert

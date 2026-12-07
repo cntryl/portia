@@ -39,8 +39,14 @@ static class JsonShapeReader
     ];
 
     /// <summary>What the declaration of <paramref name="type"/> contributes, or nothing when it cannot be serialized.</summary>
-    public static JsonDeclaration Declared(INamedTypeSymbol? type, Compilation compilation, CancellationToken ct) =>
-        type is null || !Describable(type) ? JsonDeclaration.Empty : WithNames(compilation, () => Read(type, compilation, ct));
+    public static JsonDeclaration Declared(INamedTypeSymbol? type, Compilation compilation, CancellationToken ct)
+    {
+        if (type is null || !Describable(type))
+            return JsonDeclaration.Empty;
+
+        using var names = new NameScope(compilation);
+        return Read(type, compilation, ct);
+    }
 
     static JsonDeclaration Read(INamedTypeSymbol type, Compilation compilation, CancellationToken ct)
     {
@@ -82,7 +88,11 @@ static class JsonShapeReader
         SemanticModel model,
         InvocationExpressionSyntax invocation,
         CancellationToken ct
-    ) => WithNames(model.Compilation, () => Call(model, invocation, ct));
+    )
+    {
+        using var names = new NameScope(model.Compilation);
+        return Call(model, invocation, ct);
+    }
 
     static (JsonCall? Call, JsonShape[] Shapes) Call(
         SemanticModel model,
@@ -122,25 +132,33 @@ static class JsonShapeReader
     /// Portia contracts declared in other assemblies that this file references: an assembly without Portia's generator
     /// cannot describe them itself, so the referencing assembly does. Types from assemblies that carry metadata resolve there.
     /// </summary>
-    public static JsonDeclaration Referenced(GeneratorSyntaxContext context, CancellationToken ct) =>
-        WithNames(context.SemanticModel.Compilation, () =>
+    public static JsonDeclaration Referenced(GeneratorSyntaxContext context, CancellationToken ct)
+    {
+        using var references = ReferencedEventNames.ExternalTypes(context, ct).GetEnumerator();
+
+        if (!references.MoveNext())
+            return JsonDeclaration.Empty;
+
+        var compilation = context.SemanticModel.Compilation;
+        using var names = new NameScope(compilation);
+        var reader = new Reader(compilation, ct);
+        var roots = new List<string>();
+
+        do
         {
-            var compilation = context.SemanticModel.Compilation;
-            var reader = new Reader(compilation, ct);
-            var roots = new List<string>();
+            var (type, _) = references.Current;
 
-            foreach (var (type, _) in ReferencedEventNames.ExternalTypes(context, ct))
-            {
-                if (IsContract(type, compilation) && reader.Visit(type) is { } name)
-                    roots.Add(name);
-            }
+            if (IsContract(type, compilation) && reader.Visit(type) is { } name)
+                roots.Add(name);
+        }
+        while (references.MoveNext());
 
-            if (roots.Count == 0)
-                return JsonDeclaration.Empty;
+        if (roots.Count == 0)
+            return JsonDeclaration.Empty;
 
-            reader.Shapes.Add(new JsonShape("roots:" + context.Node.SyntaxTree.FilePath, "", "", [], [.. roots.Distinct(StringComparer.Ordinal)], true));
-            return new JsonDeclaration([.. reader.Shapes]);
-        });
+        reader.Shapes.Add(new JsonShape("roots:" + context.Node.SyntaxTree.FilePath, "", "", [], [.. roots.Distinct(StringComparer.Ordinal)], true));
+        return new JsonDeclaration([.. reader.Shapes]);
+    }
 
     /// <summary>
     /// A request this file dispatches through Portia, with its result: Portia registers its transport and serializes
@@ -154,33 +172,31 @@ static class JsonShapeReader
             return JsonDeclaration.Empty;
         }
 
-        return WithNames(context.SemanticModel.Compilation, () =>
+        using var names = new NameScope(context.SemanticModel.Compilation);
+        var reader = new Reader(context.SemanticModel.Compilation, ct);
+        var roots = new List<string>();
+
+        if (reader.Visit(request) is { } name)
+            roots.Add(name);
+
+        foreach (var contract in request.AllInterfaces)
         {
-            var reader = new Reader(context.SemanticModel.Compilation, ct);
-            var roots = new List<string>();
+            if (contract.TypeArguments.Length == 0 || !IsPortiaContract(contract))
+                continue;
 
-            if (reader.Visit(request) is { } name)
-                roots.Add(name);
-
-            foreach (var contract in request.AllInterfaces)
+            foreach (var argument in contract.TypeArguments)
             {
-                if (contract.TypeArguments.Length == 0 || !IsPortiaContract(contract))
-                    continue;
-
-                foreach (var argument in contract.TypeArguments)
-                {
-                    if (reader.Visit(argument) is { } output)
-                        roots.Add(output);
-                }
+                if (reader.Visit(argument) is { } output)
+                    roots.Add(output);
             }
+        }
 
-            if (roots.Count == 0)
-                return JsonDeclaration.Empty;
+        if (roots.Count == 0)
+            return JsonDeclaration.Empty;
 
-            reader.Shapes.Add(new JsonShape("roots:dispatch:" + request.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), "", "", [],
-                [.. roots.Distinct(StringComparer.Ordinal)], true));
-            return new JsonDeclaration([.. reader.Shapes]);
-        });
+        reader.Shapes.Add(new JsonShape("roots:dispatch:" + request.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), "", "", [],
+            [.. roots.Distinct(StringComparer.Ordinal)], true));
+        return new JsonDeclaration([.. reader.Shapes]);
     }
 
     static bool Describable(INamedTypeSymbol type)
@@ -1208,28 +1224,25 @@ static class JsonShapeReader
 
     [ThreadStatic] static System.Collections.Concurrent.ConcurrentDictionary<ITypeSymbol, string>? Names;
 
-    static string Name(ITypeSymbol type)
+    static string Name(ITypeSymbol type) =>
+        Names is { } names
+            ? names.GetOrAdd(type, static symbol => symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
+            : type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+
+    readonly struct NameScope : IDisposable
     {
-        var key = type.WithNullableAnnotation(NullableAnnotation.None);
-        return Names is { } names
-            ? names.GetOrAdd(key, static symbol => symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
-            : key.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        readonly System.Collections.Concurrent.ConcurrentDictionary<ITypeSymbol, string>? _outer;
+
+        public NameScope(Compilation compilation)
+        {
+            _outer = Names;
+            Names = NameCaches.GetValue(compilation, static _ => new(SymbolEqualityComparer.Default));
+        }
+
+        public void Dispose() => Names = _outer;
     }
 
-    static T WithNames<T>(Compilation compilation, Func<T> read)
-    {
-        var outer = Names;
-        Names = NameCaches.GetValue(compilation, static _ => new(SymbolEqualityComparer.Default));
-
-        try
-        {
-            return read();
-        }
-        finally
-        {
-            Names = outer;
-        }
-    }
+    static readonly ConditionalWeakTable<INamespaceSymbol, string> NamespaceNames = new();
 
     static string Group(ITypeSymbol type)
     {
@@ -1239,13 +1252,15 @@ static class JsonShapeReader
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
             type = nullable.TypeArguments[0];
 
-        var segments = new List<string>();
-
-        for (var space = type.ContainingNamespace; space is { IsGlobalNamespace: false }; space = space.ContainingNamespace)
-            segments.Insert(0, space.Name);
-
-        return segments.Count == 0 ? "Global" : string.Join(".", segments);
+        return type.ContainingNamespace is { IsGlobalNamespace: false } space
+            ? NamespaceNames.GetValue(space, static value => NamespaceName(value))
+            : "Global";
     }
+
+    static string NamespaceName(INamespaceSymbol space) =>
+        space.ContainingNamespace is { IsGlobalNamespace: false } parent
+            ? NamespaceNames.GetValue(parent, static value => NamespaceName(value)) + "." + space.Name
+            : space.Name;
 
     static string Identifier(string name) => SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None ? "@" + name : name;
 

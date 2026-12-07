@@ -44,16 +44,14 @@ public sealed class CassieAccountRepository(CassieProjectionDatabase database, E
         return UpsertRowsAsync(Balances, updates, ct);
     }
 
-    async ValueTask<Result<AccountProjectionSnapshot>> IAccountProjectionView.ReadAsync(
+    ValueTask<Result<ProjectionSnapshot<AccountProjectionEntry?>>> IAccountProjectionView.ReadAsync(
         CheckpointIdentity identity,
         Uuid account,
         CancellationToken ct
     )
     {
         RequireIdentity(identity);
-        var captured = await ReadVersionedSnapshotAsync(Balances, account, ct).ConfigureAwait(false);
-        return captured.Map(static snapshot => new AccountProjectionSnapshot(snapshot.Checkpoint,
-            snapshot.Model?.Balance, snapshot.Source, snapshot.Model?.History));
+        return ReadVersionedSnapshotAsync(Balances, account, ct);
     }
 
     ValueTask<Result<AccountProjectionEntry?>> IAccountProjectionView.ReadBalanceAsync(

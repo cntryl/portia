@@ -295,8 +295,12 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         {
             var liveSnapshot = (await live.ReadAsync(identity, id, ct)).Value;
             var candidateSnapshot = (await candidate.ReadAsync(candidateIdentity, id, ct)).Value;
+            Assert.Equal(identity, liveSnapshot.Identity);
+            Assert.Equal(candidateIdentity, candidateSnapshot.Identity);
             Assert.Equal(tail, candidateSnapshot.Checkpoint.Cursor);
-            Assert.Equal(liveSnapshot, candidateSnapshot);
+            Assert.Equal(liveSnapshot.Checkpoint, candidateSnapshot.Checkpoint);
+            Assert.Equal(liveSnapshot.Source, candidateSnapshot.Source);
+            Assert.Equal(liveSnapshot.Model, candidateSnapshot.Model);
         }
     }
 
@@ -432,9 +436,9 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
             Settings = CassieSettings.Settings,
             ConfigureServices = services =>
             {
-                var registered = services.Last(service => service.ServiceType == typeof(IFreshness<AccountLookup, AccountReadModel?>));
-                services.Replace(ServiceDescriptor.Scoped<IFreshness<AccountLookup, AccountReadModel?>>(provider =>
-                    new CoordinatedObservation((IFreshness<AccountLookup, AccountReadModel?>)registered.ImplementationFactory!(provider),
+                var registered = services.Last(service => service.ServiceType == typeof(IAccountReadRepository));
+                services.Replace(ServiceDescriptor.Scoped<IAccountReadRepository>(provider =>
+                    new CoordinatedObservation((IAccountReadRepository)registered.ImplementationFactory!(provider),
                         rendezvous)));
             }
         };
@@ -470,11 +474,11 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         await using var api = await test.StartWebHostAsync<AccountsApi>("api", Settings, ct);
         using var client = AuthenticatedClient(api, account);
         await using var scope = api.Services.CreateAsyncScope();
-        var accounts = scope.ServiceProvider.GetRequiredService<IFreshness<AccountLookup, AccountReadModel?>>();
+        var accounts = scope.ServiceProvider.GetRequiredService<IAccountReadRepository>();
 
         // Act
         using var result = await client.GetAsync(Route(account), ct);
-        var observation = await accounts.ObserveAsync(new AccountLookup(new TenantId(Tenant), account), ct);
+        var observation = await accounts.ReadWithFreshnessAsync(new TenantId(Tenant), account, ct);
 
         // Assert
         Assert.Equal(HttpStatusCode.NotFound, result.StatusCode);
@@ -548,20 +552,19 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         using var deposited = await DepositAsync(changedClient, changed, 125, ct);
         _ = deposited.EnsureSuccessStatusCode();
         await using var scope = api.Services.CreateAsyncScope();
-        var accounts = scope.ServiceProvider.GetRequiredService<IFreshness<AccountLookup, AccountReadModel?>>();
-        var lookup = new AccountLookup(new TenantId(Tenant), unchanged);
+        var accounts = scope.ServiceProvider.GetRequiredService<IAccountReadRepository>();
+        var tenant = new TenantId(Tenant);
 
         // Act
-        var observation = await accounts.ObserveAsync(lookup, ct);
+        var observation = await accounts.ReadWithFreshnessAsync(tenant, unchanged, ct);
         using var fresh = await unchangedClient.GetAsync(Route(unchanged), ct);
         using var behind = await changedClient.GetAsync(Route(changed), ct);
         await using var restarted = await test.StartHostAsync<AccountsWorker>("worker", workerOptions, ct);
         var caughtUp = await PortiaTest.WaitForOutcomeAsync("the account projection to catch up",
-            token => accounts.ObserveAsync(lookup, token),
+            token => accounts.ReadWithFreshnessAsync(tenant, unchanged, token),
             result => result.IsSuccess && result.Value.Freshness.Status == ProjectionFreshnessStatus.CaughtUp, ct: ct);
 
         // Assert
-        Assert.Same(scope.ServiceProvider.GetRequiredService<IAccountReadRepository>(), accounts);
         Assert.True(observation.IsSuccess);
         Assert.Equal(new AccountReadModel(unchanged, 500), observation.Value.Model);
         Assert.Equal(ProjectionFreshnessStatus.Behind, observation.Value.Freshness.Status);
@@ -642,8 +645,8 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         using var candidateClient = AuthenticatedClient(candidateApi, account);
         using var uninitialized = await candidateClient.GetAsync(Route(account), ct);
         await using var candidateScope = candidateApi.Services.CreateAsyncScope();
-        var accounts = candidateScope.ServiceProvider.GetRequiredService<IFreshness<AccountLookup, AccountReadModel?>>();
-        var uninitializedSnapshot = await accounts.ObserveAsync(new AccountLookup(new TenantId(Tenant), account), ct);
+        var accounts = candidateScope.ServiceProvider.GetRequiredService<IAccountReadRepository>();
+        var uninitializedSnapshot = await accounts.ReadWithFreshnessAsync(new TenantId(Tenant), account, ct);
         await using var source = NpgsqlDataSource.Create(database.ConnectionString);
         await PostgresAccountRepository.InitializeAsync(source, ct);
         using var behind = await candidateClient.GetAsync(Route(account), ct);
@@ -720,12 +723,12 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         }
 
         await using var scope = replacementApi.Services.CreateAsyncScope();
-        var accounts = scope.ServiceProvider.GetRequiredService<IFreshness<AccountLookup, AccountReadModel?>>();
+        var accounts = scope.ServiceProvider.GetRequiredService<IAccountReadRepository>();
         var replacementTail = await scope.ServiceProvider.GetRequiredService<IDomainEventReader>().GetTailCursorAsync(pattern, ct);
 
         // Act
         using var balance = await replacementClient.GetAsync(Route(account), ct);
-        var observation = await accounts.ObserveAsync(new AccountLookup(new TenantId(Tenant), account), ct);
+        var observation = await accounts.ReadWithFreshnessAsync(new TenantId(Tenant), account, ct);
 
         // Assert
         Assert.Equal(sameLength, originalTail == replacementTail);
@@ -911,13 +914,16 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
     }
 
     sealed class CoordinatedObservation(
-        IFreshness<AccountLookup, AccountReadModel?> inner,
+        IAccountReadRepository inner,
         WithdrawalRendezvous rendezvous
-    ) : IFreshness<AccountLookup, AccountReadModel?>
+    ) : IAccountReadRepository
     {
-        public async ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ObserveAsync(AccountLookup query, CancellationToken ct = default)
+        public ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct) =>
+            inner.GetAsync(tenant, accountId, ct);
+
+        public async ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ReadWithFreshnessAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
         {
-            var result = await inner.ObserveAsync(query, ct);
+            var result = await inner.ReadWithFreshnessAsync(tenant, accountId, ct);
             await rendezvous.SynchronizeAsync(ct);
             return result;
         }

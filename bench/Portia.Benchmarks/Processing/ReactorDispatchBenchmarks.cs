@@ -6,7 +6,7 @@ namespace Cntryl.Portia;
 
 /// <summary>Measures reactor runner overhead over an in-memory event source and checkpoint store.</summary>
 [MemoryDiagnoser]
-public class ReactorDispatchBenchmarks
+public partial class ReactorDispatchBenchmarks
 {
     readonly BenchmarkCheckpointStore _checkpoints = new();
     readonly BenchmarkReader _reader = new();
@@ -38,13 +38,20 @@ public class ReactorDispatchBenchmarks
 
     /// <summary>Reacts to and checkpoints every event individually.</summary>
     [Benchmark(Baseline = true)]
-    public ValueTask<ProjectionCheckpoint> SingleEvent() =>
-        _runner.RunPassAsync(_single, ProjectionCheckpoint.Start, ProjectionRunOptions.Default);
+    public ValueTask<ProjectionCheckpoint> SingleEvent()
+    {
+        _checkpoints.Reset();
+        return _runner.RunPassAsync(_single, ProjectionCheckpoint.Start, ProjectionRunOptions.Default);
+    }
 
     /// <summary>Reacts to all available events and checkpoints once.</summary>
     [Benchmark]
-    public ValueTask<ProjectionCheckpoint> Batch() => _runner.RunPassAsync(_batch, ProjectionCheckpoint.Start,
-        new ProjectionRunOptions { MaxBatchSize = EventCount });
+    public ValueTask<ProjectionCheckpoint> Batch()
+    {
+        _checkpoints.Reset();
+        return _runner.RunPassAsync(_batch, ProjectionCheckpoint.Start,
+            new ProjectionRunOptions { MaxBatchSize = EventCount });
+    }
 
     sealed class BenchmarkReader : IDomainEventReader
     {
@@ -78,6 +85,8 @@ public class ReactorDispatchBenchmarks
     {
         ProjectionCheckpoint _checkpoint;
 
+        public void Reset() => _checkpoint = ProjectionCheckpoint.Start;
+
         public ValueTask<ProjectionCheckpoint> LoadAsync(
             CheckpointIdentity identity,
             CancellationToken ct = default
@@ -110,21 +119,18 @@ public class ReactorDispatchBenchmarks
         }
     }
 
-    sealed class SingleBenchmarkReactor(IProjectionCheckpointStore checkpoints)
-        : Reactor(checkpoints, EventStreamPattern.ForPattern("bench"))
+    internal sealed partial class SingleBenchmarkReactor(IProjectionCheckpointStore checkpoints)
+        : Reactor(checkpoints, EventStreamPattern.ForPattern("bench")), IReactorHandler<ProcessorBenchmarkEvent>
     {
-        protected override ValueTask<Result> ReactToEventAsync(
-            DomainEventRecord record,
-            IExecutionContext context,
-            CancellationToken ct
-        ) => ValueTask.FromResult(Result.Success);
+        public ValueTask<Result> HandleAsync(IReactorContext<ProcessorBenchmarkEvent> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result.Success);
     }
 
-    sealed class BatchBenchmarkReactor(IProjectionCheckpointStore checkpoints)
-        : BatchReactor(checkpoints, EventStreamPattern.ForPattern("bench"))
+    internal sealed partial class BatchBenchmarkReactor(IProjectionCheckpointStore checkpoints)
+        : BatchReactor(checkpoints, EventStreamPattern.ForPattern("bench")), IBatchReactorHandler<ProcessorBenchmarkEvent>
     {
-        protected override ValueTask<Result> ReactBatchAsync(
-            IReadOnlyList<IReactorContext> contexts,
+        public ValueTask<Result> HandleAsync(
+            IReadOnlyList<IReactorContext<ProcessorBenchmarkEvent>> contexts,
             CancellationToken ct
         ) => ValueTask.FromResult(Result.Success);
     }

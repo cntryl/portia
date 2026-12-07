@@ -5,6 +5,12 @@ public interface IReactorContext : IExecutionContext
 {
     /// <summary>Gets the source event and offsets.</summary>
     DomainEventRecord Source { get; }
+
+    /// <summary>Derives a stable idempotency key for a named effect of this event and reactor.</summary>
+    /// <param name="effectName">A name distinguishing this effect from others caused by the same event.</param>
+    /// <returns>The same key across attempts for this workload, source event, and effect name.</returns>
+    /// <exception cref="InvalidOperationException">The context was created outside a reactor execution.</exception>
+    Uuid CreateEffectId(string effectName);
 }
 
 /// <summary>Carries a triggering event and independent system execution authority.</summary>

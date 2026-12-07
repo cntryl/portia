@@ -41,7 +41,9 @@ public sealed class AccountBootstrapHostTests(PortiaXunitFixture fixture, FitzTe
         var ready = await PortiaTest.WaitForOutcomeAsync("the ready Accounts API", ReadinessStatusAsync,
             status => status == HttpStatusCode.OK, ct: ct);
         var workerProbes = second.Services.GetRequiredService<PortiaProbes>();
-        var observer = await workerProbes.CheckAsync(PortiaProbeKind.Readiness, ct);
+        var observer = await PortiaTest.WaitForOutcomeAsync("the ready Accounts worker",
+            async token => await workerProbes.CheckAsync(PortiaProbeKind.Readiness, token),
+            report => report.Status == HealthStatus.Healthy, ct: ct);
         var opening = await events.ReadRecordAsync(stream, 0, ct);
         var duplicate = await events.ReadRecordAsync(stream, 1, ct);
 

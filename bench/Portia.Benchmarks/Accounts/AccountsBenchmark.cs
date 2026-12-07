@@ -8,7 +8,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Cntryl.Portia.Testing;
 using Microsoft.Extensions.DependencyInjection;
-using Portia.Accounts.Common.Features.Accounts.Models;
+using Portia.Accounts.Core.Features.Accounts.Repositories;
 using Portia.Accounts.Host.Api;
 using Portia.Accounts.Host.Worker;
 
@@ -81,9 +81,9 @@ static class AccountsBenchmark
                     _ = await account.DepositAsync(Uuid.CreateVersion4(), 1, token);
                 });
             await using var scope = api.Services.CreateAsyncScope();
-            var observer = scope.ServiceProvider.GetRequiredService<IFreshness<AccountLookup, AccountReadModel?>>();
+            var observer = scope.ServiceProvider.GetRequiredService<IAccountReadRepository>();
             _ = await PortiaTest.WaitForOutcomeAsync("the seed projection to catch up",
-                token => observer.ObserveAsync(new AccountLookup(new TenantId(tenant), hot.Id), token),
+                token => observer.ReadWithFreshnessAsync(new TenantId(tenant), hot.Id, token),
                 static result => result.IsSuccess && result.Value.Freshness.Status == ProjectionFreshnessStatus.CaughtUp, ct: ct);
             _ = await hot.WaitForBalanceAsync(1, ct);
         }

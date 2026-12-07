@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
@@ -12,7 +11,7 @@ namespace Cntryl.Portia;
 
 /// <summary>Turns stable generic registration calls into fully typed descriptors at compile time.</summary>
 [Generator(LanguageNames.CSharp)]
-public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
+public sealed partial class RegistrationCallInterceptorGenerator : IIncrementalGenerator
 {
     static readonly Regex PermissionTokenPattern = new(@"\{([A-Za-z_][A-Za-z0-9_]*)\}", RegexOptions.Compiled);
 
@@ -53,6 +52,13 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
             .Select(static (call, _) => call!)
             .WithTrackingName("PortiaRegistrationCalls")
             .Collect();
+        var components = context.SyntaxProvider.CreateSyntaxProvider(
+                static (node, _) => node is TypeDeclarationSyntax && SyntaxFilters.HasBaseListOrPartial(node),
+                static (ctx, ct) => DeclaredComponent(ctx, ct))
+            .Where(static model => model is not null)
+            .Select(static (model, _) => model!)
+            .WithTrackingName("PortiaDeclaredRequestComponents")
+            .Collect();
         var dispatchedRequests = context.SyntaxProvider.CreateSyntaxProvider(
                 static (node, _) => IsDispatchSyntax(node),
                 static (ctx, _) => DispatchedRequest(ctx))
@@ -71,10 +77,16 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
         context.RegisterSourceOutput(calls, static (output, models) => ReportDiagnostics(output, models));
         var assemblyIdentity = context.CompilationProvider.Select(static (compilation, _) =>
             compilation.Assembly.Identity.ToString());
-        var files = calls.Combine(dispatchedRequests).Combine(shared).Combine(assemblyIdentity)
+        var registrationIdentity = shared.Combine(assemblyIdentity);
+        var componentFiles = components.Combine(registrationIdentity)
             .SelectMany(static (pair, ct) => GeneratedSource.Capture(
-                output => Generate(output, pair.Left.Left.Left, pair.Left.Left.Right, pair.Left.Right, pair.Right), ct))
-            .WithTrackingName("PortiaRegistrationGeneratedFiles");
+                output => GenerateComponents(output, pair.Left, pair.Right.Left, SharedType(pair.Right.Right)), ct));
+        context.RegisterSourceOutput(componentFiles,
+            static (output, file) => GeneratedSource.Add(output, file.HintName, file.Source));
+
+        var files = calls.Combine(dispatchedRequests).Combine(registrationIdentity)
+            .SelectMany(static (pair, ct) => GeneratedSource.Capture(
+                output => Generate(output, pair.Left.Left, pair.Left.Right, pair.Right.Left, pair.Right.Right), ct));
         context.RegisterSourceOutput(files,
             static (output, file) => GeneratedSource.Add(output, file.HintName, file.Source));
     }
@@ -135,6 +147,9 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
             return null;
 
 
+        if (role is "handler" or "authorizer" or "guard")
+            return AnalyzeComponentRegistration(method, role, syntax.GetLocation());
+
         if (syntax is not InvocationExpressionSyntax invocation)
         {
             var diagnosticLocation = DiagnosticLocation.From(syntax.GetLocation());
@@ -161,7 +176,7 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
         }
 
 
-        return TypedCall(method, role, invocation, location, context.SemanticModel.Compilation.Assembly) with
+        return TypedCall(method, role, invocation, location) with
         {
             Subject = method.TypeArguments[0].ToDisplayString(),
             CallingType = callingType
@@ -172,8 +187,7 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
         IMethodSymbol method,
         string role,
         InvocationExpressionSyntax invocation,
-        InterceptableLocation location,
-        IAssemblySymbol consumerAssembly
+        InterceptableLocation location
     )
     {
         if (method.TypeArguments[0] is not INamedTypeSymbol type)
@@ -209,17 +223,6 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
             return McpToolCall(type, invocation, location);
         }
 
-        var interfaces = type.AllInterfaces.Where(i =>
-            SymbolNames.IsInNamespace(i, PortiaComponentRoles.Namespace)).ToArray();
-        var selected = interfaces.Where(i => role switch
-        {
-            "handler" => PortiaComponentRoles.Is(i, PortiaComponentRoles.Handler),
-            "authorizer" => PortiaComponentRoles.Is(i, PortiaComponentRoles.Authorizer),
-            "behavior" => PortiaComponentRoles.Is(i, PortiaComponentRoles.Behavior),
-            "guard" => PortiaComponentRoles.Is(i, PortiaComponentRoles.Guard),
-            _ => false
-        }).ToArray();
-
         if (role == "dynamic request")
         {
             var transport = RequestTransportDiscovery.GetRequestTransportComponent(type);
@@ -235,103 +238,33 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
                     DiagnosticLocation.From(invocation.GetLocation()));
         }
 
+        var selected = type.AllInterfaces.Where(iface => PortiaComponentRoles.Is(iface, PortiaComponentRoles.Behavior)).ToArray();
+
         if (selected.Length == 0)
         {
             return new Call(InterceptableLocationModel.From(location), role, null,
-                $"the type does not implement a Portia {role} interface",
+                "the type does not implement a Portia behavior interface",
                 DiagnosticLocation.From(invocation.GetLocation()));
         }
 
-        if (role == "authorizer" &&
-            selected.GroupBy(iface => iface.TypeArguments[0], SymbolEqualityComparer.Default).Any(group => group.Count() > 1))
-        {
-            return new Call(InterceptableLocationModel.From(location), role, null,
-                "use only one authorizer interface per request type", DiagnosticLocation.From(invocation.GetLocation()));
-        }
-
         var body = new StringBuilder();
-        var permissionDiagnostic = role == "handler"
-            ? selected.Select(iface => PermissionDiagnostic(iface.TypeArguments[0], invocation.GetLocation(),
-                    consumerAssembly))
-                .FirstOrDefault(diagnostic => diagnostic is not null)
-            : null;
-
-        if (permissionDiagnostic is not null)
-        {
-            _ = body.Append("throw new global::System.InvalidOperationException(")
-                .Append(RequestTransportDiscovery.FormatStringLiteral(
-                    permissionDiagnostic.ToDiagnostic().GetMessage(CultureInfo.InvariantCulture)))
-                .AppendLine(");");
-        }
-
 
         foreach (var iface in selected)
         {
-            if (role == "authorizer")
-            {
-                var authorizerDescriptor = iface.OriginalDefinition.MetadataName == "IRequestPermissionAuthorizer`1"
-                    ? "RequestPermissionAuthorizerRegistration"
-                    : "RequestAuthorizerRegistration";
-                _ = body.Append("_ = builder.AddGeneratedAuthorizer(new global::Cntryl.Portia.")
-                    .Append(authorizerDescriptor).Append('<')
-                    .Append(Type(iface.TypeArguments[0])).Append(", ").Append(Type(type)).AppendLine(">(stage));");
-                continue;
-            }
-
-            if (role == "behavior")
-            {
-                var behaviorDescriptor = iface.OriginalDefinition.MetadataName == "IStreamRequestPipelineBehavior`2"
-                    ? "StreamRequestPipelineBehaviorRegistration"
-                    : "RequestPipelineBehaviorRegistration";
-                _ = body.Append("_ = builder.AddGeneratedBehavior(new global::Cntryl.Portia.")
-                    .Append(behaviorDescriptor).Append('<')
-                    .Append(Type(iface.TypeArguments[0])).Append(", ").Append(Type(type));
-
-                if (iface.TypeArguments.Length == 2)
-                    _ = body.Append(", ").Append(Type(iface.TypeArguments[1]));
-
-
-                _ = body.AppendLine(">(order));");
-                continue;
-            }
-
-            if (role == "guard")
-            {
-                _ = body.Append(
-                        "_ = builder.AddGeneratedGuard(new global::Cntryl.Portia.RequestGuardRegistration<")
-                    .Append(Type(iface.TypeArguments[0])).Append(", ").Append(Type(type)).AppendLine(">());");
-                continue;
-            }
-
-            var request = iface.TypeArguments[0];
-            var diagnostic = PermissionDiagnostic(request, invocation.GetLocation(), consumerAssembly);
-            var descriptor = iface.OriginalDefinition.MetadataName == "IStreamRequestHandler`2"
-                ? "StreamRequestRegistration"
-                : "RequestRegistration";
-            _ = body.Append("_ = builder.AddGeneratedHandler(new global::Cntryl.Portia.").Append(descriptor).Append('<')
-                .Append(Type(request)).Append(", ").Append(Type(type));
+            var descriptor = iface.OriginalDefinition.MetadataName == "IStreamRequestPipelineBehavior`2"
+                ? "StreamRequestPipelineBehaviorRegistration"
+                : "RequestPipelineBehaviorRegistration";
+            _ = body.Append("_ = builder.AddGeneratedBehavior(new global::Cntryl.Portia.")
+                .Append(descriptor).Append('<').Append(Type(iface.TypeArguments[0])).Append(", ").Append(Type(type));
 
             if (iface.TypeArguments.Length == 2)
                 _ = body.Append(", ").Append(Type(iface.TypeArguments[1]));
 
-
-            var staticPermission = StaticPermission(request);
-            _ = body.Append(">(").Append(staticPermission is null ? Permission(request, diagnostic, consumerAssembly) : "null").Append(')');
-
-            if (staticPermission is not null)
-                _ = body.Append(" { StaticPermission = ").Append(SyntaxFactory.Literal(staticPermission).Text).Append(" }");
-
-            _ = body.AppendLine(");");
-
-            if (RequestTransportDiscovery.GetRequestTransportComponent(request) is { } transport)
-            {
-                _ = body.Append("_ = builder.AddGeneratedRequest(").Append(RequestExpression(transport))
-                    .AppendLine(");");
-            }
+            _ = body.AppendLine(">(order));");
         }
 
         return new Call(InterceptableLocationModel.From(location), role, body.ToString(), null,
-            DiagnosticLocation.From(invocation.GetLocation()), permissionDiagnostic);
+            DiagnosticLocation.From(invocation.GetLocation()));
     }
 
     static string? RegistrationRole(IMethodSymbol method)
@@ -638,7 +571,7 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
 
         foreach (var model in Unique(declaredEvents.Concat(referencedEvents), model => model.DisplayName))
         {
-            _ = events.Append("_ = builder.AddGeneratedEvent<").Append(model.TypeName).Append(">(")
+            _ = events.Append("registration.AddEvent<").Append(model.TypeName).Append(">(")
                 .Append(model.Version).Append(", ")
                 .Append(RequestTransportDiscovery.FormatStringLiteral(model.Name)).AppendLine(");");
         }
@@ -661,11 +594,12 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
         return source.ToString();
     }
 
+    static AttributeData? PermissionAttribute(ITypeSymbol request) =>
+        request.GetAttributes().FirstOrDefault(attribute => SymbolNames.Is(attribute, "Cntryl.Portia.RequiresPermissionAttribute"));
+
     static string? StaticPermission(ITypeSymbol request)
     {
-        var value = request.GetAttributes().FirstOrDefault(attribute =>
-                attribute.AttributeClass is { } type && SymbolNames.Is(type, "Cntryl.Portia.RequiresPermissionAttribute"))
-            ?.ConstructorArguments.FirstOrDefault().Value as string;
+        var value = PermissionAttribute(request)?.ConstructorArguments.FirstOrDefault().Value as string;
         return value is not null && !PermissionTokenPattern.IsMatch(value) ? value : null;
     }
 
@@ -675,17 +609,13 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
         IAssemblySymbol consumerAssembly
     )
     {
-        if (request.GetAttributes()
-                .FirstOrDefault(attribute =>
-                    attribute.AttributeClass is { } attributeType &&
-                    SymbolNames.Is(attributeType, "Cntryl.Portia.RequiresPermissionAttribute"))
-                ?.ConstructorArguments.FirstOrDefault().Value is not string value)
+        if (PermissionAttribute(request)?.ConstructorArguments.FirstOrDefault().Value is not string value)
         {
             return "null";
         }
 
         if (diagnostic is not null)
-            return "null"; // The generated interceptor throws before any registration mutation.
+            return "null";
 
         var properties = RequestProperties(request, consumerAssembly).ToArray();
         // A permission string is a stable identifier an application looks up in its own policy
@@ -726,11 +656,7 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
         IAssemblySymbol consumerAssembly
     )
     {
-        if (request.GetAttributes()
-                .FirstOrDefault(attribute =>
-                    attribute.AttributeClass is { } attributeType &&
-                    SymbolNames.Is(attributeType, "Cntryl.Portia.RequiresPermissionAttribute"))
-                ?.ConstructorArguments.FirstOrDefault().Value is not string value)
+        if (PermissionAttribute(request)?.ConstructorArguments.FirstOrDefault().Value is not string value)
         {
             return null;
         }
@@ -768,10 +694,11 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
         {
             // Generated code reads the token from outside the request type, so only a property whose
             // getter it can call is a match.
-            foreach (var property in type.GetMembers().OfType<IPropertySymbol>().Where(property => !property.IsStatic
+            foreach (var property in type.GetMembers().OfType<IPropertySymbol>().Where(property => !property.IsStatic && !property.IsIndexer
                          && property.GetMethod is { } getter
                          && (getter.DeclaredAccessibility == Accessibility.Public
-                             || SymbolEqualityComparer.Default.Equals(getter.ContainingAssembly, consumerAssembly)
+                             || (SymbolEqualityComparer.Default.Equals(getter.ContainingAssembly, consumerAssembly)
+                                 || getter.ContainingAssembly.GivesAccessTo(consumerAssembly))
                              && getter.DeclaredAccessibility is Accessibility.Internal
                                  or Accessibility.ProtectedOrInternal)))
             {
@@ -812,7 +739,7 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
         string assemblyIdentity
     )
     {
-        var sharedType = "PortiaSharedRegistrations_" + GeneratedSource.Identity(assemblyIdentity);
+        var sharedType = SharedType(assemblyIdentity);
         var inferred = new StringBuilder();
 
         foreach (var request in dispatchedRequests.GroupBy(request => request.TypeName, StringComparer.Ordinal)
@@ -835,31 +762,24 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
         // Compilation-wide registrations must not be copied into each interceptor: that produces
         // calls × events source growth (over a million lines in a large application). Keep the
         // existing call order, emit each block once, and apply it once per builder/assembly.
-        foreach (var (name, body) in new[]
-                 {
-                     ("RegisterEvents", shared.Events),
-                     ("RegisterDispatchedRequests", inferred.ToString())
-                 })
+        if (inferred.Length != 0)
         {
-            if (body.Length == 0)
-                continue;
-
-            var rootMethod = GeneratedSource.StatementTree(context, "Cntryl.Portia.Generated",
-                sharedType, name, "global::Cntryl.Portia.PortiaBuilder", "builder",
-                body.Split(new[] { (char)13, (char)10 }, StringSplitOptions.RemoveEmptyEntries),
-                "PortiaShared." + name);
-            _ = source.Append("    private static readonly object ").Append(name).AppendLine("Identity = new();")
-                .Append("    internal static void ").Append(name)
-                .AppendLine("(global::Cntryl.Portia.PortiaBuilder target)\n    {")
-                .Append("        _ = target.AddGeneratedRegistrations(").Append(name)
-                .Append("Identity, static builder => ")
-                .Append(rootMethod).AppendLine("(builder));").AppendLine("    }");
+            var method = GeneratedSource.StatementTree(context, "Cntryl.Portia.Generated", sharedType,
+                "RegisterDispatchedRequests", "global::Cntryl.Portia.PortiaBuilder", "builder",
+                inferred.ToString().Split(new[] { (char)13, (char)10 }, StringSplitOptions.RemoveEmptyEntries),
+                "PortiaShared.RegisterDispatchedRequests");
+            _ = source.AppendLine("    private static readonly object DispatchIdentity = new();")
+                .AppendLine("    internal static void RegisterDispatchedRequests(global::Cntryl.Portia.PortiaBuilder target)")
+                .AppendLine("    {")
+                .Append("        _ = target.AddGeneratedRegistrations(DispatchIdentity, static builder => ")
+                .Append(method).AppendLine("(builder));").AppendLine("    }");
         }
 
         source.AppendLine("}");
         GeneratedSource.Add(context, "PortiaGeneratedRegistrationInterceptors.g.cs", source.ToString());
 
-        var eventsCall = shared.Events.Length == 0 ? "" : "            " + sharedType + ".RegisterEvents(builder);\n";
+        var eventsCall = shared.Events.Length == 0 ? "" :
+            "            _ = builder.AddGeneratedComponentEvents(" + sharedType + ".Events);\n";
         var dispatchedRequestsCall = inferred.Length == 0
             ? ""
             : "            " + sharedType + ".RegisterDispatchedRequests(builder);\n";
@@ -901,8 +821,6 @@ public sealed class RegistrationCallInterceptorGenerator : IIncrementalGenerator
                         .Append(identity)
                         .Append(call.Role switch
                         {
-                            "authorizer" =>
-                                "(this global::Cntryl.Portia.PortiaBuilder builder, global::Cntryl.Portia.AuthorizationStage stage)\n        {\n",
                             "behavior" => "(this global::Cntryl.Portia.PortiaBuilder builder, int order)\n        {\n",
                             "MCP tool" =>
                                 "(this global::Cntryl.Portia.PortiaBuilder builder, global::System.Action<global::Cntryl.Portia.McpToolOptions>? configure = null)\n        {\n",

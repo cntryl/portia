@@ -54,14 +54,22 @@ static class GeneratedSource
         CancellationToken ct
     )
     {
-        var keyed = items.Select(item => (Key: identity(item), Item: item))
-            .GroupBy(entry => entry.Key, StringComparer.Ordinal).Select(group => group.First())
-            .OrderBy(entry => entry.Key, StringComparer.Ordinal)
-            .Select(entry =>
-            {
-                ct.ThrowIfCancellationRequested();
-                return (Key: Identity(entry.Key), Identity: entry.Key, entry.Item);
-            }).ToArray();
+        var ordered = items.Select(item => (Identity: identity(item), Item: item))
+            .GroupBy(entry => entry.Identity, StringComparer.Ordinal).Select(group => group.First())
+            .OrderBy(entry => entry.Identity, StringComparer.Ordinal)
+            .ToArray();
+
+        if (ordered.Length <= 128)
+        {
+            ct.ThrowIfCancellationRequested();
+            return [(string.Empty, ordered.Select(entry => entry.Item).ToArray())];
+        }
+
+        var keyed = ordered.Select(entry =>
+        {
+            ct.ThrowIfCancellationRequested();
+            return (Key: Identity(entry.Identity), entry.Identity, entry.Item);
+        }).ToArray();
         return Partition(keyed, string.Empty, ct);
     }
 

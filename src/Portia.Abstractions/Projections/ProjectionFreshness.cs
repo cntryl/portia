@@ -9,4 +9,8 @@ public sealed record ProjectionFreshness(
     ProjectionFreshnessStatus Status,
     ulong? PendingEvents,
     ulong? PendingEventsLowerBound,
-    DateTimeOffset? ObservedAt);
+    DateTimeOffset? ObservedAt)
+{
+    /// <summary>Gets why freshness evidence was unavailable, or none when no diagnostic is needed.</summary>
+    public ProjectionFreshnessDiagnostic Diagnostic { get; init; } = ProjectionFreshnessDiagnostic.None;
+}

@@ -34,17 +34,23 @@ public sealed class AccountBalances(CassieProjectionDatabase database)
 }
 ```
 
+For a typed projector, supply its source pattern. Portia injects the repository that owns writes and
+progress. The repository's declaration supplies the version and name. When the repository takes
+only services in its constructor, use the default scoped registration.
+
 ```csharp
-portia.AddCassieProjection<AccountBalancesProjector, AccountBalances>(WorkloadScope.Global);
+portia.AddCassieProjection<AccountBalancesProjector, AccountBalances>(
+    EventStreamPattern.ForPattern(tenant.Value, "ledger"));
 ```
 
-Typed handlers can supply their source pattern and scoped factory directly. The same repository
-owns writes and progress, and its declaration supplies the version and name.
+The Accounts example also needs the same bound pattern for its query path. Register a scoped factory
+to supply that application value.
 
 ```csharp
-portia.AddCassieProjection<AccountProjector, CassieAccountRepository>(
-    EventStreamPattern.ForPattern(tenant.Value, "ledger"),
-    static (repository, _) => new AccountProjector(repository));
+var source = EventStreamPattern.ForPattern(tenant.Value, "ledger");
+portia.Services.AddScoped(services =>
+    new CassieAccountRepository(services.GetRequiredService<CassieProjectionDatabase>(), source));
+portia.AddCassieProjection<AccountProjector, CassieAccountRepository>(source);
 ```
 
 Declare only tables this projector owns exclusively. One bound source owns the table set.

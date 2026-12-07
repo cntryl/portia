@@ -67,8 +67,9 @@ without recording another opening. [Aggregate decisions](aggregates.md) · [Acco
 2. Apply committed facts in a deterministic projector. Store its changes and source checkpoint in
    the same backend transaction. Include the component, tenant and pattern, and rebuild generation
    when selecting the stored model and checkpoint. [Account projector] · [Projectors and reactors](projectors-and-reactors.md)
-3. When the caller needs advisory freshness, use `IFreshness<TQuery, TModel>` so the repository
-   can measure the whole projection from the checkpoint captured with the model. Let application
+3. When the caller needs advisory freshness, expose a read method on the repository that measures
+   the whole projection from the checkpoint captured with the model. Share the configured
+   `CheckpointIdentity` with the worker setup. Let application
    policy decide how to use `CaughtUp`, `Behind`, and `Unknown`. [Advisory reads](projectors-and-reactors.md#observe-freshness-for-an-advisory-read)
 4. Test two facts in source order, the projected value, and the checkpoint. For a lifecycle change,
    verify that a worker starting late or restarting catches up from committed progress.

@@ -23,6 +23,8 @@ public sealed partial class OperationalValidationAuthorityTests
         Assert.True(await stockProjection.MoveNextAsync());
         var stock = stockProjection.Current;
         var projectedCount = Assert.IsType<StockAdded>(stock.Event).Quantity;
+        var snapshot = new ProjectionSnapshot<int>(projectedCount, identity, new ProjectionCheckpoint(stock.NextCursor),
+            DomainEventPosition.FromRecord(stock));
         var observer = new ProjectionFreshnessObserver(events);
         var journal = new MemoryOperationalStore();
         var target = new OperationalTarget("reservations", "stream://authority/orders/*", OperationalScope.Global);
@@ -31,16 +33,17 @@ public sealed partial class OperationalValidationAuthorityTests
         await session.AcquireAsync(target, "reactor", new OperationalProcessingSettings(512, 4096, 3, 1, 1),
             ProjectionCheckpoint.Start, ct);
         var writer = new RecordingDecisionWriter(repository);
-        using var services = CreateApplication(events, writer);
+        using var services = CreateApplication(events, journal, writer);
         using var scope = services.CreateScope();
-        var reactor = new ReservationReactor(journal, scope.ServiceProvider.GetRequiredService<IRequestBus>());
+        var reactor = ResolveReactor(scope.ServiceProvider);
         reactor.BindWorkload(new WorkloadIdentity(target.Processor), target.Processor);
-        using var replayServices = CreateApplication(events);
+        using var replayServices = CreateApplication(events, new InMemoryProjectionCheckpointStore());
         using var replayScope = replayServices.CreateScope();
+        var replay = ResolveReactor(replayScope.ServiceProvider);
+        replay.BindWorkload(new WorkloadIdentity(target.Processor), target.Processor);
 
         // Act
-        var advisory = await observer.ObserveAsync(identity, projectedCount, new ProjectionCheckpoint(stock.NextCursor),
-            DomainEventPosition.FromRecord(stock), ct);
+        var advisory = (await observer.ObserveAsync<int>(snapshot, ct)).Value;
         var order = new Order(orderId);
         order.Place(inventoryId);
         await repository.SaveAsync(order, principal, ct);
@@ -50,9 +53,7 @@ public sealed partial class OperationalValidationAuthorityTests
         await repository.SaveAsync(competing, principal, ct);
         var checkpoint = await new ReactorRunner(events).RunAsync(session, reactor, ProjectionCheckpoint.Start, ct: ct);
         var resolved = (await repository.HydrateAsync(new Order(orderId), ct)).State;
-        _ = await new ReactorRunner(events).RunAsync(
-            new ReservationReactor(new InMemoryProjectionCheckpointStore(),
-                replayScope.ServiceProvider.GetRequiredService<IRequestBus>()), ProjectionCheckpoint.Start, ct: ct);
+        _ = await new ReactorRunner(events).RunAsync(replay, ProjectionCheckpoint.Start, ct: ct);
 
         // Assert
         Assert.Equal(ProjectionFreshnessStatus.CaughtUp, advisory.Freshness.Status);
@@ -102,14 +103,14 @@ public sealed partial class OperationalValidationAuthorityTests
         order.Place(inventory.Id);
         await repository.SaveAsync(order, new RequestDispatchContext(RequestActor.System), ct);
         var checkpoints = new InMemoryProjectionCheckpointStore();
-        using var failingServices = CreateApplication(events, new UnavailableOrderWriter(repository));
+        using var failingServices = CreateApplication(events, checkpoints, new UnavailableOrderWriter(repository));
         using var failingScope = failingServices.CreateScope();
-        var reactor = new ReservationReactor(checkpoints, failingScope.ServiceProvider.GetRequiredService<IRequestBus>());
+        var reactor = ResolveReactor(failingScope.ServiceProvider);
         var identity = new CheckpointIdentity(reactor.Name, reactor.Pattern);
         var runner = new ReactorRunner(events);
-        using var recoveredServices = CreateApplication(events);
+        using var recoveredServices = CreateApplication(events, checkpoints);
         using var recoveredScope = recoveredServices.CreateScope();
-        var recovered = new ReservationReactor(checkpoints, recoveredScope.ServiceProvider.GetRequiredService<IRequestBus>());
+        var recovered = ResolveReactor(recoveredScope.ServiceProvider);
 
         // Act
         var failure = await Record.ExceptionAsync(() => runner.RunAsync(reactor, ProjectionCheckpoint.Start, ct: ct).AsTask());
@@ -147,14 +148,14 @@ public sealed partial class OperationalValidationAuthorityTests
         order.Place(inventory.Id);
         await repository.SaveAsync(order, new RequestDispatchContext(RequestActor.System), ct);
         var checkpoints = new InMemoryProjectionCheckpointStore();
-        using var unreliable = CreateApplication(events, new LostReservationReplyWriter(repository));
+        using var unreliable = CreateApplication(events, checkpoints, new LostReservationReplyWriter(repository));
         using var unreliableScope = unreliable.CreateScope();
-        var reactor = new ReservationReactor(checkpoints, unreliableScope.ServiceProvider.GetRequiredService<IRequestBus>());
+        var reactor = ResolveReactor(unreliableScope.ServiceProvider);
         var runner = new ReactorRunner(events);
         var identity = new CheckpointIdentity(reactor.Name, reactor.Pattern);
-        using var live = CreateApplication(events);
+        using var live = CreateApplication(events, checkpoints);
         using var liveScope = live.CreateScope();
-        var recovered = new ReservationReactor(checkpoints, liveScope.ServiceProvider.GetRequiredService<IRequestBus>());
+        var recovered = ResolveReactor(liveScope.ServiceProvider);
 
         // Act
         var error = await Record.ExceptionAsync(() => runner.RunAsync(reactor, ProjectionCheckpoint.Start, ct: ct).AsTask());
@@ -192,9 +193,9 @@ public sealed partial class OperationalValidationAuthorityTests
         order.Place(inventory.Id);
         await repository.SaveAsync(order, new RequestDispatchContext(RequestActor.System), ct);
         var checkpoints = new InMemoryProjectionCheckpointStore();
-        using var services = CreateApplication(events, forbidReservation: true);
+        using var services = CreateApplication(events, checkpoints, forbidReservation: true);
         using var scope = services.CreateScope();
-        var reactor = new ReservationReactor(checkpoints, scope.ServiceProvider.GetRequiredService<IRequestBus>());
+        var reactor = ResolveReactor(scope.ServiceProvider);
 
         // Act
         var failure = await Record.ExceptionAsync(() =>
@@ -210,16 +211,26 @@ public sealed partial class OperationalValidationAuthorityTests
         Assert.Null(await events.ReadRecordAsync(order.Stream, 1, ct));
     }
 
-    static ServiceProvider CreateApplication(IEventStore events, IAggregateWriter? writer = null, bool forbidReservation = false)
+    static Reactor ResolveReactor(IServiceProvider services) =>
+        services.GetRequiredService<ReactorRegistration>().Resolve(services);
+
+    static ServiceProvider CreateApplication(
+        IEventStore events,
+        IProjectionCheckpointStore checkpoints,
+        IAggregateWriter? writer = null,
+        bool forbidReservation = false
+    )
     {
         var services = new ServiceCollection();
         _ = services.AddSingleton(events);
+        _ = services.AddSingleton(checkpoints);
 
         if (writer is not null)
             _ = services.AddSingleton(writer);
 
         var application = services.AddPortia().RequireRequestActors().AddRequestHandler<ReserveInventoryHandler>()
-            .AddRequestHandler<CompleteOrderReservationHandler>();
+            .AddRequestHandler<CompleteOrderReservationHandler>()
+            .AddReactor<ReservationReactor>("reservations", EventStreamPattern.ForPattern("authority", "orders"));
 
         if (forbidReservation)
             _ = application.AddRequestAuthorizer<ReservationAuthorizer>();
@@ -380,9 +391,7 @@ public sealed partial class OperationalValidationAuthorityTests
         }
     }
 
-    internal sealed partial class ReservationReactor(IProjectionCheckpointStore checkpoints, IRequestBus requests)
-        : Reactor(checkpoints, EventStreamPattern.ForPattern("authority", "orders")),
-        IReactorHandler<OrderPlaced>
+    internal sealed class ReservationReactor(IRequestBus requests) : IReactorHandler<OrderPlaced>
     {
         public async ValueTask<Result> HandleAsync(IReactorContext<OrderPlaced> context, CancellationToken ct)
         {
@@ -392,8 +401,8 @@ public sealed partial class OperationalValidationAuthorityTests
             if (!outcome.IsSuccess)
                 return Result.Failure(outcome.Error);
 
-            return await requests.SendReactionAsync(new CompleteOrderReservation(context.Trigger.Metadata.AggregateId,
-                outcome.Value, CreateEffectId(context, "complete-order-reservation")), context, ct);
+            return await requests.SendAsync(new CompleteOrderReservation(context.Trigger.Metadata.AggregateId,
+                outcome.Value, context.CreateEffectId("complete-order-reservation")), context, ct);
         }
     }
 }

@@ -1231,6 +1231,43 @@ public sealed class HttpBindingTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
     }
 
+    /// <summary>Verifies the generated binder accepts the UTF-8 preamble allowed by stream parsing.</summary>
+    [Fact]
+    public async Task ShouldBindJsonGivenAnOptionalUtf8Preamble()
+    {
+        // Arrange
+        var client = await StartAsync(app => app.MapPortiaPost<HttpOptionalBody, string>("/preamble"));
+        using var content = new UnknownLengthContent("\uFEFF{\"value\":\"bound\"}"u8.ToArray());
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        var ct = TestContext.Current.CancellationToken;
+
+        // Act
+        using var response = await client.PostAsync("/preamble", content, ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("\"bound\"", await response.Content.ReadAsStringAsync(ct));
+    }
+
+    /// <summary>The generated binder applies the limit through the end of a chunked JSON body.</summary>
+    [Fact]
+    public async Task ShouldRejectOversizedBodyGivenAValidJsonPrefix()
+    {
+        // Arrange
+        var client = await StartAsync(app => app.MapPortiaPost<HttpOptionalBody, string>("/bounded-json"),
+            services => services.Configure<PortiaHttpOptions>(options => options.MaxJsonBodyBytes = 32));
+        var payload = Encoding.UTF8.GetBytes("""{"value":"bound"}""" + new string(' ', 128));
+        using var content = new UnknownLengthContent(payload);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        var ct = TestContext.Current.CancellationToken;
+
+        // Act
+        using var response = await client.PostAsync("/bounded-json", content, ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+    }
+
     // Emulates Kestrel: the transport itself throws a 413 BadHttpRequestException once the received
     // body exceeds IHttpMaxRequestBodySizeFeature, before the excess bytes reach any wrapping stream.
     static void UseServerEnforcedBodyLimit(IEndpointRouteBuilder app, long? maximum) =>

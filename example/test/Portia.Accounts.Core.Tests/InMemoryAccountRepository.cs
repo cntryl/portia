@@ -1,7 +1,12 @@
+using System;
+
 namespace Portia.Accounts.Core.Tests;
 
-sealed class InMemoryAccountRepository(TenantId servedTenant, AccountReadModel? initial)
-    : InMemoryProjectionStore, IAccountReadRepository, IAccountProjectionRepository, IFreshness<AccountLookup, AccountReadModel?>
+sealed class InMemoryAccountRepository(
+    TenantId servedTenant,
+    AccountReadModel? initial,
+    Func<CancellationToken, ValueTask<Result<ProjectionObservation<AccountReadModel?>>>>? readFreshness = null
+) : InMemoryProjectionStore, IAccountReadRepository, IAccountProjectionRepository
 {
     readonly Dictionary<Uuid, AccountReadModel> _accounts = initial is null
         ? []
@@ -15,30 +20,70 @@ sealed class InMemoryAccountRepository(TenantId servedTenant, AccountReadModel? 
             ? balance
             : RequestError.NotFound("The account was not found."));
 
-    public ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ObserveAsync(AccountLookup query, CancellationToken ct = default) =>
+    public ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ReadWithFreshnessAsync(TenantId tenant, Uuid accountId, CancellationToken ct) =>
+        readFreshness?.Invoke(ct) ??
         ValueTask.FromResult<Result<ProjectionObservation<AccountReadModel?>>>(RequestError.Unavailable("This test has no source progress reader."));
 
     public ValueTask<(AccountReadModel? Balance, AccountProjectionHistory? History)> GetForUpdateAsync(
         Uuid accountId,
         CancellationToken ct
-    ) =>
-        ValueTask.FromResult((_accounts.GetValueOrDefault(accountId), _history.GetValueOrDefault(accountId)));
+    ) => ValueTask.FromResult(ReadForUpdate(PendingWrites(), accountId));
 
     public ValueTask SaveAsync(AccountReadModel account, AccountProjectionHistory history, CancellationToken ct)
     {
-        Writes.Add((account.AccountId, history.Latest));
-        _accounts[account.AccountId] = account;
-        _history[account.AccountId] = history;
+        var id = account.AccountId;
+        var pending = PendingWrites();
+        AccountReadModel? previousAccount = null;
+        AccountProjectionHistory? previousHistory = null;
+        var previousWriteCount = 0;
+
+        StageWrite(
+            () =>
+            {
+                previousAccount = _accounts.GetValueOrDefault(id);
+                previousHistory = _history.GetValueOrDefault(id);
+                previousWriteCount = Writes.Count;
+                _accounts[id] = account;
+                _history[id] = history;
+                Writes.Add((id, history.Latest));
+            },
+            () =>
+            {
+                if (previousAccount is null)
+                {
+                    _ = _accounts.Remove(id);
+                }
+                else
+                {
+                    _accounts[id] = previousAccount;
+                }
+
+                if (previousHistory is null)
+                {
+                    _ = _history.Remove(id);
+                }
+                else
+                {
+                    _history[id] = previousHistory;
+                }
+
+                if (Writes.Count > previousWriteCount)
+                    Writes.RemoveAt(previousWriteCount);
+            });
+        pending[id] = new AccountProjectionEntry(account, history);
         return ValueTask.CompletedTask;
     }
 
     public ValueTask<Dictionary<Uuid, AccountProjectionEntry>> LoadBatchAsync(IReadOnlySet<Uuid> accountIds, CancellationToken ct)
     {
+        var pending = PendingWrites();
         var loaded = new Dictionary<Uuid, AccountProjectionEntry>();
 
         foreach (var id in accountIds)
         {
-            if (_accounts.TryGetValue(id, out var balance) && _history.TryGetValue(id, out var history))
+            var (balance, history) = ReadForUpdate(pending, id);
+
+            if (balance is not null && history is not null)
                 loaded.Add(id, new AccountProjectionEntry(balance, history));
         }
 
@@ -50,4 +95,17 @@ sealed class InMemoryAccountRepository(TenantId servedTenant, AccountReadModel? 
         foreach (var entry in updates)
             await SaveAsync(entry.Balance, entry.History, ct);
     }
+
+    Dictionary<Uuid, AccountProjectionEntry> PendingWrites() =>
+        GetBatchState(static () => new Dictionary<Uuid, AccountProjectionEntry>());
+
+    (AccountReadModel? Balance, AccountProjectionHistory? History) ReadForUpdate(
+        Dictionary<Uuid, AccountProjectionEntry> pending,
+        Uuid id
+    ) => pending.TryGetValue(id, out var entry)
+        ? (entry.Balance, entry.History)
+        : ReadCommitted(id);
+
+    internal (AccountReadModel? Balance, AccountProjectionHistory? History) ReadCommitted(Uuid accountId) =>
+        (_accounts.GetValueOrDefault(accountId), _history.GetValueOrDefault(accountId));
 }

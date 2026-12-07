@@ -6,6 +6,7 @@ using System.Text.Json.Serialization.Metadata;
 using Cntryl.Portia;
 using Cntryl.Portia.Testing;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using PortiaSmoke.Contracts;
 using PortiaSmoke.ExternalContracts;
 
 var generatedCatalog = new DomainEventTypeCatalog().AddPortiaGeneratedDomainEvents();
@@ -17,13 +18,11 @@ if (!generatedCatalog.TryResolve("smoke.catalog.changed", 1, out var catalogEven
 
 var scenario = new ProjectorScenario().Given(new SmokeCatalogChanged(), new SmokeCatalogConfirmed());
 var source = EventStreamPattern.ForPattern("smoke", "catalog");
-var smokeProjector = new SmokeProjector();
+var smokeStore = new SmokeProjectionStore();
 void AddSmokeProjection(PortiaBuilder portia)
 {
-    _ = portia.Services.AddSingleton<IProjectionStore>(new InMemoryProjectionStore());
-    _ = portia.Services.AddSingleton(smokeProjector);
-    _ = portia.AddProjector<SmokeProjector, IProjectionStore>("SmokeProjector", source,
-        static (_, provider) => provider.GetRequiredService<SmokeProjector>());
+    _ = portia.Services.AddSingleton(smokeStore);
+    _ = portia.AddProjector<SmokeProjector, SmokeProjectionStore>("SmokeProjector", source);
 }
 
 var builder = WebApplication.CreateSlimBuilder(args);
@@ -59,7 +58,6 @@ _ = portia.ConfigureJson(options =>
             : type == typeof(SmokeCount) ? typeof(int) : null;
     })
     .AddRequestHandler<SmokeRequestHandler>()
-    .AddRequestHandler<SmokeExternalHandler>()
     .AddRequestHandler<SmokeUploadHandler>()
     .AddRequestHandler<SmokeBindingHandler>()
     .AddRequestHandler<SmokeQuoteHandler>()
@@ -68,8 +66,14 @@ _ = portia.ConfigureJson(options =>
     .AddRequestHandler<SmokeArchiveHandler>()
     .AddRequestHandler<SmokeCreateHandler>()
     .AddRequestHandler<SmokeReplaceHandler>()
-    .AddRequestPipelineBehavior<SmokeRequestBehavior>()
-    .AddRequestGuard<SmokeRequestGuard>();
+    .AddRequestPipelineBehavior<SmokeRequestBehavior>();
+AddHandler<SmokeExternalHandler>(portia);
+Func<PortiaBuilder> addGuard = portia.AddRequestGuard<SmokeRequestGuard>;
+_ = addGuard();
+
+static void AddHandler<T>(PortiaBuilder portia) where T : class =>
+    _ = portia.AddRequestHandler<T>();
+
 _ = builder.Services.AddCors(options => options.AddPolicy("smoke", policy => policy.WithOrigins("https://trusted.example")));
 var app = builder.Build();
 var labels = app.Services.GetRequiredKeyedService<LocalReadCache<string, string>>("native.reference-data");
@@ -91,9 +95,23 @@ using (var scope = app.Services.CreateScope())
 
     await scenario.RunAsync<SmokeProjector>(AddSmokeProjection);
 
-    if (scope.ServiceProvider.GetRequiredService<SmokeProjector>().Events != "OC")
-        throw new InvalidOperationException("Native typed dispatch lost event order.");
+    var checkpoint = await smokeStore.LoadCheckpointAsync(new CheckpointIdentity(projector.Name, source));
+
+    if (smokeStore.Events != "OC" || checkpoint == ProjectionCheckpoint.Start)
+        throw new InvalidOperationException("The native projector did not commit the ordered events and checkpoint.");
 }
+
+List<string> smokeEffects = [];
+await new ReactorScenario().Given(new SmokeCatalogChanged(), new SmokeCatalogChanged(), new SmokeCatalogConfirmed())
+    .RunAsync<SmokeReactor>(builder =>
+    {
+        _ = builder.Services.AddSingleton(smokeEffects);
+        _ = builder.AddReactor<SmokeReactor>("SmokeReactor", source);
+    });
+
+if (!smokeEffects.SequenceEqual(["changed:2", "confirmed"]))
+    throw new InvalidOperationException("The native reactor did not deliver batch and single handlers in source order.");
+
 _ = app.UseCors("smoke");
 _ = app.MapPortiaProbes();
 _ = app.MapPortiaOpenApi();
@@ -726,27 +744,48 @@ sealed class SmokeBindingHandler : IRequestHandler<SmokeBinding, string>
         ValueTask.FromResult(Result<string>.Success($"{context.Request.A},{context.Request.B}"));
 }
 
-sealed record SmokeExternalRequest : IRequest<App_A.FirstPayload>, IReadOnlyRequest;
-
-sealed class SmokeExternalHandler : IRequestHandler<SmokeExternalRequest, App_A.FirstPayload>
-{
-    public ValueTask<Result<App_A.FirstPayload>> HandleAsync(IRequestContext<SmokeExternalRequest> context, CancellationToken ct) =>
-        ValueTask.FromResult(Result<App_A.FirstPayload>.Success(new App_A.FirstPayload("external")));
-}
-
-sealed class SmokeProjector : IProjectorHandler<SmokeCatalogChanged>, IProjectorHandler<SmokeCatalogConfirmed>
+sealed class SmokeProjectionStore : InMemoryProjectionStore
 {
     public string Events { get; private set; } = "";
 
+    public void Append(string marker)
+    {
+        var previous = Events;
+        StageWrite(() => Events += marker, () => Events = previous);
+    }
+}
+
+sealed class SmokeProjector(SmokeProjectionStore store)
+    : IProjectorHandler<SmokeCatalogChanged>, IProjectorHandler<SmokeCatalogConfirmed>
+{
     public ValueTask<Result> HandleAsync(IProjectorContext<SmokeCatalogChanged> context, CancellationToken ct)
     {
-        Events += "O";
+        store.Append("O");
         return ValueTask.FromResult(Result.Success);
     }
 
     public ValueTask<Result> HandleAsync(IProjectorContext<SmokeCatalogConfirmed> context, CancellationToken ct)
     {
-        Events += "C";
+        store.Append("C");
+        return ValueTask.FromResult(Result.Success);
+    }
+}
+
+sealed class SmokeReactor(List<string> effects)
+    : IBatchReactorHandler<SmokeCatalogChanged>, IReactorHandler<SmokeCatalogConfirmed>
+{
+    public ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<SmokeCatalogChanged>> contexts, CancellationToken ct)
+    {
+        effects.Add($"changed:{contexts.Count}");
+        return ValueTask.FromResult(Result.Success);
+    }
+
+    public ValueTask<Result> HandleAsync(IReactorContext<SmokeCatalogConfirmed> context, CancellationToken ct)
+    {
+        if (context.CreateEffectId("confirm") == default)
+            throw new InvalidOperationException("The native reactor did not receive its stable effect identity.");
+
+        effects.Add("confirmed");
         return ValueTask.FromResult(Result.Success);
     }
 }

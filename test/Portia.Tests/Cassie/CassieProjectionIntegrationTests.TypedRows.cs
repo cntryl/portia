@@ -334,7 +334,7 @@ public sealed partial class CassieProjectionIntegrationTests
         internal ValueTask<Result<VersionedTypedRow?>> FindAsync(Guid account, CancellationToken ct) =>
             ReadVersionedRowAsync(_table, account, ct);
 
-        internal ValueTask<Result<CassieProjectionSnapshot<VersionedTypedRow>>> SnapshotAsync(Guid account, CancellationToken ct) =>
+        internal ValueTask<Result<ProjectionSnapshot<VersionedTypedRow?>>> SnapshotAsync(Guid account, CancellationToken ct) =>
             ReadVersionedSnapshotAsync(_table, account, ct);
 
         internal ValueTask<Result<CassieProjectionPage<VersionedTypedRow>>> PageAsync(string? cursor, CancellationToken ct) =>

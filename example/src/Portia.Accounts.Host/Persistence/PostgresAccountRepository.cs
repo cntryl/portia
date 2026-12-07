@@ -53,7 +53,7 @@ public sealed class PostgresAccountRepository(DbDataSource source)
     }
 
     /// <summary>Reads the account and its checkpoint from one committed projection snapshot.</summary>
-    public async ValueTask<Result<AccountProjectionSnapshot>> ReadAsync(
+    public async ValueTask<Result<ProjectionSnapshot<AccountProjectionEntry?>>> ReadAsync(
         CheckpointIdentity identity,
         Uuid account,
         CancellationToken ct
@@ -73,10 +73,18 @@ public sealed class PostgresAccountRepository(DbDataSource source)
             await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
             _ = await reader.ReadAsync(ct).ConfigureAwait(false);
             var checkpoint = reader.IsDBNull(0) ? ProjectionCheckpoint.Start : Decode(reader.GetValue(0));
-            var balance = reader.IsDBNull(1) ? null : new AccountReadModel(account, reader.GetDecimal(1));
             var proof = reader.IsDBNull(2) ? null : DecodeSource(reader.GetString(2));
+
+            if (reader.IsDBNull(1))
+                return new ProjectionSnapshot<AccountProjectionEntry?>(null, identity, checkpoint, proof);
+
             var history = reader.IsDBNull(3) ? null : DecodeHistory(reader.GetString(3));
-            return new AccountProjectionSnapshot(checkpoint, balance, proof, history);
+
+            if (history is null)
+                return RequestError.Unavailable("The balance projection is missing account history.");
+
+            var entry = new AccountProjectionEntry(new AccountReadModel(account, reader.GetDecimal(1)), history);
+            return new ProjectionSnapshot<AccountProjectionEntry?>(entry, identity, checkpoint, proof);
         }
         catch (Exception error) when (IsReadFailure(error))
         {

@@ -60,9 +60,9 @@ reservation and return its recorded outcome.
 | Either Inventory outcome | A reactor sends an Order command carrying the reservation ID. Order matches it to its pending reservation before transitioning. | `OrderConfirmed`, `OrderRejected`, or an explicit request for compensation or intervention. |
 | Compensation requested | A reactor asks the owning participant to reverse the effect and the Order consumes its recorded outcome. | Compensation completed or intervention required. |
 
-Use `IIdentifiedRequest` to carry the stable command ID in a typed request and `SendReactionAsync`
+Use `IIdentifiedRequest` to carry the stable command ID in a typed request and `SendAsync`
 to inherit the system actor and event causation. A step's ID can be derived from the business
-operation, participant, and action, or from `CreateEffectId` when a single source event defines the
+operation, participant, and action, or from `context.CreateEffectId` when a single source event defines the
 step. Keep one identity across alternate delivery and reconciliation paths. Each owner recognizes
 already committed outcomes from its own state. Return `Result.Success` after a participant has
 durably recorded an expected refusal so the next reactor can consume it. If a required write is

@@ -62,4 +62,9 @@ public sealed class ReactorContext<TEvent> : IReactorContext<TEvent>
 
     /// <inheritdoc />
     public DateTimeOffset StartedAt => _execution.StartedAt;
+
+    /// <inheritdoc />
+    public Uuid CreateEffectId(string effectName) => _execution is IReactorContext reaction
+        ? reaction.CreateEffectId(effectName)
+        : throw new InvalidOperationException("Effect IDs require a reactor execution.");
 }

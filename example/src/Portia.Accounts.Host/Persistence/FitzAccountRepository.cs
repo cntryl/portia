@@ -14,7 +14,7 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
     }
 
     /// <summary>Reads the account and its checkpoint from one committed projection snapshot.</summary>
-    public async ValueTask<Result<AccountProjectionSnapshot>> ReadAsync(
+    public async ValueTask<Result<ProjectionSnapshot<AccountProjectionEntry?>>> ReadAsync(
         CheckpointIdentity identity,
         Uuid account,
         CancellationToken ct
@@ -24,9 +24,9 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
         {
             await using var transaction = await BeginReadAsync(identity, ct).ConfigureAwait(false);
             var checkpoint = await ReadCheckpointAsync(transaction, identity, ct).ConfigureAwait(false);
-            var source = await ReadSourceAsync(transaction, checkpoint, ct).ConfigureAwait(false);
+            var source = await ReadSourceAsync(transaction, ct).ConfigureAwait(false);
             var entry = await ReadEntryAsync(transaction, account, ct).ConfigureAwait(false);
-            return new AccountProjectionSnapshot(checkpoint, entry?.Balance, source, entry?.History);
+            return new ProjectionSnapshot<AccountProjectionEntry?>(entry, identity, checkpoint, source);
         }
         catch (UnsupportedProjectionFormatException error)
         {
@@ -90,7 +90,10 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
         if (checkpoint != context.Checkpoint)
             throw new ProjectionConcurrencyException("The account projection checkpoint changed. Reload progress before replay.");
 
-        return await ReadSourceAsync(transaction, checkpoint, ct).ConfigureAwait(false);
+        var source = await ReadSourceAsync(transaction, ct).ConfigureAwait(false);
+        return source is null && checkpoint != ProjectionCheckpoint.Start
+            ? throw new UnsupportedProjectionFormatException()
+            : source;
     }
 
     /// <inheritdoc />
@@ -128,12 +131,12 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
     static ReadOnlySpan<byte> Format => "accounts-projection-v1\0"u8;
     static readonly byte[] SourceKey = "source"u8.ToArray();
 
-    static async ValueTask<DomainEventPosition?> ReadSourceAsync(IKvTransaction transaction, ProjectionCheckpoint checkpoint, CancellationToken ct)
+    static async ValueTask<DomainEventPosition?> ReadSourceAsync(IKvTransaction transaction, CancellationToken ct)
     {
         if (await transaction.GetAsync(SourceKey, ct).ConfigureAwait(false) is KvFound source)
             return Decode(source.Value, AccountsJsonContext.Default.DomainEventPosition);
 
-        return checkpoint == ProjectionCheckpoint.Start ? null : throw new UnsupportedProjectionFormatException();
+        return null;
     }
 
     static async ValueTask<AccountProjectionEntry?> ReadEntryAsync(IKvTransaction transaction, Uuid account, CancellationToken ct) =>

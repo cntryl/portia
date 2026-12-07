@@ -183,6 +183,7 @@ public sealed class RequestCatalogTests
         using var archived = await client.PostAsJsonAsync("/status", new CatalogChangeStatus("archived"), ct);
         using var published = await client.PostAsJsonAsync("/other/status", new CatalogChangeStatus("published"), ct);
         using var missing = await client.PostAsJsonAsync("/status", new CatalogChangeStatus("missing"), ct);
+        using var mismatched = await client.PostAsJsonAsync("/status", new CatalogChangeStatus("mismatch"), ct);
         using var unknown = await client.PostAsJsonAsync("/status", new CatalogChangeStatus("other"), ct);
 
         // Assert
@@ -198,10 +199,12 @@ public sealed class RequestCatalogTests
         Assert.Equal(HttpStatusCode.Forbidden, archived.StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, published.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, mismatched.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
-        Assert.Equal(["system", "account", "account"], trace.ResolvedScopes);
-        Assert.Equal(DeclaredPermissions("archived").Select(permission => (permission, "workspace"))
-            .Concat(DeclaredPermissions("published").Select(permission => (permission, "account-1"))), trace.Checks);
+        Assert.Equal(["system", "account", "account", "account"], trace.ResolvedScopes);
+        Assert.Equal(DeclaredPermissions("archived").Select(permission => (permission.Name, new RequestPermissionScope("system", "workspace")))
+            .Concat(DeclaredPermissions("published").Select(permission => (permission.Name, new RequestPermissionScope("account", "account-1")))),
+            trace.Checks);
         Assert.Equal(DeclaredPermissions("published"),
             CatalogStatusAuthorizer.Permissions.Select(new CatalogChangeStatus("published")));
         Assert.Null(CatalogStatusAuthorizer.Permissions.Select(new CatalogChangeStatus("other")));
@@ -215,6 +218,157 @@ public sealed class RequestCatalogTests
 
         static void MapStatus(IEndpointRouteBuilder routes, string name) =>
             routes.MapPortiaPost<CatalogChangeStatus>("/status").WithName(name);
+    }
+
+    /// <summary>Documentation and policy selection describe the stored scope without reading a card.</summary>
+    [Fact]
+    public async Task ShouldPublishRecordScopesGivenStaticDeclarations()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var request = new CatalogEditCard("card-1");
+        var trace = new CatalogCardTrace(null, grantEdit: true);
+        await using var app = CreateCardApp(trace);
+        await app.StartAsync(ct);
+        using var client = app.GetTestClient();
+
+        // Act
+        using var doc = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json", ct));
+        var catalog = app.CreatePortiaRequestCatalog();
+        var selected = CatalogCardAuthorizer.Permissions.Select(request);
+
+        // Assert
+        var authorization = doc.RootElement.GetProperty("paths").GetProperty("/cards/edit")
+            .GetProperty("post").GetProperty("x-authorization");
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(authorization.GetRawText()),
+            Entry(catalog, typeof(CatalogEditCard))["authorization"]));
+        var published = authorization.GetProperty("authorizerPermissions")[0].GetProperty("permissions");
+        Assert.NotNull(selected);
+        Assert.Equal("workspace", published[0].GetProperty("scope").GetString());
+        Assert.Equal(RequestPermissionCheck.ForRecord("cards:edit", "tenant", "site", "system"), selected[1]);
+        Assert.Equal(selected[1].Name, published[1].GetProperty("name").GetString());
+        Assert.True(published[1].GetProperty("scopeFromRecord").GetBoolean());
+        Assert.False(published[1].TryGetProperty("scope", out _));
+        Assert.Equal(["site", "system", "tenant"], selected[1].AllowedScopeKinds);
+        Assert.Equal(selected[1].AllowedScopeKinds,
+            published[1].GetProperty("allowedScopeKinds").EnumerateArray().Select(kind => kind.GetString()!));
+        Assert.Equal(0, trace.AuthorizersCreated);
+        Assert.Empty(trace.Lookups);
+        Assert.Empty(trace.Checks);
+    }
+
+    /// <summary>Portia checks the stored scope and requires each applicable grant before editing a card.</summary>
+    [Theory]
+    [InlineData("tenant", true, HttpStatusCode.NoContent, 4)]
+    [InlineData("site", true, HttpStatusCode.NoContent, 4)]
+    [InlineData("system", true, HttpStatusCode.Forbidden, 2)]
+    [InlineData("Tenant", true, HttpStatusCode.Forbidden, 2)]
+    [InlineData("site", false, HttpStatusCode.Forbidden, 3)]
+    [InlineData(null, true, HttpStatusCode.NotFound, 2)]
+    public async Task ShouldEnforcePermissionsGivenStoredCardScope(
+        string? storedKind,
+        bool grantEdit,
+        HttpStatusCode expectedStatus,
+        int expectedCheckCount
+    )
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        RequestPermissionScope? storedScope = storedKind is null ? null : new(storedKind, "owner-1");
+        var trace = new CatalogCardTrace(storedScope, grantEdit);
+        await using var app = CreateCardApp(trace);
+        await app.StartAsync(ct);
+        using var client = app.GetTestClient();
+
+        // Act
+        using var response = await client.PostAsJsonAsync("/cards/edit", new { card_id = "card-1" }, ct);
+
+        // Assert
+        Assert.Equal(expectedStatus, response.StatusCode);
+        Assert.Equal(["card-1"], trace.Lookups);
+        (string Permission, RequestPermissionScope Scope)[] checks =
+        [
+            ("workspace:access", new("workspace", "workspace-1")),
+            ("workspace:membership", new("workspace", "workspace-1")),
+            ("cards:edit", storedScope.GetValueOrDefault()),
+            ("cards:manage", storedScope.GetValueOrDefault())
+        ];
+        Assert.Equal(checks.Take(expectedCheckCount), trace.Checks);
+        Assert.Equal(2, trace.ChecksAtLookup);
+        Assert.Equal(expectedStatus == HttpStatusCode.NoContent ? 1 : 0, trace.Edits);
+    }
+
+    /// <summary>Even a fixed check declared after a record check can deny access before the lookup.</summary>
+    [Theory]
+    [InlineData("workspace:access", 1)]
+    [InlineData("workspace:membership", 2)]
+    public async Task ShouldSkipRecordLookupGivenDeniedFixedScope(string deniedPermission, int expectedCheckCount)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var trace = new CatalogCardTrace(null, grantEdit: true) { DeniedFixedPermission = deniedPermission };
+        await using var app = CreateCardApp(trace);
+        await app.StartAsync(ct);
+        using var client = app.GetTestClient();
+
+        // Act
+        using var response = await client.PostAsJsonAsync("/cards/edit", new { card_id = "card-1" }, ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(expectedCheckCount, trace.Checks.Count);
+        Assert.Equal(deniedPermission, trace.Checks[^1].Permission);
+        Assert.Empty(trace.Lookups);
+        Assert.Equal(0, trace.Edits);
+    }
+
+    /// <summary>The record scope declaration owns an immutable snapshot of valid kinds.</summary>
+    [Fact]
+    public void ShouldSnapshotRecordScopeKindsGivenMutableInput()
+    {
+        // Arrange
+        string[] kinds = ["tenant", "site"];
+
+        // Act
+        var permission = RequestPermissionCheck.ForRecord("cards:edit", kinds);
+        kinds[0] = "system";
+
+        // Assert
+        Assert.Null(permission.Scope);
+        Assert.Equal(["site", "tenant"], permission.AllowedScopeKinds);
+    }
+
+    /// <summary>Record scope checks require a nonempty set of distinct, nonblank kinds.</summary>
+    [Theory]
+    [MemberData(nameof(InvalidRecordScopeKinds))]
+    public void ShouldRejectRecordScopeKindsGivenInvalidSet(string[] kinds)
+    {
+        // Arrange
+        const string name = "cards:edit";
+
+        // Act
+        var error = Record.Exception(() => RequestPermissionCheck.ForRecord(name, kinds));
+
+        // Assert
+        Assert.Equal("allowedScopeKinds", Assert.IsType<ArgumentException>(error).ParamName);
+    }
+
+    /// <summary>Invalid sets of known scope kinds.</summary>
+    public static TheoryData<string[]> InvalidRecordScopeKinds =>
+        [new([]), new(["tenant", " "]), new(["tenant", "tenant"])];
+
+    static WebApplication CreateCardApp(CatalogCardTrace trace)
+    {
+        var builder = WebApplication.CreateBuilder();
+        _ = builder.WebHost.UseTestServer();
+        _ = builder.Services.AddSingleton(trace);
+        _ = builder.Services.AddSingleton<IScopedPermissionEvaluator, CatalogCardEvaluator>();
+        _ = builder.Services.AddPortia().AddHttp(options => options.OpenApi.IncludeRequestAuthorization = true)
+            .AddRequestHandler<CatalogEditCardHandler>().AddRequestAuthorizer<CatalogCardAuthorizer>();
+        var app = builder.Build();
+        _ = app.MapPortiaPost<CatalogEditCard>("/cards/edit");
+        _ = app.MapPortiaOpenApi();
+        return app;
     }
 
     static JsonNode Entry(JsonObject catalog, Type type) => catalog["requests"]!.AsArray()
@@ -308,15 +462,15 @@ sealed class CatalogPutAuthorizer :
     static RequestPermissionPolicy<CatalogInternalPut> IRequestPermissionAuthorizer<CatalogInternalPut>.Permissions { get; } =
         new(new RequestPermissionCheck("records:review", "system"));
 
-    public ValueTask<Result<string>> ResolveScopeAsync(
+    public ValueTask<Result<RequestPermissionScope>> ResolveScopeAsync(
         IRequestContext<CatalogPublicPut> context,
-        string scope,
+        string? scopeKind,
         CancellationToken ct
     ) => throw new InvalidOperationException("Metadata must not execute authorizers.");
 
-    public ValueTask<Result<string>> ResolveScopeAsync(
+    public ValueTask<Result<RequestPermissionScope>> ResolveScopeAsync(
         IRequestContext<CatalogInternalPut> context,
-        string scope,
+        string? scopeKind,
         CancellationToken ct
     ) => throw new InvalidOperationException("Metadata must not execute authorizers.");
 }
@@ -337,42 +491,120 @@ sealed class CatalogStatusAuthorizer(CatalogScopeTrace trace) : IRequestPermissi
             {
                 ["archived"] = [new("records:read", "system"), new("records:archive", "system")],
                 ["published"] = [new("records:publish", "account")],
-                ["missing"] = [new("records:publish", "account")]
+                ["missing"] = [new("records:publish", "account")],
+                ["mismatch"] = [new("records:publish", "account")]
             });
 
-    public ValueTask<Result<string>> ResolveScopeAsync(
+    public ValueTask<Result<RequestPermissionScope>> ResolveScopeAsync(
         IRequestContext<CatalogChangeStatus> context,
-        string scope,
+        string? scopeKind,
         CancellationToken ct
     )
     {
-        trace.ResolvedScopes.Add(scope);
+        var kind = scopeKind ?? throw new InvalidOperationException("Expected a fixed scope kind.");
+        trace.ResolvedScopes.Add(kind);
 
         if (context.Request.Status == "missing")
-            return ValueTask.FromResult<Result<string>>(RequestError.NotFound("The account does not exist."));
+            return ValueTask.FromResult<Result<RequestPermissionScope>>(RequestError.NotFound("The account does not exist."));
 
-        return ValueTask.FromResult<Result<string>>(scope == "system" ? "workspace" : "account-1");
+        if (context.Request.Status == "mismatch")
+            return ValueTask.FromResult<Result<RequestPermissionScope>>(new RequestPermissionScope("system", "workspace"));
+
+        return ValueTask.FromResult<Result<RequestPermissionScope>>(new RequestPermissionScope(kind,
+            kind == "system" ? "workspace" : "account-1"));
     }
 }
 
 sealed class CatalogScopeTrace
 {
     internal List<string> ResolvedScopes { get; } = [];
-    internal List<(RequestPermissionCheck Permission, string ScopeId)> Checks { get; } = [];
+    internal List<(string Permission, RequestPermissionScope Scope)> Checks { get; } = [];
 }
 
 sealed class CatalogScopedPermissionEvaluator(CatalogScopeTrace trace) : IScopedPermissionEvaluator
 {
     public ValueTask<Result> EvaluateAsync(
         ClaimsPrincipal actor,
-        RequestPermissionCheck permission,
-        string scopeId,
+        string permission,
+        RequestPermissionScope scope,
         CancellationToken ct
     )
     {
-        trace.Checks.Add((permission, scopeId));
-        return ValueTask.FromResult(permission is { Name: "records:archive", Scope: "system" }
+        trace.Checks.Add((permission, scope));
+        return ValueTask.FromResult(permission == "records:archive" && scope.Kind == "system"
             ? Result.Failure(RequestError.Forbidden("Archiving is blocked."))
+            : Result.Success);
+    }
+}
+
+sealed record CatalogEditCard(string CardId) : IRequest, IPublicRequest;
+
+sealed class CatalogEditCardHandler(CatalogCardTrace trace) : IRequestHandler<CatalogEditCard>
+{
+    public ValueTask<Result> HandleAsync(IRequestContext<CatalogEditCard> context, CancellationToken ct)
+    {
+        trace.Edits++;
+        return ValueTask.FromResult(Result.Success);
+    }
+}
+
+sealed class CatalogCardTrace(RequestPermissionScope? scope, bool grantEdit)
+{
+    internal int AuthorizersCreated { get; set; }
+    internal int Edits { get; set; }
+    internal int ChecksAtLookup { get; private set; }
+    internal bool GrantEdit { get; } = grantEdit;
+    internal string? DeniedFixedPermission { get; init; }
+    internal List<string> Lookups { get; } = [];
+    internal List<(string Permission, RequestPermissionScope Scope)> Checks { get; } = [];
+
+    internal Result<RequestPermissionScope> ReadCardScope(string cardId)
+    {
+        ChecksAtLookup = Checks.Count;
+        Lookups.Add(cardId);
+        return cardId == "card-1" && scope is { } stored
+            ? stored
+            : RequestError.NotFound("Card not found.");
+    }
+}
+
+sealed class CatalogCardAuthorizer : IRequestPermissionAuthorizer<CatalogEditCard>
+{
+    readonly CatalogCardTrace _trace;
+
+    public CatalogCardAuthorizer(CatalogCardTrace trace)
+    {
+        trace.AuthorizersCreated++;
+        _trace = trace;
+    }
+
+    public static RequestPermissionPolicy<CatalogEditCard> Permissions { get; } =
+        new(new RequestPermissionCheck("workspace:access", "workspace"),
+            RequestPermissionCheck.ForRecord("cards:edit", "system", "tenant", "site"),
+            new RequestPermissionCheck("workspace:membership", "workspace"),
+            RequestPermissionCheck.ForRecord("cards:manage", "tenant", "site"));
+
+    public ValueTask<Result<RequestPermissionScope>> ResolveScopeAsync(
+        IRequestContext<CatalogEditCard> context,
+        string? scopeKind,
+        CancellationToken ct
+    ) => ValueTask.FromResult<Result<RequestPermissionScope>>(scopeKind is null
+        ? _trace.ReadCardScope(context.Request.CardId)
+        : new RequestPermissionScope(scopeKind, "workspace-1"));
+}
+
+sealed class CatalogCardEvaluator(CatalogCardTrace trace) : IScopedPermissionEvaluator
+{
+    public ValueTask<Result> EvaluateAsync(
+        ClaimsPrincipal actor,
+        string permission,
+        RequestPermissionScope scope,
+        CancellationToken ct
+    )
+    {
+        trace.Checks.Add((permission, scope));
+        return ValueTask.FromResult(permission == trace.DeniedFixedPermission || permission == "cards:edit" && !trace.GrantEdit
+            ? Result.Failure(RequestError.Forbidden("Editing is blocked."))
             : Result.Success);
     }
 }

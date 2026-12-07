@@ -43,36 +43,89 @@ TAuthorizer> : RequestAuthorizerRegistration
             return RequestError.Validation($"Unsupported value for the '{_policy.Selector}' authorization selector.");
         }
 
-        var evaluator = services.GetRequiredService<IScopedPermissionEvaluator>();
         var authorizer = services.GetRequiredService<TAuthorizer>();
         var typedContext = (IRequestContext<TRequest>)context;
-        Dictionary<string, string>? scopes = permissions.Count > 1 ? new(StringComparer.Ordinal) : null;
+        IScopedPermissionEvaluator? evaluator = null;
+        var firstRecordCheck = permissions.Count;
+        // Keep the first fixed scope inline and cache additional kinds only when another check can reuse them.
+        RequestPermissionScope firstFixedScope = default;
+        Dictionary<string, RequestPermissionScope>? additionalFixedScopes = null;
 
-        foreach (var permission in permissions)
+        for (var i = 0; i < permissions.Count; i++)
         {
-            ct.ThrowIfCancellationRequested();
+            var permission = permissions[i];
+            var scopeKind = permission.Scope;
+            RequestPermissionScope scope;
 
-            if (scopes is null || !scopes.TryGetValue(permission.Scope, out var scopeId))
+            if (scopeKind is null)
             {
-                var resolved = await authorizer.ResolveScopeAsync(typedContext, permission.Scope, ct).ConfigureAwait(false);
-                RequestResults.Validate(resolved, typeof(TAuthorizer), "permission scope resolver");
+                if (firstRecordCheck == permissions.Count)
+                    firstRecordCheck = i;
+
+                continue;
+            }
+
+            if (scopeKind == firstFixedScope.Kind)
+            {
+                scope = firstFixedScope;
+            }
+            else if (additionalFixedScopes is null || !additionalFixedScopes.TryGetValue(scopeKind, out scope))
+            {
+                ct.ThrowIfCancellationRequested();
+                var resolved = ValidateScope(
+                    await authorizer.ResolveScopeAsync(typedContext, scopeKind, ct).ConfigureAwait(false), scopeKind);
 
                 if (!resolved.IsSuccess)
                     return resolved.Error;
 
-                scopeId = resolved.Value;
+                scope = resolved.Value;
 
-                if (string.IsNullOrWhiteSpace(scopeId))
-                {
-                    throw new InvalidOperationException(
-                        $"Authorizer '{typeof(TAuthorizer)}' resolved a blank identity for scope '{permission.Scope}'.");
-                }
-
-                scopes?.Add(permission.Scope, scopeId);
+                if (firstFixedScope.Kind is null)
+                    firstFixedScope = scope;
+                else if (i + 1 < permissions.Count)
+                    (additionalFixedScopes ??= []).Add(scopeKind, scope);
             }
 
             ct.ThrowIfCancellationRequested();
-            var result = await evaluator.EvaluateAsync(context.Actor, permission, scopeId, ct).ConfigureAwait(false);
+            evaluator ??= services.GetRequiredService<IScopedPermissionEvaluator>();
+            var result = await evaluator.EvaluateAsync(context.Actor, permission.Name, scope, ct).ConfigureAwait(false);
+            RequestResults.Validate(result, evaluator.GetType(), "scoped permission evaluator");
+
+            if (!result.IsSuccess)
+                return result;
+        }
+
+        if (firstRecordCheck == permissions.Count)
+            return Result.Success;
+
+        // Every fixed gate has passed. Resolve the record once and validate all of its kind constraints before evaluating grants.
+        ct.ThrowIfCancellationRequested();
+        var record = ValidateScope(await authorizer.ResolveScopeAsync(typedContext, null, ct).ConfigureAwait(false), null);
+
+        if (!record.IsSuccess)
+            return record.Error;
+
+        var recordScope = record.Value;
+
+        for (var i = firstRecordCheck; i < permissions.Count; i++)
+        {
+            var permission = permissions[i];
+
+            if (permission.Scope is null && !AllowsKind(permission.AllowedScopeKinds, recordScope.Kind))
+                return ScopeKindForbidden();
+        }
+
+        evaluator ??= services.GetRequiredService<IScopedPermissionEvaluator>();
+
+        for (var i = firstRecordCheck; i < permissions.Count; i++)
+        {
+            var permission = permissions[i];
+
+            if (permission.Scope is not null)
+                continue;
+
+            ct.ThrowIfCancellationRequested();
+            var result = await evaluator.EvaluateAsync(context.Actor, permission.Name, recordScope, ct).ConfigureAwait(false);
             RequestResults.Validate(result, evaluator.GetType(), "scoped permission evaluator");
 
             if (!result.IsSuccess)
@@ -80,6 +133,38 @@ TAuthorizer> : RequestAuthorizerRegistration
         }
 
         return Result.Success;
+    }
+
+    static Result<RequestPermissionScope> ValidateScope(
+        Result<RequestPermissionScope> resolved,
+        string? scopeKind
+    )
+    {
+        RequestResults.Validate(resolved, typeof(TAuthorizer), "permission scope resolver");
+
+        if (!resolved.IsSuccess)
+            return resolved;
+
+        var scope = resolved.Value;
+
+        if (string.IsNullOrWhiteSpace(scope.Kind) || string.IsNullOrWhiteSpace(scope.Id))
+            throw new InvalidOperationException($"Authorizer '{typeof(TAuthorizer)}' resolved a blank scope kind or identity.");
+
+        return scopeKind is null || scopeKind == scope.Kind ? resolved : ScopeKindForbidden();
+    }
+
+    static RequestError ScopeKindForbidden() =>
+        RequestError.Forbidden("The resolved scope kind is outside the authorization policy.");
+
+    static bool AllowsKind(IReadOnlyList<string> kinds, string resolvedKind)
+    {
+        for (var i = 0; i < kinds.Count; i++)
+        {
+            if (kinds[i] == resolvedKind)
+                return true;
+        }
+
+        return false;
     }
 
     internal override JsonObject DescribePermissions()
@@ -100,7 +185,26 @@ TAuthorizer> : RequestAuthorizerRegistration
         var declarations = new JsonArray();
 
         foreach (var permission in permissions)
-            declarations.Add((JsonNode)new JsonObject { ["name"] = permission.Name, ["scope"] = permission.Scope });
+        {
+            var declaration = new JsonObject { ["name"] = permission.Name };
+
+            if (permission.Scope is { } scope)
+            {
+                declaration.Add("scope", scope);
+            }
+            else
+            {
+                var kinds = new JsonArray();
+
+                foreach (var kind in permission.AllowedScopeKinds)
+                    kinds.Add((JsonNode?)kind);
+
+                declaration.Add("scopeFromRecord", true);
+                declaration.Add("allowedScopeKinds", kinds);
+            }
+
+            declarations.Add((JsonNode)declaration);
+        }
 
         return declarations;
     }

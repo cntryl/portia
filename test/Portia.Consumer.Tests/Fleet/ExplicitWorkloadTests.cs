@@ -15,7 +15,7 @@ public sealed class ExplicitWorkloadTests
 
         // Act
         var error = Record.Exception(() => portia.AddProjector<FirstProjector, InMemoryProjectionStore>("orders",
-            ConsumerStreams.AccountsPattern, static (_, provider) => provider.GetRequiredService<FirstProjector>()));
+            ConsumerStreams.AccountsPattern));
 
         // Assert
         Assert.Contains("WorkloadScope", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);

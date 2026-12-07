@@ -47,9 +47,11 @@ delivery gates are recorded in [platform vision](platform-vision.md).
 A reaction may dispatch a command or invoke an integration gateway directly. Commands are the
 best fit for reusable application behavior that benefits from Portia's request handler and
 authorization pipeline. Direct calls are the better fit for effects inherently caused by the
-event. `SendReactionAsync` preserves causal context and returns the command outcome for the reactor to
-return. Portia retains failed outcomes, applies bounded retries to transient failures, and faults
-immediately on permanent failures.
+event. Send the command with its reaction context to preserve causation. Forward the command
+result when that outcome completes the reaction's required work. A recorded refusal can instead
+require a follow-up command to reject or compensate the parent operation. Return processing
+success after the required outcome is durable. Portia applies bounded retries to transient
+processing failures and faults immediately on permanent failures.
 
 Reactor processing is at least once by design. Effects run before the checkpoint commits, so a
 worker interruption in that window can replay effects that already completed. The operational

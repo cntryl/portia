@@ -7,22 +7,19 @@ public sealed class ReactorRegistration : IWorkloadDescriptor
 {
     readonly Func<IServiceProvider, Reactor> _resolve;
     readonly EventStreamPattern? _source;
-    readonly Type? _eventType;
-    readonly Action<IServiceCollection>? _registerHandler;
+    readonly Action<IServiceCollection>? _registerAdapter;
 
     ReactorRegistration(
         Type reactorType,
         Func<IServiceProvider, Reactor> resolve,
         EventStreamPattern? source = null,
-        Type? eventType = null,
-        Action<IServiceCollection>? registerHandler = null
+        Action<IServiceCollection>? registerAdapter = null
     )
     {
         ReactorType = reactorType;
         _resolve = resolve;
         _source = source;
-        _eventType = eventType;
-        _registerHandler = registerHandler;
+        _registerAdapter = registerAdapter;
     }
 
     /// <summary>Gets the concrete reactor type.</summary>
@@ -30,10 +27,10 @@ public sealed class ReactorRegistration : IWorkloadDescriptor
 
     Type IWorkloadDescriptor.ComponentType => ReactorType;
 
-    internal string? TypedSubscription { get; private init; }
+    internal IReadOnlyList<string>? Subscriptions { get; private init; }
 
     bool IWorkloadDescriptor.Matches(IWorkloadDescriptor other) =>
-        other is ReactorRegistration registration && _source == registration._source && _eventType == registration._eventType;
+        other is ReactorRegistration registration && _source == registration._source;
 
     // Reaction effects are not transactional with progress, so a reactor has no separate
     // generation to build into; a rebuild would re-fire every effect.
@@ -43,7 +40,7 @@ public sealed class ReactorRegistration : IWorkloadDescriptor
     void IWorkloadDescriptor.Register(IServiceCollection services)
     {
         _ = services.AddSingleton(this);
-        _registerHandler?.Invoke(services);
+        _registerAdapter?.Invoke(services);
     }
 
     void IWorkloadDescriptor.Bind(IServiceProvider services, WorkloadIdentity identity, string? componentName)
@@ -117,34 +114,14 @@ public sealed class ReactorRegistration : IWorkloadDescriptor
     public static ReactorRegistration Create<TReactor>() where TReactor : Reactor => new(
         typeof(TReactor), static services => services.GetRequiredService<TReactor>());
 
-    internal static ReactorRegistration Create<THandler, TEvent>(EventStreamPattern source)
-        where THandler : class, IReactorHandler<TEvent>
-        where TEvent : DomainEvent
-    {
-        return new ReactorRegistration(typeof(THandler),
-            static services => services.GetRequiredService<HandlerReactor<THandler, TEvent>>(), source, typeof(TEvent),
-            services => services.AddScoped(provider => new HandlerReactor<THandler, TEvent>(
-                provider.GetRequiredService<THandler>(), provider.GetRequiredService<IProjectionCheckpointStore>(), source)))
+    internal static ReactorRegistration Create<TReactor>(string name, EventStreamPattern source)
+        where TReactor : class, IReactor =>
+        new(typeof(TReactor), static services => services.GetRequiredService<ScopedReactor<TReactor>>().Reactor, source,
+            services => services.AddScoped(provider => new ScopedReactor<TReactor>(ReactorDispatch<TReactor>.Create(
+                provider.GetRequiredService<TReactor>(), provider.GetRequiredService<IProjectionCheckpointStore>(), name, source))))
         {
-            TypedSubscription = HandlerReactor<THandler, TEvent>.Subscription
+            Subscriptions = ReactorDispatch<TReactor>.Subscriptions
         };
-    }
 
-    sealed class HandlerReactor<THandler, TEvent>(THandler handler, IProjectionCheckpointStore checkpoints,
-        EventStreamPattern source) : Reactor(checkpoints, source)
-        where THandler : class, IReactorHandler<TEvent>
-        where TEvent : DomainEvent
-    {
-        internal static string Subscription { get; } = $"Cntryl.Portia.IReactorHandler<{typeof(TEvent).FullName ?? typeof(TEvent).Name}>";
-
-        internal override Type ComponentType => typeof(THandler);
-
-        protected override ValueTask<Result> ReactToEventAsync(
-            DomainEventRecord record,
-            IExecutionContext context,
-            CancellationToken ct
-        ) => record.Event is TEvent trigger
-            ? ProcessingObservation.InvokeAsync(Subscription, handler, new ReactorContext<TEvent>(trigger, record, context), ct)
-            : ValueTask.FromResult(Result.Success);
-    }
+    sealed record ScopedReactor<T>(Reactor Reactor);
 }

@@ -196,6 +196,39 @@ public sealed class GeneratorCacheModelTests
     }
 
     [Fact]
+    public void ShouldCacheEventDiscriminatorDiagnosticsGivenAnUnrelatedBodyEdit()
+    {
+        // Arrange
+        const string source = """
+            using Cntryl.Portia;
+            [Discriminator("cache.same", 1)] public sealed record First : DomainEvent;
+            [Discriminator("cache.same", 1)] public sealed record Second : DomainEvent;
+            """;
+        var ct = TestContext.Current.CancellationToken;
+        var options = new CSharpParseOptions(LanguageVersion.Preview);
+        var edit = CSharpSyntaxTree.ParseText("static class Edit { static int Value() => 0; }", options,
+            "Edit.cs", cancellationToken: ct);
+        var compilation = CSharpCompilation.Create("EventCatalogCache",
+            [CSharpSyntaxTree.ParseText(source, options, "Events.cs", cancellationToken: ct), edit],
+            References(), new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        GeneratorDriver baseline = CSharpGeneratorDriver.Create(
+            [new DomainEventCatalogGenerator().AsSourceGenerator()], parseOptions: options,
+            driverOptions: new GeneratorDriverOptions(default, true));
+        baseline = baseline.RunGenerators(compilation, ct);
+        var updated = edit.WithChangedText(SourceText.From("static class Edit { static int Value() => 1; }"));
+
+        // Act
+        var result = baseline.RunGenerators(compilation.ReplaceSyntaxTree(edit, updated), ct).GetRunResult();
+
+        // Assert
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == "PORTIA023");
+        var steps = result.Results.Single().TrackedSteps["PortiaEventDiscriminatorDiagnostics"];
+        Assert.NotEmpty(steps);
+        Assert.All(steps.SelectMany(step => step.Outputs), output =>
+            Assert.Equal(IncrementalStepRunReason.Cached, output.Reason));
+    }
+
+    [Fact]
     public void ShouldKeepPortableGeneratorModelsCachedGivenChangedSuppressionState()
     {
         // Arrange

@@ -63,8 +63,9 @@ public sealed partial class ComponentPracticeAnalyzer
             var ct = context.CancellationToken;
             var model = context.SemanticModel;
 
-            if (name?.Identifier.ValueText != "SendReactionAsync"
-                || model.GetSymbolInfo(invocation, ct).Symbol is not IMethodSymbol target || !IsReactionDispatch(target)
+            if (name?.Identifier.ValueText != "SendAsync"
+                || model.GetSymbolInfo(invocation, ct).Symbol is not IMethodSymbol target
+                || !IsReactionDispatch(target, invocation, model, ct)
                 || invocation.FirstAncestorOrSelf<TypeDeclarationSyntax>() is not { } declaration
                 || model.GetDeclaredSymbol(declaration, ct) is not { IsAbstract: false } reactor
                 || invocation.FirstAncestorOrSelf<MethodDeclarationSyntax>() is not { } method

@@ -99,13 +99,16 @@ public sealed class DomainEventCatalogGenerator : IIncrementalGenerator
             .Select(static (upcaster, _) => upcaster!)
             .Collect();
 
-        // An upcaster may serve an event a referenced feature assembly declares and handles itself, which no
-        // type syntax in this compilation mentions. Referenced assemblies are searched only for an upcaster
-        // whose name nothing in this compilation declares, so ordinary edits never walk them.
-        context.RegisterSourceOutput(
-            eventModels.Combine(referencedEventModels).Combine(upcasters).Combine(context.CompilationProvider),
-            static (sourceContext, pair) => GenerateDiagnostics(sourceContext,
-                pair.Left.Left.Left.AddRange(pair.Left.Left.Right), pair.Left.Right, pair.Right));
+        var declaredNames = eventModels.Combine(referencedEventModels)
+            .Select(static (input, _) => input.Left.AddRange(input.Right));
+        context.RegisterSourceOutput(declaredNames.WithTrackingName("PortiaEventDiscriminatorDiagnostics"),
+            static (output, models) => ReportDuplicateDiscriminators(output, models));
+
+        // Only unmatched upcasters need to ask referenced assemblies about unmentioned events.
+        var unmatched = upcasters.Combine(declaredNames)
+            .Select(static (input, _) => UnmatchedUpcasters(input.Left, input.Right));
+        context.RegisterSourceOutput(unmatched.Combine(context.CompilationProvider),
+            static (output, input) => ReportUnknownUpcasters(output, input.Left, input.Right));
         var assemblyIdentity = context.CompilationProvider.Select(static (compilation, _) =>
             compilation.Assembly.Identity.ToString());
         var files = eventRegistrations.Combine(assemblyIdentity).Combine(catalogCalls).SelectMany(static (input, ct) =>
@@ -196,30 +199,41 @@ public sealed class DomainEventCatalogGenerator : IIncrementalGenerator
         return names;
     }
 
-    static void GenerateDiagnostics(
+    static ImmutableArray<UpcasterModel> UnmatchedUpcasters(
+        ImmutableArray<UpcasterModel> upcasters,
+        ImmutableArray<EventModel> events
+    )
+    {
+        if (upcasters.IsEmpty)
+            return [];
+
+        var names = new HashSet<string>(events.Select(model => model.Name), StringComparer.Ordinal);
+        return [.. upcasters.Where(upcaster => !names.Contains(upcaster.EventName))];
+    }
+
+    static void ReportUnknownUpcasters(
         SourceProductionContext context,
-        ImmutableArray<EventModel> events,
         ImmutableArray<UpcasterModel> upcasters,
         Compilation compilation
     )
     {
-        SortedSet<string>? referencedNames = null;
+        if (upcasters.IsEmpty)
+            return;
+
+        var referenced = ReferencedAssemblyEventNames(compilation, context.CancellationToken);
 
         foreach (var upcaster in upcasters)
         {
-            if (!events.Any(e => e.Name == upcaster.EventName)
-                && !(referencedNames ??= ReferencedAssemblyEventNames(compilation, context.CancellationToken))
-                    .Contains(upcaster.EventName))
+            if (!referenced.Contains(upcaster.EventName))
             {
                 context.ReportDiagnostic(Diagnostic.Create(
-                    UnknownUpcasterEventName,
-                    upcaster.Location.ToLocation(),
-                    upcaster.TypeName,
-                    upcaster.EventName));
+                    UnknownUpcasterEventName, upcaster.Location.ToLocation(), upcaster.TypeName, upcaster.EventName));
             }
         }
+    }
 
-
+    static void ReportDuplicateDiscriminators(SourceProductionContext context, ImmutableArray<EventModel> events)
+    {
         foreach (var group in events.GroupBy(ev => (ev.Name, ev.Version))
                      .Where(group => group.Select(ev => ev.TypeName).Distinct().Count() > 1))
         {

@@ -737,7 +737,6 @@ abstract Cntryl.Portia.RelationalProjectionStore.LockCheckpointAsync(System.Data
 abstract Cntryl.Portia.RelationalProjectionStore.ReadCheckpointAsync(System.Data.Common.DbConnection! connection, Cntryl.Portia.CheckpointIdentity! identity, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ProjectionCheckpoint>
 abstract Cntryl.Portia.RelationalProjectionStore.WriteCheckpointAsync(System.Data.Common.DbTransaction! transaction, Cntryl.Portia.CheckpointIdentity! identity, Cntryl.Portia.ProjectionCheckpoint checkpoint, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<bool>
 Cntryl.Portia.ProjectionFreshnessObserver
-Cntryl.Portia.ProjectionFreshnessObserver.ObserveAsync<TModel>(Cntryl.Portia.CheckpointIdentity! identity, TModel model, Cntryl.Portia.ProjectionCheckpoint checkpoint, Cntryl.Portia.DomainEventPosition? source, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ProjectionObservation<TModel>!>
 Cntryl.Portia.ProjectionFreshnessObserver.ProjectionFreshnessObserver(Cntryl.Portia.IDomainEventReader? reader = null, Cntryl.Portia.IDomainEventProgressReader? progressReader = null) -> void
 Cntryl.Portia.ProjectionRunOptions.Version.get -> long?
 Cntryl.Portia.ProjectionRunOptions.Version.init -> void

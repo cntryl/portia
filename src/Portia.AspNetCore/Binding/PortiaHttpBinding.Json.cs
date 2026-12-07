@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 
@@ -6,11 +5,6 @@ namespace Cntryl.Portia;
 
 public static partial class PortiaHttpBinding
 {
-    // Content-Length is the caller's claim, not a measurement. Sizing the buffer from it lets one
-    // small request reserve the whole configured maximum, so the hint is capped: an ordinary body
-    // still lands in a single allocation, and a dishonest header cannot reserve more than this.
-    const int MaximumInitialBodyBytes = 64 * 1024;
-    const int BodyChunkBytes = 16 * 1024;
     const string JsonMediaTypeRequired = "Request bodies must declare a JSON content type.";
 
     static readonly ReadOnlyMemory<byte> EmptyObjectUtf8 = "{}"u8.ToArray();
@@ -44,57 +38,40 @@ public static partial class PortiaHttpBinding
         if (context.Request.ContentLength > 0 && context.Request.ContentLength > maximum)
             throw new HttpPayloadTooLargeException();
 
-        var hint = Math.Min(Math.Min(context.Request.ContentLength ?? 0, maximum), MaximumInitialBodyBytes);
-        await using var buffer = new MemoryStream((int)hint);
-        var chunk = ArrayPool<byte>.Shared.Rent(BodyChunkBytes);
+        // The server owns the request stream. Parse directly through the body limit so the
+        // document uses System.Text.Json's pooled buffer without a second request-sized buffer.
+        var body = new LimitedRequestBodyStream(context.Request.Body, maximum);
 
         try
         {
-            while (true)
+            if (declaresJson)
             {
-                var read = await context.Request.Body.ReadAsync(chunk, ct).ConfigureAwait(false);
-
-                if (read == 0)
+                var json = GetJsonOptions(context);
+                return await JsonDocument.ParseAsync(body, new JsonDocumentOptions
                 {
-                    break;
-                }
-
-
-                if (buffer.Length + read > maximum)
-                {
-                    throw new HttpPayloadTooLargeException();
-                }
-
-                await buffer.WriteAsync(chunk.AsMemory(0, read), ct).ConfigureAwait(false);
+                    AllowTrailingCommas = json.AllowTrailingCommas,
+                    CommentHandling = json.ReadCommentHandling,
+                    MaxDepth = json.MaxDepth
+                }, ct).ConfigureAwait(false);
             }
+
+            // An unframed request without a media type can still contain a body.
+            await body.CopyToAsync(Stream.Null, ct).ConfigureAwait(false);
+
+            if (body.Position != 0)
+                throw new HttpUnsupportedMediaTypeException(JsonMediaTypeRequired);
+        }
+        catch (JsonException) when (body.Position == 0)
+        {
+            // The parser treats an empty stream as malformed. Binding applies its own empty-body rule.
         }
         catch (BadHttpRequestException ex) when (IsServerBodyLimit(ex))
         {
             throw new HttpPayloadTooLargeException();
         }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(chunk);
-        }
 
-
-        if (buffer.Length == 0)
-        {
-            return bodyRequired
-                ? throw new BadHttpRequestException("Missing required request body.")
-                : JsonDocument.Parse(EmptyObjectUtf8);
-        }
-
-        if (!declaresJson)
-            throw new HttpUnsupportedMediaTypeException(JsonMediaTypeRequired);
-
-        buffer.Position = 0;
-        var json = GetJsonOptions(context);
-        return await JsonDocument.ParseAsync(buffer, new JsonDocumentOptions
-        {
-            AllowTrailingCommas = json.AllowTrailingCommas,
-            CommentHandling = json.ReadCommentHandling,
-            MaxDepth = json.MaxDepth
-        }, ct).ConfigureAwait(false);
+        return bodyRequired
+            ? throw new BadHttpRequestException("Missing required request body.")
+            : JsonDocument.Parse(EmptyObjectUtf8);
     }
 }

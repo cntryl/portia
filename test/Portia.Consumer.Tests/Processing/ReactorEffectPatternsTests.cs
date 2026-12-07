@@ -184,7 +184,7 @@ public sealed class ReactorEffectPatternsTests
 
             if (outcome.Value == ReservationDecision.Refused)
             {
-                return await bus.SendReactionAsync(new RejectOrder(id), (IReactorContext)context, ct)
+                return await bus.SendAsync(new RejectOrder(id), context, ct)
                     .ConfigureAwait(false);
             }
 
@@ -268,8 +268,8 @@ public sealed class ReactorEffectPatternsTests
             CancellationToken ct
         )
         {
-            return await bus.SendReactionAsync(
-                new SendReceipt(record.Event.Metadata.AggregateId), (IReactorContext)context, ct).ConfigureAwait(false);
+            return await bus.SendAsync(
+                new SendReceipt(record.Event.Metadata.AggregateId), context, ct).ConfigureAwait(false);
         }
     }
 

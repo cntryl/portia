@@ -265,14 +265,14 @@ sealed partial class MixedSingleReactor(MixedReactionStore store)
 {
     public async ValueTask<Result> HandleAsync(IReactorContext<MixedMatched> context, CancellationToken ct)
     {
-        await store.EffectAsync(context, CreateEffectId(context, "benchmark-effect"), context.Trigger.Value, false, ct)
+        await store.EffectAsync(context, context.CreateEffectId("benchmark-effect"), context.Trigger.Value, false, ct)
             .ConfigureAwait(false);
         return Result.Success;
     }
 
     public async ValueTask<Result> HandleAsync(IReactorContext<MixedDerived> context, CancellationToken ct)
     {
-        await store.EffectAsync(context, CreateEffectId(context, "benchmark-effect"), context.Trigger.Value, true, ct)
+        await store.EffectAsync(context, context.CreateEffectId("benchmark-effect"), context.Trigger.Value, true, ct)
             .ConfigureAwait(false);
         return Result.Success;
     }
@@ -289,7 +289,7 @@ sealed partial class MixedBatchReactor(MixedReactionStore store)
     {
         foreach (var context in contexts)
         {
-            await store.EffectAsync(context, CreateEffectId(context, "benchmark-effect"), context.Trigger.Value, false,
+            await store.EffectAsync(context, context.CreateEffectId("benchmark-effect"), context.Trigger.Value, false,
                 ct);
         }
 
@@ -303,7 +303,7 @@ sealed partial class MixedBatchReactor(MixedReactionStore store)
     {
         foreach (var context in contexts)
         {
-            await store.EffectAsync(context, CreateEffectId(context, "benchmark-effect"), context.Trigger.Value, true,
+            await store.EffectAsync(context, context.CreateEffectId("benchmark-effect"), context.Trigger.Value, true,
                 ct);
         }
 

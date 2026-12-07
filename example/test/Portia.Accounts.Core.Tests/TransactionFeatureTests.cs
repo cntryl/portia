@@ -101,14 +101,14 @@ public sealed class TransactionFeatureTests
         balance.Read = async token =>
         {
             var model = (await app.SendAsync(new GetAccount(Tenant, account), RequestActor.System, token)).Value;
-            var snapshot = await observer.ObserveAsync<AccountReadModel?>(identity, model, checkpoint,
-                DomainEventPosition.FromRecord(posting), token);
-            Assert.Equal(ProjectionFreshnessStatus.CaughtUp, snapshot.Freshness.Status);
+            var snapshot = new ProjectionSnapshot<AccountReadModel?>(model, identity, checkpoint, DomainEventPosition.FromRecord(posting));
+            var observation = await observer.ObserveAsync<AccountReadModel?>(snapshot, token);
+            Assert.Equal(ProjectionFreshnessStatus.CaughtUp, observation.Value.Freshness.Status);
 
             if (balance.Reads == 1)
                 Assert.True((await app.SendAsync(first, RequestActor.System, token)).IsSuccess);
 
-            return snapshot;
+            return observation;
         };
 
         // Act
@@ -217,12 +217,11 @@ public sealed class TransactionFeatureTests
 
     static ApplicationFixture CreateApplication(AdvisoryBalance balance, Action<PortiaBuilder>? configure = null) => new(portia =>
     {
-        var repository = new InMemoryAccountRepository(Tenant, null);
+        var repository = new InMemoryAccountRepository(Tenant, null, balance.ObserveAsync);
         _ = portia.Services.AddSingleton(repository);
         _ = portia.Services.AddSingleton<IAccountReadRepository>(repository);
-        _ = portia.Services.AddSingleton<IFreshness<AccountLookup, AccountReadModel?>>(balance);
         _ = portia.AddAccountsFeature(Tenant, new ConfigurationBuilder().Build())
-            .AddAccountProjection<InMemoryAccountRepository>()
+            .AddAccountProjection<InMemoryAccountRepository>(AccountsPortiaExtensions.BalanceProjection())
             .AddTransactionsFeature();
         configure?.Invoke(portia);
     });
@@ -236,14 +235,14 @@ public sealed class TransactionFeatureTests
         return posting;
     }
 
-    sealed class AdvisoryBalance : IFreshness<AccountLookup, AccountReadModel?>
+    sealed class AdvisoryBalance
     {
         internal Func<CancellationToken, ValueTask<Result<ProjectionObservation<AccountReadModel?>>>> Read { get; set; } =
             _ => throw new InvalidOperationException("The test did not supply a balance observation.");
 
         internal int Reads { get; private set; }
 
-        public ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ObserveAsync(AccountLookup query, CancellationToken ct)
+        internal ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ObserveAsync(CancellationToken ct)
         {
             Reads++;
             return Read(ct);

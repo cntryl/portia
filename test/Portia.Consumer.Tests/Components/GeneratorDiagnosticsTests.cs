@@ -252,6 +252,34 @@ public sealed class GeneratorDiagnosticsTests
     }
 
     [Fact]
+    public void ShouldAcceptEffectIdAndCausalDispatchGivenReactorBodyPurityRule()
+    {
+        // Arrange
+        const string source = """
+            using Cntryl.Portia;
+            using System.Threading;
+            using System.Threading.Tasks;
+            public sealed record Changed : DomainEvent;
+            public sealed record RecordEffect(Uuid Id) : IRequest<int>;
+            public sealed class Reaction(IRequestBus bus) : IReactorHandler<Changed>
+            {
+                public async ValueTask<Result> HandleAsync(IReactorContext<Changed> context, CancellationToken ct)
+                {
+                    var outcome = await bus.SendAsync(new RecordEffect(context.CreateEffectId("receipt")), parent: context, ct);
+                    return outcome.IsSuccess ? Result.Success : outcome.Error;
+                }
+            }
+            """;
+
+        // Act
+        var diagnostics = GeneratorCompilation.DiagnosticsWithSeverity(source, "PORTIA111", ReportDiagnostic.Warn,
+            new ComponentPracticeAnalyzer());
+
+        // Assert
+        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id is "PORTIA111" or "AD0001");
+    }
+
+    [Fact]
     public void ShouldPreserveIndependentReactorsGivenUnrelatedEventReactions()
     {
         // Arrange
@@ -294,16 +322,16 @@ public sealed class GeneratorDiagnosticsTests
                               {
                                   public ValueTask<Result> HandleAsync(
                                       IReactorContext<Changed> context, CancellationToken ct) =>
-                                      SendReactionAsync(new CreateFulfillment());
-                                  static ValueTask<Result> SendReactionAsync(CreateFulfillment command) => default;
+                                      SendAsync(new CreateFulfillment());
+                                  static ValueTask<Result> SendAsync(CreateFulfillment command) => default;
                               }
                               public sealed record CancelFulfillment : IRequest;
                               public sealed class OtherReaction : IReactorHandler<Changed>
                               {
                                   public ValueTask<Result> HandleAsync(
                                       IReactorContext<Changed> context, CancellationToken ct) =>
-                                      SendReactionAsync(new CancelFulfillment());
-                                  static ValueTask<Result> SendReactionAsync(CancelFulfillment command) => default;
+                                      SendAsync(new CancelFulfillment());
+                                  static ValueTask<Result> SendAsync(CancelFulfillment command) => default;
                               }
                               """;
 
@@ -332,14 +360,14 @@ public sealed class GeneratorDiagnosticsTests
                               {
                                   public ValueTask<Result> HandleAsync(
                                       IReactorContext<FulfillmentChanged> context, CancellationToken ct) =>
-                                      bus.SendReactionAsync(new CreateFulfillment(), context, ct);
+                                      bus.SendAsync(new CreateFulfillment(), context, ct);
                               }
                               public sealed class FulfillmentCompletedReaction(IRequestBus bus)
                                   : IReactorHandler<FulfillmentCompleted>
                               {
                                   public ValueTask<Result> HandleAsync(
                                       IReactorContext<FulfillmentCompleted> context, CancellationToken ct) =>
-                                      bus.SendReactionAsync(new CancelFulfillment(), context, ct);
+                                      bus.SendAsync(new CancelFulfillment(), context, ct);
                               }
                               """;
 

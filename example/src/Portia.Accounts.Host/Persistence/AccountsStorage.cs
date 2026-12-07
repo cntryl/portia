@@ -19,11 +19,11 @@ public static class AccountsStorage
     public static PortiaBuilder AddAccountsFitzStorage(this PortiaBuilder builder, IConfiguration configuration, bool projectBalances = true)
     {
         var route = configuration["Accounts:ProjectionRoute"] ?? "kv://portia/accounts/read-model";
-        var generation = configuration["Accounts:ProjectionGeneration"];
+        var identity = AccountsPortiaExtensions.BalanceProjection(configuration["Accounts:ProjectionGeneration"]);
         return builder.AddAccountStorage(provider => new FitzAccountRepository(
-            provider.GetRequiredService<IFitzClientAccessor>().Client.Kv, route), generation,
+            provider.GetRequiredService<IFitzClientAccessor>().Client.Kv, route), identity,
             configuration.GetValue<bool>("Accounts:ShareBalanceReads"),
-            projectBalances ? portia => portia.AddAccountProjection<FitzAccountRepository>(generation) : null,
+            projectBalances ? portia => portia.AddAccountProjection<FitzAccountRepository>(identity) : null,
             FitzBalanceVerificationLimit);
     }
 
@@ -43,9 +43,10 @@ public static class AccountsStorage
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+        var identity = AccountsPortiaExtensions.BalanceProjection(generation);
         _ = builder.AddAccountStorage(static provider => new PostgresAccountRepository(
-            provider.GetRequiredKeyedService<DbDataSource>(AccountsPortiaExtensions.ProjectorName)), generation, shareBalanceReads,
-            projectBalances ? portia => portia.AddAccountProjection<PostgresAccountRepository>(generation) : null);
+            provider.GetRequiredKeyedService<DbDataSource>(AccountsPortiaExtensions.ProjectorName)), identity, shareBalanceReads,
+            projectBalances ? portia => portia.AddAccountProjection<PostgresAccountRepository>(identity) : null);
         builder.Services.TryAddKeyedSingleton<DbDataSource>(AccountsPortiaExtensions.ProjectorName,
             (_, _) => NpgsqlDataSource.Create(connectionString));
 
@@ -68,14 +69,13 @@ public static class AccountsStorage
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        var pattern = EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea);
         var version = CassieAccountRepository.ProjectionVersion;
-        var identity = CheckpointIdentity.ForVersion(version.ComponentName, pattern, version.Version);
+        var identity = CheckpointIdentity.ForVersion(version.ComponentName,
+            EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea), version.Version);
         _ = builder.AddAccountStorage(provider => new CassieAccountRepository(
-                provider.GetRequiredService<CassieProjectionDatabase>(), pattern), identity.RebuildId, shareBalanceReads,
-            projectBalances ? portia => portia.AddCassieProjection<AccountProjector, CassieAccountRepository>(pattern,
-                static (store, _) => new AccountProjector(store),
-                options => options.Processing = new ProjectionRunOptions { MaxBatchSize = IAccountProjectionRepository.MaxBatchSize }) : null);
+                provider.GetRequiredService<CassieProjectionDatabase>(), identity.Pattern), identity, shareBalanceReads,
+            projectBalances ? portia => portia.AddCassieProjection<AccountProjector, CassieAccountRepository>(identity.Pattern,
+                configure: options => options.Processing = new ProjectionRunOptions { MaxBatchSize = IAccountProjectionRepository.MaxBatchSize }) : null);
         return builder.AddCassie(connectionString);
     }
 
@@ -90,16 +90,13 @@ public static class AccountsStorage
     static PortiaBuilder AddAccountStorage<TRepository>(
         this PortiaBuilder builder,
         Func<IServiceProvider, TRepository> create,
-        string? generation,
+        CheckpointIdentity identity,
         bool shareBalanceReads,
         Action<PortiaBuilder>? registerProjector,
         int? verificationLimit = null
     )
         where TRepository : class, IAccountProjectionView, IAccountProjectionRepository, IProjectionStore
     {
-        // Validate the selected generation at composition for reader-only hosts too.
-        _ = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName, EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea), generation);
-
         var services = builder.Services;
 
         if (services.Any(static service => service.ServiceType == typeof(IAccountReadRepository) && !service.IsKeyedService))
@@ -119,11 +116,10 @@ public static class AccountsStorage
             services.AddKeyedSingleton<SemaphoreSlim>(BalanceSnapshots, (_, _) => new SemaphoreSlim(slots, slots));
 
         services.AddScoped(provider => new AccountProjectionReader(provider.GetRequiredService<IDomainEventReader>(),
-            () => provider.GetRequiredService<TRepository>(), provider.GetRequiredService<ProjectionFreshnessObserver>(), generation,
+            () => provider.GetRequiredService<TRepository>(), provider.GetRequiredService<ProjectionFreshnessObserver>(), identity,
             provider.GetKeyedService<LocalReadCache<AccountSnapshotKey, Result<AccountProjectionEntry?>>>(BalanceSnapshots),
             provider.GetKeyedService<SemaphoreSlim>(BalanceSnapshots)));
         services.AddScoped<IAccountReadRepository>(static provider => provider.GetRequiredService<AccountProjectionReader>());
-        services.AddScoped<IFreshness<AccountLookup, AccountReadModel?>>(static provider => provider.GetRequiredService<AccountProjectionReader>());
         return builder;
     }
 }

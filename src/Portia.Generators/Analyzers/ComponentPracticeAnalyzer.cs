@@ -3,6 +3,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Cntryl.Portia;
 
@@ -241,7 +242,8 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
                 foreach (var invocation in method.DescendantNodes().OfType<InvocationExpressionSyntax>())
                 {
                     if (semanticModel.GetSymbolInfo(invocation, ct).Symbol is not IMethodSymbol target
-                        || IsReactionDispatch(target)
+                        || IsReactionDispatch(target, invocation, semanticModel, ct)
+                        || (target.Name == "CreateEffectId" && SymbolNames.Is(target.ContainingType, "Cntryl.Portia.IReactorContext"))
                         || target.IsImplicitlyDeclared)
                     {
                         continue;
@@ -254,11 +256,25 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    static bool IsReactionDispatch(IMethodSymbol method)
+    static bool IsReactionDispatch(
+        IMethodSymbol method,
+        InvocationExpressionSyntax invocation,
+        SemanticModel model,
+        CancellationToken ct
+    )
     {
         method = method.ReducedFrom ?? method;
-        return method.Name == "SendReactionAsync"
-               && SymbolNames.Is(method.ContainingType, "Cntryl.Portia.RequestBusExtensions");
+
+        if (method.Name != "SendAsync" || !SymbolNames.Is(method.ContainingType, "Cntryl.Portia.RequestBusExtensions")
+            || model.GetOperation(invocation, ct) is not IInvocationOperation operation)
+        {
+            return false;
+        }
+
+        var parent = operation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "parent")?.Value;
+        var type = parent is IConversionOperation { IsImplicit: true } conversion ? conversion.Operand.Type : parent?.Type;
+        return type is not null && (type is INamedTypeSymbol named && SymbolNames.Is(named, "Cntryl.Portia.IReactorContext")
+                                    || type.AllInterfaces.Any(iface => SymbolNames.Is(iface, "Cntryl.Portia.IReactorContext")));
     }
 
     static bool IsReactorHandlerImplementation(INamedTypeSymbol reactor, IMethodSymbol method) =>

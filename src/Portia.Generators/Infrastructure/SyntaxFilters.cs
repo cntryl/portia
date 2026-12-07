@@ -80,40 +80,43 @@ static class SyntaxFilters
 static class ReferencedEventNames
 {
     static readonly ConditionalWeakTable<IAssemblySymbol, HashSet<string>> ByAssembly = new();
-    static readonly ConditionalWeakTable<Compilation, Func<string, bool>> ByCompilation = new();
+    static readonly ConditionalWeakTable<Compilation, EventNameFilter> ByCompilation = new();
 
-    // Where each file names a type, by simple name. A tree outlives the compilations of an edit session and
-    // is shared by every generator, so a file is walked once. Keeping a pipeline entry per type reference
-    // instead held hundreds of megabytes in each generator of a feature project, nearly all of it for
-    // names that are no event.
-    static readonly ConditionalWeakTable<SyntaxTree, Dictionary<string, TextSpan[]>> ByTree = new();
+    // A compact, source-ordered index lives as long as its syntax tree. It stores only names
+    // and spans, leaving the same tree usable with a different set of referenced assemblies.
+    static readonly ConditionalWeakTable<SyntaxTree, NamedReference[]> ByTree = new();
 
-    // The types a file names that are declared outside this compilation and whose simple name is a referenced
-    // event's. One call covers a whole file: the transform of a pipeline over compilation units.
+    readonly record struct NamedReference(string Name, TextSpan Span);
+
+    sealed record EventNameFilter(HashSet<string>? Names)
+    {
+        public bool IsEmpty => Names is { Count: 0 };
+        public bool Matches(string name) => Names is null || Names.Contains(name);
+    }
+
     public static IEnumerable<(INamedTypeSymbol Type, TypeSyntax Syntax)> ExternalTypes(
         GeneratorSyntaxContext context,
         CancellationToken ct
     )
     {
         var model = context.SemanticModel;
-        var mayName = ByCompilation.GetValue(model.Compilation, Create);
-        var tree = context.Node.SyntaxTree;
-        SyntaxNode? root = null;
-        var matches = new List<TextSpan>();
+        var filter = ByCompilation.GetValue(model.Compilation, Create);
 
-        foreach (var named in ByTree.GetValue(tree, Read))
-        {
-            if (mayName(named.Key))
-                matches.AddRange(named.Value);
-        }
+        // Compilations that reference no event types never need a retained index of their files.
+        if (filter.IsEmpty)
+            yield break;
 
-        // Source order, so the first reference to a type is the one a diagnostic points at.
-        matches.Sort();
+        var root = context.Node;
 
-        foreach (var span in matches)
+        foreach (var reference in ByTree.GetValue(root.SyntaxTree, Read))
         {
             ct.ThrowIfCancellationRequested();
-            var node = (root ??= tree.GetRoot(ct)).FindNode(span, getInnermostNodeForTie: true);
+
+            if (!filter.Matches(reference.Name))
+                continue;
+
+            var span = reference.Span;
+            var node = root.FindNode(span, getInnermostNodeForTie: true);
 
             while (node is not null && !(node.Span == span && SyntaxFilters.IsTypeReference(node)))
                 node = node.Parent is { } parent && parent.Span == span ? parent : null;
@@ -127,9 +130,9 @@ static class ReferencedEventNames
         }
     }
 
-    static Dictionary<string, TextSpan[]> Read(SyntaxTree tree)
+    static NamedReference[] Read(SyntaxTree tree)
     {
-        var spans = new Dictionary<string, List<TextSpan>>(StringComparer.Ordinal);
+        var references = new List<NamedReference>();
 
         foreach (var node in tree.GetRoot().DescendantNodes())
         {
@@ -144,63 +147,41 @@ static class ReferencedEventNames
                 _ => string.Empty
             };
 
-            // A missing identifier in incomplete code names nothing and has no span to find again.
-            if (name.Length == 0)
-                continue;
-
-            if (!spans.TryGetValue(name, out var found))
-                spans.Add(name, found = []);
-
-            found.Add(node.Span);
+            if (name.Length != 0)
+                references.Add(new NamedReference(name, node.Span));
         }
 
-        // The index lives as long as its tree, so it keeps exactly-sized arrays, not growable lists.
-        var index = new Dictionary<string, TextSpan[]>(spans.Count, StringComparer.Ordinal);
-
-        foreach (var named in spans)
-            index.Add(named.Key, [.. named.Value]);
-
-        return index;
+        return references.ToArray();
     }
 
-    static Func<string, bool> Create(Compilation compilation)
+    static EventNameFilter Create(Compilation compilation)
     {
         var names = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var assembly in compilation.SourceModule.ReferencedAssemblySymbols)
             names.UnionWith(ByAssembly.GetValue(assembly, EventNames));
 
-        // A handler/value alias must not disable event-name filtering for the entire project.
-        // Resolve aliases once, add names that actually alias events, and keep the conservative
-        // fallback for namespaces or unresolved targets whose members cannot be narrowed here.
-
+        // Resolve written aliases once. A namespace or unresolved target requires a conservative scan.
         foreach (var tree in compilation.SyntaxTrees)
         {
-            var aliases = tree.GetRoot()
-                .DescendantNodes(node => node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax)
-                .OfType<UsingDirectiveSyntax>().Where(directive => directive.Alias is not null).ToArray();
-
-            if (aliases.Length == 0)
-                continue;
-
-            var model = compilation.GetSemanticModel(tree);
-
-            foreach (var directive in aliases)
+            foreach (var directive in tree.GetRoot()
+                         .DescendantNodes(static node => node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax)
+                         .OfType<UsingDirectiveSyntax>())
             {
-                if (model.GetDeclaredSymbol(directive)?.Target is not INamedTypeSymbol
-                    {
-                        TypeKind: not TypeKind.Error
-                    } target)
-                {
-                    return static _ => true;
-                }
+                if (directive.Alias is not { } alias)
+                    continue;
+
+                var model = compilation.GetSemanticModel(tree);
+
+                if (model.GetDeclaredSymbol(directive)?.Target is not INamedTypeSymbol { TypeKind: not TypeKind.Error } target)
+                    return new EventNameFilter(null);
 
                 if (DerivesFromDomainEvent(target))
-                    _ = names.Add(directive.Alias!.Name.Identifier.ValueText);
+                    _ = names.Add(alias.Name.Identifier.ValueText);
             }
         }
 
-        return names.Contains;
+        return new EventNameFilter(names);
     }
 
     static HashSet<string> EventNames(IAssemblySymbol assembly)
@@ -240,7 +221,7 @@ static class ReferencedEventNames
     {
         for (var current = type.BaseType; current is not null; current = current.BaseType)
         {
-            if (current.Name == "DomainEvent" && current.ContainingNamespace?.ToDisplayString() == "Cntryl.Portia")
+            if (SymbolNames.Is(current, "Cntryl.Portia.DomainEvent"))
                 return true;
         }
 

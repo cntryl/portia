@@ -182,7 +182,7 @@ public sealed partial class OperationalJourneyIntegrationTests(FitzBrokerFixture
 
             try
             {
-                var effect = CreateEffectId(context, "account");
+                var effect = context.CreateEffectId("account");
                 var stream = new EventStreamAddress(context.Source.Stream.Realm, "accounts", effect.ToString());
 
                 await foreach (var existing in events.ReadAsync(stream, 0, ct))

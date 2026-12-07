@@ -111,13 +111,13 @@ public sealed class UninterceptedCallSiteTests
     }
 
     [Theory]
-    [InlineData("AddRequestHandler<Handler>()", "request handler")]
-    [InlineData("AddRequestAuthorizer<Authorizer>()", "request authorizer at stage 'ResourceAccess'")]
-    [InlineData("AddRequestPipelineBehavior<Behavior>(3)", "request pipeline behavior at order '3'")]
-    [InlineData("AddRequestGuard<Guard>()", "request guard")]
-    [InlineData("RegisterDynamicRequest<Command>()", "request")]
-    [InlineData("AddEvent<Happened>()", "domain event")]
-    public void ShouldNameTypeAndRoleGivenUninterceptedRegistration(string call, string role)
+    [InlineData("AddHandler<Handler>(builder)", "request handler", "No generated")]
+    [InlineData("builder.AddRequestAuthorizer<Authorizer>()", "request authorizer", "No generated")]
+    [InlineData("builder.AddRequestPipelineBehavior<Behavior>(3)", "request pipeline behavior at order '3'", "did not intercept registration")]
+    [InlineData("builder.AddRequestGuard<Guard>()", "request guard", "No generated")]
+    [InlineData("builder.RegisterDynamicRequest<Command>()", "request", "did not intercept registration")]
+    [InlineData("builder.AddEvent<Happened>()", "domain event", "did not intercept registration")]
+    public void ShouldNameTypeAndRoleGivenMissingGeneratedRegistration(string call, string role, string failure)
     {
         // Arrange
         var source = $$"""
@@ -150,13 +150,13 @@ public sealed class UninterceptedCallSiteTests
                        }
                        public static class Scenario
                        {
-                           // Reflection reaches the uninterceptable body directly: the generator rewrites a
-                           // direct call site, so this is the only way to reach what a consumer hits when
-                           // interception did not happen at all.
+                           static PortiaBuilder AddHandler<T>(PortiaBuilder builder) where T : class =>
+                               builder.AddRequestHandler<T>();
+
                            public static void Run()
                            {
                                var builder = new ServiceCollection().AddPortia();
-                               _ = builder.{{call}};
+                               _ = {{call}};
                            }
                        }
                        """;
@@ -165,9 +165,9 @@ public sealed class UninterceptedCallSiteTests
         var error = RunGeneric(source);
 
         // Assert
-        Assert.Contains("did not intercept registration", error.Message, StringComparison.Ordinal);
+        Assert.Contains(failure, error.Message, StringComparison.Ordinal);
         Assert.Contains(role, error.Message, StringComparison.Ordinal);
-        Assert.Contains("analyzer assets", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Portia.Generators", error.Message, StringComparison.Ordinal);
     }
 
     // Compiles the scenario without Portia's generators, which is exactly the shape of a build whose

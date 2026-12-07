@@ -8,14 +8,15 @@ public interface IRequestPermissionAuthorizer<TRequest>
     /// <summary>Gets the permission declarations selected for this request type.</summary>
     static abstract RequestPermissionPolicy<TRequest> Permissions { get; }
 
-    /// <summary>Resolves the resource at the declared scope kind for this request.</summary>
+    /// <summary>Resolves the scope for the request.</summary>
     /// <param name="context">The request and the actor whose access is checked.</param>
-    /// <param name="scope">The scope kind declared in the request policy.</param>
+    /// <param name="scopeKind">The fixed kind to resolve, or null to read the scope from the requested record.</param>
     /// <param name="ct">A token that cancels authorization.</param>
-    /// <returns>A non-blank scope identity or the reason resolution failed.</returns>
-    ValueTask<Result<string>> ResolveScopeAsync(
+    /// <returns>The resolved kind and identity, or the reason resolution failed.</returns>
+    /// <remarks>When record existence is sensitive, scope record lookups to records the actor is authorized to discover.</remarks>
+    ValueTask<Result<RequestPermissionScope>> ResolveScopeAsync(
         IRequestContext<TRequest> context,
-        string scope,
+        string? scopeKind,
         CancellationToken ct
     );
 }

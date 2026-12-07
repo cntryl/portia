@@ -10,31 +10,44 @@ public sealed class ProjectionFreshnessObserver(
 {
     readonly IDomainEventProgressReader? _progressReader = progressReader ?? reader as IDomainEventProgressReader;
 
-    /// <summary>Samples the source once relative to the checkpoint captured with the model.</summary>
-    /// <param name="identity">The component, bound source pattern, and generation used to capture the snapshot.</param>
-    /// <param name="model">The model read from the snapshot, which may be absent.</param>
-    /// <param name="checkpoint">The checkpoint read from the same snapshot.</param>
-    /// <param name="source">The last applied source event read from that snapshot, or null at the origin.</param>
+    /// <summary>Measures freshness for a captured snapshot or returns the repository's read error.</summary>
+    /// <typeparam name="TModel">The application read-model type.</typeparam>
+    /// <param name="read">The model, identity, checkpoint, and source evidence captured together, or the read error.</param>
     /// <param name="ct">Cancels the observation.</param>
     /// <remarks>Unavailable evidence yields unknown freshness. Cancellation propagates to the caller.</remarks>
-    public async ValueTask<ProjectionObservation<TModel>> ObserveAsync<TModel>(
-        CheckpointIdentity identity,
-        TModel model,
-        ProjectionCheckpoint checkpoint,
-        DomainEventPosition? source,
+    public async ValueTask<Result<ProjectionObservation<TModel>>> ObserveAsync<TModel>(
+        Result<ProjectionSnapshot<TModel>> read,
         CancellationToken ct = default
     )
     {
-        ArgumentNullException.ThrowIfNull(identity);
         ct.ThrowIfCancellationRequested();
+
+        if (!read.IsSuccess)
+            return read.Error;
+
+        var snapshot = read.Value;
+        ArgumentNullException.ThrowIfNull(snapshot);
+        var (model, identity, checkpoint, source) = snapshot;
         var pattern = identity.Pattern;
         var starting = checkpoint == ProjectionCheckpoint.Start;
         var freshness = new ProjectionFreshness(ProjectionFreshnessStatus.Unknown, null, null, null);
 
-        if (_progressReader is null || pattern.IsTenantTemplate ||
-            (starting ? source is not null : reader is null || source is null || !Matches(pattern, source.Stream)))
+        if (pattern.IsTenantTemplate)
         {
-            return new ProjectionObservation<TModel>(model, freshness);
+            return new ProjectionObservation<TModel>(model,
+                freshness with { Diagnostic = ProjectionFreshnessDiagnostic.TenantTemplateUnbound });
+        }
+
+        if (_progressReader is null)
+        {
+            return new ProjectionObservation<TModel>(model,
+                freshness with { Diagnostic = ProjectionFreshnessDiagnostic.SourceUnavailable });
+        }
+
+        if (starting ? source is not null : reader is null || source is null || !Matches(pattern, source.Stream))
+        {
+            return new ProjectionObservation<TModel>(model,
+                freshness with { Diagnostic = ProjectionFreshnessDiagnostic.SourceEvidenceMissing });
         }
 
         try
@@ -48,13 +61,23 @@ public sealed class ProjectionFreshnessObserver(
             {
                 freshness = Measure(sample, freshness);
             }
+            else
+            {
+                freshness = freshness with { Diagnostic = ProjectionFreshnessDiagnostic.SourceEvidenceMissing };
+            }
 
             ct.ThrowIfCancellationRequested();
+        }
+        catch (InvalidEventCursorException)
+        {
+            ct.ThrowIfCancellationRequested();
+            freshness = freshness with { Diagnostic = ProjectionFreshnessDiagnostic.InvalidSourceCursor };
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
             // A failed source probe is unavailable evidence for this successfully captured snapshot.
             ct.ThrowIfCancellationRequested();
+            freshness = freshness with { Diagnostic = ProjectionFreshnessDiagnostic.SourceUnavailable };
         }
 
         return new ProjectionObservation<TModel>(model, freshness);
@@ -69,7 +92,7 @@ public sealed class ProjectionFreshnessObserver(
         var lowerBound = sample.PendingEvents ?? sample.PendingEventsLowerBound;
 
         if (sample.PendingEventsLowerBound > sample.PendingEvents || sample.IsCaughtUp == true && lowerBound > 0)
-            return unknown;
+            return unknown with { Diagnostic = ProjectionFreshnessDiagnostic.SourceEvidenceMissing };
 
         var status = sample.IsCaughtUp switch
         {
@@ -78,6 +101,11 @@ public sealed class ProjectionFreshnessObserver(
             null when lowerBound > 0 => ProjectionFreshnessStatus.Behind,
             _ => ProjectionFreshnessStatus.Unknown
         };
-        return new ProjectionFreshness(status, sample.PendingEvents, lowerBound, sample.ObservedAt);
+        return new ProjectionFreshness(status, sample.PendingEvents, lowerBound, sample.ObservedAt)
+        {
+            Diagnostic = status == ProjectionFreshnessStatus.Unknown
+                ? ProjectionFreshnessDiagnostic.SourceEvidenceMissing
+                : ProjectionFreshnessDiagnostic.None
+        };
     }
 }

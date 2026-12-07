@@ -319,7 +319,7 @@ public sealed class RegistrationInterceptorIncrementalTests
             GeneratorCompilation.OutputDiagnostics(source, [reference], new RegistrationCallInterceptorGenerator());
 
         // Assert
-        Assert.Contains("AddGeneratedEvent<global::Imported.Changed>", generated, StringComparison.Ordinal);
+        Assert.Contains("AddEvent<global::Imported.Changed>", generated, StringComparison.Ordinal);
         Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
     }
 

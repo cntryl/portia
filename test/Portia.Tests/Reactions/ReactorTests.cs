@@ -80,13 +80,17 @@ public sealed class ReactorTests
         var ev = Committed(new ValueChanged(42), Uuid.CreateVersion4(), 1);
         var record = new DomainEventRecord(new EventStreamAddress("test", "reactors", "one"), ev, 0,
             new EventCursor("1"));
+        var context = ReactionExecutionContext.FromSystemSnapshot(record, RequestActor.System, TimeProvider.System,
+            reactor.EffectIdentity);
 
         // Act
-        var context = new ReactionExecutionContext(record, RequestActor.System);
+        var email = context.CreateEffectId("email");
+        var retry = context.CreateEffectId("email");
+        var audit = context.CreateEffectId("audit");
 
         // Assert
-        Assert.Equal(reactor.EffectId(context, "email"), reactor.EffectId(context, "email"));
-        Assert.NotEqual(reactor.EffectId(context, "email"), reactor.EffectId(context, "audit"));
+        Assert.Equal(email, retry);
+        Assert.NotEqual(email, audit);
     }
 
     /// <summary>Structured effect identities have a deterministic derivation for bound and unbound workloads.</summary>
@@ -119,10 +123,11 @@ public sealed class ReactorTests
             new DateTimeOffset(2026, 9, 9, 12, 0, 0, TimeSpan.Zero)));
         var record = new DomainEventRecord(
             new EventStreamAddress("acme", "reactors", "one"), ev, 0, new EventCursor("1"));
-        var context = new ReactionExecutionContext(record, RequestActor.System);
+        var context = ReactionExecutionContext.FromSystemSnapshot(record, RequestActor.System, TimeProvider.System,
+            reactor.EffectIdentity);
 
         // Act
-        var effectId = reactor.EffectId(context, "email");
+        var effectId = context.CreateEffectId("email");
 
         // Assert
         Assert.Equal(Uuid.Parse(expectedId, CultureInfo.InvariantCulture), effectId);

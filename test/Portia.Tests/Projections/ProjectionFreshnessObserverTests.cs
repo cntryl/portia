@@ -6,6 +6,112 @@ public sealed class ProjectionFreshnessObserverTests
     static readonly CheckpointIdentity Identity = new("stock", EventStreamPattern.ForPattern("north", "inventory"), "candidate");
     static readonly DateTimeOffset SampleTime = new(2026, 12, 5, 12, 0, 0, TimeSpan.Zero);
 
+    /// <summary>Binding selects one tenant while preserving the component, resource, and generation.</summary>
+    [Theory]
+    [InlineData("north", null)]
+    [InlineData("south", "candidate")]
+    public void ShouldPreserveProjectionIdentityGivenTenantTemplate(string realm, string? generation)
+    {
+        // Arrange
+        var identity = new CheckpointIdentity("stock", EventStreamPattern.ForTenant("inventory", "item"), generation);
+
+        // Act
+        var bound = identity.BindTenant(new TenantId(realm));
+
+        // Assert
+        Assert.Equal(new CheckpointIdentity("stock", EventStreamPattern.ForPattern(realm, "inventory", "item"), generation), bound);
+        Assert.True(identity.Pattern.IsTenantTemplate);
+    }
+
+    /// <summary>A fixed source only serves the tenant that owns its configured realm.</summary>
+    [Fact]
+    public void ShouldRejectDifferentTenantGivenFixedSource()
+    {
+        // Arrange
+        var tenant = new TenantId("south");
+
+        // Act
+        var error = Record.Exception(() => Identity.BindTenant(tenant));
+
+        // Assert
+        Assert.Equal("tenant", Assert.IsType<ArgumentException>(error).ParamName);
+    }
+
+    /// <summary>A matching tenant can continue to use the fixed identity.</summary>
+    [Fact]
+    public void ShouldReturnSameIdentityGivenMatchingTenantAndFixedSource()
+    {
+        // Arrange
+        var tenant = new TenantId("north");
+
+        // Act
+        var bound = Identity.BindTenant(tenant);
+
+        // Assert
+        Assert.Same(Identity, bound);
+    }
+
+    /// <summary>A snapshot record supplies model and source evidence to one freshness observation call.</summary>
+    [Fact]
+    public async Task ShouldObserveCapturedSnapshotGivenOneSnapshotRecord()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = new InMemoryEventStore();
+        var source = await AppendAsync(store, "north", ct);
+        var checkpoint = new ProjectionCheckpoint(await store.GetTailCursorAsync(Identity.Pattern, ct));
+        var snapshot = new ProjectionSnapshot<string>("25", Identity, checkpoint, source);
+        var observer = new ProjectionFreshnessObserver(store);
+
+        // Act
+        var observation = (await observer.ObserveAsync<string>(snapshot, ct)).Value;
+
+        // Assert
+        Assert.Equal("25", observation.Model);
+        Assert.Equal(ProjectionFreshnessStatus.CaughtUp, observation.Freshness.Status);
+    }
+
+    /// <summary>A repository failure flows through freshness observation without sampling source state.</summary>
+    [Fact]
+    public async Task ShouldPreserveRepositoryErrorGivenSnapshotReadFails()
+    {
+        // Arrange
+        var failure = RequestError.Unavailable("The read model is being rebuilt.");
+        Result<ProjectionSnapshot<string?>> read = failure;
+        var progress = new ProgressProbe(_ => throw new InvalidOperationException("Unexpected progress sample."));
+        var observer = new ProjectionFreshnessObserver(progressReader: progress);
+
+        // Act
+        var observation = await observer.ObserveAsync(read, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Same(failure, observation.Error);
+        Assert.Empty(progress.Samples);
+    }
+
+    /// <summary>An unavailable source probe is distinguishable from missing source evidence.</summary>
+    [Fact]
+    public async Task ShouldReportSourceUnavailableDiagnosticGivenNoProgressReader()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var observer = new ProjectionFreshnessObserver();
+        var snapshot = new ProjectionSnapshot<int>(
+            25, Identity,
+            new ProjectionCheckpoint(new EventCursor("1")),
+            new DomainEventPosition(
+                new EventStreamAddress("north", "inventory", "stock"),
+                0,
+                Uuid.CreateVersion4()));
+
+        // Act
+        var observation = (await observer.ObserveAsync<int>(snapshot, ct)).Value;
+
+        // Assert
+        Assert.Equal(ProjectionFreshnessStatus.Unknown, observation.Freshness.Status);
+        Assert.Equal(ProjectionFreshnessDiagnostic.SourceUnavailable, observation.Freshness.Diagnostic);
+    }
+
     /// <summary>A dedicated progress reader samples the captured checkpoint and can prove a lower bound.</summary>
     [Fact]
     public async Task ShouldReportLowerBoundGivenDedicatedProgressReader()
@@ -25,7 +131,7 @@ public sealed class ProjectionFreshnessObserverTests
         var observer = scope.ServiceProvider.GetRequiredService<ProjectionFreshnessObserver>();
 
         // Act
-        var observation = await observer.ObserveAsync(Identity, 25, checkpoint, source, ct);
+        var observation = (await observer.ObserveAsync<int>(new ProjectionSnapshot<int>(25, Identity, checkpoint, source), ct)).Value;
 
         // Assert
         Assert.Equal((Identity.Pattern, checkpoint.Cursor), Assert.Single(progress.Samples));
@@ -48,7 +154,7 @@ public sealed class ProjectionFreshnessObserverTests
         var observer = new ProjectionFreshnessObserver(store);
 
         // Act
-        var observation = await observer.ObserveAsync(Identity, 25, checkpoint, source, ct);
+        var observation = (await observer.ObserveAsync<int>(new ProjectionSnapshot<int>(25, Identity, checkpoint, source), ct)).Value;
 
         // Assert
         Assert.Equal(25, observation.Model);
@@ -83,13 +189,42 @@ public sealed class ProjectionFreshnessObserverTests
         var observer = new ProjectionFreshnessObserver(store, progress);
 
         // Act
-        var observation = await observer.ObserveAsync(Identity, 25, checkpoint, source, ct);
+        var observation = (await observer.ObserveAsync<int>(new ProjectionSnapshot<int>(25, Identity, checkpoint, source), ct)).Value;
 
         // Assert
         Assert.Equal(25, observation.Model);
         Assert.Equal(ProjectionFreshnessStatus.Unknown, observation.Freshness.Status);
         Assert.Null(observation.Freshness.PendingEvents);
         Assert.Null(observation.Freshness.PendingEventsLowerBound);
+    }
+
+    /// <summary>Contradictory counts are discarded and inconclusive evidence retains any valid counts.</summary>
+    [Theory]
+    [InlineData(1UL, 2UL, null, null)]
+    [InlineData(null, 1UL, true, null)]
+    [InlineData(null, null, null, null)]
+    [InlineData(0UL, 0UL, null, 0UL)]
+    public async Task ShouldReportMissingEvidenceGivenUnusableProgress(
+        ulong? pending,
+        ulong? lowerBound,
+        bool? caughtUp,
+        ulong? expectedPending
+    )
+    {
+        // Arrange
+        var snapshot = new ProjectionSnapshot<string>("25", Identity, ProjectionCheckpoint.Start, null);
+        var progress = new ProgressProbe(cursor => new EventStreamProgress(cursor, null, pending, caughtUp, SampleTime, lowerBound));
+        var observer = new ProjectionFreshnessObserver(progressReader: progress);
+
+        // Act
+        var observation = (await observer.ObserveAsync<string>(snapshot, TestContext.Current.CancellationToken)).Value;
+
+        // Assert
+        Assert.Same(snapshot.Model, observation.Model);
+        Assert.Equal(new ProjectionFreshness(ProjectionFreshnessStatus.Unknown, expectedPending, expectedPending, SampleTime)
+        {
+            Diagnostic = ProjectionFreshnessDiagnostic.SourceEvidenceMissing
+        }, observation.Freshness);
     }
 
     /// <summary>An unavailable progress capability or expired cursor leaves the model available.</summary>
@@ -106,11 +241,16 @@ public sealed class ProjectionFreshnessObserverTests
             : new ProjectionFreshnessObserver();
 
         // Act
-        var observation = await observer.ObserveAsync<string?>(Identity, null, ProjectionCheckpoint.Start, null, ct);
+        var snapshot = new ProjectionSnapshot<string?>(null, Identity, ProjectionCheckpoint.Start, null);
+        var observation = (await observer.ObserveAsync<string?>(snapshot, ct)).Value;
 
         // Assert
         Assert.Null(observation.Model);
-        Assert.Equal(new ProjectionFreshness(ProjectionFreshnessStatus.Unknown, null, null, null), observation.Freshness);
+        var expectedDiagnostic = expiredCursor
+            ? ProjectionFreshnessDiagnostic.InvalidSourceCursor
+            : ProjectionFreshnessDiagnostic.SourceUnavailable;
+        Assert.Equal(ProjectionFreshnessStatus.Unknown, observation.Freshness.Status);
+        Assert.Equal(expectedDiagnostic, observation.Freshness.Diagnostic);
     }
 
     /// <summary>Cancellation during progress sampling is returned to the caller.</summary>
@@ -126,8 +266,8 @@ public sealed class ProjectionFreshnessObserverTests
         }));
 
         // Act
-        var error = await Record.ExceptionAsync(async () =>
-            await observer.ObserveAsync(Identity, 25, ProjectionCheckpoint.Start, null, cancellation.Token));
+        var error = await Record.ExceptionAsync(async () => await observer.ObserveAsync<int>(
+            new ProjectionSnapshot<int>(25, Identity, ProjectionCheckpoint.Start, null), cancellation.Token));
 
         // Assert
         Assert.Equal(cancellation.Token, Assert.IsAssignableFrom<OperationCanceledException>(error).CancellationToken);

@@ -122,9 +122,10 @@ and whether an application authorizer applies. ASP.NET supplies the OpenAPI cred
 
 Implement `IRequestPermissionAuthorizer<TRequest>` and register it with `AddRequestAuthorizer`
 to declare and enforce application permission checks. The authorizer's `ResolveScopeAsync`
-resolves the resource identity for each selected scope kind, such as `system` or `account`.
+returns a `RequestPermissionScope` with the resolved kind and identity. A fixed check supplies
+the kind, such as `system` or `account`, and Portia verifies that the returned kind matches it.
 Register the application's `IScopedPermissionEvaluator` to evaluate each declared permission
-against the request actor and that identity. Portia requires every selected check to succeed
+against the request actor and the resolved scope. Portia requires every selected check to succeed
 before running the handler. The request catalog and OpenAPI publish the same declarations under
 `authorizerPermissions` without constructing the authorizer or reading a resource.
 
@@ -145,6 +146,29 @@ use the declarations to inform affordances. Application tests can call `Permissi
 to inspect the checks and should dispatch through Portia to exercise enforcement. Use a separate
 `IRequestAuthorizer<TRequest>` for additional access rules. `[RequiresPermission]` continues to
 use `IPermissionEvaluator` for coarse-grained permissions.
+
+When the request identifies a record whose scope is stored with it, declare the allowed scope
+kinds with `ForRecord`.
+
+```csharp
+public static RequestPermissionPolicy<EditCard> Permissions { get; } =
+    new(new RequestPermissionCheck("workspace:access", "workspace"),
+        RequestPermissionCheck.ForRecord("cards:edit", "system", "tenant", "site"));
+```
+
+Portia evaluates the selected fixed-scope checks in declaration order before reading the record.
+After they succeed, Portia passes a null kind to `ResolveScopeAsync` once. Return the card's stored
+scope kind and identity, or a resolution error such as `NotFound`. When record existence is sensitive,
+scope the lookup to records the caller is authorized to discover. The application owns that lookup
+even when the fixed checks pass.
+
+Portia compares the resolved kind ordinally against every selected record-scoped check. A kind
+outside any declaration returns Forbidden before any record-scoped evaluation. Otherwise Portia
+evaluates the record-scoped checks in declaration order. If the write requires the card to stay at
+the checked scope, enforce that condition in the write that owns the card.
+
+The request catalog and OpenAPI describe a record-scoped check with `name`, `scopeFromRecord`,
+and `allowedScopeKinds`. A fixed check publishes `name` and `scope`.
 
 ## Choosing where the document is served
 

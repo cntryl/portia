@@ -17,11 +17,12 @@ public sealed class ManualEffectIdentityTests
         // Arrange
         var first = new EffectProbe("billing");
         var second = new EffectProbe("billing:" + embeddedSource + ":reserve");
-        var context = Context("acme", SourceId);
+        var firstContext = Context(first, "acme", SourceId);
+        var secondContext = Context(second, "acme", SourceId);
 
         // Act
-        var firstId = first.EffectId(context, "reserve:" + embeddedSource + ":audit");
-        var secondId = second.EffectId(context, "audit");
+        var firstId = firstContext.CreateEffectId("reserve:" + embeddedSource + ":audit");
+        var secondId = secondContext.CreateEffectId("audit");
 
         // Assert
         Assert.NotEqual(firstId, secondId);
@@ -33,10 +34,10 @@ public sealed class ManualEffectIdentityTests
     {
         // Arrange
         var reactor = new EffectProbe("billing:" + OtherSourceId);
-        var context = Context("acme", SourceId);
+        var context = Context(reactor, "acme", SourceId);
 
         // Act
-        var id = reactor.EffectId(context, "audit");
+        var id = context.CreateEffectId("audit");
 
         // Assert
         Assert.NotEqual(default, id);
@@ -53,12 +54,13 @@ public sealed class ManualEffectIdentityTests
     {
         // Arrange
         var reactor = new EffectProbe(name);
-        var context = Context("acme", SourceId);
+        var context = Context(reactor, "acme", SourceId);
+        var replayContext = Context(reactor, "acme", SourceId);
 
         // Act
-        var first = reactor.EffectId(context, effect);
-        var replay = reactor.EffectId(context, effect);
-        var other = reactor.EffectId(context, effect + ":another");
+        var first = context.CreateEffectId(effect);
+        var replay = replayContext.CreateEffectId(effect);
+        var other = context.CreateEffectId(effect + ":another");
 
         // Assert
         Assert.Equal(first, replay);
@@ -74,12 +76,12 @@ public sealed class ManualEffectIdentityTests
         var secondTenant = new TenantId("acme } }:billing:" + SourceId + ":reserve");
         var first = BoundProbe("billing", firstTenant);
         var second = BoundProbe("billing", secondTenant);
-        var firstContext = Context(firstTenant.Value, SourceId);
-        var secondContext = Context(secondTenant.Value, OtherSourceId);
+        var firstContext = Context(first, firstTenant.Value, SourceId);
+        var secondContext = Context(second, secondTenant.Value, OtherSourceId);
 
         // Act
-        var firstId = first.EffectId(firstContext, "reserve } }:billing:" + OtherSourceId + ":audit");
-        var secondId = second.EffectId(secondContext, "audit");
+        var firstId = firstContext.CreateEffectId("reserve } }:billing:" + OtherSourceId + ":audit");
+        var secondId = secondContext.CreateEffectId("audit");
 
         // Assert
         Assert.NotEqual(firstId, secondId);
@@ -91,10 +93,10 @@ public sealed class ManualEffectIdentityTests
     {
         // Arrange
         var reactor = BoundProbe("billing, Tenant = other", new TenantId("acme"));
-        var context = Context("acme", SourceId);
+        var context = Context(reactor, "acme", SourceId);
 
         // Act
-        var id = reactor.EffectId(context, "audit");
+        var id = context.CreateEffectId("audit");
 
         // Assert
         Assert.NotEqual(default, id);
@@ -108,11 +110,11 @@ public sealed class ManualEffectIdentityTests
     {
         // Arrange
         var reactor = new EffectProbe("billing");
-        var context = Context("acme", SourceId);
+        var context = Context(reactor, "acme", SourceId);
         var malformed = "notify" + new string((char)codeUnit, 1);
 
         // Act
-        var exception = Record.Exception(() => reactor.EffectId(context, malformed));
+        var exception = Record.Exception(() => context.CreateEffectId(malformed));
 
         // Assert
         Assert.Equal("effectName", Assert.IsType<ArgumentException>(exception).ParamName);
@@ -125,14 +127,15 @@ public sealed class ManualEffectIdentityTests
         return reactor;
     }
 
-    static ReactionExecutionContext Context(string realm, string eventId)
+    static ReactionExecutionContext Context(Reactor reactor, string realm, string eventId)
     {
         var ev = new Triggered();
         ev.AttachMetadata(new DomainEventMetadata(Uuid.Parse(eventId, CultureInfo.InvariantCulture),
             Uuid.CreateVersion4(), 1, DateTimeOffset.UnixEpoch));
         var record = new DomainEventRecord(new EventStreamAddress(realm, "events", "source"), ev, 0,
             new EventCursor("1"));
-        return new ReactionExecutionContext(record, RequestActor.System);
+        return ReactionExecutionContext.FromSystemSnapshot(record, RequestActor.System, TimeProvider.System,
+            reactor.EffectIdentity);
     }
 
     sealed record Triggered : DomainEvent;
@@ -140,8 +143,5 @@ public sealed class ManualEffectIdentityTests
     sealed class EffectProbe(string name, bool tenantTemplate = false)
         : Reactor(new InMemoryProjectionCheckpointStore(),
             tenantTemplate ? EventStreamPattern.ForTenant("events") : EventStreamPattern.ForPattern("acme", "events"),
-            name)
-    {
-        public Uuid EffectId(IReactorContext context, string effectName) => CreateEffectId(context, effectName);
-    }
+            name);
 }

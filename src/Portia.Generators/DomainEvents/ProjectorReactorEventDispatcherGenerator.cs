@@ -53,11 +53,15 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
 
 
         var projector = InheritsFrom(symbol, "Cntryl.Portia.Projector");
-        var plain = !projector && symbol.AllInterfaces.Any(i => SymbolNames.Is(i, "Cntryl.Portia.IProjector"));
-        projector |= plain;
+        var plain = !projector && !InheritsFrom(symbol, "Cntryl.Portia.Reactor");
 
-        if (!projector && !InheritsFrom(symbol, "Cntryl.Portia.Reactor"))
-            return null;
+        if (plain)
+        {
+            projector = symbol.AllInterfaces.Any(i => SymbolNames.Is(i, "Cntryl.Portia.IProjector"));
+
+            if (!projector && !symbol.AllInterfaces.Any(i => SymbolNames.Is(i, "Cntryl.Portia.IReactor")))
+                return null;
+        }
 
 
         var singleName = projector ? "IProjectorHandler" : "IReactorHandler";
@@ -215,7 +219,8 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
             ? "protected override async global::System.Threading.Tasks.ValueTask<global::Cntryl.Portia.Result> ProjectBatchAsync(global::System.Collections.Generic.IReadOnlyList<global::Cntryl.Portia.DomainEventRecord> records, global::Cntryl.Portia.IProjectorContext context, global::System.Threading.CancellationToken ct)"
             : "protected override async global::System.Threading.Tasks.ValueTask<global::Cntryl.Portia.Result> ReactBatchAsync(global::System.Collections.Generic.IReadOnlyList<global::Cntryl.Portia.IReactorContext> records, global::System.Threading.CancellationToken ct)");
         Line(source, depth, "{");
-        Line(source, depth + 1, "for (var i = 0; i < records.Count;)");
+        Line(source, depth + 1, "var count = records.Count;");
+        Line(source, depth + 1, "for (var i = 0; i < count;)");
         Line(source, depth + 1, "{");
         Line(source, depth + 2, "ct.ThrowIfCancellationRequested();");
         var ev = processor.Projector ? "records[i].Event" : "records[i].Source.Event";
@@ -232,22 +237,24 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
                 var type = processor.Projector
                     ? "global::Cntryl.Portia.IProjectorContext<" + handler.Type + ">"
                     : "global::Cntryl.Portia.IReactorContext<" + handler.Type + ">";
-                var itemEvent = processor.Projector ? "records[index].Event" : "records[index].Source.Event";
                 _ = source.Append(' ', (depth + 3) * 4).Append("case ").Append(i).Append(":\n");
                 Line(source, depth + 3, "{");
                 Line(source, depth + 4, "var start = i++;");
-                _ = source.Append(' ', (depth + 4) * 4).Append("while (i < records.Count && PortiaHandlerKind(")
+                _ = source.Append(' ', (depth + 4) * 4).Append("while (i < count && PortiaHandlerKind(")
                     .Append(ev).Append(") == ").Append(i).Append(")\n");
                 Line(source, depth + 5, "i++;");
                 Line(source, depth + 4, "var batch = new " + type + "[i - start];");
                 Line(source, depth + 4, "for (var index = start; index < i; index++)");
+                Line(source, depth + 4, "{");
+                Line(source, depth + 5, "var item = records[index];");
+
+                if (!processor.Projector)
+                    Line(source, depth + 5, "var record = item.Source;");
+
                 Line(source, depth + 5, "batch[index - start] = " + (processor.Projector
-                    ? "new global::Cntryl.Portia.ProjectorContext<" + handler.Type + ">((" + handler.Type + ")" +
-                      itemEvent +
-                      ", records[index], context);"
-                    : "new global::Cntryl.Portia.ReactorContext<" + handler.Type + ">((" + handler.Type + ")" +
-                      itemEvent +
-                      ", records[index].Source, records[index]);"));
+                    ? "new global::Cntryl.Portia.ProjectorContext<" + handler.Type + ">((" + handler.Type + ")item.Event, item, context);"
+                    : "new global::Cntryl.Portia.ReactorContext<" + handler.Type + ">((" + handler.Type + ")record.Event, record, item);"));
+                Line(source, depth + 4, "}");
                 _ = source.Append(' ', (depth + 4) * 4)
                     .Append("var result = await global::Cntryl.Portia.ProcessingObservation.InvokeAsync(")
                     .Append(SymbolDisplay.FormatLiteral(handler.InterfaceType, true))
@@ -326,10 +333,14 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
         {
             var target = "global::" + processor.DisplayName;
             var adapter = processor.HintName + "_PortiaDispatch";
-            Line(source, processor.Parents.Length, $"internal sealed class {adapter}({target} target, global::Cntryl.Portia.IProjectionStore store, string name, global::Cntryl.Portia.EventStreamPattern source) : global::Cntryl.Portia.BatchProjector(store, source, name)");
+            var store = processor.Projector ? "IProjectionStore" : "IProjectionCheckpointStore";
+            var component = processor.Projector ? "Projector" : "Reactor";
+            var batches = processor.Projector || processor.Handlers.Any(handler => handler.Batch);
+            var baseType = batches ? "Batch" + component : component;
+            Line(source, processor.Parents.Length, $"internal sealed class {adapter}({target} target, global::Cntryl.Portia.{store} store, string name, global::Cntryl.Portia.EventStreamPattern source) : global::Cntryl.Portia.{baseType}(store, source, name)");
             Line(source, processor.Parents.Length, "{");
             Line(source, processor.Parents.Length + 1, "[global::System.Runtime.CompilerServices.ModuleInitializer]");
-            Line(source, processor.Parents.Length + 1, $"internal static void Register() => global::Cntryl.Portia.ProjectorDispatch<{target}>.Register(static (value, store, name, source) => new {adapter}(value, store, name, source), {subscriptions});");
+            Line(source, processor.Parents.Length + 1, $"internal static void Register() => global::Cntryl.Portia.{component}Dispatch<{target}>.Register(static (value, store, name, source) => new {adapter}(value, store, name, source), {subscriptions});");
             return source;
         }
 

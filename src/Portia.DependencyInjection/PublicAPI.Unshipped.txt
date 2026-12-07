@@ -1,1 +1,4 @@
 #nullable enable
+Cntryl.Portia.PortiaBuilder.AddReactor<TReactor>(string! name, Cntryl.Portia.EventStreamPattern! source, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.AddProjector<TProjector, TStore>(string! name, Cntryl.Portia.EventStreamPattern! source, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null, object? storeKey = null) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.AddGeneratedComponentEvents(System.Action<Cntryl.Portia.IPortiaComponentRegistration!>! events) -> Cntryl.Portia.PortiaBuilder!

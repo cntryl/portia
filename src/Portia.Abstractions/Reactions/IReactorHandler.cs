@@ -6,7 +6,7 @@ namespace Cntryl.Portia;
 ///     to get wrong or silently miss.
 /// </summary>
 /// <typeparam name="TEvent">The concrete event type handled.</typeparam>
-public interface IReactorHandler<in TEvent>
+public interface IReactorHandler<in TEvent> : IReactor
     where TEvent : DomainEvent
 {
     /// <summary>

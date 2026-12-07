@@ -26,6 +26,4 @@ sealed partial class TestReactor(
         LastIncrementAmount = context.Trigger.Amount;
         return ValueTask.FromResult(Result.Success);
     }
-
-    public Uuid EffectId(IReactorContext context, string name) => CreateEffectId(context, name);
 }

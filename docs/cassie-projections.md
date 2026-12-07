@@ -8,27 +8,29 @@ contract returned by those queries. A projector applies committed events through
 
 ```csharp
 services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(new TenantId("demo")));
-services.AddScoped<AccountRepository>();
 services.AddPortia()
     .AddCassie(connectionString)
     .AddCassieSchema("accounts", InitializeAccountsAsync)
-    .AddProjector<AccountProjector, AccountRepository>(
-        AccountRepository.ProjectorName, EventStreamPattern.ForTenant("ledger"),
-        static (repository, _) => new AccountProjector(repository))
+    .AddCassieProjection<AccountProjector, AccountRepository>(
+        AccountRepository.ProjectorName, EventStreamPattern.ForTenant("ledger"), "accounts")
     .AddFitz(configuration.GetSection("Fitz"))
     .AddWorkers();
 ```
 
 `AddCassie` registers one shared native data source and `CassieProjectionDatabase`.
-Register `AccountRepository` as a scoped service before building the host. Portia resolves the typed
-projector and the explicitly bound store together. For an application-owned startup schema, the
-`AddCassieProjection` overload that takes a schema name accepts subclasses of `Projector`. Startup
-fails if that schema was never registered. For versioned models, use the repository's schema
-callback and [versioned registration](projection-rebuild-design.md#register-the-model).
-A typed `AddProjector` registration cannot name a schema. If its `AddCassieSchema` call is missing or
-misspelled, startup succeeds and the first projector pass fails on the missing table. Keep the schema
-registration beside the projector registration, as above, and cover it with a test that runs the
-projector against `CassieTestFixture`.
+`AddCassieProjection` registers a concrete, unkeyed repository as scoped by default and injects
+that same instance into the projector. For an application-owned schema, startup rejects missing
+schemas, duplicate schema registrations, and dependency cycles.
+Pass a workload scope when the projector derives from `Projector` and declares its own source.
+For versioned models, use the repository's schema callback and
+[versioned registration](projection-rebuild-design.md#register-the-model).
+
+Supply a scoped factory when the repository needs constructor values from application composition,
+such as a bound read pattern. Register the factory before composing the projector. Use an explicit
+keyed scoped registration and pass `storeKey` when selecting a repository by key.
+
+Keep schema registration beside projector registration and exercise the projector against
+`CassieTestFixture`.
 Queries can inject `AccountRepository` directly. Define and register a narrow application port
 when a handler or test needs to select its implementation.
 
@@ -38,9 +40,8 @@ services.AddScoped<IAccountReadRepository>(
 ```
 
 A query port describes what its callers read. A projector's port describes what it needs to read
-or write during a batch. The real repository can implement both ports, and the projector's factory
-can pass the same scoped instance to the handler through its projection port. Portia opens and
-commits that instance as an `IProjectionStore`. See the
+or write during a batch. The real repository can implement both ports. Portia injects the selected
+scoped repository into the projector and opens and commits its batches as an `IProjectionStore`. See the
 [Accounts projection registration](../example/src/Portia.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs).
 
 ### Choose a database per read model
@@ -70,7 +71,9 @@ static void RegisterReadDatabase(IServiceCollection services, string name, strin
 }
 ```
 
-Bind each projector to its repository with `AddProjector<TProjector, TRepository>`. Query
+Bind each projector to its scoped repository with `AddCassieProjection<TProjector, TRepository>`.
+For a versioned repository, pass the event source and let the repository supply the component name
+and version. Pass `storeKey` when the repository is registered through `AddKeyedScoped`. Query
 handlers inject the repository for the model they need. Portia initializes checkpoint metadata
 on first use for databases composed this way. Versioned models create their owned schema during
 rebuild. For other models, run the application schema initializer against that model's database
@@ -283,8 +286,8 @@ keys without preserving input order. Large lookups may span several committed re
 same repository's native SQL commands for custom queries or operations.
 
 Use `ReadVersionedSnapshotAsync` for an advisory check that needs both a typed model and freshness
-evidence. It captures the model, identity, checkpoint, and applied source event together. Pass those
-values to `ProjectionFreshnessObserver.ObserveAsync` to compare that snapshot to the live source.
+evidence. Pass the returned `Result<ProjectionSnapshot<TRow?>>` directly to
+`ProjectionFreshnessObserver.ObserveAsync` to compare its captured checkpoint to the live source.
 The read can succeed with an absent row. A superseded or rebuilding version returns retryable
 unavailability. The application owns the business decision that uses the observation.
 [Accounts Cassie repository](../example/src/Portia.Accounts.Host/Persistence/CassieAccountRepository.cs) ·

@@ -199,7 +199,7 @@ public sealed class RequestGuardGeneratorTests
     }
 
     [Fact]
-    public void ShouldReportPortia018GivenGenericGuardRegistration()
+    public void ShouldCompileGivenGenericGuardRegistration()
     {
         // Arrange
         const string source = """
@@ -215,10 +215,7 @@ public sealed class RequestGuardGeneratorTests
             new RegistrationCallInterceptorGenerator());
 
         // Assert
-        var diagnostic = Assert.Single(diagnostics,
-            item => item.Id == "PORTIA018");
-        Assert.Contains("use a concrete named type",
-            diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.DoesNotContain(diagnostics, item => item.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
     }
 
     [Fact]

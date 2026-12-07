@@ -5,6 +5,79 @@ public sealed class InMemoryProjectionStoreTests
 {
     static readonly EventStreamPattern Pattern = EventStreamPattern.ForPattern("test", "projectors");
 
+    /// <summary>Staged application writes roll back with the batch instead of remaining visible to reads.</summary>
+    [Fact]
+    public async Task ShouldRollbackStagedWriteGivenDisposedBatch()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = new JournaledStore("previously committed");
+        var undos = new List<string>();
+        var batch = await store.BeginAsync(
+            new ProjectionBatchContext(new CheckpointIdentity("projector", Pattern), ProjectionCheckpoint.Start), ct);
+        store.StageTestWrite("committed-only", () => undos.Add("committed-only"));
+        var beforeDisposal = store.ReadTestWrite();
+
+        // Act
+        await batch.DisposeAsync();
+
+        // Assert
+        Assert.Equal("previously committed", beforeDisposal);
+        Assert.Equal("previously committed", store.ReadTestWrite());
+        Assert.Empty(undos);
+    }
+
+    /// <summary>A failed apply undoes attempted writes once and leaves the checkpoint available for replay.</summary>
+    [Fact]
+    public async Task ShouldUndoOnlyAttemptedWritesGivenCommitFails()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = new JournaledStore("previously committed");
+        var identity = new CheckpointIdentity("projector", Pattern);
+        var undos = new List<string>();
+        var batch = await store.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), ct);
+        store.StageTestWrite("first", () => undos.Add("first"));
+        store.StageTestWrite("failure", () => undos.Add("failure"), fail: true);
+        store.StageTestWrite("unattempted", () => undos.Add("unattempted"));
+
+        // Act
+        var error = await Record.ExceptionAsync(async () =>
+        {
+            await using (batch)
+                await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("failed")), ct);
+        });
+
+        // Assert
+        Assert.Equal("Apply failed.", Assert.IsType<InvalidOperationException>(error).Message);
+        Assert.Equal(["failure", "first"], undos);
+        Assert.Equal("previously committed", store.ReadTestWrite());
+        Assert.Equal(ProjectionCheckpoint.Start, await store.LoadCheckpointAsync(identity, ct));
+    }
+
+    sealed class JournaledStore(string initial) : InMemoryProjectionStore
+    {
+        string _value = initial;
+
+        public void StageTestWrite(string value, Action? traceUndo = null, bool fail = false)
+        {
+            var previous = _value;
+            StageWrite(() =>
+            {
+                _value = value;
+
+                if (fail)
+                    throw new InvalidOperationException("Apply failed.");
+            }, () =>
+            {
+                _value = previous;
+                traceUndo?.Invoke();
+            });
+        }
+
+        public string ReadTestWrite() => _value;
+    }
+
     /// <summary>An abandoned batch cannot advance a checkpoint even when no other writer has advanced it.</summary>
     [Fact]
     public async Task ShouldRejectCommitGivenDisposedBatch()

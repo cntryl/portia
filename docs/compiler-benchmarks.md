@@ -67,7 +67,7 @@ action equivalence keys to scenarios; counting types alone misses paths inside a
 | `JsonRootMarkerGenerator` | Root advertisement, context validation, nested/shared contract graphs, description/validation metadata, `PORTIA031` ownership checks |
 | `PortiaServiceRegistrationGenerator` | Request/transport discovery, shape and accessibility errors, routing/discriminator conflicts, output partitioning |
 | `ProjectorReactorEventDispatcherGenerator` | Projector/reactor, single/batch handlers, partial/nested declarations, invalid handler shapes |
-| `RegistrationCallInterceptorGenerator` | Every supported registration/dispatch family, local/referenced events and contexts, call-site changes, unsupported forwarding |
+| `RegistrationCallInterceptorGenerator` | Every supported registration/dispatch family, declaration metadata, local/referenced events, call-site changes, and role selection through generic helpers |
 | `RequestHttpBindingGenerator` | Shared/distinct binding shapes, HTTP call locations, property/constructor binding, custom binders, validation and converter metadata |
 | `RequestShapeDiagnosticsGenerator` | Valid and invalid component class declarations, generic/nested shapes, unrelated base lists and partial classes |
 
