@@ -105,11 +105,10 @@ provides the typed business event. The runner inherits correlation from that eve
 uses its event ID as the cause, and creates an independent system execution.
 The original event's actor is attribution only; it never authorizes the reaction.
 
-When a reaction naturally maps to a no-result application command, use
-`return await bus.SendReactionAsync(command, context, ct)`. It preserves the reaction identity and
-returns the command outcome so Portia can prevent checkpoint advancement and apply its retry policy. Reactors
-may also invoke an injected integration service directly; command dispatch is a good fit for
-reusable application behavior, not a requirement for every effect.
+Use `bus.SendAsync(command, context, ct)` to dispatch a causally linked command from a reaction.
+It uses the system actor and event causation for both result shapes. Return the command result when
+it represents all required work. When a command returns a business outcome, record any required
+follow-up before returning processing success. Reactors may also invoke injected integration services.
 
 The default principal is `RequestActor.System`. To distinguish system workloads,
 register an `IReactorPrincipalProvider` through ordinary DI:
@@ -126,10 +125,6 @@ services.AddSingleton<IReactorPrincipalProvider, ReactorPrincipals>();
 
 The runner rejects end-user principals. A reactor saves using its supplied context
 exactly as a request handler does: `await repository.SaveAsync(account, context, ct)`.
-When a reaction naturally maps to a command, `return await bus.SendReactionAsync(command, context, ct)`
-preserves the same system actor and causal chain and propagates failure to the framework retry policy.
-Direct integration effects are equally supported; do not introduce a command solely to satisfy
-the framework.
 
 ## Saving and retrying
 

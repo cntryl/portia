@@ -8,25 +8,29 @@ sealed class AccountProjectionReader(
     IDomainEventReader events,
     Func<IAccountProjectionView> projection,
     ProjectionFreshnessObserver observer,
-    string? generation,
+    CheckpointIdentity identity,
     LocalReadCache<AccountSnapshotKey, Result<AccountProjectionEntry?>>? cache,
     SemaphoreSlim? verificationSlots
-) : IAccountReadRepository, IFreshness<AccountLookup, AccountReadModel?>
+) : IAccountReadRepository
 {
-    public async ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ObserveAsync(AccountLookup query, CancellationToken ct = default)
+    public async ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ReadWithFreshnessAsync(
+        TenantId tenant,
+        Uuid accountId,
+        CancellationToken ct
+    )
     {
-        ArgumentNullException.ThrowIfNull(query);
-        var read = await projection().ReadAsync(Identity(query.Tenant), query.AccountId, ct).ConfigureAwait(false);
+        var bound = identity.BindTenant(tenant);
+        var read = await projection().ReadAsync(bound, accountId, ct).ConfigureAwait(false);
         var observation = await observer.ObserveAsync(read, ct).ConfigureAwait(false);
         return observation.Map(static value => new ProjectionObservation<AccountReadModel?>(value.Model?.Balance, value.Freshness));
     }
 
     public async ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
     {
-        var identity = Identity(tenant);
+        var bound = identity.BindTenant(tenant);
         var snapshot = cache is null
-            ? await projection().ReadBalanceAsync(identity, accountId, ct).ConfigureAwait(false)
-            : await cache.GetAsync(new AccountSnapshotKey(identity, accountId), ct).ConfigureAwait(false);
+            ? await projection().ReadBalanceAsync(bound, accountId, ct).ConfigureAwait(false)
+            : await cache.GetAsync(new AccountSnapshotKey(bound, accountId), ct).ConfigureAwait(false);
 
         if (!snapshot.IsSuccess)
             return snapshot.Error;
@@ -47,7 +51,8 @@ sealed class AccountProjectionReader(
 
     internal async ValueTask<Result<AccountReadModel>> GetDirectAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
     {
-        var snapshot = await projection().ReadAsync(Identity(tenant), accountId, ct).ConfigureAwait(false);
+        var bound = identity.BindTenant(tenant);
+        var snapshot = await projection().ReadAsync(bound, accountId, ct).ConfigureAwait(false);
 
         if (!snapshot.IsSuccess)
             return snapshot.Error;
@@ -108,7 +113,4 @@ sealed class AccountProjectionReader(
             && latest.Stream == Transaction.StreamFor(tenant, posting.Metadata.AggregateId)
             && DomainEventPosition.FromRecord(latest) == history.Latest;
     }
-
-    CheckpointIdentity Identity(TenantId tenant) =>
-        new(AccountsPortiaExtensions.ProjectorName, EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea), generation);
 }

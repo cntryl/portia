@@ -24,9 +24,8 @@ public sealed class AccountProjectionBatchTests
         {
             _ = builder.Services.AddSingleton(repository);
             _ = builder.Services.AddSingleton<IAccountReadRepository>(repository);
-            _ = builder.Services.AddSingleton<IFreshness<AccountLookup, AccountReadModel?>>(repository);
             _ = builder.AddAccountsFeature(tenant, new ConfigurationBuilder().Build()).AddTransactionsFeature()
-                .AddAccountProjection<InMemoryAccountRepository>();
+                .AddAccountProjection<InMemoryAccountRepository>(AccountsPortiaExtensions.BalanceProjection());
         });
         Assert.True((await app.SendAsync(new OpenAccount(tenant, first), RequestActor.System, ct)).IsSuccess);
         Assert.True((await app.SendAsync(new OpenAccount(tenant, second), RequestActor.System, ct)).IsSuccess);

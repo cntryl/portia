@@ -41,7 +41,7 @@ public sealed class RegistrationInterceptorSizeTests
         Assert.NotEmpty(methods);
         Assert.All(methods, method => Assert.InRange(method.Body?.Statements.Count ?? 0, 0, 128));
         var text = string.Join("\n", files.Select(file => file.SourceText.ToString()));
-        Assert.Equal(1000, text.Split("builder.AddGeneratedEvent<", StringSplitOptions.None).Length - 1);
+        Assert.Equal(1000, text.Split("registration.AddEvent<", StringSplitOptions.None).Length - 1);
         Assert.Equal(1000, text.Split("catalog.Register<", StringSplitOptions.None).Length - 1);
     }
 
@@ -55,8 +55,8 @@ public sealed class RegistrationInterceptorSizeTests
         var generated = GeneratorCompilation.GeneratedSource(source, new RegistrationCallInterceptorGenerator());
 
         // Assert
-        Assert.Equal(32, generated.Split("builder.AddGeneratedEvent<", StringSplitOptions.None).Length - 1);
-        Assert.Equal(129,
+        Assert.Equal(32, generated.Split("registration.AddEvent<", StringSplitOptions.None).Length - 1);
+        Assert.Equal(64,
             generated.Split("[global::System.Runtime.CompilerServices.InterceptsLocation(", StringSplitOptions.None)
                 .Length - 1);
     }

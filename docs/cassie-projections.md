@@ -36,9 +36,8 @@ services.AddScoped<IAccountReadRepository>(
 ```
 
 A query port describes what its callers read. A projector's port describes what it needs to read
-or write during a batch. The real repository can implement both ports, and the projector's factory
-can pass the same scoped instance to the handler through its projection port. Portia opens and
-commits that instance as an `IProjectionStore`. See the
+or write during a batch. The real repository can implement both ports. Portia injects the selected
+scoped repository into the projector and opens and commits its batches as an `IProjectionStore`. See the
 [Accounts projection registration](../example/src/Portia.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs).
 
 ### Choose a database per read model
@@ -68,7 +67,9 @@ static void RegisterReadDatabase(IServiceCollection services, string name, strin
 }
 ```
 
-Bind each projector to its repository with `AddProjector<TProjector, TRepository>`. Query
+Bind each projector to its scoped repository with `AddCassieProjection<TProjector, TRepository>`.
+For a versioned repository, pass the event source and let the repository supply the component name
+and version. Pass `storeKey` when the repository is registered through `AddKeyedScoped`. Query
 handlers inject the repository for the model they need. Portia initializes checkpoint metadata
 on first use for databases composed this way. Versioned models create their owned schema during
 rebuild. For other models, run the application schema initializer against that model's database

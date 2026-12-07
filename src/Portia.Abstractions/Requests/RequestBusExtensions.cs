@@ -9,30 +9,6 @@ namespace Cntryl.Portia;
 /// </summary>
 public static class RequestBusExtensions
 {
-    /// <summary>
-    ///     Dispatches a unary command caused by a reaction and requires it to succeed before the
-    ///     reaction may checkpoint. This is an optional convenience for reactions whose effect is
-    ///     naturally expressed as application request handling; reactors may also invoke injected
-    ///     integration services directly.
-    /// </summary>
-    /// <param name="bus">The bus to dispatch through.</param>
-    /// <param name="command">The command caused by the triggering event.</param>
-    /// <param name="reaction">The triggering reaction execution.</param>
-    /// <param name="ct">A token that can cancel the operation.</param>
-    /// <returns>The command outcome, returned by the reactor handler so Portia can apply its retry policy.</returns>
-    public static ValueTask<Result> SendReactionAsync(
-        this IRequestBus bus,
-        IUnaryRequest command,
-        IReactorContext reaction,
-        CancellationToken ct = default
-    )
-    {
-        ArgumentNullException.ThrowIfNull(bus);
-        ArgumentNullException.ThrowIfNull(command);
-        ArgumentNullException.ThrowIfNull(reaction);
-        return bus.SendAsync(command, reaction, ct);
-    }
-
     /// <summary>Dispatches a unary request under the given actor and returns its success or failure.</summary>
     /// <param name="bus">The bus to dispatch through.</param>
     /// <param name="request">The request to dispatch.</param>

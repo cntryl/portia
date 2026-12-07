@@ -110,7 +110,7 @@ public sealed class ProjectorScenarioTests
         Assert.Equal([user], seen);
     }
 
-    /// <summary>A projector's injected reader sees the same synthetic records as the runner.</summary>
+    /// <summary>A projector receives the selected store instance and the same event reader as its runner.</summary>
     [Fact]
     public async Task ShouldReadGivenHistoryThroughRegisteredProjectorDependency()
     {
@@ -119,14 +119,17 @@ public sealed class ProjectorScenarioTests
         var pattern = EventStreamPattern.ForPattern("test", "users");
         var identity = new CheckpointIdentity("history", pattern);
         var store = new InMemoryProjectionStore();
+        var defaultStore = new InMemoryProjectionStore();
         var observed = new List<(IProjectionStore Store, DomainEventRecord Record)>();
         var first = new UserCreated(Uuid.CreateVersion4());
         var second = new UserCreated(Uuid.CreateVersion4());
         void Configure(PortiaBuilder builder)
         {
             _ = builder.Services.AddSingleton(observed);
+            _ = builder.Services.AddSingleton(defaultStore);
+            _ = builder.Services.AddKeyedScoped<InMemoryProjectionStore>("selected", (_, _) => store);
             _ = builder.AddProjector<HistoryProjector, InMemoryProjectionStore>(
-                identity.ComponentName, pattern, resolveStore: _ => store);
+                identity.ComponentName, pattern, storeKey: "selected");
         }
         var scenario = new ProjectorScenario().Given(first, second);
 
@@ -137,6 +140,7 @@ public sealed class ProjectorScenarioTests
         Assert.Equal([first, second], observed.Select(item => item.Record.Event));
         Assert.All(observed, item => Assert.Same(store, item.Store));
         Assert.Equal(new ProjectionCheckpoint(observed[1].Record.NextCursor), await store.LoadCheckpointAsync(identity, ct));
+        Assert.Equal(ProjectionCheckpoint.Start, await defaultStore.LoadCheckpointAsync(identity, ct));
     }
 
     internal sealed class HistoryProjector(

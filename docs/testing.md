@@ -479,7 +479,7 @@ fresh scenarios using the same reactor registration. Compare the outgoing operat
 logical metadata in `Assert.Single(scenario.SentDispatches).Context`. Also assert the expected
 actor and causal event ID. Execution IDs identify individual attempts. Portia's
 [reactor scenario tests](../test/Portia.Tests/Testing/ReactorScenarioTests.cs) demonstrate this
-using `context.CreateEffectId` and `SendReactionAsync`. To prove the business outcome when a receiving
+using `context.CreateEffectId` and `SendAsync`. To prove the business outcome when a receiving
 owner sees the same operation twice, dispatch both attempts through `ApplicationFixture` with the
 actual receiving handler and assert one committed decision.
 

@@ -17,7 +17,7 @@ public sealed class RequestBusExtensionsTests
         var bus = new RecordingRequestBus(Result.Success);
 
         // Act
-        await bus.SendReactionAsync(new ClockProbe(), source, ct: TestContext.Current.CancellationToken);
+        await bus.SendAsync(new ClockProbe(), source, ct: TestContext.Current.CancellationToken);
 
         // Assert
         Assert.NotNull(bus.Context);
@@ -35,7 +35,7 @@ public sealed class RequestBusExtensionsTests
         var bus = new RecordingRequestBus(Result.Failure(error));
 
         // Act
-        var result = await bus.SendReactionAsync(new ClockProbe(), CreateReactionContext(), ct: TestContext.Current.CancellationToken);
+        var result = await bus.SendAsync(new ClockProbe(), CreateReactionContext(), ct: TestContext.Current.CancellationToken);
 
         // Assert
         Assert.False(result.IsSuccess);

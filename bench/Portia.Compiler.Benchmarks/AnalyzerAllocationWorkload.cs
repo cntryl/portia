@@ -54,7 +54,7 @@ sealed partial class BenchmarkCase
                                          public sealed class R{{index}}(IRequestBus bus) : IReactorHandler<Changed>
                                          {
                                              public ValueTask<Result> HandleAsync(IReactorContext<Changed> context, CancellationToken ct) =>
-                                                 bus.SendReactionAsync(new {{command}}(), context, ct);
+                                                 bus.SendAsync(new {{command}}(), context, ct);
                                          }
                                          """);
             }

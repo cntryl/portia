@@ -6,6 +6,52 @@ namespace Cntryl.Portia.Consumer;
 public sealed class ExplicitRegistrationConsumerTests
 {
     [Fact]
+    public void ShouldRegisterComponentsGivenGenericHelperAndMethodGroupsAcrossAssemblies()
+    {
+        // Arrange
+        var assembly = GeneratorCompilation.Compile("""
+            using System;
+            using System.Linq;
+            using Cntryl.Portia;
+            using Cntryl.Portia.Consumer;
+            using Microsoft.Extensions.DependencyInjection;
+            public static class Scenario
+            {
+                static PortiaBuilder AddHandler<T>(PortiaBuilder portia) where T : class =>
+                    portia.AddRequestHandler<T>();
+
+                public static bool Run()
+                {
+                    var services = new ServiceCollection();
+                    var portia = services.AddPortia();
+                    Func<PortiaBuilder> addHandler = portia.AddRequestHandler<FeatureTwoHandler>;
+                    Func<AuthorizationStage, PortiaBuilder> addAuthorizer =
+                        portia.AddRequestAuthorizer<FeatureOneAuthorizer>;
+                    AddHandler<FeatureOneHandler>(portia);
+                    addHandler();
+                    addAuthorizer(AuthorizationStage.Principal);
+                    if (services.Any(s => s.ServiceType == typeof(RequestGuardRegistration))) return false;
+                    Func<PortiaBuilder> addGuard = portia.AddRequestGuard<FeatureOneAuthorizer>;
+                    addGuard();
+                    if (services.Select(s => s.ImplementationInstance).OfType<RequestAuthorizerRegistration>().Single().Stage
+                        != AuthorizationStage.Principal) return false;
+                    if (services.Select(s => s.ImplementationInstance).OfType<RequestGuardRegistration>().Single().GuardType
+                        != typeof(FeatureOneAuthorizer)) return false;
+                    return services.Select(s => s.ImplementationInstance).OfType<RequestTransportRegistration>()
+                        .Select(registration => registration.RequestType)
+                        .ToHashSet().SetEquals(new[] { typeof(FeatureOneRequest), typeof(FeatureTwoRequest) });
+                }
+            }
+            """, new RegistrationCallInterceptorGenerator());
+
+        // Act
+        var registered = assembly.GetType("Scenario")!.GetMethod("Run")!.CreateDelegate<Func<bool>>()();
+
+        // Assert
+        Assert.True(registered);
+    }
+
+    [Fact]
     public async Task ShouldFailHostedStartupGivenGuardedHandlerWithoutPermissionEvaluator()
     {
         // Arrange
@@ -192,17 +238,23 @@ public sealed class ExplicitRegistrationConsumerTests
                                                     using Microsoft.Extensions.DependencyInjection;
                                                     public static class Scenario
                                                     {
+                                                        static PortiaBuilder AddHandler<T>(PortiaBuilder builder) where T : class =>
+                                                            builder.AddRequestHandler<T>();
+
                                                         public static bool Run()
                                                         {
                                                             var services = new ServiceCollection();
                                                             services.AddAccounts();
                                                             var count = services.Count;
-                                                            try { services.AddPortia().AddRequestHandler<Conflict>(); return false; }
+                                                            try { AddHandler<Conflict>(services.AddPortia()); return false; }
                                                             catch (InvalidOperationException exception) { return services.Count == count && exception.Message.Contains("conflicting"); }
                                                         }
                                                     }
-                                                    public class Conflict : IRequestHandler<FeatureOneRequest, int>
+                                                    public sealed record NewRequest : IRequest;
+                                                    public class Conflict : IRequestHandler<NewRequest>, IRequestHandler<FeatureOneRequest, int>
                                                     {
+                                                        public ValueTask<Result> HandleAsync(IRequestContext<NewRequest> c, CancellationToken ct)
+                                                            => ValueTask.FromResult(Result.Success);
                                                         public ValueTask<Result<int>> HandleAsync(IRequestContext<FeatureOneRequest> c, CancellationToken ct)
                                                             => ValueTask.FromResult(Result<int>.Success(0));
                                                     }

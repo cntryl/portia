@@ -172,7 +172,7 @@ public sealed class RequestIdentityTests
         {
             var execution = new ReactionExecutionContext(source, RequestActor.System);
             var reaction = new ReactorContext<ValueChanged>(ev, source, execution);
-            await bus.SendReactionAsync(command, reaction, ct: TestContext.Current.CancellationToken);
+            await bus.SendAsync(command, reaction, ct: TestContext.Current.CancellationToken);
         }
 
         // Assert

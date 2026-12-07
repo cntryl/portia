@@ -41,7 +41,7 @@ A dependent reaction sequence has one checkpoint. If creation and cancellation o
 resource must occur in order, put both reactions in one reactor. Different reactors have
 independent checkpoints and may run concurrently, so Portia does not offer a cross-reactor
 ordering barrier. The opt-in `PORTIA109` rule recognizes direct, statically visible
-`SendReactionAsync` calls that send complementary `CreateX` and `CancelX` commands from
+`SendAsync(command, context, ct)` calls that send complementary `CreateX` and `CancelX` commands from
 different reactors and recommends consolidation. Applications that opt into `PORTIA110` also
 receive a constructor-dependency check for known effect types, helping keep reaction handlers
 limited to deterministic command dispatch. The default allowed dependencies are `IRequestBus` and
@@ -69,12 +69,12 @@ services.AddPortia().AddProjector<AccountProjector, AccountRepository>(
 ```
 
 `AccountProjector` takes `IAccountProjectionRepository` and applies committed ledger events through
-it. Supply a `create` factory when the projector needs custom activation. Query handlers take
-`IAccountReadRepository`. The implementation can use Fitz KV, Cassie, or a
+it. Add `storeKey` to the projector registration to select a keyed scoped repository. Query handlers
+take `IAccountReadRepository`. The implementation can use Fitz KV, Cassie, or a
 SQL database through ADO.NET. `RelationalProjectionStore` owns batch lifecycle, checkpoint comparison,
 and commit evidence. Its adapter supplies the native commands to read, lock, and advance the
 checkpoint. Use the batch execution and query methods for the application's SQL. The [Accounts example](../example/README.md) runs this projector
-on Fitz KV and PostgreSQL with the same handlers and event source.
+on Fitz KV, PostgreSQL, and Cassie with the same handlers and event source.
 
 `Cntryl.Portia.Analyzers` supplies the generator for typed dispatch independently of the runtime
 package used to compose the application.
@@ -284,13 +284,14 @@ when broker withdrawal needs a retry.
 
 ## Observe freshness for an advisory read
 
-When a business preflight uses a projected model, expose `IFreshness<TQuery, TModel>` from the
-repository. `ObserveAsync(query, ct)` returns the captured `Model` and its `Freshness` in one
-`Result<ProjectionObservation<TModel>>`. Use a nullable model when a row may be absent.
+When a business preflight needs freshness, add a method to its read repository. Accounts exposes
+`ReadWithFreshnessAsync(tenant, accountId, ct)` and returns the captured balance and freshness
+as a `Result<ProjectionObservation<AccountReadModel?>>`.
 
-1. Select a `CheckpointIdentity` with the projection name, bound tenant or global source pattern,
-   and rebuild generation. In one storage snapshot, read the model, the checkpoint, and the last
-   applied `DomainEventPosition` that the projector committed with it.
+1. Create one `CheckpointIdentity` in application setup and use its name, source, and generation
+   for both reads and worker registration. Call `BindTenant(tenant)` before reading. It binds a
+   tenant template or checks that the tenant matches a fixed realm. In one storage snapshot, read
+   the model, the checkpoint, and the last applied `DomainEventPosition` committed with it.
 2. Pass the repository's `Result<ProjectionSnapshot<TModel>>` to
    `ProjectionFreshnessObserver.ObserveAsync(read, ct)`. A repository error goes directly to the
    caller. Use `Result.Map` on the observation when the caller needs a different model shape.
@@ -305,11 +306,12 @@ repository. `ObserveAsync(query, ct)` returns the captured `Model` and its `Fres
    Cancellation propagates to the caller.
 
 ```csharp
-public async ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ObserveAsync(
-    AccountLookup query, CancellationToken ct = default)
+public async ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ReadWithFreshnessAsync(
+    TenantId tenant, Uuid accountId, CancellationToken ct)
 {
-    var read = await repository.ReadSnapshotAsync(query, ct);
-    return await observer.ObserveAsync(read, ct);
+    var read = await projection.ReadAsync(identity.BindTenant(tenant), accountId, ct);
+    var observation = await observer.ObserveAsync(read, ct);
+    return observation.Map(value => new ProjectionObservation<AccountReadModel?>(value.Model?.Balance, value.Freshness));
 }
 ```
 
@@ -346,7 +348,7 @@ authorization and handler pipeline, or can also originate outside the reactor:
 public sealed class AccountReactor(IRequestBus bus) : IReactorHandler<MoneyDeposited>
 {
     public ValueTask<Result> HandleAsync(IReactorContext<MoneyDeposited> context, CancellationToken ct) =>
-        bus.SendReactionAsync(
+        bus.SendAsync(
             new SendDepositReceipt(context.Trigger.Metadata.AggregateId, context.CreateEffectId("deposit-receipt")),
             context, ct);
 }
@@ -368,7 +370,7 @@ global workload. The checkpoint store is host configuration. Implement a handler
 each event the reactor needs under that checkpoint. The runner skips unrelated events and
 preserves each handled event's execution and causation.
 
-`SendReactionAsync` creates a child request from that event's reaction context, preserving its
+`SendAsync` creates a child request from that event's reaction context, preserving its
 system actor, correlation, and causation. Forward the command's `Result` when it completes the
 reaction's required work. Use `SendAsync<T>` to consume a participant's returned decision and
 record the required follow-up before returning processing success.
@@ -414,8 +416,8 @@ public sealed class AccountReactor(IAccountReactions accounts) : IBatchReactorHa
 ```
 
 Register `IAccountReactions` and `IProjectionCheckpointStore` through ordinary scoped DI and the
-reactor through `portia.AddReactor<AccountReactor>("AccountReactor", WorkloadScope.PerTenant)`. One class may
-implement both; forward the two registrations to the same scoped instance as above when it does.
+reactor through `portia.AddReactor<AccountReactor>("AccountReactor", EventStreamPattern.ForTenant("ledger"))`.
+If one store implements multiple interfaces, resolve them from the same scoped instance.
 
 Every event retains its own system execution identity and causation. Do not use the
 first event's context for the whole batch. Checkpoints advance only after processing

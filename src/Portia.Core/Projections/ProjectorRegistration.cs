@@ -18,19 +18,12 @@ public sealed class ProjectorRegistration : IWorkloadDescriptor
 
     internal EventStreamPattern? Source { get; init; }
     internal Type? StoreType { get; init; }
-    internal Delegate? StoreFactory { get; init; }
-    internal Delegate? ProjectorFactory { get; init; }
+    internal object? StoreKey { get; init; }
     internal IReadOnlyList<string>? Subscriptions { get; init; }
 
     bool IWorkloadDescriptor.Matches(IWorkloadDescriptor other) =>
         other is ProjectorRegistration descriptor && Source == descriptor.Source
-        && StoreType == descriptor.StoreType && Equals(StoreFactory, descriptor.StoreFactory)
-        && SameCode(ProjectorFactory, descriptor.ProjectorFactory);
-
-    // A feature can recreate the projector factory on every composition. Store resolvers must
-    // identify the same binding, including the target of a resolver that captures a named key.
-    static bool SameCode(Delegate? left, Delegate? right) =>
-        left is null ? right is null : right is not null && left.Method == right.Method;
+        && StoreType == descriptor.StoreType && Equals(StoreKey, descriptor.StoreKey);
 
     /// <summary>Gets the concrete projector type.</summary>
     public Type ProjectorType { get; }

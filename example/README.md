@@ -33,7 +33,7 @@ data migration if they want to carry that history into the revised ledger.
 
 Query handlers depend on `IAccountReadRepository`. The projector depends on
 `IAccountProjectionRepository` for balance operations. Portia passes the scoped store to the
-projector factory and uses that instance to commit the balance, source event evidence, and
+projector constructor and uses that instance to commit the balance, source event evidence, and
 checkpoint together.
 
 The hosts use Fitz for ledger events. The projection uses Fitz KV by default. To use PostgreSQL
@@ -47,9 +47,9 @@ return that verified balance while later postings are pending. An uninitialized 
 opening awaiting projection, or unverifiable evidence returns retryable `503`. A missing balance
 returns `404` when there is no committed opening.
 
-The same scoped read repository implements `IFreshness<AccountLookup, AccountReadModel?>` for
-advisory checks. It returns the captured balance and freshness across the tenant's selected
-projection generation. The observation can report pending events for another account while the
+The scoped read repository exposes `ReadWithFreshnessAsync(tenant, accountId, ct)` for advisory
+checks. The reader and worker use the same configured `CheckpointIdentity`. The read returns the
+captured balance and freshness across the tenant's selected projection generation. The observation can report pending events for another account while the
 balance endpoint still serves the requested account. Fitz measures projection lag with a bounded
 source sample and an exact event lookup. Opening and deposit can commit when the worker is stopped.
 [Advisory reads](../docs/projectors-and-reactors.md#observe-freshness-for-an-advisory-read)

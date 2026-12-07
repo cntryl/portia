@@ -89,47 +89,43 @@ For JWT actors, `Cntryl.Portia.Jwt` supplies `JwtRequestActorValidator`. Give it
 pass `mapInboundClaims: false` when the API turns that mapping off, whether through
 `MapInboundClaims = false` or globally through `JwtSecurityTokenHandler.DefaultMapInboundClaims = false`.
 
-## Compile-time registration
+## Select application components
 
-Registration calls are rewritten at the call site, so each one must keep its component type concrete.
-Group registrations in ordinary, feature-local extension methods when that keeps application setup
-clear. Inside the method, make each call explicitly, such as
-`builder.AddRequestHandler<DepositAccountHandler>()`. Do not forward the type through a generic helper,
-method group, or delegate; the generator cannot emit a typed descriptor for those forms. `PORTIA019`
-reports unsupported call-site shapes that it can see at compile time. Calls hidden behind reflection
-cannot be diagnosed at their call site.
-
-Select handlers, authorizers, guards, and pipeline behaviors through the stable generic methods
-`AddRequestHandler<T>()`, `AddRequestAuthorizer<T>()`, `AddRequestGuard<T>()`, and
-`AddRequestPipelineBehavior<T>(order)`.
-The generator replaces each call
-with its typed descriptor and reports a compile error when the type does not implement that role.
-Select typed projectors with `AddProjector<TProjector, TStore>(name, source)` and typed reactors
-with `AddReactor<TReactor>(name, source)`. The handler interfaces on each class select its event
-types, and the source pattern selects global or per-tenant execution.
-
-Registering a handler also registers its request's transport descriptor. A contract used only
-by a sending application is inferred from strongly typed `SendAsync`, `StreamAsync`,
-`EnqueueAsync`, `PublishAsync`, and `ScheduleAsync` calls.
-Use `RegisterDynamicRequest<T>()` only when dynamic dispatch hides the concrete request type
-from the compiler. The generator contributes domain events declared by the registering assembly
-and external event types that assembly actually uses. Merely referencing a package does not add
-all of its events to the application catalog. `AddEvent<T>()` remains a low-level escape hatch for
-a type hidden from compile-time analysis.
-
-A dispatch-only application therefore needs no component lambda:
+Handlers, authorizers, and guards declare their roles through interfaces and take their dependencies
+through constructors. Enable `Cntryl.Portia.Analyzers` where the component class is declared. A component
+library can reference `Cntryl.Portia.Abstractions` and the analyzers without a hosting dependency.
 
 ```csharp
-services.AddPortia();
+var ledger = EventStreamPattern.ForTenant("ledger");
+
+services.AddScoped<AccountRepository>();
+services.AddPortia()
+    .AddRequestHandler<DepositFundsHandler>()
+    .AddRequestAuthorizer<TenantRequestAuthorizer>(AuthorizationStage.Principal)
+    .AddRequestAuthorizer<AccountRequestAuthorizer>()
+    .AddRequestGuard<AccountTenantGuard>()
+    .AddProjector<AccountProjector, AccountRepository>("AccountProjector", ledger)
+    .AddReactor<DepositReceiptReactor>("deposit-receipts", ledger);
 ```
 
-Repeated identical registrations are idempotent; conflicting selected handlers or conflicting
-stages for the same authorizer fail during registration. Multiple applicable authorizers and guards
-each compose as an all-of pipeline. Unselected types are not added to the application.
+The three request role methods work in feature extensions, generic helpers, and method groups.
+Each call adds the selected role, even when one class implements several roles. Resource access
+is the default authorization stage. Use `AuthorizationStage.Principal` for checks such as tenant
+membership that must run before permission and resource access checks. Applicable policies and
+guards must all succeed before the handler runs.
 
-Generated descriptors retain typed dispatch and permission expressions. There is no runtime
-assembly scanning or reflection—the call-site generator emits concrete generic descriptors, so
-the whole registration path is visible to the compiler and to trimming.
+The compiler reports invalid concrete role selections and permission tokens it can see.
+Registration rejects missing generated metadata, invalid permission declarations, and conflicting
+handlers or authorizer stages. Identical selections compose idempotently. The generated metadata
+supplies typed dispatch, scoped activation, and permission expressions.
+
+Registering a handler also contributes its request's transport descriptor. For outgoing requests,
+`AddPortia()` contributes transports inferred from typed send, stream, queue, notice, and schedule calls.
+The generator applies shared event registrations once per builder and contributing assembly. This includes
+the assembly's own declared events and external event types referenced by its component code. Use
+`RegisterDynamicRequest<T>()` or `AddEvent<T>()` when runtime selection hides the type from analysis.
+Call those two methods and `AddRequestPipelineBehavior<T>(order)` directly with a concrete type to
+let the generator produce the registration. `PORTIA019` reports unsupported call sites for these calls.
 
 ## Protecting application data
 
@@ -445,8 +441,10 @@ Workload registration belongs in shared setup. Typed projectors and reactors tak
 from the source pattern:
 
 ```csharp
-portia.AddProjector<AccountProjector, AccountRepository>("AccountProjector", EventStreamPattern.ForTenant("accounts"));
-portia.AddReactor<AccountReactor>("AccountReactor", EventStreamPattern.ForTenant("accounts"));
+var ledger = EventStreamPattern.ForTenant("ledger");
+portia.Services.AddKeyedScoped<AccountRepository>("balances");
+portia.AddProjector<AccountProjector, AccountRepository>("AccountProjector", ledger, storeKey: "balances");
+portia.AddReactor<DepositReceiptReactor>("deposit-receipts", ledger);
 ```
 
 `WorkloadScope.PerTenant` creates an independently owned workload for each active `ITenantDirectory`
@@ -457,8 +455,9 @@ realm. Either mismatch fails startup, and an unbound template cannot be driven m
 
 A missing ID, an invalid explicit scope, a conflicting registration, or a duplicate workload ID
 fails during configuration. Repeating an identical registration is idempotent. A typed
-projector registration treats its store type and resolver delegate as part of the binding.
-Reuse the same resolver delegate or a static resolver when composing a binding more than once.
+projector binding includes the store type and key. Omit `storeKey` to select an ordinary scoped
+registration. Portia injects the selected store into the projector and uses that same instance to
+commit the data and checkpoint.
 The explicit ID is used both to coordinate ownership and as the hosted component's checkpoint identity;
 for reactors it is also the stable effect identity. Constructor-selected component names are used
 only when a component is driven manually outside hosting, so changing a hosted registration name is

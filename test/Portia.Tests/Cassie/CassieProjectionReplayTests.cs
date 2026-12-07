@@ -18,14 +18,14 @@ public sealed class CassieProjectionReplayTests
         var account = Uuid.CreateVersion4();
         await using var app = new ApplicationFixture(builder =>
         {
-            _ = builder.Services.AddScoped(_ => new VersionedTypedRepository(database, pattern));
+            _ = builder.Services.AddKeyedScoped<VersionedTypedRepository>("candidate", (_, _) => new VersionedTypedRepository(database, pattern));
             _ = builder.AddCassieProjection<TypedVersionProjector, VersionedTypedRepository>(pattern,
-                static (repository, _) => new TypedVersionProjector(repository),
-                options => options.Processing = new ProjectionRunOptions { MaxEventsPerPass = 1 });
+                configure: options => options.Processing = new ProjectionRunOptions { MaxEventsPerPass = 1 },
+                storeKey: "candidate");
         });
         var events = app.Services.GetRequiredService<IEventStore>();
         await events.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueChanged(500), account, 1)], ct);
-        var repository = app.Services.GetRequiredService<VersionedTypedRepository>();
+        var repository = app.Services.GetRequiredKeyedService<VersionedTypedRepository>("candidate");
         var version = VersionedTypedRepository.ProjectionVersion;
 
         // Act
@@ -48,8 +48,7 @@ public sealed class CassieProjectionReplayTests
 
         // Act
         var error = Record.Exception(() => builder.AddCassieProjection<TypedVersionProjector, VersionedTypedRepository>(
-            pattern, static (repository, _) => new TypedVersionProjector(repository),
-            options => options.Processing = new ProjectionRunOptions { Version = 2 }));
+            pattern, configure: options => options.Processing = new ProjectionRunOptions { Version = 2 }));
 
         // Assert
         Assert.Contains("uses version 1", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);

@@ -101,7 +101,7 @@ public sealed class GeneratorShapeTests
     }
 
     [Fact]
-    public void ShouldReportUnsupportedCallSiteGivenRegistrationMethodGroupWhenGenerating()
+    public void ShouldReportUnsupportedCallSiteGivenBehaviorRegistrationMethodGroupWhenGenerating()
     {
         // Arrange
         const string source = """
@@ -112,15 +112,15 @@ public sealed class GeneratorShapeTests
                               using Cntryl.Portia.Testing;
                               using Microsoft.Extensions.DependencyInjection;
                               public sealed record Request : IRequest;
-                              public sealed class Handler : IRequestHandler<Request>
+                              public sealed class Handler : IRequestPipelineBehavior<Request>
                               {
-                                  public ValueTask<Result> HandleAsync(IRequestContext<Request> context, CancellationToken ct) =>
+                                  public ValueTask<Result> HandleAsync(IRequestContext<Request> context, RequestPipelineNext next, CancellationToken ct) =>
                                       ValueTask.FromResult(Result.Success);
                               }
                               public static class Scenario
                               {
-                                  public static Func<PortiaBuilder> Registration(PortiaBuilder portia) =>
-                                      portia.AddRequestHandler<Handler>;
+                                  public static Func<int, PortiaBuilder> Registration(PortiaBuilder portia) =>
+                                      portia.AddRequestPipelineBehavior<Handler>;
                               }
                               """;
 
@@ -295,6 +295,39 @@ public sealed class GeneratorShapeTests
     }
 
     [Fact]
+    public void ShouldFailRegistrationGivenInvalidPermissionThroughGenericHelper()
+    {
+        // Arrange
+        var assembly = GeneratorCompilation.Compile("""
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Cntryl.Portia;
+            using Microsoft.Extensions.DependencyInjection;
+            [RequiresPermission("accounts:{Missing}:read")]
+            public sealed record ReadAccount(string AccountId) : IRequest;
+            public sealed class Handler : IRequestHandler<ReadAccount>
+            {
+                public ValueTask<Result> HandleAsync(IRequestContext<ReadAccount> context, CancellationToken ct) =>
+                    ValueTask.FromResult(Result.Success);
+            }
+            public static class Scenario
+            {
+                public static void Register<T>() where T : class =>
+                    new ServiceCollection().AddPortia().AddRequestHandler<T>();
+            }
+            """, new RegistrationCallInterceptorGenerator());
+        var register = assembly.GetType("Scenario")!.GetMethod("Register")!
+            .MakeGenericMethod(assembly.GetType("Handler")!).CreateDelegate<Action>();
+
+        // Act
+        var error = Record.Exception(register);
+
+        // Assert
+        Assert.Contains("{Missing}", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ShouldNotGenerateLegacyRegistrationHelperGivenDomainEventWhenGeneratingCatalog()
     {
         // Arrange
@@ -348,7 +381,7 @@ public sealed class GeneratorShapeTests
             new RegistrationCallInterceptorGenerator());
 
         // Assert
-        Assert.Contains("AddGeneratedEvent<global::Contracts.UsedEvent>(1, \"UsedEvent\")", generated,
+        Assert.Contains("AddEvent<global::Contracts.UsedEvent>(1, \"UsedEvent\")", generated,
             StringComparison.Ordinal);
         Assert.DoesNotContain("UnrelatedEvent", generated, StringComparison.Ordinal);
     }
@@ -377,12 +410,12 @@ public sealed class GeneratorShapeTests
         var generated = GeneratorCompilation.GeneratedSource(source, new RegistrationCallInterceptorGenerator());
 
         // Assert
-        Assert.Contains("AddGeneratedEvent<global::ClosedEvent>", generated, StringComparison.Ordinal);
+        Assert.Contains("AddEvent<global::ClosedEvent>", generated, StringComparison.Ordinal);
         Assert.DoesNotContain("GenericEvent", generated, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void ShouldNotGenerateComponentNamedRegistrationMethodsGivenHandlerWhenGeneratorRuns()
+    public void ShouldEmitComponentMetadataGivenHandlerDeclaration()
     {
         // Arrange
         const string source = """
@@ -408,9 +441,9 @@ public sealed class GeneratorShapeTests
         var generated = GeneratorCompilation.GeneratedSource(source, new RegistrationCallInterceptorGenerator());
 
         // Assert
-        Assert.Contains("AddGeneratedHandler", generated, StringComparison.Ordinal);
-        Assert.DoesNotContain("AddHandler", generated, StringComparison.Ordinal);
-        Assert.DoesNotContain("PortiaGeneratedRequestRegistrations", generated, StringComparison.Ordinal);
+        Assert.Contains("GeneratedRequestComponent<global::Handler>.Register(", generated, StringComparison.Ordinal);
+        Assert.Contains("registration.AddRequestHandler<global::Request, global::Handler>", generated, StringComparison.Ordinal);
+        Assert.DoesNotContain("builder.AddGeneratedHandler", generated, StringComparison.Ordinal);
     }
 
     [Theory]

@@ -6,6 +6,7 @@ using System.Text.Json.Serialization.Metadata;
 using Cntryl.Portia;
 using Cntryl.Portia.Testing;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using PortiaSmoke.Contracts;
 using PortiaSmoke.ExternalContracts;
 
 var generatedCatalog = new DomainEventTypeCatalog().AddPortiaGeneratedDomainEvents();
@@ -57,7 +58,6 @@ _ = portia.ConfigureJson(options =>
             : type == typeof(SmokeCount) ? typeof(int) : null;
     })
     .AddRequestHandler<SmokeRequestHandler>()
-    .AddRequestHandler<SmokeExternalHandler>()
     .AddRequestHandler<SmokeUploadHandler>()
     .AddRequestHandler<SmokeBindingHandler>()
     .AddRequestHandler<SmokeQuoteHandler>()
@@ -66,8 +66,14 @@ _ = portia.ConfigureJson(options =>
     .AddRequestHandler<SmokeArchiveHandler>()
     .AddRequestHandler<SmokeCreateHandler>()
     .AddRequestHandler<SmokeReplaceHandler>()
-    .AddRequestPipelineBehavior<SmokeRequestBehavior>()
-    .AddRequestGuard<SmokeRequestGuard>();
+    .AddRequestPipelineBehavior<SmokeRequestBehavior>();
+AddHandler<SmokeExternalHandler>(portia);
+Func<PortiaBuilder> addGuard = portia.AddRequestGuard<SmokeRequestGuard>;
+_ = addGuard();
+
+static void AddHandler<T>(PortiaBuilder portia) where T : class =>
+    _ = portia.AddRequestHandler<T>();
+
 _ = builder.Services.AddCors(options => options.AddPolicy("smoke", policy => policy.WithOrigins("https://trusted.example")));
 var app = builder.Build();
 var labels = app.Services.GetRequiredKeyedService<LocalReadCache<string, string>>("native.reference-data");
@@ -736,14 +742,6 @@ sealed class SmokeBindingHandler : IRequestHandler<SmokeBinding, string>
 {
     public ValueTask<Result<string>> HandleAsync(IRequestContext<SmokeBinding> context, CancellationToken ct) =>
         ValueTask.FromResult(Result<string>.Success($"{context.Request.A},{context.Request.B}"));
-}
-
-sealed record SmokeExternalRequest : IRequest<App_A.FirstPayload>, IReadOnlyRequest;
-
-sealed class SmokeExternalHandler : IRequestHandler<SmokeExternalRequest, App_A.FirstPayload>
-{
-    public ValueTask<Result<App_A.FirstPayload>> HandleAsync(IRequestContext<SmokeExternalRequest> context, CancellationToken ct) =>
-        ValueTask.FromResult(Result<App_A.FirstPayload>.Success(new App_A.FirstPayload("external")));
 }
 
 sealed class SmokeProjectionStore : InMemoryProjectionStore

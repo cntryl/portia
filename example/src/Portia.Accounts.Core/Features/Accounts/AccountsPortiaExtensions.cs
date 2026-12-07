@@ -32,18 +32,22 @@ public static class AccountsPortiaExtensions
             .AddEvent<AccountOpened>()
             .AddRequestHandler<OpenAccountHandler>()
             .AddRequestHandler<GetAccountHandler>()
-            .AddRequestAuthorizer<TenantRequestAuthorizer>()
+            .AddRequestAuthorizer<TenantRequestAuthorizer>(AuthorizationStage.Principal)
             .AddRequestAuthorizer<AccountRequestAuthorizer>()
             .AddRequestGuard<AccountTenantGuard>();
     }
 
+    /// <summary>Identifies the balance projection and generation shared by readers and writers.</summary>
+    public static CheckpointIdentity BalanceProjection(string? generation = null) =>
+        new(ProjectorName, EventStreamPattern.ForTenant(StreamArea), generation);
+
     /// <summary>Binds the balance projector to the scoped adapter that owns its writes and progress.</summary>
-    public static PortiaBuilder AddAccountProjection<TStore>(this PortiaBuilder builder, string? generation = null)
+    public static PortiaBuilder AddAccountProjection<TStore>(this PortiaBuilder builder, CheckpointIdentity identity)
         where TStore : class, IAccountProjectionRepository, IProjectionStore =>
-        builder.AddProjector<AccountProjector, TStore>(ProjectorName, EventStreamPattern.ForTenant(StreamArea),
+        builder.AddProjector<AccountProjector, TStore>(identity.ComponentName, identity.Pattern,
             configure: options => options.Processing = new ProjectionRunOptions
             {
-                RebuildId = generation,
+                RebuildId = identity.RebuildId,
                 MaxBatchSize = IAccountProjectionRepository.MaxBatchSize
             });
 }

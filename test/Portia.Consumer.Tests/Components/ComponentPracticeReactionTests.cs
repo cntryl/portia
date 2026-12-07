@@ -88,7 +88,7 @@ public sealed class ComponentPracticeReactionTests
         {
             public async ValueTask<Result> HandleAsync(IReactorContext<Changed> context, CancellationToken ct)
             {
-                {{string.Join("\n", commands.Select(command => $"await bus.SendReactionAsync(new {command}(), context, ct);"))}}
+                {{string.Join("\n", commands.Select(command => $"await bus.SendAsync(new {command}(), context, ct);"))}}
                 return Result.Success;
             }
         }

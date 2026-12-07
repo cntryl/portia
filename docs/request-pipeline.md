@@ -554,7 +554,7 @@ services.AddSingleton<IActorTenantResolver>(new ClaimTenantResolver("tenant_id")
 services.AddPortia()
     .RequireAuthorization()
     .AddRequestHandler<DepositFundsHandler>()
-    .AddRequestAuthorizer<TenantRequestAuthorizer>()
+    .AddRequestAuthorizer<TenantRequestAuthorizer>(AuthorizationStage.Principal)
     .AddRequestAuthorizer<AccountRequestAuthorizer>();
 ```
 

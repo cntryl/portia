@@ -379,88 +379,59 @@ public sealed class RegistrationConflictTests
         Assert.DoesNotContain(services, item => item.ServiceType == typeof(WorkloadRegistration));
     }
 
-    /// <summary>
-    ///     A feature module composed twice registers its typed projector through a capturing factory
-    ///     each time. The repeat is the same registration and composes idempotently.
-    /// </summary>
+    /// <summary>Repeated composition with the same store selector is idempotent.</summary>
     [Fact]
-    public void ShouldAcceptRegistrationGivenTypedProjectorRepeatedWithCapturingFactory()
+    public void ShouldAcceptRegistrationGivenRepeatedTypedProjector()
     {
         // Arrange
         var services = new ServiceCollection();
         var builder = services.AddPortia();
-        AddRepeatedProjector(builder, "first capture");
+        var pattern = EventStreamPattern.ForPattern("test", "repeated");
+        _ = builder.AddProjector<RepeatedProjector, InMemoryProjectionStore>("repeated", pattern, storeKey: "primary");
 
         // Act
-        var error = Record.Exception(() => AddRepeatedProjector(builder, "second capture"));
+        var error = Record.Exception(() =>
+            builder.AddProjector<RepeatedProjector, InMemoryProjectionStore>("repeated", pattern, storeKey: "primary"));
 
         // Assert
         Assert.Null(error);
         _ = Assert.Single(services, item => item.ServiceType == typeof(WorkloadRegistration));
     }
 
-    /// <summary>A different projector factory for one workload is a conflict, not a silent replacement.</summary>
+    /// <summary>Changing the bound store contract conflicts even for the same projector.</summary>
     [Fact]
-    public void ShouldRejectRegistrationGivenTypedProjectorWithDifferentFactory()
-    {
-        // Arrange
-        var services = new ServiceCollection();
-        var builder = services.AddPortia();
-        AddRepeatedProjector(builder, "capture");
-
-        // Act
-        var error = Record.Exception(() => builder.AddProjector<RepeatedProjector, InMemoryProjectionStore>(
-            "repeated", EventStreamPattern.ForPattern("test", "repeated"),
-            static (store, _) => new RepeatedProjector(store, "other factory")));
-
-        // Assert
-        Assert.Contains("Conflicting workload registration",
-            Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
-    }
-
-    static void AddRepeatedProjector(PortiaBuilder builder, string label) =>
-        _ = builder.AddProjector<RepeatedProjector, InMemoryProjectionStore>("repeated",
-            EventStreamPattern.ForPattern("test", "repeated"), (store, _) => new RepeatedProjector(store, label));
-
-    /// <summary>Changing the default store type conflicts even when the projector factory is the same.</summary>
-    [Fact]
-    public void ShouldRejectRegistrationGivenDifferentDefaultStoreType()
+    public void ShouldRejectRegistrationGivenDifferentStoreType()
     {
         // Arrange
         var builder = new ServiceCollection().AddPortia();
         var pattern = EventStreamPattern.ForPattern("test", "repeated");
-        Func<InMemoryProjectionStore, IServiceProvider, RepeatedProjector> create =
-            static (store, _) => new RepeatedProjector(store, "same factory");
-        _ = builder.AddProjector("repeated", pattern, create);
+        _ = builder.AddProjector<RepeatedProjector, InMemoryProjectionStore>("repeated", pattern);
 
         // Act
         var error = Record.Exception(() =>
-            builder.AddProjector<RepeatedProjector, AlternativeProjectionStore>("repeated", pattern, create));
+            builder.AddProjector<RepeatedProjector, AlternativeProjectionStore>("repeated", pattern));
 
         // Assert
         Assert.Contains("Conflicting workload registration",
             Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
     }
 
-    /// <summary>Two distinct named store bindings from the same resolver call site conflict.</summary>
+    /// <summary>Changing the store key conflicts even for the same projector and store type.</summary>
     [Fact]
-    public void ShouldRejectRegistrationGivenDifferentCapturedStoreKey()
+    public void ShouldRejectRegistrationGivenDifferentStoreKey()
     {
         // Arrange
         var builder = new ServiceCollection().AddPortia();
-        AddNamedStore("primary");
+        var pattern = EventStreamPattern.ForPattern("test", "repeated");
+        _ = builder.AddProjector<RepeatedProjector, InMemoryProjectionStore>("repeated", pattern, storeKey: "primary");
 
         // Act
-        var error = Record.Exception(() => AddNamedStore("secondary"));
+        var error = Record.Exception(() =>
+            builder.AddProjector<RepeatedProjector, InMemoryProjectionStore>("repeated", pattern, storeKey: "secondary"));
 
         // Assert
         Assert.Contains("Conflicting workload registration",
             Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
-
-        void AddNamedStore(string key) => _ = builder.AddProjector<RepeatedProjector, InMemoryProjectionStore>(
-            "repeated", EventStreamPattern.ForPattern("test", "repeated"),
-            static (store, _) => new RepeatedProjector(store, "named"),
-            resolveStore: services => services.GetRequiredKeyedService<InMemoryProjectionStore>(key));
     }
 
     sealed class AlternativeProjectionStore : InMemoryProjectionStore;
@@ -481,9 +452,8 @@ sealed record TransportConflictRequest : IRequest;
 public sealed record RepeatedEvent : DomainEvent;
 
 // A typed projector registered more than once by the same composition.
-sealed class RepeatedProjector(InMemoryProjectionStore store, string label) : IProjectorHandler<RepeatedEvent>
+sealed class RepeatedProjector(InMemoryProjectionStore store) : IProjectorHandler<RepeatedEvent>
 {
-    public string Label { get; } = label;
     public InMemoryProjectionStore Store { get; } = store;
 
     public ValueTask<Result> HandleAsync(IProjectorContext<RepeatedEvent> context, CancellationToken ct) =>

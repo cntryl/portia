@@ -62,7 +62,7 @@ public sealed partial class ReactorScenarioTests
     internal sealed class WelcomeHandler(IRequestBus requests) : IReactorHandler<UserCreated>
     {
         public ValueTask<Result> HandleAsync(IReactorContext<UserCreated> context, CancellationToken ct) =>
-            requests.SendReactionAsync(new SendWelcomeEmail(context.Trigger.UserId), context, ct);
+            requests.SendAsync(new SendWelcomeEmail(context.Trigger.UserId), context, ct);
     }
 
     /// <summary>Replay keeps the effect and its causal identity while recording a new dispatch attempt.</summary>
@@ -104,7 +104,7 @@ public sealed partial class ReactorScenarioTests
     internal sealed class ReplayWelcomeReactor(IRequestBus requests) : IReactorHandler<UserCreated>
     {
         public ValueTask<Result> HandleAsync(IReactorContext<UserCreated> context, CancellationToken ct) =>
-            requests.SendReactionAsync(
+            requests.SendAsync(
                 new ReplayWelcomeEmail(context.CreateEffectId("send-welcome"), context.Trigger.UserId), context, ct);
     }
 

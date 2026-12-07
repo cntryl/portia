@@ -37,6 +37,21 @@ public sealed record CheckpointIdentity
     /// <summary>Gets the rebuild generation, or null for live processing.</summary>
     public string? RebuildId { get; }
 
+    /// <summary>Binds a tenant template or confirms that the tenant owns this fixed source.</summary>
+    /// <param name="tenant">The tenant reading or processing the projection.</param>
+    /// <returns>The identity for the selected tenant, with its component and generation preserved.</returns>
+    /// <exception cref="ArgumentException">The tenant does not match the fixed realm.</exception>
+    public CheckpointIdentity BindTenant(TenantId tenant)
+    {
+        if (Pattern.IsTenantTemplate)
+            return new CheckpointIdentity(ComponentName, Pattern.BindTenant(tenant), RebuildId);
+
+        if (!string.Equals(Pattern.Realm, tenant.Value, StringComparison.Ordinal))
+            throw new ArgumentException("The tenant does not match the configured projection source realm.", nameof(tenant));
+
+        return this;
+    }
+
     /// <summary>Identifies the checkpoint and data for an automatically managed projection generation.</summary>
     /// <param name="componentName">The stable projector name.</param>
     /// <param name="pattern">The bound event streams the projector consumes.</param>

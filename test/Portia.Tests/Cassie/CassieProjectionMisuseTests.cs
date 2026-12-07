@@ -36,7 +36,7 @@ public sealed partial class CassieProjectionMisuseTests
         Assert.Contains("schema", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>An explicit resolver can select a named Cassie repository through its base type.</summary>
+    /// <summary>A store key can select a named Cassie repository through its base type.</summary>
     [Fact]
     public async Task ShouldResolveNamedRepositoryGivenTypedCassieRegistration()
     {
@@ -51,7 +51,7 @@ public sealed partial class CassieProjectionMisuseTests
                 "Probe",
                 Identity.Pattern,
                 "Probe",
-                resolveStore: static sp => sp.GetRequiredKeyedService<CassieProjectionRepository>("named"));
+                storeKey: "named");
 
         // Act
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });

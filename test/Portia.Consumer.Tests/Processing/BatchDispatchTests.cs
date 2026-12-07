@@ -96,8 +96,7 @@ public sealed class BatchDispatchTests
                                       var repository = new Repository { Events = events, Token = cancellation.Token };
                                       var services = new ServiceCollection();
                                       services.AddSingleton(repository);
-                                      services.AddPortia().AddProjector<Projector, Repository>("Projector", EventStreamPattern.ForPattern("batch"),
-                                          static (store, _) => new Projector(store))
+                                      services.AddPortia().AddProjector<Projector, Repository>("Projector", EventStreamPattern.ForPattern("batch"))
                                           .AddReactor<Reaction>("Reaction", EventStreamPattern.ForPattern("batch"))
                                           .AddFitz(new Cntryl.Fitz.ClientConfig(new Uri("ws://127.0.0.1:1/ws")), fitz => fitz.UseOperations("kv://test/state/progress"));
                                       services.AddSingleton<IProjectionCheckpointStore>(repository);

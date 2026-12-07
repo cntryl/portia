@@ -179,22 +179,25 @@ public sealed partial class PortiaBuilder
     {
         ArgumentNullException.ThrowIfNull(registration);
 
-        if (_catalog.HandlerRequests.TryGetValue(registration.RequestType, out var owner))
-        {
-            // One handler can serve several requests, so the same registration arriving twice is
-            // an idempotent repeat; a different handler for the same request is a conflict.
-            return owner == registration.HandlerType
-                ? this
-                : throw new InvalidOperationException(
-                    $"Request '{registration.RequestType}' has conflicting handlers.");
-        }
+        ValidateHandler(registration);
 
+        if (_catalog.HandlerRequests.ContainsKey(registration.RequestType))
+            return this;
 
         _catalog.HandlerRequests[registration.RequestType] = registration.HandlerType;
 
         _ = Services.AddSingleton(registration);
         registration.Register(Services);
         return this;
+    }
+
+    void ValidateHandler(RequestHandlerRegistration registration)
+    {
+        if (_catalog.HandlerRequests.TryGetValue(registration.RequestType, out var owner) &&
+            owner != registration.HandlerType)
+        {
+            throw new InvalidOperationException($"Request '{registration.RequestType}' has conflicting handlers.");
+        }
     }
 
     /// <summary>
@@ -209,28 +212,28 @@ public sealed partial class PortiaBuilder
     {
         ArgumentNullException.ThrowIfNull(registration);
 
-        if (!Enum.IsDefined(registration.Stage))
-        {
-            throw new ArgumentOutOfRangeException(nameof(registration), registration.Stage,
-                "Choose a defined authorization stage.");
-        }
-
-
+        ValidateAuthorizer(registration);
         var key = (registration.ScopeType, registration.AuthorizerType);
 
-        if (_catalog.Authorizers.TryGetValue(key, out var stage))
-        {
-            return stage == registration.Stage
-                ? this
-                : throw new InvalidOperationException(
-                    $"Authorizer '{registration.AuthorizerType}' has conflicting stages.");
-        }
-
+        if (_catalog.Authorizers.ContainsKey(key))
+            return this;
 
         _catalog.Authorizers[key] = registration.Stage;
         _ = Services.AddSingleton(registration);
         registration.Register(Services);
         return this;
+    }
+
+    void ValidateAuthorizer(RequestAuthorizerRegistration registration)
+    {
+        if (!Enum.IsDefined(registration.Stage))
+            throw new ArgumentOutOfRangeException(nameof(registration), registration.Stage, "Choose a defined authorization stage.");
+
+        if (_catalog.Authorizers.TryGetValue((registration.ScopeType, registration.AuthorizerType), out var stage) &&
+            stage != registration.Stage)
+        {
+            throw new InvalidOperationException($"Authorizer '{registration.AuthorizerType}' has conflicting stages.");
+        }
     }
 
     /// <summary>
@@ -292,16 +295,10 @@ public sealed partial class PortiaBuilder
     {
         ArgumentNullException.ThrowIfNull(registration);
 
-        if (_catalog.Requests.TryGetValue(registration.RequestType, out var existing))
-        {
-            if (!existing.HasSameContractAs(registration))
-            {
-                throw registration.ConflictingContract();
-            }
+        ValidateRequest(registration);
 
+        if (_catalog.Requests.ContainsKey(registration.RequestType))
             return this;
-        }
-
 
         _catalog.Requests.Add(registration.RequestType, registration);
         _ = Services.AddSingleton(registration);
@@ -315,6 +312,15 @@ public sealed partial class PortiaBuilder
 
 
         return this;
+    }
+
+    void ValidateRequest(RequestTransportRegistration registration)
+    {
+        if (_catalog.Requests.TryGetValue(registration.RequestType, out var existing) &&
+            !existing.HasSameContractAs(registration))
+        {
+            throw registration.ConflictingContract();
+        }
     }
 
     internal IEnumerable<RequestTransportRegistration> SelectedRequests(RequestTransportId transport) =>
@@ -430,9 +436,8 @@ public sealed partial class PortiaBuilder
     /// <typeparam name="TStore">The scoped adapter that owns the projection writes and checkpoint.</typeparam>
     /// <param name="name">The workload and checkpoint name.</param>
     /// <param name="source">The event streams to project.</param>
-    /// <param name="create">Optional factory for custom activation. By default the constructor receives the selected store and resolves other dependencies from the workload scope.</param>
     /// <param name="configure">Optional workload settings.</param>
-    /// <param name="resolveStore">Optional resolver for a named or otherwise selected store. Defaults to resolving <typeparamref name="TStore" /> from the workload scope. For repeated registrations, use an equal delegate.</param>
+    /// <param name="storeKey">Selects a keyed store; null selects the ordinary service registration.</param>
     /// <returns>This builder.</returns>
     [SuppressMessage("ApiDesign", "RS0026", Justification = "The source and scope overloads have distinct required argument types.")]
     public PortiaBuilder AddProjector<
@@ -440,9 +445,8 @@ public sealed partial class PortiaBuilder
         TStore>(
         string name,
         EventStreamPattern source,
-        Func<TStore, IServiceProvider, TProjector>? create = null,
         Action<WorkloadOptions>? configure = null,
-        Func<IServiceProvider, TStore>? resolveStore = null
+        object? storeKey = null
     )
         where TProjector : class, IProjector
         where TStore : class, IProjectionStore
@@ -453,14 +457,11 @@ public sealed partial class PortiaBuilder
         {
             Source = source,
             StoreType = typeof(TStore),
-            StoreFactory = resolveStore,
-            ProjectorFactory = create,
+            StoreKey = storeKey,
             Subscriptions = ProjectorDispatch<TProjector>.Subscriptions
         };
         var registered = _catalog.Workloads.ContainsKey(typeof(TProjector));
-        var constructor = create is null && !registered
-            ? ActivatorUtilities.CreateFactory<TProjector>([typeof(TStore)])
-            : null;
+        var constructor = registered ? null : ActivatorUtilities.CreateFactory<TProjector>([typeof(TStore)]);
         _ = AddWorkload(new WorkloadRegistration(descriptor, name,
             source.IsTenantTemplate ? WorkloadScope.PerTenant : WorkloadScope.Global, configure));
 
@@ -468,15 +469,11 @@ public sealed partial class PortiaBuilder
             return this;
 
         var key = new object();
-        Services.AddKeyedScoped<ScopedStore<TStore>>(key, (services, _) =>
-            new ScopedStore<TStore>((resolveStore is null ? services.GetRequiredService<TStore>() : resolveStore(services))
-                ?? throw new InvalidOperationException($"The projection store resolver for '{name}' returned null.")));
+        Services.AddKeyedScoped<ScopedStore<TStore>>(key, (services, _) => new ScopedStore<TStore>(storeKey is null
+            ? services.GetRequiredService<TStore>()
+            : services.GetRequiredKeyedService<TStore>(storeKey)));
         Services.AddKeyedScoped<TProjector>(key, (services, _) =>
-        {
-            var store = services.GetRequiredKeyedService<ScopedStore<TStore>>(key).Store;
-            var projector = create is null ? constructor!(services, [store]) : create(store, services);
-            return projector ?? throw new InvalidOperationException($"The projector factory for '{name}' returned null.");
-        });
+            constructor!(services, [services.GetRequiredKeyedService<ScopedStore<TStore>>(key).Store]));
         Services.AddScoped<ScopedDispatch<TProjector>>(services => new(ProjectorDispatch<TProjector>.Create(
             services.GetRequiredKeyedService<TProjector>(key),
             services.GetRequiredKeyedService<ScopedStore<TStore>>(key).Store, name, source)));
@@ -690,37 +687,9 @@ public sealed partial class PortiaBuilder
         return this;
     }
 
-    // The bodies below never run. Portia.Generators replaces each of these call sites with a
-    // typed descriptor, which is what makes naming a type that is not a handler a build error
-    // rather than a startup failure. They throw so that a call the generator could not reach
-    // fails immediately and says why, instead of silently registering nothing.
-    //
-    // A call it cannot reach is one where the type argument is not known at the call site — most
-    // often a generic helper that forwards, such as
-    // `static void Register<T>(PortiaBuilder b) => b.AddRequestHandler<T>();`. There is no
-    // concrete T there to build a descriptor from. PORTIA018 reports that at compile time; write
-    // the registration out per type instead.
-    //
-    // CA1822 is suppressed rather than satisfied with a throwaway read of Services: these must be
-    // instance methods to chain, and a discard written only to fool an analyzer reads like it has
-    // a purpose.
-#pragma warning disable CA1822
-    /// <summary>Registers a request handler through Portia.Generators' compile-time typed descriptor.</summary>
-    /// <typeparam name="THandler">The concrete handler type, known at this call site.</typeparam>
-    /// <returns>This builder, for chaining.</returns>
-    /// <remarks>The generator is supplied by Portia.DependencyInjection.</remarks>
-    public PortiaBuilder AddRequestHandler<THandler>() where THandler : class =>
-        throw MissingGeneratedRegistration(typeof(THandler), "request handler");
-
-    /// <summary>Registers a request authorizer through Portia.Generators' compile-time typed descriptor.</summary>
-    /// <typeparam name="TAuthorizer">The concrete authorizer type, known at this call site.</typeparam>
-    /// <param name="stage">The pipeline stage the authorizer runs in.</param>
-    /// <returns>This builder, for chaining.</returns>
-    /// <remarks>The generator is supplied by Portia.DependencyInjection.</remarks>
-    public PortiaBuilder AddRequestAuthorizer<TAuthorizer>(AuthorizationStage stage = AuthorizationStage.ResourceAccess)
-        where TAuthorizer : class =>
-        throw MissingGeneratedRegistration(typeof(TAuthorizer), $"request authorizer at stage '{stage}'");
-
+    // The remaining registration entry points use call-site interceptors. If an analyzer did
+    // not generate the descriptor, fail during registration.
+#pragma warning disable CA1822 // These instance methods are replaced by generated call-site interceptors.
     /// <summary>Registers a typed request pipeline behavior at the given order.</summary>
     /// <typeparam name="TBehavior">The concrete behavior type, known at this call site.</typeparam>
     /// <param name="order">The behavior's position in the pipeline; lower orders execute outermost.</param>
@@ -728,13 +697,6 @@ public sealed partial class PortiaBuilder
     /// <remarks>The generator is supplied by Portia.DependencyInjection. Lower orders execute outermost.</remarks>
     public PortiaBuilder AddRequestPipelineBehavior<TBehavior>(int order = 0) where TBehavior : class =>
         throw MissingGeneratedRegistration(typeof(TBehavior), $"request pipeline behavior at order '{order}'");
-
-    /// <summary>Registers a unary request guard through Portia.Generators' compile-time typed descriptor.</summary>
-    /// <typeparam name="TGuard">The concrete guard type, known at this call site.</typeparam>
-    /// <returns>This builder, for chaining.</returns>
-    /// <remarks>The generator is supplied by Portia.DependencyInjection.</remarks>
-    public PortiaBuilder AddRequestGuard<TGuard>() where TGuard : class =>
-        throw MissingGeneratedRegistration(typeof(TGuard), "request guard");
 
     /// <summary>Explicitly registers a request whose concrete type is hidden from compile-time dispatch analysis.</summary>
     /// <typeparam name="TRequest">The concrete request type, known at this call site.</typeparam>

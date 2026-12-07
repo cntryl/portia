@@ -3,7 +3,7 @@ using Portia.Accounts.Core.Features.Transactions.Execution;
 
 namespace Portia.Accounts.Core.Features.Transactions.Handlers;
 
-sealed class WithdrawFundsHandler(IFreshness<AccountLookup, AccountReadModel?> accounts, TransactionPosting postings)
+sealed class WithdrawFundsHandler(IAccountReadRepository accounts, TransactionPosting postings)
     : IRequestHandler<WithdrawFunds>
 {
     public ValueTask<Result> HandleAsync(IRequestContext<WithdrawFunds> context, CancellationToken ct)
@@ -11,7 +11,7 @@ sealed class WithdrawFundsHandler(IFreshness<AccountLookup, AccountReadModel?> a
         var request = context.Request;
         return postings.PostAsync(request, context, debit: true, ct, async token =>
         {
-            var observation = await accounts.ObserveAsync(new AccountLookup(request.Tenant, request.AccountId), token)
+            var observation = await accounts.ReadWithFreshnessAsync(request.Tenant, request.AccountId, token)
                 .ConfigureAwait(false);
 
             if (!observation.IsSuccess)

@@ -166,17 +166,17 @@ public static class CassiePortiaBuilderExtensions
     /// <typeparam name="TRepository">The scoped Cassie repository for reads, writes, and checkpointing.</typeparam>
     /// <param name="builder">The host composition.</param>
     /// <param name="source">The event source to replay and follow.</param>
-    /// <param name="create">Optional factory for custom activation. The default injects the selected repository into the constructor.</param>
     /// <param name="configure">Optional batching, polling, and retry settings.</param>
+    /// <param name="storeKey">Selects a keyed repository; null selects the ordinary service registration.</param>
     /// <returns>The same builder for further composition.</returns>
-    [SuppressMessage("ApiDesign", "RS0026", Justification = "The event source and factory distinguish typed registrations.")]
+    [SuppressMessage("ApiDesign", "RS0026", Justification = "The event source distinguishes typed registrations.")]
     public static PortiaBuilder AddCassieProjection<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TProjector,
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TRepository>(
+        TRepository>(
         this PortiaBuilder builder,
         EventStreamPattern source,
-        Func<TRepository, IServiceProvider, TProjector>? create = null,
-        Action<WorkloadOptions>? configure = null
+        Action<WorkloadOptions>? configure = null,
+        object? storeKey = null
     )
         where TProjector : class, IProjector
         where TRepository : CassieProjectionRepository, ICassieVersionedProjectionRepository
@@ -184,9 +184,8 @@ public static class CassiePortiaBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         var declared = TRepository.ProjectionVersion;
         ArgumentNullException.ThrowIfNull(declared);
-        _ = builder.AddProjector<TProjector, TRepository>(declared.ComponentName, source, create, ConfigureVersion(declared, configure));
-        builder.Services.TryAddScoped<TRepository>();
-        return builder;
+        return builder.AddProjector<TProjector, TRepository>(declared.ComponentName, source,
+            ConfigureVersion(declared, configure), storeKey);
     }
 
     static Action<WorkloadOptions> ConfigureVersion(CassieProjectionVersion declared, Action<WorkloadOptions>? configure) =>
@@ -210,32 +209,27 @@ public static class CassiePortiaBuilderExtensions
     /// <param name="name">The stable projector and checkpoint name.</param>
     /// <param name="source">The event streams consumed by the projector.</param>
     /// <param name="schemaName">The registered application-owned Cassie schema required by this projector.</param>
-    /// <param name="create">Optional factory for custom activation. The default injects the selected repository into the constructor.</param>
     /// <param name="configure">Optional processing, polling, and retry settings.</param>
-    /// <param name="resolveStore">Optional resolver for an application-registered store. Without it, the repository is registered as scoped.</param>
+    /// <param name="storeKey">Selects a keyed repository; null selects the ordinary service registration.</param>
     /// <returns>The same builder for further composition.</returns>
     [SuppressMessage("ApiDesign", "RS0026", Justification = "The explicit source and schema name distinguish this registration.")]
     public static PortiaBuilder AddCassieProjection<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TProjector,
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>(
+        TStore>(
         this PortiaBuilder builder,
         string name,
         EventStreamPattern source,
         string schemaName,
-        Func<TStore, IServiceProvider, TProjector>? create = null,
         Action<WorkloadOptions>? configure = null,
-        Func<IServiceProvider, TStore>? resolveStore = null
+        object? storeKey = null
     )
         where TProjector : class, IProjector
         where TStore : CassieProjectionRepository
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentException.ThrowIfNullOrWhiteSpace(schemaName);
-        _ = builder.AddProjector<TProjector, TStore>(name, source, create, configure, resolveStore);
+        _ = builder.AddProjector<TProjector, TStore>(name, source, configure, storeKey);
         builder.Services.AddSingleton(new CassieSchemaRequirement(schemaName));
-
-        if (resolveStore is null)
-            builder.Services.TryAddScoped<TStore>();
 
         return builder;
     }

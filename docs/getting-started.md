@@ -63,14 +63,15 @@ together, so a recovered worker knows which facts it has already applied.
 [Host tests]
 
 In `ShouldObserveWholeProjectionLagGivenAnotherAccountHasAnUnprojectedDeposit`, the ordinary GET
-serves the unchanged account while `IFreshness<AccountLookup, AccountReadModel?>` returns its
+serves the unchanged account while `IAccountReadRepository.ReadWithFreshnessAsync(tenant, accountId, ct)` returns its
 captured balance with `Behind`. The pending deposit belongs to the same tenant projection. After
 the worker restarts, a new observation reports `CaughtUp`.
 [Advisory reads](projectors-and-reactors.md#observe-freshness-for-an-advisory-read)
 
 Use the [Accounts example] to make the same requests by hand and inspect the traces. The
-example's query reads the balance by key. Use `IFreshness` when a decision needs to know how
-current that projection is. Set a freshness target based on how soon a customer should see a deposit.
+example's query reads the balance by key. The withdrawal handler uses the same repository to read the
+balance with freshness. The API and Worker select the same checkpoint name, event source, and generation
+in shared setup. Set a freshness target based on how soon a customer should see a deposit.
 Measure command latency, query latency, and the time from a committed deposit to a visible balance
 under representative load.
 [Performance and scaling](performance-and-scaling.md)

@@ -401,7 +401,7 @@ public sealed partial class OperationalValidationAuthorityTests
             if (!outcome.IsSuccess)
                 return Result.Failure(outcome.Error);
 
-            return await requests.SendReactionAsync(new CompleteOrderReservation(context.Trigger.Metadata.AggregateId,
+            return await requests.SendAsync(new CompleteOrderReservation(context.Trigger.Metadata.AggregateId,
                 outcome.Value, context.CreateEffectId("complete-order-reservation")), context, ct);
         }
     }

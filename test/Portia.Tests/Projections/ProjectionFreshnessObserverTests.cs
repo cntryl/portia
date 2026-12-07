@@ -6,6 +6,38 @@ public sealed class ProjectionFreshnessObserverTests
     static readonly CheckpointIdentity Identity = new("stock", EventStreamPattern.ForPattern("north", "inventory"), "candidate");
     static readonly DateTimeOffset SampleTime = new(2026, 12, 5, 12, 0, 0, TimeSpan.Zero);
 
+    /// <summary>Binding selects one tenant while preserving the component, resource, and generation.</summary>
+    [Theory]
+    [InlineData("north", null)]
+    [InlineData("south", "candidate")]
+    public void ShouldPreserveProjectionIdentityGivenTenantTemplate(string realm, string? generation)
+    {
+        // Arrange
+        var identity = new CheckpointIdentity("stock", EventStreamPattern.ForTenant("inventory", "item"), generation);
+
+        // Act
+        var bound = identity.BindTenant(new TenantId(realm));
+
+        // Assert
+        Assert.Equal(new CheckpointIdentity("stock", EventStreamPattern.ForPattern(realm, "inventory", "item"), generation), bound);
+        Assert.True(identity.Pattern.IsTenantTemplate);
+    }
+
+    /// <summary>A fixed source only serves the tenant that owns its configured realm.</summary>
+    [Fact]
+    public void ShouldRejectDifferentTenantGivenFixedSource()
+    {
+        // Arrange
+        var tenant = new TenantId("south");
+
+        // Act
+        var error = Record.Exception(() => Identity.BindTenant(tenant));
+
+        // Assert
+        Assert.Equal("tenant", Assert.IsType<ArgumentException>(error).ParamName);
+        Assert.Same(Identity, Identity.BindTenant(new TenantId("north")));
+    }
+
     /// <summary>A snapshot record supplies model and source evidence to one freshness observation call.</summary>
     [Fact]
     public async Task ShouldObserveCapturedSnapshotGivenOneSnapshotRecord()

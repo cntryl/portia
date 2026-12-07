@@ -219,10 +219,9 @@ public sealed class TransactionFeatureTests
     {
         var repository = new InMemoryAccountRepository(Tenant, null);
         _ = portia.Services.AddSingleton(repository);
-        _ = portia.Services.AddSingleton<IAccountReadRepository>(repository);
-        _ = portia.Services.AddSingleton<IFreshness<AccountLookup, AccountReadModel?>>(balance);
+        _ = portia.Services.AddSingleton<IAccountReadRepository>(balance);
         _ = portia.AddAccountsFeature(Tenant, new ConfigurationBuilder().Build())
-            .AddAccountProjection<InMemoryAccountRepository>()
+            .AddAccountProjection<InMemoryAccountRepository>(AccountsPortiaExtensions.BalanceProjection())
             .AddTransactionsFeature();
         configure?.Invoke(portia);
     });
@@ -236,14 +235,17 @@ public sealed class TransactionFeatureTests
         return posting;
     }
 
-    sealed class AdvisoryBalance : IFreshness<AccountLookup, AccountReadModel?>
+    sealed class AdvisoryBalance : IAccountReadRepository
     {
         internal Func<CancellationToken, ValueTask<Result<ProjectionObservation<AccountReadModel?>>>> Read { get; set; } =
             _ => throw new InvalidOperationException("The test did not supply a balance observation.");
 
         internal int Reads { get; private set; }
 
-        public ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ObserveAsync(AccountLookup query, CancellationToken ct)
+        public ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct) =>
+            throw new InvalidOperationException("This test only provides a read with freshness.");
+
+        public ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ReadWithFreshnessAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
         {
             Reads++;
             return Read(ct);

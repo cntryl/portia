@@ -31,3 +31,15 @@ override Cntryl.Portia.ProjectionSnapshot<TModel>.GetHashCode() -> int
 override Cntryl.Portia.ProjectionSnapshot<TModel>.ToString() -> string!
 static Cntryl.Portia.ProjectionSnapshot<TModel>.operator !=(Cntryl.Portia.ProjectionSnapshot<TModel>? left, Cntryl.Portia.ProjectionSnapshot<TModel>? right) -> bool
 static Cntryl.Portia.ProjectionSnapshot<TModel>.operator ==(Cntryl.Portia.ProjectionSnapshot<TModel>? left, Cntryl.Portia.ProjectionSnapshot<TModel>? right) -> bool
+Cntryl.Portia.GeneratedRequestComponent<T>
+Cntryl.Portia.IPortiaComponentRegistration
+Cntryl.Portia.IPortiaComponentRegistration.AddAuthorizer<TRequest, TAuthorizer>() -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddEvent<TEvent>(int version, string! name) -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddGuard<TRequest, TGuard>() -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddPermissionAuthorizer<TRequest, TAuthorizer>() -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddRequest(Cntryl.Portia.RequestTransportRegistration! registration) -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddRequestHandler<TRequest, THandler, TResult>(System.Func<TRequest, string!>? permission, string? staticPermission) -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddRequestHandler<TRequest, THandler>(System.Func<TRequest, string!>? permission, string? staticPermission) -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddStreamHandler<TRequest, THandler, TResult>(System.Func<TRequest, string!>? permission, string? staticPermission) -> void
+static Cntryl.Portia.GeneratedRequestComponent<T>.Register(System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? handler, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? authorizer, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? guard, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? events) -> void
+Cntryl.Portia.CheckpointIdentity.BindTenant(Cntryl.Portia.TenantId tenant) -> Cntryl.Portia.CheckpointIdentity!

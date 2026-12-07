@@ -16,6 +16,6 @@ sealed partial class WelcomeReactor(
         LastEventId = context.Trigger.Metadata.EventId;
         LastStreamRealm = context.Source.Stream.Realm;
         StreamResources.Add(context.Source.Stream.Resource);
-        return bus.SendReactionAsync(new SendWelcomeEmail(context.Trigger.UserId), context, ct);
+        return bus.SendAsync(new SendWelcomeEmail(context.Trigger.UserId), context, ct);
     }
 }

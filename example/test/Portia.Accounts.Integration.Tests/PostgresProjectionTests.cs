@@ -155,7 +155,7 @@ public sealed class PostgresProjectionTests
             _ = builder.AddAccountsFeature(Tenant, new ConfigurationBuilder().Build())
                 .AddTransactionsFeature()
                 .AddAccountsPostgresStorage(database.ConnectionString, projectBalances: false)
-                .AddAccountProjection<UnconfirmedAccountProjection<PostgresAccountRepository>>();
+                .AddAccountProjection<UnconfirmedAccountProjection<PostgresAccountRepository>>(AccountsPortiaExtensions.BalanceProjection());
             _ = builder.Services.AddScoped(provider => new UnconfirmedAccountProjection<PostgresAccountRepository>(
                 provider.GetRequiredService<PostgresAccountRepository>(), dropResponse));
         });
