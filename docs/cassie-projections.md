@@ -18,12 +18,16 @@ services.AddPortia()
 ```
 
 `AddCassie` registers one shared native data source and `CassieProjectionDatabase`.
-`AddCassieProjection` injects the scoped repository into the projector and makes the named
-schema a startup requirement. Startup rejects missing schemas, duplicate schema registrations,
-and dependency cycles.
+`AddCassieProjection` registers a concrete, unkeyed repository as scoped by default and injects
+that same instance into the projector. For an application-owned schema, startup rejects missing
+schemas, duplicate schema registrations, and dependency cycles.
 Pass a workload scope when the projector derives from `Projector` and declares its own source.
 For versioned models, use the repository's schema callback and
 [versioned registration](projection-rebuild-design.md#register-the-model).
+
+Supply a scoped factory when the repository needs constructor values from application composition,
+such as a bound read pattern. Register the factory before composing the projector. Use an explicit
+keyed scoped registration and pass `storeKey` when selecting a repository by key.
 
 Keep schema registration beside projector registration and exercise the projector against
 `CassieTestFixture`.

@@ -119,6 +119,17 @@ Registration rejects missing generated metadata, invalid permission declarations
 handlers or authorizer stages. Identical selections compose idempotently. The generated metadata
 supplies typed dispatch, scoped activation, and permission expressions.
 
+In a trimmed or NativeAOT host, an assembly's module initializer retains its generated request
+components and their public constructors. That lets the host select roles through generic helpers
+and method groups. The host still registers only the roles it selects.
+
+Two Release `osx-arm64` publishes of `Portia.AspNetCore.NativeAotConsumer` with .NET SDK 11.0.100
+both passed the smoke. Adding 37 unregistered handlers of the existing `SmokeExternalRequest` to
+the already referenced `Portia.Json.Contracts` library grew the executable from 22,654,896 to
+22,688,096 bytes (+33,200 bytes, 0.147%). The compiler maps (`IlcGenerateMapFile=true`) contained
+no entries for those handlers in the baseline and 740 in the expanded build, including all 37
+constructors and `HandleAsync` methods. The size increase depends on the components in the library.
+
 Registering a handler also contributes its request's transport descriptor. For outgoing requests,
 `AddPortia()` contributes transports inferred from typed send, stream, queue, notice, and schedule calls.
 The generator applies shared event registrations once per builder and contributing assembly. This includes

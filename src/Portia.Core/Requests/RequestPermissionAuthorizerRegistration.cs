@@ -15,7 +15,6 @@ TAuthorizer> : RequestAuthorizerRegistration
     where TAuthorizer : class, IRequestPermissionAuthorizer<TRequest>
 {
     readonly RequestPermissionPolicy<TRequest> _policy;
-    readonly bool _hasRecordChecks;
 
     /// <summary>Captures the static permission declaration for both dispatch and export.</summary>
     /// <param name="stage">The application authorizer's pipeline stage.</param>
@@ -24,9 +23,6 @@ TAuthorizer> : RequestAuthorizerRegistration
     {
         _policy = TAuthorizer.Permissions
                   ?? throw new InvalidOperationException($"Authorizer '{typeof(TAuthorizer)}' must declare its permissions.");
-        _hasRecordChecks = _policy.Cases is { } cases
-            ? cases.Values.Any(HasRecordChecks)
-            : HasRecordChecks(_policy.Permissions);
     }
 
     internal override void Register(IServiceCollection services) => services.TryAddScoped<TAuthorizer>();
@@ -49,36 +45,8 @@ TAuthorizer> : RequestAuthorizerRegistration
 
         var authorizer = services.GetRequiredService<TAuthorizer>();
         var typedContext = (IRequestContext<TRequest>)context;
-        RequestPermissionScope? recordScope = null;
-
-        // Validate the record scope against every declaration before evaluating any permission.
-        if (_hasRecordChecks)
-        {
-            for (var i = 0; i < permissions.Count; i++)
-            {
-                var permission = permissions[i];
-
-                if (permission.Scope is not null)
-                    continue;
-
-                if (recordScope is null)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    var resolved = ValidateScope(
-                        await authorizer.ResolveScopeAsync(typedContext, null, ct).ConfigureAwait(false), null);
-
-                    if (!resolved.IsSuccess)
-                        return resolved.Error;
-
-                    recordScope = resolved.Value;
-                }
-
-                if (!AllowsKind(permission.AllowedScopeKinds, recordScope.Value.Kind))
-                    return ScopeKindForbidden();
-            }
-        }
-
-        var evaluator = services.GetRequiredService<IScopedPermissionEvaluator>();
+        IScopedPermissionEvaluator? evaluator = null;
+        var firstRecordCheck = permissions.Count;
         // Keep the first fixed scope inline and cache additional kinds only when another check can reuse them.
         RequestPermissionScope firstFixedScope = default;
         Dictionary<string, RequestPermissionScope>? additionalFixedScopes = null;
@@ -91,9 +59,13 @@ TAuthorizer> : RequestAuthorizerRegistration
 
             if (scopeKind is null)
             {
-                scope = recordScope!.Value;
+                if (firstRecordCheck == permissions.Count)
+                    firstRecordCheck = i;
+
+                continue;
             }
-            else if (scopeKind == firstFixedScope.Kind)
+
+            if (scopeKind == firstFixedScope.Kind)
             {
                 scope = firstFixedScope;
             }
@@ -115,7 +87,45 @@ TAuthorizer> : RequestAuthorizerRegistration
             }
 
             ct.ThrowIfCancellationRequested();
+            evaluator ??= services.GetRequiredService<IScopedPermissionEvaluator>();
             var result = await evaluator.EvaluateAsync(context.Actor, permission.Name, scope, ct).ConfigureAwait(false);
+            RequestResults.Validate(result, evaluator.GetType(), "scoped permission evaluator");
+
+            if (!result.IsSuccess)
+                return result;
+        }
+
+        if (firstRecordCheck == permissions.Count)
+            return Result.Success;
+
+        // Every fixed gate has passed. Resolve the record once and validate all of its kind constraints before evaluating grants.
+        ct.ThrowIfCancellationRequested();
+        var record = ValidateScope(await authorizer.ResolveScopeAsync(typedContext, null, ct).ConfigureAwait(false), null);
+
+        if (!record.IsSuccess)
+            return record.Error;
+
+        var recordScope = record.Value;
+
+        for (var i = firstRecordCheck; i < permissions.Count; i++)
+        {
+            var permission = permissions[i];
+
+            if (permission.Scope is null && !AllowsKind(permission.AllowedScopeKinds, recordScope.Kind))
+                return ScopeKindForbidden();
+        }
+
+        evaluator ??= services.GetRequiredService<IScopedPermissionEvaluator>();
+
+        for (var i = firstRecordCheck; i < permissions.Count; i++)
+        {
+            var permission = permissions[i];
+
+            if (permission.Scope is not null)
+                continue;
+
+            ct.ThrowIfCancellationRequested();
+            var result = await evaluator.EvaluateAsync(context.Actor, permission.Name, recordScope, ct).ConfigureAwait(false);
             RequestResults.Validate(result, evaluator.GetType(), "scoped permission evaluator");
 
             if (!result.IsSuccess)
@@ -145,9 +155,6 @@ TAuthorizer> : RequestAuthorizerRegistration
 
     static RequestError ScopeKindForbidden() =>
         RequestError.Forbidden("The resolved scope kind is outside the authorization policy.");
-
-    static bool HasRecordChecks(IReadOnlyList<RequestPermissionCheck> permissions) =>
-        permissions.Any(static permission => permission.Scope is null);
 
     static bool AllowsKind(IReadOnlyList<string> kinds, string resolvedKind)
     {

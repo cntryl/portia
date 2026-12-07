@@ -35,7 +35,20 @@ public sealed class ProjectionFreshnessObserverTests
 
         // Assert
         Assert.Equal("tenant", Assert.IsType<ArgumentException>(error).ParamName);
-        Assert.Same(Identity, Identity.BindTenant(new TenantId("north")));
+    }
+
+    /// <summary>A matching tenant can continue to use the fixed identity.</summary>
+    [Fact]
+    public void ShouldReturnSameIdentityGivenMatchingTenantAndFixedSource()
+    {
+        // Arrange
+        var tenant = new TenantId("north");
+
+        // Act
+        var bound = Identity.BindTenant(tenant);
+
+        // Assert
+        Assert.Same(Identity, bound);
     }
 
     /// <summary>A snapshot record supplies model and source evidence to one freshness observation call.</summary>
@@ -183,6 +196,35 @@ public sealed class ProjectionFreshnessObserverTests
         Assert.Equal(ProjectionFreshnessStatus.Unknown, observation.Freshness.Status);
         Assert.Null(observation.Freshness.PendingEvents);
         Assert.Null(observation.Freshness.PendingEventsLowerBound);
+    }
+
+    /// <summary>Contradictory counts are discarded and inconclusive evidence retains any valid counts.</summary>
+    [Theory]
+    [InlineData(1UL, 2UL, null, null)]
+    [InlineData(null, 1UL, true, null)]
+    [InlineData(null, null, null, null)]
+    [InlineData(0UL, 0UL, null, 0UL)]
+    public async Task ShouldReportMissingEvidenceGivenUnusableProgress(
+        ulong? pending,
+        ulong? lowerBound,
+        bool? caughtUp,
+        ulong? expectedPending
+    )
+    {
+        // Arrange
+        var snapshot = new ProjectionSnapshot<string>("25", Identity, ProjectionCheckpoint.Start, null);
+        var progress = new ProgressProbe(cursor => new EventStreamProgress(cursor, null, pending, caughtUp, SampleTime, lowerBound));
+        var observer = new ProjectionFreshnessObserver(progressReader: progress);
+
+        // Act
+        var observation = (await observer.ObserveAsync<string>(snapshot, TestContext.Current.CancellationToken)).Value;
+
+        // Assert
+        Assert.Same(snapshot.Model, observation.Model);
+        Assert.Equal(new ProjectionFreshness(ProjectionFreshnessStatus.Unknown, expectedPending, expectedPending, SampleTime)
+        {
+            Diagnostic = ProjectionFreshnessDiagnostic.SourceEvidenceMissing
+        }, observation.Freshness);
     }
 
     /// <summary>An unavailable progress capability or expired cursor leaves the model available.</summary>

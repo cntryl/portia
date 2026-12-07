@@ -36,6 +36,57 @@ public sealed partial class CassieProjectionMisuseTests
         Assert.Contains("schema", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>Both typed registrations inject the same scoped repository used by projection processing.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task ShouldResolveScopedRepositoryGivenTypedCassieRegistration(bool versioned, bool useFactory)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IDomainEventReader>(new InMemoryEventStore());
+        var builder = services.AddPortia().AddCassie(UnreachableServer);
+        var repositoryType = versioned ? typeof(DeclaredRepository) : typeof(UnversionedRepository);
+        var factoryCalls = 0;
+
+        if (useFactory)
+        {
+            _ = services.AddScoped(repositoryType, sp =>
+            {
+                factoryCalls++;
+                var database = sp.GetRequiredService<CassieProjectionDatabase>();
+                return versioned ? new DeclaredRepository(database) : new UnversionedRepository(database);
+            });
+        }
+
+        if (versioned)
+        {
+            _ = builder.AddCassieProjection<TypedProbeProjector, DeclaredRepository>(Identity.Pattern);
+        }
+        else
+        {
+            _ = builder.AddCassieSchema("unversioned", static (_, _) => ValueTask.CompletedTask)
+                .AddCassieProjection<TypedProbeProjector, UnversionedRepository>("unversioned", Identity.Pattern, "unversioned");
+        }
+
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
+        await using var firstScope = provider.CreateAsyncScope();
+        await using var secondScope = provider.CreateAsyncScope();
+        var registration = provider.GetRequiredService<ProjectorRegistration>();
+
+        // Act
+        var first = registration.Resolve(firstScope.ServiceProvider);
+        var second = registration.Resolve(secondScope.ServiceProvider);
+
+        // Assert
+        Assert.Same(firstScope.ServiceProvider.GetRequiredService(repositoryType), first.Store);
+        Assert.Same(secondScope.ServiceProvider.GetRequiredService(repositoryType), second.Store);
+        Assert.NotSame(first.Store, second.Store);
+        Assert.Equal(useFactory ? 2 : 0, factoryCalls);
+    }
+
     /// <summary>A store key can select a named Cassie repository through its base type.</summary>
     [Fact]
     public async Task ShouldResolveNamedRepositoryGivenTypedCassieRegistration()
@@ -60,6 +111,8 @@ public sealed partial class CassieProjectionMisuseTests
 
         // Assert
         Assert.Same(scope.ServiceProvider.GetRequiredKeyedService<CassieProjectionRepository>("named"), projector.Store);
+        Assert.DoesNotContain(services, descriptor =>
+            descriptor.ServiceType == typeof(CassieProjectionRepository) && !descriptor.IsKeyedService);
     }
 
     /// <summary>Reading through the query path inside an open batch is a defect a retry cannot fix.</summary>
@@ -273,6 +326,9 @@ public sealed partial class CassieProjectionMisuseTests
     {
         public static CassieProjectionVersion ProjectionVersion { get; } = new("declared", 2);
     }
+
+    internal sealed class UnversionedRepository(CassieProjectionDatabase database)
+        : CassieProjectionRepository(database, "unversioned");
 
     internal sealed partial class DeclaredProjector(DeclaredRepository repository)
         : BatchProjector(repository, EventStreamPattern.ForPattern("misuse", "accounts"),

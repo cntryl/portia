@@ -62,10 +62,11 @@ public sealed class GeneratorShapeTests
                               """;
 
         // Act
-        var generated = GeneratorCompilation.GeneratedSource(source, new RegistrationCallInterceptorGenerator());
+        var files = GeneratorCompilation.GeneratedFiles(source, [], new RegistrationCallInterceptorGenerator());
 
         // Assert
-        Assert.Contains("RequestTransportId(\"custom-adapter\")", generated, StringComparison.Ordinal);
+        var components = Assert.Single(files, file => file.HintName == "PortiaRequestComponents.g.cs");
+        Assert.Contains("RequestTransportId(\"custom-adapter\")", components.SourceText.ToString(), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -345,6 +346,37 @@ public sealed class GeneratorShapeTests
         Assert.Contains("AddPortiaGeneratedDomainEvents", generated, StringComparison.Ordinal);
         Assert.DoesNotContain("AddGeneratedEvents", generated, StringComparison.Ordinal);
         Assert.DoesNotContain("PortiaGeneratedEventRegistrations", generated, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("public sealed record Contract : IRequest;")]
+    [InlineData("public sealed record Contract : DomainEvent;")]
+    public void ShouldSkipRequestComponentInitializerGivenAssemblyWithoutComponents(string contract)
+    {
+        // Arrange
+        var source = $$"""
+                       using Cntryl.Portia;
+                       [Discriminator("test.contract")]
+                       {{contract}}
+                       """;
+
+        // Act
+        var files = GeneratorCompilation.GeneratedFiles(source, [],
+            new RegistrationCallInterceptorGenerator(), new DomainEventCatalogGenerator());
+
+        // Assert
+        Assert.DoesNotContain(files, file => file.HintName.StartsWith("PortiaRequestComponents", StringComparison.Ordinal));
+
+        if (contract.EndsWith("DomainEvent;", StringComparison.Ordinal))
+        {
+            Assert.Contains(files, file => file.HintName == "PortiaComponentEvents.g.cs");
+            Assert.Contains(files, file => file.SourceText.ToString().Contains(
+                "AddEvent<global::Contract>(1, \"test.contract\")", StringComparison.Ordinal));
+        }
+        else
+        {
+            Assert.DoesNotContain(files, file => file.HintName == "PortiaComponentEvents.g.cs");
+        }
     }
 
     [Fact]

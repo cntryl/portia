@@ -225,6 +225,14 @@ static class GeneratorCompilation
         IReadOnlyCollection<MetadataReference> additionalReferences,
         params IIncrementalGenerator[] generators
     )
+        => string.Join(Environment.NewLine,
+            GeneratedFiles(source, additionalReferences, generators).Select(file => file.SourceText.ToString()));
+
+    public static IReadOnlyList<GeneratedSourceResult> GeneratedFiles(
+        string source,
+        IReadOnlyCollection<MetadataReference> additionalReferences,
+        params IIncrementalGenerator[] generators
+    )
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Latest).WithFeatures(
             [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
@@ -242,8 +250,7 @@ static class GeneratorCompilation
                 parseOptions: parseOptions);
         driver = driver.RunGenerators(compilation);
         Assert.All(driver.GetRunResult().Results, result => Assert.Null(result.Exception));
-        return string.Join(Environment.NewLine,
-            driver.GetRunResult().GeneratedTrees.Select(tree => tree.GetText().ToString()));
+        return driver.GetRunResult().Results.SelectMany(result => result.GeneratedSources).ToArray();
     }
 
     public static MetadataReference Reference(string source, params IIncrementalGenerator[] generators) =>

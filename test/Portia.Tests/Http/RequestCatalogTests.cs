@@ -259,12 +259,12 @@ public sealed class RequestCatalogTests
 
     /// <summary>Portia checks the stored scope and requires each applicable grant before editing a card.</summary>
     [Theory]
-    [InlineData("tenant", true, HttpStatusCode.NoContent, 3)]
-    [InlineData("site", true, HttpStatusCode.NoContent, 3)]
-    [InlineData("system", true, HttpStatusCode.Forbidden, 0)]
-    [InlineData("Tenant", true, HttpStatusCode.Forbidden, 0)]
-    [InlineData("site", false, HttpStatusCode.Forbidden, 2)]
-    [InlineData(null, true, HttpStatusCode.NotFound, 0)]
+    [InlineData("tenant", true, HttpStatusCode.NoContent, 4)]
+    [InlineData("site", true, HttpStatusCode.NoContent, 4)]
+    [InlineData("system", true, HttpStatusCode.Forbidden, 2)]
+    [InlineData("Tenant", true, HttpStatusCode.Forbidden, 2)]
+    [InlineData("site", false, HttpStatusCode.Forbidden, 3)]
+    [InlineData(null, true, HttpStatusCode.NotFound, 2)]
     public async Task ShouldEnforcePermissionsGivenStoredCardScope(
         string? storedKind,
         bool grantEdit,
@@ -289,11 +289,37 @@ public sealed class RequestCatalogTests
         (string Permission, RequestPermissionScope Scope)[] checks =
         [
             ("workspace:access", new("workspace", "workspace-1")),
+            ("workspace:membership", new("workspace", "workspace-1")),
             ("cards:edit", storedScope.GetValueOrDefault()),
             ("cards:manage", storedScope.GetValueOrDefault())
         ];
         Assert.Equal(checks.Take(expectedCheckCount), trace.Checks);
+        Assert.Equal(2, trace.ChecksAtLookup);
         Assert.Equal(expectedStatus == HttpStatusCode.NoContent ? 1 : 0, trace.Edits);
+    }
+
+    /// <summary>Even a fixed check declared after a record check can deny access before the lookup.</summary>
+    [Theory]
+    [InlineData("workspace:access", 1)]
+    [InlineData("workspace:membership", 2)]
+    public async Task ShouldSkipRecordLookupGivenDeniedFixedScope(string deniedPermission, int expectedCheckCount)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var trace = new CatalogCardTrace(null, grantEdit: true) { DeniedFixedPermission = deniedPermission };
+        await using var app = CreateCardApp(trace);
+        await app.StartAsync(ct);
+        using var client = app.GetTestClient();
+
+        // Act
+        using var response = await client.PostAsJsonAsync("/cards/edit", new { card_id = "card-1" }, ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(expectedCheckCount, trace.Checks.Count);
+        Assert.Equal(deniedPermission, trace.Checks[^1].Permission);
+        Assert.Empty(trace.Lookups);
+        Assert.Equal(0, trace.Edits);
     }
 
     /// <summary>The record scope declaration owns an immutable snapshot of valid kinds.</summary>
@@ -526,12 +552,15 @@ sealed class CatalogCardTrace(RequestPermissionScope? scope, bool grantEdit)
 {
     internal int AuthorizersCreated { get; set; }
     internal int Edits { get; set; }
+    internal int ChecksAtLookup { get; private set; }
     internal bool GrantEdit { get; } = grantEdit;
+    internal string? DeniedFixedPermission { get; init; }
     internal List<string> Lookups { get; } = [];
     internal List<(string Permission, RequestPermissionScope Scope)> Checks { get; } = [];
 
     internal Result<RequestPermissionScope> ReadCardScope(string cardId)
     {
+        ChecksAtLookup = Checks.Count;
         Lookups.Add(cardId);
         return cardId == "card-1" && scope is { } stored
             ? stored
@@ -552,6 +581,7 @@ sealed class CatalogCardAuthorizer : IRequestPermissionAuthorizer<CatalogEditCar
     public static RequestPermissionPolicy<CatalogEditCard> Permissions { get; } =
         new(new RequestPermissionCheck("workspace:access", "workspace"),
             RequestPermissionCheck.ForRecord("cards:edit", "system", "tenant", "site"),
+            new RequestPermissionCheck("workspace:membership", "workspace"),
             RequestPermissionCheck.ForRecord("cards:manage", "tenant", "site"));
 
     public ValueTask<Result<RequestPermissionScope>> ResolveScopeAsync(
@@ -573,7 +603,7 @@ sealed class CatalogCardEvaluator(CatalogCardTrace trace) : IScopedPermissionEva
     )
     {
         trace.Checks.Add((permission, scope));
-        return ValueTask.FromResult(permission == "cards:edit" && !trace.GrantEdit
+        return ValueTask.FromResult(permission == trace.DeniedFixedPermission || permission == "cards:edit" && !trace.GrantEdit
             ? Result.Failure(RequestError.Forbidden("Editing is blocked."))
             : Result.Success);
     }

@@ -9,7 +9,7 @@ public enum ProjectionFreshnessDiagnostic
     /// <summary>The source progress capability or source record was unavailable.</summary>
     SourceUnavailable,
 
-    /// <summary>The captured checkpoint's source evidence was missing or mismatched.</summary>
+    /// <summary>Source evidence for the captured checkpoint was missing, mismatched, contradictory, or inconclusive.</summary>
     SourceEvidenceMissing,
 
     /// <summary>The source cursor was malformed, expired, or otherwise invalid.</summary>

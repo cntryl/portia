@@ -4,33 +4,6 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
-## Unreleased
-
-### Added
-
-- A request permission can use the kind and identity stored on the requested record. Portia
-  enforces the declared scope kinds and publishes them in OpenAPI and the request catalog.
-  [HTTP authorization](docs/http.md)
-
-### Changed
-
-- Permission authorizers return `RequestPermissionScope`, and scoped evaluators receive the
-  permission name and validated scope.
-- Select request handlers, authorizers, and guards from feature extensions, generic helpers, and
-  method groups. The declaring assembly generates role, permission, and transport metadata.
-  [Application composition](docs/application-setup.md#select-application-components)
-- Use `SendAsync(command, context, ct)` from a reactor for commands with or without a return value.
-- Register a plain typed reactor with `AddReactor<TReactor>(name, source)`. Its handler interfaces
-  select the events, and Portia supplies the checkpoint store. Implement a batch handler to opt into
-  bounded batches. Use `context.CreateEffectId(effectName)` for a stable effect key. Reactor
-  registrations with the same workload name, tenant, source event, and effect name derive the same
-  key as before. [Reactor authoring](docs/projectors-and-reactors.md#reactions)
-- Register typed projectors with their source and repository. Select keyed repositories with
-  `storeKey`. Portia injects the same scoped repository that commits the writes and progress.
-  Accounts exposes freshness on its read repository and shares a `CheckpointIdentity` with the
-  worker, binding tenant templates before reading.
-  [Projection authoring and freshness](docs/projectors-and-reactors.md)
-
 ## 0.21.2
 
 ### Added

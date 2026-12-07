@@ -13,6 +13,7 @@ public interface IRequestPermissionAuthorizer<TRequest>
     /// <param name="scopeKind">The fixed kind to resolve, or null to read the scope from the requested record.</param>
     /// <param name="ct">A token that cancels authorization.</param>
     /// <returns>The resolved kind and identity, or the reason resolution failed.</returns>
+    /// <remarks>When record existence is sensitive, scope record lookups to records the actor is authorized to discover.</remarks>
     ValueTask<Result<RequestPermissionScope>> ResolveScopeAsync(
         IRequestContext<TRequest> context,
         string? scopeKind,

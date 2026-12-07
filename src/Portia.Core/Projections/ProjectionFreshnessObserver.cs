@@ -92,7 +92,7 @@ public sealed class ProjectionFreshnessObserver(
         var lowerBound = sample.PendingEvents ?? sample.PendingEventsLowerBound;
 
         if (sample.PendingEventsLowerBound > sample.PendingEvents || sample.IsCaughtUp == true && lowerBound > 0)
-            return unknown;
+            return unknown with { Diagnostic = ProjectionFreshnessDiagnostic.SourceEvidenceMissing };
 
         var status = sample.IsCaughtUp switch
         {
@@ -101,6 +101,11 @@ public sealed class ProjectionFreshnessObserver(
             null when lowerBound > 0 => ProjectionFreshnessStatus.Behind,
             _ => ProjectionFreshnessStatus.Unknown
         };
-        return new ProjectionFreshness(status, sample.PendingEvents, lowerBound, sample.ObservedAt);
+        return new ProjectionFreshness(status, sample.PendingEvents, lowerBound, sample.ObservedAt)
+        {
+            Diagnostic = status == ProjectionFreshnessStatus.Unknown
+                ? ProjectionFreshnessDiagnostic.SourceEvidenceMissing
+                : ProjectionFreshnessDiagnostic.None
+        };
     }
 }

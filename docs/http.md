@@ -152,14 +152,19 @@ kinds with `ForRecord`.
 
 ```csharp
 public static RequestPermissionPolicy<EditCard> Permissions { get; } =
-    new(RequestPermissionCheck.ForRecord("cards:edit", "system", "tenant", "site"));
+    new(new RequestPermissionCheck("workspace:access", "workspace"),
+        RequestPermissionCheck.ForRecord("cards:edit", "system", "tenant", "site"));
 ```
 
-For these checks, Portia passes a null kind to `ResolveScopeAsync`. Read the card by its ID and
-return its stored scope kind and identity, or return a resolution error such as `NotFound`.
-Portia resolves the record once per authorizer invocation. It compares the kind ordinally
-against every selected record-scoped check and returns Forbidden for a kind outside any of
-those declarations before invoking the evaluator. If the write requires the card to stay at
+Portia evaluates the selected fixed-scope checks in declaration order before reading the record.
+After they succeed, Portia passes a null kind to `ResolveScopeAsync` once. Return the card's stored
+scope kind and identity, or a resolution error such as `NotFound`. When record existence is sensitive,
+scope the lookup to records the caller is authorized to discover. The application owns that lookup
+even when the fixed checks pass.
+
+Portia compares the resolved kind ordinally against every selected record-scoped check. A kind
+outside any declaration returns Forbidden before any record-scoped evaluation. Otherwise Portia
+evaluates the record-scoped checks in declaration order. If the write requires the card to stay at
 the checked scope, enforce that condition in the write that owns the card.
 
 The request catalog and OpenAPI describe a record-scoped check with `name`, `scopeFromRecord`,
