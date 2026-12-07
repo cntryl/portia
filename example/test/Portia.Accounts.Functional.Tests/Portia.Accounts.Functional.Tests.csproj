@@ -14,6 +14,8 @@
     <ProjectReference Include="../../../src/Portia.Testing.Xunit.AspNetCore/Portia.Testing.Xunit.AspNetCore.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
     <PackageReference Include="Cntryl.Portia.Testing.Fitz" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
     <ProjectReference Include="../../../src/Portia.Testing.Fitz/Portia.Testing.Fitz.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+    <PackageReference Include="Cntryl.Portia.Testing.Cassie" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
+    <ProjectReference Include="../../../src/Portia.Testing.Cassie/Portia.Testing.Cassie.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
     <PackageReference Include="Testcontainers" Version="4.17.0" />
     <PackageReference Include="Cntryl.Conventions.Testing.Analyzers" Version="$(ConventionsPackageVersion)" PrivateAssets="all" />
     <PackageReference Include="Cntryl.Conventions.Testing.CodeFixes" Version="$(ConventionsPackageVersion)" PrivateAssets="all" />
