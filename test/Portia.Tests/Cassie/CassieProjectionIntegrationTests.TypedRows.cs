@@ -108,14 +108,16 @@ public sealed partial class CassieProjectionIntegrationTests
     }
 
     /// <summary>Compound cursors continue through repeated sort values and bind to the same filter and scope.</summary>
-    [Fact]
-    public async Task ShouldPageKeyedRowsGivenTiesAndScopedCursor()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldPageKeyedRowsGivenTiesAndScopedCursor(bool numericBalance)
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         await using var database = await Database.OpenAsync();
         var tableName = database.Accounts + "_page";
-        var table = AccountTable(tableName, 100);
+        var table = AccountTable(tableName, 100, numericBalance: numericBalance);
         await using var connection = await database.Source.OpenConnectionAsync(ct);
         await using var cleanup = new TypedTableCleanup(connection, tableName);
         await table.CreateSchemaAsync(connection, ct);
@@ -176,15 +178,19 @@ public sealed partial class CassieProjectionIntegrationTests
     static CassieProjectionTable<AccountRow, AccountKey> AccountTable(
         string name,
         long readAdjustment,
-        IReadOnlyList<CassieProjectionIndex>? indexes = null
+        IReadOnlyList<CassieProjectionIndex>? indexes = null,
+        bool numericBalance = false
     )
     {
         var id = CassieProjectionColumn<AccountRow, AccountKey>.Create("account_id", CassieProjectionColumnType.Text,
             static row => row.Key.Account, static key => key.Account);
         var currency = CassieProjectionColumn<AccountRow, AccountKey>.Create("currency", CassieProjectionColumnType.Text,
             static row => row.Key.Currency, static key => key.Currency);
-        var balance = CassieProjectionColumn<AccountRow, AccountKey>.CreateMapped("balance", CassieProjectionColumnType.BigInt,
-            static row => row.Balance, static value => value, stored => stored + readAdjustment);
+        var balance = numericBalance
+            ? CassieProjectionColumn<AccountRow, AccountKey>.CreateMapped("balance", CassieProjectionColumnType.Numeric,
+                static row => row.Balance, static value => value + 0.125m, stored => (long)stored + readAdjustment)
+            : CassieProjectionColumn<AccountRow, AccountKey>.CreateMapped("balance", CassieProjectionColumnType.BigInt,
+                static row => row.Balance, static value => value, stored => stored + readAdjustment);
         var closedAt = CassieProjectionColumn<AccountRow, AccountKey>.CreateMapped<DateTimeOffset?, long>(
             "closed_at", CassieProjectionColumnType.BigInt, static row => row.ClosedAt,
             static value => value!.Value.UtcTicks, static ticks => new DateTimeOffset(ticks, TimeSpan.Zero), nullable: true);

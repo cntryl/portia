@@ -148,7 +148,10 @@ public sealed partial class CassieProjectionTable<TRow, TKey>
 
             if (rows.Count == limit)
             {
-                var key = order.Select(field => reader.GetValue(field.Ordinal)).ToArray();
+                // The driver exposes NUMERIC as CassieNumeric through GetValue. Typed columns and cursors use decimal.
+                var key = order.Select(field => field.Type == CassieProjectionColumnType.Numeric
+                    ? reader.GetDecimal(field.Ordinal)
+                    : reader.GetValue(field.Ordinal)).ToArray();
 
                 if (await reader.ReadAsync(ct).ConfigureAwait(false))
                     next = EncodeCursor(key, fingerprint);

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Data;
+using System.Text.Json;
 using Cntryl.Cassie;
 using Cntryl.Cassie.Commands;
 using Cntryl.Cassie.Connection;
@@ -86,7 +87,7 @@ public abstract partial class CassieProjectionRepository
             result = await query(read, ct).ConfigureAwait(false);
         }
         catch (Exception error) when (error is CassieException { IsTransient: false, SqlState: not null }
-                                     or InvalidCastException or IndexOutOfRangeException)
+                                     or InvalidCastException or IndexOutOfRangeException or FormatException or JsonException)
         {
             // Cassie resolves names against its current catalog even for a read admitted before the reset.
             if (!await IsReadyAsync().ConfigureAwait(false))
