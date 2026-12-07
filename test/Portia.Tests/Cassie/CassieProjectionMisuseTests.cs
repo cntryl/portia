@@ -37,6 +37,33 @@ public sealed partial class CassieProjectionMisuseTests
         Assert.Contains("schema", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>An explicit resolver can select a named Cassie repository through its base type.</summary>
+    [Fact]
+    public async Task ShouldResolveNamedRepositoryGivenTypedCassieRegistration()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IDomainEventReader>(new InMemoryEventStore());
+        _ = services.AddKeyedScoped<CassieProjectionRepository>("named", static (sp, _) =>
+            new ProbeRepository(sp.GetRequiredService<CassieProjectionDatabase>(), "Probe"));
+        _ = services.AddPortia().AddCassie(UnreachableServer)
+            .AddCassieSchema("Probe", static (_, _) => ValueTask.CompletedTask)
+            .AddProjector<TypedProbeProjector, CassieProjectionRepository>(
+                "Probe",
+                Identity.Pattern,
+                static (store, _) => new TypedProbeProjector(store),
+                "Probe",
+                resolveStore: static sp => sp.GetRequiredKeyedService<CassieProjectionRepository>("named"));
+
+        // Act
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
+        await using var scope = provider.CreateAsyncScope();
+        var projector = scope.ServiceProvider.GetRequiredService<ProjectorRegistration>().Resolve(scope.ServiceProvider);
+
+        // Assert
+        Assert.Same(scope.ServiceProvider.GetRequiredKeyedService<CassieProjectionRepository>("named"), projector.Store);
+    }
+
     /// <summary>Reading through the query path inside an open batch is a defect a retry cannot fix.</summary>
     [Fact]
     public async Task ShouldClassifyMisuseAsPermanentGivenQueryReadDuringBatch()
@@ -257,10 +284,10 @@ public sealed partial class CassieProjectionMisuseTests
             ValueTask.FromResult(Result.Success);
     }
 
-    internal sealed class TypedProbeProjector(ProbeRepository repository)
+    internal sealed class TypedProbeProjector(CassieProjectionRepository repository)
         : IProjectorHandler<ValueChanged>
     {
-        public ProbeRepository Repository { get; } = repository;
+        public CassieProjectionRepository Repository { get; } = repository;
 
         public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct) =>
             ValueTask.FromResult(Result.Success);

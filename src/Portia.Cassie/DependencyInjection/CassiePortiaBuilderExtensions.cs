@@ -211,7 +211,7 @@ public static class CassiePortiaBuilderExtensions
     /// <param name="create">Constructs the projector with the store Portia opens and commits.</param>
     /// <param name="schemaName">The registered application-owned Cassie schema required by this projector.</param>
     /// <param name="configure">Optional processing, polling, and retry settings.</param>
-    /// <param name="resolveStore">Optional resolver for a named or otherwise selected store.</param>
+    /// <param name="resolveStore">Optional resolver for an application-registered store. Without it, the repository is registered as scoped.</param>
     /// <returns>The same builder for further composition.</returns>
     public static PortiaBuilder AddProjector<
         TProjector,
@@ -231,7 +231,10 @@ public static class CassiePortiaBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(schemaName);
         _ = builder.AddProjector(name, source, create, configure, resolveStore);
         builder.Services.AddSingleton(new CassieSchemaRequirement(schemaName));
-        builder.Services.TryAddScoped<TStore>();
+
+        if (resolveStore is null)
+            builder.Services.TryAddScoped<TStore>();
+
         return builder;
     }
 }
