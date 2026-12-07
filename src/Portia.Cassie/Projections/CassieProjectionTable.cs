@@ -44,16 +44,20 @@ public sealed class CassieProjectionIndex(string name, IReadOnlyList<string> col
 public sealed partial class CassieProjectionTable<TRow, TKey> where TRow : class where TKey : notnull
 {
     const string Scope = "portia_scope";
-    const int KeyBatchSize = 128;
+    const int BatchSize = 128;
+    const int CompositeReadBatchSize = 64;
 
     readonly CassieProjectionColumn<TRow, TKey>[] _columns;
     readonly CassieProjectionColumn<TRow, TKey>[] _keys;
+    readonly int[] _keyOrdinals;
     readonly Func<DbDataReader, TRow> _materialize;
     readonly string[] _schema;
     readonly string _table;
     readonly string _fields;
+    readonly string _modelFields;
     readonly string _select;
     readonly string _upsert;
+    readonly string _upsertConflict;
     readonly string _delete;
 
     /// <summary>Creates a table declaration with keys, value columns, and secondary indexes.</summary>
@@ -83,7 +87,8 @@ public sealed partial class CassieProjectionTable<TRow, TKey> where TRow : class
                 throw new ArgumentException("Column names must be unique and key columns must be required.", nameof(columns));
         }
 
-        _keys = _columns.Where(static column => column.ReadKey is not null).ToArray();
+        _keyOrdinals = Enumerable.Range(0, _columns.Length).Where(index => _columns[index].ReadKey is not null).ToArray();
+        _keys = _keyOrdinals.Select(index => _columns[index]).ToArray();
 
         if (_keys.Length == 0)
             throw new ArgumentException("A projection table requires at least one key column.", nameof(columns));
@@ -94,14 +99,15 @@ public sealed partial class CassieProjectionTable<TRow, TKey> where TRow : class
         _materialize = reader => factory(new CassieProjectionRow(reader));
 
         _fields = string.Join(", ", _columns.Select(static column => Identifier(column.Name)));
+        _modelFields = string.Join(", ", _columns.Select(static column => "model." + Identifier(column.Name)));
         var keyFields = string.Join(", ", _keys.Select(static column => Identifier(column.Name)));
         var conflict = $"{Scope}, {keyFields}";
-        var values = string.Join(", ", Enumerable.Range(0, _columns.Length).Select(static i => $"@value{i}"));
         var updates = string.Join(", ", _columns.Where(static column => column.ReadKey is null)
             .Select(static column => $"{Identifier(column.Name)} = EXCLUDED.{Identifier(column.Name)}"));
         _select = $"SELECT {_fields} FROM {_table} WHERE {Scope} = @scope AND ";
-        _upsert = $"INSERT INTO {_table} ({Scope}, {_fields}) VALUES (@scope, {values}) ON CONFLICT ({conflict}) "
+        _upsertConflict = $"ON CONFLICT ({conflict}) "
             + (updates.Length == 0 ? "DO NOTHING" : $"DO UPDATE SET {updates}");
+        _upsert = UpsertSql(1);
         _delete = $"DELETE FROM {_table} WHERE {Scope} = @scope AND {KeyPredicate(0)}";
 
         var schema = _columns.Select(static column =>
@@ -162,9 +168,52 @@ public sealed partial class CassieProjectionTable<TRow, TKey> where TRow : class
         Bind(upsert, "scope", scope);
 
         for (var index = 0; index < _columns.Length; index++)
-            Bind(upsert, $"value{index}", _columns[index].ReadValue(row));
+            Bind(upsert, $"value0_{index}", _columns[index].ReadValue(row));
 
         _ = await upsert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    internal async ValueTask UpsertManyAsync(
+        Func<string, DbCommand> createCommand,
+        string scope,
+        IReadOnlyCollection<TRow> rows,
+        CancellationToken ct
+    )
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        ct.ThrowIfCancellationRequested();
+        var distinct = new Dictionary<NativeKey, object?[]>(rows.Count);
+
+        foreach (var row in rows)
+        {
+            ct.ThrowIfCancellationRequested();
+            ArgumentNullException.ThrowIfNull(row);
+            var values = _columns.Select(column => column.ReadValue(row)).ToArray();
+            var key = _keyOrdinals.Select(index => values[index]
+                ?? throw new ArgumentException("A key value must not be null.", nameof(rows))).ToArray();
+            distinct[new NativeKey(key)] = values;
+        }
+
+        foreach (var batch in distinct.Values.Chunk(RowsPerCommand(_columns.Length)))
+        {
+            await using var command = createCommand(batch.Length == 1 ? _upsert : UpsertSql(batch.Length));
+            Bind(command, "scope", scope);
+
+            for (var row = 0; row < batch.Length; row++)
+            {
+                for (var index = 0; index < _columns.Length; index++)
+                    Bind(command, $"value{row}_{index}", batch[row][index]);
+            }
+
+            _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+    }
+
+    string UpsertSql(int count)
+    {
+        var values = Enumerable.Range(0, count).Select(row => "(@scope, "
+            + string.Join(", ", Enumerable.Range(0, _columns.Length).Select(index => $"@value{row}_{index}")) + ")");
+        return $"INSERT INTO {_table} ({Scope}, {_fields}) VALUES {string.Join(", ", values)} {_upsertConflict}";
     }
 
     internal async ValueTask DeleteAsync(Func<string, DbCommand> command, string scope, TKey key, CancellationToken ct)
@@ -185,7 +234,7 @@ public sealed partial class CassieProjectionTable<TRow, TKey> where TRow : class
     }
 
     internal async ValueTask<IReadOnlyList<TRow>> ReadManyAsync(
-        CassieProjectionReadSession read,
+        Func<string, DbCommand> createCommand,
         string scope,
         IReadOnlyCollection<TKey> keys,
         CancellationToken ct
@@ -195,10 +244,16 @@ public sealed partial class CassieProjectionTable<TRow, TKey> where TRow : class
         ct.ThrowIfCancellationRequested();
         var rows = new List<TRow>();
 
-        foreach (var batch in keys.Select(ReadKey).Distinct().Chunk(KeyBatchSize))
+        // Composite OR predicates also count toward Cassie's logical expression depth limit.
+        var take = Math.Min(RowsPerCommand(_keys.Length), _keys.Length == 1 ? BatchSize : CompositeReadBatchSize);
+
+        foreach (var batch in keys.Select(ReadKey).Distinct().Chunk(take))
         {
-            var filter = string.Join(" OR ", Enumerable.Range(0, batch.Length).Select(KeyPredicate));
-            await using var command = read.CreateCommand(_select + '(' + filter + ')');
+            var indexes = Enumerable.Range(0, batch.Length);
+            var filter = _keys.Length == 1
+                ? $"{Identifier(_keys[0].Name)} IN ({string.Join(", ", indexes.Select(static index => $"@key{index}_0"))})"
+                : "(" + string.Join(" OR ", indexes.Select(KeyPredicate)) + ")";
+            await using var command = createCommand(_select + filter);
             Bind(command, "scope", scope);
 
             for (var index = 0; index < batch.Length; index++)
@@ -213,8 +268,42 @@ public sealed partial class CassieProjectionTable<TRow, TKey> where TRow : class
         return rows;
     }
 
-    string KeyPredicate(int row) =>
-        "(" + string.Join(" AND ", _keys.Select((column, index) => $"{Identifier(column.Name)} = @key{row}_{index}")) + ")";
+    // The wire protocol uses a signed 16-bit parameter count. One parameter is the scope.
+    static int RowsPerCommand(int columns) => Math.Clamp((short.MaxValue - 1) / columns, 1, BatchSize);
+
+    internal async ValueTask<CassieProjectionSnapshot<TRow>> ReadSnapshotAsync(
+        CassieProjectionReadSession read,
+        string checkpointTable,
+        CheckpointIdentity identity,
+        string scope,
+        TKey key,
+        CancellationToken ct
+    )
+    {
+        // One statement captures all three values under Cassie's committed statement snapshot.
+        await using var command = read.CreateCommand($"""
+            SELECT {_modelFields}, model.{Scope}, progress.cursor, progress.source_event
+            FROM {checkpointTable} AS progress
+            LEFT JOIN {_table} AS model ON model.{Scope} = progress.identity AND {KeyPredicate(0, "model.")}
+            WHERE progress.identity = @scope
+            """);
+        Bind(command, "scope", scope);
+        BindKey(command, ReadKey(key), 0);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+
+        if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+            return new CassieProjectionSnapshot<TRow>(identity, null, ProjectionCheckpoint.Start, null);
+
+        var model = reader.IsDBNull(_columns.Length) ? null : _materialize(reader);
+        var checkpoint = CassieProjectionRepository.DecodeCheckpoint(reader.GetString(_columns.Length + 1));
+        var source = CassieProjectionRepository.DecodeSource(reader, _columns.Length + 2);
+        return new CassieProjectionSnapshot<TRow>(identity, model, checkpoint, source);
+    }
+
+    string KeyPredicate(int row) => KeyPredicate(row, "");
+
+    string KeyPredicate(int row, string qualifier) =>
+        "(" + string.Join(" AND ", _keys.Select((column, index) => $"{qualifier}{Identifier(column.Name)} = @key{row}_{index}")) + ")";
 
     NativeKey ReadKey(TKey key)
     {

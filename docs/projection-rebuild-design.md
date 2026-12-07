@@ -38,6 +38,15 @@ public sealed class AccountBalances(CassieProjectionDatabase database)
 portia.AddCassieProjection<AccountBalancesProjector, AccountBalances>(WorkloadScope.Global);
 ```
 
+Typed handlers can supply their source pattern and scoped factory directly. The same repository
+owns writes and progress, and its declaration supplies the version and name.
+
+```csharp
+portia.AddCassieProjection<AccountProjector, CassieAccountRepository>(
+    EventStreamPattern.ForPattern(tenant.Value, "ledger"),
+    static (repository, _) => new AccountProjector(repository));
+```
+
 Declare only tables this projector owns exclusively. One bound source owns the table set.
 Use a globally registered projector for a shared model, with tenant isolation enforced by
 application keys, predicates, and authorization. A per-tenant projector that shares a table
@@ -60,7 +69,7 @@ even if Cassie resolves the query against the replacement table during the overl
    owned tables and runs the schema callback. The table changes and preparation receipt
    commit in one Cassie transaction. If the transaction does not commit, its changes roll
    back. A retry observes a committed receipt and resumes without resetting the tables again.
-3. The projector replays from the beginning, committing rows and its versioned checkpoint
+3. The projector replays from the beginning, committing rows, source evidence, and its versioned checkpoint
    in the same transaction. Queries remain unavailable during replay. Once the checkpoint
    reaches the recorded target, Portia opens the model to reads and continues applying new events.
 

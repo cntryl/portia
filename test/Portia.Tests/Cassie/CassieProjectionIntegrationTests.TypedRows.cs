@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using Cntryl.Cassie.Diagnostics;
+
 namespace Cntryl.Portia;
 
 public sealed partial class CassieProjectionIntegrationTests
@@ -105,6 +108,70 @@ public sealed partial class CassieProjectionIntegrationTests
         Assert.Null(emptyCandidate);
         Assert.Null(emptyOther);
         Assert.Null(await reader.GetAsync(live, dollar, ct));
+    }
+
+    /// <summary>A grouped write and staged read see the same scoped rows and roll back with the checkpoint.</summary>
+    [Fact]
+    public async Task ShouldGroupTypedOperationsGivenAccountBatchWithRepeatedStoredKeys()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+        var tableName = database.Accounts + "_batch";
+        var table = AccountTable(tableName, 0, numericBalance: true);
+        await using var connection = await database.Source.OpenConnectionAsync(ct);
+        await using var cleanup = new TypedTableCleanup(connection, tableName);
+        await table.CreateSchemaAsync(connection, ct);
+        await using var writer = new TypedAccountRepository(database.Persistence, table);
+        await using var reader = new TypedAccountRepository(database.Persistence, table);
+        var identity = Identity("typed-batch");
+        var checkpoint = new ProjectionCheckpoint(new EventCursor("1"));
+        var rows = Enumerable.Range(0, 256).SelectMany(i => new[]
+        {
+            new AccountRow(new AccountKey($"account-{i}", "USD"), i),
+            new AccountRow(new AccountKey($"account-{i}", "EUR"), i)
+        }).ToArray();
+        var updated = rows[0] with { Balance = 7_500 };
+        AccountKey[] keys = [.. rows.Select(row => row.Key), updated.Key, new("missing", "USD")];
+        using var operation = new Activity("projection-batch-test").Start();
+        var commands = 0;
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == CassieDiagnostics.ActivitySource.Name,
+            Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            SampleUsingParentId = static (ref ActivityCreationOptions<string> _) => ActivitySamplingResult.AllData,
+            ActivityStarted = activity =>
+            {
+                if (activity.OperationName == "cassie.query" && activity.ParentId == operation.Id)
+                    Interlocked.Increment(ref commands);
+            }
+        };
+        ActivitySource.AddActivityListener(listener);
+        await using var batch = await writer.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), ct);
+
+        // Act
+        var beforeCommands = Volatile.Read(ref commands);
+        await writer.PutManyAsync([.. rows, updated], ct);
+        var staged = await writer.GetStagedManyAsync(keys, ct);
+        var batchCommands = Volatile.Read(ref commands) - beforeCommands;
+        var empty = await writer.GetStagedManyAsync([], ct);
+        var uncommitted = await reader.GetAsync(identity, updated.Key, ct);
+        await batch.CommitAsync(checkpoint, ct);
+        await batch.DisposeAsync();
+        await using (await writer.BeginAsync(new ProjectionBatchContext(identity, checkpoint), ct))
+        {
+            await writer.PutManyAsync([updated with { Balance = 0 }], ct);
+        }
+
+        // Assert
+        Assert.InRange(batchCommands, 2, 13);
+        Assert.Equal(512, staged.Count);
+        Assert.Contains(staged, row => row.Key.Currency == "USD" && row.Balance == updated.Balance);
+        Assert.Contains(staged, row => row.Key.Currency == "EUR" && row.Key.Account == updated.Key.Account && row.Balance == 0);
+        Assert.Empty(empty);
+        Assert.Null(uncommitted);
+        Assert.Equal(updated, await reader.GetAsync(identity, updated.Key, ct));
+        Assert.Equal(checkpoint, await reader.LoadCheckpointAsync(identity, ct));
     }
 
     /// <summary>Compound cursors continue through repeated sort values and bind to the same filter and scope.</summary>
@@ -235,14 +302,16 @@ public sealed partial class CassieProjectionIntegrationTests
         }
     }
 
-    internal sealed class VersionedTypedRepository(Database database, EventStreamPattern pattern)
-        : CassieProjectionRepository(database.Persistence, new CassieProjectionVersion("typed-accounts", 1),
+    internal sealed class VersionedTypedRepository(Database database, EventStreamPattern pattern, Action? onRead = null)
+        : CassieProjectionRepository(database.Persistence, ProjectionVersion,
             [database.VersionedAccounts], (schema, ct) => Table(database.VersionedAccounts).CreateSchemaAsync(schema, ct),
-            readPattern: pattern)
+            readPattern: pattern), ICassieVersionedProjectionRepository
     {
-        readonly CassieProjectionTable<VersionedTypedRow, Guid> _table = Table(database.VersionedAccounts);
+        public static CassieProjectionVersion ProjectionVersion { get; } = new("typed-accounts", 1);
 
-        static CassieProjectionTable<VersionedTypedRow, Guid> Table(string tableName)
+        readonly CassieProjectionTable<VersionedTypedRow, Guid> _table = Table(database.VersionedAccounts, onRead);
+
+        static CassieProjectionTable<VersionedTypedRow, Guid> Table(string tableName, Action? onRead = null)
         {
             var account = CassieProjectionColumn<VersionedTypedRow, Guid>.Create(
                 "account", CassieProjectionColumnType.Uuid, static row => row.Account, static key => key);
@@ -252,7 +321,11 @@ public sealed partial class CassieProjectionIntegrationTests
             {
                 var readAccount = bindings.Read(account);
                 var readAmount = bindings.Read(amount);
-                return row => new VersionedTypedRow(readAccount(row), readAmount(row));
+                return row =>
+                {
+                    onRead?.Invoke();
+                    return new VersionedTypedRow(readAccount(row), readAmount(row));
+                };
             });
         }
 
@@ -260,6 +333,9 @@ public sealed partial class CassieProjectionIntegrationTests
 
         internal ValueTask<Result<VersionedTypedRow?>> FindAsync(Guid account, CancellationToken ct) =>
             ReadVersionedRowAsync(_table, account, ct);
+
+        internal ValueTask<Result<CassieProjectionSnapshot<VersionedTypedRow>>> SnapshotAsync(Guid account, CancellationToken ct) =>
+            ReadVersionedSnapshotAsync(_table, account, ct);
 
         internal ValueTask<Result<CassieProjectionPage<VersionedTypedRow>>> PageAsync(string? cursor, CancellationToken ct) =>
             ReadVersionedPageAsync(_table, new CassieProjectionPageOptions([new("account")], 10, cursor), ct);
@@ -271,6 +347,8 @@ public sealed partial class CassieProjectionIntegrationTests
     ) : CassieProjectionRepository(database, "AccountProjector")
     {
         internal ValueTask PutAsync(AccountRow row, CancellationToken ct) => UpsertRowAsync(table, row, ct);
+
+        internal ValueTask PutManyAsync(IReadOnlyCollection<AccountRow> rows, CancellationToken ct) => UpsertRowsAsync(table, rows, ct);
 
         internal ValueTask RemoveAsync(AccountKey key, CancellationToken ct) => DeleteRowAsync(table, key, ct);
 
@@ -285,6 +363,9 @@ public sealed partial class CassieProjectionIntegrationTests
         }
 
         internal ValueTask<AccountRow?> GetStagedAsync(AccountKey key, CancellationToken ct) => ReadStagedRowAsync(table, key, ct);
+
+        internal ValueTask<IReadOnlyList<AccountRow>> GetStagedManyAsync(IReadOnlyCollection<AccountKey> keys, CancellationToken ct) =>
+            ReadStagedRowsAsync(table, keys, ct);
 
         internal ValueTask<CassieProjectionReadSession> StartReadAsync(CancellationToken ct) => OpenReadAsync(ct);
 

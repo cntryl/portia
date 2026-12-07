@@ -273,9 +273,11 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
     /// <summary>A checkpoint table that cannot hold Portia's metadata stops the host before any workload starts.</summary>
     /// <param name="schema">A pre-existing table definition the adapter cannot use.</param>
     [Theory]
-    [InlineData("(identity TEXT PRIMARY KEY, cursor TEXT NOT NULL)")]
-    [InlineData("(identity TEXT NOT NULL, cursor TEXT NOT NULL, revision BIGINT NOT NULL)")]
-    [InlineData("(identity TEXT PRIMARY KEY, cursor TEXT NOT NULL, revision TEXT NOT NULL)")]
+    [InlineData("(identity TEXT PRIMARY KEY, cursor TEXT NOT NULL, source_event TEXT)")]
+    [InlineData("(identity TEXT NOT NULL, cursor TEXT NOT NULL, revision BIGINT NOT NULL, source_event TEXT)")]
+    [InlineData("(identity TEXT PRIMARY KEY, cursor TEXT NOT NULL, revision TEXT NOT NULL, source_event TEXT)")]
+    [InlineData("(identity TEXT PRIMARY KEY, cursor TEXT NOT NULL, revision BIGINT NOT NULL)")]
+    [InlineData("(identity TEXT PRIMARY KEY, cursor TEXT NOT NULL, revision BIGINT NOT NULL, source_event BIGINT)")]
     public async Task ShouldRejectStartupGivenIncompatibleCheckpointTable(string schema)
     {
         // Arrange

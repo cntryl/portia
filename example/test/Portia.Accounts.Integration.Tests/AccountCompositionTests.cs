@@ -117,6 +117,29 @@ public sealed class AccountCompositionTests
         _ = Assert.IsType<InvalidOperationException>(exception);
     }
 
+    /// <summary>A named cutover cannot switch the Cassie repository away from its code-declared version.</summary>
+    [Fact]
+    public void ShouldRejectNamedGenerationGivenCassieStorage()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Accounts:ProjectionProvider"] = "Cassie",
+            ["Accounts:ProjectionGeneration"] = "candidate",
+            ["ConnectionStrings:Cassie"] = "Host=localhost;Database=accounts",
+            ["Fitz:Endpoint"] = "ws://127.0.0.1:4090/ws"
+        }).Build();
+        var environment = new TestHostEnvironment(Environments.Development);
+
+        // Act
+        var exception = Record.Exception(() => services.AddAccountsApplication(configuration, environment, projectBalances: false));
+
+        // Assert
+        var failure = Assert.IsType<InvalidOperationException>(exception);
+        Assert.Contains("Accounts:ProjectionGeneration", failure.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>The local demo tenant remains convenient in Development.</summary>
     [Fact]
     public void ShouldServeDemoTenantGivenNoConfiguredTenantWhenEnvironmentIsDevelopment()

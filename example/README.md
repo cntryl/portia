@@ -27,7 +27,7 @@ scope and `account_ledger_*` PostgreSQL tables. Deployments of the previous exam
 data migration if they want to carry that history into the revised ledger.
 
 - `AccountReadModel` is the simple account ID and balance data returned to callers.
-- `FitzAccountRepository` and `PostgresAccountRepository` supply the storage for those values.
+- `FitzAccountRepository`, `PostgresAccountRepository`, and `CassieAccountRepository` supply the storage for those values.
 - `AccountProjector` applies events through that repository using typed contexts and `Result` outcomes.
 - The command handlers use the aggregate executor to commit to the `Account` or `Transaction` stream.
 
@@ -60,7 +60,7 @@ from advancing. After changing source history, use a fresh generation and replay
 source before routing queries to it. Rebuild generations missing account-level evidence using
 the same procedure.
 
-For a cutover, keep the current API and worker running. Start the replacement worker with the new
+For a Fitz KV or PostgreSQL cutover, keep the current API and worker running. Start the replacement worker with the new
 projection settings, a distinct `Fitz__ApplicationName`, and an `Accounts__ProjectionGeneration`
 such as `candidate`. Keep its Fitz event source and tenant settings the same as the live deployment.
 This rebuild is required for a Fitz projection created before the versioned balance format. The
@@ -109,8 +109,8 @@ dotnet test --project example/test/Portia.Accounts.Core.Tests --configuration Re
 ```
 
 With Docker available, run the integration tests for Fitz tenant isolation and PostgreSQL rollback,
-concurrency, and replay. The functional tests exercise API and worker together and run the
-worker restart case on both projection stores. See the
+concurrency, and replay. The functional tests exercise the API and Worker together with real providers.
+See the
 [testing pyramid](../docs/testing.md#the-testing-pyramid) for the requirements each suite covers.
 
 ```sh
@@ -119,8 +119,9 @@ dotnet test --project example/test/Portia.Accounts.Functional.Tests --configurat
 ```
 
 The HTTP tests use the API's demo credentials. They open an account before starting the Worker,
-then wait for the balance over HTTP. They also check that a deposit committed while the Worker is
-stopped becomes visible after it restarts, and that a grant for a different account is denied.
+then wait for the balance over HTTP. They cover worker restart, tenant authorization, and Cassie
+balance paging and withdrawal preflight. The focused [broker-free test](../test/Portia.Tests/Cassie/CassieProjectionReplayTests.cs)
+uses a native Cassie repository with synthetic committed history.
 
 To exercise the same solution as a package consumer, pack Portia into the local feed and choose the
 packed version when building Accounts. The following commands use the repository's current package version.
@@ -171,6 +172,29 @@ both original web hosts can serve requests. Use the account commands below to se
 opening and its projected balance. Stop Fitz with `docker compose -f example/compose.yaml stop fitz`
 to see readiness return to `503` while both liveness probes still answer. The same startup
 contract applies when the processes and infrastructure run together in Compose or production.
+
+## Run with a Cassie balance projection
+
+Start the local Fitz event source and Cassie projection database after building Accounts.
+
+```sh
+docker compose -f example/compose.yaml up -d fitz cassie
+export DOTNET_ENVIRONMENT=Development
+export Accounts__Tenant=demo
+export Fitz__Endpoint=ws://127.0.0.1:4090/ws
+export Fitz__ApplicationName=portia-accounts
+export Accounts__ProjectionProvider=Cassie
+export ConnectionStrings__Cassie='Host=127.0.0.1;Port=5543;Database=postgres;Username=root;Password=portia-demo;SSL Mode=Disable'
+```
+
+Use those settings on the API, Worker, and MCP hosts and run the same commands as above.
+Clear `Accounts__ProjectionGeneration` when choosing Cassie. The repository's declared version
+controls the table shape and replay. Keep the same
+single tenant on both API and Worker for that database. The Worker activates the version after it
+replays retained Fitz events. Reads receive `503` until the version is active. Each balance batch
+commits with its checkpoint and the applied source event. A restarted Worker verifies the source
+event before it continues. See the [versioned rebuild contract](../docs/projection-rebuild-design.md)
+before changing the projection schema.
 
 ## Run the telemetry demo
 

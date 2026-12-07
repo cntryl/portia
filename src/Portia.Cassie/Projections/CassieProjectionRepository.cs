@@ -18,7 +18,7 @@ namespace Cntryl.Portia;
 ///     opened by this repository to be disposed. Each repository serves one explicitly named projector,
 ///     and each batch has an independent tenant, pattern, and generation key.
 /// </remarks>
-public abstract partial class CassieProjectionRepository : IProjectionStore, IProjectorBoundStore, IAsyncDisposable,
+public abstract partial class CassieProjectionRepository : IProjectionSourceStore, IProjectorBoundStore, IAsyncDisposable,
     IVersionedProjectionStore
 {
     readonly CassieProjectionDatabase _database;
@@ -159,7 +159,7 @@ public abstract partial class CassieProjectionRepository : IProjectionStore, IPr
                 $"Cassie checkpoint table {_database.CheckpointTable} stores a cursor that is not text.");
         }
 
-        return cursor.Length == 0 ? ProjectionCheckpoint.Start : new ProjectionCheckpoint(new EventCursor(cursor));
+        return DecodeCheckpoint(cursor);
     }
 
     /// <inheritdoc />
@@ -375,6 +375,7 @@ public abstract partial class CassieProjectionRepository : IProjectionStore, IPr
         public CassieConnection Connection { get; } = connection;
         public CassieTransaction Transaction { get; } = transaction;
         public CheckpointIdentity Identity { get; } = identity;
+        public DomainEventPosition? Source { get; set; }
         public bool Finished { get; private set; }
         public ProjectionCommitOutcome CommitOutcome => Transaction.Outcome switch
         {
@@ -392,8 +393,10 @@ public abstract partial class CassieProjectionRepository : IProjectionStore, IPr
             {
                 await owner.FenceVersionWriteAsync(Connection, Transaction, checkpoint, ct).ConfigureAwait(false);
                 await using var command = Command(Connection, Transaction,
-                    $"UPDATE {owner._database.CheckpointTable} SET cursor = @cursor, revision = revision + 1 WHERE identity = @identity AND revision = @revision",
-                    ("cursor", checkpoint.Cursor.Value ?? ""), ("identity", key), ("revision", revision));
+                    $"UPDATE {owner._database.CheckpointTable} SET cursor = @cursor, revision = revision + 1, source_event = @source "
+                    + "WHERE identity = @identity AND revision = @revision",
+                    ("cursor", checkpoint.Cursor.Value ?? ""), ("source", EncodeSource(Source) ?? (object)DBNull.Value),
+                    ("identity", key), ("revision", revision));
 
                 if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1)
                 {

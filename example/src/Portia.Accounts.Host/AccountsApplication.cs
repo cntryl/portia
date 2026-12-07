@@ -48,6 +48,11 @@ public static class AccountsApplication
             "Postgres" => application.AddAccountsPostgresStorage(configuration.GetConnectionString("AccountsProjection")
                 ?? throw new InvalidOperationException("Configuration value 'ConnectionStrings:AccountsProjection' is required."),
                 projectBalances, configuration["Accounts:ProjectionGeneration"], configuration.GetValue<bool>("Accounts:ShareBalanceReads")),
+            "Cassie" when configuration["Accounts:ProjectionGeneration"] is not null =>
+                throw new InvalidOperationException("Cassie uses the repository's declared version. Clear 'Accounts:ProjectionGeneration'."),
+            "Cassie" => application.AddAccountsCassieStorage(configuration.GetConnectionString("Cassie")
+                ?? throw new InvalidOperationException("Configuration value 'ConnectionStrings:Cassie' is required."),
+                tenant, projectBalances, configuration.GetValue<bool>("Accounts:ShareBalanceReads")),
             var provider => throw new InvalidOperationException($"Unsupported Accounts projection provider '{provider}'.")
         };
 

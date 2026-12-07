@@ -18,6 +18,22 @@ public abstract partial class CassieProjectionRepository
                 .ConfigureAwait(false)), ct);
     }
 
+    /// <summary>Captures a typed model and its checkpoint evidence while the configured version is active.</summary>
+    /// <returns>The committed snapshot, or retryable unavailability if a rebuild overlaps the read.</returns>
+    protected ValueTask<Result<CassieProjectionSnapshot<TRow>>> ReadVersionedSnapshotAsync<TRow, TKey>(
+        CassieProjectionTable<TRow, TKey> table,
+        TKey key,
+        CancellationToken ct = default
+    ) where TRow : class where TKey : notnull
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        return ReadVersionedAsync(RequireReadPattern(), (read, token) =>
+        {
+            var identity = read.VersionedIdentity!;
+            return table.ReadSnapshotAsync(read, _database.CheckpointTable, identity, GetTypedReadScope(read, identity), key, token);
+        }, ct);
+    }
+
     /// <summary>Inserts or replaces a typed row inside the active batch's projection scope.</summary>
     protected ValueTask UpsertRowAsync<TRow, TKey>(
         CassieProjectionTable<TRow, TKey> table,
@@ -27,6 +43,18 @@ public abstract partial class CassieProjectionRepository
     {
         ArgumentNullException.ThrowIfNull(table);
         return table.UpsertAsync(CreateCommand, CurrentProjectionKey, row, ct);
+    }
+
+    /// <summary>Inserts or replaces rows in the active projection transaction.</summary>
+    /// <remarks>When rows share a stored key, the last row replaces the earlier rows.</remarks>
+    protected ValueTask UpsertRowsAsync<TRow, TKey>(
+        CassieProjectionTable<TRow, TKey> table,
+        IReadOnlyCollection<TRow> rows,
+        CancellationToken ct = default
+    ) where TRow : class where TKey : notnull
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        return table.UpsertManyAsync(CreateCommand, CurrentProjectionKey, rows, ct);
     }
 
     /// <summary>Removes the given key inside the active batch's projection scope.</summary>
@@ -49,6 +77,18 @@ public abstract partial class CassieProjectionRepository
     {
         ArgumentNullException.ThrowIfNull(table);
         return table.ReadAsync(CreateCommand, CurrentProjectionKey, key, ct);
+    }
+
+    /// <summary>Finds existing rows for distinct stored keys, including staged writes in the active transaction.</summary>
+    /// <remarks>Results have no ordering guarantee.</remarks>
+    protected ValueTask<IReadOnlyList<TRow>> ReadStagedRowsAsync<TRow, TKey>(
+        CassieProjectionTable<TRow, TKey> table,
+        IReadOnlyCollection<TKey> keys,
+        CancellationToken ct = default
+    ) where TRow : class where TKey : notnull
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        return table.ReadManyAsync(CreateCommand, CurrentProjectionKey, keys, ct);
     }
 
     /// <summary>Finds a typed row in the explicitly selected projection scope.</summary>
@@ -76,7 +116,8 @@ public abstract partial class CassieProjectionRepository
     ) where TRow : class where TKey : notnull
     {
         ArgumentNullException.ThrowIfNull(table);
-        return table.ReadManyAsync(read, GetTypedReadScope(read, identity), keys, ct);
+        var scope = GetTypedReadScope(read, identity);
+        return table.ReadManyAsync(read.CreateCommand, scope, keys, ct);
     }
 
     string GetTypedReadScope(CassieProjectionReadSession read, CheckpointIdentity identity)

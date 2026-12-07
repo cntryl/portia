@@ -9,6 +9,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Cntryl.Fitz;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using ModelContextProtocol.Client;
 using Npgsql;
 using Portia.Accounts.Common.Features.Transactions.Commands;
@@ -19,12 +20,13 @@ using Portia.Accounts.Tests.Support;
 
 [assembly: AssemblyFixture(typeof(PortiaXunitFixture))]
 [assembly: AssemblyFixture(typeof(FitzTestFixture))]
+[assembly: AssemblyFixture(typeof(CassieTestFixture))]
 
 namespace Portia.Accounts.Functional.Tests;
 
 /// <summary>Exercises the Accounts API and Worker using real demo authentication and Fitz.</summary>
 [Trait("Category", "DockerIntegration")]
-public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture fitz)
+public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture fitz, CassieTestFixture cassie)
 {
     const string Tenant = "demo";
     static readonly PortiaHostOptions Settings = new()
@@ -34,6 +36,13 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
             ["Accounts:Tenant"] = Tenant,
             ["Accounts:ShareBalanceReads"] = "true",
             ["Fitz:ApplicationName"] = "portia-accounts-tests"
+        }
+    };
+    static readonly PortiaHostOptions CassieSettings = new()
+    {
+        Settings = new Dictionary<string, string>(Settings.Settings!, StringComparer.Ordinal)
+        {
+            ["Accounts:ProjectionProvider"] = "Cassie"
         }
     };
 
@@ -331,8 +340,10 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
     }
 
     /// <summary>A new withdrawal requires a caught-up balance and replay confirms an existing posting.</summary>
-    [Fact]
-    public async Task ShouldRequireFreshBalanceGivenNewProjectionBasedWithdrawal()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldRequireFreshBalanceGivenNewProjectionBasedWithdrawal(bool useCassie)
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -340,30 +351,112 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         var first = Uuid.CreateVersion4().ToString();
         var second = new { withdrawal_id = Uuid.CreateVersion4().ToString(), amount_cents = 75 };
         var route = Route(account) + "/withdrawals";
-        await using var test = await fixture.CreateTestAsync(fitz.AddBrokerAsync, ct);
-        await using var api = await test.StartWebHostAsync<AccountsApi>("api", Settings, ct);
+        var options = useCassie ? CassieSettings : Settings;
+        await using var test = await fixture.CreateTestAsync(useCassie ? AddFitzAndCassieAsync : fitz.AddBrokerAsync, ct);
+        await using var api = await test.StartWebHostAsync<AccountsApi>("api", options, ct);
         using var client = AuthenticatedClient(api, account);
         using var opened = await OpenFundedAsync(client, account, ct);
         _ = opened.EnsureSuccessStatusCode();
 
-        await using (var worker = await test.StartHostAsync<AccountsWorker>("worker", Settings, ct))
+        using var uninitialized = await client.GetAsync(Route(account), ct);
+        await using (var worker = await test.StartHostAsync<AccountsWorker>("worker", options, ct))
             _ = await WaitForBalanceAsync(client, account, 500, ct);
 
         // Act
         using var projected = await client.PostAsJsonAsync(route, new { withdrawal_id = first, amount_cents = 125 }, ct);
         using var replay = await client.PostAsJsonAsync(route, new { withdrawal_id = first, amount_cents = 125 }, ct);
         using var stale = await client.PostAsJsonAsync(route, second, ct);
-        await using var restarted = await test.StartHostAsync<AccountsWorker>("worker", Settings, ct);
+        await using var restarted = await test.StartHostAsync<AccountsWorker>("worker", options, ct);
         _ = await WaitForBalanceAsync(client, account, 375, ct);
         using var caughtUp = await client.PostAsJsonAsync(route, second, ct);
         var balance = await WaitForBalanceAsync(client, account, 300, ct);
+        using var insufficient = await client.PostAsJsonAsync(route,
+            new { withdrawal_id = Uuid.CreateVersion4().ToString(), amount_cents = 301 }, ct);
 
         // Assert
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, uninitialized.StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, projected.StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, replay.StatusCode);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, stale.StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, caughtUp.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, insufficient.StatusCode);
         Assert.Equal(new AccountReadModel(account, 300), balance);
+    }
+
+    /// <summary>Versioned pages use the hosted worker's committed decimal balances and stable continuation.</summary>
+    [Fact]
+    public async Task ShouldPageVerifiedBalancesGivenHostedCassieProjection()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var first = Uuid.CreateVersion4();
+        var second = Uuid.CreateVersion4();
+        await using var test = await fixture.CreateTestAsync(AddFitzAndCassieAsync, ct);
+        await using var api = await test.StartWebHostAsync<AccountsApi>("api", CassieSettings, ct);
+        using var firstClient = AuthenticatedClient(api, first);
+        using var secondClient = AuthenticatedClient(api, second);
+        using var funded = await OpenFundedAsync(firstClient, first, ct);
+        using var opened = await OpenAsync(secondClient, second, ct);
+        _ = opened.EnsureSuccessStatusCode();
+        await using var scope = api.Services.CreateAsyncScope();
+        var repository = scope.ServiceProvider.GetRequiredService<CassieAccountRepository>();
+        var unavailable = await repository.ListBalancesAsync(1, ct: ct);
+        await using var worker = await test.StartHostAsync<AccountsWorker>("worker", CassieSettings, ct);
+        _ = await WaitForBalanceAsync(firstClient, first, 500, ct);
+        _ = await WaitForBalanceAsync(secondClient, second, 0, ct);
+
+        // Act
+        var page = (await repository.ListBalancesAsync(1, ct: ct)).Value;
+        var continuation = (await repository.ListBalancesAsync(1, page.NextCursor, ct)).Value;
+        using var denied = await firstClient.GetAsync(Route(second), ct);
+
+        // Assert
+        Assert.Equal(RequestErrorKind.Unavailable, unavailable.Error?.Kind);
+        Assert.Equal(new AccountReadModel(first, 500), Assert.Single(page.Rows));
+        Assert.NotNull(page.NextCursor);
+        Assert.Equal(new AccountReadModel(second, 0), Assert.Single(continuation.Rows));
+        Assert.Null(continuation.NextCursor);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+    }
+
+    /// <summary>Two callers can both post after observing the same valid advisory Cassie balance.</summary>
+    [Fact]
+    public async Task ShouldProjectOverdraftGivenTwoHostedCassieWithdrawalsShareAnObservation()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var rendezvous = new WithdrawalRendezvous();
+        var options = new PortiaHostOptions
+        {
+            Settings = CassieSettings.Settings,
+            ConfigureServices = services =>
+            {
+                var registered = services.Last(service => service.ServiceType == typeof(IFreshness<AccountLookup, AccountReadModel?>));
+                services.Replace(ServiceDescriptor.Scoped<IFreshness<AccountLookup, AccountReadModel?>>(provider =>
+                    new CoordinatedObservation((IFreshness<AccountLookup, AccountReadModel?>)registered.ImplementationFactory!(provider),
+                        rendezvous)));
+            }
+        };
+        await using var test = await fixture.CreateTestAsync(AddFitzAndCassieAsync, ct);
+        await using var api = await test.StartWebHostAsync<AccountsApi>("api", options, ct);
+        using var client = AuthenticatedClient(api, account);
+        using var opened = await OpenFundedAsync(client, account, ct);
+        await using var worker = await test.StartHostAsync<AccountsWorker>("worker", CassieSettings, ct);
+        _ = await WaitForBalanceAsync(client, account, 500, ct);
+        var route = Route(account) + "/withdrawals";
+
+        // Act
+        var first = client.PostAsJsonAsync(route, new { withdrawal_id = Uuid.CreateVersion4().ToString(), amount_cents = 425 }, ct);
+        var second = client.PostAsJsonAsync(route, new { withdrawal_id = Uuid.CreateVersion4().ToString(), amount_cents = 125 }, ct);
+        using var postedFirst = await first;
+        using var postedSecond = await second;
+        var balance = await WaitForBalanceAsync(client, account, -50, ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.NoContent, postedFirst.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, postedSecond.StatusCode);
+        Assert.Equal(new AccountReadModel(account, -50), balance);
     }
 
     /// <summary>An empty source and an empty projection can answer a missing-account query.</summary>
@@ -707,6 +800,12 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         _ = resources.Own(await PostgresTestDatabase.StartAsync(ct));
     }
 
+    async ValueTask AddFitzAndCassieAsync(TestResources resources, CancellationToken ct)
+    {
+        await fitz.AddBrokerAsync(resources, ct);
+        await cassie.AddDatabaseAsync(resources, ct);
+    }
+
     static ValueTask<AccountReadModel?> WaitForBalanceAsync(HttpClient client, Uuid account, long cents, CancellationToken ct) =>
         PortiaTest.WaitForOutcomeAsync($"account {account} balance to reach {cents} cents",
             token => ReadBalanceAsync(client, account, token), balance => balance?.BalanceCents == cents, ct: ct);
@@ -794,6 +893,33 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
 
             if (context is IRequestContext<DepositFunds> deposit && deposit.Request.RequestId == depositId && shouldFail())
                 throw new EventStreamCommitUnknownException("secret stream address", new IOException());
+        }
+    }
+
+    sealed class WithdrawalRendezvous
+    {
+        readonly TaskCompletionSource _arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int _reads;
+
+        internal async ValueTask SynchronizeAsync(CancellationToken ct)
+        {
+            if (Interlocked.Increment(ref _reads) == 2)
+                _arrived.TrySetResult();
+
+            await _arrived.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        }
+    }
+
+    sealed class CoordinatedObservation(
+        IFreshness<AccountLookup, AccountReadModel?> inner,
+        WithdrawalRendezvous rendezvous
+    ) : IFreshness<AccountLookup, AccountReadModel?>
+    {
+        public async ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ObserveAsync(AccountLookup query, CancellationToken ct = default)
+        {
+            var result = await inner.ObserveAsync(query, ct);
+            await rendezvous.SynchronizeAsync(ct);
+            return result;
         }
     }
 }

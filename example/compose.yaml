@@ -1,6 +1,19 @@
 name: portia-accounts-example
 
 services:
+  cassie:
+    image: ${CASSIE_TEST_IMAGE:-ghcr.io/cntryl/cassie:latest}
+    profiles: [cassie]
+    environment:
+      CASSIE_STORAGE_MODE: memory
+      CASSIE_ROOT_PASSWORD: portia-demo
+      CASSIE_ALLOW_INSECURE_NON_LOOPBACK_LISTEN: "1"
+    init: true
+    ports:
+      - "127.0.0.1:5543:5432"
+    security_opt:
+      - no-new-privileges:true
+
   fitz:
     image: ${FITZ_TEST_IMAGE:-ghcr.io/cntryl/fitz:latest}
     environment:

@@ -394,8 +394,10 @@ public sealed partial class CassieProjectionIntegrationTests
         var events = new FitzEventStore(client.Stream, TestJson.DomainSerializer(new DomainEventTypeCatalog()
             .Register<ValueChanged>(1, "test.value.changed")));
         var pattern = EventStreamPattern.ForPattern("projection-activation-" + Uuid.CreateVersion4(), "accounts");
-        await events.AppendAsync(new EventStreamAddress(pattern.Realm, "accounts", "one"), 0,
+        var stream = new EventStreamAddress(pattern.Realm, "accounts", "one");
+        await events.AppendAsync(stream, 0,
             [DomainEventSeed.Attach(new ValueChanged(250), Uuid.CreateVersion4(), 1)], ct);
+        var record = await events.ReadRecordAsync(stream, 0, ct);
         await using var initial = new VersionedAccountRepository(database, 2, loseBatchReply: true);
         var identity = new CheckpointIdentity("VersionedAccounts", pattern, CheckpointIdentity.VersionId(2));
         var checkpoint = new ProjectionCheckpoint(await events.GetTailCursorAsync(pattern, ct));
@@ -410,6 +412,7 @@ public sealed partial class CassieProjectionIntegrationTests
         var lostReply = await Record.ExceptionAsync(() =>
             runner.RunAsync(initialProjector, ProjectionCheckpoint.Start, options, ct).AsTask());
         var before = await recovered.ReadAsync(pattern, ct);
+        var proof = await ((IProjectionSourceStore)recovered).ReadCheckpointSourceAsync(new ProjectionBatchContext(identity, checkpoint), ct);
         var resumed = await runner.RunAsync(recoveredProjector, await recovered.LoadCheckpointAsync(identity, ct),
             options, ct);
         var after = await recovered.ReadAsync(pattern, ct);
@@ -420,6 +423,8 @@ public sealed partial class CassieProjectionIntegrationTests
         Assert.Equal(ProcessorFailureStage.Committing, failure.Stage);
         Assert.Equal(RequestErrorKind.Unavailable, Assert.IsType<RequestError>(before.Error).Kind);
         Assert.Equal(checkpoint, resumed);
+        Assert.NotNull(record);
+        Assert.Equal(DomainEventPosition.FromRecord(record), proof);
         Assert.Equal(250L, after.Value);
         Assert.Equal(0, repeatedWrites);
 
