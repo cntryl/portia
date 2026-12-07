@@ -17,13 +17,11 @@ if (!generatedCatalog.TryResolve("smoke.catalog.changed", 1, out var catalogEven
 
 var scenario = new ProjectorScenario().Given(new SmokeCatalogChanged(), new SmokeCatalogConfirmed());
 var source = EventStreamPattern.ForPattern("smoke", "catalog");
-var smokeProjector = new SmokeProjector();
+var smokeStore = new SmokeProjectionStore();
 void AddSmokeProjection(PortiaBuilder portia)
 {
-    _ = portia.Services.AddSingleton<IProjectionStore>(new InMemoryProjectionStore());
-    _ = portia.Services.AddSingleton(smokeProjector);
-    _ = portia.AddProjector<SmokeProjector, IProjectionStore>("SmokeProjector", source,
-        static (_, provider) => provider.GetRequiredService<SmokeProjector>());
+    _ = portia.Services.AddSingleton(smokeStore);
+    _ = portia.AddProjector<SmokeProjector, SmokeProjectionStore>("SmokeProjector", source);
 }
 
 var builder = WebApplication.CreateSlimBuilder(args);
@@ -91,8 +89,10 @@ using (var scope = app.Services.CreateScope())
 
     await scenario.RunAsync<SmokeProjector>(AddSmokeProjection);
 
-    if (scope.ServiceProvider.GetRequiredService<SmokeProjector>().Events != "OC")
-        throw new InvalidOperationException("Native typed dispatch lost event order.");
+    var checkpoint = await smokeStore.LoadCheckpointAsync(new CheckpointIdentity(projector.Name, source));
+
+    if (smokeStore.Events != "OC" || checkpoint == ProjectionCheckpoint.Start)
+        throw new InvalidOperationException("The native projector did not commit the ordered events and checkpoint.");
 }
 _ = app.UseCors("smoke");
 _ = app.MapPortiaProbes();
@@ -734,19 +734,29 @@ sealed class SmokeExternalHandler : IRequestHandler<SmokeExternalRequest, App_A.
         ValueTask.FromResult(Result<App_A.FirstPayload>.Success(new App_A.FirstPayload("external")));
 }
 
-sealed class SmokeProjector : IProjectorHandler<SmokeCatalogChanged>, IProjectorHandler<SmokeCatalogConfirmed>
+sealed class SmokeProjectionStore : InMemoryProjectionStore
 {
     public string Events { get; private set; } = "";
 
+    public void Append(string marker)
+    {
+        var previous = Events;
+        StageWrite(() => Events += marker, () => Events = previous);
+    }
+}
+
+sealed class SmokeProjector(SmokeProjectionStore store)
+    : IProjectorHandler<SmokeCatalogChanged>, IProjectorHandler<SmokeCatalogConfirmed>
+{
     public ValueTask<Result> HandleAsync(IProjectorContext<SmokeCatalogChanged> context, CancellationToken ct)
     {
-        Events += "O";
+        store.Append("O");
         return ValueTask.FromResult(Result.Success);
     }
 
     public ValueTask<Result> HandleAsync(IProjectorContext<SmokeCatalogConfirmed> context, CancellationToken ct)
     {
-        Events += "C";
+        store.Append("C");
         return ValueTask.FromResult(Result.Success);
     }
 }

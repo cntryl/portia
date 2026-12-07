@@ -88,7 +88,6 @@ Cntryl.Portia.PortiaBuilder.AddWorkers(System.Action<Cntryl.Portia.PortiaWorkerO
 Cntryl.Portia.WorkloadOptions.BackstopInterval.get -> System.TimeSpan
 Cntryl.Portia.WorkloadOptions.BackstopInterval.set -> void
 Cntryl.Portia.WorkloadRegistration.BackstopInterval.get -> System.TimeSpan
-Cntryl.Portia.PortiaBuilder.AddProjector<TProjector, TStore>(string! name, Cntryl.Portia.EventStreamPattern! source, System.Func<TStore!, System.IServiceProvider!, TProjector!>! create, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null, System.Func<System.IServiceProvider!, TStore!>? resolveStore = null) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaRetry
 Cntryl.Portia.PortiaRetryOptions
 Cntryl.Portia.PortiaRetryOptions.InitialDelay.get -> System.TimeSpan

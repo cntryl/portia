@@ -445,15 +445,17 @@ public sealed partial class PortiaBuilder
     /// <typeparam name="TStore">The scoped adapter that owns the projection writes and checkpoint.</typeparam>
     /// <param name="name">The workload and checkpoint name.</param>
     /// <param name="source">The event streams to project.</param>
-    /// <param name="create">Constructs the projector with the same store Portia will open and commit.</param>
+    /// <param name="create">Optional factory for custom activation. By default the constructor receives the selected store and resolves other dependencies from the workload scope.</param>
     /// <param name="configure">Optional workload settings.</param>
     /// <param name="resolveStore">Optional resolver for a named or otherwise selected store. Defaults to resolving <typeparamref name="TStore" /> from the workload scope. For repeated registrations, use an equal delegate.</param>
     /// <returns>This builder.</returns>
     [SuppressMessage("ApiDesign", "RS0026", Justification = "The source and scope overloads have distinct required argument types.")]
-    public PortiaBuilder AddProjector<TProjector, TStore>(
+    public PortiaBuilder AddProjector<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TProjector,
+        TStore>(
         string name,
         EventStreamPattern source,
-        Func<TStore, IServiceProvider, TProjector> create,
+        Func<TStore, IServiceProvider, TProjector>? create = null,
         Action<WorkloadOptions>? configure = null,
         Func<IServiceProvider, TStore>? resolveStore = null
     )
@@ -461,7 +463,6 @@ public sealed partial class PortiaBuilder
         where TStore : class, IProjectionStore
     {
         ArgumentNullException.ThrowIfNull(source);
-        ArgumentNullException.ThrowIfNull(create);
         var descriptor = new ProjectorRegistration(typeof(TProjector),
             static services => services.GetRequiredService<ScopedDispatch<TProjector>>().Projector)
         {
@@ -472,6 +473,9 @@ public sealed partial class PortiaBuilder
             Subscriptions = ProjectorDispatch<TProjector>.Subscriptions
         };
         var registered = _catalog.Workloads.ContainsKey(typeof(TProjector));
+        var constructor = create is null && !registered
+            ? ActivatorUtilities.CreateFactory<TProjector>([typeof(TStore)])
+            : null;
         _ = AddWorkload(new WorkloadRegistration(descriptor, name,
             source.IsTenantTemplate ? WorkloadScope.PerTenant : WorkloadScope.Global, configure));
 
@@ -483,8 +487,11 @@ public sealed partial class PortiaBuilder
             new ScopedStore<TStore>((resolveStore is null ? services.GetRequiredService<TStore>() : resolveStore(services))
                 ?? throw new InvalidOperationException($"The projection store resolver for '{name}' returned null.")));
         Services.AddKeyedScoped<TProjector>(key, (services, _) =>
-            create(services.GetRequiredKeyedService<ScopedStore<TStore>>(key).Store, services)
-            ?? throw new InvalidOperationException($"The projector factory for '{name}' returned null."));
+        {
+            var store = services.GetRequiredKeyedService<ScopedStore<TStore>>(key).Store;
+            var projector = create is null ? constructor!(services, [store]) : create(store, services);
+            return projector ?? throw new InvalidOperationException($"The projector factory for '{name}' returned null.");
+        });
         Services.AddScoped<ScopedDispatch<TProjector>>(services => new(ProjectorDispatch<TProjector>.Create(
             services.GetRequiredKeyedService<TProjector>(key),
             services.GetRequiredKeyedService<ScopedStore<TStore>>(key).Store, name, source)));

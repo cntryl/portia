@@ -74,8 +74,7 @@ public static class AccountsStorage
         _ = builder.AddAccountStorage(provider => new CassieAccountRepository(
                 provider.GetRequiredService<CassieProjectionDatabase>(), pattern), identity.RebuildId, shareBalanceReads,
             projectBalances ? portia => portia.AddCassieProjection<AccountProjector, CassieAccountRepository>(pattern,
-                static (store, _) => new AccountProjector(store),
-                options => options.Processing = new ProjectionRunOptions { MaxBatchSize = IAccountProjectionRepository.MaxBatchSize }) : null);
+                configure: options => options.Processing = new ProjectionRunOptions { MaxBatchSize = IAccountProjectionRepository.MaxBatchSize }) : null);
         return builder.AddCassie(connectionString);
     }
 

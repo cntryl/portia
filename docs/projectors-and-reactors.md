@@ -34,10 +34,6 @@ A projector context carries its typed `Trigger`, the actual `Source` record, and
 shared by every event in that atomic unit of work. `Identity` and `IsRebuild` forward to `Batch`.
 Each event gets its own context, including in batch handlers. The shared non-generic
 `IProjectorContext` describes the batch and contains no event or execution authority.
-Stores can provide a batch-scoped object through `IProjectionBatch.Session`. Handlers can pass it
-to a repository through `IProjectorContext.Session` to stage writes in the active batch. Portia
-commits the writes and checkpoint after all handlers succeed and disposes the batch on failure.
-Manual contexts and stores without a session return null.
 Reactor contexts carry independent system execution authority for each triggering event.
 
 A dependent reaction sequence has one checkpoint. If creation and cancellation of the same
@@ -58,9 +54,9 @@ A read model is a simple data contract. A repository owns persistence and querie
 a projector applies committed events through the repository. For example, `AccountReadModel` is the
 returned data, `AccountRepository` stores and retrieves it, and `AccountProjector` updates it.
 
-Keep query and update interfaces focused on the application's data. The typed projector factory
-receives the scoped write adapter Portia uses to open and commit the batch. Queries have their
-own registration.
+Keep query and update interfaces focused on the application's data. The projector constructor
+receives the same scoped repository Portia uses to open and commit the batch. Portia resolves
+other constructor dependencies from the workload scope. Queries have their own registration.
 
 ```csharp
 services.AddScoped<AccountRepository>();
@@ -68,12 +64,12 @@ services.AddScoped<IAccountReadRepository>(sp => sp.GetRequiredService<AccountRe
 
 services.AddPortia().AddProjector<AccountProjector, AccountRepository>(
     "AccountProjector",
-    EventStreamPattern.ForTenant("ledger"),
-    static (repository, _) => new AccountProjector(repository));
+    EventStreamPattern.ForTenant("ledger"));
 ```
 
 `AccountProjector` takes `IAccountProjectionRepository` and applies committed ledger events through
-it. Query handlers take `IAccountReadRepository`. The implementation can use Fitz KV, Cassie, or a
+it. Supply a `create` factory when the projector needs custom activation. Query handlers take
+`IAccountReadRepository`. The implementation can use Fitz KV, Cassie, or a
 SQL database through ADO.NET. `RelationalProjectionStore` owns batch lifecycle, checkpoint comparison,
 and commit evidence. Its adapter supplies the native commands to read, lock, and advance the
 checkpoint. Use the batch execution and query methods for the application's SQL. The [Accounts example](../example/README.md) runs this projector
@@ -92,6 +88,10 @@ to the active tenant ID before checkpoints or reads; `WorkloadScope.Global` requ
 handle with `CommitAsync(checkpoint, ct)` and `DisposeAsync()`. The repository itself
 receives every application write during that unit of work. No extra projection-port
 interface or target adapter is required.
+
+A custom store can supply a batch-scoped session through `IProjectionBatch.Session` when its
+repository needs an explicit handle. The handler can pass `context.Session` to the repository.
+Portia still commits the writes and checkpoint together and disposes the batch on failure.
 
 The repository may use Cassie, PostgreSQL, Snowflake, or another read-model backend directly. It
 retains that backend's native schema, client, and query capabilities; Portia requires no generic
@@ -294,9 +294,9 @@ repository. `ObserveAsync(query, ct)` returns the captured `Model` and its `Fres
 1. Select a `CheckpointIdentity` with the projection name, bound tenant or global source pattern,
    and rebuild generation. In one storage snapshot, read the model, the checkpoint, and the last
    applied `DomainEventPosition` that the projector committed with it.
-2. Return the repository error if reading the snapshot fails. Otherwise pass its
-   `ProjectionSnapshot<TModel>` to `ProjectionFreshnessObserver.ObserveAsync(snapshot, ct)`. Use
-   `snapshot.Map` to shape the model for callers while keeping the captured evidence. `AddPortia()`
+2. Pass the repository's `Result<ProjectionSnapshot<TModel>>` to
+   `ProjectionFreshnessObserver.ObserveAsync(read, ct)`. A repository error goes directly to the
+   caller. Use `snapshot.Map` to shape a captured model while keeping its evidence. `AddPortia()`
    registers the observer. It uses a registered `IDomainEventProgressReader` or the event reader's
    progress capability for one sample at the supplied checkpoint. It verifies the last applied
    event's identity at its physical stream offset so reused offsets alone cannot establish freshness.
@@ -306,6 +306,15 @@ repository. `ObserveAsync(query, ct)` returns the captured `Model` and its `Fres
    Missing, mismatched, or unavailable evidence yields `Unknown`.
    A successful snapshot read still returns its model when freshness is `Behind` or `Unknown`.
    Cancellation propagates to the caller.
+
+```csharp
+public async ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ObserveAsync(
+    AccountLookup query, CancellationToken ct = default)
+{
+    var read = await repository.ReadSnapshotAsync(query, ct);
+    return await observer.ObserveAsync(read, ct);
+}
+```
 
 The observer measures the captured checkpoint even if the projector commits a newer batch during
 the source sample. Pending records count across the selected pattern, including audits and work

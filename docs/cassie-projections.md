@@ -12,15 +12,15 @@ services.AddPortia()
     .AddCassie(connectionString)
     .AddCassieSchema("accounts", InitializeAccountsAsync)
     .AddCassieProjection<AccountProjector, AccountRepository>(
-        AccountRepository.ProjectorName, EventStreamPattern.ForTenant("ledger"),
-        static (repository, _) => new AccountProjector(repository), "accounts")
+        AccountRepository.ProjectorName, EventStreamPattern.ForTenant("ledger"), "accounts")
     .AddFitz(configuration.GetSection("Fitz"))
     .AddWorkers();
 ```
 
 `AddCassie` registers one shared native data source and `CassieProjectionDatabase`.
-`AddCassieProjection` registers the scoped repository and makes the named schema a startup
-requirement. Startup rejects missing schemas, duplicate schema registrations, and dependency cycles.
+`AddCassieProjection` injects the scoped repository into the projector and makes the named
+schema a startup requirement. Startup rejects missing schemas, duplicate schema registrations,
+and dependency cycles.
 Pass a workload scope when the projector derives from `Projector` and declares its own source.
 For versioned models, use the repository's schema callback and
 [versioned registration](projection-rebuild-design.md#register-the-model).
@@ -281,7 +281,7 @@ keys without preserving input order. Large lookups may span several committed re
 same repository's native SQL commands for custom queries or operations.
 
 Use `ReadVersionedSnapshotAsync` for an advisory check that needs both a typed model and freshness
-evidence. Pass the returned `ProjectionSnapshot<TRow?>` directly to
+evidence. Pass the returned `Result<ProjectionSnapshot<TRow?>>` directly to
 `ProjectionFreshnessObserver.ObserveAsync` to compare its captured checkpoint to the live source.
 The read can succeed with an absent row. A superseded or rebuilding version returns retryable
 unavailability. The application owns the business decision that uses the observation.

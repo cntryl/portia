@@ -22,7 +22,6 @@ public sealed partial class CassieProjectionMisuseTests
             .AddCassieProjection<TypedProbeProjector, ProbeRepository>(
                 "Probe",
                 EventStreamPattern.ForPattern("misuse", "accounts"),
-                static (repository, _) => new TypedProbeProjector(repository),
                 "Probe")
             .AddWorkers().UseSingleProcessWorkloads();
         await using var provider = services.BuildServiceProvider();
@@ -51,7 +50,6 @@ public sealed partial class CassieProjectionMisuseTests
             .AddCassieProjection<TypedProbeProjector, CassieProjectionRepository>(
                 "Probe",
                 Identity.Pattern,
-                static (store, _) => new TypedProbeProjector(store),
                 "Probe",
                 resolveStore: static sp => sp.GetRequiredKeyedService<CassieProjectionRepository>("named"));
 

@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace Cntryl.Portia;
 
 /// <summary>Measures the freshness of a repository's captured projection snapshot.</summary>
@@ -10,11 +12,29 @@ public sealed class ProjectionFreshnessObserver(
 {
     readonly IDomainEventProgressReader? _progressReader = progressReader ?? reader as IDomainEventProgressReader;
 
+    /// <summary>Observes a captured snapshot or propagates its repository error.</summary>
+    /// <typeparam name="TModel">The application read-model type.</typeparam>
+    /// <param name="snapshot">The result of capturing the projection snapshot.</param>
+    /// <param name="ct">Cancels the observation.</param>
+    [SuppressMessage("ApiDesign", "RS0026", Justification = "Snapshot and repository-result inputs are distinct types.")]
+    public async ValueTask<Result<ProjectionObservation<TModel>>> ObserveAsync<TModel>(
+        Result<ProjectionSnapshot<TModel>> snapshot,
+        CancellationToken ct = default
+    )
+    {
+        ct.ThrowIfCancellationRequested();
+
+        return snapshot.IsSuccess
+            ? await ObserveAsync(snapshot.Value, ct).ConfigureAwait(false)
+            : snapshot.Error;
+    }
+
     /// <summary>Samples the source relative to one captured projection snapshot.</summary>
     /// <typeparam name="TModel">The application read-model type.</typeparam>
     /// <param name="snapshot">The model, identity, checkpoint, and source evidence captured together.</param>
     /// <param name="ct">Cancels the observation.</param>
     /// <remarks>Unavailable evidence yields unknown freshness. Cancellation propagates to the caller.</remarks>
+    [SuppressMessage("ApiDesign", "RS0026", Justification = "Snapshot and repository-result inputs are distinct types.")]
     public async ValueTask<ProjectionObservation<TModel>> ObserveAsync<TModel>(
         ProjectionSnapshot<TModel> snapshot,
         CancellationToken ct = default

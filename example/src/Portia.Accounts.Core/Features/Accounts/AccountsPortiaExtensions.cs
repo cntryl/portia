@@ -41,8 +41,7 @@ public static class AccountsPortiaExtensions
     public static PortiaBuilder AddAccountProjection<TStore>(this PortiaBuilder builder, string? generation = null)
         where TStore : class, IAccountProjectionRepository, IProjectionStore =>
         builder.AddProjector<AccountProjector, TStore>(ProjectorName, EventStreamPattern.ForTenant(StreamArea),
-            static (store, _) => new AccountProjector(store),
-            options => options.Processing = new ProjectionRunOptions
+            configure: options => options.Processing = new ProjectionRunOptions
             {
                 RebuildId = generation,
                 MaxBatchSize = IAccountProjectionRepository.MaxBatchSize

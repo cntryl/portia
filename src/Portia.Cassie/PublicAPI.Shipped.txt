@@ -87,7 +87,6 @@ Cntryl.Portia.CassieProjectionVersion.ComponentName.get -> string!
 Cntryl.Portia.CassieProjectionVersion.Version.get -> long
 Cntryl.Portia.ICassieVersionedProjectionRepository
 static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassieProjection<TProjector, TRepository>(this Cntryl.Portia.PortiaBuilder! builder, Cntryl.Portia.WorkloadScope scope, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
-static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassieProjection<TProjector, TRepository>(this Cntryl.Portia.PortiaBuilder! builder, Cntryl.Portia.EventStreamPattern! source, System.Func<TRepository!, System.IServiceProvider!, TProjector!>! create, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.ICassieVersionedProjectionRepository.ProjectionVersion.get -> Cntryl.Portia.CassieProjectionVersion!
 Cntryl.Portia.CassieProjectionPage<TRow>.CassieProjectionPage(System.Collections.Generic.IReadOnlyList<TRow>! rows, string? cursor, long? total) -> void
 Cntryl.Portia.CassieProjectionRepository.ReadPageAsync<TRow, TKey>(Cntryl.Portia.CassieProjectionReadSession! read, Cntryl.Portia.CassieProjectionTable<TRow!, TKey>! table, Cntryl.Portia.CheckpointIdentity! identity, Cntryl.Portia.CassieProjectionPageOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.CassieProjectionPage<TRow!>!>>

@@ -119,24 +119,31 @@ public sealed class ProjectorScenarioTests
         var pattern = EventStreamPattern.ForPattern("test", "users");
         var identity = new CheckpointIdentity("history", pattern);
         var store = new InMemoryProjectionStore();
-        var observed = new List<DomainEventRecord>();
+        var observed = new List<(IProjectionStore Store, DomainEventRecord Record)>();
         var first = new UserCreated(Uuid.CreateVersion4());
         var second = new UserCreated(Uuid.CreateVersion4());
-        void Configure(PortiaBuilder builder) => builder.AddProjector<HistoryProjector, InMemoryProjectionStore>(
-            identity.ComponentName, pattern,
-            (_, services) => new HistoryProjector(services.GetRequiredService<IDomainEventReader>(), observed),
-            resolveStore: _ => store);
+        void Configure(PortiaBuilder builder)
+        {
+            _ = builder.Services.AddSingleton(observed);
+            _ = builder.AddProjector<HistoryProjector, InMemoryProjectionStore>(
+                identity.ComponentName, pattern, resolveStore: _ => store);
+        }
         var scenario = new ProjectorScenario().Given(first, second);
 
         // Act
         await scenario.RunAsync<HistoryProjector>(Configure, ct);
 
         // Assert
-        Assert.Equal([first, second], observed.Select(record => record.Event));
-        Assert.Equal(new ProjectionCheckpoint(observed[1].NextCursor), await store.LoadCheckpointAsync(identity, ct));
+        Assert.Equal([first, second], observed.Select(item => item.Record.Event));
+        Assert.All(observed, item => Assert.Same(store, item.Store));
+        Assert.Equal(new ProjectionCheckpoint(observed[1].Record.NextCursor), await store.LoadCheckpointAsync(identity, ct));
     }
 
-    internal sealed class HistoryProjector(IDomainEventReader source, List<DomainEventRecord> observed) : IProjectorHandler<UserCreated>
+    internal sealed class HistoryProjector(
+        IProjectionStore store,
+        IDomainEventReader source,
+        List<(IProjectionStore Store, DomainEventRecord Record)> observed
+    ) : IProjectorHandler<UserCreated>
     {
         public async ValueTask<Result> HandleAsync(IProjectorContext<UserCreated> context, CancellationToken ct)
         {
@@ -145,7 +152,7 @@ public sealed class ProjectorScenarioTests
             if (record is null)
                 return RequestError.Unavailable("The injected reader cannot see the given event.");
 
-            observed.Add(record with { NextCursor = context.Source.NextCursor });
+            observed.Add((store, record with { NextCursor = context.Source.NextCursor }));
             return Result.Success;
         }
     }

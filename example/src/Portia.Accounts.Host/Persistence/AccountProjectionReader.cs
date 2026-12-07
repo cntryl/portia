@@ -16,13 +16,9 @@ sealed class AccountProjectionReader(
     public async ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ObserveAsync(AccountLookup query, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(query);
-        var identity = Identity(query.Tenant);
-        var snapshot = await projection().ReadAsync(identity, query.AccountId, ct).ConfigureAwait(false);
-
-        if (!snapshot.IsSuccess)
-            return snapshot.Error;
-
-        return await observer.ObserveAsync(snapshot.Value.Map(static entry => entry?.Balance), ct).ConfigureAwait(false);
+        var snapshot = await projection().ReadAsync(Identity(query.Tenant), query.AccountId, ct).ConfigureAwait(false);
+        return await observer.ObserveAsync(snapshot.Map(static captured => captured.Map(static entry => entry?.Balance)), ct)
+            .ConfigureAwait(false);
     }
 
     public async ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct)

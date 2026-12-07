@@ -28,6 +28,24 @@ public sealed class ProjectionFreshnessObserverTests
         Assert.Equal(ProjectionFreshnessStatus.CaughtUp, observation.Freshness.Status);
     }
 
+    /// <summary>A repository failure flows through freshness observation without sampling source state.</summary>
+    [Fact]
+    public async Task ShouldPreserveRepositoryErrorGivenSnapshotReadFails()
+    {
+        // Arrange
+        var failure = RequestError.Unavailable("The read model is being rebuilt.");
+        Result<ProjectionSnapshot<string?>> read = failure;
+        var progress = new ProgressProbe(_ => throw new InvalidOperationException("Unexpected progress sample."));
+        var observer = new ProjectionFreshnessObserver(progressReader: progress);
+
+        // Act
+        var observation = await observer.ObserveAsync(read, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Same(failure, observation.Error);
+        Assert.Empty(progress.Samples);
+    }
+
     /// <summary>An unavailable source probe is distinguishable from missing source evidence.</summary>
     [Fact]
     public async Task ShouldReportSourceUnavailableDiagnosticGivenNoProgressReader()
