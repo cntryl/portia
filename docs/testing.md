@@ -34,7 +34,7 @@ packages, use the [testing guide at the v0.19.0 tag](https://github.com/cntryl/p
 Keep Portia test packages aligned with the application version and
 [configure package access](getting-started.md#configure-package-access) before restoring.
 For a new .NET 11 test project using Microsoft.Testing.Platform, use the runner
-settings from the [Accounts test project](../example/test/Portia.Accounts.Core.Tests/Portia.Accounts.Core.Tests.csproj).
+settings from the [Accounts test project](../example/test/Acme.Accounts.Core.Tests/Acme.Accounts.Core.Tests.csproj).
 Follow the repository's version management and test runner setup when adding to an existing suite.
 Register the xUnit assembly fixtures you use and inject them into the test class. See
 [provider setup and isolation](parallel-integration-testing.md).
@@ -43,9 +43,9 @@ Run the unit project during feature work. Run the integration and functional pro
 dependencies are available. These commands exercise the three suites in Accounts.
 
 ```sh
-dotnet test --project example/test/Portia.Accounts.Core.Tests/Portia.Accounts.Core.Tests.csproj -c Release
-dotnet test --project example/test/Portia.Accounts.Integration.Tests/Portia.Accounts.Integration.Tests.csproj -c Release
-dotnet test --project example/test/Portia.Accounts.Functional.Tests/Portia.Accounts.Functional.Tests.csproj -c Release
+dotnet test --project example/test/Acme.Accounts.Core.Tests/Acme.Accounts.Core.Tests.csproj -c Release
+dotnet test --project example/test/Acme.Accounts.Integration.Tests/Acme.Accounts.Integration.Tests.csproj -c Release
+dotnet test --project example/test/Acme.Accounts.Functional.Tests/Acme.Accounts.Functional.Tests.csproj -c Release
 ```
 
 ## The testing pyramid
@@ -109,7 +109,7 @@ When a registration supplies a factory, DI build validation cannot see dependenc
 that factory. Resolve the affected service in a scope if its factory can run without a provider
 connection. Use a host integration test when activation needs a live provider or when testing
 startup, checkpoint bindings, and provider behavior. The
-[Accounts composition tests](../example/test/Portia.Accounts.Integration.Tests/AccountCompositionTests.cs)
+[Accounts composition tests](../example/test/Acme.Accounts.Integration.Tests/AccountCompositionTests.cs)
 use the shared registration from both hosts and demonstrate how to identify an omitted repository
 and how to check the Worker's projection selection.
 
@@ -364,7 +364,7 @@ Assert.Equal(expected, result.Value);
 ```
 
 Use `app.Services` to resolve an application repository when the test needs to check committed
-state. See the [Accounts unit tests](../example/test/Portia.Accounts.Core.Tests/AccountFeatureTests.cs)
+state. See the [Accounts unit tests](../example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs)
 for an authorized query and a denied command.
 
 To prepare committed history for a handler, append identified events at the exact address the

@@ -15,8 +15,8 @@
     <ProjectReference Include="../../src/Portia.Testing/Portia.Testing.csproj"/>
     <ProjectReference Include="../../src/Portia.Fitz/Portia.Fitz.csproj"/>
     <ProjectReference Include="../../src/Portia.Testing.Xunit.AspNetCore/Portia.Testing.Xunit.AspNetCore.csproj"/>
-    <ProjectReference Include="../../example/src/Portia.Accounts.Host.Api/Portia.Accounts.Host.Api.csproj"/>
-    <ProjectReference Include="../../example/src/Portia.Accounts.Host.Worker/Portia.Accounts.Host.Worker.csproj"/>
+    <ProjectReference Include="../../example/src/Acme.Accounts.Host.Api/Acme.Accounts.Host.Api.csproj"/>
+    <ProjectReference Include="../../example/src/Acme.Accounts.Host.Worker/Acme.Accounts.Host.Worker.csproj"/>
     <ProjectReference Include="../../src/Portia.Generators/Portia.Generators.csproj"
                       OutputItemType="Analyzer"
                       ReferenceOutputAssembly="false"/>

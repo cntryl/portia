@@ -27,7 +27,6 @@ virtual Cntryl.Portia.CassieProjectionRepository.DisposeAsync() -> System.Thread
 Cntryl.Portia.CassieSchemaInitialization
 static Cntryl.Portia.CassieSchemaInitialization.InitializeCassieSchemasAsync(this System.IServiceProvider! services, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassieSchema(this Cntryl.Portia.PortiaBuilder! builder, string! name, System.Func<System.IServiceProvider!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! initialize, params string![]! dependencies) -> Cntryl.Portia.PortiaBuilder!
-static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassieProjection<TProjector, TRepository>(this Cntryl.Portia.PortiaBuilder! builder, string! name, Cntryl.Portia.WorkloadScope scope, string! schemaName, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.CassieProjectionWritePolicy
 Cntryl.Portia.CassieProjectionWritePolicy.CassieDefault = 0 -> Cntryl.Portia.CassieProjectionWritePolicy
 Cntryl.Portia.CassieProjectionWritePolicy.Replayable = 1 -> Cntryl.Portia.CassieProjectionWritePolicy
@@ -86,7 +85,6 @@ Cntryl.Portia.CassieProjectionVersion.CassieProjectionVersion(string! componentN
 Cntryl.Portia.CassieProjectionVersion.ComponentName.get -> string!
 Cntryl.Portia.CassieProjectionVersion.Version.get -> long
 Cntryl.Portia.ICassieVersionedProjectionRepository
-static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassieProjection<TProjector, TRepository>(this Cntryl.Portia.PortiaBuilder! builder, Cntryl.Portia.WorkloadScope scope, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.ICassieVersionedProjectionRepository.ProjectionVersion.get -> Cntryl.Portia.CassieProjectionVersion!
 Cntryl.Portia.CassieProjectionPage<TRow>.CassieProjectionPage(System.Collections.Generic.IReadOnlyList<TRow>! rows, string? cursor, long? total) -> void
 Cntryl.Portia.CassieProjectionRepository.ReadPageAsync<TRow, TKey>(Cntryl.Portia.CassieProjectionReadSession! read, Cntryl.Portia.CassieProjectionTable<TRow!, TKey>! table, Cntryl.Portia.CheckpointIdentity! identity, Cntryl.Portia.CassieProjectionPageOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.CassieProjectionPage<TRow!>!>>
@@ -99,5 +97,3 @@ Cntryl.Portia.CassieProjectionTable<TRow, TKey>.CassieProjectionTable(string! na
 static Cntryl.Portia.CassieProjectionColumn<TRow, TKey>.Create<TValue>(string! name, Cntryl.Portia.CassieProjectionColumnType type, System.Func<TRow, TValue>! readValue, System.Func<TKey, TValue>? readKey = null, bool nullable = false) -> Cntryl.Portia.CassieProjectionColumn<TRow, TKey, TValue>!
 static Cntryl.Portia.CassieProjectionColumn<TRow, TKey>.CreateMapped<TValue, TStorage>(string! name, Cntryl.Portia.CassieProjectionColumnType type, System.Func<TRow, TValue>! readValue, System.Func<TValue, TStorage>! toStorage, System.Func<TStorage, TValue>! fromStorage, System.Func<TKey, TValue>? readKey = null, bool nullable = false) -> Cntryl.Portia.CassieProjectionColumn<TRow, TKey, TValue>!
 Cntryl.Portia.CassieProjectionRepository.ReadVersionedSnapshotAsync<TRow, TKey>(Cntryl.Portia.CassieProjectionTable<TRow!, TKey>! table, TKey key, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.ProjectionSnapshot<TRow?>!>>
-static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassieProjection<TProjector, TRepository>(this Cntryl.Portia.PortiaBuilder! builder, Cntryl.Portia.EventStreamPattern! source, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null, object? storeKey = null) -> Cntryl.Portia.PortiaBuilder!
-static Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassieProjection<TProjector, TStore>(this Cntryl.Portia.PortiaBuilder! builder, string! name, Cntryl.Portia.EventStreamPattern! source, string! schemaName, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null, object? storeKey = null) -> Cntryl.Portia.PortiaBuilder!

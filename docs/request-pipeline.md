@@ -75,20 +75,20 @@ in application value objects and aggregates. Portia adds no guard DSL or domain-
 Accounts registers the command handler, tenant and account authorizers, and tenant guard together
 in Core's feature registration. An account grant must match the account in the request. The
 tenant guard checks that the request addresses a tenant served by the application.
-[Feature registration](../example/src/Portia.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs) ·
-[Account authorizer](../example/src/Portia.Accounts.Core/Features/Accounts/Authorization/AccountRequestAuthorizer.cs) ·
-[Tenant guard](../example/src/Portia.Accounts.Core/Features/Accounts/Execution/AccountTenantGuard.cs)
+[Feature registration](../example/src/Acme.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs) ·
+[Account authorizer](../example/src/Acme.Accounts.Core/Features/Accounts/Authorization/AccountRequestAuthorizer.cs) ·
+[Tenant guard](../example/src/Acme.Accounts.Core/Features/Accounts/Execution/AccountTenantGuard.cs)
 
 A failed authorizer prevents further dispatch. A failed guard prevents the handler from running.
 The Accounts short-circuit test registers an aggregate executor that fails if called, then proves
 that an unauthorized or out-of-scope request returns the expected error without reaching it.
-[Admission test](../example/test/Portia.Accounts.Core.Tests/AccountFeatureTests.cs)
+[Admission test](../example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs)
 
 For an admitted request, the handler calls the aggregate executor with one decision and one commit
 policy. The posting service applies the write pause to new transactions. When a posting already
 committed, the transaction confirms the same terms on replay.
-[Transaction posting](../example/src/Portia.Accounts.Core/Features/Transactions/Execution/TransactionPosting.cs) ·
-[Transaction aggregate](../example/src/Portia.Accounts.Core/Features/Transactions/Aggregates/Transaction.cs)
+[Transaction posting](../example/src/Acme.Accounts.Core/Features/Transactions/Execution/TransactionPosting.cs) ·
+[Transaction aggregate](../example/src/Acme.Accounts.Core/Features/Transactions/Aggregates/Transaction.cs)
 
 ## One guard reused across many requests
 

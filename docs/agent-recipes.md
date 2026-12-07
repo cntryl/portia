@@ -52,7 +52,7 @@ freshness requirements. [Place dependencies by what they do](project-structure.m
 Run the existing rejection case before changing the rule.
 
 ```sh
-dotnet test --project example/test/Portia.Accounts.Core.Tests/Portia.Accounts.Core.Tests.csproj -c Release \
+dotnet test --project example/test/Acme.Accounts.Core.Tests/Acme.Accounts.Core.Tests.csproj -c Release \
   --filter-method '*ShouldRejectZeroPostingGivenNewTransaction'
 ```
 
@@ -111,8 +111,8 @@ queries can share one projection snapshot. Each query verifies its opening and l
 the live event store before serving that balance. Freshness observations and bootstrap readiness
 read directly. Observe `portia.read_cache.operation` on the `Cntryl.Portia` meter with `portia.cache.name`
 and `portia.operation` dimensions for hits, misses, shared loads, bypasses, and evictions.
-[Accounts composition](../example/src/Portia.Accounts.Host/Persistence/AccountsStorage.cs) ·
-[Account projection reader](../example/src/Portia.Accounts.Host/Persistence/AccountProjectionReader.cs)
+[Accounts composition](../example/src/Acme.Accounts.Host/Persistence/AccountsStorage.cs) ·
+[Account projection reader](../example/src/Acme.Accounts.Host/Persistence/AccountProjectionReader.cs)
 
 ### Review a history fold
 
@@ -172,7 +172,7 @@ write contention and explicitly transient processing failures can retry within t
 Business refusals and unknown commits return for application resolution.
 
 [Developer journey](getting-started.md#6-bootstrap-on-startup) ·
-[Accounts startup test](../example/test/Portia.Accounts.Functional.Tests/AccountBootstrapHostTests.cs)
+[Accounts startup test](../example/test/Acme.Accounts.Functional.Tests/AccountBootstrapHostTests.cs)
 
 ## Diagnose a failed processor
 
@@ -186,14 +186,14 @@ When handing back a change, state the business promise, its decision owner, the 
 and any unverified behavior. If performance was part of the brief, include the measured result
 and the conditions that produced it.
 
-[Account]: ../example/src/Portia.Accounts.Core/Features/Accounts/Aggregates/Account.cs
-[opening handler]: ../example/src/Portia.Accounts.Core/Features/Accounts/Handlers/OpenAccountHandler.cs
-[Accounts composition]: ../example/src/Portia.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs
-[Account read model]: ../example/src/Portia.Accounts.Common/Features/Accounts/Models/AccountReadModel.cs
-[Account projector]: ../example/src/Portia.Accounts.Core/Features/Accounts/Projectors/AccountProjector.cs
-[Account feature tests]: ../example/test/Portia.Accounts.Core.Tests/AccountFeatureTests.cs
-[Accounts host tests]: ../example/test/Portia.Accounts.Functional.Tests/AccountHostTests.cs
+[Account]: ../example/src/Acme.Accounts.Core/Features/Accounts/Aggregates/Account.cs
+[opening handler]: ../example/src/Acme.Accounts.Core/Features/Accounts/Handlers/OpenAccountHandler.cs
+[Accounts composition]: ../example/src/Acme.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs
+[Account read model]: ../example/src/Acme.Accounts.Common/Features/Accounts/Models/AccountReadModel.cs
+[Account projector]: ../example/src/Acme.Accounts.Core/Features/Accounts/Projectors/AccountProjector.cs
+[Account feature tests]: ../example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs
+[Accounts host tests]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs
 [Validation authority]: validation-authority.md
 [Executable reservation race]: ../test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs
-[Projection preflight]: ../example/src/Portia.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs
-[Ledger race]: ../example/test/Portia.Accounts.Core.Tests/TransactionFeatureTests.cs
+[Projection preflight]: ../example/src/Acme.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs
+[Ledger race]: ../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs

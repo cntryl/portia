@@ -9,8 +9,8 @@ store remains the source of truth throughout the rebuild.
 
 Use the same projector name, bound Fitz area or realm pattern, database, and owned table
 names across versions. Declare the version on the repository and use that declaration in
-its base constructor. Register the workload with `AddCassieProjection` to take the name and
-version from the repository. Its preparation callback creates the schema during replay.
+its base constructor. Register the workload with provider-neutral `AddProjector` and set the
+declared name and version explicitly. Its preparation callback creates the schema during replay.
 The initial version also builds the model from events. Stop any old code that accesses the
 tables outside this contract before adopting it for an existing model.
 
@@ -39,8 +39,13 @@ progress. The repository's declaration supplies the version and name. When the r
 only services in its constructor, use the default scoped registration.
 
 ```csharp
-portia.AddCassieProjection<AccountBalancesProjector, AccountBalances>(
-    EventStreamPattern.ForPattern(tenant.Value, "ledger"));
+portia.AddProjector<AccountBalancesProjector, AccountBalances>(
+    AccountBalances.ProjectionVersion.ComponentName,
+    EventStreamPattern.ForPattern(tenant.Value, "ledger"),
+    configure: options => options.Processing = new ProjectionRunOptions
+    {
+        Version = AccountBalances.ProjectionVersion.Version
+    });
 ```
 
 The Accounts example also needs the same bound pattern for its query path. Register a scoped factory
@@ -50,7 +55,13 @@ to supply that application value.
 var source = EventStreamPattern.ForPattern(tenant.Value, "ledger");
 portia.Services.AddScoped(services =>
     new CassieAccountRepository(services.GetRequiredService<CassieProjectionDatabase>(), source));
-portia.AddCassieProjection<AccountProjector, CassieAccountRepository>(source);
+portia.AddProjector<AccountProjector, CassieAccountRepository>(
+    CassieAccountRepository.ProjectionVersion.ComponentName,
+    source,
+    configure: options => options.Processing = new ProjectionRunOptions
+    {
+        Version = CassieAccountRepository.ProjectionVersion.Version
+    });
 ```
 
 Declare only tables this projector owns exclusively. One bound source owns the table set.

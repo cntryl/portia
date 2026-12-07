@@ -468,9 +468,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
     static bool IsComponentRegistration(IMethodSymbol method) =>
         SymbolNames.Is(method.ContainingType, "Cntryl.Portia.PortiaBuilder")
         && method.Name is "AddRequestHandler" or "AddProjector" or "AddReactor" or "AddRequestAuthorizer"
-            or "AddRequestGuard" or "AddRequestPipelineBehavior"
-        || SymbolNames.Is(method.ContainingType, "Cntryl.Portia.CassiePortiaBuilderExtensions")
-        && method.Name == "AddCassieProjection";
+            or "AddRequestGuard" or "AddRequestPipelineBehavior";
 
     static string? FeatureOf(ITypeSymbol? symbol)
     {

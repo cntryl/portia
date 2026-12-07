@@ -11,16 +11,18 @@ services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(new TenantId("d
 services.AddPortia()
     .AddCassie(connectionString)
     .AddCassieSchema("accounts", InitializeAccountsAsync)
-    .AddCassieProjection<AccountProjector, AccountRepository>(
-        AccountRepository.ProjectorName, EventStreamPattern.ForTenant("ledger"), "accounts")
+    .AddProjector<AccountProjector, AccountRepository>(
+        AccountRepository.ProjectorName,
+        EventStreamPattern.ForTenant("ledger"))
     .AddFitz(configuration.GetSection("Fitz"))
     .AddWorkers();
 ```
 
 `AddCassie` registers one shared native data source and `CassieProjectionDatabase`.
-`AddCassieProjection` registers a concrete, unkeyed repository as scoped by default and injects
-that same instance into the projector. For an application-owned schema, startup rejects missing
-schemas, duplicate schema registrations, and dependency cycles.
+Standard `AddProjector<TProjector, TRepository>` injects the selected scoped repository into the
+projector and opens and commits its batches as an `IProjectionStore`. Register application
+repositories normally through dependency injection. For an application-owned schema, startup
+rejects missing schemas, duplicate schema registrations, and dependency cycles.
 Pass a workload scope when the projector derives from `Projector` and declares its own source.
 For versioned models, use the repository's schema callback and
 [versioned registration](projection-rebuild-design.md#register-the-model).
@@ -42,7 +44,7 @@ services.AddScoped<IAccountReadRepository>(
 A query port describes what its callers read. A projector's port describes what it needs to read
 or write during a batch. The real repository can implement both ports. Portia injects the selected
 scoped repository into the projector and opens and commits its batches as an `IProjectionStore`. See the
-[Accounts projection registration](../example/src/Portia.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs).
+[Accounts projection registration](../example/src/Acme.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs).
 
 ### Choose a database per read model
 
@@ -71,9 +73,10 @@ static void RegisterReadDatabase(IServiceCollection services, string name, strin
 }
 ```
 
-Bind each projector to its scoped repository with `AddCassieProjection<TProjector, TRepository>`.
-For a versioned repository, pass the event source and let the repository supply the component name
-and version. Pass `storeKey` when the repository is registered through `AddKeyedScoped`. Query
+Bind each projector to its scoped repository with
+`AddProjector<TProjector, TRepository>`. For a versioned repository, pass the declared component
+name and version explicitly in the workload configuration. Pass `storeKey` when the repository is
+registered through `AddKeyedScoped`. Query
 handlers inject the repository for the model they need. Portia initializes checkpoint metadata
 on first use for databases composed this way. Versioned models create their owned schema during
 rebuild. For other models, run the application schema initializer against that model's database
@@ -85,16 +88,22 @@ An application query that combines results from separate databases owns its cons
 Earlier releases let a base-class projector omit the schema name.
 
 ```csharp
-portia.AddCassieProjection<AccountProjector, AccountRepository>(
-    AccountRepository.ProjectorName, WorkloadScope.PerTenant);
+portia.AddProjector<AccountProjector, AccountRepository>(
+    AccountRepository.ProjectorName,
+    EventStreamPattern.ForTenant("ledger"));
 ```
 
 In 0.19.0, register the application's initializer and pass its stable name.
 
 ```csharp
 portia.AddCassieSchema("accounts", InitializeAccountsAsync);
-portia.AddCassieProjection<AccountProjector, AccountRepository>(
-    AccountRepository.ProjectorName, WorkloadScope.PerTenant, "accounts");
+portia.AddProjector<AccountProjector, AccountRepository>(
+    AccountRepository.ProjectorName,
+    EventStreamPattern.ForTenant("ledger"),
+    configure: options => options.Processing = new ProjectionRunOptions
+    {
+        Version = AccountRepository.ProjectionVersion.Version
+    });
 ```
 
 Reuse an existing initializer when several projectors share a schema. The name and SQL belong to
@@ -290,7 +299,7 @@ evidence. Pass the returned `Result<ProjectionSnapshot<TRow?>>` directly to
 `ProjectionFreshnessObserver.ObserveAsync` to compare its captured checkpoint to the live source.
 The read can succeed with an absent row. A superseded or rebuilding version returns retryable
 unavailability. The application owns the business decision that uses the observation.
-[Accounts Cassie repository](../example/src/Portia.Accounts.Host/Persistence/CassieAccountRepository.cs) ·
+[Accounts Cassie repository](../example/src/Acme.Accounts.Host/Persistence/CassieAccountRepository.cs) ·
 [Validation authority](validation-authority.md)
 
 ## Page typed rows

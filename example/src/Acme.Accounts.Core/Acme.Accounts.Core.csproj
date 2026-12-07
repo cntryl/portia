@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Acme.Accounts.Common/Acme.Accounts.Common.csproj" />
+    <PackageReference Include="Cntryl.Portia.DependencyInjection" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
+    <ProjectReference Include="../../../src/Portia.DependencyInjection/Portia.DependencyInjection.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+  </ItemGroup>
+</Project>

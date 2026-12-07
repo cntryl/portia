@@ -1,0 +1,16 @@
+global using System.Collections.Generic;
+global using System.Security.Claims;
+global using System.Threading;
+global using System.Threading.Tasks;
+global using Cntryl.Portia;
+global using Cntryl.Portia.Testing;
+global using Microsoft.Extensions.DependencyInjection;
+global using Acme.Accounts.Common.Features.Accounts.Commands;
+global using Acme.Accounts.Common.Features.Accounts.Events;
+global using Acme.Accounts.Common.Features.Accounts.Models;
+global using Acme.Accounts.Common.Features.Accounts.Queries;
+global using Acme.Accounts.Core.Features.Accounts;
+global using Acme.Accounts.Core.Features.Accounts.Aggregates;
+global using Acme.Accounts.Core.Features.Accounts.Repositories;
+global using Acme.Accounts.Core.Features.Accounts.Values;
+global using Xunit;

@@ -13,7 +13,7 @@ It is not a second application model and does not route directly through Fitz or
 
 Declare the tools an MCP entry point exposes in its composition. The Accounts MCP host uses the
 same `GetAccount` request as the HTTP API and exposes it as an authenticated, read-only tool.
-[Accounts MCP entry point](../example/src/Portia.Accounts.Host.Mcp/Program.cs)
+[Accounts MCP entry point](../example/src/Acme.Accounts.Host.Mcp/Program.cs)
 
 Tool declarations can also be shared by multiple hosts that expose the same catalog.
 

@@ -24,7 +24,7 @@ independently. The projector can also maintain several rows, use a native merge,
 other operations within its batch. Those writes and progress share the provider's atomic
 commit. Application-owned interfaces let a test replace only the required dependency. They
 also let query handlers avoid receiving transaction and checkpoint methods. The
-[Accounts projector](../example/src/Portia.Accounts.Core/Features/Accounts/Projectors/AccountProjector.cs) illustrates
+[Accounts projector](../example/src/Acme.Accounts.Core/Features/Accounts/Projectors/AccountProjector.cs) illustrates
 the split between a pure reducer and transactional I/O.
 
 ## Read-model storage is first-party optimized and userland pluggable

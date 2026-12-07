@@ -1,7 +1,7 @@
 # Shared application setup
 
 Each entry point composes the Core features it serves. Accounts shares provider setup in
-`Portia.Accounts.Host` and calls it from `Host.Api`, `Host.Mcp`, and `Host.Worker`. The worker calls
+`Acme.Accounts.Host` and calls it from `Host.Api`, `Host.Mcp`, and `Host.Worker`. The worker calls
 `AddWorkers()` to start processing.
 
 ## Choose packages
@@ -30,9 +30,9 @@ analyzer package independently.
 using Cntryl.Portia;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Portia.Accounts.Core.Features.Accounts;
-using Portia.Accounts.Core.Features.Transactions;
-using Portia.Accounts.Host.Persistence;
+using Acme.Accounts.Core.Features.Accounts;
+using Acme.Accounts.Core.Features.Transactions;
+using Acme.Accounts.Host.Persistence;
 
 public static class ApplicationSetup
 {
@@ -53,7 +53,7 @@ public static class ApplicationSetup
 
 Core owns handler registration. The shared host supplies the storage adapter and Fitz connection.
 The running example also selects PostgreSQL from configuration and registers startup and readiness
-checks. [Accounts composition](../example/src/Portia.Accounts.Host/AccountsApplication.cs)
+checks. [Accounts composition](../example/src/Acme.Accounts.Host/AccountsApplication.cs)
 
 `AddFitz()` supplies one event store through `IEventStore`, `IDomainEventReader`,
 and `IDomainEventWriter`, plus outbound RPC, queue, notice, and scheduling clients.

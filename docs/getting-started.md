@@ -16,7 +16,7 @@ Install the .NET 11 SDK and [configure package access](#configure-package-access
 tests from the repository root.
 
 ```sh
-dotnet test --project example/test/Portia.Accounts.Core.Tests/Portia.Accounts.Core.Tests.csproj -c Release
+dotnet test --project example/test/Acme.Accounts.Core.Tests/Acme.Accounts.Core.Tests.csproj -c Release
 ```
 
 Read `ShouldRejectZeroPostingGivenNewTransaction` in the [feature tests]. The transaction rejects
@@ -53,7 +53,7 @@ The recorded transaction answers the retry without posting again. [Feature tests
 Run the host tests with Docker available. They start the services they need.
 
 ```sh
-dotnet test --project example/test/Portia.Accounts.Functional.Tests/Portia.Accounts.Functional.Tests.csproj -c Release
+dotnet test --project example/test/Acme.Accounts.Functional.Tests/Acme.Accounts.Functional.Tests.csproj -c Release
 ```
 
 In `ShouldProjectDepositGivenWorkerRestart`, a deposit commits while the worker is stopped. The
@@ -140,8 +140,8 @@ The API's `/healthz` returns 503 until the system-owned opening is committed and
 projection can be confirmed against its source. `/livez` stays healthy while the worker does this work.
 The Worker uses the same readiness check through `PortiaProbes`. See [host probes](application-setup.md#host-startup-and-probes).
 
-[Accounts Worker composition](../example/src/Portia.Accounts.Host/AccountsApplication.cs) ·
-[Accounts startup test](../example/test/Portia.Accounts.Functional.Tests/AccountBootstrapHostTests.cs)
+[Accounts Worker composition](../example/src/Acme.Accounts.Host/AccountsApplication.cs) ·
+[Accounts startup test](../example/test/Acme.Accounts.Functional.Tests/AccountBootstrapHostTests.cs)
 
 ## Reference for your own application
 
@@ -165,15 +165,15 @@ the same version and rebuild the model and host projects together.
 
 [Accounts example]: ../example/README.md
 [agent recipes]: agent-recipes.md
-[feature tests]: ../example/test/Portia.Accounts.Core.Tests/AccountFeatureTests.cs
-[Transaction.Post]: ../example/src/Portia.Accounts.Core/Features/Transactions/Aggregates/Transaction.cs
-[API]: ../example/src/Portia.Accounts.Host.Api/Program.cs
-[shared Accounts composition]: ../example/src/Portia.Accounts.Host/AccountsApplication.cs
-[deposit handler]: ../example/src/Portia.Accounts.Core/Features/Transactions/Handlers/DepositFundsHandler.cs
-[Projection preflight]: ../example/src/Portia.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs
-[Transaction posting]: ../example/src/Portia.Accounts.Core/Features/Transactions/Execution/TransactionPosting.cs
-[Transaction tests]: ../example/test/Portia.Accounts.Core.Tests/TransactionFeatureTests.cs
-[account projector]: ../example/src/Portia.Accounts.Core/Features/Accounts/Projectors/AccountProjector.cs
-[Host tests]: ../example/test/Portia.Accounts.Functional.Tests/AccountHostTests.cs
+[feature tests]: ../example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs
+[Transaction.Post]: ../example/src/Acme.Accounts.Core/Features/Transactions/Aggregates/Transaction.cs
+[API]: ../example/src/Acme.Accounts.Host.Api/Program.cs
+[shared Accounts composition]: ../example/src/Acme.Accounts.Host/AccountsApplication.cs
+[deposit handler]: ../example/src/Acme.Accounts.Core/Features/Transactions/Handlers/DepositFundsHandler.cs
+[Projection preflight]: ../example/src/Acme.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs
+[Transaction posting]: ../example/src/Acme.Accounts.Core/Features/Transactions/Execution/TransactionPosting.cs
+[Transaction tests]: ../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs
+[account projector]: ../example/src/Acme.Accounts.Core/Features/Accounts/Projectors/AccountProjector.cs
+[Host tests]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs
 [Validation authority]: validation-authority.md
 [Reservation race]: ../test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs

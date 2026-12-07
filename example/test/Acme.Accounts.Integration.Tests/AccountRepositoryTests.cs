@@ -1,0 +1,340 @@
+using System.Collections.Generic;
+using System.Text.Json;
+using Cntryl.Fitz;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Acme.Accounts.Common.Features.Accounts.Queries;
+using Acme.Accounts.Common.Features.Transactions.Commands;
+using Acme.Accounts.Common.Features.Transactions.Events;
+using Acme.Accounts.Core.Features.Accounts.Aggregates;
+using Acme.Accounts.Core.Features.Transactions;
+using Acme.Accounts.Core.Features.Transactions.Aggregates;
+
+[assembly: AssemblyFixture(typeof(FitzTestFixture))]
+
+namespace Acme.Accounts.Integration.Tests;
+
+/// <summary>Exercises application-owned account storage with real Fitz.</summary>
+[Trait("Category", "DockerIntegration")]
+public sealed class AccountRepositoryTests(FitzTestFixture fitz)
+{
+    /// <summary>Rollback keeps the old snapshot and replay recovers an atomic commit whose response was lost.</summary>
+    [Fact]
+    public async Task ShouldRecoverBalanceAndEvidenceGivenAbandonedBatchAndLostCommitResponse()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var tenant = new TenantId("north");
+        var account = Uuid.CreateVersion4();
+        var otherAccount = Uuid.CreateVersion4();
+        var configuration = new ConfigurationBuilder().Build();
+        var drop = new ProjectionResponseLoss();
+        await using var app = await fitz.CreateApplicationAsync(builder =>
+        {
+            _ = builder.AddAccountsFeature(tenant, configuration).AddTransactionsFeature()
+                .AddAccountsFitzStorage(configuration, projectBalances: false)
+                .AddAccountProjection<UnconfirmedAccountProjection<FitzAccountRepository>>(AccountsPortiaExtensions.BalanceProjection());
+            _ = builder.Services.AddScoped(scope => new UnconfirmedAccountProjection<FitzAccountRepository>(
+                scope.GetRequiredService<FitzAccountRepository>(), drop));
+        }, ct);
+        Assert.True((await app.SendAsync(new OpenAccount(tenant, account), RequestActor.System, ct)).IsSuccess);
+        Assert.True((await app.SendAsync(new OpenAccount(tenant, otherAccount), RequestActor.System, ct)).IsSuccess);
+        await app.RunUntilIdleAsync([tenant], ct);
+        var repository = app.Services.GetRequiredService<FitzAccountRepository>();
+        var events = app.Services.GetRequiredService<IDomainEventReader>();
+        var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
+            EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea));
+        var before = (await repository.ReadAsync(identity, account, ct)).Value;
+        var otherBefore = (await repository.ReadAsync(identity, otherAccount, ct)).Value;
+        _ = await DepositAsync(account, 25);
+        _ = await DepositAsync(otherAccount, 40);
+        var source = await DepositAsync(account, 100);
+        var history = before.Model!.History with { Latest = source };
+        var otherSource = await DepositAsync(otherAccount, 10);
+        var otherHistory = otherBefore.Model!.History with { Latest = otherSource };
+        var balance = new AccountReadModel(account, 125);
+        var otherBalance = new AccountReadModel(otherAccount, 50);
+
+        // Act
+        await using (await repository.BeginAsync(new ProjectionBatchContext(identity, before.Checkpoint), ct))
+        {
+            await repository.SaveBatchAsync([
+                new AccountProjectionEntry(balance, history), new AccountProjectionEntry(otherBalance, otherHistory)
+            ], ct);
+            await repository.StageCheckpointSourceAsync(otherSource, ct);
+        }
+
+        var rolledBack = (await repository.ReadAsync(identity, account, ct)).Value;
+        var otherRolledBack = (await repository.ReadAsync(identity, otherAccount, ct)).Value;
+        drop.Armed = true;
+        var error = await Record.ExceptionAsync(() => app.RunUntilIdleAsync([tenant], ct).AsTask());
+        await app.RunUntilIdleAsync([tenant], ct);
+
+        // Assert
+        Assert.Equal(before, rolledBack);
+        Assert.Equal(otherBefore, otherRolledBack);
+        var failure = Assert.IsType<ProcessorFailureException>(error);
+        Assert.Equal(ProcessorFailureStage.Committing, failure.Stage);
+        Assert.True(failure.CommitOutcomeUnknown);
+        var checkpoint = new ProjectionCheckpoint(await events.GetTailCursorAsync(identity.Pattern, ct));
+        Assert.Equal(new ProjectionSnapshot<AccountProjectionEntry?>(new AccountProjectionEntry(balance, history), identity, checkpoint, otherSource),
+            (await repository.ReadAsync(identity, account, ct)).Value);
+        Assert.Equal(new ProjectionSnapshot<AccountProjectionEntry?>(new AccountProjectionEntry(otherBalance, otherHistory), identity, checkpoint, otherSource),
+            (await repository.ReadAsync(identity, otherAccount, ct)).Value);
+
+        async ValueTask<DomainEventPosition> DepositAsync(Uuid recipient, long cents)
+        {
+            var booking = Uuid.CreateVersion4();
+            Assert.True((await app.SendAsync(new DepositFunds(tenant, recipient, cents, booking), RequestActor.System, ct)).IsSuccess);
+            var posting = await events.ReadRecordAsync(Transaction.StreamFor(tenant, booking), 0, ct);
+            return DomainEventPosition.FromRecord(posting!);
+        }
+    }
+
+    /// <summary>A previous projection generation must rebuild before it serves or advances.</summary>
+    [Fact]
+    public async Task ShouldRequireRebuildGivenLegacyCheckpointEvidenceWithCurrentSource()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var tenant = new TenantId("north");
+        var account = Uuid.CreateVersion4();
+        await using var app = await CreateApplicationAsync(tenant, ct);
+        Assert.True((await app.SendAsync(new OpenAccount(tenant, account), RequestActor.System, ct)).IsSuccess);
+        await app.RunUntilIdleAsync([tenant], ct);
+        var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
+            EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea));
+        var repository = app.Services.GetRequiredService<FitzAccountRepository>();
+        var before = (await repository.ReadAsync(identity, account, ct)).Value;
+        var legacy = new LegacyProjection(app.Services.GetRequiredService<IFitzClientAccessor>().Client.Kv);
+        await using (var batch = await legacy.BeginAsync(new ProjectionBatchContext(identity, before.Checkpoint), ct))
+        {
+            await legacy.StageAsync(before.Source!, ct);
+            await batch.CommitAsync(before.Checkpoint, ct);
+        }
+
+        Assert.True((await app.SendAsync(new DepositFunds(tenant, account, 125, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
+
+        // Act
+        var read = await app.SendAsync(new GetAccount(tenant, account), RequestActor.System, ct);
+        var error = await Record.ExceptionAsync(() => app.RunUntilIdleAsync([tenant], ct).AsTask());
+
+        // Assert
+        Assert.Equal(RequestErrorKind.Unavailable, read.Error?.Kind);
+        Assert.Contains("rebuild", read.Error?.Message, StringComparison.OrdinalIgnoreCase);
+        var failure = Assert.IsType<ProcessorFailureException>(error);
+        Assert.Equal(ProcessorFailureStage.Reading, failure.Stage);
+        Assert.Contains("rebuild", failure.InnerException?.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(before.Checkpoint, await repository.LoadCheckpointAsync(identity, ct));
+    }
+
+    sealed class LegacyProjection(IKvClient client)
+        : FitzKvProjectionStore(client, "kv://portia/accounts/read-model", AccountsPortiaExtensions.ProjectorName)
+    {
+        public ValueTask StageAsync(DomainEventPosition source, CancellationToken ct) => WriteBatchValueAsync("source"u8.ToArray(),
+            JsonSerializer.SerializeToUtf8Bytes(source, AccountsJsonContext.Default.DomainEventPosition), ct);
+    }
+
+    /// <summary>A successfully captured model remains visible when its checkpoint has no source evidence.</summary>
+    [Fact]
+    public async Task ShouldReturnCapturedBalanceWithUnknownFreshnessGivenMissingSourceEvidence()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var tenant = new TenantId("north");
+        var account = Uuid.CreateVersion4();
+        await using var app = await CreateApplicationAsync(tenant, ct);
+        Assert.True((await app.SendAsync(new OpenAccount(tenant, account), RequestActor.System, ct)).IsSuccess);
+        var identity = AccountsPortiaExtensions.BalanceProjection().BindTenant(tenant);
+        var events = app.Services.GetRequiredService<IDomainEventReader>();
+        var record = await events.ReadRecordAsync(Account.StreamFor(tenant, account), 0, ct);
+        var source = DomainEventPosition.FromRecord(record!);
+        var checkpoint = new ProjectionCheckpoint(await events.GetTailCursorAsync(identity.Pattern, ct));
+        var repository = app.Services.GetRequiredService<FitzAccountRepository>();
+        var expected = new AccountReadModel(account, 0);
+        await using (var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), ct))
+        {
+            await repository.SaveAsync(expected, new AccountProjectionHistory(source, source), ct);
+            await batch.CommitAsync(checkpoint, ct);
+        }
+
+        var accounts = app.Services.GetRequiredService<IAccountReadRepository>();
+
+        // Act
+        var observation = await accounts.ReadWithFreshnessAsync(tenant, account, ct);
+
+        // Assert
+        Assert.True(observation.IsSuccess);
+        Assert.Equal(expected, observation.Value.Model);
+        Assert.Equal(ProjectionFreshnessStatus.Unknown, observation.Value.Freshness.Status);
+        Assert.Equal(ProjectionFreshnessDiagnostic.SourceEvidenceMissing, observation.Value.Freshness.Diagnostic);
+    }
+
+    /// <summary>Projection writes use the repository that owns the checkpoint.</summary>
+    [Fact]
+    public async Task ShouldCommitBalanceGivenAnUnrelatedWriterRegistration()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var tenant = new TenantId("north");
+        var account = Uuid.CreateVersion4();
+        var configuration = new ConfigurationBuilder().Build();
+        await using var app = await fitz.CreateApplicationAsync(builder =>
+        {
+            _ = builder.Services.AddSingleton<IAccountProjectionRepository>(new UnrelatedWriter());
+            _ = builder.AddAccountsFeature(tenant, configuration).AddTransactionsFeature().AddAccountsFitzStorage(configuration);
+        }, ct);
+        Assert.True((await app.SendAsync(new OpenAccount(tenant, account), RequestActor.System, ct)).IsSuccess);
+        Assert.True((await app.SendAsync(new DepositFunds(tenant, account, 500, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
+
+        // Act
+        await app.RunUntilIdleAsync([tenant], ct);
+
+        // Assert
+        var reader = app.Services.GetRequiredService<IAccountReadRepository>();
+        Assert.Equal(new AccountReadModel(account, 500), (await reader.GetAsync(tenant, account, ct)).Value);
+    }
+
+    sealed class UnrelatedWriter : IAccountProjectionRepository
+    {
+        public ValueTask<(AccountReadModel? Balance, AccountProjectionHistory? History)> GetForUpdateAsync(
+            Uuid accountId,
+            CancellationToken ct
+        ) =>
+            ValueTask.FromResult<(AccountReadModel?, AccountProjectionHistory?)>((null, null));
+
+        public ValueTask SaveAsync(AccountReadModel account, AccountProjectionHistory history, CancellationToken ct) =>
+            ValueTask.CompletedTask;
+
+        public ValueTask<Dictionary<Uuid, AccountProjectionEntry>> LoadBatchAsync(IReadOnlySet<Uuid> accountIds, CancellationToken ct) =>
+            throw new InvalidOperationException("Only the registered projection store can load this batch.");
+
+        public ValueTask SaveBatchAsync(IReadOnlyCollection<AccountProjectionEntry> updates, CancellationToken ct) =>
+            throw new InvalidOperationException("Only the registered projection store can save this batch.");
+    }
+
+    /// <summary>Reads the projection after a deposit updates the previously committed balance.</summary>
+    [Fact]
+    public async Task ShouldReadLatestBalanceGivenUpdatedAccount()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var tenant = new TenantId("north");
+        var account = Uuid.CreateVersion4();
+        await using var app = await CreateApplicationAsync(tenant, ct);
+        var reader = app.Services.GetRequiredService<IAccountReadRepository>();
+        var opened = await app.SendAsync(new OpenAccount(tenant, account), RequestActor.System, ct);
+        Assert.True((await app.SendAsync(new DepositFunds(tenant, account, 500, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
+        await app.RunUntilIdleAsync([tenant], ct);
+        var openingBalance = await reader.GetAsync(tenant, account, ct);
+
+        // Act
+        var deposited = await app.SendAsync(new DepositFunds(tenant, account, 125, Uuid.CreateVersion4()), RequestActor.System, ct);
+        await app.RunUntilIdleAsync([tenant], ct);
+        var balance = await reader.GetAsync(tenant, account, ct);
+
+        // Assert
+        Assert.True(opened.IsSuccess);
+        Assert.Equal(new AccountReadModel(account, 500), openingBalance.Value);
+        Assert.True(deposited.IsSuccess);
+        Assert.Equal(new AccountReadModel(account, 625), balance.Value);
+    }
+
+    /// <summary>The freshness sample uses the checkpoint captured with the balance even if the projector advances first.</summary>
+    [Fact]
+    public async Task ShouldMeasureCapturedBalanceGivenProjectionAdvancesBeforeSampling()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var tenant = new TenantId("north");
+        var account = Uuid.CreateVersion4();
+        var configuration = new ConfigurationBuilder().Build();
+        await using var app = await fitz.CreateApplicationAsync(builder =>
+        {
+            _ = builder.Services.AddScoped<ProgressAfterProjection>();
+            _ = builder.Services.AddScoped<IDomainEventProgressReader>(provider => provider.GetRequiredService<ProgressAfterProjection>());
+            _ = builder.AddAccountsFeature(tenant, configuration).AddTransactionsFeature().AddAccountsFitzStorage(configuration);
+        }, ct);
+        var repository = app.Services.GetRequiredService<FitzAccountRepository>();
+        var accounts = app.Services.GetRequiredService<IAccountReadRepository>();
+        var progress = app.Services.GetRequiredService<ProgressAfterProjection>();
+        var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
+            EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea));
+        Assert.True((await app.SendAsync(new OpenAccount(tenant, account), RequestActor.System, ct)).IsSuccess);
+        Assert.True((await app.SendAsync(new DepositFunds(tenant, account, 500, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
+        await app.RunUntilIdleAsync([tenant], ct);
+        var opening = (await repository.ReadAsync(identity, account, ct)).Value;
+        Assert.True((await app.SendAsync(new DepositFunds(tenant, account, 125, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
+        progress.Advance = token => app.RunUntilIdleAsync([tenant], token);
+
+        // Act
+        var observation = await accounts.ReadWithFreshnessAsync(tenant, account, ct);
+
+        // Assert
+        var latest = (await repository.ReadAsync(identity, account, ct)).Value;
+        Assert.Equal(new AccountReadModel(account, 625), latest.Model?.Balance);
+        Assert.NotEqual(opening.Checkpoint, latest.Checkpoint);
+        Assert.Equal(opening.Checkpoint.Cursor, Assert.Single(progress.Positions));
+        Assert.Equal(new AccountReadModel(account, 500), observation.Value.Model);
+        Assert.Equal(ProjectionFreshnessStatus.Behind, observation.Value.Freshness.Status);
+        Assert.Equal(1UL, observation.Value.Freshness.PendingEvents);
+    }
+
+    sealed class ProgressAfterProjection(IDomainEventReader reader) : IDomainEventProgressReader
+    {
+        internal Func<CancellationToken, ValueTask> Advance { get; set; } = _ => ValueTask.CompletedTask;
+        internal List<EventCursor> Positions { get; } = [];
+
+        public async ValueTask<EventStreamProgress> GetProgressAsync(EventStreamPattern pattern, EventCursor position, CancellationToken ct)
+        {
+            Positions.Add(position);
+            await Advance(ct);
+            return await ((IDomainEventProgressReader)reader).GetProgressAsync(pattern, position, ct);
+        }
+    }
+
+    /// <summary>Each tenant reads its own balance when tenants use the same account identifier.</summary>
+    [Fact]
+    public async Task ShouldReadTenantBalanceGivenSameAccountInTwoTenants()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var north = new TenantId("north");
+        var south = new TenantId("south");
+        var account = Uuid.CreateVersion4();
+        await using var app = await CreateApplicationAsync(north, ct);
+        var events = app.Services.GetRequiredService<IEventStore>();
+        var owner = new ActorAttribution("account-owner", "accounts.test");
+
+        foreach (var (tenant, amount) in new[] { (north, 625L), (south, 250L) })
+        {
+            var transaction = Uuid.CreateVersion4();
+            await events.AppendAsync(Account.StreamFor(tenant, account), 0,
+                [DomainEventSeed.Attach(new AccountOpened(owner), account, 1)], ct);
+            await events.AppendAsync(Transaction.StreamFor(tenant, transaction), 0,
+                [DomainEventSeed.Attach(new TransactionPosted(account, amount), transaction, 1)], ct);
+        }
+
+        var accounts = app.Services.GetRequiredService<IAccountReadRepository>();
+        await app.RunUntilIdleAsync([north, south], ct);
+
+        // Act
+        var northBalance = await accounts.ReadWithFreshnessAsync(north, account, ct);
+        var southBalance = await accounts.ReadWithFreshnessAsync(south, account, ct);
+
+        // Assert
+        Assert.Equal(new AccountReadModel(account, 625), northBalance.Value.Model);
+        Assert.Equal(new AccountReadModel(account, 250), southBalance.Value.Model);
+        Assert.Equal(ProjectionFreshnessStatus.CaughtUp, northBalance.Value.Freshness.Status);
+        Assert.Equal(ProjectionFreshnessStatus.CaughtUp, southBalance.Value.Freshness.Status);
+    }
+
+    ValueTask<ApplicationFixture> CreateApplicationAsync(TenantId tenant, CancellationToken ct)
+    {
+        var configuration = new ConfigurationBuilder().Build();
+        return fitz.CreateApplicationAsync(builder => builder
+            .AddAccountsFeature(tenant, configuration)
+            .AddTransactionsFeature()
+            .AddAccountsFitzStorage(configuration), ct);
+    }
+}

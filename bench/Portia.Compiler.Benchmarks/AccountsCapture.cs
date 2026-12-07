@@ -70,8 +70,8 @@ static class AccountsCapture
 
         foreach (var name in Projects)
         {
-            var project = Path.Combine(repository, "example", "src", "Portia.Accounts." + name,
-                "Portia.Accounts." + name + ".csproj");
+            var project = Path.Combine(repository, "example", "src", "Acme.Accounts." + name,
+                "Acme.Accounts." + name + ".csproj");
             _ = await DotnetAsync(["build", project, "--configuration", "Release", "--nologo"], repository, ct)
                 .ConfigureAwait(false);
             var json = await DotnetAsync(["msbuild", project, "-nologo", "-target:Compile",

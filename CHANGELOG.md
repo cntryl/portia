@@ -27,7 +27,7 @@ alerts are as breaking to change as an API.
   In NativeAOT, the initializer retains the declaring assembly's request components and public
   constructors. [Application composition](docs/application-setup.md#select-application-components)
 - Replace typed projector factory arguments with constructor injection. Register the repository
-  as scoped and pass `storeKey` for keyed registrations. Both typed `AddCassieProjection` overloads
+  as scoped and pass `storeKey` for keyed registrations. Both typed `AddProjector` overloads
   provide a scoped default for concrete, unkeyed repositories. Portia uses the same instance for
   injection, projection writes, and checkpoint commits. [Cassie composition](docs/cassie-projections.md#composition)
 - Replace `IFreshness<TQuery, TModel>` and `CassieProjectionSnapshot<TRow>` with repository reads
@@ -338,7 +338,7 @@ alerts are as breaking to change as an API.
 
 ### Upgrade notes
 
-- Pass the registered schema name to `AddCassieProjection` and register its initializer with
+- Pass the registered schema name to `AddCassieSchema` and register its initializer with
   `AddCassieSchema`. See the [before-and-after registration](docs/cassie-projections.md#upgrade-to-0190-from-earlier-releases).
 - Cassie projection repositories use the configured server write policy by default. The strict
   projection write policy was removed. Use the replayable policy when the application can rebuild
@@ -955,7 +955,7 @@ Package publication and deployment are separate release steps.
   layout, with code actions for splitting files, filenames, namespaces, and explicit schema versions
   where the host can safely apply file changes.
 - Add `Cntryl.Portia.Cassie` with `CassieProjectionRepository`, shared metadata initialization,
-  native transaction commands, stable scope keys, and `AddCassie`/`AddCassieProjection` composition.
+  native transaction commands, stable scope keys, and `AddCassie`/`AddProjector` composition.
 - Add a pinned Cassie Compose service and required CI integration tests for public projection-store
   conformance and the complete Fitz-to-Portia-to-Cassie account projection and query flow.
 

@@ -317,11 +317,11 @@ public async ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ReadWit
 
 The observer measures the captured checkpoint even if the projector commits a newer batch during
 the source sample. Pending records count across the selected pattern, including audits and work
-for other rows. The [Accounts repository](../example/src/Portia.Accounts.Host/Persistence/AccountProjectionReader.cs)
+for other rows. The [Accounts repository](../example/src/Acme.Accounts.Host/Persistence/AccountProjectionReader.cs)
 exposes this alongside its per-account balance verification. The withdrawal handler requires `CaughtUp`
 for a new request. The race test lets two withdrawals pass against the same observed balance and
-verifies that both commits contribute to the resulting negative balance. [Withdrawal handler](../example/src/Portia.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs) ·
-[Withdrawal race](../example/test/Portia.Accounts.Core.Tests/TransactionFeatureTests.cs) · [Validation authority](validation-authority.md)
+verifies that both commits contribute to the resulting negative balance. [Withdrawal handler](../example/src/Acme.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs) ·
+[Withdrawal race](../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs) · [Validation authority](validation-authority.md)
 
 ## Business outcome validation
 
@@ -429,8 +429,8 @@ batching is not an external transaction or an exactly-once guarantee. Use the tr
 ## Cassie persistence
 
 Use `CassieProjectionRepository` for native Cassie SQL updates and queries with an atomic Portia
-checkpoint. `AddCassie(...).AddCassieProjection<TProjector, TRepository>(...)` supplies shared
-connections, metadata initialization, scoped repositories, and the standard runner. The
+checkpoint. `AddCassie(...)` supplies shared infrastructure; `AddProjector<TProjector, TRepository>`
+registers the application projector and repository with the standard runner. The
 [Cassie guide](cassie-projections.md) shows the data contract, repository, projector, and registration.
 
 ## Fitz KV persistence

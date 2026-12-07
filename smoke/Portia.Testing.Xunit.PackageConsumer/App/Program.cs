@@ -43,12 +43,15 @@ public sealed class Program
 
         if (graph)
         {
-            portia.AddCassieProjection<GraphProjector, GraphRepository>("graph", WorkloadScope.Global, "example");
+            builder.Services.AddScoped<GraphRepository>();
+            portia.AddProjector<GraphProjector>("graph", WorkloadScope.Global);
         }
         else
         {
-            portia.AddCassieProjection<GlobalProjector, GlobalRepository>("global", WorkloadScope.Global, "example");
-            portia.AddCassieProjection<TenantProjector, TenantRepository>("tenant", WorkloadScope.PerTenant, "example");
+            builder.Services.AddScoped<GlobalRepository>();
+            builder.Services.AddScoped<TenantRepository>();
+            portia.AddProjector<GlobalProjector>("global", WorkloadScope.Global);
+            portia.AddProjector<TenantProjector>("tenant", WorkloadScope.PerTenant);
         }
 
         portia.AddWorkers();

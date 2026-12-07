@@ -19,8 +19,14 @@ public sealed class CassieProjectionReplayTests
         await using var app = new ApplicationFixture(builder =>
         {
             _ = builder.Services.AddKeyedScoped<VersionedTypedRepository>("candidate", (_, _) => new VersionedTypedRepository(database, pattern));
-            _ = builder.AddCassieProjection<TypedVersionProjector, VersionedTypedRepository>(pattern,
-                configure: options => options.Processing = new ProjectionRunOptions { MaxEventsPerPass = 1 },
+            _ = builder.AddProjector<TypedVersionProjector, VersionedTypedRepository>(
+                VersionedTypedRepository.ProjectionVersion.ComponentName,
+                pattern,
+                configure: options => options.Processing = new ProjectionRunOptions
+                {
+                    Version = VersionedTypedRepository.ProjectionVersion.Version,
+                    MaxEventsPerPass = 1
+                },
                 storeKey: "candidate");
         });
         var events = app.Services.GetRequiredService<IEventStore>();
@@ -36,23 +42,6 @@ public sealed class CassieProjectionReplayTests
         Assert.Equal(new VersionedTypedRow(account.ToGuid(), 500), result.Value);
         Assert.NotEqual(ProjectionCheckpoint.Start,
             await repository.LoadCheckpointAsync(CheckpointIdentity.ForVersion(version.ComponentName, pattern, version.Version), ct));
-    }
-
-    /// <summary>A workload cannot override its typed repository's declared version.</summary>
-    [Fact]
-    public void ShouldRejectConflictingVersionGivenTypedVersionedRegistration()
-    {
-        // Arrange
-        var builder = new ServiceCollection().AddPortia();
-        var pattern = EventStreamPattern.ForPattern("typed-registration", "accounts");
-
-        // Act
-        var error = Record.Exception(() => builder.AddCassieProjection<TypedVersionProjector, VersionedTypedRepository>(
-            pattern, configure: options => options.Processing = new ProjectionRunOptions { Version = 2 }));
-
-        // Assert
-        Assert.Contains("uses version 1", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
-        Assert.DoesNotContain(builder.Services, descriptor => descriptor.ServiceType == typeof(VersionedTypedRepository));
     }
 
     /// <summary>A newer commit cannot make an older model appear caught up to the source.</summary>
