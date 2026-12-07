@@ -4,6 +4,37 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.21.2
+
+### Added
+
+- Typed Cassie projectors can register with the repository's declared version and use typed batch
+  reads and upserts inside the projection transaction. Versioned reads can capture the model,
+  checkpoint, and source evidence together for advisory freshness checks. The hosted Accounts API
+  and Worker exercise this path with Fitz events and Cassie storage.
+  [Cassie projection repositories](docs/cassie-projections.md) · [Accounts example](example/README.md)
+- `ProjectorScenario` accepts versioned registrations. An in-memory event source can also drive
+  native Cassie replay and checkpoint tests without a broker.
+  [Testing versioned Cassie projections](docs/testing.md#test-a-versioned-cassie-repository)
+
+### Changed
+
+- Portia enforces declared request permissions through `IScopedPermissionEvaluator`. Permission
+  authorizers resolve scope with `ResolveScopeAsync`. Register the evaluator when composing a host
+  that uses declared permissions. [HTTP authorization](docs/http.md)
+- Typed Cassie table mappings now bind each declared column to its read and write conversions.
+  `ReadPageAsync` returns a `Result` with a validation error for a malformed or mismatched cursor.
+  [Typed rows and paging](docs/cassie-projections.md)
+- Cassie commits source evidence with projection progress and verifies the source record before
+  resuming. Older checkpoint table layouts require a fresh projection database and replay from
+  retained events. [Cassie projection repositories](docs/cassie-projections.md)
+
+### Fixed
+
+- Decimal sort keys round-trip through Cassie page continuations. A format or JSON decoding error
+  during a version cutover returns retryable unavailability when the read's version has been
+  superseded. [Versioned projection rebuilds](docs/projection-rebuild-design.md)
+
 ## 0.21.1
 
 ### Added

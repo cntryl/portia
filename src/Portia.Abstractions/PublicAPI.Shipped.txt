@@ -1345,3 +1345,9 @@ override Cntryl.Portia.RequestPermissionCheck.GetHashCode() -> int
 override Cntryl.Portia.RequestPermissionCheck.ToString() -> string!
 static Cntryl.Portia.RequestPermissionCheck.operator !=(Cntryl.Portia.RequestPermissionCheck? left, Cntryl.Portia.RequestPermissionCheck? right) -> bool
 static Cntryl.Portia.RequestPermissionCheck.operator ==(Cntryl.Portia.RequestPermissionCheck? left, Cntryl.Portia.RequestPermissionCheck? right) -> bool
+static Cntryl.Portia.CheckpointIdentity.ForVersion(string! componentName, Cntryl.Portia.EventStreamPattern! pattern, long version) -> Cntryl.Portia.CheckpointIdentity!
+Cntryl.Portia.IRequestPermissionAuthorizer<TRequest>.ResolveScopeAsync(Cntryl.Portia.IRequestContext<TRequest>! context, string! scope, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<string!>>
+Cntryl.Portia.IScopedPermissionEvaluator
+Cntryl.Portia.IScopedPermissionEvaluator.EvaluateAsync(System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.RequestPermissionCheck! permission, string! scopeId, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
+Cntryl.Portia.RequestPermissionPolicy<TRequest>.Select(TRequest request) -> System.Collections.Generic.IReadOnlyList<Cntryl.Portia.RequestPermissionCheck!>?
+Cntryl.Portia.Result<T>.Map<TOut>(System.Func<T, TOut>! map) -> Cntryl.Portia.Result<TOut>
