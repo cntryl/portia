@@ -15,16 +15,14 @@ public sealed class ProjectionFreshnessObserverTests
         var store = new InMemoryEventStore();
         var source = await AppendAsync(store, "north", ct);
         var checkpoint = new ProjectionCheckpoint(await store.GetTailCursorAsync(Identity.Pattern, ct));
-        var snapshot = new ProjectionSnapshot<string>("25", Identity, checkpoint, source)
-            .Map(static model => model.Length);
+        var snapshot = new ProjectionSnapshot<string>("25", Identity, checkpoint, source);
         var observer = new ProjectionFreshnessObserver(store);
 
         // Act
-        var observation = await observer.ObserveAsync(snapshot, ct);
+        var observation = (await observer.ObserveAsync<string>(snapshot, ct)).Value;
 
         // Assert
-        Assert.Equal(new ProjectionSnapshot<int>(2, Identity, checkpoint, source), snapshot);
-        Assert.Equal(2, observation.Model);
+        Assert.Equal("25", observation.Model);
         Assert.Equal(ProjectionFreshnessStatus.CaughtUp, observation.Freshness.Status);
     }
 
@@ -62,7 +60,7 @@ public sealed class ProjectionFreshnessObserverTests
                 Uuid.CreateVersion4()));
 
         // Act
-        var observation = await observer.ObserveAsync(snapshot, ct);
+        var observation = (await observer.ObserveAsync<int>(snapshot, ct)).Value;
 
         // Assert
         Assert.Equal(ProjectionFreshnessStatus.Unknown, observation.Freshness.Status);
@@ -88,7 +86,7 @@ public sealed class ProjectionFreshnessObserverTests
         var observer = scope.ServiceProvider.GetRequiredService<ProjectionFreshnessObserver>();
 
         // Act
-        var observation = await observer.ObserveAsync(new ProjectionSnapshot<int>(25, Identity, checkpoint, source), ct);
+        var observation = (await observer.ObserveAsync<int>(new ProjectionSnapshot<int>(25, Identity, checkpoint, source), ct)).Value;
 
         // Assert
         Assert.Equal((Identity.Pattern, checkpoint.Cursor), Assert.Single(progress.Samples));
@@ -111,7 +109,7 @@ public sealed class ProjectionFreshnessObserverTests
         var observer = new ProjectionFreshnessObserver(store);
 
         // Act
-        var observation = await observer.ObserveAsync(new ProjectionSnapshot<int>(25, Identity, checkpoint, source), ct);
+        var observation = (await observer.ObserveAsync<int>(new ProjectionSnapshot<int>(25, Identity, checkpoint, source), ct)).Value;
 
         // Assert
         Assert.Equal(25, observation.Model);
@@ -146,7 +144,7 @@ public sealed class ProjectionFreshnessObserverTests
         var observer = new ProjectionFreshnessObserver(store, progress);
 
         // Act
-        var observation = await observer.ObserveAsync(new ProjectionSnapshot<int>(25, Identity, checkpoint, source), ct);
+        var observation = (await observer.ObserveAsync<int>(new ProjectionSnapshot<int>(25, Identity, checkpoint, source), ct)).Value;
 
         // Assert
         Assert.Equal(25, observation.Model);
@@ -169,7 +167,8 @@ public sealed class ProjectionFreshnessObserverTests
             : new ProjectionFreshnessObserver();
 
         // Act
-        var observation = await observer.ObserveAsync(new ProjectionSnapshot<string?>(null, Identity, ProjectionCheckpoint.Start, null), ct);
+        var snapshot = new ProjectionSnapshot<string?>(null, Identity, ProjectionCheckpoint.Start, null);
+        var observation = (await observer.ObserveAsync<string?>(snapshot, ct)).Value;
 
         // Assert
         Assert.Null(observation.Model);
@@ -193,7 +192,7 @@ public sealed class ProjectionFreshnessObserverTests
         }));
 
         // Act
-        var error = await Record.ExceptionAsync(async () => await observer.ObserveAsync(
+        var error = await Record.ExceptionAsync(async () => await observer.ObserveAsync<int>(
             new ProjectionSnapshot<int>(25, Identity, ProjectionCheckpoint.Start, null), cancellation.Token));
 
         // Assert

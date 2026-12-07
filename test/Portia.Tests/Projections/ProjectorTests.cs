@@ -63,7 +63,6 @@ public sealed class ProjectorTests
         Assert.Equal(await store.CursorAfterAsync(projector.Pattern, 3), checkpoint.Cursor);
         Assert.Equal([await store.CursorAfterAsync(projector.Pattern, 2), await store.CursorAfterAsync(projector.Pattern, 3)], target.CommittedCursors);
         Assert.All(target.Contexts, context => Assert.True(context.IsRebuild));
-        Assert.Same(target.Projection, projector.Session);
     }
 
     /// <summary>A pass stops at its record budget and resumes from the returned checkpoint.</summary>

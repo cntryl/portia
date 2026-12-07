@@ -189,7 +189,7 @@ public sealed class ProjectorRunner(IDomainEventReader reader)
             stage = ProcessorFailureStage.Handling;
             ct.ThrowIfCancellationRequested();
             using var observation = session?.Observe();
-            var result = await projector.ProjectAsync(records, new ProjectorContext(identity, batch.Session), ct)
+            var result = await projector.ProjectAsync(records, new ProjectorContext(identity), ct)
                 .ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
 

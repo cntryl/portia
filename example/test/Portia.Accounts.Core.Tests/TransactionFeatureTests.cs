@@ -102,8 +102,8 @@ public sealed class TransactionFeatureTests
         {
             var model = (await app.SendAsync(new GetAccount(Tenant, account), RequestActor.System, token)).Value;
             var snapshot = new ProjectionSnapshot<AccountReadModel?>(model, identity, checkpoint, DomainEventPosition.FromRecord(posting));
-            var observation = await observer.ObserveAsync(snapshot, token);
-            Assert.Equal(ProjectionFreshnessStatus.CaughtUp, observation.Freshness.Status);
+            var observation = await observer.ObserveAsync<AccountReadModel?>(snapshot, token);
+            Assert.Equal(ProjectionFreshnessStatus.CaughtUp, observation.Value.Freshness.Status);
 
             if (balance.Reads == 1)
                 Assert.True((await app.SendAsync(first, RequestActor.System, token)).IsSuccess);

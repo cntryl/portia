@@ -41,7 +41,7 @@ public sealed partial class OperationalValidationAuthorityTests
         using var replayScope = replayServices.CreateScope();
 
         // Act
-        var advisory = await observer.ObserveAsync(snapshot, ct);
+        var advisory = (await observer.ObserveAsync<int>(snapshot, ct)).Value;
         var order = new Order(orderId);
         order.Place(inventoryId);
         await repository.SaveAsync(order, principal, ct);

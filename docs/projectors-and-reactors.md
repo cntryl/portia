@@ -89,10 +89,6 @@ handle with `CommitAsync(checkpoint, ct)` and `DisposeAsync()`. The repository i
 receives every application write during that unit of work. No extra projection-port
 interface or target adapter is required.
 
-A custom store can supply a batch-scoped session through `IProjectionBatch.Session` when its
-repository needs an explicit handle. The handler can pass `context.Session` to the repository.
-Portia still commits the writes and checkpoint together and disposes the batch on failure.
-
 The repository may use Cassie, PostgreSQL, Snowflake, or another read-model backend directly. It
 retains that backend's native schema, client, and query capabilities; Portia requires no generic
 table, graph, time-series, or vector abstraction. A backend that can commit repository mutations
@@ -296,8 +292,8 @@ repository. `ObserveAsync(query, ct)` returns the captured `Model` and its `Fres
    applied `DomainEventPosition` that the projector committed with it.
 2. Pass the repository's `Result<ProjectionSnapshot<TModel>>` to
    `ProjectionFreshnessObserver.ObserveAsync(read, ct)`. A repository error goes directly to the
-   caller. Use `snapshot.Map` to shape a captured model while keeping its evidence. `AddPortia()`
-   registers the observer. It uses a registered `IDomainEventProgressReader` or the event reader's
+   caller. Use `Result.Map` on the observation when the caller needs a different model shape.
+   `AddPortia()` registers the observer. It uses a registered `IDomainEventProgressReader` or the event reader's
    progress capability for one sample at the supplied checkpoint. It verifies the last applied
    event's identity at its physical stream offset so reused offsets alone cannot establish freshness.
 3. Let the application choose how to use the observation. `CaughtUp` means the selected projection

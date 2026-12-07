@@ -104,26 +104,26 @@ public sealed class CassieProjectionReplayTests
             resume.Set();
         }
 
-        var captured = (await reading).Value;
-        var observation = await observer.ObserveAsync(captured, ct);
-        var current = (await reader.SnapshotAsync(account.ToGuid(), ct)).Value;
-        var caughtUp = await observer.ObserveAsync(current, ct);
-        var unknown = await new ProjectionFreshnessObserver(replaced).ObserveAsync(captured, ct);
+        var captured = await reading;
+        var observation = (await observer.ObserveAsync(captured, ct)).Value;
+        var current = await reader.SnapshotAsync(account.ToGuid(), ct);
+        var caughtUp = (await observer.ObserveAsync(current, ct)).Value;
+        var unknown = (await new ProjectionFreshnessObserver(replaced).ObserveAsync(captured, ct)).Value;
         var absent = (await reader.SnapshotAsync(Guid.NewGuid(), ct)).Value;
 
         // Assert
         Assert.NotNull(firstRecord);
-        Assert.Equal(first, captured.Checkpoint);
-        Assert.Equal(identity, captured.Identity);
-        Assert.Equal(DomainEventPosition.FromRecord(firstRecord), captured.Source);
+        Assert.Equal(first, captured.Value.Checkpoint);
+        Assert.Equal(identity, captured.Value.Identity);
+        Assert.Equal(DomainEventPosition.FromRecord(firstRecord), captured.Value.Source);
         Assert.Equal(new VersionedTypedRow(account.ToGuid(), 500), observation.Model);
         Assert.Equal(ProjectionFreshnessStatus.Behind, observation.Freshness.Status);
         Assert.Equal(ProjectionFreshnessStatus.Unknown, unknown.Freshness.Status);
         Assert.Equal(new VersionedTypedRow(account.ToGuid(), 625), caughtUp.Model);
         Assert.Equal(ProjectionFreshnessStatus.CaughtUp, caughtUp.Freshness.Status);
         Assert.Null(absent.Model);
-        Assert.Equal(current.Checkpoint, absent.Checkpoint);
-        Assert.Equal(current.Source, absent.Source);
+        Assert.Equal(current.Value.Checkpoint, absent.Checkpoint);
+        Assert.Equal(current.Value.Source, absent.Source);
     }
 
     /// <summary>The public runner can activate and resume a native read model with synthetic events.</summary>
