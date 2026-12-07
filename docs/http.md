@@ -122,9 +122,10 @@ and whether an application authorizer applies. ASP.NET supplies the OpenAPI cred
 
 Implement `IRequestPermissionAuthorizer<TRequest>` and register it with `AddRequestAuthorizer`
 to declare and enforce application permission checks. The authorizer's `ResolveScopeAsync`
-resolves the resource identity for each selected scope kind, such as `system` or `account`.
+returns a `RequestPermissionScope` with the resolved kind and identity. A fixed check supplies
+the kind, such as `system` or `account`, and Portia verifies that the returned kind matches it.
 Register the application's `IScopedPermissionEvaluator` to evaluate each declared permission
-against the request actor and that identity. Portia requires every selected check to succeed
+against the request actor and the resolved scope. Portia requires every selected check to succeed
 before running the handler. The request catalog and OpenAPI publish the same declarations under
 `authorizerPermissions` without constructing the authorizer or reading a resource.
 
@@ -145,6 +146,24 @@ use the declarations to inform affordances. Application tests can call `Permissi
 to inspect the checks and should dispatch through Portia to exercise enforcement. Use a separate
 `IRequestAuthorizer<TRequest>` for additional access rules. `[RequiresPermission]` continues to
 use `IPermissionEvaluator` for coarse-grained permissions.
+
+When the request identifies a record whose scope is stored with it, declare the allowed scope
+kinds with `ForRecord`.
+
+```csharp
+public static RequestPermissionPolicy<EditCard> Permissions { get; } =
+    new(RequestPermissionCheck.ForRecord("cards:edit", "system", "tenant", "site"));
+```
+
+For these checks, Portia passes a null kind to `ResolveScopeAsync`. Read the card by its ID and
+return its stored scope kind and identity, or return a resolution error such as `NotFound`.
+Portia resolves the record once per authorizer invocation. It compares the kind ordinally
+against every selected record-scoped check and returns Forbidden for a kind outside any of
+those declarations before invoking the evaluator. If the write requires the card to stay at
+the checked scope, enforce that condition in the write that owns the card.
+
+The request catalog and OpenAPI describe a record-scoped check with `name`, `scopeFromRecord`,
+and `allowedScopeKinds`. A fixed check publishes `name` and `scope`.
 
 ## Choosing where the document is served
 

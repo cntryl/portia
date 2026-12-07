@@ -43,3 +43,22 @@ Cntryl.Portia.IPortiaComponentRegistration.AddRequestHandler<TRequest, THandler>
 Cntryl.Portia.IPortiaComponentRegistration.AddStreamHandler<TRequest, THandler, TResult>(System.Func<TRequest, string!>? permission, string? staticPermission) -> void
 static Cntryl.Portia.GeneratedRequestComponent<T>.Register(System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? handler, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? authorizer, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? guard, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? events) -> void
 Cntryl.Portia.CheckpointIdentity.BindTenant(Cntryl.Portia.TenantId tenant) -> Cntryl.Portia.CheckpointIdentity!
+Cntryl.Portia.IRequestPermissionAuthorizer<TRequest>.ResolveScopeAsync(Cntryl.Portia.IRequestContext<TRequest>! context, string? scopeKind, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.RequestPermissionScope>>
+Cntryl.Portia.IScopedPermissionEvaluator.EvaluateAsync(System.Security.Claims.ClaimsPrincipal! actor, string! permission, Cntryl.Portia.RequestPermissionScope scope, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
+Cntryl.Portia.RequestPermissionCheck.AllowedScopeKinds.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Cntryl.Portia.RequestPermissionCheck.Scope.get -> string?
+Cntryl.Portia.RequestPermissionScope
+Cntryl.Portia.RequestPermissionScope.Deconstruct(out string! Kind, out string! Id) -> void
+Cntryl.Portia.RequestPermissionScope.Equals(Cntryl.Portia.RequestPermissionScope other) -> bool
+Cntryl.Portia.RequestPermissionScope.Id.get -> string!
+Cntryl.Portia.RequestPermissionScope.Id.init -> void
+Cntryl.Portia.RequestPermissionScope.Kind.get -> string!
+Cntryl.Portia.RequestPermissionScope.Kind.init -> void
+Cntryl.Portia.RequestPermissionScope.RequestPermissionScope() -> void
+Cntryl.Portia.RequestPermissionScope.RequestPermissionScope(string! Kind, string! Id) -> void
+override Cntryl.Portia.RequestPermissionScope.GetHashCode() -> int
+static Cntryl.Portia.RequestPermissionCheck.ForRecord(string! name, params string![]! allowedScopeKinds) -> Cntryl.Portia.RequestPermissionCheck!
+static Cntryl.Portia.RequestPermissionScope.operator !=(Cntryl.Portia.RequestPermissionScope left, Cntryl.Portia.RequestPermissionScope right) -> bool
+static Cntryl.Portia.RequestPermissionScope.operator ==(Cntryl.Portia.RequestPermissionScope left, Cntryl.Portia.RequestPermissionScope right) -> bool
+~override Cntryl.Portia.RequestPermissionScope.Equals(object obj) -> bool
+~override Cntryl.Portia.RequestPermissionScope.ToString() -> string

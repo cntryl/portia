@@ -6,8 +6,16 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+### Added
+
+- A request permission can use the kind and identity stored on the requested record. Portia
+  enforces the declared scope kinds and publishes them in OpenAPI and the request catalog.
+  [HTTP authorization](docs/http.md)
+
 ### Changed
 
+- Permission authorizers return `RequestPermissionScope`, and scoped evaluators receive the
+  permission name and validated scope.
 - Select request handlers, authorizers, and guards from feature extensions, generic helpers, and
   method groups. The declaring assembly generates role, permission, and transport metadata.
   [Application composition](docs/application-setup.md#select-application-components)
