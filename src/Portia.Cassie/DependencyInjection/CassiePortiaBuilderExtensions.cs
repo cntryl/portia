@@ -167,7 +167,7 @@ public static class CassiePortiaBuilderExtensions
     /// <param name="builder">The host composition.</param>
     /// <param name="source">The event source to replay and follow.</param>
     /// <param name="configure">Optional batching, polling, and retry settings.</param>
-    /// <param name="storeKey">Selects a keyed repository; null selects the ordinary service registration.</param>
+    /// <param name="storeKey">Selects a keyed repository. Pass null to use the ordinary service registration.</param>
     /// <returns>The same builder for further composition.</returns>
     [SuppressMessage("ApiDesign", "RS0026", Justification = "The event source distinguishes typed registrations.")]
     public static PortiaBuilder AddCassieProjection<
@@ -210,7 +210,7 @@ public static class CassiePortiaBuilderExtensions
     /// <param name="source">The event streams consumed by the projector.</param>
     /// <param name="schemaName">The registered application-owned Cassie schema required by this projector.</param>
     /// <param name="configure">Optional processing, polling, and retry settings.</param>
-    /// <param name="storeKey">Selects a keyed repository; null selects the ordinary service registration.</param>
+    /// <param name="storeKey">Selects a keyed repository. Pass null to use the ordinary service registration.</param>
     /// <returns>The same builder for further composition.</returns>
     [SuppressMessage("ApiDesign", "RS0026", Justification = "The explicit source and schema name distinguish this registration.")]
     public static PortiaBuilder AddCassieProjection<

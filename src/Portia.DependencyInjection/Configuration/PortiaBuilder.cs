@@ -437,7 +437,7 @@ public sealed partial class PortiaBuilder
     /// <param name="name">The workload and checkpoint name.</param>
     /// <param name="source">The event streams to project.</param>
     /// <param name="configure">Optional workload settings.</param>
-    /// <param name="storeKey">Selects a keyed store; null selects the ordinary service registration.</param>
+    /// <param name="storeKey">Selects a keyed store. Pass null to use the ordinary service registration.</param>
     /// <returns>This builder.</returns>
     [SuppressMessage("ApiDesign", "RS0026", Justification = "The source and scope overloads have distinct required argument types.")]
     public PortiaBuilder AddProjector<

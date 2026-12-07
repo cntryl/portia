@@ -1,7 +1,12 @@
+using System;
+
 namespace Portia.Accounts.Core.Tests;
 
-sealed class InMemoryAccountRepository(TenantId servedTenant, AccountReadModel? initial)
-    : InMemoryProjectionStore, IAccountReadRepository, IAccountProjectionRepository
+sealed class InMemoryAccountRepository(
+    TenantId servedTenant,
+    AccountReadModel? initial,
+    Func<CancellationToken, ValueTask<Result<ProjectionObservation<AccountReadModel?>>>>? readFreshness = null
+) : InMemoryProjectionStore, IAccountReadRepository, IAccountProjectionRepository
 {
     readonly Dictionary<Uuid, AccountReadModel> _accounts = initial is null
         ? []
@@ -16,6 +21,7 @@ sealed class InMemoryAccountRepository(TenantId servedTenant, AccountReadModel? 
             : RequestError.NotFound("The account was not found."));
 
     public ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ReadWithFreshnessAsync(TenantId tenant, Uuid accountId, CancellationToken ct) =>
+        readFreshness?.Invoke(ct) ??
         ValueTask.FromResult<Result<ProjectionObservation<AccountReadModel?>>>(RequestError.Unavailable("This test has no source progress reader."));
 
     public ValueTask<(AccountReadModel? Balance, AccountProjectionHistory? History)> GetForUpdateAsync(
