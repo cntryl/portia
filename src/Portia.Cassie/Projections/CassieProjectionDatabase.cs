@@ -160,7 +160,8 @@ public sealed class CassieProjectionDatabase : IDisposable
             await using (var create = connection.CreateCommand())
             {
                 create.CommandText =
-                    $"CREATE TABLE IF NOT EXISTS {CheckpointTable} (identity TEXT PRIMARY KEY, cursor TEXT NOT NULL, revision BIGINT NOT NULL)";
+                    $"CREATE TABLE IF NOT EXISTS {CheckpointTable} "
+                    + "(identity TEXT PRIMARY KEY, cursor TEXT NOT NULL, revision BIGINT NOT NULL, source_event TEXT)";
                 _ = await create.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
@@ -185,11 +186,11 @@ public sealed class CassieProjectionDatabase : IDisposable
             await using (var schema = connection.CreateCommand())
             {
                 schema.Transaction = transaction;
-                schema.CommandText = $"SELECT identity, cursor, revision FROM {CheckpointTable} WHERE 1 = 0";
+                schema.CommandText = $"SELECT identity, cursor, revision, source_event FROM {CheckpointTable} WHERE 1 = 0";
                 await using var fields = await schema.ExecuteReaderAsync(ct).ConfigureAwait(false);
 
-                if (fields.GetFieldType(0) != typeof(string) || fields.GetFieldType(1) != typeof(string)
-                                                             || fields.GetFieldType(2) != typeof(long))
+                if (fields.GetFieldType(0) != typeof(string) || fields.GetFieldType(1) != typeof(string) ||
+                    fields.GetFieldType(2) != typeof(long) || fields.GetFieldType(3) != typeof(string))
                 {
                     failure = Incompatible(null);
                 }
@@ -239,8 +240,8 @@ public sealed class CassieProjectionDatabase : IDisposable
 
     NotSupportedException Incompatible(Exception? inner) => new(
         $"Cassie could not verify or use checkpoint table {CheckpointTable}; it must be "
-        + "(identity TEXT PRIMARY KEY, cursor TEXT NOT NULL, revision BIGINT NOT NULL), and the server must "
-        + "support the required statements. Apply a schema migration or configure another checkpoint table.", inner);
+        + "(identity TEXT PRIMARY KEY, cursor TEXT NOT NULL, revision BIGINT NOT NULL, source_event TEXT), and the server must "
+        + "support the required statements. Rebuild the projection and its metadata from retained event history.", inner);
 
     internal static bool IsCheckpointSchemaFailure(CassieException exception) =>
         !exception.IsTransient && exception.SqlState is

@@ -156,7 +156,40 @@ public static class CassiePortiaBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         var declared = TRepository.ProjectionVersion;
         ArgumentNullException.ThrowIfNull(declared);
-        _ = builder.AddProjector<TProjector>(declared.ComponentName, scope, options =>
+        _ = builder.AddProjector<TProjector>(declared.ComponentName, scope, ConfigureVersion(declared, configure));
+        builder.Services.TryAddScoped<TRepository>();
+        return builder;
+    }
+
+    /// <summary>Registers typed handlers over an explicit source using the Cassie repository's declared version.</summary>
+    /// <typeparam name="TProjector">The application's typed projector.</typeparam>
+    /// <typeparam name="TRepository">The scoped Cassie repository for reads, writes, and checkpointing.</typeparam>
+    /// <param name="builder">The host composition.</param>
+    /// <param name="source">The event source to replay and follow.</param>
+    /// <param name="create">Creates the projector with the same repository Portia opens and commits.</param>
+    /// <param name="configure">Optional batching, polling, and retry settings.</param>
+    /// <returns>The same builder for further composition.</returns>
+    [SuppressMessage("ApiDesign", "RS0026", Justification = "The event source and factory distinguish typed registrations.")]
+    public static PortiaBuilder AddCassieProjection<TProjector,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TRepository>(
+        this PortiaBuilder builder,
+        EventStreamPattern source,
+        Func<TRepository, IServiceProvider, TProjector> create,
+        Action<WorkloadOptions>? configure = null
+    )
+        where TProjector : class, IProjector
+        where TRepository : CassieProjectionRepository, ICassieVersionedProjectionRepository
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        var declared = TRepository.ProjectionVersion;
+        ArgumentNullException.ThrowIfNull(declared);
+        _ = builder.AddProjector(declared.ComponentName, source, create, ConfigureVersion(declared, configure));
+        builder.Services.TryAddScoped<TRepository>();
+        return builder;
+    }
+
+    static Action<WorkloadOptions> ConfigureVersion(CassieProjectionVersion declared, Action<WorkloadOptions>? configure) =>
+        options =>
         {
             configure?.Invoke(options);
 
@@ -167,8 +200,5 @@ public static class CassiePortiaBuilderExtensions
             }
 
             options.Processing = options.Processing with { Version = declared.Version };
-        });
-        builder.Services.TryAddScoped<TRepository>();
-        return builder;
-    }
+        };
 }

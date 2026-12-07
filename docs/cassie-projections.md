@@ -21,9 +21,10 @@ services.AddPortia()
 
 `AddCassie` registers one shared native data source and `CassieProjectionDatabase`.
 Register `AccountRepository` as a scoped service before building the host. Portia resolves the typed
-projector and the explicitly bound store together. `AddCassieProjection` is available for projector
-classes that derive from `Projector` and declare their source in that base class.
-`AddCassieProjection` names the schema it needs, so startup fails if that schema was never registered.
+projector and the explicitly bound store together. For an application-owned startup schema, the
+`AddCassieProjection` overload that takes a schema name accepts subclasses of `Projector`. Startup
+fails if that schema was never registered. For versioned models, use the repository's schema
+callback and [versioned registration](projection-rebuild-design.md#register-the-model).
 A typed `AddProjector` registration cannot name a schema. If its `AddCassieSchema` call is missing or
 misspelled, startup succeeds and the first projector pass fails on the missing table. Keep the schema
 registration beside the projector registration, as above, and cover it with a test that runs the
@@ -119,10 +120,13 @@ Cassie's transaction outcome tells Portia whether a failed commit was rejected, 
 unconfirmed. A retry reloads the native checkpoint before it runs any handlers. An acknowledged
 commit establishes the progress Cassie reported under its configured durability policy.
 
-The library creates its checkpoint table if it is missing, and a hosted application verifies the table
-while the host starts. An existing table with a different schema stops the host with a
-`NotSupportedException` naming the table, and an unreachable Cassie server also fails startup. Hosting stops when a
-projector is registered under a name other than the one its repository passes to the base constructor.
+The library creates its checkpoint table if it is missing. The table holds the cursor, revision,
+and applied source event. Portia commits these with the projection writes and verifies the recorded
+event before resuming. A missing or replaced event prevents progress. An incompatible table stops
+startup with a `NotSupportedException` naming the table. To adopt the source-evidence format from
+an older checkpoint schema, build into a fresh projection database and replay retained events.
+Hosting stops when a projector is registered under a name other than the one its repository passes
+to the base constructor.
 Register application-owned initialization with `AddCassieSchema` and associate each Cassie
 projector with its schema name. The initialization callback receives a scoped service provider
 and a cancellation token. It can run the application's migration code through the registered
@@ -264,7 +268,9 @@ conversions run only for non-null values.
 
 Call `schema.CreateTableAsync(Balances, ct)` from the versioned constructor's preparation callback. Within a batch,
 `UpsertRowAsync` replaces the row and `DeleteRowAsync` removes its key, in the same transaction
-as the checkpoint. Use `ReadStagedRowAsync` to see staged writes. Committed reads
+as the checkpoint. Use `ReadStagedRowAsync` or `ReadStagedRowsAsync` to see staged writes. Bulk
+`UpsertRowsAsync` uses the same stored column mappings and lets the last row for a stored key win.
+Cassie groups these operations into bounded commands within the active transaction. Committed reads
 take an explicit checkpoint identity and a read session from the same repository. For a versioned
 table, materialize the result inside a `ReadVersionedAsync` callback and use
 `GetVersionedProjectionIdentity` to address that version.
@@ -275,6 +281,14 @@ preserving an unavailable or validation result.
 `ReadRowAsync` returns null for an absent key. `ReadRowsAsync` returns the rows found for distinct
 keys without preserving input order. Large lookups may span several committed reads. Use the
 same repository's native SQL commands for custom queries or operations.
+
+Use `ReadVersionedSnapshotAsync` for an advisory check that needs both a typed model and freshness
+evidence. It captures the model, identity, checkpoint, and applied source event together. Pass those
+values to `ProjectionFreshnessObserver.ObserveAsync` to compare that snapshot to the live source.
+The read can succeed with an absent row. A superseded or rebuilding version returns retryable
+unavailability. The application owns the business decision that uses the observation.
+[Accounts Cassie repository](../example/src/Portia.Accounts.Host/Persistence/CassieAccountRepository.cs) ·
+[Validation authority](validation-authority.md)
 
 ## Page typed rows
 
