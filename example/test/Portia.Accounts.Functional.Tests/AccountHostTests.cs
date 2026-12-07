@@ -295,8 +295,12 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         {
             var liveSnapshot = (await live.ReadAsync(identity, id, ct)).Value;
             var candidateSnapshot = (await candidate.ReadAsync(candidateIdentity, id, ct)).Value;
+            Assert.Equal(identity, liveSnapshot.Identity);
+            Assert.Equal(candidateIdentity, candidateSnapshot.Identity);
             Assert.Equal(tail, candidateSnapshot.Checkpoint.Cursor);
-            Assert.Equal(liveSnapshot, candidateSnapshot);
+            Assert.Equal(liveSnapshot.Checkpoint, candidateSnapshot.Checkpoint);
+            Assert.Equal(liveSnapshot.Source, candidateSnapshot.Source);
+            Assert.Equal(liveSnapshot.Model, candidateSnapshot.Model);
         }
     }
 
