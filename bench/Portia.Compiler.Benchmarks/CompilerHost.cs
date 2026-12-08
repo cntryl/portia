@@ -23,6 +23,7 @@ static class CompilerHost
     public static readonly Type[] Generators =
     [
         typeof(DomainEventCatalogGenerator),
+        typeof(LayerCompositionMetadataGenerator),
         typeof(PortiaServiceRegistrationGenerator), typeof(ProjectorReactorEventDispatcherGenerator),
         typeof(RegistrationCallInterceptorGenerator), typeof(RequestHttpBindingGenerator),
         typeof(RequestShapeDiagnosticsGenerator), typeof(PortiaJsonMetadataGenerator)
