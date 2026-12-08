@@ -244,6 +244,68 @@ public sealed class LayeredCoreAnalyzerTests
         Assert.Contains("BillingHostingExtensions", missing.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, 2)]
+    public void ShouldCountSharedCompositionGivenHostCallsApplicationRoot(bool compose, int missingCount)
+    {
+        // Arrange
+        var access = Layer("Example.Shop.Core", "Accounts", """
+            namespace Shop.Core.Hosting
+            {
+                public static class AccessHostingExtensions
+                {
+                    public static object AddShopAccess(this object services) => services;
+                }
+            }
+            """);
+        var billing = Layer("Example.Shop.Core.Billing", "Invoices", """
+            namespace Shop.Core.Hosting
+            {
+                public static class BillingHostingExtensions
+                {
+                    public static object AddShopBilling(this object services) => services;
+                }
+            }
+            """);
+        var shared = GeneratorCompilation.ReferenceNamed(
+            "Example.Shop.Shared",
+            """
+            using Shop.Core.Hosting;
+            namespace Shop.Shared;
+            public static class ApplicationRoot
+            {
+                public static object AddApplication(this object services) =>
+                    AddLayers(services);
+
+                static object AddLayers(object services) =>
+                    services.AddShopAccess().AddShopBilling();
+            }
+            """,
+            [access, billing],
+            new LayerCompositionMetadataGenerator());
+        var call = compose ? "services.AddApplication();" : "";
+        var source = $$"""
+            using Shop.Shared;
+            namespace Shop.Api;
+            public static class Composition
+            {
+                public static void Compose(object services) { {{call}} }
+            }
+            """;
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze(
+            "Shop.Api",
+            new ApplicationBoundaryAnalyzer(),
+            [("Composition.cs", source)],
+            assemblyName: "Example.Shop.Api",
+            references: [access, billing, shared]);
+
+        // Assert
+        Assert.Equal(missingCount, diagnostics.Count(item => item.Id == "PORTIA215"));
+    }
+
     [Fact]
     public void ShouldNotRequireHostingGivenCoreLayerProject()
     {

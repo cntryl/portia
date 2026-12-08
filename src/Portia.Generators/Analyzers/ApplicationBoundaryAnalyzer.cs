@@ -104,6 +104,12 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                     {
                         calledTypes.TryAdd((assembly.Name, CoreLayers.MetadataName(type)), 0);
                     }
+
+                    if (target is { ContainingAssembly: not null } method)
+                    {
+                        foreach (var layer in CoreLayers.LayersComposedBy(method))
+                            calledTypes.TryAdd(layer, 0);
+                    }
                 }, OperationKind.Invocation, OperationKind.MethodReference);
             }
 
@@ -545,7 +551,10 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 // project while its references are unchanged, so each one is walked once; only type names are kept.
 static class CoreLayers
 {
+    const string LayerCompositionPrefix = "Portia.LayerComposition:";
     static readonly ConditionalWeakTable<IAssemblySymbol, string[]> HostingByAssembly = new();
+    static readonly ConditionalWeakTable<IAssemblySymbol, Dictionary<string, (string Assembly, string Type)[]>>
+        CompositionByAssembly = new();
 
     // The public static {Layer}HostingExtensions classes in a Hosting namespace beside a Features namespace: the
     // shape of a Core layer. Only assemblies built against Portia are walked. Sorted, for a stable message.
@@ -553,6 +562,27 @@ static class CoreLayers
 
     public static string MetadataName(INamedTypeSymbol type) =>
         type.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+
+    public static string MethodMetadataName(IMethodSymbol method) =>
+        (method.ReducedFrom ?? method).OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+
+    public static IEnumerable<(string Assembly, string Type)> LayersComposedBy(IMethodSymbol method)
+    {
+        var containing = method.ContainingAssembly;
+
+        if (containing is null
+            || !CompositionByAssembly.GetValue(containing, ReadComposition)
+                .TryGetValue(MethodMetadataName(method), out var layers))
+        {
+            return [];
+        }
+
+        return layers;
+    }
+
+    public static bool IsHostingExtension(INamedTypeSymbol type) =>
+        type.IsStatic && type.DeclaredAccessibility == Accessibility.Public
+        && type.Name.EndsWith("HostingExtensions", StringComparison.Ordinal);
 
     public static bool HasTypes(INamespaceSymbol space) =>
         space.GetTypeMembers().Length != 0 || space.GetNamespaceMembers().Any(HasTypes);
@@ -582,14 +612,48 @@ static class CoreLayers
 
             foreach (var hosting in children.Where(child => child.Name == "Hosting"))
             {
-                classes.AddRange(hosting.GetTypeMembers().Where(type =>
-                        type is { IsStatic: true, DeclaredAccessibility: Accessibility.Public }
-                        && type.Name.EndsWith("HostingExtensions", StringComparison.Ordinal))
+                classes.AddRange(hosting.GetTypeMembers().Where(IsHostingExtension)
                     .Select(MetadataName));
             }
         }
 
         classes.Sort(StringComparer.Ordinal);
         return [.. classes];
+    }
+
+    static Dictionary<string, (string Assembly, string Type)[]> ReadComposition(IAssemblySymbol assembly)
+    {
+        var methods = new Dictionary<string, List<(string Assembly, string Type)>>(StringComparer.Ordinal);
+
+        foreach (var attribute in assembly.GetAttributes().Where(attribute =>
+                     attribute.AttributeClass?.ToDisplayString() == "System.Reflection.AssemblyMetadataAttribute"))
+        {
+            var arguments = attribute.ConstructorArguments;
+
+            if (arguments.Length != 2 ||
+                arguments[0].Value is not string key ||
+                arguments[1].Value is not string value ||
+                !key.StartsWith(LayerCompositionPrefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var separator = value.IndexOf('|');
+
+            if (separator <= 0 || separator == value.Length - 1)
+                continue;
+
+            var method = key.Substring(LayerCompositionPrefix.Length);
+            var layer = (value.Substring(0, separator), value.Substring(separator + 1));
+
+            if (!methods.TryGetValue(method, out var layers))
+                methods.Add(method, layers = []);
+
+            layers.Add(layer);
+        }
+
+        return methods.ToDictionary(item => item.Key,
+            item => item.Value.Distinct().ToArray(),
+            StringComparer.Ordinal);
     }
 }
