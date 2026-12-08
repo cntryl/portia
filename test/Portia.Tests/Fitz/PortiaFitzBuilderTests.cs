@@ -14,7 +14,7 @@ public sealed class PortiaFitzBuilderTests
         _ = services.AddSingleton<IWorkloadCoordinator, CustomCoordinator>();
         _ = services.AddSingleton<IEventStore>(new InMemoryEventStore());
         var application = services.AddPortia();
-        _ = application.AddProjector<TestProjector>("projection", WorkloadScope.Global);
+        _ = application.AddTestProjector<TestProjector>("projection", TestProjector.Source);
         _ = application.AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws"))).AddWorkers();
 
         // Act
@@ -35,7 +35,7 @@ public sealed class PortiaFitzBuilderTests
         var services = new ServiceCollection();
         _ = services.AddSingleton<IEventStore>(new InMemoryEventStore());
         var application = services.AddPortia();
-        _ = application.AddProjector<TestProjector>("projection", WorkloadScope.Global);
+        _ = application.AddTestProjector<TestProjector>("projection", TestProjector.Source);
         _ = application.AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws"))).AddWorkers();
 
         // Act

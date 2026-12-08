@@ -56,12 +56,12 @@ public sealed class FitzKvProjectionStoreStartupTests
         _ = builder.Services.AddSingleton<IDomainEventReader, InMemoryEventStore>();
         _ = builder.Services.AddSingleton<ITenantDirectory>(new NoTenants());
         _ = builder.Services.AddScoped(_ => new OrdersRepository(new FakeKvClient(), repositoryServes));
-        _ = builder.Services.AddScoped(_ => new OrdersProjector(
-            _.GetRequiredService<OrdersRepository>(),
-            scope == WorkloadScope.PerTenant
+        _ = builder.Services.AddPortia()
+            .AddProjector<OrdersProjector>(registeredAs, scope == WorkloadScope.PerTenant
                 ? EventStreamPattern.ForTenant("orders")
-                : EventStreamPattern.ForPattern("test", "orders")));
-        _ = builder.Services.AddPortia().AddProjector<OrdersProjector>(registeredAs, scope).AddWorkers()
+                : EventStreamPattern.ForPattern("test", "orders"))
+            .AddProjectionStore<OrdersRepository, OrdersRepository>(registeredAs)
+            .AddWorkers()
             .UseSingleProcessWorkloads();
         return builder.Build();
     }
@@ -88,9 +88,10 @@ sealed class NoTenants : ITenantDirectory
 sealed class OrdersRepository(IKvClient kv, string projector)
     : FitzKvProjectionStore(kv, "kv://portia/state/orders", projector);
 
-sealed partial class OrdersProjector(OrdersRepository orders, EventStreamPattern pattern)
-    : Projector(orders, pattern), IProjectorHandler<ValueChanged>
+sealed class OrdersProjector(OrdersRepository orders) : IProjectorHandler<ValueChanged>
 {
+    public OrdersRepository Orders { get; } = orders;
+
     public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct) =>
         ValueTask.FromResult(Result.Success);
 }

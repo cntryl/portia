@@ -17,7 +17,7 @@ public sealed class ProjectedAggregateRevisionTests
         await using var app = new ApplicationFixture(portia =>
         {
             _ = portia.Services.AddSingleton(rows);
-            _ = portia.AddProjector<OrderLineRevisionProjector>("order-lines", WorkloadScope.Global);
+            _ = portia.AddTestProjector<OrderLineRevisionProjector, ProjectedOrderLines>("order-lines", OrderLineRevisionProjector.Source);
         });
         var executor = app.Services.GetRequiredService<IAggregateExecutor>();
         var context = new RequestDispatchContext(RequestActor.System);
@@ -113,10 +113,11 @@ sealed class ProjectedOrderLines : InMemoryProjectionStore
     }
 }
 
-sealed partial class OrderLineRevisionProjector(ProjectedOrderLines rows)
-    : Projector(rows, EventStreamPattern.ForPattern(RevisionOrder.Realm, RevisionOrder.Area)),
-        IProjectorHandler<OrderLineLabelSet>
+sealed class OrderLineRevisionProjector(ProjectedOrderLines rows) : IProjectorHandler<OrderLineLabelSet>
 {
+    public static EventStreamPattern Source { get; } =
+        EventStreamPattern.ForPattern(RevisionOrder.Realm, RevisionOrder.Area);
+
     public ValueTask<Result> HandleAsync(IProjectorContext<OrderLineLabelSet> context, CancellationToken ct)
     {
         var fact = context.Trigger;

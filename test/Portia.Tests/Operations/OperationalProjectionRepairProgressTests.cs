@@ -20,7 +20,7 @@ public sealed partial class OperationalProjectionTests
         // Assert
         _ = await Assert.ThrowsAsync<ProcessorFailureException>(() =>
             new ProjectorRunner(events)
-                .RunAsync(session, new PermanentlyFailingProjector(native), ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken).AsTask());
+                .RunAsync(session, Failing(native), ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken).AsTask());
         Assert.Equal(ProjectionCheckpoint.Start, native.Checkpoint);
         var api = new PortiaOperations(TestOperationalAuthorizer.Configuration(), journal, new OperationalOptions(),
             new EmptyApplicationTopology(), new TestOperationalAuthorizer(), null);
@@ -31,7 +31,7 @@ public sealed partial class OperationalProjectionTests
         native.AfterCommit = () => throw new IOException("commit acknowledgement lost");
 
         _ = await Assert.ThrowsAsync<ProcessorFailureException>(() => new ProjectorRunner(events).RunAsync(session,
-            new ProbeProjector(native), ProjectionCheckpoint.Start,
+            OperationalProjectionTests.Probe(native), ProjectionCheckpoint.Start,
             session.BoundOptions(ProjectionRunOptions.Default), TestContext.Current.CancellationToken).AsTask());
 
         Assert.Equal(await OperationalExecutionTests.TailAsync(events), native.Checkpoint.Cursor.Value);
@@ -51,7 +51,7 @@ public sealed partial class OperationalProjectionTests
         Assert.True(await session.PrepareAsync(native.Checkpoint, TestContext.Current.CancellationToken));
         Assert.Null(session.State.Block);
         _ = await new ProjectorRunner(events)
-            .RunAsync(session, new ProbeProjector(native), native.Checkpoint, ct: TestContext.Current.CancellationToken);
+            .RunAsync(session, OperationalProjectionTests.Probe(native), native.Checkpoint, ct: TestContext.Current.CancellationToken);
         Assert.Equal(2, native.Changes);
         Assert.Equal("indeterminate", (await api.VerifyRepairAsync(administrator, Target, first.Id, TestContext.Current.CancellationToken)).Status);
     }
@@ -72,7 +72,7 @@ public sealed partial class OperationalProjectionTests
         await session.AcquireAsync(Target, "projector", Settings with { FailureAttemptLimit = 1 },
             ProjectionCheckpoint.Start, ct);
         var initial = await Record.ExceptionAsync(() =>
-            runner.RunAsync(session, new PermanentlyFailingProjector(native), ProjectionCheckpoint.Start, ct: ct)
+            runner.RunAsync(session, Failing(native), ProjectionCheckpoint.Start, ct: ct)
                 .AsTask());
         Assert.IsType<ProcessorFailureException>(initial);
         var api = new PortiaOperations(TestOperationalAuthorizer.Configuration(), journal, options, topology,
@@ -84,7 +84,7 @@ public sealed partial class OperationalProjectionTests
 
         // Act
         var result = await Record.ExceptionAsync(() =>
-            runner.RunAsync(session, new ProbeProjector(native), ProjectionCheckpoint.Start,
+            runner.RunAsync(session, OperationalProjectionTests.Probe(native), ProjectionCheckpoint.Start,
                 session.BoundOptions(ProjectionRunOptions.Default), ct).AsTask());
         _ = await session.PrepareAsync(native.Checkpoint, ct);
         var repair = await api.VerifyRepairAsync(administrator, Target, plan.Id, ct);
@@ -107,14 +107,12 @@ public sealed partial class OperationalProjectionTests
         return plan;
     }
 
-    sealed class PermanentlyFailingProjector(NativeStore store)
-        : BatchProjector(store, Target.Identity.Pattern, Target.Processor)
+    static Projector Failing(NativeStore store) =>
+        TestProcessors.Projector(new PermanentlyFailingProjector(), store, Target.Identity.Pattern, Target.Processor);
+
+    internal sealed class PermanentlyFailingProjector : IProjectorHandler<ValueChanged>
     {
-        protected override ValueTask<Result> ProjectBatchAsync(
-            IReadOnlyList<DomainEventRecord> records,
-            IProjectorContext context,
-            CancellationToken ct
-        )
-            => ValueTask.FromResult(Result.Failure(RequestError.Validation("required processing is incomplete")));
+        public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result.Failure(RequestError.Validation("required processing is incomplete")));
     }
 }

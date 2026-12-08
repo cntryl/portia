@@ -50,10 +50,6 @@ static class FrameworkTestRegistration
         _ = portia.AddRequestAuthorizer<AuthorizedActionAuthorizer>();
         _ = portia.AddRequestAuthorizer<RecordingGuardedAndAuthorizedActionAuthorizer>();
         _ = portia.AddRequestPipelineBehavior<ChangeValuePipelineBehavior>(10);
-        services.TryAddScoped<TestReactor>();
-        _ = services.AddSingleton(ReactorRegistration.Create<TestReactor>());
-        services.TryAddScoped<TestProjector>();
-        _ = services.AddSingleton(ProjectorRegistration.Create<TestProjector>());
         return services;
     }
 }

@@ -10,6 +10,10 @@ sealed class TestProjector(ITestProjectionRepository target)
 
     public static EventStreamPattern TenantSource { get; } = EventStreamPattern.ForTenant("projectors");
 
+    /// <summary>Builds the runnable processor over a target, as hosting does for the registered projector.</summary>
+    public static Projector Create(ITestProjectionRepository target, EventStreamPattern? source = null) =>
+        TestProcessors.Projector(new TestProjector(target), target, source ?? Source, Name);
+
     public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)
     {
         target.Projection.Value = context.Trigger.Value;

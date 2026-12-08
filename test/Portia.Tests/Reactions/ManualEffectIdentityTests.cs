@@ -15,8 +15,8 @@ public sealed class ManualEffectIdentityTests
     public void ShouldSeparateManualFieldsGivenSourceIdentityInName(string embeddedSource)
     {
         // Arrange
-        var first = new EffectProbe("billing");
-        var second = new EffectProbe("billing:" + embeddedSource + ":reserve");
+        var first = Probe("billing");
+        var second = Probe("billing:" + embeddedSource + ":reserve");
         var firstContext = Context(first, "acme", SourceId);
         var secondContext = Context(second, "acme", SourceId);
 
@@ -33,7 +33,7 @@ public sealed class ManualEffectIdentityTests
     public void ShouldAcceptManualNameGivenNameEndingInSourceIdentity()
     {
         // Arrange
-        var reactor = new EffectProbe("billing:" + OtherSourceId);
+        var reactor = Probe("billing:" + OtherSourceId);
         var context = Context(reactor, "acme", SourceId);
 
         // Act
@@ -53,7 +53,7 @@ public sealed class ManualEffectIdentityTests
     public void ShouldProduceStableIdentityGivenValidText(string name, string effect)
     {
         // Arrange
-        var reactor = new EffectProbe(name);
+        var reactor = Probe(name);
         var context = Context(reactor, "acme", SourceId);
         var replayContext = Context(reactor, "acme", SourceId);
 
@@ -109,7 +109,7 @@ public sealed class ManualEffectIdentityTests
     public void ShouldRejectEffectNameGivenMalformedUtf16(int codeUnit)
     {
         // Arrange
-        var reactor = new EffectProbe("billing");
+        var reactor = Probe("billing");
         var context = Context(reactor, "acme", SourceId);
         var malformed = "notify" + new string((char)codeUnit, 1);
 
@@ -120,12 +120,17 @@ public sealed class ManualEffectIdentityTests
         Assert.Equal("effectName", Assert.IsType<ArgumentException>(exception).ParamName);
     }
 
-    static EffectProbe BoundProbe(string name, TenantId tenant)
+    static Reactor BoundProbe(string name, TenantId tenant)
     {
-        var reactor = new EffectProbe(name, true);
+        var reactor = Probe(name, true);
         reactor.BindWorkload(new WorkloadIdentity(name, tenant), name);
         return reactor;
     }
+
+    static Reactor Probe(string name, bool tenantTemplate = false) => TestProcessors.Reactor(new EffectHandler(),
+        new InMemoryProjectionCheckpointStore(),
+        tenantTemplate ? EventStreamPattern.ForTenant("events") : EventStreamPattern.ForPattern("acme", "events"),
+        name);
 
     static ReactionExecutionContext Context(Reactor reactor, string realm, string eventId)
     {
@@ -138,10 +143,11 @@ public sealed class ManualEffectIdentityTests
             reactor.EffectIdentity);
     }
 
-    sealed record Triggered : DomainEvent;
+    internal sealed record Triggered : DomainEvent;
 
-    sealed class EffectProbe(string name, bool tenantTemplate = false)
-        : Reactor(new InMemoryProjectionCheckpointStore(),
-            tenantTemplate ? EventStreamPattern.ForTenant("events") : EventStreamPattern.ForPattern("acme", "events"),
-            name);
+    internal sealed class EffectHandler : IReactorHandler<Triggered>
+    {
+        public ValueTask<Result> HandleAsync(IReactorContext<Triggered> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result.Success);
+    }
 }

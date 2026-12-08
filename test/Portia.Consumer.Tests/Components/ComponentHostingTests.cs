@@ -12,7 +12,7 @@ public sealed partial class ComponentHostingTests
     {
         // Arrange
         var services = ConsumerHost.CreateServices();
-        _ = services.AddPortia().AddReactor<FirstReactor>("upgraded-reactor", WorkloadScope.Global).AddWorkers()
+        _ = services.AddPortia().AddReactor<FirstReactor>("upgraded-reactor", FirstReactor.Source).AddWorkers()
             .UseSingleProcessWorkloads();
         await using var provider = ConsumerHost.Build(services);
 
@@ -49,9 +49,9 @@ public sealed partial class ComponentHostingTests
         _ = services.AddSingleton<IDomainEventNotifier>(changes);
         var portia = services.AddPortia();
         _ = (projector
-                ? portia.AddProjector<FirstProjector>("first-projector", WorkloadScope.Global,
+                ? portia.AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source,
                     o => o.PollInterval = TimeSpan.FromDays(1))
-                : portia.AddReactor<FirstReactor>("first-reactor", WorkloadScope.Global,
+                : portia.AddReactor<FirstReactor>("first-reactor", FirstReactor.Source,
                     o => o.PollInterval = TimeSpan.FromDays(1)))
             .AddWorkers().UseSingleProcessWorkloads();
         await using var provider = ConsumerHost.Build(services);
@@ -98,7 +98,7 @@ public sealed partial class ComponentHostingTests
         var services = ConsumerHost.CreateServices();
         _ = services.AddSingleton<TimeProvider>(clock);
         _ = services.AddSingleton<IDomainEventNotifier>(changes);
-        _ = services.AddPortia().AddProjector<FirstProjector>("first-projector", WorkloadScope.Global,
+        _ = services.AddPortia().AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source,
             options =>
             {
                 options.PollInterval = TimeSpan.FromSeconds(1);
@@ -149,7 +149,7 @@ public sealed partial class ComponentHostingTests
         var changes = new Changes { FailSubscriptions = true };
         var services = ConsumerHost.CreateServices();
         _ = services.AddSingleton<IDomainEventNotifier>(changes);
-        _ = services.AddPortia().AddProjector<FirstProjector>("first-projector", WorkloadScope.Global, options =>
+        _ = services.AddPortia().AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source, options =>
         {
             options.FailureAttemptLimit = 1;
             options.PollInterval = TimeSpan.FromMilliseconds(20);
@@ -193,8 +193,8 @@ public sealed partial class ComponentHostingTests
         var services = ConsumerHost.CreateServices();
         _ = services.AddSingleton<IDomainEventNotifier>(changes);
         _ = services.AddSingleton<PatternSequence>();
-        _ = services.AddPortia().AddProjector<ChangingPatternProjector>("ChangingPatternProjector",
-            WorkloadScope.Global, options =>
+        _ = services.AddPortia().AddTestProjector<ChangingPatternProjector>("ChangingPatternProjector",
+            ChangingPatternProjector.Source, options =>
             {
                 options.FailureAttemptLimit = 1;
                 options.PollInterval = TimeSpan.FromDays(1);
@@ -231,7 +231,7 @@ public sealed partial class ComponentHostingTests
         var clock = new ManualClock();
         var services = ConsumerHost.CreateServices();
         _ = services.AddSingleton<TimeProvider>(clock);
-        _ = services.AddPortia().AddProjector<FirstProjector>("first-projector", WorkloadScope.Global,
+        _ = services.AddPortia().AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source,
                 o => o.Processing = new ProjectionRunOptions { RebuildId = rebuildId }).AddWorkers()
             .UseSingleProcessWorkloads();
         await using var provider = ConsumerHost.Build(services);
@@ -279,7 +279,7 @@ public sealed partial class ComponentHostingTests
         _ = services.AddSingleton<TimeProvider>(clock);
         var changes = new Changes();
         _ = services.AddSingleton<IDomainEventNotifier>(changes);
-        _ = services.AddPortia().AddProjector<FirstProjector>("first-projector", WorkloadScope.Global, options =>
+        _ = services.AddPortia().AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source, options =>
         {
             options.FailureAttemptLimit = 2;
             options.PollInterval = TimeSpan.FromSeconds(1);
@@ -320,8 +320,8 @@ public sealed partial class ComponentHostingTests
         _ = services.AddSingleton<IDomainEventReader>(reader);
         var portia = services.AddPortia();
         _ = (projector
-                ? portia.AddProjector<FirstProjector>("first-projector", WorkloadScope.Global)
-                : portia.AddReactor<FirstReactor>("first-reactor", WorkloadScope.Global)).AddWorkers()
+                ? portia.AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source)
+                : portia.AddReactor<FirstReactor>("first-reactor", FirstReactor.Source)).AddWorkers()
             .UseSingleProcessWorkloads();
 
         // Act
@@ -359,8 +359,8 @@ public sealed partial class ComponentHostingTests
         _ = services.AddSingleton<TimeProvider>(clock);
         var portia = services.AddPortia();
         _ = (projector
-                ? portia.AddProjector<FirstProjector>("first-projector", WorkloadScope.Global)
-                : portia.AddReactor<FirstReactor>("first-reactor", WorkloadScope.Global)).AddWorkers()
+                ? portia.AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source)
+                : portia.AddReactor<FirstReactor>("first-reactor", FirstReactor.Source)).AddWorkers()
             .UseSingleProcessWorkloads();
 
         // Act
@@ -408,8 +408,8 @@ public sealed partial class ComponentHostingTests
         _ = services.AddAccounts();
         _ = services.AddReporting();
         _ = services.AddPortia()
-            .AddReactor<FirstReactor>("first-reactor", WorkloadScope.Global)
-            .AddReactor<SecondReactor>("second-reactor", WorkloadScope.Global)
+            .AddReactor<FirstReactor>("first-reactor", FirstReactor.Source)
+            .AddReactor<SecondReactor>("second-reactor", SecondReactor.Source)
             .AddWorkers().UseSingleProcessWorkloads();
         await using var provider = ConsumerHost.Build(services);
         await ConsumerHost.SeedAsync(provider, Uuid.CreateVersion4());
@@ -455,8 +455,8 @@ public sealed partial class ComponentHostingTests
         _ = services.AddAccounts();
         _ = services.AddReporting();
         _ = services.AddPortia()
-            .AddProjector<FirstProjector>("first-projector", WorkloadScope.Global)
-            .AddProjector<SecondProjector>("second-projector", WorkloadScope.Global)
+            .AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source)
+            .AddTestProjector<SecondProjector>("second-projector", SecondProjector.Source)
             .AddWorkers().UseSingleProcessWorkloads();
         await using var provider = ConsumerHost.Build(services);
         await ConsumerHost.SeedAsync(provider, Uuid.CreateVersion4());

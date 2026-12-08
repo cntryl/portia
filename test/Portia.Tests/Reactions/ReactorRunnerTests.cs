@@ -24,7 +24,8 @@ public sealed class ReactorRunnerTests
             Committed(new ValueIncremented(1), id, 3)
         ], TestContext.Current.CancellationToken);
         var repository = new RecordingAggregateRepository();
-        var reactor = new TestReactor(repository);
+        var handler = new TestReactor(repository);
+        var reactor = Host(handler);
         var runner = new ReactorRunner(store);
 
         // Act
@@ -33,7 +34,7 @@ public sealed class ReactorRunnerTests
         // Assert
         var target = Assert.Single(repository.SavedAggregates);
         Assert.Equal(40, target.Value);
-        Assert.Equal(1, reactor.LastIncrementAmount);
+        Assert.Equal(1, handler.LastIncrementAmount);
         Assert.Equal(await store.CursorAfterAsync(reactor.Pattern, 3), checkpoint.Cursor);
     }
 
@@ -44,7 +45,8 @@ public sealed class ReactorRunnerTests
         // Arrange
         var store = new InMemoryEventStore();
         var repository = new RecordingAggregateRepository();
-        var reactor = new TestReactor(repository);
+        var handler = new TestReactor(repository);
+        var reactor = Host(handler);
         var runner = new ReactorRunner(store);
         var other = await StoreValuesAsync(1, 2, 3);
         var checkpoint = new ProjectionCheckpoint(await other.GetTailCursorAsync(reactor.Pattern, TestContext.Current.CancellationToken));
@@ -90,14 +92,15 @@ public sealed class ReactorRunnerTests
     {
         // Arrange
         var runner = new ReactorRunner(await StoreValuesAsync(1));
-        var reactor = new RecordingBatchReactor(new UnconditionalCheckpointStore());
+        var handler = new RecordingBatchReactor();
+        var reactor = TestProcessors.Reactor(handler, new UnconditionalCheckpointStore(), Source, "recording-batch");
 
         // Act
         var failure = await Record.ExceptionAsync(() => runner.RunAsync(reactor, ProjectionCheckpoint.Start,
             ct: TestContext.Current.CancellationToken).AsTask());
 
         // Assert
-        Assert.Empty(reactor.BatchSizes);
+        Assert.Empty(handler.BatchSizes);
         var error = Assert.IsType<InvalidOperationException>(failure);
         Assert.Contains(nameof(IConditionalProjectionCheckpointStore), error.Message, StringComparison.Ordinal);
     }
@@ -121,7 +124,8 @@ public sealed class ReactorRunnerTests
         var runner = new ReactorRunner(new InMemoryEventStore());
 
         // Act
-        var reactor = new TestReactor(new RecordingAggregateRepository());
+        var handler = new TestReactor(new RecordingAggregateRepository());
+        var reactor = Host(handler);
 
         // Assert
         var exception = await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
@@ -143,7 +147,8 @@ public sealed class ReactorRunnerTests
             Committed(new ValueChanged(2), id, 2),
             Committed(new ValueChanged(3), id, 3)
         ], TestContext.Current.CancellationToken);
-        var reactor = new TestReactor(new RecordingAggregateRepository());
+        var handler = new TestReactor(new RecordingAggregateRepository());
+        var reactor = Host(handler);
         var runner = new ReactorRunner(store);
         var options = new ProjectionRunOptions { MaxEventsPerPass = 2 };
 
@@ -164,7 +169,8 @@ public sealed class ReactorRunnerTests
         // Arrange
         var store = await StoreValuesAsync(1, 2, 3);
         var checkpoints = new RecordingCheckpointStore();
-        var reactor = new RecordingBatchReactor(checkpoints);
+        var handler = new RecordingBatchReactor();
+        var reactor = TestProcessors.Reactor(handler, checkpoints, Source, "recording-batch");
         var runner = new ReactorRunner(store);
         var options = new ProjectionRunOptions { MaxBatchSize = 8, MaxEventsPerPass = 2 };
 
@@ -176,8 +182,8 @@ public sealed class ReactorRunnerTests
         // Assert
         Assert.Equal(await store.CursorAfterAsync(reactor.Pattern, 2), first.Cursor);
         Assert.Equal(await store.CursorAfterAsync(reactor.Pattern, 3), second.Cursor);
-        Assert.Equal([2, 1], reactor.BatchSizes);
-        Assert.Equal([1UL, 2UL, 3UL], reactor.AggregateVersions);
+        Assert.Equal([2, 1], handler.BatchSizes);
+        Assert.Equal([1UL, 2UL, 3UL], handler.AggregateVersions);
         Assert.Equal([(await store.CursorAfterAsync(reactor.Pattern, 2)).ToString(), (await store.CursorAfterAsync(reactor.Pattern, 3)).ToString()], checkpoints.SavedCursors);
     }
 
@@ -188,7 +194,8 @@ public sealed class ReactorRunnerTests
         // Arrange
         var store = await StoreValuesAsync(1, 2, 3, 4, 5, 6);
         var checkpoints = new RecordingCheckpointStore();
-        var reactor = new RecordingBatchReactor(checkpoints);
+        var handler = new RecordingBatchReactor();
+        var reactor = TestProcessors.Reactor(handler, checkpoints, Source, "recording-batch");
         var runner = new ReactorRunner(store);
         var options = new ProjectionRunOptions { MaxBatchSize = 3, MaxEventsPerPass = 5 };
 
@@ -200,8 +207,8 @@ public sealed class ReactorRunnerTests
         // Assert
         Assert.Equal(await store.CursorAfterAsync(reactor.Pattern, 5), first.Cursor);
         Assert.Equal(await store.CursorAfterAsync(reactor.Pattern, 6), second.Cursor);
-        Assert.Equal([3, 2, 1], reactor.BatchSizes);
-        Assert.Equal([1UL, 2UL, 3UL, 4UL, 5UL, 6UL], reactor.AggregateVersions);
+        Assert.Equal([3, 2, 1], handler.BatchSizes);
+        Assert.Equal([1UL, 2UL, 3UL, 4UL, 5UL, 6UL], handler.AggregateVersions);
         Assert.Equal([(await store.CursorAfterAsync(reactor.Pattern, 3)).ToString(), (await store.CursorAfterAsync(reactor.Pattern, 5)).ToString(), (await store.CursorAfterAsync(reactor.Pattern, 6)).ToString()], checkpoints.SavedCursors);
     }
 
@@ -217,13 +224,14 @@ public sealed class ReactorRunnerTests
             Committed(new ValueChanged(1), id, 1),
             Committed(new ValueChanged(2), id, 2)
         ], TestContext.Current.CancellationToken);
-        var reactor = new ActorIsolationReactor();
+        var handler = new ActorIsolationReactor();
+        var reactor = TestProcessors.Reactor(handler, new InMemoryProjectionCheckpointStore(), Source, "actor-isolation");
 
         // Act
         _ = await new ReactorRunner(store).RunAsync(reactor, ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal([false, false], reactor.SawMutation);
+        Assert.Equal([false, false], handler.SawMutation);
     }
 
     /// <summary>
@@ -246,7 +254,9 @@ public sealed class ReactorRunnerTests
             Committed(new ValueChanged(2), id, 2),
             Committed(new ValueChanged(3), id, 3)
         ], TestContext.Current.CancellationToken);
-        var reactor = new FlakyOnSecondEventReactor();
+        var handler = new FlakyOnSecondEventReactor();
+        var reactor = TestProcessors.Reactor(handler, new InMemoryProjectionCheckpointStore(),
+            FlakyOnSecondEventReactor.Source, FlakyOnSecondEventReactor.Name);
 
         // Act
         var runner = new ReactorRunner(store);
@@ -258,7 +268,7 @@ public sealed class ReactorRunnerTests
             runner.RunAsync(reactor, ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken).AsTask());
         Assert.IsType<InvalidOperationException>(failure.InnerException);
         Assert.Equal(ProcessorFailureStage.Handling, failure.Stage);
-        Assert.Equal([1], reactor.HandledValues);
+        Assert.Equal([1], handler.HandledValues);
 
         // A caller has nothing but the original (unchanged) checkpoint to retry from — the only
         // option is starting the whole pass over.
@@ -266,7 +276,7 @@ public sealed class ReactorRunnerTests
 
         // Event 1 was handled a second time on retry, even though it succeeded the first time —
         // exactly the "no bound on redone work, side effects may not be idempotent" gap.
-        Assert.Equal([1, 1, 2, 3], reactor.HandledValues);
+        Assert.Equal([1, 1, 2, 3], handler.HandledValues);
         Assert.Equal(await store.CursorAfterAsync(reactor.Pattern, 3), checkpoint.Cursor);
     }
 
@@ -295,7 +305,9 @@ public sealed class ReactorRunnerTests
         var checkpointStore = new InMemoryProjectionCheckpointStore();
 
         // Act
-        var reactor = new FlakyOnThirdEventReactor(checkpointStore);
+        var handler = new FlakyOnThirdEventReactor();
+        var reactor = TestProcessors.Reactor(handler, checkpointStore, FlakyOnThirdEventReactor.Source,
+            FlakyOnThirdEventReactor.Name);
 
         // Assert
         var failure = await Assert.ThrowsAsync<ProcessorFailureException>(() =>
@@ -307,14 +319,14 @@ public sealed class ReactorRunnerTests
         // by the time the second batch's failure propagates.
         var savedAfterFailure = await checkpointStore.LoadAsync(new CheckpointIdentity(reactor.Name, reactor.Pattern), TestContext.Current.CancellationToken);
         Assert.Equal(await store.CursorAfterAsync(reactor.Pattern, 2), savedAfterFailure.Cursor);
-        Assert.Equal([1, 2], reactor.HandledValues);
+        Assert.Equal([1, 2], handler.HandledValues);
 
         // Retrying from the saved checkpoint (not ProjectionCheckpoint.Start) only re-reacts to
         // events 3-4 — events 1-2 are never handled a second time.
         var resumeFrom = await checkpointStore.LoadAsync(new CheckpointIdentity(reactor.Name, reactor.Pattern), TestContext.Current.CancellationToken);
         var finalCheckpoint = await runner.RunAsync(reactor, resumeFrom, 2, TestContext.Current.CancellationToken);
 
-        Assert.Equal([1, 2, 3, 4], reactor.HandledValues);
+        Assert.Equal([1, 2, 3, 4], handler.HandledValues);
         Assert.Equal(await store.CursorAfterAsync(reactor.Pattern, 4), finalCheckpoint.Cursor);
     }
 
@@ -379,16 +391,17 @@ public sealed class ReactorRunnerTests
         }
     }
 
-    sealed class RecordingBatchReactor(IProjectionCheckpointStore checkpoints)
-        : BatchReactor(checkpoints, EventStreamPattern.ForPattern("test", "reactors"))
+    static readonly EventStreamPattern Source = EventStreamPattern.ForPattern("test", "reactors");
+
+    static Reactor Host(TestReactor handler) => TestProcessors.Reactor(handler, new InMemoryProjectionCheckpointStore(),
+        TestReactor.Source, TestReactor.Name);
+
+    internal sealed class RecordingBatchReactor : IBatchReactorHandler<ValueChanged>
     {
         public List<ulong> AggregateVersions { get; } = [];
         public List<int> BatchSizes { get; } = [];
 
-        protected override ValueTask<Result> ReactBatchAsync(
-            IReadOnlyList<IReactorContext> contexts,
-            CancellationToken ct
-        )
+        public ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<ValueChanged>> contexts, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             BatchSizes.Add(contexts.Count);
@@ -397,16 +410,11 @@ public sealed class ReactorRunnerTests
         }
     }
 
-    sealed class ActorIsolationReactor() : Reactor(new InMemoryProjectionCheckpointStore(),
-        EventStreamPattern.ForPattern("test", "reactors"))
+    internal sealed class ActorIsolationReactor : IReactorHandler<ValueChanged>
     {
         public List<bool> SawMutation { get; } = [];
 
-        protected override ValueTask<Result> ReactToEventAsync(
-            DomainEventRecord record,
-            IExecutionContext context,
-            CancellationToken ct
-        )
+        public ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
         {
             var actor = context.Actor;
             SawMutation.Add(actor.HasClaim("mutation", "first"));

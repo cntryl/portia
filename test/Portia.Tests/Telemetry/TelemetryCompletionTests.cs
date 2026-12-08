@@ -468,7 +468,7 @@ public sealed class TelemetryCompletionTests
 
         // Assert
         var failure = await Assert.ThrowsAsync<ProcessorFailureException>(() => runner.RunAsync(
-            new CancelingProjector(), ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken).AsTask());
+            Host(new CancelingProjector(), "canceling-projector"), ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken).AsTask());
         Assert.IsType<OperationCanceledException>(failure.InnerException);
 
         Assert.Equal("fault", measurements.SingleOutcome("portia.processor.batch.duration", "projector"));
@@ -487,7 +487,7 @@ public sealed class TelemetryCompletionTests
 
         // Assert
         var failure = await Assert.ThrowsAsync<ProcessorFailureException>(() => runner.RunAsync(
-            new CancelingReactor(), ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken).AsTask());
+            Host(new CancelingReactor(), "canceling-reactor"), ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken).AsTask());
         Assert.IsType<OperationCanceledException>(failure.InnerException);
 
         Assert.Equal("fault", measurements.SingleOutcome("portia.processor.batch.duration", "reactor"));
@@ -507,8 +507,8 @@ public sealed class TelemetryCompletionTests
         using var measurements = new OutcomeMeasurements();
         var source = await SourceWithOneEventAsync();
         var component = $"telemetry.flaky-{runner}";
-        var projector = new FlakyProjector(component);
-        var reactor = new FlakyReactor(component);
+        var projector = Host(new FlakyProjector(), component);
+        var reactor = Host(new FlakyReactor(), component);
 
         // Act
         Func<Task> pass = runner == "projector"
@@ -772,53 +772,57 @@ public sealed class TelemetryCompletionTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    sealed class CancelingProjector() : Projector(new RecordingProjectionTarget(),
-        EventStreamPattern.ForPattern("test", "telemetry"))
+    static readonly EventStreamPattern TelemetrySource = EventStreamPattern.ForPattern("test", "telemetry");
+
+    static Projector Host(IProjector handler, string name) => handler switch
     {
-        protected override ValueTask<Result> ProjectEventAsync(
-            DomainEventRecord record,
-            IProjectorContext context,
-            CancellationToken ct
-        ) => ValueTask.FromException<Result>(new OperationCanceledException());
+        CancelingProjector canceling => TestProcessors.Projector(canceling, new RecordingProjectionTarget(),
+            TelemetrySource, name),
+        FlakyProjector flaky => TestProcessors.Projector(flaky, new RecordingProjectionTarget(), TelemetrySource,
+            name),
+        _ => throw new ArgumentOutOfRangeException(nameof(handler))
+    };
+
+    static Reactor Host(IReactor handler, string name) => handler switch
+    {
+        CancelingReactor canceling => TestProcessors.Reactor(canceling, new InMemoryProjectionCheckpointStore(),
+            TelemetrySource, name),
+        FlakyReactor flaky => TestProcessors.Reactor(flaky, new InMemoryProjectionCheckpointStore(), TelemetrySource,
+            name),
+        _ => throw new ArgumentOutOfRangeException(nameof(handler))
+    };
+
+    internal sealed class CancelingProjector : IProjectorHandler<ValueChanged>
+    {
+        public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct) =>
+            ValueTask.FromException<Result>(new OperationCanceledException());
     }
 
-    sealed class CancelingReactor() : Reactor(new InMemoryProjectionCheckpointStore(),
-        EventStreamPattern.ForPattern("test", "telemetry"))
+    internal sealed class CancelingReactor : IReactorHandler<ValueChanged>
     {
-        protected override ValueTask<Result> ReactToEventAsync(
-            DomainEventRecord record,
-            IExecutionContext context,
-            CancellationToken ct
-        ) => ValueTask.FromException<Result>(new OperationCanceledException());
+        public ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct) =>
+            ValueTask.FromException<Result>(new OperationCanceledException());
     }
 
     // Fails its first batch and succeeds on every retry, like a transient fault on a poison-free batch.
-    sealed class FlakyProjector(string name) : Projector(new RecordingProjectionTarget(),
-        EventStreamPattern.ForPattern("test", "telemetry"), name)
+    internal sealed class FlakyProjector : IProjectorHandler<ValueChanged>
     {
         int _attempts;
 
-        protected override ValueTask<Result> ProjectEventAsync(
-            DomainEventRecord record,
-            IProjectorContext context,
-            CancellationToken ct
-        ) => ++_attempts == 1
-            ? ValueTask.FromException<Result>(new InvalidOperationException("transient"))
-            : ValueTask.FromResult(Result.Success);
+        public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct) =>
+            ++_attempts == 1
+                ? ValueTask.FromException<Result>(new InvalidOperationException("transient"))
+                : ValueTask.FromResult(Result.Success);
     }
 
-    sealed class FlakyReactor(string name) : Reactor(new InMemoryProjectionCheckpointStore(),
-        EventStreamPattern.ForPattern("test", "telemetry"), name)
+    internal sealed class FlakyReactor : IReactorHandler<ValueChanged>
     {
         int _attempts;
 
-        protected override ValueTask<Result> ReactToEventAsync(
-            DomainEventRecord record,
-            IExecutionContext context,
-            CancellationToken ct
-        ) => ++_attempts == 1
-            ? ValueTask.FromException<Result>(new InvalidOperationException("transient"))
-            : ValueTask.FromResult(Result.Success);
+        public ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct) =>
+            ++_attempts == 1
+                ? ValueTask.FromException<Result>(new InvalidOperationException("transient"))
+                : ValueTask.FromResult(Result.Success);
     }
 
     internal sealed record EarlyStopTelemetryStream : IStreamRequest<int>;

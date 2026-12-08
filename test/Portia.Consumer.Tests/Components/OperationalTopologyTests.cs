@@ -12,8 +12,8 @@ public sealed class OperationalTopologyTests
         var services = new ServiceCollection();
         services.AddContracts();
         services.AddPortia()
-            .AddReactor<FirstReactor>("first", WorkloadScope.Global)
-            .AddReactor<TenantFirstReactor>("tenant", WorkloadScope.PerTenant)
+            .AddReactor<FirstReactor>("first", FirstReactor.Source)
+            .AddReactor<FirstReactor>("tenant", FirstReactor.TenantSource)
             .AddFitz(new Cntryl.Fitz.ClientConfig(new Uri("ws://127.0.0.1:1/ws")), fitz =>
                 fitz.UseOperations("kv://test/state/progress"));
         // These processors have unresolved application dependencies and Fitz is unreachable.

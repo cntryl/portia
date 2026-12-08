@@ -26,9 +26,9 @@ public sealed class ProcessorStatusTests
         var builder = services.AddPortia().RequireAuthorization();
 
         if (reactor)
-            _ = builder.AddReactor<GlobalStatusReactor>(identity.ComponentName, WorkloadScope.Global);
+            _ = builder.AddReactor<GlobalStatusReactor>(identity.ComponentName, GlobalStatusReactor.Source);
         else
-            _ = builder.AddProjector<GlobalStatusProjector>(identity.ComponentName, WorkloadScope.Global);
+            _ = builder.AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>(identity.ComponentName, GlobalStatusProjector.Source);
 
         await using var provider = services.BuildServiceProvider();
 
@@ -65,7 +65,7 @@ public sealed class ProcessorStatusTests
             EventStreamPattern.ForPattern("tenant-b", "events"), "candidate"), "tenant-b-candidate");
         var services = Services(store);
         _ = services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(new TenantId("tenant-a")));
-        _ = services.AddPortia().AddProjector<TenantStatusProjector>(identity.ComponentName, WorkloadScope.PerTenant,
+        _ = services.AddPortia().AddTestProjector<TenantStatusProjector, StatusCheckpointStore>(identity.ComponentName, TenantStatusProjector.TenantSource,
             options => options.Processing = new ProjectionRunOptions { RebuildId = "candidate" });
         await using var provider = services.BuildServiceProvider();
 
@@ -103,9 +103,9 @@ public sealed class ProcessorStatusTests
         var builder = services.AddPortia().RequireAuthorization();
 
         if (reactor)
-            _ = builder.AddReactor<GlobalStatusReactor>(identity.ComponentName, WorkloadScope.Global);
+            _ = builder.AddReactor<GlobalStatusReactor>(identity.ComponentName, GlobalStatusReactor.Source);
         else
-            _ = builder.AddProjector<GlobalStatusProjector>(identity.ComponentName, WorkloadScope.Global);
+            _ = builder.AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>(identity.ComponentName, GlobalStatusProjector.Source);
 
         // Act
 
@@ -133,7 +133,7 @@ public sealed class ProcessorStatusTests
         // Arrange
         var store = new StatusCheckpointStore();
         var services = Services(store);
-        _ = services.AddPortia().AddProjector<GlobalStatusProjector>("projection", WorkloadScope.Global);
+        _ = services.AddPortia().AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>("projection", GlobalStatusProjector.Source);
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
         var authenticated = new ClaimsIdentity(
@@ -164,7 +164,7 @@ public sealed class ProcessorStatusTests
         var progress = new StatusProgressReader();
         var services = Services(store);
         _ = services.AddSingleton<IDomainEventProgressReader>(progress);
-        _ = services.AddPortia().AddProjector<GlobalStatusProjector>("projection", WorkloadScope.Global);
+        _ = services.AddPortia().AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>("projection", GlobalStatusProjector.Source);
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
         var ordinary = new ClaimsIdentity(
@@ -207,7 +207,7 @@ public sealed class ProcessorStatusTests
         _ = services.AddSingleton(store);
         _ = services.AddSingleton<IConfiguration>(Configuration());
         _ = services.AddSingleton<IOperationalAuthorizer, TestOperationalAuthorizer>();
-        _ = services.AddPortia().AddProjector<GlobalStatusProjector>("projection", WorkloadScope.Global);
+        _ = services.AddPortia().AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>("projection", GlobalStatusProjector.Source);
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
         var actor = actorScope is null ? RequestActor.Anonymous : SystemAdminActor(actorScope);
@@ -237,9 +237,9 @@ public sealed class ProcessorStatusTests
         var builder = services.AddPortia().RequireAuthorization();
 
         if (reactor)
-            _ = builder.AddReactor<GlobalStatusReactor>("component", WorkloadScope.Global);
+            _ = builder.AddReactor<GlobalStatusReactor>("component", GlobalStatusReactor.Source);
         else
-            _ = builder.AddProjector<GlobalStatusProjector>("component", WorkloadScope.Global);
+            _ = builder.AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>("component", GlobalStatusProjector.Source);
 
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
@@ -275,7 +275,7 @@ public sealed class ProcessorStatusTests
         var services = Services(store);
         _ = services.AddSingleton<IConfiguration>(Configuration(configuredRole));
         _ = services.AddSingleton<IDomainEventProgressReader>(progress);
-        _ = services.AddPortia().AddProjector<GlobalStatusProjector>("projection", WorkloadScope.Global);
+        _ = services.AddPortia().AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>("projection", GlobalStatusProjector.Source);
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
         // A missing configuration entry may use a host environment fallback. Keep the test actor
@@ -320,8 +320,8 @@ public sealed class ProcessorStatusTests
         var services = Services(store);
         _ = services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(new TenantId("tenant-a")));
         _ = services.AddPortia()
-            .AddProjector<GlobalStatusProjector>("global-projector", WorkloadScope.Global)
-            .AddProjector<TenantStatusProjector>("tenant-projector", WorkloadScope.PerTenant);
+            .AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>("global-projector", GlobalStatusProjector.Source)
+            .AddTestProjector<TenantStatusProjector, StatusCheckpointStore>("tenant-projector", TenantStatusProjector.TenantSource);
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -346,7 +346,7 @@ public sealed class ProcessorStatusTests
         var services = Services(store);
         _ = services.AddSingleton<ITenantDirectory>(directory);
         _ = services.AddSingleton<IDomainEventProgressReader>(new StatusProgressReader());
-        _ = services.AddPortia().AddProjector<TenantStatusProjector>(identity.ComponentName, WorkloadScope.PerTenant);
+        _ = services.AddPortia().AddTestProjector<TenantStatusProjector, StatusCheckpointStore>(identity.ComponentName, TenantStatusProjector.TenantSource);
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -371,7 +371,7 @@ public sealed class ProcessorStatusTests
             "native-progress");
         var services = Services(store);
         _ = services.AddSingleton<IDomainEventProgressReader>(new MismatchedStatusProgressReader());
-        _ = services.AddPortia().AddProjector<GlobalStatusProjector>("projection", WorkloadScope.Global);
+        _ = services.AddPortia().AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>("projection", GlobalStatusProjector.Source);
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -429,8 +429,8 @@ public sealed class ProcessorStatusTests
             _ = services.AddSingleton<IDomainEventProgressReader>(new FailingStatusProgressReader());
 
         _ = reactor
-            ? services.AddPortia().AddReactor<GlobalStatusReactor>(identity.ComponentName, WorkloadScope.Global)
-            : services.AddPortia().AddProjector<GlobalStatusProjector>(identity.ComponentName, WorkloadScope.Global);
+            ? services.AddPortia().AddReactor<GlobalStatusReactor>(identity.ComponentName, GlobalStatusReactor.Source)
+            : services.AddPortia().AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>(identity.ComponentName, GlobalStatusProjector.Source);
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -482,8 +482,8 @@ public sealed class ProcessorStatusTests
         var services = Services(store);
         _ = services.AddSingleton<IOperationalStore>(new StatusJournal(state));
         _ = reactor
-            ? services.AddPortia().AddReactor<GlobalStatusReactor>(identity.ComponentName, WorkloadScope.Global)
-            : services.AddPortia().AddProjector<GlobalStatusProjector>(identity.ComponentName, WorkloadScope.Global);
+            ? services.AddPortia().AddReactor<GlobalStatusReactor>(identity.ComponentName, GlobalStatusReactor.Source)
+            : services.AddPortia().AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>(identity.ComponentName, GlobalStatusProjector.Source);
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -531,8 +531,8 @@ public sealed class ProcessorStatusTests
         }
 
         _ = reactor
-            ? services.AddPortia().AddReactor<GlobalStatusReactor>(identity.ComponentName, WorkloadScope.Global)
-            : services.AddPortia().AddProjector<GlobalStatusProjector>(identity.ComponentName, WorkloadScope.Global);
+            ? services.AddPortia().AddReactor<GlobalStatusReactor>(identity.ComponentName, GlobalStatusReactor.Source)
+            : services.AddPortia().AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>(identity.ComponentName, GlobalStatusProjector.Source);
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -576,8 +576,8 @@ public sealed class ProcessorStatusTests
         }
 
         _ = reactor
-            ? services.AddPortia().AddReactor<GlobalStatusReactor>(identity.ComponentName, WorkloadScope.Global)
-            : services.AddPortia().AddProjector<GlobalStatusProjector>(identity.ComponentName, WorkloadScope.Global);
+            ? services.AddPortia().AddReactor<GlobalStatusReactor>(identity.ComponentName, GlobalStatusReactor.Source)
+            : services.AddPortia().AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>(identity.ComponentName, GlobalStatusProjector.Source);
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -624,8 +624,8 @@ public sealed class ProcessorStatusTests
         var services = Services(store);
         _ = services.AddSingleton<IOperationalStore>(new StatusJournal(state));
         _ = reactor
-            ? services.AddPortia().AddReactor<GlobalStatusReactor>(identity.ComponentName, WorkloadScope.Global)
-            : services.AddPortia().AddProjector<GlobalStatusProjector>(identity.ComponentName, WorkloadScope.Global);
+            ? services.AddPortia().AddReactor<GlobalStatusReactor>(identity.ComponentName, GlobalStatusReactor.Source)
+            : services.AddPortia().AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>(identity.ComponentName, GlobalStatusProjector.Source);
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -655,8 +655,8 @@ public sealed class ProcessorStatusTests
         using var cancellation = new CancellationTokenSource();
         _ = services.AddSingleton<IDomainEventProgressReader>(new FailingStatusProgressReader(cancellation));
         _ = reactor
-            ? services.AddPortia().AddReactor<GlobalStatusReactor>("projection", WorkloadScope.Global)
-            : services.AddPortia().AddProjector<GlobalStatusProjector>("projection", WorkloadScope.Global);
+            ? services.AddPortia().AddReactor<GlobalStatusReactor>("projection", GlobalStatusReactor.Source)
+            : services.AddPortia().AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>("projection", GlobalStatusProjector.Source);
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
 
@@ -688,7 +688,7 @@ public sealed class ProcessorStatusTests
             ? new FailingStatusProgressReader()
             : new StatusProgressReader());
         _ = services.AddSingleton<IOperationalStore>(new UnavailableStatusJournal());
-        _ = services.AddPortia().AddProjector<GlobalStatusProjector>("projection", WorkloadScope.Global);
+        _ = services.AddPortia().AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>("projection", GlobalStatusProjector.Source);
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -730,8 +730,8 @@ public sealed class ProcessorStatusTests
         var services = Services(store);
         _ = services.AddSingleton<IOperationalStore>(new StatusJournal(state));
         _ = reactor
-            ? services.AddPortia().AddReactor<GlobalStatusReactor>(target.Processor, WorkloadScope.Global)
-            : services.AddPortia().AddProjector<GlobalStatusProjector>(target.Processor, WorkloadScope.Global);
+            ? services.AddPortia().AddReactor<GlobalStatusReactor>(target.Processor, GlobalStatusReactor.Source)
+            : services.AddPortia().AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>(target.Processor, GlobalStatusProjector.Source);
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -766,8 +766,8 @@ public sealed class ProcessorStatusTests
             _ = services.AddSingleton<IOperationalStore>(new UnavailableStatusJournal());
 
         _ = reactor
-            ? services.AddPortia().AddReactor<GlobalStatusReactor>("projection", WorkloadScope.Global)
-            : services.AddPortia().AddProjector<GlobalStatusProjector>("projection", WorkloadScope.Global);
+            ? services.AddPortia().AddReactor<GlobalStatusReactor>("projection", GlobalStatusReactor.Source)
+            : services.AddPortia().AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>("projection", GlobalStatusProjector.Source);
         await using var provider = services.BuildServiceProvider();
         Result<ProcessorStatus> status = default;
 
@@ -806,8 +806,8 @@ public sealed class ProcessorStatusTests
         var services = Services(store);
         _ = services.AddSingleton<TimeProvider>(clock);
         _ = reactor
-            ? services.AddPortia().AddReactor<GlobalStatusReactor>("projection", WorkloadScope.Global)
-            : services.AddPortia().AddProjector<GlobalStatusProjector>("projection", WorkloadScope.Global);
+            ? services.AddPortia().AddReactor<GlobalStatusReactor>("projection", GlobalStatusReactor.Source)
+            : services.AddPortia().AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>("projection", GlobalStatusProjector.Source);
         await using var provider = services.BuildServiceProvider();
         var runtime = provider.GetRequiredService<ProcessorRuntimeStatusRegistry>();
         var worker = runtime.Start(new WorkloadIdentity("projection"), 6, clock, TestContext.Current.CancellationToken);
@@ -851,8 +851,8 @@ public sealed class ProcessorStatusTests
         _ = services.AddSingleton<IDomainEventProgressReader>(progress);
         _ = services.AddSingleton<IOperationalStore>(new UnavailableStatusJournal(cancellation));
         _ = reactor
-            ? services.AddPortia().AddReactor<GlobalStatusReactor>("projection", WorkloadScope.Global)
-            : services.AddPortia().AddProjector<GlobalStatusProjector>("projection", WorkloadScope.Global);
+            ? services.AddPortia().AddReactor<GlobalStatusReactor>("projection", GlobalStatusReactor.Source)
+            : services.AddPortia().AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>("projection", GlobalStatusProjector.Source);
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
 
@@ -876,8 +876,8 @@ public sealed class ProcessorStatusTests
         // Arrange
         var services = Services(new StatusCheckpointStore());
         _ = services.AddPortia()
-            .AddProjector<GlobalStatusProjector>("projection", WorkloadScope.Global)
-            .AddReactor<GlobalStatusReactor>("reaction", WorkloadScope.Global);
+            .AddTestProjector<GlobalStatusProjector, StatusCheckpointStore>("projection", GlobalStatusProjector.Source)
+            .AddReactor<GlobalStatusReactor>("reaction", GlobalStatusReactor.Source);
 
         // Act
         using var provider = services.BuildServiceProvider();
@@ -996,19 +996,28 @@ public sealed class ProcessorStatusTests
         }
     }
 
-    sealed class GlobalStatusProjector(StatusCheckpointStore store, WorkloadContext workload)
-        : Projector(store, Pattern(workload));
-
-    sealed class TenantStatusProjector(StatusCheckpointStore store, WorkloadContext workload)
-        : Projector(store, Pattern(workload, true));
-
-    sealed class GlobalStatusReactor(StatusCheckpointStore store, WorkloadContext workload)
-        : Reactor(store, Pattern(workload));
-
-    static EventStreamPattern Pattern(WorkloadContext workload, bool perTenant = false)
+    internal sealed class GlobalStatusProjector : IProjectorHandler<ValueChanged>
     {
-        _ = workload.Identity;
-        return perTenant ? EventStreamPattern.ForTenant("events") : EventStreamPattern.ForPattern("global", "events");
+        public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("global", "events");
+
+        public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result.Success);
+    }
+
+    internal sealed class TenantStatusProjector : IProjectorHandler<ValueChanged>
+    {
+        public static EventStreamPattern TenantSource { get; } = EventStreamPattern.ForTenant("events");
+
+        public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result.Success);
+    }
+
+    internal sealed class GlobalStatusReactor : IReactorHandler<ValueChanged>
+    {
+        public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("global", "events");
+
+        public ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result.Success);
     }
 
     sealed class StatusProgressReader : IDomainEventProgressReader

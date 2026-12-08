@@ -329,11 +329,11 @@ public sealed class RegistrationConflictTests
 
         // Act
         var builder = services.AddPortia()
-            .AddProjector<NamedProjector>("shared", WorkloadScope.Global);
+            .AddTestProjector<WelcomeProjector>("shared", WelcomeProjector.Source);
 
         // Assert
         var error = Assert.Throws<InvalidOperationException>(() =>
-            builder.AddProjector<TestProjector>("shared", WorkloadScope.Global));
+            builder.AddTestProjector<TestProjector>("shared", TestProjector.Source));
 
         Assert.Contains("Conflicting workload registration", error.Message, StringComparison.Ordinal);
         Assert.Contains("shared", error.Message, StringComparison.Ordinal);
@@ -352,8 +352,8 @@ public sealed class RegistrationConflictTests
 
         // Act
         _ = services.AddPortia()
-            .AddProjector<NamedProjector>("first", WorkloadScope.Global)
-            .AddProjector<TestProjector>("second", WorkloadScope.Global);
+            .AddTestProjector<WelcomeProjector>("first", WelcomeProjector.Source)
+            .AddTestProjector<TestProjector>("second", TestProjector.Source);
 
         // Assert
         Assert.Equal(2, services.Count(item => item.ServiceType == typeof(WorkloadRegistration)));
@@ -375,7 +375,7 @@ public sealed class RegistrationConflictTests
 
         // Assert
         var error = Assert.Throws<ArgumentException>(() =>
-            builder.AddProjector<AbstractProjector>("AbstractProjector", WorkloadScope.Global));
+            builder.AddTestProjector<AbstractProjector>("AbstractProjector", AbstractProjector.Source));
 
         Assert.Contains("concrete, closed component type", error.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(services, item => item.ServiceType == typeof(WorkloadRegistration));
@@ -509,8 +509,15 @@ sealed class RepeatedProjector(InMemoryProjectionStore store) : IProjectorHandle
 }
 
 // A projector that cannot be constructed, used only to be refused.
-abstract class AbstractProjector(IProjectionStore target)
-    : Projector(target, EventStreamPattern.ForPattern("test", "abstract"), "abstract-projector");
+abstract class AbstractProjector(IProjectionStore target) : IProjectorHandler<RepeatedEvent>
+{
+    public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("test", "abstract");
+
+    public IProjectionStore Target { get; } = target;
+
+    public ValueTask<Result> HandleAsync(IProjectorContext<RepeatedEvent> context, CancellationToken ct) =>
+        ValueTask.FromResult(Result.Success);
+}
 
 // A second handler for the same request, used only to collide with the first.
 sealed class SecondUniversalActionHandler : IRequestHandler<UniversalAction>

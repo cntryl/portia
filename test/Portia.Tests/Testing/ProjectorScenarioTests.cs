@@ -21,8 +21,9 @@ public sealed class ProjectorScenarioTests
         // Act
         await scenario.RunAsync<WelcomeProjector>(builder =>
         {
-            _ = builder.Services.AddScoped(_ => new WelcomeProjector(users, store, pattern));
-            _ = builder.AddProjector<WelcomeProjector>("welcome", WorkloadScope.Global,
+            _ = builder.Services.AddSingleton<IProjectionStore>(store);
+            _ = builder.Services.AddScoped(_ => new WelcomeProjector(users));
+            _ = builder.AddTestProjector<WelcomeProjector>("welcome", WelcomeProjector.Source,
                 options => options.Processing = new ProjectionRunOptions { Version = 1 });
         }, ct);
 
@@ -49,8 +50,9 @@ public sealed class ProjectorScenarioTests
         // Act
         await scenario.RunAsync<WelcomeProjector>(builder =>
         {
-            _ = builder.Services.AddScoped(_ => new WelcomeProjector(users, store, pattern));
-            _ = builder.AddProjector<WelcomeProjector>(name, WorkloadScope.PerTenant);
+            _ = builder.Services.AddSingleton<IProjectionStore>(store);
+            _ = builder.Services.AddScoped(_ => new WelcomeProjector(users));
+            _ = builder.AddTestProjector<WelcomeProjector>(name, WelcomeProjector.TenantSource);
         }, ct);
 
         // Assert
@@ -70,8 +72,9 @@ public sealed class ProjectorScenarioTests
         var user = Uuid.CreateVersion4();
         void Configure(PortiaBuilder builder)
         {
-            _ = builder.Services.AddScoped(_ => new WelcomeProjector(users, new InMemoryProjectionStore()));
-            _ = builder.AddProjector<WelcomeProjector>("welcome", WorkloadScope.Global);
+            _ = builder.Services.AddSingleton<IProjectionStore>(new InMemoryProjectionStore());
+            _ = builder.Services.AddScoped(_ => new WelcomeProjector(users));
+            _ = builder.AddTestProjector<WelcomeProjector>("welcome", WelcomeProjector.Source);
         }
 
         var scenario = new ProjectorScenario().Given(new UserCreated(user));
@@ -95,8 +98,9 @@ public sealed class ProjectorScenarioTests
         var scenario = new ProjectorScenario().Given(new UserCreated(user));
         void Configure(PortiaBuilder builder)
         {
-            _ = builder.Services.AddScoped(_ => new WelcomeProjector(seen, scenario.Store));
-            _ = builder.AddProjector<WelcomeProjector>("welcome", WorkloadScope.Global);
+            _ = builder.Services.AddSingleton<IProjectionStore>(scenario.Store);
+            _ = builder.Services.AddScoped(_ => new WelcomeProjector(seen));
+            _ = builder.AddTestProjector<WelcomeProjector>("welcome", WelcomeProjector.Source);
         }
 
         var canceled = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeProjector>(Configure, new CancellationToken(true)));
@@ -170,8 +174,9 @@ public sealed class ProjectorScenarioTests
         var ct = TestContext.Current.CancellationToken;
         static void Configure(PortiaBuilder builder)
         {
-            _ = builder.Services.AddScoped(_ => new WelcomeProjector([], new InMemoryProjectionStore()));
-            _ = builder.AddProjector<WelcomeProjector>("welcome", WorkloadScope.Global);
+            _ = builder.Services.AddSingleton<IProjectionStore>(new InMemoryProjectionStore());
+            _ = builder.Services.AddScoped(_ => new WelcomeProjector([]));
+            _ = builder.AddTestProjector<WelcomeProjector>("welcome", WelcomeProjector.Source);
         }
 
         var scenario = new ProjectorScenario().Given(new UserCreated(Uuid.CreateVersion4()));
@@ -199,8 +204,9 @@ public sealed class ProjectorScenarioTests
         var users = new List<Uuid>();
         void Configure(PortiaBuilder builder)
         {
-            _ = builder.Services.AddScoped(_ => new WelcomeProjector(users, store, pattern));
-            _ = builder.AddProjector<WelcomeProjector>(identity.ComponentName, WorkloadScope.Global);
+            _ = builder.Services.AddSingleton<IProjectionStore>(store);
+            _ = builder.Services.AddScoped(_ => new WelcomeProjector(users));
+            _ = builder.AddTestProjector<WelcomeProjector>(identity.ComponentName, WelcomeProjector.Source);
         }
 
         var scenario = new ProjectorScenario().Given(new UserCreated(Uuid.CreateVersion4()));
@@ -225,7 +231,8 @@ public sealed class ProjectorScenarioTests
         var b1 = new UserCreated(Uuid.CreateVersion4());
         var scenario = new ProjectorScenario().Given(a, a1).Given(b, b1).Given(a, a2);
         var seen = new List<Uuid>();
-        var projector = new WelcomeProjector(seen, scenario.Store);
+        var handler = new WelcomeProjector(seen);
+        var projector = WelcomeProjector.Create(handler, scenario.Store);
 
         // Act
         await scenario.RunAsync(projector, TestContext.Current.CancellationToken);
@@ -246,7 +253,8 @@ public sealed class ProjectorScenarioTests
         var ids = Enumerable.Range(0, count).Select(_ => Uuid.CreateVersion4()).ToArray();
         var scenario = new ProjectorScenario().Given(ids.Select(id => (DomainEvent)new UserCreated(id)).ToArray());
         var users = new List<Uuid>();
-        var projector = new WelcomeProjector(users, scenario.Store);
+        var handler = new WelcomeProjector(users);
+        var projector = WelcomeProjector.Create(handler, scenario.Store);
 
         // Act
         await scenario.RunAsync(projector, TestContext.Current.CancellationToken);
@@ -269,7 +277,7 @@ public sealed class ProjectorScenarioTests
         var scenario = new ProjectorScenario().Given(new UserCreated(first), new UserCreated(second));
 
         // Act
-        await scenario.RunAsync(new WelcomeProjector(users, scenario.Store), TestContext.Current.CancellationToken);
+        await scenario.RunAsync(WelcomeProjector.Create(new WelcomeProjector(users), scenario.Store), TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal([first, second], users);
@@ -283,9 +291,9 @@ public sealed class ProjectorScenarioTests
         var users = new List<Uuid>();
         void Configure(PortiaBuilder builder)
         {
-            _ = builder.Services.AddScoped(_ => new WelcomeProjector(
-                users, new InMemoryProjectionStore(), EventStreamPattern.ForTenant("users")));
-            _ = builder.AddProjector<WelcomeProjector>("welcome", WorkloadScope.PerTenant);
+            _ = builder.Services.AddSingleton<IProjectionStore>(new InMemoryProjectionStore());
+            _ = builder.Services.AddScoped(_ => new WelcomeProjector(users));
+            _ = builder.AddTestProjector<WelcomeProjector>("welcome", WelcomeProjector.TenantSource);
         }
 
         var scenario = new ProjectorScenario().Given(new UserCreated(Uuid.CreateVersion4()));
@@ -307,7 +315,8 @@ public sealed class ProjectorScenarioTests
         var tenant = new TenantId(Uuid.CreateVersion4().ToString());
         var users = new List<Uuid>();
         var scenario = new ProjectorScenario(tenant).Given(new UserCreated(Uuid.CreateVersion4()));
-        var projector = new WelcomeProjector(users, scenario.Store, EventStreamPattern.ForTenant("users"));
+        var handler = new WelcomeProjector(users);
+        var projector = WelcomeProjector.Create(handler, scenario.Store, EventStreamPattern.ForTenant("users"));
 
         // Act
         await scenario.RunAsync(projector, TestContext.Current.CancellationToken);
@@ -330,14 +339,15 @@ public sealed class ProjectorScenarioTests
             .Given("owner-a.record-1", new UserCreated(first))
             .Given("owner-b.record-2", new UserCreated(second))
             .Given("owner-a.record-1", new UserCreated(third));
-        var projector = new WelcomeProjector(users, scenario.Store);
+        var handler = new WelcomeProjector(users);
+        var projector = WelcomeProjector.Create(handler, scenario.Store);
 
         // Act
         await scenario.RunAsync(projector, TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal([first, second, third], users);
-        Assert.Equal(["owner-a.record-1", "owner-b.record-2", "owner-a.record-1"], projector.StreamResources);
+        Assert.Equal(["owner-a.record-1", "owner-b.record-2", "owner-a.record-1"], handler.StreamResources);
     }
 
     /// <summary>Bare events on a chosen resource form that stream's own aggregate, numbered from one.</summary>
@@ -352,7 +362,7 @@ public sealed class ProjectorScenarioTests
         var scenario = new ProjectorScenario().Given("a", a1).Given("b", b1).Given("a", a2).Given(bare);
 
         // Act
-        await scenario.RunAsync(new WelcomeProjector([], scenario.Store), TestContext.Current.CancellationToken);
+        await scenario.RunAsync(WelcomeProjector.Create(new WelcomeProjector([]), scenario.Store), TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal([1UL, 1UL, 2UL, 1UL],
@@ -370,7 +380,8 @@ public sealed class ProjectorScenarioTests
     {
         // Arrange
         var scenario = new ProjectorScenario().Given("other", new UserCreated(Uuid.CreateVersion4()));
-        var projector = new WelcomeProjector([], scenario.Store, EventStreamPattern.ForPattern("test", "users", "one"));
+        var handler = new WelcomeProjector([]);
+        var projector = WelcomeProjector.Create(handler, scenario.Store, EventStreamPattern.ForPattern("test", "users", "one"));
 
         // Act
         var exception = await Record.ExceptionAsync(() => scenario.RunAsync(projector, TestContext.Current.CancellationToken));

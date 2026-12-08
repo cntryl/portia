@@ -24,11 +24,11 @@ public sealed class MixedWorkloadTests
         _ = builder.Services.AddSingleton<IWorkloadCoordinator>(coordinator);
         _ = builder.Services.AddSingleton<ITenantDirectory>(tenants);
         _ = builder.Services.AddPortia()
-            .AddProjector<TenantFirstProjector>("accounts", WorkloadScope.PerTenant,
+            .AddTestProjector<FirstProjector>("accounts", FirstProjector.TenantSource,
                 o => { o.PollInterval = TimeSpan.FromMilliseconds(10); })
-            .AddProjector<SecondProjector>("summary", WorkloadScope.Global,
+            .AddTestProjector<SecondProjector>("summary", SecondProjector.Source,
                 o => { o.PollInterval = TimeSpan.FromMilliseconds(10); })
-            .AddReactor<TenantFirstReactor>("reaction", WorkloadScope.PerTenant,
+            .AddReactor<FirstReactor>("reaction", FirstReactor.TenantSource,
                 o => { o.PollInterval = TimeSpan.FromMilliseconds(10); })
             .AddWorkers();
         using var host = builder.Build();

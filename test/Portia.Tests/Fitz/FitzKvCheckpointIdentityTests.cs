@@ -43,18 +43,14 @@ public sealed class FitzKvCheckpointIdentityTests
         var componentName = Record.Exception(() => new CheckpointIdentity("orders\0other", pattern));
         var rebuildId = Record.Exception(() => new CheckpointIdentity("orders", pattern, "part\0v2"));
         var workload = Record.Exception(() => new WorkloadIdentity("orders\0other"));
-        var projector = Record.Exception(() => new NamedProjector("orders\0other"));
-        var reactor = Record.Exception(() => new NamedReactor("orders\0other"));
         var runOptions = Record.Exception(() => new ProjectionRunOptions { RebuildId = "part\0v2" }.Validate());
         var registration = Record.Exception(() => new ServiceCollection().AddPortia()
-            .AddProjector<TestProjector>("orders\0other", WorkloadScope.Global));
+            .AddTestProjector<TestProjector>("orders\0other", TestProjector.Source));
 
         // Assert
         Assert.Equal("componentName", Assert.IsType<ArgumentException>(componentName).ParamName);
         Assert.Equal("rebuildId", Assert.IsType<ArgumentException>(rebuildId).ParamName);
         _ = Assert.IsType<ArgumentException>(workload);
-        _ = Assert.IsType<ArgumentException>(projector);
-        _ = Assert.IsType<ArgumentException>(reactor);
         _ = Assert.IsType<ArgumentException>(runOptions);
         _ = Assert.IsType<ArgumentException>(registration);
     }
@@ -110,8 +106,6 @@ public sealed class FitzKvCheckpointIdentityTests
         _ = Assert.Throws<ArgumentException>(() => EventStreamPattern.ForPattern("tenant", "events", invalid));
         _ = Assert.Throws<ArgumentException>(() => new EventStreamAddress("tenant", "events", invalid));
         _ = Assert.Throws<ArgumentException>(() => new WorkloadIdentity(invalid));
-        _ = Assert.Throws<ArgumentException>(() => new NamedProjector(invalid));
-        _ = Assert.Throws<ArgumentException>(() => new NamedReactor(invalid));
         _ = Assert.Throws<ArgumentException>(() => new TenantId(invalid));
         Assert.False(TenantId.TryParse(invalid, null, out _));
     }
@@ -202,10 +196,4 @@ public sealed class FitzKvCheckpointIdentityTests
             await using var transaction = await BeginReadAsync(realm);
         }
     }
-
-    sealed class NamedProjector(string name)
-        : Projector(new RecordingProjectionTarget(), EventStreamPattern.ForPattern("tenant"), name);
-
-    sealed class NamedReactor(string name)
-        : Reactor(new InMemoryProjectionCheckpointStore(), EventStreamPattern.ForPattern("tenant"), name);
 }

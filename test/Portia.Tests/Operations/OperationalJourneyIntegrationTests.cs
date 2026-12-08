@@ -127,9 +127,9 @@ public sealed partial class OperationalJourneyIntegrationTests(FitzBrokerFixture
         services.AddPortia().AddFitz(client, fitz => fitz.DisableRequestWorkers()
                 .UseFleet(new FleetRunOptions
                 { MembershipSelector = $"lease://{control.Pattern.Realm}/portia-members/*" }).UseOperations(route))
-            .AddReactor<JourneyReactor>("journey", WorkloadScope.Global,
+            .AddReactor<JourneyReactor>("journey", control.Pattern,
                 options => options.PollInterval = TimeSpan.FromMilliseconds(10))
-            .AddReactor<IndependentReactor>("independent", WorkloadScope.Global,
+            .AddReactor<IndependentReactor>("independent", control.Pattern,
                 options => options.PollInterval = TimeSpan.FromMilliseconds(10))
             .AddWorkers();
         return services;
@@ -167,11 +167,7 @@ public sealed partial class OperationalJourneyIntegrationTests(FitzBrokerFixture
             new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    internal sealed partial class JourneyReactor(
-        IProjectionCheckpointStore checkpoints,
-        IEventStore events,
-        JourneyControl control)
-        : BatchReactor(checkpoints, control.Pattern), IReactorHandler<ValueChanged>
+    internal sealed class JourneyReactor(IEventStore events, JourneyControl control) : IReactorHandler<ValueChanged>
     {
         public async ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
         {
@@ -207,8 +203,7 @@ public sealed partial class OperationalJourneyIntegrationTests(FitzBrokerFixture
         }
     }
 
-    internal sealed partial class IndependentReactor(IProjectionCheckpointStore checkpoints, JourneyControl control)
-        : Reactor(checkpoints, control.Pattern), IReactorHandler<ValueChanged>
+    internal sealed class IndependentReactor(JourneyControl control) : IReactorHandler<ValueChanged>
     {
         public ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
         {

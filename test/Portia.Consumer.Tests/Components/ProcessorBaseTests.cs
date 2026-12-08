@@ -56,7 +56,7 @@ public sealed class ProcessorBaseTests
         var services = new ServiceCollection();
         _ = services.AddScoped<Repository>();
         _ = services.AddSingleton<IDomainEventReader, InMemoryEventStore>();
-        _ = services.AddPortia().AddProjector<BatchAccounts>("BatchAccounts", WorkloadScope.Global);
+        _ = services.AddPortia().AddTestProjector<BatchAccounts>("BatchAccounts", BatchAccounts.Source);
         using var provider = services.BuildServiceProvider(new ServiceProviderOptions
         { ValidateScopes = true, ValidateOnBuild = true });
 

@@ -46,8 +46,8 @@ public sealed class TenantFreeMessageTests
     public void ShouldOmitTenantGivenReactorRebound()
     {
         // Arrange
-        var reactor = new TestReactor(new RecordingAggregateRepository(),
-            pattern: EventStreamPattern.ForTenant("reactors"));
+        var reactor = TestReactor.Create(new TestReactor(new RecordingAggregateRepository()),
+            source: EventStreamPattern.ForTenant("reactors"));
 
         // Act
         reactor.BindWorkload(new WorkloadIdentity("test-reactor", new TenantId(Tenant)), null);
@@ -66,7 +66,7 @@ public sealed class TenantFreeMessageTests
     public void ShouldOmitTenantGivenProjectorRebound()
     {
         // Arrange
-        var projector = new TestProjector(new RecordingProjectionTarget(), EventStreamPattern.ForTenant("orders"));
+        var projector = TestProjector.Create(new RecordingProjectionTarget(), EventStreamPattern.ForTenant("orders"));
 
         // Act
         projector.BindWorkload(new WorkloadIdentity("orders", new TenantId(Tenant)), null);

@@ -126,6 +126,7 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
             _ = services.AddSingleton<IEventStore>(events);
             _ = services.AddSingleton(control);
             _ = services.AddSingleton(store);
+            _ = services.AddSingleton<IProjectionCheckpointStore>(store);
             _ = services.AddSingleton<IRequestActorValidator, StatusActorValidator>();
 
             if (operationalPolicy)
@@ -139,9 +140,9 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
                     if (reader)
                         _ = fitz.AddProcessorStatusReader();
                 })
-                .AddProjector<StatusProjector>(StatusControl.ProjectorName, WorkloadScope.Global,
+                .AddTestProjector<StatusProjector, StatusStore>(StatusControl.ProjectorName, StatusProjector.Source,
                     options => options.PollInterval = TimeSpan.FromMilliseconds(10))
-                .AddReactor<StatusReactor>(StatusControl.ReactorName, WorkloadScope.Global,
+                .AddReactor<StatusReactor>(StatusControl.ReactorName, StatusReactor.Source,
                     options => options.PollInterval = TimeSpan.FromMilliseconds(10));
 
             if (!reader)
@@ -163,12 +164,13 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
         _ = services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?> { ["PORTIA_SYSTEM_ADMIN_ROLE"] = "platform-operators" }).Build());
         _ = services.AddSingleton<StatusStore>();
+        _ = services.AddSingleton<IProjectionCheckpointStore>(sp => sp.GetRequiredService<StatusStore>());
         _ = services.AddSingleton<StatusControl>();
         _ = services.AddSingleton<IRequestActorValidator, StatusActorValidator>();
         _ = services.AddSingleton<IDomainEventProgressReader, WaitingStatusProbe>();
         _ = services.AddPortia()
             .AddFitz(connection, fitz => fitz.DisableRequestWorkers().UseProcessorStatusRpc(application))
-            .AddProjector<StatusProjector>(StatusControl.ProjectorName, WorkloadScope.Global);
+            .AddTestProjector<StatusProjector, StatusStore>(StatusControl.ProjectorName, StatusProjector.Source);
         await using var provider = services.BuildServiceProvider();
         await using var endpoint = await provider.GetRequiredService<IProcessorStatusRpcRegistrar>()
             .RegisterAsync(new WorkloadIdentity(StatusControl.ProjectorName), ct);
@@ -244,7 +246,7 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
         }
     }
 
-    sealed class StatusControl
+    internal sealed class StatusControl
     {
         internal const string ProjectorName = "balances / \u03b1";
         internal const string ReactorName = "receipt delivery";
@@ -256,14 +258,11 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
         internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    sealed class StatusProjector(StatusStore store, StatusControl control)
-        : Projector(store, EventStreamPattern.ForPattern("status-source", "events"))
+    internal sealed class StatusProjector(StatusControl control) : IProjectorHandler<ValueChanged>
     {
-        protected override async ValueTask<Result> ProjectEventAsync(
-            DomainEventRecord record,
-            IProjectorContext context,
-            CancellationToken ct
-        )
+        public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("status-source", "events");
+
+        public async ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)
         {
             control.ProjectorEntered.TrySetResult();
             await control.Release.Task.WaitAsync(ct);
@@ -271,14 +270,11 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
         }
     }
 
-    sealed class StatusReactor(StatusStore store, StatusControl control)
-        : Reactor(store, EventStreamPattern.ForPattern("status-source", "events"))
+    internal sealed class StatusReactor(StatusControl control) : IReactorHandler<ValueChanged>
     {
-        protected override async ValueTask<Result> ReactToEventAsync(
-            DomainEventRecord record,
-            IExecutionContext context,
-            CancellationToken ct
-        )
+        public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("status-source", "events");
+
+        public async ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
         {
             control.ReactorEntered.TrySetResult();
             await control.Release.Task.WaitAsync(ct);

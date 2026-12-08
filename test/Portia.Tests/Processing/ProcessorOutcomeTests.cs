@@ -1,9 +1,8 @@
 using System.Runtime.CompilerServices;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using static Cntryl.Portia.Consumer.ProcessorOutcomeFixture;
+using static Cntryl.Portia.ProcessorOutcomeFixture;
 
-namespace Cntryl.Portia.Consumer;
+namespace Cntryl.Portia;
 
 public sealed partial class ProcessorOutcomeTests
 {
@@ -209,15 +208,16 @@ public sealed partial class ProcessorOutcomeTests
         // Arrange
         var events = await SeedAsync();
         var state = new State { Projection = projection, Error = RequestError.Conflict("unavailable", transient) };
-        var clock = new ManualClock();
+        var clock = new ManualTestClock();
         var services = new ServiceCollection();
         services.AddSingleton(state);
+        services.AddSingleton<IProjectionCheckpointStore>(state);
         services.AddSingleton<TimeProvider>(clock);
         services.AddSingleton<IDomainEventReader>(events);
         var portia = services.AddPortia();
         _ = (projection
-                ? portia.AddProjector<GroupedProjection>("outcomes", WorkloadScope.Global)
-                : portia.AddReactor<GroupedReaction>("outcomes", WorkloadScope.Global))
+                ? portia.AddTestProjector<GroupedProjection, ProcessorOutcomeFixture.State>("outcomes", GroupedProjection.Source)
+                : portia.AddReactor<GroupedReaction>("outcomes", GroupedReaction.Source))
             .AddWorkers().UseSingleProcessWorkloads();
 
         // Act
@@ -295,16 +295,17 @@ public sealed partial class ProcessorOutcomeTests
                 : new NotSupportedException("unsupported operation")
         };
         var state = new State { Projection = projection, Exception = original };
-        var clock = new ManualClock();
+        var clock = new ManualTestClock();
         var services = new ServiceCollection();
         services.AddSingleton(state);
+        services.AddSingleton<IProjectionCheckpointStore>(state);
         services.AddSingleton<TimeProvider>(clock);
         services.AddSingleton<IDomainEventReader>(await SeedAsync());
         var portia = services.AddPortia();
         _ = (projection
-                ? portia.AddProjector<GroupedProjection>("outcomes", WorkloadScope.Global,
+                ? portia.AddTestProjector<GroupedProjection, ProcessorOutcomeFixture.State>("outcomes", GroupedProjection.Source,
                     options => options.FailureAttemptLimit = 2)
-                : portia.AddReactor<GroupedReaction>("outcomes", WorkloadScope.Global,
+                : portia.AddReactor<GroupedReaction>("outcomes", GroupedReaction.Source,
                     options => options.FailureAttemptLimit = 2))
             .AddWorkers().UseSingleProcessWorkloads();
 
@@ -365,7 +366,7 @@ public sealed partial class ProcessorOutcomeTests
         var state = new State();
 
         // Act
-        _ = await new ProjectorRunner(await SeedAsync()).RunAsync(new GroupedProjection(state),
+        _ = await new ProjectorRunner(await SeedAsync()).RunAsync(Projector(new GroupedProjection(state), state),
             ProjectionCheckpoint.Start, new ProjectionRunOptions { MaxBatchSize = 2, RebuildId = "candidate" }, TestContext.Current.CancellationToken);
 
         // Assert
@@ -449,12 +450,9 @@ public sealed partial class ProcessorOutcomeTests
 
         if (projection)
         {
-            Projector component = mode switch
-            {
-                0 => new SingleProjection(state),
-                1 => new GroupedProjection(state),
-                _ => new BulkProjection(state)
-            };
+            var component = mode == 2
+                ? Projector(new BulkProjection(state), state)
+                : Projector(new GroupedProjection(state), state);
             _ = await new ProjectorRunner(source).RunAsync(component, state.Checkpoint);
         }
         else if (mode == 2)
@@ -469,12 +467,15 @@ public sealed partial class ProcessorOutcomeTests
         }
         else
         {
-            Reactor component = mode == 0 ? new SingleReaction(state) : new GroupedReaction(state);
+            var component = TestProcessors.Reactor(new GroupedReaction(state), state, Source, "outcomes");
             _ = await new ReactorRunner(source).RunAsync(component, state.Checkpoint);
         }
     }
 
     static readonly EventStreamPattern Source = EventStreamPattern.ForPattern("outcome-source");
+
+    static Projector Projector<T>(T handler, State state) where T : class, IProjector =>
+        TestProcessors.Projector(handler, state, Source, "outcomes");
 
     static async Task<InMemoryEventStore> SeedAsync()
     {

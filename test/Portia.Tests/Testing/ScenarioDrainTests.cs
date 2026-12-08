@@ -21,9 +21,9 @@ public sealed class ScenarioDrainTests
 
         // Act
         if (reaction)
-            await new ReactorScenario().Given(events).RunAsync(new DrainReactor(new InMemoryProjectionCheckpointStore(), seen), ct);
+            await new ReactorScenario().Given(events).RunAsync(DrainReactor.Create(new InMemoryProjectionCheckpointStore(), seen), ct);
         else
-            await new ProjectorScenario().Given(events).RunAsync(new DrainProjector(new InMemoryProjectionStore(), seen), ct);
+            await new ProjectorScenario().Given(events).RunAsync(DrainProjector.Create(new InMemoryProjectionStore(), seen), ct);
 
         // Assert
         Assert.Equal(expected, seen);
@@ -42,8 +42,8 @@ public sealed class ScenarioDrainTests
         var seen = new List<Uuid>();
         var checkpoints = new InMemoryProjectionCheckpointStore();
         var projections = new InMemoryProjectionStore();
-        var reactor = new DrainReactor(checkpoints, seen, failure);
-        var projector = new DrainProjector(projections, seen, failure);
+        var reactor = DrainReactor.Create(checkpoints, seen, failure);
+        var projector = DrainProjector.Create(projections, seen, failure);
 
         // Act
         var error = await Record.ExceptionAsync(() => reaction
@@ -73,8 +73,8 @@ public sealed class ScenarioDrainTests
         var checkpoints = new CancelAfterPassCheckpointStore(new InMemoryProjectionCheckpointStore(),
             cancellation, () => seen.Count == 4096);
         var projections = new CancelAfterPassStore(new InMemoryProjectionStore(), cancellation, () => seen.Count == 4096);
-        var reactor = new DrainReactor(checkpoints, seen);
-        var projector = new DrainProjector(projections, seen);
+        var reactor = DrainReactor.Create(checkpoints, seen);
+        var projector = DrainProjector.Create(projections, seen);
 
         // Act
         var error = await Record.ExceptionAsync(() => reaction
@@ -137,8 +137,8 @@ public sealed class ScenarioDrainTests
         var seen = new List<Uuid>();
         var checkpoints = new InMemoryProjectionCheckpointStore();
         var projections = new InMemoryProjectionStore();
-        var reactor = new DrainReactor(checkpoints, seen, cancellation: cancellation);
-        var projector = new DrainProjector(projections, seen, cancellation: cancellation);
+        var reactor = DrainReactor.Create(checkpoints, seen, cancellation: cancellation);
+        var projector = DrainProjector.Create(projections, seen, cancellation: cancellation);
 
         // Act
         var error = await Record.ExceptionAsync(() => reaction
@@ -154,48 +154,47 @@ public sealed class ScenarioDrainTests
         Assert.Equal(300, seen.Count);
     }
 
-    sealed class DrainProjector(
-        IProjectionStore store,
-        List<Uuid> seen,
-        Exception? failure = null,
-        CancellationTokenSource? cancellation = null)
-        : BatchProjector(store, EventStreamPattern.ForPattern("test", "users"))
+    internal sealed class DrainProjector(List<Uuid> seen, Exception? failure, CancellationTokenSource? cancellation)
+        : IProjectorHandler<UserCreated>
     {
-        protected override ValueTask<Result> ProjectBatchAsync(
-            IReadOnlyList<DomainEventRecord> records,
-            IProjectorContext context,
-            CancellationToken ct
-        )
+        static readonly EventStreamPattern Source = EventStreamPattern.ForPattern("test", "users");
+
+        public static Projector Create(
+            IProjectionStore store,
+            List<Uuid> seen,
+            Exception? failure = null,
+            CancellationTokenSource? cancellation = null
+        ) => TestProcessors.Projector(DrainProjector.Create(seen, failure, cancellation), store, Source, "drain-projector");
+
+        public ValueTask<Result> HandleAsync(IProjectorContext<UserCreated> context, CancellationToken ct)
         {
-            foreach (var record in records)
-            {
-                ct.ThrowIfCancellationRequested();
+            ct.ThrowIfCancellationRequested();
 
-                if (seen.Count == 4096 && failure is not null)
-                    throw failure;
+            if (seen.Count == 4096 && failure is not null)
+                throw failure;
 
-                if (record.Event is UserCreated ev)
-                    seen.Add(ev.UserId);
+            seen.Add(context.Trigger.UserId);
 
-                if (seen.Count == 300)
-                    cancellation?.Cancel();
-            }
+            if (seen.Count == 300)
+                cancellation?.Cancel();
 
             return ValueTask.FromResult(Result.Success);
         }
     }
 
-    sealed class DrainReactor(
-        IProjectionCheckpointStore store,
-        List<Uuid> seen,
-        Exception? failure = null,
-        CancellationTokenSource? cancellation = null)
-        : BatchReactor(store, EventStreamPattern.ForPattern("test", "users"))
+    internal sealed class DrainReactor(List<Uuid> seen, Exception? failure, CancellationTokenSource? cancellation)
+        : IBatchReactorHandler<UserCreated>
     {
-        protected override ValueTask<Result> ReactBatchAsync(
-            IReadOnlyList<IReactorContext> contexts,
-            CancellationToken ct
-        )
+        static readonly EventStreamPattern Source = EventStreamPattern.ForPattern("test", "users");
+
+        public static Reactor Create(
+            IProjectionCheckpointStore store,
+            List<Uuid> seen,
+            Exception? failure = null,
+            CancellationTokenSource? cancellation = null
+        ) => TestProcessors.Reactor(DrainReactor.Create(seen, failure, cancellation), store, Source, "drain-reactor");
+
+        public ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<UserCreated>> contexts, CancellationToken ct)
         {
             foreach (var context in contexts)
             {
@@ -204,8 +203,7 @@ public sealed class ScenarioDrainTests
                 if (seen.Count == 4096 && failure is not null)
                     throw failure;
 
-                if (context.Source.Event is UserCreated ev)
-                    seen.Add(ev.UserId);
+                seen.Add(context.Trigger.UserId);
 
                 if (seen.Count == 300)
                     cancellation?.Cancel();

@@ -92,7 +92,8 @@ public sealed class FitzKvDirectoryProjectionTests(FitzBrokerFixture broker)
         _ = services.AddSingleton<IDomainEventReader>(events);
         _ = services.AddScoped(_ => new TeamRepository(kv, _route));
         _ = services.AddScoped<ITeamDirectory>(sp => sp.GetRequiredService<TeamRepository>());
-        _ = services.AddPortia().AddProjector<TeamProjector>(TeamRepository.Projector, WorkloadScope.PerTenant);
+        _ = services.AddPortia().AddProjector<TeamProjector>(TeamRepository.Projector, TeamProjector.TenantSource)
+            .AddProjectionStore<TeamRepository, TeamRepository>(TeamRepository.Projector);
         return services.BuildServiceProvider();
     }
 
@@ -162,10 +163,10 @@ sealed class TeamRepository(IKvClient kv, string route)
     }
 }
 
-sealed partial class TeamProjector(TeamRepository teams)
-    : BatchProjector(teams, EventStreamPattern.ForTenant("teams")),
-        IProjectorHandler<TeamCreated>, IProjectorHandler<TeamRenamed>
+sealed class TeamProjector(TeamRepository teams) : IProjectorHandler<TeamCreated>, IProjectorHandler<TeamRenamed>
 {
+    public static EventStreamPattern TenantSource { get; } = EventStreamPattern.ForTenant("teams");
+
     public async ValueTask<Result> HandleAsync(IProjectorContext<TeamCreated> context, CancellationToken ct)
     {
         await teams.AddAsync(new Team(context.Trigger.Metadata.AggregateId, context.Trigger.Name), ct)

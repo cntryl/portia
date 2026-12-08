@@ -15,7 +15,7 @@ public sealed class WorkerStartupRequirementTests
     {
         // Arrange
         var builder = Host.CreateApplicationBuilder();
-        _ = builder.Services.AddPortia().AddProjector<FirstProjector>("first-projector", WorkloadScope.Global)
+        _ = builder.Services.AddPortia().AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source)
             .AddWorkers().UseSingleProcessWorkloads();
 
         // Act
@@ -38,7 +38,7 @@ public sealed class WorkerStartupRequirementTests
         foreach (var descriptor in ConsumerHost.CreateServices())
             builder.Services.Add(descriptor);
 
-        _ = builder.Services.AddPortia().AddProjector<TenantFirstProjector>("first-projector", WorkloadScope.PerTenant)
+        _ = builder.Services.AddPortia().AddTestProjector<FirstProjector>("first-projector", FirstProjector.TenantSource)
             .AddWorkers().UseSingleProcessWorkloads();
 
         // Act
@@ -60,7 +60,7 @@ public sealed class WorkerStartupRequirementTests
             builder.Services.Add(descriptor);
 
         _ = builder.Services.AddPortia()
-            .AddProjector<FirstProjector>("first-projector", WorkloadScope.Global,
+            .AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source,
                 options => options.PollInterval = TimeSpan.FromDays(1))
             .AddWorkers().UseSingleProcessWorkloads();
         using var host = builder.Build();

@@ -75,8 +75,8 @@ public sealed class ComponentRegistrationTests
         // Arrange
         var services = new ServiceCollection();
         _ = services.AddPortia()
-            .AddProjector<TestProjector>("projector", WorkloadScope.Global)
-            .AddReactor<TestReactor>("reactor", WorkloadScope.Global);
+            .AddTestProjector<TestProjector>("projector", TestProjector.Source)
+            .AddReactor<TestReactor>("reactor", TestReactor.Source);
         var options = new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true };
 
         // Act
@@ -102,7 +102,7 @@ public sealed class ComponentRegistrationTests
         var builder = services.AddPortia();
 
         // Act
-        var error = Record.Exception(() => builder.AddProjector<TestProjector>("rejected", WorkloadScope.Global,
+        var error = Record.Exception(() => builder.AddTestProjector<TestProjector>("rejected", TestProjector.Source,
             options => options.PollInterval = TimeSpan.Zero));
 
         // Assert
@@ -117,11 +117,11 @@ public sealed class ComponentRegistrationTests
         // Arrange
         var services = new ServiceCollection();
         var builder = services.AddPortia();
-        _ = Record.Exception(() => builder.AddProjector<TestProjector>("rejected", WorkloadScope.Global,
+        _ = Record.Exception(() => builder.AddTestProjector<TestProjector>("rejected", TestProjector.Source,
             options => options.PollInterval = TimeSpan.Zero));
 
         // Act
-        var error = Record.Exception(() => builder.AddProjector<TestProjector>("accepted", WorkloadScope.Global));
+        var error = Record.Exception(() => builder.AddTestProjector<TestProjector>("accepted", TestProjector.Source));
 
         // Assert
         Assert.Null(error);

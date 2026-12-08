@@ -8,6 +8,13 @@ sealed class WelcomeReactor(IRequestBus bus) : IReactorHandler<UserCreated>
 
     public static EventStreamPattern TenantSource { get; } = EventStreamPattern.ForTenant("users");
 
+    /// <summary>Builds the runnable processor over a handler, as hosting does for the registered reactor.</summary>
+    public static Reactor Create(
+        WelcomeReactor handler,
+        IProjectionCheckpointStore? checkpoints = null,
+        EventStreamPattern? source = null
+    ) => TestProcessors.Reactor(handler, checkpoints ?? new InMemoryProjectionCheckpointStore(), source ?? Source, Name);
+
     public Uuid? LastEventId { get; private set; }
     public string? LastStreamRealm { get; private set; }
     public List<string> StreamResources { get; } = [];

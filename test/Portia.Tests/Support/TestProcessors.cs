@@ -15,4 +15,13 @@ static class TestProcessors
     )
         where T : class, IReactor
         => ReactorDispatch<T>.Create(application, checkpoints, name, source);
+
+    /// <summary>Reacts to one record as a system snapshot, the way the runner delivers a single-event batch.</summary>
+    public static ValueTask<Result> ReactAsync(this Reactor reactor, DomainEventRecord record, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(reactor);
+        var context = ReactionExecutionContext.FromSystemSnapshot(record, RequestActor.System, TimeProvider.System,
+            reactor.EffectIdentity);
+        return reactor.ReactAsync([context], ct);
+    }
 }

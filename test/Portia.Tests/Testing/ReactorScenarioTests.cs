@@ -13,7 +13,7 @@ public sealed partial class ReactorScenarioTests
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         var scenario = new ReactorScenario().Given(new UserCreated(Uuid.CreateVersion4()));
-        void Configure(PortiaBuilder builder) => builder.AddReactor<WelcomeReactor>("welcome", WorkloadScope.Global);
+        void Configure(PortiaBuilder builder) => builder.AddReactor<WelcomeReactor>("welcome", WelcomeReactor.Source);
         await scenario.RunAsync<WelcomeReactor>(Configure, ct);
 
         // Act
@@ -35,7 +35,7 @@ public sealed partial class ReactorScenarioTests
 
         // Act
         var error = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeReactor>(
-            static builder => builder.AddReactor<WelcomeReactor>("welcome", WorkloadScope.Global), ct));
+            static builder => builder.AddReactor<WelcomeReactor>("welcome", WelcomeReactor.Source), ct));
 
         // Assert
         Assert.Null(error);
@@ -117,7 +117,8 @@ public sealed partial class ReactorScenarioTests
         // Arrange
         var ids = Enumerable.Range(0, count).Select(_ => Uuid.CreateVersion4()).ToArray();
         var scenario = new ReactorScenario().Given(ids.Select(id => (DomainEvent)new UserCreated(id)).ToArray());
-        var reactor = new WelcomeReactor(scenario.Requests);
+        var handler = new WelcomeReactor(scenario.Requests);
+        var reactor = WelcomeReactor.Create(handler);
 
         // Act
         await scenario.RunAsync(reactor, TestContext.Current.CancellationToken);
@@ -132,7 +133,8 @@ public sealed partial class ReactorScenarioTests
     {
         // Arrange
         var scenario = new ReactorScenario();
-        var reactor = new WelcomeReactor(scenario.Requests);
+        var handler = new WelcomeReactor(scenario.Requests);
+        var reactor = WelcomeReactor.Create(handler);
         var first = Uuid.CreateVersion4();
         var second = Uuid.CreateVersion4();
 
@@ -157,7 +159,7 @@ public sealed partial class ReactorScenarioTests
             new UserCreated(first));
 
         // Act
-        await scenario.RunAsync(new WelcomeReactor(scenario.Requests), TestContext.Current.CancellationToken);
+        await scenario.RunAsync(WelcomeReactor.Create(new WelcomeReactor(scenario.Requests)), TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal<IRequestBase>(
@@ -289,7 +291,7 @@ public sealed partial class ReactorScenarioTests
 
         // Act
         var exception = await Record.ExceptionAsync(async () =>
-            await scenario.RunAsync(new WelcomeReactor(scenario.Requests), TestContext.Current.CancellationToken));
+            await scenario.RunAsync(WelcomeReactor.Create(new WelcomeReactor(scenario.Requests)), TestContext.Current.CancellationToken));
 
         // Assert
         var error = Assert.IsType<ProcessorFailureException>(exception);
@@ -339,14 +341,15 @@ public sealed partial class ReactorScenarioTests
         var tenant = new TenantId(Uuid.CreateVersion4().ToString());
         var user = Uuid.CreateVersion4();
         var scenario = new ReactorScenario(tenant).Given(new UserCreated(user));
-        var reactor = new WelcomeReactor(scenario.Requests, EventStreamPattern.ForTenant("users"));
+        var handler = new WelcomeReactor(scenario.Requests);
+        var reactor = WelcomeReactor.Create(handler, source: EventStreamPattern.ForTenant("users"));
 
         // Act
         await scenario.RunAsync(reactor, TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal(tenant.Value, reactor.Pattern.Realm);
-        Assert.Equal(tenant.Value, reactor.LastStreamRealm);
+        Assert.Equal(tenant.Value, handler.LastStreamRealm);
         Assert.Equal<IRequestBase>([new SendWelcomeEmail(user)], scenario.SentRequests);
     }
 
@@ -375,13 +378,14 @@ public sealed partial class ReactorScenarioTests
             .Given("owner-a.record-1", new UserCreated(first))
             .Given("owner-b.record-2", new UserCreated(second))
             .RespondTo<SendWelcomeEmail>(Result.Success);
-        var reactor = new WelcomeReactor(scenario.Requests);
+        var handler = new WelcomeReactor(scenario.Requests);
+        var reactor = WelcomeReactor.Create(handler);
 
         // Act
         await scenario.RunAsync(reactor, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(["owner-a.record-1", "owner-b.record-2"], reactor.StreamResources);
+        Assert.Equal(["owner-a.record-1", "owner-b.record-2"], handler.StreamResources);
         Assert.Equal<IRequestBase>([new SendWelcomeEmail(first), new SendWelcomeEmail(second)],
             scenario.SentRequests);
     }
@@ -395,7 +399,8 @@ public sealed partial class ReactorScenarioTests
     {
         // Arrange
         var scenario = new ReactorScenario().Given("other", new UserCreated(Uuid.CreateVersion4()));
-        var reactor = new WelcomeReactor(scenario.Requests, EventStreamPattern.ForPattern("test", "users", "one"));
+        var handler = new WelcomeReactor(scenario.Requests);
+        var reactor = WelcomeReactor.Create(handler, source: EventStreamPattern.ForPattern("test", "users", "one"));
 
         // Act
         var exception = await Record.ExceptionAsync(() => scenario.RunAsync(reactor, TestContext.Current.CancellationToken));
@@ -415,13 +420,14 @@ public sealed partial class ReactorScenarioTests
         var scenario = new ReactorScenario()
             .Given(DomainEventSeed.Attach(new UserCreated(Uuid.CreateVersion4()), Uuid.CreateVersion4(), 1,
                 eventId: eventId));
-        var reactor = new WelcomeReactor(scenario.Requests);
+        var handler = new WelcomeReactor(scenario.Requests);
+        var reactor = WelcomeReactor.Create(handler);
 
         // Act
         await scenario.RunAsync(reactor, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(eventId, reactor.LastEventId);
+        Assert.Equal(eventId, handler.LastEventId);
     }
 
     /// <summary>Registered reactors receive each aggregate's versions in delivery order.</summary>
@@ -462,7 +468,8 @@ public sealed partial class ReactorScenarioTests
         var aggregate = Uuid.CreateVersion4();
         var checkpoints = new FaultingCheckpointStore(commitBeforeFailure);
         var requests = new ScenarioRequestBus();
-        var reactor = new WelcomeReactor(requests, EventStreamPattern.ForPattern("resume", "users"), checkpoints);
+        var handler = new WelcomeReactor(requests);
+        var reactor = WelcomeReactor.Create(handler, checkpoints, EventStreamPattern.ForPattern("resume", "users"));
         var identity = new CheckpointIdentity(reactor.Name, reactor.Pattern);
         var store = new InMemoryEventStore();
         await store.AppendAsync(new EventStreamAddress("resume", "users", aggregate.ToString()), 0,

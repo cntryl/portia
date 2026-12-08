@@ -304,9 +304,10 @@ public sealed partial class OperationalExecutionTests
         return session;
     }
 
-    static EffectReactor Reactor(IProjectionCheckpointStore checkpoints, Effects effects)
+    internal static Reactor Reactor(IProjectionCheckpointStore checkpoints, Effects effects)
     {
-        var reactor = new EffectReactor(checkpoints, effects);
+        var reactor = TestProcessors.Reactor(new EffectReactor(effects), checkpoints, Target.Identity.Pattern,
+            Target.Processor);
         reactor.BindWorkload(new WorkloadIdentity(Target.Processor), Target.Processor);
         return reactor;
     }
@@ -339,8 +340,7 @@ public sealed partial class OperationalExecutionTests
         internal Func<IReactorContext<ValueChanged>, Task>? During { get; init; }
     }
 
-    internal sealed partial class EffectReactor(IProjectionCheckpointStore checkpoints, Effects effects)
-        : BatchReactor(checkpoints, Target.Identity.Pattern), IReactorHandler<ValueChanged>
+    internal sealed class EffectReactor(Effects effects) : IReactorHandler<ValueChanged>
     {
         public async ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
         {

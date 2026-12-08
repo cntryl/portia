@@ -68,8 +68,7 @@ public sealed class OperationalStartAcknowledgementTests
         var session = await SessionAsync(journal);
         journal.LoseNextStartAcknowledgement = loseAcknowledgement;
         var effects = new OperationalExecutionTests.Effects();
-        var reactor = new OperationalExecutionTests.EffectReactor(journal, effects);
-        reactor.BindWorkload(new WorkloadIdentity(Target.Processor), Target.Processor);
+        var reactor = OperationalExecutionTests.Reactor(journal, effects);
         var events = await OperationalExecutionTests.EventsAsync();
 
         // Act

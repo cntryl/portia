@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Cntryl.Portia.Consumer;
+namespace Cntryl.Portia;
 
 public static partial class ProcessorOutcomeFixture
 {
@@ -125,24 +125,18 @@ public static partial class ProcessorOutcomeFixture
         }
     }
 
-    public sealed partial class SingleProjection(State state)
-        : Projector(state, EventStreamPattern.ForPattern("outcome-source"), "outcomes"), IProjectorHandler<Changed>
+    public sealed class GroupedProjection(State state) : IProjectorHandler<Changed>
     {
+        public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("outcome-source");
+
         public ValueTask<Result> HandleAsync(IProjectorContext<Changed> context, CancellationToken ct) =>
             ValueTask.FromResult(state.Apply(context));
     }
 
-    public sealed partial class GroupedProjection(State state)
-        : BatchProjector(state, EventStreamPattern.ForPattern("outcome-source"), "outcomes"), IProjectorHandler<Changed>
+    public sealed class BulkProjection(State state) : IBatchProjectorHandler<Changed>
     {
-        public ValueTask<Result> HandleAsync(IProjectorContext<Changed> context, CancellationToken ct) =>
-            ValueTask.FromResult(state.Apply(context));
-    }
+        public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("outcome-source");
 
-    public sealed partial class BulkProjection(State state)
-        : BatchProjector(state, EventStreamPattern.ForPattern("outcome-source"), "outcomes"),
-            IBatchProjectorHandler<Changed>
-    {
         public ValueTask<Result> HandleAsync(IReadOnlyList<IProjectorContext<Changed>> contexts, CancellationToken ct)
         {
             foreach (var context in contexts)
@@ -157,22 +151,18 @@ public static partial class ProcessorOutcomeFixture
         }
     }
 
-    public sealed partial class SingleReaction(State state)
-        : Reactor(state, EventStreamPattern.ForPattern("outcome-source"), "outcomes"), IReactorHandler<Changed>
+    public sealed class GroupedReaction(State state) : IReactorHandler<Changed>
     {
-        public ValueTask<Result> HandleAsync(IReactorContext<Changed> context, CancellationToken ct) =>
-            ValueTask.FromResult(state.Apply(context.Trigger.Value));
-    }
+        public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("outcome-source");
 
-    public sealed partial class GroupedReaction(State state)
-        : BatchReactor(state, EventStreamPattern.ForPattern("outcome-source"), "outcomes"), IReactorHandler<Changed>
-    {
         public ValueTask<Result> HandleAsync(IReactorContext<Changed> context, CancellationToken ct) =>
             ValueTask.FromResult(state.Apply(context.Trigger.Value));
     }
 
     public sealed class BulkReaction(State state) : IBatchReactorHandler<Changed>
     {
+        public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("outcome-source");
+
         public ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<Changed>> contexts, CancellationToken ct)
         {
             foreach (var context in contexts)

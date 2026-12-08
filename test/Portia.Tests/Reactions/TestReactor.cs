@@ -10,6 +10,13 @@ sealed class TestReactor(RecordingAggregateRepository repository)
 
     public static EventStreamPattern TenantSource { get; } = EventStreamPattern.ForTenant("reactors");
 
+    /// <summary>Builds the runnable processor over a handler, as hosting does for the registered reactor.</summary>
+    public static Reactor Create(
+        TestReactor handler,
+        IProjectionCheckpointStore? checkpoints = null,
+        EventStreamPattern? source = null
+    ) => TestProcessors.Reactor(handler, checkpoints ?? new InMemoryProjectionCheckpointStore(), source ?? Source, Name);
+
     public int? LastIncrementAmount { get; private set; }
 
     public async ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)

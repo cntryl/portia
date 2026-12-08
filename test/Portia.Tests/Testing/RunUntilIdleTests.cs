@@ -22,8 +22,8 @@ public sealed class RunUntilIdleTests
 
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
-        _ = services.AddSingleton(new TestProjector(target));
-        _ = services.AddPortia().AddProjector<TestProjector>("test-projector", WorkloadScope.Global);
+        _ = services.AddSingleton<ITestProjectionRepository>(target);
+        _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source);
         await using var provider = services.BuildServiceProvider();
         var fence = await provider.CaptureFenceAsync([], TestContext.Current.CancellationToken);
 
@@ -47,8 +47,8 @@ public sealed class RunUntilIdleTests
             [Committed(new ValueChanged(42), aggregate, 1)], TestContext.Current.CancellationToken);
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
-        _ = services.AddSingleton(new TestProjector(target));
-        _ = services.AddPortia().AddProjector<TestProjector>("test-projector", WorkloadScope.Global);
+        _ = services.AddSingleton<ITestProjectionRepository>(target);
+        _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source);
         await using var provider = services.BuildServiceProvider();
         var fence = await provider.CaptureFenceAsync([], TestContext.Current.CancellationToken);
 
@@ -76,9 +76,9 @@ public sealed class RunUntilIdleTests
         await store.AppendAsync(stream, 0, [Committed(new ValueChanged(40), aggregate, 1)], ct);
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
-        var projector = new TestProjector(target);
+        var projector = TestProjector.Create(target);
         _ = services.AddSingleton(projector);
-        _ = services.AddPortia().AddProjector<TestProjector>("test-projector", WorkloadScope.Global);
+        _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source);
         await using var provider = services.BuildServiceProvider();
         var identity = new WorkloadIdentity("test-projector");
         var fence = await TestProcessorFence.CaptureWorkloadAsync(provider, identity, ct);
@@ -107,8 +107,8 @@ public sealed class RunUntilIdleTests
             [Committed(new ValueChanged(1), aggregate, 1)], TestContext.Current.CancellationToken);
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
-        _ = services.AddSingleton(new TestProjector(target));
-        _ = services.AddPortia().AddProjector<TestProjector>("test-projector", WorkloadScope.Global);
+        _ = services.AddSingleton<ITestProjectionRepository>(target);
+        _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source);
         await using var provider = services.BuildServiceProvider();
         var fence = await provider.CaptureFenceAsync([], TestContext.Current.CancellationToken);
 
@@ -139,8 +139,9 @@ public sealed class RunUntilIdleTests
             [Committed(new ValueChanged(1), aggregate, 1)], TestContext.Current.CancellationToken);
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
-        _ = services.AddScoped(_ => new TenantProjector(checkpoints, seen));
-        _ = services.AddPortia().AddProjector<TenantProjector>("tenant-projector", WorkloadScope.PerTenant);
+        _ = services.AddScoped(_ => new TenantProjector(seen));
+        _ = services.AddSingleton<IProjectionStore>(checkpoints);
+        _ = services.AddPortia().AddTestProjector<TenantProjector>("tenant-projector", TenantProjector.TenantSource);
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -170,8 +171,9 @@ public sealed class RunUntilIdleTests
 
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
-        _ = services.AddScoped(_ => new TenantProjector(checkpoints, seen));
-        _ = services.AddPortia().AddProjector<TenantProjector>("tenant-projector", WorkloadScope.PerTenant);
+        _ = services.AddScoped(_ => new TenantProjector(seen));
+        _ = services.AddSingleton<IProjectionStore>(checkpoints);
+        _ = services.AddPortia().AddTestProjector<TenantProjector>("tenant-projector", TenantProjector.TenantSource);
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -197,8 +199,9 @@ public sealed class RunUntilIdleTests
         var expected = RequestError.Validation("participant outcome still unresolved");
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
-        _ = services.AddSingleton(new RejectingProjector(checkpoints, expected));
-        _ = services.AddPortia().AddProjector<RejectingProjector>("rejecting", WorkloadScope.Global);
+        _ = services.AddSingleton(new RejectingProjector(expected));
+        _ = services.AddSingleton<IProjectionStore>(checkpoints);
+        _ = services.AddPortia().AddTestProjector<RejectingProjector>("rejecting", RejectingProjector.Source);
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -226,8 +229,9 @@ public sealed class RunUntilIdleTests
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
-        _ = services.AddSingleton(new WaitingProjector(checkpoints, entered));
-        _ = services.AddPortia().AddProjector<WaitingProjector>("waiting", WorkloadScope.Global);
+        _ = services.AddSingleton(new WaitingProjector(entered));
+        _ = services.AddSingleton<IProjectionStore>(checkpoints);
+        _ = services.AddPortia().AddTestProjector<WaitingProjector>("waiting", WaitingProjector.Source);
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -257,8 +261,8 @@ public sealed class RunUntilIdleTests
             Committed(new ValueIncremented(2), aggregate, 2)], TestContext.Current.CancellationToken);
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
-        _ = services.AddSingleton(new TestProjector(target));
-        _ = services.AddPortia().AddProjector<TestProjector>("test-projector", WorkloadScope.Global,
+        _ = services.AddSingleton<ITestProjectionRepository>(target);
+        _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source,
             options => options.Processing = new ProjectionRunOptions { MaxEventsPerPass = 1 });
         await using var provider = services.BuildServiceProvider();
 
@@ -287,8 +291,8 @@ public sealed class RunUntilIdleTests
                 Committed(new ValueIncremented(1), aggregate, 3)], TestContext.Current.CancellationToken);
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
-        _ = services.AddSingleton(new TestProjector(target));
-        _ = services.AddPortia().AddProjector<TestProjector>("test-projector", WorkloadScope.Global);
+        _ = services.AddSingleton<ITestProjectionRepository>(target);
+        _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source);
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -315,8 +319,8 @@ public sealed class RunUntilIdleTests
             TestContext.Current.CancellationToken);
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
-        _ = services.AddSingleton(new TestProjector(target));
-        _ = services.AddPortia().AddProjector<TestProjector>("test-projector", WorkloadScope.Global);
+        _ = services.AddSingleton<ITestProjectionRepository>(target);
+        _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source);
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -341,8 +345,8 @@ public sealed class RunUntilIdleTests
             TestContext.Current.CancellationToken);
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
-        _ = services.AddSingleton(new TestProjector(target));
-        _ = services.AddPortia().AddProjector<TestProjector>("test-projector", WorkloadScope.Global);
+        _ = services.AddSingleton<ITestProjectionRepository>(target);
+        _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source);
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -363,8 +367,9 @@ public sealed class RunUntilIdleTests
         var store = new InMemoryEventStore();
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
-        _ = services.AddScoped(_ => new TenantProjector(new InMemoryProjectionStore(), []));
-        _ = services.AddPortia().AddProjector<TenantProjector>("tenant-projector", WorkloadScope.PerTenant);
+        _ = services.AddScoped(_ => new TenantProjector([]));
+        _ = services.AddSingleton<IProjectionStore>(new InMemoryProjectionStore());
+        _ = services.AddPortia().AddTestProjector<TenantProjector>("tenant-projector", TenantProjector.TenantSource);
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -381,38 +386,30 @@ public sealed class RunUntilIdleTests
         return ev;
     }
 
-    sealed class RejectingProjector(IProjectionStore store, RequestError error)
-        : BatchProjector(store, EventStreamPattern.ForPattern("test", "projectors"), "rejecting")
+    internal sealed class RejectingProjector(RequestError error) : IProjectorHandler<ValueChanged>
     {
-        protected override ValueTask<Result> ProjectBatchAsync(
-            IReadOnlyList<DomainEventRecord> records,
-            IProjectorContext context,
-            CancellationToken ct
-        ) => ValueTask.FromResult(Result.Failure(error));
+        public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("test", "projectors");
+
+        public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result.Failure(error));
     }
 
-    sealed class TenantProjector(IProjectionStore store, List<string> seen)
-        : BatchProjector(store, EventStreamPattern.ForTenant("projectors"), "tenant-projector")
+    internal sealed class TenantProjector(List<string> seen) : IProjectorHandler<ValueChanged>
     {
-        protected override ValueTask<Result> ProjectBatchAsync(
-            IReadOnlyList<DomainEventRecord> records,
-            IProjectorContext context,
-            CancellationToken ct
-        )
+        public static EventStreamPattern TenantSource { get; } = EventStreamPattern.ForTenant("projectors");
+
+        public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)
         {
             seen.Add(context.Identity.Pattern.Realm);
             return ValueTask.FromResult(Result.Success);
         }
     }
 
-    sealed class WaitingProjector(IProjectionStore store, TaskCompletionSource entered)
-        : BatchProjector(store, EventStreamPattern.ForPattern("test", "projectors"), "waiting")
+    internal sealed class WaitingProjector(TaskCompletionSource entered) : IProjectorHandler<ValueChanged>
     {
-        protected override async ValueTask<Result> ProjectBatchAsync(
-            IReadOnlyList<DomainEventRecord> records,
-            IProjectorContext context,
-            CancellationToken ct
-        )
+        public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("test", "projectors");
+
+        public async ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)
         {
             entered.TrySetResult();
             await Task.Delay(Timeout.InfiniteTimeSpan, ct);
