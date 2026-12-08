@@ -1,16 +1,16 @@
 # Projectors and reactors
 
-Persistence is an ordinary constructor dependency. The same repository implements
-application operations and the contract Portia needs to manage progress.
+A projector or reactor is a class that implements typed handler interfaces and takes its
+dependencies through its constructor. A projector depends on an application port; a store adapter
+implements that port and the contract Portia needs to manage progress.
 
-| Authoring model | Handling | Progress |
+| Component | Handler interface | Progress |
 |---|---|---|
-| Plain typed projector | Ordered single or contiguous bulk handlers | One checkpoint and atomic commit per bounded batch |
-| `Projector` | One event | Atomic projection-data/checkpoint commit per event |
-| `BatchProjector` | Bounded batch | Atomic projection-data/checkpoint commit per batch |
-| Plain typed reactor | One event at a time, or contiguous groups with a batch handler | Checkpoint after all reactions in the unit succeed |
-| `Reactor` | One event | Checkpoint after the reaction succeeds |
-| `BatchReactor` | Bounded batch | Checkpoint after all reactions in the batch succeed |
+| Projector | `IProjectorHandler<TEvent>` for ordered single events, `IBatchProjectorHandler<TEvent>` for contiguous groups | One checkpoint and atomic commit per bounded batch |
+| Reactor | `IReactorHandler<TEvent>` for single events, `IBatchReactorHandler<TEvent>` for contiguous groups | Checkpoint after all reactions in the unit succeed |
+
+Projectors always process batches. Register each workload with `AddProjector<T>(name, pattern)` or
+`AddReactor<T>(name, pattern)` in the feature's `PortiaExtensions.cs` in Core.
 
 ## Projectors are pure
 
@@ -49,52 +49,63 @@ limited to deterministic command dispatch. The default allowed dependency is `IR
 `portia_reactor_allowed_dependencies` `.editorconfig` option. Both rules are intentionally conservative; arbitrary
 application gateways and indirect command flow still require architectural review.
 
-## Constructor-injected repository
+## Projector, port, and store adapter
 
-A read model is a simple data contract. A repository owns persistence and queries for that data;
-a projector applies committed events through the repository. For example, `AccountReadModel` is the
-returned data, `AccountRepository` stores and retrieves it, and `AccountProjector` updates it.
+A read model is a simple data contract. A projection store owns persistence and queries for that
+data; a projector applies committed events through it. For example, `AccountReadModel` is the
+returned data, `FitzAccountRepository` stores and retrieves it, and `AccountProjector` updates it.
+Three roles keep the layers apart:
 
-Keep query and update interfaces focused on the application's data. The projector constructor
-receives the same scoped repository Portia uses to open and commit the batch. Portia resolves
-other constructor dependencies from the workload scope. Queries have their own registration.
+- **Port (Core).** `IAccountProjectionRepository` declares the writes the projector needs, and
+  `IAccountReadRepository` declares what queries read. Both live in
+  `Features/Accounts/Repositories` and depend on no provider.
+- **Adapter (`{App}.Adapters.{Provider}`).** `Acme.Accounts.Adapters.Fitz` holds
+  `Features/Accounts/Repositories/FitzAccountRepository.cs`. It implements the ports and derives
+  from or implements the provider store: `FitzKvProjectionStore`, `CassieProjectionStore`,
+  `RelationalProjectionStore`, or `IProjectionStore` directly.
+- **Projector (Core).** `AccountProjector` takes only the port interface. `PORTIA112` warns when a
+  projector, reactor, or request handler takes a concrete store class.
+
+Core's feature file registers the workload without naming a provider. Host composition registers the
+adapter as the store behind the port:
 
 ```csharp
-services.AddScoped<AccountRepository>();
-services.AddScoped<IAccountReadRepository>(sp => sp.GetRequiredService<AccountRepository>());
+// Core: Features/Accounts/AccountsPortiaExtensions.cs
+builder.AddProjector<AccountProjector>("AccountProjector", EventStreamPattern.ForTenant("ledger"));
 
-services.AddPortia()
-    .AddProjectionStore<IAccountProjectionRepository, AccountRepository>("AccountProjector")
-    .AddProjector<AccountProjector>(
-        "AccountProjector",
-        EventStreamPattern.ForTenant("ledger"));
+// Host composition
+portia.AddProjectionStore<IAccountProjectionRepository, FitzAccountRepository>("AccountProjector");
 ```
 
-`AccountProjector` takes `IAccountProjectionRepository` and applies committed ledger events through
-it. The projector registration names only the workload; provider-specific composition binds
-the projection store separately. Query handlers take `IAccountReadRepository`. The implementation can use Fitz KV, Cassie, or a
-SQL database through ADO.NET. `RelationalProjectionStore` owns batch lifecycle, checkpoint comparison,
-and commit evidence. Its adapter supplies the native commands to read, lock, and advance the
-checkpoint. Use the batch execution and query methods for the application's SQL. The [Accounts example](../example/README.md) runs this projector
-on Fitz KV, PostgreSQL, and Cassie with the same handlers and event source.
+`AddProjectionStore<TPort, TStore>(name)` registers the scoped adapter as the port and as the
+`IProjectionStore` for the projector with that name, so the projector's constructor and Portia's
+batch share one instance. Register a factory first if the adapter needs constructor values from
+application composition. A projector with no store registration fails host startup, and two stores
+may not claim one port. Query handlers take `IAccountReadRepository`; forward it to the same scoped
+adapter, as the [Fitz example](#fitz-kv-persistence) shows.
+
+The adapter can use Fitz KV, Cassie, or a SQL database through ADO.NET. `RelationalProjectionStore`
+owns batch lifecycle, checkpoint comparison, and commit evidence. Its adapter supplies the native
+commands to read, lock, and advance the checkpoint. Use the batch execution and query methods for the
+application's SQL. The [Accounts example](../example/README.md) runs this projector on Fitz KV,
+PostgreSQL, and Cassie with the same handlers and event source.
 
 `Cntryl.Portia.Analyzers` supplies the generator for typed dispatch independently of the runtime
 package used to compose the application.
 `IProjectorContext` contains checkpoint identity and rebuild metadata, never application
-services. `WorkloadScope.PerTenant` requires `EventStreamPattern.ForTenant(...)` and binds its realm
-to the active tenant ID before checkpoints or reads; `WorkloadScope.Global` requires an exact
-`ForPattern(...)` realm. Hosted workloads require an explicit stable ID in
+services. A source from `EventStreamPattern.ForTenant(...)` creates one workload per tenant and binds
+its realm to the active tenant ID before checkpoints or reads; `EventStreamPattern.ForPattern(...)`
+creates one global workload and requires an exact realm. Hosted workloads require an explicit stable ID in
 `AddProjector` or `AddReactor`; that ID is also their checkpoint component name.
 
 `IProjectionStore` exposes `LoadCheckpointAsync(identity, ct)` and
 `BeginAsync(ProjectionBatchContext, ct)`. The latter returns `IProjectionBatch`, a lifecycle
-handle with `CommitAsync(checkpoint, ct)` and `DisposeAsync()`. The repository itself
-receives every application write during that unit of work. No extra projection-port
-interface or target adapter is required.
+handle with `CommitAsync(checkpoint, ct)` and `DisposeAsync()`. The adapter itself
+receives every application write during that unit of work.
 
-The repository may use Cassie, PostgreSQL, Snowflake, or another read-model backend directly. It
+The adapter may use Cassie, PostgreSQL, Snowflake, or another read-model backend directly. It
 retains that backend's native schema, client, and query capabilities; Portia requires no generic
-table, graph, time-series, or vector abstraction. A backend that can commit repository mutations
+table, graph, time-series, or vector abstraction. A backend that can commit adapter mutations
 and the checkpoint atomically implements this projection boundary. A backend or ingestion path
 that cannot do so belongs behind an at-least-once reactor with application-owned idempotency.
 
@@ -106,11 +117,11 @@ acknowledged, rejected, or unconfirmed. Reload authoritative progress before rep
 releases resources and discards uncommitted changes. `ProjectionBatchContext.Checkpoint`
 provides the expected starting progress for conditional writes. Use the complete
 `CheckpointIdentity` to separate tenants, components, and rebuild generations. Scoped
-repositories may inject `WorkloadContext` to inspect the current workload identity.
+adapters may inject `WorkloadContext` to inspect the current workload identity.
 
 ## Bulk handling
 
-A plain projector accepts ordinary per-event handlers, applying them in source order inside
+A projector accepts ordinary per-event handlers, applying them in source order inside
 one unit of work. To issue bulk application operations, implement a batch handler:
 
 ```csharp
@@ -122,7 +133,7 @@ public sealed class AccountProjector(IAccountProjectionRepository accounts)
     {
         foreach (var context in contexts)
             await accounts.IncrementBalanceAsync(context.Trigger.Metadata.AggregateId, context.Trigger.Amount, ct);
-        // A repository-specific bulk operation can replace this loop.
+        // An adapter-specific bulk operation can replace this loop.
         return Result.Success;
     }
 }
@@ -141,9 +152,6 @@ selects one handler mode (`PORTIA028`).
 [Performance and scaling](performance-and-scaling.md) measures both paths at 512 events and
 explains the semantic tradeoff; select batching for throughput only when one batch is the intended
 atomic boundary.
-
-Manual implementations can override `ProjectEventAsync` / `ProjectBatchAsync`, or
-`ReactToEventAsync` / `ReactBatchAsync`, instead of using generated typed handlers.
 
 ## Results and failure recovery
 
@@ -170,10 +178,9 @@ a reactor leaves its checkpoint unchanged, although effects already performed ma
 A successful batch is the unit of progress, so earlier committed batches remain committed.
 `default(Result)` is invalid and faults rather than silently advancing progress.
 
-Manual `ProjectEventAsync`, `ProjectBatchAsync`, `ReactToEventAsync`, and `ReactBatchAsync` overrides
-also return `ValueTask<Result>`. Unhandled events return success and advance source progress.
+Unhandled events advance source progress.
 
-Manual runners surface `ProcessorFailureException`. Its `Identity`, `Stage`, `Checkpoint`,
+Scenario runs surface `ProcessorFailureException`. Its `Identity`, `Stage`, `Checkpoint`,
 `FirstSource`, and `LastSource` identify the failing operation and source range. `Checkpoint` is
 null when loading progress failed. `Error` retains a
 returned failure; `InnerException` retains a thrown exception. A secondary transaction or source-enumerator cleanup
@@ -198,7 +205,7 @@ component's registered name:
 
 ```csharp
 var status = provider.GetRequiredService<IProcessorStatusClient>();
-var result = await status.GetAsync("AccountBalanceProjector", tenant, actorToken, ct);
+var result = await status.GetAsync("AccountProjector", tenant, actorToken, ct);
 ```
 
 For status during worker outages, enable `fitz.AddProcessorStatusReader()` on a separately hosted
@@ -360,8 +367,8 @@ Register it alongside the application's other workloads:
 
 ```csharp
 services.AddPortia()
-    .AddReactor<AccountReactor>("AccountReactor", EventStreamPattern.ForTenant("balances"))
-    .AddFitz(configuration, fitz => fitz.UseKvCheckpoints("kv://accounts/progress/checkpoints"))
+    .AddReactor<AccountReactor>("AccountReactor", EventStreamPattern.ForTenant("ledger"))
+    .AddFitz(configuration.GetSection("Fitz"), fitz => fitz.UseKvCheckpoints("kv://accounts/progress/checkpoints"))
     .AddWorkers();
 ```
 
@@ -417,9 +424,10 @@ public sealed class AccountReactor(IAccountReactions accounts) : IBatchReactorHa
 }
 ```
 
-Register `IAccountReactions` and `IProjectionCheckpointStore` through ordinary scoped DI and the
-reactor through `portia.AddReactor<AccountReactor>("AccountReactor", EventStreamPattern.ForTenant("ledger"))`.
-If one store implements multiple interfaces, resolve them from the same scoped instance.
+Register `IAccountReactions` through ordinary scoped DI and the reactor through
+`AddReactor<AccountReactor>("AccountReactor", EventStreamPattern.ForTenant("ledger"))`. The
+checkpoint store is host configuration, such as Fitz `UseKvCheckpoints`; the reactor does not take
+`IProjectionCheckpointStore`.
 
 Every event retains its own system execution identity and causation. Do not use the
 first event's context for the whole batch. Checkpoints advance only after processing
@@ -430,11 +438,11 @@ batching is not an external transaction or an exactly-once guarantee. Use the tr
 
 ## Cassie persistence
 
-Use `CassieProjectionStore` for native Cassie SQL updates and queries with an atomic Portia
-checkpoint. `AddCassie(...)` supplies shared infrastructure;
-`AddCassieProjectionStore<TPort, TStore>` registers the repository behind an application
-port, and `AddProjector<TProjector>` registers the provider-neutral workload. The
-[Cassie guide](cassie-projections.md) shows the data contract, repository, projector, and registration.
+Derive the adapter from `CassieProjectionStore` for native Cassie SQL updates and queries with an
+atomic Portia checkpoint. `AddCassie(...)` supplies shared infrastructure;
+`AddCassieProjectionStore<TPort, TStore>` registers the adapter behind an application
+port, and `AddProjector<T>` registers the provider-neutral workload. The
+[Cassie guide](cassie-projections.md) shows the data contract, adapter, projector, and registration.
 
 ## Fitz KV persistence
 
@@ -443,22 +451,39 @@ An application already running on `Cntryl.Portia.Fitz` has a durable store it is
 projection: a projection is the application's own data model, so the framework supplies the
 transaction and the checkpoint and the application supplies the reads and writes that share them.
 
-`AddFitz` registers `IFitzClientAccessor`. A projection repository can take `Client.Kv` as an
-ordinary constructor dependency and derives from `FitzKvProjectionStore`, whose `Transaction`
-property lends access to native KV operations during the open batch. Portia owns commit,
-rollback, and disposal.
+Three pieces make one Fitz projection, each in its own layer:
+
+- **Port (Core).** `Features/Accounts/Repositories/IAccountProjectionRepository.cs` declares what the
+  projector reads and writes. Queries use a separate read port, `IAccountReadRepository`.
+- **Adapter (`Acme.Accounts.Adapters.Fitz`).** `Features/Accounts/Repositories/FitzAccountRepository.cs`
+  implements both ports and derives from `FitzKvProjectionStore`, whose `Transaction` property lends
+  access to native KV operations during the open batch. Portia owns commit, rollback, and disposal.
+- **Registration.** Core's feature file registers the projector and reactor. Host composition
+  registers the adapter as the store behind the port.
 
 ```csharp
-public sealed class AccountRepository(IKvClient kv)
-    : FitzKvProjectionStore(kv, "kv://accounts/balances/projection", Projector), IAccountQueries
+// Core: Features/Accounts/Repositories/IAccountProjectionRepository.cs
+public interface IAccountProjectionRepository
 {
-    // The projector this repository serves, and so the name it must be registered under.
-    public const string Projector = "AccountProjector";
+    ValueTask IncrementBalanceAsync(Uuid accountId, int amount, CancellationToken ct);
+}
 
+// Core: Features/Accounts/Repositories/IAccountReadRepository.cs
+public interface IAccountReadRepository
+{
+    ValueTask<AccountReadModel?> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct);
+}
+```
+
+```csharp
+// Acme.Accounts.Adapters.Fitz: Features/Accounts/Repositories/FitzAccountRepository.cs
+public sealed class FitzAccountRepository(IKvClient kv, string route)
+    : FitzKvProjectionStore(kv, route, AccountsPortiaExtensions.ProjectorName),
+      IAccountProjectionRepository, IAccountReadRepository
+{
     // Key and value encoding belong to the projection, not the framework: Portia stores only its
     // own checkpoint alongside them and never interprets the application's keys.
-    public async ValueTask IncrementBalanceAsync(
-        Uuid accountId, int amount, CancellationToken ct)
+    public async ValueTask IncrementBalanceAsync(Uuid accountId, int amount, CancellationToken ct)
     {
         var key = BalanceKey(accountId);
         var current = await Transaction.GetAsync(key, ct);
@@ -483,14 +508,36 @@ public sealed class AccountRepository(IKvClient kv)
 }
 ```
 
+Core's feature file registers the typed workloads, which name no provider. The projector is the
+`AccountProjector` from [Bulk handling](#bulk-handling), and `WelcomeMailer` is a typed reactor:
+
 ```csharp
-services.AddScoped<AccountRepository>();
-services.AddScoped<IAccountQueries>(sp => sp.GetRequiredService<AccountRepository>());
-services.AddPortia()
-    .AddFitz(configuration, fitz => fitz.UseKvCheckpoints("kv://accounts/progress/checkpoints"))
-    .AddProjector<AccountProjector>(AccountRepository.Projector, WorkloadScope.PerTenant)
-    .AddReactor<WelcomeMailer>("WelcomeMailer", WorkloadScope.PerTenant);
+// Core: Features/Accounts/AccountsPortiaExtensions.cs
+var ledger = EventStreamPattern.ForTenant("ledger");
+builder.AddProjector<AccountProjector>(AccountsPortiaExtensions.ProjectorName, ledger)
+    .AddReactor<WelcomeMailer>("WelcomeMailer", ledger);
 ```
+
+Host composition supplies the Fitz client, the checkpoint route for reactors, and the store:
+
+```csharp
+// Host composition
+services.AddScoped(sp => new FitzAccountRepository(
+    sp.GetRequiredService<IFitzClientAccessor>().Client.Kv, "kv://accounts/balances/projection"));
+services.AddScoped<IAccountReadRepository>(sp => sp.GetRequiredService<FitzAccountRepository>());
+
+services.AddPortia()
+    .AddAccountsFeature(tenant, configuration)
+    .AddFitz(configuration.GetSection("Fitz"), fitz => fitz.UseKvCheckpoints("kv://accounts/progress/checkpoints"))
+    .AddProjectionStore<IAccountProjectionRepository, FitzAccountRepository>(AccountsPortiaExtensions.ProjectorName)
+    .AddWorkers();
+```
+
+`AddFitz` registers `IFitzClientAccessor`; the adapter takes `Client.Kv` from it. Register the
+factory before `AddProjectionStore`, which reuses an existing scoped registration, so the projector's
+port, the query port, and Portia's batch all resolve the same instance. `AddProjectionStore` binds
+the store to the projector by name. Host startup fails when a projector has no store, and two stores
+may not claim one port.
 
 Each Fitz candidate owns a resource derived from its bound checkpoint identity. Open a read transaction
 with `BeginReadAsync(identity, ct)` and inspect its `Route` to identify the exact resource. Verify the
@@ -498,41 +545,41 @@ checkpoint and representative queries before application-managed cutover. Once a
 stop its workers and readers before deleting that resource. Rebuild candidates created under the old
 shared-resource layout. Ordinary tenant queries continue to open the live resource.
 
-The query interface forwards to the scoped repository; the projector receives that same concrete
-repository for its data and checkpoint transaction. One repository instance owns one open
+The projector depends on the port and the registered store supplies that same adapter instance for
+its data and checkpoint transaction. One adapter instance owns one open
 transaction, so a second `BeginAsync` is rejected while the first acquisition or batch is active.
 Dispose the first batch before opening another; this prevents silently retargeting its writes.
 
-The route a repository is constructed with is a base, not the resource every batch writes. Fitz KV
+The route an adapter is constructed with is a base, not the resource every batch writes. Fitz KV
 locks a whole resource for a read-write transaction's lifetime, not just the keys it touches, so
-Portia derives one resource per workload — one projector in one realm, and so one per tenant of a
-`PerTenant` projector — and no two workloads can contend for a lock however the routes are
+Portia derives one resource per workload (one projector in one realm, and so one per tenant of a
+tenant-template projector), and no two workloads can contend for a lock however the routes are
 configured.
 
-A repository serves exactly one projector, named when it is constructed. Reads outside a batch open
-`BeginTenantReadAsync(tenant)` for a `PerTenant` projector, or `BeginReadAsync(realm)` with the realm
-of a global projector's pattern — always read-only, so a query never holds the lock the projector
-writes under.
-It is refused while a batch is open on the same repository instance: that read would see only
+An adapter serves exactly one projector, named when it is constructed. Reads outside a batch open
+`BeginTenantReadAsync(tenant)` for a tenant-template projector, or `BeginReadAsync(realm)` with the realm
+of a global projector's pattern. These reads are always read-only, so a query never holds the lock the
+projector writes under.
+They are refused while a batch is open on the same adapter instance: that read would see only
 committed data, never the batch's staged writes, so a write method reads through `Transaction`, as
 `IncrementBalanceAsync` does above.
 The name must be the ID the projector is registered under with `AddProjector`, which is also its
-checkpoint name. A hosted projector whose repository was built for any other name stops the host
-when it starts, and a repository driven outside hosting throws on its first checkpoint load, rather
+checkpoint name. A hosted projector whose adapter was built for any other name stops the host
+when it starts, and an adapter driven outside hosting throws on its first checkpoint load, rather
 than committing data to a resource its reads never open.
 
-A read opens one realm, so a `PerTenant` projector's data is only ever read one tenant at a time.
+A read opens one realm, so a tenant-template projector's data is only ever read one tenant at a time.
 A view across tenants is a different query with its own projector: register a global projector that
 builds that read model, rather than opening every tenant's resource in turn.
 
-`UseKvCheckpoints` covers reactors instead. Their effects can never join a transaction, so their
-progress is an independent KV write. Its route is a base as well: one checkpoint store serves
+`UseKvCheckpoints` is host configuration for reactors. Their effects can never join a transaction, so
+their progress is an independent KV write. Its route is a base as well: one checkpoint store serves
 every reactor, and each reactor in each tenant gets its own derived resource, so one tenant's save
 never waits on another's. It is an explicit selection rather than a default: a reactor that silently
 fell back to an in-memory checkpoint would reissue its entire backlog of external effects after
-every restart.
+every restart. A reactor class never takes `IProjectionCheckpointStore`.
 
-Custom reactor checkpoint stores must implement the public
+A custom reactor checkpoint store configured at the host must implement the public
 `IConditionalProjectionCheckpointStore` contract. Each pass supplies both the checkpoint it loaded
 and the checkpoint it reached; the store must compare opaque cursor equality and atomically reject
 stale writers with `ProjectionConcurrencyException`. Reactor hosting rejects an
@@ -555,29 +602,59 @@ surfaces at begin or at commit.
 
 ### Paged directories
 
-A read model that callers list, sort, and page — teams, members, documents — fits
+A read model that callers list, sort, and page (teams, members, documents) fits
 `Cntryl.Fitz.Extensions`' `KvDirectory<T, TKey>`: its declared covering indexes make each page one
 bounded range scan with a keyset cursor. Every directory operation takes an open `IKvTransaction`,
-so it composes with both halves of the repository: the projector writes through `Transaction`, and
+so it composes with both halves of the adapter: the projector writes through `Transaction`, and
 queries read through `BeginTenantReadAsync`. The directory can use the same name in each isolated resource.
 
+The ports and events live in Core and the adapter in `Acme.Teams.Adapters.Fitz`:
+
 ```csharp
-[Discriminator("team.created")]
+[Discriminator("teams.team_created", 1)]
 public sealed record TeamCreated(string Name) : DomainEvent;
 
-[Discriminator("team.renamed")]
+[Discriminator("teams.team_renamed", 1)]
 public sealed record TeamRenamed(string Name) : DomainEvent;
 
 public sealed record Team(Uuid Id, string Name);
 
-public interface ITeamDirectory
+// The projector's port
+public interface ITeamProjectionRepository
+{
+    ValueTask AddAsync(Team team, CancellationToken ct);
+    ValueTask RenameAsync(Uuid id, string name, CancellationToken ct);
+}
+
+// The query port
+public interface ITeamReadRepository
 {
     ValueTask<Team?> GetAsync(TenantId tenant, Uuid id, CancellationToken ct);
     ValueTask<Page<Team>> ListAsync(TenantId tenant, int take, string? cursor, CancellationToken ct);
 }
 
-public sealed class TeamRepository(IKvClient kv)
-    : FitzKvProjectionStore(kv, "kv://directory/teams/projection", Projector), ITeamDirectory
+public sealed class TeamProjector(ITeamProjectionRepository teams)
+    : IProjectorHandler<TeamCreated>, IProjectorHandler<TeamRenamed>
+{
+    public async ValueTask<Result> HandleAsync(IProjectorContext<TeamCreated> context, CancellationToken ct)
+    {
+        await teams.AddAsync(new Team(context.Trigger.Metadata.AggregateId, context.Trigger.Name), ct);
+        return Result.Success;
+    }
+
+    public async ValueTask<Result> HandleAsync(IProjectorContext<TeamRenamed> context, CancellationToken ct)
+    {
+        await teams.RenameAsync(context.Trigger.Metadata.AggregateId, context.Trigger.Name, ct);
+        return Result.Success;
+    }
+}
+```
+
+```csharp
+// Acme.Teams.Adapters.Fitz: Features/Teams/Repositories/FitzTeamRepository.cs
+public sealed class FitzTeamRepository(IKvClient kv)
+    : FitzKvProjectionStore(kv, "kv://directory/teams/projection", Projector),
+      ITeamProjectionRepository, ITeamReadRepository
 {
     public const string Projector = "TeamProjector";
 
@@ -612,40 +689,27 @@ public sealed class TeamRepository(IKvClient kv)
         return await Teams.QueryAsync(tx, ByName.Query().Take(take).After(cursor), ct);
     }
 }
-
-public sealed partial class TeamProjector(TeamRepository teams)
-    : BatchProjector(teams, EventStreamPattern.ForTenant("teams")),
-      IProjectorHandler<TeamCreated>, IProjectorHandler<TeamRenamed>
-{
-    public async ValueTask<Result> HandleAsync(IProjectorContext<TeamCreated> context, CancellationToken ct)
-    {
-        await teams.AddAsync(new Team(context.Trigger.Metadata.AggregateId, context.Trigger.Name), ct);
-        return Result.Success;
-    }
-
-    public async ValueTask<Result> HandleAsync(IProjectorContext<TeamRenamed> context, CancellationToken ct)
-    {
-        await teams.RenameAsync(context.Trigger.Metadata.AggregateId, context.Trigger.Name, ct);
-        return Result.Success;
-    }
-}
 ```
 
 ```csharp
-services.AddScoped<TeamRepository>();
-services.AddScoped<ITeamDirectory>(sp => sp.GetRequiredService<TeamRepository>());
+// Core: Features/Teams/TeamsPortiaExtensions.cs
+builder.AddProjector<TeamProjector>(FitzTeamRepository.Projector, EventStreamPattern.ForTenant("teams"));
+
+// Host composition
+services.AddScoped(sp => new FitzTeamRepository(sp.GetRequiredService<IFitzClientAccessor>().Client.Kv));
+services.AddScoped<ITeamReadRepository>(sp => sp.GetRequiredService<FitzTeamRepository>());
 services.AddPortia()
-    .AddFitz(configuration)
-    .AddProjector<TeamProjector>(TeamRepository.Projector, WorkloadScope.PerTenant);
+    .AddFitz(configuration.GetSection("Fitz"))
+    .AddProjectionStore<ITeamProjectionRepository, FitzTeamRepository>(FitzTeamRepository.Projector);
 ```
 
-`FitzKvDirectoryProjectionTests` runs this example against a real broker — only the base route is
-injected, so each run writes its own resources — from appended events through the projector pass
+`FitzKvDirectoryProjectionTests` runs this example against a real broker (only the base route is
+injected, so each run writes its own resources) from appended events through the projector pass
 to paged reads.
 
-The projector takes the concrete repository and passes it as its own store, so its writes and its
-checkpoint share one instance without a forwarding registration; query callers depend only on
-`ITeamDirectory` and never see the checkpoint API. A page's `NextCursor` goes back to the caller as
+The projector depends on `ITeamProjectionRepository` and the registered store supplies the adapter
+behind it, so its writes and its checkpoint share one instance; query callers depend only on
+`ITeamReadRepository` and never see the checkpoint API. A page's `NextCursor` goes back to the caller as
 an opaque string. It is bound to the tenant's resource, so a cursor from one tenant's list is
 rejected with `KvDirectoryQueryError.CursorMismatch` on another's rather than paging from a foreign
 key. The caller-owned `QueryAsync` overload needs `Cntryl.Fitz.Extensions` 1.4.0 or later with
@@ -654,14 +718,14 @@ extensions, so reference `Cntryl.Fitz.Extensions` 1.4.0 or later directly.
 
 ## Storage implementations
 
-Start with one read model, one scoped repository, and one projector. Pick the backend by the
+Start with one read model, one port, one store adapter, and one projector. Pick the backend by the
 queries the feature needs and by what its write path can commit atomically:
 
 | Need | Starting point |
 | --- | --- |
-| Native SQL in Cassie | [Register a Cassie repository](cassie-projections.md#composition). Portia and Cassie own the transaction and checkpoint plumbing. Supply the schema, scoped keys, SQL, and projector handlers. |
-| Keyed state in Fitz | [Derive from `FitzKvProjectionStore`](#fitz-kv-persistence). Put model keys and the checkpoint in the same KV transaction. |
-| Another transactional backend | Implement `IProjectionStore` on the repository and return an `IProjectionBatch` from its transaction. Run `ProjectionStoreConformance` against the actual backend. The [external package consumer](../smoke/Portia.ProjectionStore.PackageConsumer/Projections/UserlandProjectionStoreProbe.cs) shows the public contracts and test wiring. |
+| Native SQL in Cassie | [Derive an adapter from `CassieProjectionStore`](cassie-projections.md#composition). Portia and Cassie own the transaction and checkpoint plumbing. Supply the schema, scoped keys, SQL, and projector handlers. |
+| Keyed state in Fitz | [Derive an adapter from `FitzKvProjectionStore`](#fitz-kv-persistence). Put model keys and the checkpoint in the same KV transaction. |
+| Another transactional backend | Implement `IProjectionStore` on the adapter and return an `IProjectionBatch` from its transaction. Run `ProjectionStoreConformance` against the actual backend. The [external package consumer](../smoke/Portia.ProjectionStore.PackageConsumer/Projections/UserlandProjectionStoreProbe.cs) shows the public contracts and test wiring. |
 | A target with a separate commit boundary | Use a reactor and supply a stable effect ID that the target can use for deduplication or reconciliation. |
 
 For a rebuild, write to a candidate generation, check its checkpoint and representative queries, then
@@ -686,12 +750,13 @@ The contract supports either a live transaction or buffered writes:
 
 These recipes apply when the application supplies its own adapter. The framework cannot predict
 how many backend writes an event causes. Applications must select suitable
-batch sizes and their repositories must enforce backend limits without partially committing
+batch sizes and their adapters must enforce backend limits without partially committing
 an oversized projection batch. Test atomicity, conditional conflicts, cancellation,
 and ambiguous commit responses against the chosen backend.
 
 `Cntryl.Portia.Testing` turns the storage requirements into executable suites (all in the
-`Cntryl.Portia.Testing` namespace):
+`Cntryl.Portia.Testing` namespace). Implement their small probe interfaces in the application's
+storage test project and run `VerifyAsync` from the test framework already in use:
 
 - `ProjectionStoreConformance` verifies atomic data/checkpoint commits, rollback, optimistic
   conflicts reported as the adapter-neutral `ProjectionConcurrencyException`, authoritative
@@ -704,24 +769,10 @@ and ambiguous commit responses against the chosen backend.
   idempotent sink or an integration-specific transactional inbox/outbox when that guarantee is
   required.
 
-The suites accept small probe implementations and throw `ConformanceViolationException`, so an
-application can invoke them from its normal test framework. The bundled Fitz adapters run them
-too: `FitzEventStore` and `FitzKvProjectionStore` are verified against a real broker in the
+The suites throw `ConformanceViolationException` on a violation. The bundled Fitz adapters run
+them too: `FitzEventStore` and `FitzKvProjectionStore` are verified against a real broker in the
 repository's own integration suite, and any future official adapter must pass the applicable
 suites before it ships.
-
-Hosted passes retain their last committed checkpoint when application handling or persistence
-fails. Retries back off exponentially from the workload's poll interval, up to
-`MaximumFailureDelay`; after `FailureAttemptLimit` consecutive failures the hosted worker faults
-with `WorkloadFailureException`. This makes a poison event terminal and observable without
-silently skipping it. A successful pass resets both the count and the backoff.
-
-`Cntryl.Portia.Testing` supplies backend-neutral `ProjectionStoreConformance` and optional
-`ReactionDeduplicationConformance` suites. Implement
-their small probe interfaces in the application's storage test project and run `VerifyAsync` from
-the test framework already in use. The deduplication suite proves duplicate suppression but cannot
-prove crash atomicity between an external effect and bookkeeping; use an idempotent target or a
-transactional inbox/outbox when that failure window matters.
 
 The broader first-party Cassie and userland storage boundary is recorded in
 [platform vision](platform-vision.md).
