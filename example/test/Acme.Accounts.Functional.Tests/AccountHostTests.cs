@@ -12,6 +12,7 @@ using Acme.Accounts.Common.Features.Transactions.Events;
 using Acme.Accounts.Core.Features.Transactions.Aggregates;
 using Acme.Accounts.Host.Mcp;
 using Acme.Accounts.Tests.Support;
+using Cntryl.Cassie.Connection;
 using Cntryl.Fitz;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -387,9 +388,9 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         Assert.Equal(new AccountReadModel(account, 300), balance);
     }
 
-    /// <summary>Versioned pages use the hosted worker's committed decimal balances and stable continuation.</summary>
+    /// <summary>Both entry points expose the same authorized paging query over committed Cassie balances.</summary>
     [Fact]
-    public async Task ShouldPageVerifiedBalancesGivenHostedCassieProjection()
+    public async Task ShouldPageBalancesAcrossHttpAndMcpGivenHostedCassieProjection()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -402,25 +403,143 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         using var funded = await OpenFundedAsync(firstClient, first, ct);
         using var opened = await OpenAsync(secondClient, second, ct);
         _ = opened.EnsureSuccessStatusCode();
-        await using var scope = api.Services.CreateAsyncScope();
-        var repository = scope.ServiceProvider.GetRequiredService<CassieAccountRepository>();
-        var unavailable = await repository.ListBalancesAsync(1, ct: ct);
+        using var directory = AuthenticatedClient(api, first);
+        directory.DefaultRequestHeaders.Add("X-Demo-Balance-Directory", "true");
+        const string path = "/tenants/" + Tenant + "/accounts/balances";
+        using var unavailable = await directory.GetAsync(path, ct);
         await using var worker = await test.StartHostAsync<AccountsWorker>("worker", CassieSettings, ct);
         _ = await WaitForBalanceAsync(firstClient, first, 500, ct);
         _ = await WaitForBalanceAsync(secondClient, second, 0, ct);
+        await using var mcpHost = await test.StartWebHostAsync<AccountsMcp>("mcp", CassieSettings, ct);
+        using var mcpHttp = AuthenticatedClient(mcpHost, first);
+        mcpHttp.DefaultRequestHeaders.Add("X-Demo-Balance-Directory", "true");
+        await using var mcp = await ConnectMcpAsync(mcpHttp, ct);
 
         // Act
-        var page = (await repository.ListBalancesAsync(1, ct: ct)).Value;
-        var continuation = (await repository.ListBalancesAsync(1, page.NextCursor, ct)).Value;
-        using var denied = await firstClient.GetAsync(Route(second), ct);
+        using var firstPage = await directory.GetAsync(path + "?limit=1&includeTotal=true", ct);
+        var page = await firstPage.Content.ReadFromJsonAsync<JsonElement>(ct);
+        var cursor = page.GetProperty("nextCursor").GetString();
+        var continuation = await mcp.CallToolAsync("accounts.list_balances", new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["tenant"] = Tenant,
+            ["page"] = new { cursor, limit = 1 }
+        }, cancellationToken: ct);
+        var invalidPage = await mcp.CallToolAsync("accounts.list_balances", new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["tenant"] = Tenant,
+            ["page"] = new { limit = 201 }
+        }, cancellationToken: ct);
+        var tools = await mcp.ListToolsAsync(cancellationToken: ct);
+        using var denied = await firstClient.GetAsync(path, ct);
+        using var filtered = await directory.GetAsync(path + "?minimum_balance_cents=0.01&includeTotal=true", ct);
+        var matchingBalances = await filtered.Content.ReadFromJsonAsync<JsonElement>(ct);
+        using var wrongFilter = await directory.GetAsync(path + "?cursor=" + cursor + "&minimum_balance_cents=1", ct);
+        using var negativeMinimum = await directory.GetAsync(path + "?minimum_balance_cents=-0.1", ct);
+        using var malformed = await directory.GetAsync(path + "?cursor=not-a-cursor", ct);
 
         // Assert
-        Assert.Equal(RequestErrorKind.Unavailable, unavailable.Error?.Kind);
-        Assert.Equal(new AccountReadModel(first, 500), Assert.Single(page.Rows));
-        Assert.NotNull(page.NextCursor);
-        Assert.Equal(new AccountReadModel(second, 0), Assert.Single(continuation.Rows));
-        Assert.Null(continuation.NextCursor);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unavailable.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, firstPage.StatusCode);
+        var firstRow = Assert.Single(page.GetProperty("items").EnumerateArray());
+        Assert.Equal(first.ToString(), firstRow.GetProperty("account_id").GetString());
+        Assert.Equal(500, firstRow.GetProperty("balance_cents").GetDecimal());
+        Assert.Equal(2, page.GetProperty("total").GetInt64());
+        Assert.NotNull(cursor);
+        Assert.False(continuation.IsError);
+        var rest = continuation.StructuredContent!.Value.GetProperty("result");
+        var secondRow = Assert.Single(rest.GetProperty("items").EnumerateArray());
+        Assert.Equal(second.ToString(), secondRow.GetProperty("account_id").GetString());
+        Assert.Equal(0, secondRow.GetProperty("balance_cents").GetDecimal());
+        Assert.False(rest.TryGetProperty("nextCursor", out _));
+        Assert.False(rest.TryGetProperty("total", out _));
+        var tool = Assert.Single(tools, tool => tool.Name == "accounts.list_balances");
+        Assert.True(tool.ProtocolTool.Annotations?.ReadOnlyHint);
+        Assert.Equal(200, tool.ProtocolTool.InputSchema.GetProperty("properties").GetProperty("page")
+            .GetProperty("properties").GetProperty("limit").GetProperty("maximum").GetInt32());
+        Assert.True(invalidPage.IsError);
+        Assert.Equal("Validation", JsonSerializer.SerializeToElement(invalidPage.Meta?["portia/error"]).GetProperty("kind").GetString());
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, filtered.StatusCode);
+        Assert.Equal(1, matchingBalances.GetProperty("total").GetInt64());
+        Assert.Equal(first.ToString(), Assert.Single(matchingBalances.GetProperty("items").EnumerateArray())
+            .GetProperty("account_id").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, wrongFilter.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, negativeMinimum.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+    }
+
+    /// <summary>A query host uses the replayed Cassie generation with SELECT-only credentials.</summary>
+    [Fact]
+    public async Task ShouldReadReplayedBalanceGivenCassieReadOnlyMcpHost()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        await using var test = await fixture.CreateTestAsync(AddFitzAndCassieAsync, ct);
+        await using var api = await test.StartWebHostAsync<AccountsApi>("api", CassieSettings, ct);
+        using var client = AuthenticatedClient(api, account);
+        using var opened = await OpenFundedAsync(client, account, ct);
+        _ = opened.EnsureSuccessStatusCode();
+        using var before = await client.GetAsync(Route(account), ct);
+        await using (var worker = await test.StartHostAsync<AccountsWorker>("worker", CassieSettings, ct))
+            _ = await WaitForBalanceAsync(client, account, 500, ct);
+
+        var source = api.Services.GetRequiredService<CassieProjectionDatabase>().DataSource;
+        var readerConnection = await CreateCassieReaderAsync(source, ct);
+        var settings = new PortiaHostOptions
+        {
+            Settings = new Dictionary<string, string>(CassieSettings.Settings!, StringComparer.Ordinal)
+            {
+                ["Accounts:CassieReadOnly"] = "true",
+                ["ConnectionStrings:Cassie"] = readerConnection
+            }
+        };
+
+        // Act
+        await using var host = await test.StartWebHostAsync<AccountsMcp>("read-only-mcp", settings, ct);
+        using var http = AuthenticatedClient(host, account);
+        await using var mcp = await ConnectMcpAsync(http, ct);
+        var result = await mcp.CallToolAsync("accounts.get_account", new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["tenant"] = Tenant,
+            ["account_id"] = account.ToString()
+        }, cancellationToken: ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, before.StatusCode);
+        Assert.False(result.IsError);
+        Assert.Equal(500, result.StructuredContent?.GetProperty("result").GetProperty("balance_cents").GetInt64());
+    }
+
+    static async ValueTask<string> CreateCassieReaderAsync(CassieDataSource source, CancellationToken ct)
+    {
+        var settings = new CassieConnectionStringBuilder(source.ConnectionString);
+        var role = $"accounts_reader_{Guid.NewGuid():N}";
+        var password = Guid.NewGuid().ToString("N");
+
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT table_name FROM information_schema.tables WHERE table_name LIKE 'portia_versions_%'";
+        var versions = Assert.IsType<string>(await command.ExecuteScalarAsync(ct));
+        string[] statements =
+        [
+            $"CREATE ROLE {role} LOGIN PASSWORD '{password}'",
+            $"GRANT CONNECT ON DATABASE \"{settings.Database}\" TO {role}",
+            $"GRANT USAGE ON SCHEMA public TO {role}",
+            $"GRANT SELECT ON TABLE public.portia_projection_checkpoints TO {role}",
+            $"GRANT SELECT ON TABLE public.account_ledger_balances TO {role}",
+            $"GRANT SELECT ON TABLE public.\"{versions}\" TO {role}"
+        ];
+
+        foreach (var statement in statements)
+        {
+            command.CommandText = statement;
+            _ = await command.ExecuteNonQueryAsync(ct);
+        }
+
+        settings.Username = role;
+        settings.Password = password;
+        return settings.ConnectionString;
     }
 
     /// <summary>Two callers can both post after observing the same valid advisory Cassie balance.</summary>

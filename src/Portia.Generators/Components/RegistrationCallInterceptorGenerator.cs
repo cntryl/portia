@@ -147,7 +147,7 @@ public sealed partial class RegistrationCallInterceptorGenerator : IIncrementalG
             return null;
 
 
-        if (role is "handler" or "authorizer" or "guard")
+        if (role is "handler" or "authorizer" or "guard" or "behavior")
             return AnalyzeComponentRegistration(method, role, syntax.GetLocation());
 
         if (syntax is not InvocationExpressionSyntax invocation)
@@ -238,33 +238,7 @@ public sealed partial class RegistrationCallInterceptorGenerator : IIncrementalG
                     DiagnosticLocation.From(invocation.GetLocation()));
         }
 
-        var selected = type.AllInterfaces.Where(iface => PortiaComponentRoles.Is(iface, PortiaComponentRoles.Behavior)).ToArray();
-
-        if (selected.Length == 0)
-        {
-            return new Call(InterceptableLocationModel.From(location), role, null,
-                "the type does not implement a Portia behavior interface",
-                DiagnosticLocation.From(invocation.GetLocation()));
-        }
-
-        var body = new StringBuilder();
-
-        foreach (var iface in selected)
-        {
-            var descriptor = iface.OriginalDefinition.MetadataName == "IStreamRequestPipelineBehavior`2"
-                ? "StreamRequestPipelineBehaviorRegistration"
-                : "RequestPipelineBehaviorRegistration";
-            _ = body.Append("_ = builder.AddGeneratedBehavior(new global::Cntryl.Portia.")
-                .Append(descriptor).Append('<').Append(Type(iface.TypeArguments[0])).Append(", ").Append(Type(type));
-
-            if (iface.TypeArguments.Length == 2)
-                _ = body.Append(", ").Append(Type(iface.TypeArguments[1]));
-
-            _ = body.AppendLine(">(order));");
-        }
-
-        return new Call(InterceptableLocationModel.From(location), role, body.ToString(), null,
-            DiagnosticLocation.From(invocation.GetLocation()));
+        throw new InvalidOperationException($"Unexpected intercepted registration role '{role}'.");
     }
 
     static string? RegistrationRole(IMethodSymbol method)
@@ -821,7 +795,6 @@ public sealed partial class RegistrationCallInterceptorGenerator : IIncrementalG
                         .Append(identity)
                         .Append(call.Role switch
                         {
-                            "behavior" => "(this global::Cntryl.Portia.PortiaBuilder builder, int order)\n        {\n",
                             "MCP tool" =>
                                 "(this global::Cntryl.Portia.PortiaBuilder builder, global::System.Action<global::Cntryl.Portia.McpToolOptions>? configure = null)\n        {\n",
                             _ => "(this global::Cntryl.Portia.PortiaBuilder builder)\n        {\n"

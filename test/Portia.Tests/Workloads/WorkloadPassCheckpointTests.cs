@@ -11,7 +11,7 @@ public sealed class WorkloadPassCheckpointTests
         var target = new RecordingProjectionTarget();
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(new InMemoryEventStore());
-        _ = services.AddSingleton<ITestProjectionRepository>(target);
+        _ = services.AddScoped<ITestProjectionRepository>(_ => target);
         _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source);
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();

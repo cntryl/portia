@@ -7,3 +7,8 @@
 *REMOVED*static Cntryl.Portia.PortiaHostingServiceCollectionExtensions.AddPortiaRequestNotificationRunner(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 *REMOVED*Cntryl.Portia.PortiaBuilder.AddProjector<TProjector>(string! name, Cntryl.Portia.WorkloadScope scope, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
 *REMOVED*Cntryl.Portia.PortiaBuilder.AddReactor<TReactor>(string! name, Cntryl.Portia.WorkloadScope scope, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.AddProjector<TProjector, TWritePort>(Cntryl.Portia.CheckpointIdentity! identity, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
+*REMOVED*Cntryl.Portia.PortiaBuilder.AddGeneratedBehavior(Cntryl.Portia.RequestPipelineBehaviorRegistration! registration) -> Cntryl.Portia.PortiaBuilder!
+*REMOVED*Cntryl.Portia.PortiaBuilder.AddProjectionStore<TPort, TStore>(string! name) -> Cntryl.Portia.PortiaBuilder!
+*REMOVED*Cntryl.Portia.PortiaBuilder.AddProjectionStore<TPort, TStore>(string! name, object! storeKey) -> Cntryl.Portia.PortiaBuilder!
+*REMOVED*Cntryl.Portia.PortiaBuilder.AddProjector<TProjector>(string! name, Cntryl.Portia.EventStreamPattern! source, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!

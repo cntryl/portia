@@ -32,6 +32,7 @@ public sealed partial class RegistrationCallInterceptorGenerator
         {
             "handler" => PortiaComponentRoles.Handler,
             "authorizer" => PortiaComponentRoles.Authorizer,
+            "behavior" => PortiaComponentRoles.Behavior,
             _ => PortiaComponentRoles.Guard
         };
         return type.AllInterfaces.Where(iface => PortiaComponentRoles.Is(iface, interfaces)).ToArray();
@@ -55,7 +56,7 @@ public sealed partial class RegistrationCallInterceptorGenerator
             return "RequiresPermission must declare a non-blank permission";
         }
 
-        if (role != "guard" && selected.GroupBy(iface => iface.TypeArguments[0], SymbolEqualityComparer.Default)
+        if (role is "handler" or "authorizer" && selected.GroupBy(iface => iface.TypeArguments[0], SymbolEqualityComparer.Default)
                 .Any(group => group.Count() > 1))
         {
             return $"use only one {role} interface per request type";
@@ -77,9 +78,10 @@ public sealed partial class RegistrationCallInterceptorGenerator
         var handler = RoleBody(type, declaration.GetLocation(), "handler");
         var authorizer = RoleBody(type, declaration.GetLocation(), "authorizer");
         var guard = RoleBody(type, declaration.GetLocation(), "guard");
-        return handler is null && authorizer is null && guard is null
+        var behavior = RoleBody(type, declaration.GetLocation(), "behavior");
+        return handler is null && authorizer is null && guard is null && behavior is null
             ? null
-            : new RequestComponentModel(Type(type), handler, authorizer, guard);
+            : new RequestComponentModel(Type(type), handler, authorizer, guard, behavior);
     }
 
     static string? RoleBody(INamedTypeSymbol type, Location location, string role)
@@ -112,6 +114,8 @@ public sealed partial class RegistrationCallInterceptorGenerator
                 "IRequestAuthorizer`1" => "AddRequestAuthorizer",
                 "IRequestPermissionAuthorizer`1" => "AddPermissionAuthorizer",
                 "IRequestGuard`1" => "AddRequestGuard",
+                "IRequestPipelineBehavior`1" or "IRequestPipelineBehavior`2" => "AddRequestBehavior",
+                "IStreamRequestPipelineBehavior`2" => "AddStreamBehavior",
                 _ => "AddRequestHandler"
             };
             _ = body.Append("registration.").Append(method).Append('<')
@@ -192,6 +196,7 @@ public sealed partial class RegistrationCallInterceptorGenerator
                 AppendRole(component.Handler);
                 AppendRole(component.Authorizer);
                 AppendRole(component.Guard);
+                AppendRole(component.Behavior);
                 _ = source.Append("            ").Append(shared.Events.Length == 0 ? "null" : sharedType + ".Events")
                     .AppendLine(");");
             }
@@ -216,5 +221,5 @@ public sealed partial class RegistrationCallInterceptorGenerator
         }
     }
 
-    sealed record RequestComponentModel(string TypeName, string? Handler, string? Authorizer, string? Guard);
+    sealed record RequestComponentModel(string TypeName, string? Handler, string? Authorizer, string? Guard, string? Behavior);
 }

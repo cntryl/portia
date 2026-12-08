@@ -46,6 +46,21 @@ public interface IPortiaComponentRegistration
         where TRequest : IRequestBase
         where TGuard : class, IRequestGuard<TRequest>;
 
+    /// <summary>Contributes a typed pipeline behavior.</summary>
+    void AddRequestBehavior<TRequest, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TBehavior>()
+        where TRequest : IRequest
+        where TBehavior : class, IRequestPipelineBehavior<TRequest>;
+
+    /// <summary>Contributes a typed pipeline behavior.</summary>
+    void AddRequestBehavior<TRequest, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TBehavior, TResult>()
+        where TRequest : IRequest<TResult>
+        where TBehavior : class, IRequestPipelineBehavior<TRequest, TResult>;
+
+    /// <summary>Contributes a typed pipeline behavior.</summary>
+    void AddStreamBehavior<TRequest, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TBehavior, TResult>()
+        where TRequest : IStreamRequest<TResult>
+        where TBehavior : class, IStreamRequestPipelineBehavior<TRequest, TResult>;
+
     /// <summary>Contributes request transport metadata.</summary>
     void AddRequest(RequestTransportRegistration registration);
 

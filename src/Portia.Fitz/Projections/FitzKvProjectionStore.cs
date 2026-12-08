@@ -256,7 +256,7 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, stri
         }
     }
 
-    void IProjectorBoundStore.EnsureServes(string componentName) => EnsureServes(componentName);
+    void IProjectorBoundStore.EnsureServes(CheckpointIdentity identity) => EnsureServes(identity.ComponentName);
 
     void EnsureOwnProjector(CheckpointIdentity identity) => EnsureServes(identity.ComponentName);
 

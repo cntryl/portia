@@ -1,80 +1,63 @@
 # Contributing
 
-Portia builds with warnings treated as errors. Install a stable .NET 11 SDK at or above the
-`global.json` floor (11.0.100); the SDK resolver rolls forward within .NET 11 to the latest
-installed feature band. Run the fast, broker-free suite first, then run the
-separately classified integration suite against Fitz:
+Install the .NET 11 SDK and [configure package access](docs/getting-started.md#configure-package-access).
+Run these checks from the repository root. The build treats warnings as errors.
 
-```shell
+```sh
 dotnet format Portia.slnx --verify-no-changes
-dotnet build Portia.slnx --configuration Release
-dotnet test --solution Portia.slnx --configuration Release --no-build \
-  --filter-not-trait "Category=BrokerIntegration" --filter-not-trait "Category=StorageIntegration" \
-  --filter-not-trait "Category=CassieIntegration" --filter-not-trait "Category=DurabilityIntegration"
-docker compose up -d --wait
-dotnet test --project test/Portia.Tests/Portia.Tests.csproj --configuration Release --no-build --filter-trait "Category=BrokerIntegration"
-dotnet test --project test/Portia.Consumer.Tests/Portia.Consumer.Tests.csproj --configuration Release --no-build --filter-trait "Category=BrokerIntegration"
-docker compose down --volumes
+dotnet format example/Account.slnx --verify-no-changes
+dotnet test --solution Portia.slnx -c Release \
+  --filter-not-trait Category=BrokerIntegration --filter-not-trait Category=StorageIntegration \
+  --filter-not-trait Category=CassieIntegration --filter-not-trait Category=DurabilityIntegration
+dotnet test --solution example/Account.slnx -c Release --filter-not-trait Category=DockerIntegration
 ```
 
-Use `--coverlet` to collect coverage from a test project that references Coverlet.
-The shared test configuration limits coverage to Portia assemblies.
+## Provider and host tests
 
-```shell
-dotnet test --project test/Portia.ReflectionDisabled.Tests/Portia.ReflectionDisabled.Tests.csproj \
-  --configuration Release --coverlet --coverlet-output-format cobertura
-```
+Run the group affected by your change. The project names and traits match the
+[CI workflow](.github/workflows/ci.yml).
 
-The Compose broker listens on `127.0.0.1:4090` with authentication disabled. Set
-`FITZ_TEST_ENDPOINT` to use a different one — a broker that requires credentials is not a
-substitute, and the broker keeps state between runs, so bring it down with `--volumes` rather than
-reusing it across suites.
+| Trait | Test projects under `test/` | Providers |
+| --- | --- | --- |
+| `BrokerIntegration` | `Portia.Fitz.Tests`, `Portia.Consumer.Tests`, `Portia.Tests` | Fitz |
+| `CassieIntegration` | `Portia.Cassie.Tests`, `Portia.Tests` | Cassie and Fitz |
+| `StorageIntegration` | `Portia.Storage.Tests`, `Portia.Communications.Tests` | Sqrzl |
+| `DurabilityIntegration` | `Portia.Tests`, `Portia.Testing.Tests` | Isolated containers started by the tests |
 
-Cassie integration tests use `cassie:latest` from `compose.yaml` and the `Cntryl.Cassie` version in
-[`Directory.Packages.props`](Directory.Packages.props).
-Start both databases and run the complete Fitz event to Portia projector to Cassie query path:
+For example, start Fitz, wait for readiness, and run its tests:
 
-```shell
-docker compose up -d --wait fitz cassie
-curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-connrefused --max-time 2 http://127.0.0.1:8080/readyz
+```sh
+docker compose up -d fitz
+curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:4090/readyz
 FITZ_TEST_ENDPOINT=ws://127.0.0.1:4090/ws \
-CASSIE_TEST_CONNECTION_STRING='Host=127.0.0.1;Port=5432;Database=postgres;Username=root;Password=portia-cassie-test;SSL Mode=Disable;Timeout=15' \
-dotnet test --project test/Portia.Tests/Portia.Tests.csproj --configuration Release --no-build --filter-trait "Category=CassieIntegration"
-docker compose down --volumes
+  dotnet test --project test/Portia.Fitz.Tests -c Release --filter-trait Category=BrokerIntegration
 ```
 
-`CASSIE_TEST_PORT` and `CASSIE_TEST_HTTP_PORT` override local Compose port bindings; update the
-connection string and readiness URL to match. The service uses ephemeral memory storage. Tests
-create unique tables and event realms and drop only their own tables. They qualify SQL transaction
-atomicity, stale-writer rejection, rollback, generation and pattern isolation, repository recreation,
-and the hosted retry policy. They do not qualify persistence across a Cassie server restart.
+For Cassie, use `docker compose up -d fitz cassie` and wait for
+`http://127.0.0.1:8080/readyz` as well. Set `FITZ_TEST_ENDPOINT` as above and
+`CASSIE_TEST_CONNECTION_STRING='Host=127.0.0.1;Port=5432;Database=postgres;Username=root;Password=portia-cassie-test;SSL Mode=Disable;Timeout=15'`.
+Run projects sharing these providers sequentially. Port overrides and Sqrzl credentials are
+in [Compose](compose.yaml). Stop the local services with `docker compose down`.
 
-Mark tests that use the shared Compose Fitz broker with `[Trait("Category", "BrokerIntegration")]`.
-Broker fakes and configuration-only tests remain in the broker-free suite.
+Durability tests use their own persistent volumes and test worker processes to exercise broker
+recreation. [Executable qualification](docs/operations.md#executable-qualification)
 
-Operational crash qualification is an xUnit integration test with an isolated persistent Fitz volume
-and a child test-worker process. It owns container creation, hard termination, broker recreation,
-assertions, and cleanup; it does not use the shared tmpfs broker:
+Run the full [Accounts suite](example/README.md#build-and-test) to exercise the
+application's behavior with real providers. To verify a changed package boundary, run the
+consumer with a fresh local package version so restore cannot reuse an earlier build.
 
-```shell
-dotnet test --project test/Portia.Tests/Portia.Tests.csproj -c Release --no-build --filter-trait "Category=DurabilityIntegration"
+```sh
+portia_version="$(dotnet msbuild src/Portia.Abstractions -getProperty:PackageVersion -nologo)-local.$(date -u +%Y%m%d%H%M%S)"
+dotnet pack Portia.slnx -c Release --output artifacts/packages -p:PackageVersion="$portia_version"
+dotnet test --solution example/Account.slnx -c Release \
+  -p:PortiaSmokePackageVersion="$portia_version"
 ```
 
-See [processor operations](docs/operations.md) for the recovery and approval contract.
+## Public API and conventions
 
-Run `dotnet format Portia.slnx` before committing. The build enforces formatting through `IDE0055`.
+Projects under `src/` opt into packaging. For packages with runtime APIs, record new symbols in
+`PublicAPI.Unshipped.txt` and move them to `PublicAPI.Shipped.txt` at release. Document public
+symbols for the generated XML documentation. Keep [application structure](docs/project-structure.md)
+enforcement in analyzers and test their observable diagnostics and code fixes.
 
-Product projects under `src/` opt into packaging. Projects that ship runtime assemblies track their
-public APIs and include generated XML documentation in their packages. Create `PublicAPI.Shipped.txt`
-and `PublicAPI.Unshipped.txt` beside each project file, each initially containing `#nullable enable`.
-Add new symbols to `PublicAPI.Unshipped.txt` and move them to `PublicAPI.Shipped.txt` as part of
-release preparation.
-
-Application conventions and their opt-in compiler diagnostics are documented in
-[application project structure](docs/project-structure.md). Keep enforcement in analyzers and
-test their observable diagnostics and code fixes; do not add tests that inspect repository layout.
-## Explain your use case
-
-In your issue or pull request, explain how you use or plan to use this project, what problem you encountered, and how the proposed change helps.
-
-Follow this repository’s setup and validation instructions, and report relevant checks you ran.
+In an issue or pull request, describe the application use case, affected contract, and verification.

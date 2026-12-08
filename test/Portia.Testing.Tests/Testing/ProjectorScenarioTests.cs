@@ -6,9 +6,9 @@ namespace Cntryl.Portia;
 /// </summary>
 public sealed class ProjectorScenarioTests
 {
-    /// <summary>The scenario can use versioned application settings with an in-memory repository.</summary>
+    /// <summary>Automatic activation requires a store that supports it.</summary>
     [Fact]
-    public async Task ShouldProcessGivenVersionedRegistrationWithInMemoryStore()
+    public async Task ShouldRejectVersionedRegistrationGivenInMemoryStore()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -19,17 +19,17 @@ public sealed class ProjectorScenarioTests
         var pattern = EventStreamPattern.ForPattern("test", "users");
 
         // Act
-        await scenario.RunAsync<WelcomeProjector>(builder =>
+        var error = await Record.ExceptionAsync(() => scenario.RunAsync<WelcomeProjector>(builder =>
         {
-            _ = builder.Services.AddSingleton<IProjectionStore>(store);
+            _ = builder.Services.AddScoped<IProjectionStore>(_ => store);
             _ = builder.Services.AddSingleton<List<Uuid>>(users);
-            _ = builder.AddTestProjector<WelcomeProjector>("welcome", WelcomeProjector.Source,
-                options => options.Processing = new ProjectionRunOptions { Version = 1 });
-        }, ct);
+            _ = builder.AddProjector<WelcomeProjector, IProjectionStore>(CheckpointIdentity.ForVersion("welcome", WelcomeProjector.Source, 1));
+        }, ct));
 
         // Assert
-        Assert.Equal([user], users);
-        Assert.NotEqual(ProjectionCheckpoint.Start,
+        Assert.Contains("version activation", Assert.IsType<InvalidOperationException>(error).Message);
+        Assert.Empty(users);
+        Assert.Equal(ProjectionCheckpoint.Start,
             await store.LoadCheckpointAsync(new CheckpointIdentity("welcome", pattern), ct));
     }
 
@@ -50,7 +50,7 @@ public sealed class ProjectorScenarioTests
         // Act
         await scenario.RunAsync<WelcomeProjector>(builder =>
         {
-            _ = builder.Services.AddSingleton<IProjectionStore>(store);
+            _ = builder.Services.AddScoped<IProjectionStore>(_ => store);
             _ = builder.Services.AddSingleton<List<Uuid>>(users);
             _ = builder.AddTestProjector<WelcomeProjector>(name, WelcomeProjector.TenantSource);
         }, ct);
@@ -72,7 +72,7 @@ public sealed class ProjectorScenarioTests
         var user = Uuid.CreateVersion4();
         void Configure(PortiaBuilder builder)
         {
-            _ = builder.Services.AddSingleton<IProjectionStore>(new InMemoryProjectionStore());
+            _ = builder.Services.AddScoped<IProjectionStore>(_ => new InMemoryProjectionStore());
             _ = builder.Services.AddSingleton<List<Uuid>>(users);
             _ = builder.AddTestProjector<WelcomeProjector>("welcome", WelcomeProjector.Source);
         }
@@ -98,7 +98,7 @@ public sealed class ProjectorScenarioTests
         var scenario = new ProjectorScenario().Given(new UserCreated(user));
         void Configure(PortiaBuilder builder)
         {
-            _ = builder.Services.AddSingleton<IProjectionStore>(scenario.Store);
+            _ = builder.Services.AddScoped<IProjectionStore>(_ => scenario.Store);
             _ = builder.Services.AddSingleton<List<Uuid>>(seen);
             _ = builder.AddTestProjector<WelcomeProjector>("welcome", WelcomeProjector.Source);
         }
@@ -132,9 +132,8 @@ public sealed class ProjectorScenarioTests
             _ = builder.Services.AddSingleton(observed);
             _ = builder.Services.AddSingleton(defaultStore);
             _ = builder.Services.AddKeyedScoped<InMemoryProjectionStore>("selected", (_, _) => store);
-            _ = builder.AddProjectionStore<IProjectionStore, InMemoryProjectionStore>(
-                    identity.ComponentName, "selected")
-                .AddProjector<HistoryProjector>(identity.ComponentName, pattern);
+            _ = builder.Services.AddScoped<IProjectionStore>(scope => scope.GetRequiredKeyedService<InMemoryProjectionStore>("selected"));
+            _ = builder.AddProjector<HistoryProjector, IProjectionStore>(identity);
         }
         var scenario = new ProjectorScenario().Given(first, second);
 
@@ -146,6 +145,74 @@ public sealed class ProjectorScenarioTests
         Assert.All(observed, item => Assert.Same(store, item.Store));
         Assert.Equal(new ProjectionCheckpoint(observed[1].Record.NextCursor), await store.LoadCheckpointAsync(identity, ct));
         Assert.Equal(ProjectionCheckpoint.Start, await defaultStore.LoadCheckpointAsync(identity, ct));
+    }
+
+    /// <summary>Committed records keep their concrete streams and metadata in delivery order.</summary>
+    [Fact]
+    public async Task ShouldPreserveSourceGivenCommittedRecordsAcrossAreas()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var tenant = new TenantId("test");
+        var identity = new CheckpointIdentity("history", EventStreamPattern.ForTenant());
+        var first = new EventStreamAddress(tenant.Value, "members", "first");
+        var second = new EventStreamAddress(tenant.Value, "customers", "second");
+        var source = new InMemoryEventStore();
+        await source.AppendAsync(first, 0,
+            [DomainEventSeed.Attach(new UserCreated(Uuid.CreateVersion4()), Uuid.CreateVersion4(), 1)], ct);
+        await source.AppendAsync(second, 0,
+            [DomainEventSeed.Attach(new UserCreated(Uuid.CreateVersion4()), Uuid.CreateVersion4(), 1)], ct);
+        var records = new List<DomainEventRecord>();
+
+        await foreach (var record in source.ReadAsync(identity.BindTenant(tenant).Pattern, EventCursor.Start, ct))
+            records.Add(record);
+
+        var store = new InMemoryProjectionStore();
+        var observed = new List<(IProjectionStore Store, DomainEventRecord Record)>();
+        var scenario = new ProjectorScenario(tenant).GivenRecords([.. records]);
+
+        // Act
+        await scenario.RunAsync<HistoryProjector>(builder =>
+        {
+            _ = builder.Services.AddSingleton(observed);
+            _ = builder.Services.AddScoped<IProjectionStore>(_ => store);
+            _ = builder.AddProjector<HistoryProjector, IProjectionStore>(identity);
+        }, ct);
+
+        // Assert
+        Assert.Equal([first, second], observed.Select(item => item.Record.Stream));
+        Assert.Equal(records.Select(item => item.Event.Metadata), observed.Select(item => item.Record.Event.Metadata));
+        Assert.Equal(new ProjectionCheckpoint(observed[1].Record.NextCursor),
+            await store.LoadCheckpointAsync(identity.BindTenant(tenant), ct));
+        Assert.NotEqual(records[1].NextCursor, observed[1].Record.NextCursor);
+    }
+
+    /// <summary>An explicit stream outside the bound realm, area, or resource is refused before processing.</summary>
+    [Theory]
+    [InlineData("other", "users", "one")]
+    [InlineData("test", "other", "one")]
+    [InlineData("test", "users", "other")]
+    public async Task ShouldRejectGivenRecordOutsideProjectionPattern(string realm, string area, string resource)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var pattern = EventStreamPattern.ForPattern("test", "users", "one");
+        var address = new EventStreamAddress(realm, area, resource);
+        var ev = DomainEventSeed.Attach(new UserCreated(Uuid.CreateVersion4()), Uuid.CreateVersion4(), 1);
+        var scenario = new ProjectorScenario().GivenRecords(new DomainEventRecord(address, ev, 0, new EventCursor("source")));
+        var users = new List<Uuid>();
+        var projector = WelcomeProjector.Create(new WelcomeProjector(users), scenario.Store, pattern);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => scenario.RunAsync(projector, ct));
+
+        // Assert
+        var error = Assert.IsType<InvalidOperationException>(failure);
+        Assert.Contains(address.ToString(), error.Message, StringComparison.Ordinal);
+        Assert.Contains(pattern.ToString(), error.Message, StringComparison.Ordinal);
+        Assert.Empty(users);
+        Assert.Equal(ProjectionCheckpoint.Start,
+            await scenario.Store.LoadCheckpointAsync(new CheckpointIdentity(projector.Name, pattern), ct));
     }
 
     internal sealed class HistoryProjector(
@@ -174,7 +241,7 @@ public sealed class ProjectorScenarioTests
         var ct = TestContext.Current.CancellationToken;
         static void Configure(PortiaBuilder builder)
         {
-            _ = builder.Services.AddSingleton<IProjectionStore>(new InMemoryProjectionStore());
+            _ = builder.Services.AddScoped<IProjectionStore>(_ => new InMemoryProjectionStore());
             _ = builder.Services.AddSingleton<List<Uuid>>([]);
             _ = builder.AddTestProjector<WelcomeProjector>("welcome", WelcomeProjector.Source);
         }
@@ -204,7 +271,7 @@ public sealed class ProjectorScenarioTests
         var users = new List<Uuid>();
         void Configure(PortiaBuilder builder)
         {
-            _ = builder.Services.AddSingleton<IProjectionStore>(store);
+            _ = builder.Services.AddScoped<IProjectionStore>(_ => store);
             _ = builder.Services.AddSingleton<List<Uuid>>(users);
             _ = builder.AddTestProjector<WelcomeProjector>(identity.ComponentName, WelcomeProjector.Source);
         }
@@ -291,7 +358,7 @@ public sealed class ProjectorScenarioTests
         var users = new List<Uuid>();
         void Configure(PortiaBuilder builder)
         {
-            _ = builder.Services.AddSingleton<IProjectionStore>(new InMemoryProjectionStore());
+            _ = builder.Services.AddScoped<IProjectionStore>(_ => new InMemoryProjectionStore());
             _ = builder.Services.AddSingleton<List<Uuid>>(users);
             _ = builder.AddTestProjector<WelcomeProjector>("welcome", WelcomeProjector.TenantSource);
         }

@@ -27,6 +27,16 @@ public sealed partial class PortiaBuilder
         return AddRequestComponent(typeof(TAuthorizer), metadata?.Authorizer, metadata?.Events, "request authorizer", stage);
     }
 
+    /// <summary>Registers the declared pipeline behaviors at the given order. Lower orders execute outermost.</summary>
+    /// <typeparam name="TBehavior">The component whose behavior role to activate.</typeparam>
+    /// <param name="order">The position of the behavior in the pipeline.</param>
+    /// <returns>This builder, for chaining.</returns>
+    public PortiaBuilder AddRequestPipelineBehavior<TBehavior>(int order = 0) where TBehavior : class
+    {
+        var metadata = GeneratedRequestComponent<TBehavior>.Load();
+        return AddRequestComponent(typeof(TBehavior), metadata?.Behavior, metadata?.Events, "request pipeline behavior", order: order);
+    }
+
     /// <summary>Registers the request guards declared by a component.</summary>
     /// <typeparam name="TGuard">The component whose guard role to activate.</typeparam>
     /// <returns>This builder, for chaining.</returns>
@@ -58,7 +68,8 @@ public sealed partial class PortiaBuilder
         Action<IPortiaComponentRegistration>? register,
         Action<IPortiaComponentRegistration>? events,
         string role,
-        AuthorizationStage stage = AuthorizationStage.ResourceAccess
+        AuthorizationStage stage = AuthorizationStage.ResourceAccess,
+        int order = 0
     )
     {
         if (register is null)
@@ -69,7 +80,7 @@ public sealed partial class PortiaBuilder
 
         lock (_generatedRegistrationGate)
         {
-            var registrations = new RequestComponentRegistration(stage);
+            var registrations = new RequestComponentRegistration(stage, order);
             register(registrations);
 
             // Materialize the entire selected role and check it before changing the service collection.
@@ -82,6 +93,9 @@ public sealed partial class PortiaBuilder
             foreach (var request in registrations.Requests)
                 ValidateRequest(request);
 
+            foreach (var behavior in registrations.Behaviors)
+                ValidateBehavior(behavior);
+
             if (events is not null)
                 _ = AddGeneratedComponentEvents(events);
 
@@ -93,6 +107,9 @@ public sealed partial class PortiaBuilder
 
             foreach (var guard in registrations.Guards)
                 _ = AddGeneratedGuard(guard);
+
+            foreach (var behavior in registrations.Behaviors)
+                _ = AddGeneratedBehavior(behavior);
 
             foreach (var request in registrations.Requests)
                 _ = AddGeneratedRequest(request);

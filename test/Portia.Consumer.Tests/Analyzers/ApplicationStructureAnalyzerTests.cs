@@ -1081,16 +1081,18 @@ public sealed class ApplicationStructureAnalyzerTests
         Assert.Empty(diagnostics);
     }
 
-    [Fact]
-    public void ShouldAcceptRepositoryGivenAdapterProject()
+    [Theory]
+    [InlineData("Ports")]
+    [InlineData("Repositories")]
+    public void ShouldAcceptRepositoryGivenAdapterProject(string folder)
     {
         // Arrange
         var port = GeneratorCompilation.ReferenceNamed("Shop.Core",
-            "namespace Shop.Core.Features.Orders.Repositories { public interface IOrderRepository; }");
-        const string source = """
-                              namespace Shop.Adapters.Cassie.Features.Orders.Repositories;
-                              public sealed class CassieOrderRepository : Shop.Core.Features.Orders.Repositories.IOrderRepository;
-                              """;
+            $"namespace Shop.Core.Features.Orders.{folder} {{ public interface IOrderRepository; }}");
+        var source = $$"""
+                       namespace Shop.Adapters.Cassie.Features.Orders.Repositories;
+                       public sealed class CassieOrderRepository : Shop.Core.Features.Orders.{{folder}}.IOrderRepository;
+                       """;
 
         // Act
         var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Adapters.Cassie",
@@ -1101,11 +1103,56 @@ public sealed class ApplicationStructureAnalyzerTests
         Assert.DoesNotContain(diagnostics, item => item.Id is "PORTIA203" or "PORTIA204" or "PORTIA213");
     }
 
+    [Fact]
+    public void ShouldAllowHostingExtensionGivenAdapterServiceRegistration()
+    {
+        // Arrange
+        const string path = "Hosting/OrderHostingExtensions.cs";
+        const string source = """
+                              using Microsoft.Extensions.DependencyInjection;
+                              namespace Shop.Adapters.Cassie.Hosting;
+                              public static class OrderHostingExtensions
+                              {
+                                  public static IServiceCollection AddOrderRepositories(this IServiceCollection services) => services;
+                              }
+                              """;
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Adapters.Cassie",
+            new ApplicationStructureAnalyzer(), [(path, source)]);
+
+        // Assert
+        Assert.DoesNotContain(diagnostics, item => item.Id is "PORTIA203" or "PORTIA204");
+    }
+
+    [Fact]
+    public void ShouldAllowSqlSupportGivenAdapterRepositoryFolder()
+    {
+        // Arrange
+        const string path = "Features/Shared/Repositories/DbCommandParameters.cs";
+        const string source = """
+                              namespace Shop.Adapters.Cassie.Features.Shared.Repositories;
+                              public static class DbCommandParameters
+                              {
+                                  public static void Add(System.Data.Common.DbCommand command, string name) { }
+                              }
+                              """;
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Adapters.Cassie",
+            new ApplicationStructureAnalyzer(), [(path, source)]);
+
+        // Assert
+        Assert.DoesNotContain(diagnostics, item => item.Id == "PORTIA204");
+    }
+
     [Theory]
     [InlineData("Helpers/Helper.cs", "namespace Shop.Adapters.Cassie.Helpers; public static class Helper;", "PORTIA203")]
     [InlineData("Features/Orders/Handlers/Helper.cs", "namespace Shop.Adapters.Cassie.Features.Orders.Handlers; public static class Helper;", "PORTIA203")]
     [InlineData("Features/Orders/Execution/Helper.cs", "namespace Shop.Adapters.Cassie.Features.Orders.Execution; public static class Helper;", "PORTIA203")]
-    [InlineData("Features/Orders/Repositories/Helper.cs", "namespace Shop.Adapters.Cassie.Features.Orders.Repositories; public static class Helper;", "PORTIA204")]
+    [InlineData("Features/Orders/Repositories/Helper.cs", "namespace Shop.Adapters.Cassie.Features.Orders.Repositories; public interface Helper : Cntryl.Portia.IProjectorHandler<Cntryl.Portia.DomainEvent>;", "PORTIA204")]
+    [InlineData("Features/Orders/Repositories/Helper.cs", "namespace Shop.Adapters.Cassie.Features.Orders.Repositories; public static class Helper { public static Cntryl.Portia.PortiaBuilder Compose(Cntryl.Portia.PortiaBuilder portia) => portia; }", "PORTIA204")]
+    [InlineData("Features/Orders/Repositories/Helper.cs", "namespace Shop.Adapters.Cassie.Features.Orders.Repositories; public interface Helper : Cntryl.Portia.IBootstrapHandler;", "PORTIA204")]
     public void ShouldReportMisplacedTypeGivenAdapterProject(string path, string source, string expected)
     {
         // Arrange
@@ -1115,7 +1162,36 @@ public sealed class ApplicationStructureAnalyzerTests
             new ApplicationStructureAnalyzer(), [(path, source)]);
 
         // Assert
-        _ = Assert.Single(diagnostics, item => item.Id == expected);
+        var diagnostic = Assert.Single(diagnostics, item => item.Id == expected);
+
+        if (expected == "PORTIA204")
+        {
+            var message = diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+            Assert.Contains("provider helpers", message, StringComparison.Ordinal);
+            Assert.Contains("Hosting", message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void ShouldAllowNonStaticSchemaHelperGivenAdapterRepositoryFolder()
+    {
+        // Arrange
+        const string source = """
+                              namespace Shop.Adapters.Cassie.Features.Shared.Repositories;
+                              public sealed class Schema : IAdapterSchema;
+                              """;
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Adapters.Cassie",
+            new ApplicationStructureAnalyzer(),
+            [
+                ("Features/Shared/Repositories/Schema.cs", source),
+                ("Features/Shared/Repositories/IAdapterSchema.cs",
+                    "namespace Shop.Adapters.Cassie.Features.Shared.Repositories; public interface IAdapterSchema;")
+            ]);
+
+        // Assert
+        Assert.DoesNotContain(diagnostics, item => item.Id is "PORTIA203" or "PORTIA204");
     }
 
     [Theory]

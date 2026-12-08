@@ -15,3 +15,4 @@ static Cntryl.Portia.McpPortiaBuilderExtensions.AddMcpResource<TRequest, TOut>(t
 static Cntryl.Portia.McpPortiaBuilderExtensions.AddMcpStdio(this Cntryl.Portia.PortiaBuilder! application, System.Action<Cntryl.Portia.McpStdioOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
 static Cntryl.Portia.McpPortiaBuilderExtensions.AddMcpTool<TRequest>(this Cntryl.Portia.PortiaBuilder! application, System.Action<Cntryl.Portia.McpToolOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
 static Cntryl.Portia.McpPortiaBuilderExtensions.ConfigureMcpLimits(this Cntryl.Portia.PortiaBuilder! application, System.Action<Cntryl.Portia.McpLimits!>! configure) -> Cntryl.Portia.PortiaBuilder!
+*REMOVED*Cntryl.Portia.McpToolOptions.ReadOnly() -> Cntryl.Portia.McpToolOptions!

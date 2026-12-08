@@ -206,7 +206,7 @@ public sealed class TestProcessorFence
                         {
                             var state = await journal.ReadAsync(new OperationalTarget(entry.Registration.Name,
                                 pattern.ToString(), new OperationalScope(entry.Identity.Tenant?.Value),
-                                entry.Registration.Processing.RebuildId), ct).ConfigureAwait(false);
+                                entry.Registration.ProjectionIdentity?.RebuildId), ct).ConfigureAwait(false);
                             failureEvidence = state?.Attempts.LastOrDefault(attempt => attempt.FailureKind is not null)?.FailureKind
                                               ?? "unknown";
                         }

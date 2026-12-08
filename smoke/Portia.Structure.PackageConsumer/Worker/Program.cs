@@ -2,7 +2,6 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using Cntryl.Portia.DataProtection;
-using Cntryl.Portia.Features.Orders;
 using Cntryl.Portia.Features.Orders.Aggregates;
 using Cntryl.Portia.Features.Orders.Commands;
 using Cntryl.Portia.Testing;
@@ -45,7 +44,7 @@ try
     var path = Path.Combine(directory.FullName, "private", "keys.json");
     DevelopmentDataProtectionKeyRingInitializer.Initialize(path, builder.Environment);
     builder.Services.AddDevelopmentDataProtection(path);
-    builder.Services.AddPortia().AddOrders();
+    builder.Services.AddShopApplication().AddWorkers();
 
     using var host = builder.Build();
     await host.StartAsync();

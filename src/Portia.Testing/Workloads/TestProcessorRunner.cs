@@ -2,7 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Cntryl.Portia.Testing;
 
-/// <summary>Bounds deterministic runs of registered in-memory processors.</summary>
+/// <summary>Bounds deterministic runs of registered test processors.</summary>
 sealed class TestProcessorRunOptions
 {
     /// <summary>
@@ -21,10 +21,11 @@ sealed class TestProcessorRunOptions
 /// <summary>Reports the work performed before the processors became idle.</summary>
 sealed class TestProcessorRunResult
 {
-    internal TestProcessorRunResult(int passes, int eventsProcessed)
+    internal TestProcessorRunResult(int passes, int eventsProcessed, ProjectionCheckpoint lastCheckpoint)
     {
         Passes = passes;
         EventsProcessed = eventsProcessed;
+        LastCheckpoint = lastCheckpoint;
     }
 
     /// <summary>Gets the number of individual processor passes.</summary>
@@ -32,9 +33,11 @@ sealed class TestProcessorRunResult
 
     /// <summary>Gets the number of source events processed across those passes.</summary>
     public int EventsProcessed { get; }
+
+    internal ProjectionCheckpoint LastCheckpoint { get; }
 }
 
-/// <summary>Runs registered processors against an in-memory event store.</summary>
+/// <summary>Runs registered processors against the fixture's configured event source.</summary>
 static class TestProcessorRunner
 {
     /// <summary>Runs global workloads and the selected tenant workloads until a full round does no work.</summary>
@@ -53,10 +56,6 @@ static class TestProcessorRunner
     )
     {
         ArgumentNullException.ThrowIfNull(services);
-        options ??= new TestProcessorRunOptions();
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxRounds);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxEvents);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.Timeout, TimeSpan.Zero);
         var registrations = services.GetServices<WorkloadRegistration>().ToArray();
         var tenantList = (tenants ?? []).Distinct().ToArray();
         ct.ThrowIfCancellationRequested();
@@ -70,9 +69,54 @@ static class TestProcessorRunner
         foreach (var tenant in tenantList)
             ArgumentException.ThrowIfNullOrWhiteSpace(tenant.Value, nameof(tenants));
 
+        var targets = registrations.SelectMany(registration => registration.Scope == WorkloadScope.Global
+            ? [new DrainTarget(registration, new WorkloadIdentity(registration.Name))]
+            : tenantList.Select(tenant => new DrainTarget(registration, new WorkloadIdentity(registration.Name, tenant))))
+            .ToArray();
+        return await DrainAsync(services, targets, options ?? new TestProcessorRunOptions(), ct).ConfigureAwait(false);
+    }
+
+    internal static async ValueTask<ProjectionCheckpoint> RunProcessorUntilIdleAsync<TProcessor>(
+        IServiceProvider services,
+        TenantId? tenant,
+        CancellationToken ct
+    )
+        where TProcessor : class
+    {
+        ct.ThrowIfCancellationRequested();
+        var registration = services.GetServices<WorkloadRegistration>()
+            .SingleOrDefault(static workload => workload.ComponentType == typeof(TProcessor))
+            ?? throw new InvalidOperationException($"No workload is registered for processor '{typeof(TProcessor).Name}'.");
+
+        if (registration.Scope == WorkloadScope.PerTenant && tenant is null)
+            throw new ArgumentException($"Processor '{registration.Name}' requires a tenant.", nameof(tenant));
+
+        if (registration.Scope == WorkloadScope.Global && tenant is not null)
+            throw new ArgumentException($"Global processor '{registration.Name}' does not take a tenant.", nameof(tenant));
+
+        if (tenant is { } selected)
+            ArgumentException.ThrowIfNullOrWhiteSpace(selected.Value, nameof(tenant));
+
+        var target = new DrainTarget(registration, new WorkloadIdentity(registration.Name, tenant));
+        var result = await DrainAsync(services, [target], new TestProcessorRunOptions(), ct).ConfigureAwait(false);
+        return result.LastCheckpoint;
+    }
+
+    static async ValueTask<TestProcessorRunResult> DrainAsync(
+        IServiceProvider services,
+        DrainTarget[] targets,
+        TestProcessorRunOptions options,
+        CancellationToken ct
+    )
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxRounds);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxEvents);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.Timeout, TimeSpan.Zero);
+
         var passes = 0;
         var rounds = 0;
         var eventsProcessed = 0;
+        var lastCheckpoint = ProjectionCheckpoint.Start;
         string? current = null;
         Exception? runnerError = null;
         using var timeout = new CancellationTokenSource(options.Timeout);
@@ -85,60 +129,59 @@ static class TestProcessorRunner
                 var worked = false;
                 string? lastWorked = null;
 
-                foreach (var registration in registrations)
+                foreach (var target in targets)
                 {
-                    var identities = registration.Scope == WorkloadScope.Global
-                        ? new[] { new WorkloadIdentity(registration.Name) }
-                        : tenantList.Select(tenant => new WorkloadIdentity(registration.Name, tenant)).ToArray();
+                    var registration = target.Registration;
+                    var identity = target.Identity;
+                    current = identity.Tenant is { } tenant
+                        ? $"{registration.Name} (tenant {tenant.Value})"
+                        : $"{registration.Name} (global)";
+                    cancellation.Token.ThrowIfCancellationRequested();
 
-                    foreach (var identity in identities)
+                    await using var scope = services.CreateAsyncScope();
+                    var provider = scope.ServiceProvider;
+                    provider.GetRequiredService<WorkloadContext>().Initialize(identity, registration.Name);
+                    registration.Descriptor.Bind(provider, identity, registration.Name);
+                    var checkpoint = await registration.Descriptor.LoadCheckpoint(provider, target.Processing,
+                        cancellation.Token).ConfigureAwait(false);
+                    var remaining = options.MaxEvents - eventsProcessed;
+                    lastCheckpoint = checkpoint;
+                    passes++;
+
+                    if (remaining == 0 && target.Processing.VersionOwner is null)
                     {
-                        current = identity.Tenant is { } tenant
-                            ? $"{registration.Name} (tenant {tenant.Value})"
-                            : $"{registration.Name} (global)";
-                        cancellation.Token.ThrowIfCancellationRequested();
-
-                        await using var scope = services.CreateAsyncScope();
-                        var provider = scope.ServiceProvider;
+                        var pattern = registration.Descriptor.Pattern(provider);
                         var reader = provider.GetRequiredService<IDomainEventReader>();
 
-                        if (reader is not InMemoryEventStore)
-                            throw runnerError = new InvalidOperationException("RunUntilIdleAsync requires an InMemoryEventStore as the event reader.");
+                        await foreach (var _ in reader.ReadAsync(pattern, checkpoint.Cursor, cancellation.Token).ConfigureAwait(false))
+                            throw runnerError = new InvalidOperationException($"Processor '{current}' exceeded the event limit of {options.MaxEvents}.");
 
-                        provider.GetRequiredService<WorkloadContext>().Initialize(identity, registration.Name);
-                        registration.Descriptor.Bind(provider, identity, registration.Name);
-                        var pattern = registration.Descriptor.Pattern(provider);
-                        var checkpoint = await registration.Descriptor.LoadCheckpoint(provider, registration.Processing,
-                            cancellation.Token).ConfigureAwait(false);
-                        var remaining = options.MaxEvents - eventsProcessed;
-                        passes++;
+                        continue;
+                    }
 
-                        if (remaining == 0)
-                        {
-                            await foreach (var _ in reader.ReadAsync(pattern, checkpoint.Cursor, cancellation.Token).ConfigureAwait(false))
-                                throw runnerError = new InvalidOperationException($"Processor '{current}' exceeded the event limit of {options.MaxEvents}.");
+                    var processing = target.Processing with
+                    {
+                        MaxEventsPerPass = Math.Min(target.Processing.MaxEventsPerPass, Math.Max(remaining, 1)),
+                        CheckIdle = remaining == 0
+                    };
+                    var pass = await registration.Descriptor.RunPass(provider, processing, checkpoint, cancellation.Token)
+                        .ConfigureAwait(false);
 
-                            continue;
-                        }
+                    if (processing.CheckIdle && pass.ContinueImmediately)
+                        throw runnerError = new InvalidOperationException($"Processor '{current}' exceeded the event limit of {options.MaxEvents}.");
 
-                        var processing = registration.Processing with
-                        {
-                            MaxEventsPerPass = Math.Min(registration.Processing.MaxEventsPerPass, remaining)
-                        };
-                        var pass = await registration.Descriptor.RunPass(provider, processing, checkpoint, cancellation.Token)
-                            .ConfigureAwait(false);
-                        eventsProcessed += pass.EventsProcessed;
+                    eventsProcessed += pass.EventsProcessed;
+                    lastCheckpoint = pass.Checkpoint;
 
-                        if (pass.EventsProcessed != 0 || pass.Checkpoint != checkpoint)
-                        {
-                            worked = true;
-                            lastWorked = current;
-                        }
+                    if (pass.EventsProcessed != 0 || pass.Checkpoint != checkpoint)
+                    {
+                        worked = true;
+                        lastWorked = current;
                     }
                 }
 
                 if (!worked)
-                    return new TestProcessorRunResult(passes, eventsProcessed);
+                    return new TestProcessorRunResult(passes, eventsProcessed, lastCheckpoint);
 
                 if (++rounds >= options.MaxRounds)
                 {
@@ -155,5 +198,14 @@ static class TestProcessorRunner
         {
             throw new InvalidOperationException($"Processor '{current}' failed: {ex.Message}", ex);
         }
+    }
+
+    sealed class DrainTarget(WorkloadRegistration registration, WorkloadIdentity identity)
+    {
+        internal WorkloadRegistration Registration { get; } = registration;
+        internal WorkloadIdentity Identity { get; } = identity;
+        internal ProjectionRunOptions Processing { get; } = registration.ProjectionIdentity?.Version is null
+            ? registration.Processing
+            : registration.Processing with { VersionOwner = new ProjectionVersionOwner() };
     }
 }

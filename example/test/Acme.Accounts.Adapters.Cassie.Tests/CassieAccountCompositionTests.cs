@@ -13,7 +13,7 @@ public sealed class CassieAccountCompositionTests
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(new InMemoryEventStore());
         _ = services.AddPortia().AddAccountsCassieStorage("Host=127.0.0.1;Port=1;Database=accounts", Tenant,
-            projectBalances: false);
+            readOnly: true);
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
         var accounts = scope.ServiceProvider.GetRequiredService<IAccountReadRepository>();

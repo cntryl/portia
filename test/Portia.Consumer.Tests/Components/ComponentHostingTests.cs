@@ -208,8 +208,7 @@ public sealed partial class ComponentHostingTests
         var clock = new ManualClock();
         var services = ConsumerHost.CreateServices();
         _ = services.AddSingleton<TimeProvider>(clock);
-        _ = services.AddPortia().AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source,
-                o => o.Processing = new ProjectionRunOptions { RebuildId = rebuildId }).AddWorkers()
+        _ = services.AddPortia().AddProjector<FirstProjector, IAccountRepository>(new CheckpointIdentity("first-projector", FirstProjector.Source, rebuildId)).AddWorkers()
             .UseSingleProcessWorkloads();
         await using var provider = ConsumerHost.Build(services);
         var storage = provider.GetRequiredService<ConsumerHost.ProjectionStorage>();
@@ -475,7 +474,8 @@ public sealed partial class ComponentHostingTests
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         await using var provider = ConsumerHost.Build(ConsumerHost.CreateServices(scoped: false));
-        var repository = provider.GetRequiredService<IAccountRepository>();
+        await using var scope = provider.CreateAsyncScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IAccountRepository>();
         var pattern = EventStreamPattern.ForPattern("test", "accounts");
         var first = new CheckpointIdentity("first-projector", pattern);
         var second = new CheckpointIdentity("second-projector", pattern);

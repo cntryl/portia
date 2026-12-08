@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using Cntryl.Cassie.Connection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -13,13 +12,15 @@ public static class CassiePortiaBuilderExtensions
     /// <param name="connectionString">The native Cassie connection string.</param>
     /// <param name="checkpointTable">The unqualified metadata table in the application's Cassie database.</param>
     /// <param name="writePolicy">The transaction durability declaration for projection writes.</param>
+    /// <param name="readOnly">Verifies pre-provisioned metadata without writing or initializing application schemas.</param>
     /// <returns>The same builder for further composition.</returns>
     public static PortiaBuilder AddCassie(
         this PortiaBuilder builder,
         string connectionString,
         string checkpointTable = CassiePasswordProviderOptions.DefaultCheckpointTable,
-        CassieProjectionWritePolicy writePolicy = CassieProjectionWritePolicy.CassieDefault
-    ) => RegisterCassie(builder, connectionString, checkpointTable, writePolicy, null);
+        CassieProjectionWritePolicy writePolicy = CassieProjectionWritePolicy.CassieDefault,
+        bool readOnly = false
+    ) => RegisterCassie(builder, connectionString, checkpointTable, writePolicy, null, readOnly);
 
     /// <summary>Registers Cassie projections with a password supplied on each new physical connection.</summary>
     /// <param name="builder">The application's Portia composition.</param>
@@ -29,7 +30,7 @@ public static class CassiePortiaBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(options.PasswordProvider);
-        return RegisterCassie(builder, options.ConnectionString, options.CheckpointTable, options.WritePolicy, options.PasswordProvider);
+        return RegisterCassie(builder, options.ConnectionString, options.CheckpointTable, options.WritePolicy, options.PasswordProvider, options.ReadOnly);
     }
 
     static PortiaBuilder RegisterCassie(
@@ -37,7 +38,8 @@ public static class CassiePortiaBuilderExtensions
         string connectionString,
         string checkpointTable,
         CassieProjectionWritePolicy writePolicy,
-        Func<IServiceProvider, CancellationToken, ValueTask<string>>? passwordProvider
+        Func<IServiceProvider, CancellationToken, ValueTask<string>>? passwordProvider,
+        bool readOnly
     )
     {
         ArgumentNullException.ThrowIfNull(builder);
@@ -72,7 +74,7 @@ public static class CassiePortiaBuilderExtensions
                 : new CassieDataSource(connectionString, clock, token => passwordProvider(provider, token));
         });
         builder.Services.AddSingleton(sp =>
-            new CassieProjectionDatabase(sp.GetRequiredService<CassieDataSource>(), checkpointTable, writePolicy));
+            new CassieProjectionDatabase(sp.GetRequiredService<CassieDataSource>(), checkpointTable, writePolicy, readOnly));
         builder.Services.TryAddSingleton<CassieSchemaInitializationCoordinator>();
         builder.RequireProviderDependency<CassieStartupDependency>("cassie", new StartupDependencySetup(
             PrepareAsync: CassieStartupDependency.PrepareAsync,
@@ -105,47 +107,21 @@ public static class CassiePortiaBuilderExtensions
         return builder;
     }
 
-    /// <summary>Registers an unversioned Cassie repository and the application port for one projector.</summary>
-    /// <typeparam name="TPort">The provider-neutral port consumed by the projector or query.</typeparam>
-    /// <typeparam name="TStore">The scoped Cassie repository implementing the port.</typeparam>
+    /// <summary>Requires a declared application-owned schema during Cassie startup.</summary>
     /// <param name="builder">The application's Portia composition.</param>
-    /// <param name="name">The projector and checkpoint name served by the repository.</param>
-    /// <param name="schemaName">The application-owned schema required by the projector.</param>
+    /// <param name="name">The application-owned schema registration name.</param>
     /// <returns>The same builder for further composition.</returns>
-    public static PortiaBuilder AddCassieProjectionStore<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TPort,
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>(
-        this PortiaBuilder builder,
-        string name,
-        string schemaName
-    )
-        where TPort : class
-        where TStore : CassieProjectionStore, TPort
+    public static PortiaBuilder RequireCassieSchema(this PortiaBuilder builder, string name)
     {
         ArgumentNullException.ThrowIfNull(builder);
-        ArgumentException.ThrowIfNullOrWhiteSpace(schemaName);
-        builder.AddProjectionStore<TPort, TStore>(name);
-        builder.Services.AddSingleton(new CassieSchemaRequirement(schemaName));
-        return builder;
-    }
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
 
-    /// <summary>Registers a versioned Cassie store and derives its projector name and version.</summary>
-    /// <typeparam name="TPort">The provider-neutral port consumed by the projector or query.</typeparam>
-    /// <typeparam name="TStore">The scoped Cassie store implementing the port.</typeparam>
-    /// <param name="builder">The application's Portia composition.</param>
-    /// <returns>The same builder for further composition.</returns>
-    public static PortiaBuilder AddCassieProjectionStore<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TPort,
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>(
-        this PortiaBuilder builder
-    )
-        where TPort : class
-        where TStore : CassieProjectionStore, TPort, ICassieVersionedProjectionStore
-    {
-        ArgumentNullException.ThrowIfNull(builder);
-        var declared = TStore.ProjectionVersion;
-        ArgumentNullException.ThrowIfNull(declared);
-        builder.AddProjectionStore<TPort, TStore>(declared.ComponentName, declared.Version);
+        if (!builder.Services.Any(service => service.ImplementationInstance is CassieSchemaRequirement existing
+                                             && existing.Name == name))
+        {
+            builder.Services.AddSingleton(new CassieSchemaRequirement(name));
+        }
+
         return builder;
     }
 }

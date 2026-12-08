@@ -48,8 +48,13 @@ public abstract class McpToolRegistration
         }
 
         Title = options.Title;
-        ReadOnly = options.ReadOnlyHint;
-        Destructive = options.DestructiveHint;
+        var readOnly = typeof(IReadOnlyRequest).IsAssignableFrom(requestType);
+
+        if (readOnly && options.DestructiveHint == true)
+            throw new InvalidOperationException($"MCP tool '{Name}' cannot declare a destructive hint for read-only request '{requestType}'.");
+
+        ReadOnly = readOnly ? true : options.DestructiveHint == true ? false : null;
+        Destructive = readOnly ? false : options.DestructiveHint;
         Idempotent = options.IdempotentHint;
         OpenWorld = options.OpenWorldHint;
         Invocation = new McpInvocation(Name);

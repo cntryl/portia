@@ -366,7 +366,6 @@ public sealed class RetryAuditTests
         int _runs;
 
         public Type ComponentType => typeof(AuditDescriptor);
-        public bool SupportsRebuild => true;
         public string Kind => kind;
         internal int Runs => Volatile.Read(ref _runs);
         public void Bind(IServiceProvider services, WorkloadIdentity identity, string? componentName) { }

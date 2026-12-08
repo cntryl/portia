@@ -43,6 +43,16 @@ public sealed class ReactorScenario
         return this;
     }
 
+    /// <summary>Adds committed records on their original streams in the supplied order.</summary>
+    /// <param name="records">Records whose streams must match the bound reactor pattern.</param>
+    /// <returns>This scenario.</returns>
+    /// <remarks>The isolated scenario store creates its own offsets and cursors.</remarks>
+    public ReactorScenario GivenRecords(params DomainEventRecord[] records)
+    {
+        _history.AddRecords(records);
+        return this;
+    }
+
     /// <summary>Adds events numbered in order for the specified aggregate.</summary>
     /// <param name="aggregateId">The aggregate the events belong to.</param>
     /// <param name="events">The events, in delivery order.</param>

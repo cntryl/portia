@@ -5,6 +5,7 @@ using Acme.Accounts.Common.Features.Transactions.Commands;
 using Acme.Accounts.Host;
 using Acme.Accounts.Host.Api;
 using Acme.Accounts.Host.Authentication;
+using Acme.Accounts.Host.Persistence;
 using Acme.Accounts.Host.Telemetry;
 using Cntryl.Portia;
 using Microsoft.AspNetCore.Builder;
@@ -14,7 +15,7 @@ using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateBuilder(args);
 var conditionalBalance = builder.Configuration.GetValue<bool>("Accounts:BalanceConditionalRequests");
-var portia = builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment, projectBalances: false);
+var portia = builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment);
 builder.Services.AddAccountsTelemetry("portia.accounts.api",
     tracing => tracing.AddAspNetCoreInstrumentation());
 builder.Services.AddAccountsAuthentication(builder.Environment);
@@ -36,6 +37,9 @@ var balance = app.MapPortiaGet<GetAccount, AccountReadModel>("/tenants/{tenant}/
 
 if (conditionalBalance)
     balance.Add(static endpoint => endpoint.Metadata.Add(new ProducesResponseTypeMetadata(StatusCodes.Status304NotModified, typeof(void), [])));
+
+if (portia.HasAccountBalanceDirectory())
+    app.MapPortiaGet<ListAccountBalances, Page<AccountReadModel>>("/tenants/{tenant}/accounts/balances");
 
 app.MapPortiaOpenApi();
 await app.RunAsync();

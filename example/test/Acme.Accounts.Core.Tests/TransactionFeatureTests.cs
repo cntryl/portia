@@ -218,12 +218,11 @@ public sealed class TransactionFeatureTests
     static ApplicationFixture CreateApplication(AdvisoryBalance balance, Action<PortiaBuilder>? configure = null) => new(portia =>
     {
         var repository = new InMemoryAccountRepository(Tenant, null, balance.ObserveAsync);
-        _ = portia.Services.AddSingleton(repository);
+        _ = portia.Services.AddScoped<IAccountProjectionRepository>(_ => repository);
         _ = portia.Services.AddSingleton<IAccountReadRepository>(repository);
         _ = portia.AddAccountsFeature(Tenant, new ConfigurationBuilder().Build())
-            .AddProjectionStore<IAccountProjectionRepository, InMemoryAccountRepository>(
-                AccountsPortiaExtensions.ProjectorName)
-            .AddAccountProjection(AccountsPortiaExtensions.BalanceProjection())
+            .AddAccountProjection(new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
+                EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea)))
             .AddTransactionsFeature();
         configure?.Invoke(portia);
     });

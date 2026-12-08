@@ -1,0 +1,14 @@
+{
+  "profiles": {
+    "Accounts": {
+      "commandName": "Project",
+      "applicationUrl": "http://127.0.0.1:5088",
+      "environmentVariables": {
+        "DOTNET_ENVIRONMENT": "Development",
+        "Fitz__Endpoint": "ws://127.0.0.1:4090/ws",
+        "Fitz__ApplicationName": "portia-accounts",
+        "Portia__Startup__Timeout": "00:02:00"
+      }
+    }
+  }
+}

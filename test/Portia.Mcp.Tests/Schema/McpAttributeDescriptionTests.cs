@@ -10,6 +10,31 @@ namespace Cntryl.Portia.Tests;
 
 public sealed class McpAttributeDescriptionTests
 {
+    [Fact]
+    public void ShouldDescribeOnlySuppliedEndpointsGivenOneSidedDecimalRanges()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddPortia().AddRequestHandler<DecimalRangeToolHandler>().AddMcpTool<DecimalRangeTool>();
+        using var provider = services.BuildServiceProvider();
+
+        // Act
+        var input = provider.GetServices<McpServerTool>().Single().ProtocolTool.InputSchema;
+
+        // Assert
+        var properties = input.GetProperty("properties");
+        var floor = properties.GetProperty("floor").GetProperty("x-range");
+        Assert.Equal("0", floor.GetProperty("minimum").GetString());
+        Assert.True(floor.GetProperty("minimumIsExclusive").GetBoolean());
+        Assert.False(floor.TryGetProperty("maximum", out _));
+        Assert.False(floor.TryGetProperty("maximumIsExclusive", out _));
+        var cap = properties.GetProperty("cap").GetProperty("x-range");
+        Assert.Equal("1.0000000000000000000000000001", cap.GetProperty("maximum").GetString());
+        Assert.False(cap.GetProperty("maximumIsExclusive").GetBoolean());
+        Assert.False(cap.TryGetProperty("minimum", out _));
+        Assert.False(cap.TryGetProperty("minimumIsExclusive", out _));
+    }
+
     [Theory]
     [InlineData("1", true)]
     [InlineData("01", true)]
@@ -545,6 +570,18 @@ public sealed class McpAttributeDescriptionTests
     public sealed class DecimalReadToolHandler : IRequestHandler<DecimalReadTool>
     {
         public ValueTask<Result> HandleAsync(IRequestContext<DecimalReadTool> context, CancellationToken ct) =>
+            ValueTask.FromResult(Result.Success);
+    }
+
+    [Discriminator("contract.decimal-range")]
+    public sealed record DecimalRangeTool(
+        [property: DecimalStringRange("0", MinimumIsExclusive = true)] DecimalString Floor,
+        [property: DecimalStringRange(maximum: "1.0000000000000000000000000001")] DecimalString? Cap
+    ) : IRequest, ICallable;
+
+    public sealed class DecimalRangeToolHandler : IRequestHandler<DecimalRangeTool>
+    {
+        public ValueTask<Result> HandleAsync(IRequestContext<DecimalRangeTool> context, CancellationToken ct) =>
             ValueTask.FromResult(Result.Success);
     }
 

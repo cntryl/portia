@@ -20,11 +20,11 @@ application root. The [Accounts solution](../example/Account.slnx) uses this lay
 | `{App}.Common` | Commands, queries, events, models, and shared values grouped by feature; data contracts without executable behavior. It may depend on contract-only `{App}.*.Abstractions` projects. |
 | `{App}.Core` | Aggregates, handlers, reactors, projectors, repositories, and their feature registration. Its application project dependencies are Common and any `{App}.*.Abstractions` projects. |
 | `{App}.Core.{Layer}` | Optional Core layer for a large application: more features, with the same layout and root namespace as Core. A layer may also reference the Core projects below it. |
-| `{App}.Adapters.{Provider}` | Provider implementations of Core's repository ports, such as `Shop.Adapters.Cassie`, under `Features/{Feature}/Repositories/` only. An adapter references Common, Core and its layers, `*.Abstractions` projects, and provider packages. It never references a Host, Api, Worker, Mcp, Shared, or another adapter, and it registers no Portia components. |
+| `{App}.Adapters.{Provider}` | Provider implementations of Core's repository ports and their SQL and schema helpers, under `Features/{Feature}/Repositories/`. An adapter references Common, Core and its layers, `*.Abstractions` projects, and provider packages. Its `Hosting/*HostingExtensions.cs` methods register provider-local services and repository implementations. It never references a Host, Api, Worker, Mcp, Shared, or another adapter. |
 | `{App}.Host.Api` | HTTP routes, transport mapping, authentication, and API composition. |
 | `{App}.Host.Worker` | Background hosting and worker composition for registered Core operations. |
 | `{App}.Host.Mcp` | MCP transport, tool or resource declarations, and MCP composition. |
-| `{App}.Host` | Shared host composition that selects and registers adapters for multiple entry points. Omit it when the entry points can compose their dependencies directly. |
+| `{App}.Host` | Shared host composition that chooses application read and write port bindings independently, creates checkpoint identities, and calls Core feature registrations. Omit it when the entry points can compose their dependencies directly. |
 | `{App}.Shared` | Shared non-business library code used by multiple hosts or layers. |
 
 Keep aggregates, request and event contracts, and Portia business components in Common or Core.
@@ -40,6 +40,12 @@ write operations it needs. Typed projector registration binds the store that com
 and the checkpoint together. Cassie repositories can use `CassieProjectionStore` for that
 transaction and standard ADO.NET commands for their SQL. A feature can supply an adapter for
 another datastore without changing its handlers.
+
+Adapter repository folders can hold plain provider helpers alongside port implementations,
+including helpers that use an adapter-local interface. Put the service registration in the
+adapter's static `Hosting/*HostingExtensions.cs` class. Core owns Portia business registrations.
+Host selects application port bindings and can pass a checkpoint identity to a provider
+registration that needs it.
 
 A large application can split Core into layers, such as `Shop.Core` and `Shop.Core.Billing`. Each
 layer owns whole features, keeps the Core layout and root namespace, and exposes a static
@@ -261,6 +267,7 @@ retain their behavior regardless of this opt-in.
 | PORTIA214 | A handler for an internal system request is never registered. | Register it in the owning feature with `AddRequestHandler`. |
 | PORTIA215 | A host (never an adapter) references a Core project with `Hosting/*HostingExtensions` but neither calls one nor calls a referenced Shared composition method that composes the layer. | Compose the layer directly or through the application root; otherwise remove the reference. |
 | PORTIA216 | A feature folder is declared in two Core projects with the same root namespace. | Keep each feature in one Core project. |
+| PORTIA217 | An adapter directly binds an application port or creates a checkpoint identity in its hosting extension. | Register the concrete implementation in the adapter and move the port binding or identity creation to shared Host setup. |
 
 Namespaces follow folders, so a feature named after a reserved word of another .NET language, such
 as `Shared`, would trip CA1716. Portia suppresses CA1716 for a feature segment, as in

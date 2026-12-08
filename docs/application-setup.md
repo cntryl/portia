@@ -21,41 +21,16 @@ packages for the application and keep their versions aligned.
 
 ## Shared host composition
 
-Reference `Cntryl.Portia.Fitz`; it brings the core and dependency-injection packages. Add
-`Cntryl.Portia.Analyzers` to projects that use Portia's diagnostics and typed-dispatch generator.
-Applications without Fitz can reference `Cntryl.Portia.DependencyInjection` directly and choose the
-analyzer package independently.
+Register the features and adapters in one method that runs in every host. The worker calls
+`AddWorkers()` on the returned builder. Register writer-only schema initialization with
+`ConfigureWorker` so API and MCP deployments can use read-only projection credentials.
+[Accounts composition](../example/src/Acme.Accounts.Host/AccountsApplication.cs) ·
+[PostgreSQL schema setup](../example/src/Acme.Accounts.Host/Persistence/AccountsStorage.cs)
 
 ```csharp
-using Cntryl.Portia;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Acme.Accounts.Core.Features.Accounts;
-using Acme.Accounts.Core.Features.Transactions;
-using Acme.Accounts.Host.Persistence;
-
-public static class ApplicationSetup
-{
-    public static PortiaBuilder AddAccountsApplication(
-        this IServiceCollection services,
-        IConfiguration configuration,
-        IHostEnvironment environment,
-        bool projectBalances)
-    {
-        var tenant = new TenantId(configuration["Accounts:Tenant"] ?? "demo");
-
-        return services.AddPortia()
-            .AddAccountsFeature(tenant, configuration)
-            .AddTransactionsFeature()
-            .AddAccountsFitzStorage(configuration, projectBalances)
-            .AddFitz(configuration.GetSection("Fitz"), fitz => fitz.DisableRequestWorkers());
-    }
-}
+var portia = builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment);
+portia.AddWorkers(); // In the worker entry point.
 ```
-
-Core owns handler registration. The shared host supplies the storage adapter and Fitz connection.
-The running example also selects PostgreSQL from configuration and registers startup and readiness
-checks. [Accounts composition](../example/src/Acme.Accounts.Host/AccountsApplication.cs)
 
 `AddFitz()` supplies one event store through `IEventStore`, `IDomainEventReader`,
 and `IDomainEventWriter`, plus outbound RPC, queue, notice, and scheduling clients.
@@ -93,34 +68,40 @@ pass `mapInboundClaims: false` when the API turns that mapping off, whether thro
 
 ## Select application components
 
-Handlers, authorizers, and guards declare their roles through interfaces and take their dependencies
+Handlers, authorizers, guards, and behaviors declare their roles through interfaces and take their dependencies
 through constructors. Enable `Cntryl.Portia.Analyzers` where the component class is declared. A component
 library can reference `Cntryl.Portia.Abstractions` and the analyzers without a hosting dependency.
 
 ```csharp
-var ledger = EventStreamPattern.ForTenant("ledger");
-
 // Features/Accounts/AccountsPortiaExtensions.cs in Core
-public static PortiaBuilder AddAccountsFeature(this PortiaBuilder builder) =>
+public static PortiaBuilder AddAccountsFeature(this PortiaBuilder builder, CheckpointIdentity balance) =>
     builder.AddRequestHandler<DepositFundsHandler>()
         .AddRequestAuthorizer<TenantRequestAuthorizer>(AuthorizationStage.Principal)
         .AddRequestAuthorizer<AccountRequestAuthorizer>()
         .AddRequestGuard<AccountTenantGuard>()
-        .AddProjector<AccountProjector>("AccountProjector", ledger)
-        .AddReactor<DepositReceiptReactor>("deposit-receipts", ledger);
+        .AddProjector<AccountProjector, IAccountProjectionRepository>(balance)
+        .AddReactor<DepositReceiptReactor>("deposit-receipts", balance.Pattern);
 
-// Host composition supplies the store behind the projector's port
-application.AddProjectionStore<IAccountProjectionRepository, AccountRepository>("AccountProjector");
+// Shared application setup
+var balance = new CheckpointIdentity("AccountProjector", EventStreamPattern.ForTenant("ledger"));
+var portia = services.AddPortia().AddAccountsFeature(balance);
+services.AddAccountRepositories(); // The Adapter's extension registers AccountRepository.
+services.AddScoped<IAccountProjectionRepository>(scope => scope.GetRequiredService<AccountRepository>());
+services.AddScoped<IAccountProjectionView>(scope => scope.GetRequiredService<AccountRepository>());
 ```
 
-The feature file registers components; host composition registers the store. The repository
-is registered by `AddProjectionStore`, so it needs no separate `AddScoped`.
+Core registers the projector and names its write port. The selected Adapter exposes a hosting
+extension that registers its concrete scoped repository and provider services. Shared
+application setup creates the checkpoint identity and supplies it to the Core registration
+and the reader. It binds the write port and read port independently, so either can use a
+different adapter.
 
-The three request role methods work in feature extensions, generic helpers, and method groups.
+Request role registrations work in feature extensions, generic helpers, and method groups.
 Each call adds the selected role, even when one class implements several roles. Resource access
 is the default authorization stage. Use `AuthorizationStage.Principal` for checks such as tenant
 membership that must run before permission and resource access checks. Applicable policies and
-guards must all succeed before the handler runs.
+guards must all succeed before the handler runs. Register behaviors with
+`AddRequestPipelineBehavior<TBehavior>(order)`; lower orders wrap higher orders.
 
 The compiler reports invalid concrete role selections and permission tokens it can see.
 Registration rejects missing generated metadata, invalid permission declarations, and conflicting
@@ -169,7 +150,7 @@ uses Portia's diagnostics and typed-dispatch generator.
 
 ```csharp
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment, projectBalances: false);
+builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment);
 builder.Services.AddPortia().AddHttp();
 
 var app = builder.Build();
@@ -344,7 +325,7 @@ Use the standard .NET worker host, referencing the shared project:
 ```csharp
 var builder = Host.CreateApplicationBuilder(args);
 builder.Services
-    .AddAccountsApplication(builder.Configuration, builder.Environment, projectBalances: true)
+    .AddAccountsApplication(builder.Configuration, builder.Environment)
     .AddWorkers();
 
 await builder.Build().RunAsync();
@@ -453,6 +434,7 @@ request. That opts out of the GET mapping check. Use POST for ordinary commands.
 normal request pipeline.
 
 The Accounts example maps `GetAccount` as a read-only request backed by `IAccountReadRepository`.
+When the MCP host exposes that request, Portia derives the read-only hint from the same marker.
 
 ## Projectors and reactors across worker replicas
 
@@ -462,11 +444,12 @@ from the source pattern:
 ```csharp
 // Core feature file: Features/Accounts/AccountsPortiaExtensions.cs
 var ledger = EventStreamPattern.ForTenant("ledger");
-builder.AddProjector<AccountProjector>("AccountProjector", ledger)
+var balance = new CheckpointIdentity("AccountProjector", ledger);
+builder.AddProjector<AccountProjector, IAccountProjectionRepository>(balance)
     .AddReactor<DepositReceiptReactor>("deposit-receipts", ledger);
 
-// Host composition
-portia.AddProjectionStore<IAccountProjectionRepository, AccountRepository>("AccountProjector");
+// Shared application setup
+services.AddScoped<IAccountProjectionRepository, AccountRepository>();
 ```
 
 A source pattern from `EventStreamPattern.ForTenant(...)` creates an independently owned workload
@@ -476,9 +459,8 @@ constructing a checkpoint or reading, retaining its area and resource filters.
 
 A missing ID, an invalid source pattern, a conflicting registration, or a duplicate workload ID
 fails during configuration. Repeating an identical registration is idempotent. A typed
-projector is bound to the `IProjectionStore` registered under its workload name. Store
-registration is a separate composition step, so the projector remains independent of the selected
-provider and concrete repository.
+projector uses its scoped write port as its `IProjectionStore`. Portia checks that exactly one
+unkeyed scoped binding exists and that the adapter satisfies the store contract before processing.
 The explicit ID is used both to coordinate ownership and as the hosted component's checkpoint identity;
 for reactors it is also the stable effect identity, so changing a registration name is
 a persistence migration. Projector options also accept `Processing`
@@ -532,8 +514,8 @@ cancelled workload and its stop callback. Host shutdown retains its separate sha
 `ShutdownGrace` budget.
 
 Projectors implement `IProjectorHandler<TEvent>` or `IBatchProjectorHandler<TEvent>` and depend on
-an application port. The store registered by `AddProjectionStore` implements that port and
-`IProjectionStore`: loading progress and opening an atomic unit of work. There is no repository
+an application port. Its scoped adapter implements that port and `IProjectionStore` to load
+progress and open an atomic unit of work. There is no repository
 lookup through projector context. The repository owns queries and updates; a read model is the
 simple data contract those queries return. Handlers receive `IProjectorContext<TEvent>` and
 return `ValueTask<Result>`. The same result contract applies to reactors, with

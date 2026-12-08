@@ -15,7 +15,7 @@ sealed class ProjectorRunner(IDomainEventReader reader)
     /// </summary>
     /// <param name="projector">The projector to run.</param>
     /// <param name="checkpoint">The first scope offset to read.</param>
-    /// <param name="options">The transactional batch size, source-record pass budget, and rebuild options.</param>
+    /// <param name="options">The transactional batch size and source-record pass budget.</param>
     /// <param name="ct">A token that can cancel the operation.</param>
     /// <returns>The checkpoint after the last committed batch in this pass; unchanged when no progress was made.</returns>
     public async ValueTask<ProjectionCheckpoint> RunAsync(
@@ -59,13 +59,13 @@ sealed class ProjectorRunner(IDomainEventReader reader)
 
         var startingCheckpoint = checkpoint;
         var batchSize = options.MaxBatchSize;
-        var identity = new CheckpointIdentity(projector.Name, projector.Pattern, options.GenerationId);
+        projector.ValidateStore();
+        var identity = projector.Identity;
         IVersionedProjectionStore? versioned = null;
 
-        if (options.Version is { } version)
+        if (identity.Version is { } version)
         {
-            versioned = projector.Store as IVersionedProjectionStore
-                ?? throw new NotSupportedException("This projection store does not support automatic version activation.");
+            versioned = (IVersionedProjectionStore)projector.Store;
             await versioned.PrepareVersionAsync(identity, version, options.VersionOwner ?? new ProjectionVersionOwner(), _reader, ct)
                 .ConfigureAwait(false);
         }
@@ -80,6 +80,9 @@ sealed class ProjectorRunner(IDomainEventReader reader)
         {
             while (await source.MoveNextAsync().ConfigureAwait(false))
             {
+                if (options.CheckIdle)
+                    return new ProjectionPassResult(checkpoint, ContinueImmediately: true);
+
                 var record = source.Current;
                 records.Add(record);
                 processed++;

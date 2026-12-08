@@ -2,41 +2,15 @@ using System.Runtime.CompilerServices;
 
 namespace Cntryl.Portia;
 
-/// <summary>Manual execution rejects projection generations before any reactor work begins.</summary>
-public sealed class ManualReactorRebuildTests
+/// <summary>Manual reactor execution commits live progress.</summary>
+public sealed class ManualReactorTests
 {
-    /// <summary>Neither reactor shape can silently run a projection rebuild against live effects and progress.</summary>
-    /// <param name="batch">Whether the manually driven component handles a batch.</param>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ShouldRejectRunGivenRebuildGenerationBeforeReadingOrApplyingEffects(bool batch)
-    {
-        // Arrange
-        var reader = new RecordingReader();
-        var checkpoints = new RecordingCheckpoints();
-        var effects = new List<Uuid>();
-
-        // Act
-        var reactor = batch
-            ? TestProcessors.Reactor(new RecordingBatchReactor(effects), checkpoints, Source, nameof(RecordingBatchReactor))
-            : TestProcessors.Reactor(new RecordingReactor(effects), checkpoints, Source, nameof(RecordingReactor));
-
-        // Assert
-        _ = await Assert.ThrowsAsync<ArgumentException>(() => new ReactorRunner(reader).RunPassAsync(
-            reactor, ProjectionCheckpoint.Start, new ProjectionRunOptions { RebuildId = "candidate" }, TestContext.Current.CancellationToken).AsTask());
-
-        Assert.Equal(0, reader.Reads);
-        Assert.Empty(effects);
-        Assert.Equal(0, checkpoints.Writes);
-    }
-
     /// <summary>Both manually driven reactor shapes continue to handle events against live progress.</summary>
     /// <param name="batch">Whether the manually driven component handles a batch.</param>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ShouldHandleLiveEventsGivenNoRebuildGeneration(bool batch)
+    public async Task ShouldHandleEventsGivenLiveProgress(bool batch)
     {
         // Arrange
         var reader = new RecordingReader();

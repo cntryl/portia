@@ -82,7 +82,7 @@ sealed class ProcessorStatusHandler(
         if (provider.GetService<IOperationalStore>() is { } journal)
         {
             var target = new OperationalTarget(registration.Name, pattern.ToString(),
-                new OperationalScope(tenant?.Value), registration.Processing.GenerationId);
+                new OperationalScope(tenant?.Value), registration.ProjectionIdentity?.RebuildId);
             journalObservation = await ObserveAsync(token => journal.ReadAsync(target, token), ct)
                 .ConfigureAwait(false);
         }
@@ -126,7 +126,7 @@ sealed class ProcessorStatusHandler(
         var execution = Execution(registration.FailureAttemptLimit, live, owner, progress, attempt, failure, retryAt,
             repair, checkpoint.Error, sourceError, journalObservation?.Error, _clock.GetUtcNow());
         return new ProcessorStatus(registration.Name, registration.Descriptor.Kind, tenant?.Value,
-            pattern.ToString(), registration.Processing.GenerationId, progress, failure, sourceError, journalObservation?.Error)
+            pattern.ToString(), registration.ProjectionIdentity?.RebuildId, progress, failure, sourceError, journalObservation?.Error)
         {
             CheckpointError = checkpoint.Error,
             CheckpointObservedAt = checkpoint.ObservedAt,

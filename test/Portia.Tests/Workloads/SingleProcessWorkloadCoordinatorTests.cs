@@ -277,7 +277,7 @@ public sealed class SingleProcessWorkloadCoordinatorTests
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
         _ = services.AddFrameworkTests();
-        _ = services.AddSingleton<ITestProjectionRepository>(target);
+        _ = services.AddScoped<ITestProjectionRepository>(_ => target);
         _ = services.AddPortia().AddTestProjector<TestProjector>(workloadName,
                 TestProjector.Source, o => { o.PollInterval = TimeSpan.FromMilliseconds(10); }).AddWorkers()
             .UseSingleProcessWorkloads();

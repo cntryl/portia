@@ -170,7 +170,7 @@ public abstract class RelationalProjectionStore : IProjectionStore, IProjectorBo
             throw new ArgumentException("Bind the projection identity to a tenant before accessing its store.", nameof(identity));
     }
 
-    void IProjectorBoundStore.EnsureServes(string componentName) => EnsureServes(componentName);
+    void IProjectorBoundStore.EnsureServes(CheckpointIdentity identity) => EnsureServes(identity.ComponentName);
 
     void EnsureServes(string componentName)
     {

@@ -13,53 +13,55 @@ abstract class Projector
 {
     WorkloadIdentity? _boundIdentity;
 
-    /// <summary>Uses the same repository for application writes and projection progress.</summary>
-    /// <param name="store">The repository that holds both the projected data and its checkpoint.</param>
-    /// <param name="pattern">The event streams this projector consumes.</param>
-    /// <param name="name">The stable checkpoint name.</param>
     protected Projector(IProjectionStore store, EventStreamPattern pattern, string name)
+        : this(store, new CheckpointIdentity(name, pattern))
     {
-        Store = store ?? throw new ArgumentNullException(nameof(store));
-        Pattern = pattern ?? throw new ArgumentNullException(nameof(pattern));
-        Name = name;
-        _ = IdentityText.Require(Name, nameof(Name));
     }
 
-    /// <summary>
-    ///     Gets the stable checkpoint name. Fixed for the life of this instance once the component
-    ///     starts running: hosting replaces it with the name passed to <c>AddProjector</c>. It is never
-    ///     reassigned afterwards; rebinding to a second workload throws rather than silently repointing
-    ///     the checkpoint this component has already been writing.
-    /// </summary>
-    public string Name { get; private set; }
+    protected Projector(IProjectionStore store, CheckpointIdentity identity)
+    {
+        Store = store ?? throw new ArgumentNullException(nameof(store));
+        Identity = identity ?? throw new ArgumentNullException(nameof(identity));
+    }
 
-    /// <summary>
-    ///     Gets the consumed event stream pattern, narrowed to the running workload's tenant when it
-    ///     has one. Like <see cref="Name" />, fixed once the component starts running.
-    /// </summary>
-    public EventStreamPattern Pattern { get; private set; }
+    public string Name => Identity.ComponentName;
 
+    public EventStreamPattern Pattern => Identity.Pattern;
+
+    internal CheckpointIdentity Identity { get; private set; }
     internal IProjectionStore Store { get; }
     internal Type? ApplicationType { get; set; }
 
-    /// <summary>
-    ///     Applies the running workload's tenant and, when the workload is hosted, its name.
-    ///     <paramref name="componentName" /> is the required <c>name</c> argument of <c>AddProjector</c>,
-    ///     and null when the projector runs outside hosting.
-    /// </summary>
+    internal void ValidateStore(bool requireWritable = true)
+    {
+        if (Store is IProjectorBoundStore bound)
+        {
+            bound.EnsureServes(Identity);
+
+            if (requireWritable)
+                bound.EnsureWritable();
+        }
+
+        if (Store is IVersionedProjectionStore versioned)
+            versioned.ValidateVersion(Identity.Version);
+        else if (Identity.Version is not null)
+            throw new InvalidOperationException($"Projector '{Name}' requires a store that supports version activation.");
+    }
+
     internal void BindWorkload(WorkloadIdentity identity, string? componentName)
     {
         if (!WorkloadComponentBinding.TryBind(ref _boundIdentity, identity, componentName, "Projector", GetType()))
             return;
 
-        if (componentName is not null)
-        {
-            Name = componentName;
-        }
+        if (componentName is not null && componentName != Name)
+            throw new InvalidOperationException($"Projector '{Name}' cannot run under workload '{componentName}'.");
 
         if (identity.Tenant is { } tenant)
         {
-            Pattern = Pattern.BindTenant(tenant);
+            if (!Identity.Pattern.IsTenantTemplate)
+                throw new InvalidOperationException("Only an unbound tenant stream template can be bound to a workload tenant.");
+
+            Identity = Identity.BindTenant(tenant);
         }
     }
 

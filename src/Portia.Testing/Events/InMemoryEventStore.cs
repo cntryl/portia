@@ -248,7 +248,7 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
         return ValueTask.CompletedTask;
     }
 
-    static bool Matches(EventStreamAddress stream, EventStreamPattern pattern) =>
+    internal static bool Matches(EventStreamAddress stream, EventStreamPattern pattern) =>
         (pattern.Realm is null || stream.Realm == pattern.Realm)
         && (pattern.Area is null || stream.Area == pattern.Area)
         && (pattern.Resource is null || stream.Resource == pattern.Resource);

@@ -23,15 +23,16 @@ public sealed partial class CassieProjectionIntegrationTests
         var aggregate = Uuid.CreateVersion4();
         var account = aggregate.ToGuid();
         await events.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueChanged(500), aggregate, 1)], ct);
-        await using var repository = new VersionedTypedRepository(database, pattern);
+        var identity = CheckpointIdentity.ForVersion("typed-accounts", pattern, VersionedTypedRepository.SchemaVersion);
+        await using var repository = new VersionedTypedRepository(database, identity);
         var projector = ProjectorDispatch<TypedVersionProjector>.Create(
-            new TypedVersionProjector(repository), repository, "typed-accounts", pattern);
+            new TypedVersionProjector(repository), repository, identity);
         var runner = new ProjectorRunner(events);
 
         // Act
         var beforeActivation = await repository.FindAsync(account, ct);
         _ = await runner.RunAsync(projector, ProjectionCheckpoint.Start,
-            new ProjectionRunOptions { Version = 1 }, ct);
+            ct: ct);
         var row = await repository.FindAsync(account, ct);
         var page = await repository.PageAsync(cursor: null, ct);
         var invalid = await repository.PageAsync(cursor: "%", ct);
@@ -305,12 +306,11 @@ public sealed partial class CassieProjectionIntegrationTests
         }
     }
 
-    internal sealed class VersionedTypedRepository(Database database, EventStreamPattern pattern, Action? onRead = null)
-        : CassieProjectionStore(database.Persistence, ProjectionVersion,
-            [database.VersionedAccounts], (schema, ct) => Table(database.VersionedAccounts).CreateSchemaAsync(schema, ct),
-            readPattern: pattern), ICassieVersionedProjectionStore
+    internal sealed class VersionedTypedRepository(Database database, CheckpointIdentity identity, Action? onRead = null)
+        : CassieProjectionStore(database.Persistence, identity, SchemaVersion,
+            [database.VersionedAccounts], (schema, ct) => Table(database.VersionedAccounts).CreateSchemaAsync(schema, ct))
     {
-        public static CassieProjectionVersion ProjectionVersion { get; } = new("typed-accounts", 1);
+        internal const long SchemaVersion = 1;
 
         readonly CassieProjectionTable<VersionedTypedRow, Guid> _table = Table(database.VersionedAccounts, onRead);
 

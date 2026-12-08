@@ -21,9 +21,8 @@ var source = EventStreamPattern.ForPattern("smoke", "catalog");
 var smokeStore = new SmokeProjectionStore();
 void AddSmokeProjection(PortiaBuilder portia)
 {
-    _ = portia.Services.AddSingleton(smokeStore);
-    _ = portia.AddProjectionStore<ISmokeProjection, SmokeProjectionStore>("SmokeProjector")
-        .AddProjector<SmokeProjector>("SmokeProjector", source);
+    _ = portia.Services.AddScoped<ISmokeProjection>(_ => smokeStore);
+    _ = portia.AddProjector<SmokeProjector, ISmokeProjection>(new CheckpointIdentity("SmokeProjector", source));
 }
 
 var builder = WebApplication.CreateSlimBuilder(args);
@@ -62,6 +61,7 @@ _ = portia.ConfigureJson(options =>
     .AddRequestHandler<SmokeUploadHandler>()
     .AddRequestHandler<SmokeBindingHandler>()
     .AddRequestHandler<SmokeQuoteHandler>()
+    .AddRequestHandler<SmokePageHandler>()
     .AddRequestHandler<SmokeScheduleHandler>()
     .AddRequestHandler<SmokeRenameHandler>()
     .AddRequestHandler<SmokeArchiveHandler>()
@@ -123,6 +123,7 @@ _ = app.MapGroup("/native").MapPortiaPost<SmokeCreate, PortiaCreateOutcome<Smoke
 _ = app.MapPortiaPut<SmokeReplace, PortiaCreateOutcome<SmokeResource>>("/native/resources/{resource}",
     endpoint => endpoint.Created("/native/resources/{id}", includePayload: false));
 _ = app.MapPortiaGet<SmokeQuote, DecimalString>("/smoke-quotes/{amount}");
+_ = app.MapPortiaGet<SmokePage, Page<string>>("/smoke-page");
 _ = app.MapPortiaPost<SmokeSchedule, string>("/smoke-schedule");
 _ = app.MapPortiaPutByBody("/smoke-assets/{id}", "smokeAsset", "mode")
     .Case<SmokeRename>("rename").Case<SmokeArchive>("archive");
@@ -225,6 +226,26 @@ using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
 
     if (rounded.StatusCode != HttpStatusCode.BadRequest)
         throw new InvalidOperationException("Native decimal string accepted a rounded value.");
+
+    using var cap = await client.GetAsync("/smoke-quotes/1.5?limit=10");
+    using var aboveCap = await client.GetAsync("/smoke-quotes/1.5?limit=10.000000000000000000000000001");
+
+    if (cap.StatusCode != HttpStatusCode.OK || aboveCap.StatusCode != HttpStatusCode.BadRequest)
+        throw new InvalidOperationException("Native one-sided decimal range did not enforce its exact limit.");
+
+    using var firstPage = await client.GetAsync("/smoke-page?limit=1&includeTotal=true");
+    using var pageJson = JsonDocument.Parse(await firstPage.Content.ReadAsStringAsync());
+    var next = pageJson.RootElement.GetProperty("nextCursor").GetString();
+    using var secondPage = await client.GetAsync("/smoke-page?cursor=" + next);
+    using var invalidPage = await client.GetAsync("/smoke-page?limit=201");
+
+    if (firstPage.StatusCode != HttpStatusCode.OK || pageJson.RootElement.GetProperty("total").GetInt32() != 2 ||
+        next is null || secondPage.StatusCode != HttpStatusCode.OK ||
+        await secondPage.Content.ReadAsStringAsync() != """{"items":["second"]}""" ||
+        invalidPage.StatusCode != HttpStatusCode.BadRequest)
+    {
+        throw new InvalidOperationException("Generated page binding or continuation failed in NativeAOT.");
+    }
 
     using var missingSchedule = new StringContent("""{"plan":"scheduled"}""", Encoding.UTF8, "application/json");
     using var scheduleFailure = await client.PostAsync("/smoke-schedule", missingSchedule);
@@ -626,13 +647,27 @@ sealed class SmokeUploadHandler : IRequestHandler<SmokeUpload, int>
 
 [Discriminator("portia.smoke.native-aot.quote")]
 [RequestRoute("portia-smoke", "requests", "native-aot", "quote")]
-sealed record SmokeQuote([property: DecimalStringRange("1", "2", MinimumIsExclusive = true)] DecimalString Amount)
-    : IRequest<DecimalString>, ICallable, IReadOnlyRequest;
+sealed record SmokeQuote(
+    [property: DecimalStringRange("1", "2", MinimumIsExclusive = true)] DecimalString Amount,
+    [property: DecimalStringRange(maximum: "10")] DecimalString? Limit = null
+) : IRequest<DecimalString>, ICallable, IReadOnlyRequest;
 
 sealed class SmokeQuoteHandler : IRequestHandler<SmokeQuote, DecimalString>
 {
     public ValueTask<Result<DecimalString>> HandleAsync(IRequestContext<SmokeQuote> context, CancellationToken ct) =>
         ValueTask.FromResult(Result<DecimalString>.Success(context.Request.Amount));
+}
+
+[Discriminator("portia.smoke.native-aot.page")]
+[RequestRoute("portia-smoke", "requests", "native-aot", "page")]
+sealed record SmokePage(PageRequest Page) : IRequest<Page<string>>, ICallable, IReadOnlyRequest;
+
+sealed class SmokePageHandler : IRequestHandler<SmokePage, Page<string>>
+{
+    static readonly string[] Items = ["first", "second"];
+
+    public ValueTask<Result<Page<string>>> HandleAsync(IRequestContext<SmokePage> context, CancellationToken ct) =>
+        ValueTask.FromResult(SnapshotPaging.ReadPage("native@1", Items, context.Request.Page));
 }
 
 [Discriminator("portia.smoke.native-aot.schedule")]

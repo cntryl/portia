@@ -150,6 +150,7 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
                          && path[2] == "Aggregates" && path[3] == "Entities";
         var featureFile = path.Length >= 4 && path[0] == "Features"
                           && (Array.IndexOf(folders, path[2]) >= 0 || entityFile);
+        var adapterHostingFile = project.IsAdapterHostingFile(path);
         var registrationFile = project.Role == "Core" && path.Length == 3 && path[0] == "Features"
                                && path[2] == path[1] + "PortiaExtensions.cs";
         var featureRegistrationFile = project.Role == "Core" && path.Length == 2 && path[0] == "Features"
@@ -170,7 +171,7 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
             && IsJsonContext(type));
 
         if (featureProject && path.Length != 0 && !featureFile && !registrationFile && !featureRegistrationFile
-            && !featureJsonContextFile && !sharedCoreFile && !assemblyContextFile)
+            && !featureJsonContextFile && !sharedCoreFile && !assemblyContextFile && !adapterHostingFile)
         {
             var featureRole = path.Length >= 3 && path[0] == "Features" ? path[2] : null;
             var detail = featureRole switch
@@ -178,6 +179,8 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
                 "Sources" => "move external dependency interfaces to Core Ports and their implementations to an Adapters project. " +
                              "Put projection reads in Core Repositories and keep private helpers with their owner",
                 not null => $"'{featureRole}' is not a supported role; allowed roles: {string.Join(", ", folders)}",
+                _ when project.Role == "Adapter" =>
+                    "use Features/{Feature}/Repositories for provider code or Hosting/*HostingExtensions.cs for scoped adapter registration",
                 _ => $"use Features/{{Feature}}/{{Role}}; allowed roles: {string.Join(", ", folders)}"
             };
             context.ReportDiagnostic(Diagnostic.Create(FeaturePath, Identifier(declarations[0]).GetLocation(), filename,
@@ -228,9 +231,14 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
 
                 if (!entityFile && !BelongsIn(symbol, folder, project, path[1], aggregateReferences, context.CancellationToken))
                 {
-                    guidance = project.Role == "Common" && folder == "Values" && symbol.TypeKind == TypeKind.Enum
-                        ? "enums are data models; place this enum in the feature's Models folder"
-                        : FolderResponsibility(folder);
+                    guidance = (project.Role, folder) switch
+                    {
+                        ("Adapter", "Repositories") =>
+                            "keep repository implementations and provider helpers here, register concrete services in Hosting, and declare business components in Core",
+                        ("Common", "Values") when symbol.TypeKind == TypeKind.Enum =>
+                            "enums are data models; place this enum in the feature's Models folder",
+                        _ => FolderResponsibility(folder)
+                    };
                 }
 
                 if (guidance is not null)
@@ -241,6 +249,12 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
             {
                 context.ReportDiagnostic(Diagnostic.Create(FolderRole, identifier.GetLocation(), symbol.Name,
                     path[1], "the feature registration file holds its static PortiaExtensions class"));
+            }
+
+            if (adapterHostingFile && !symbol.IsStatic)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(FolderRole, identifier.GetLocation(), symbol.Name,
+                    "Hosting", "declare a static extension for adapter service registration"));
             }
 
             if (!project.IsTest && ApplicationProject.Requests(symbol).Select(request => request.TypeArguments[0])
@@ -324,7 +338,9 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
             "Ports" => symbol.TypeKind == TypeKind.Interface && plain,
             "Models" => plain && IsDataOnly(symbol),
             "Repositories" => plain &&
-                              (symbol.TypeKind == TypeKind.Interface || IsRepository(symbol, project, feature)),
+                              (project.Role == "Adapter"
+                                  ? IsAdapterRepositoryType(symbol)
+                                  : symbol.TypeKind == TypeKind.Interface || IsRepository(symbol, project, feature)),
             "Values" => plain && IsImmutableValue(symbol),
             "Execution" => reactor && !handler && !projector
                            || executionComponent && !handler && !reactor && !projector && !authorizer
@@ -475,6 +491,19 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
                                                                       && method.Identifier.ValueText ==
                                                                       nameof(ToString) &&
                                                                       method.ParameterList.Parameters.Count == 0;
+
+    static bool IsAdapterRepositoryType(INamedTypeSymbol symbol) =>
+        !PortiaComponentRoles.IsBootstrap(symbol)
+        && !symbol.AllInterfaces.Any(iface => SymbolNames.Is(iface, "Cntryl.Portia.IProjector")
+                                              || SymbolNames.Is(iface, "Cntryl.Portia.IReactor"))
+        && !symbol.GetMembers().OfType<IMethodSymbol>().Any(method =>
+            method.IsStatic && method.MethodKind == MethodKind.Ordinary
+            && (IsNamedType(method.ReturnType, "Cntryl.Portia.PortiaBuilder")
+                || method.Parameters.Any(parameter =>
+                    IsNamedType(parameter.Type, "Microsoft.Extensions.DependencyInjection.IServiceCollection")
+                    || IsNamedType(parameter.Type, "Cntryl.Portia.PortiaBuilder"))));
+
+    static bool IsNamedType(ITypeSymbol type, string name) => type is INamedTypeSymbol named && SymbolNames.Is(named, name);
 
     static bool IsRepository(INamedTypeSymbol symbol, ApplicationProject project, string feature) =>
         ApplicationProject.DerivesFrom(symbol, "CassieProjectionStore")

@@ -21,12 +21,12 @@ public sealed class BatchDispatchTests
         using var cancellation = new CancellationTokenSource();
         var repository = new Repository { Events = events, Token = cancellation.Token };
         var source = EventStreamPattern.ForPattern("batch");
-        var projector = TestProcessors.Projector(new BatchProjector(repository), repository, source, "Projector");
+        var projector = TestProcessors.Projector(new BatchProjector(repository), repository, source, "Projector", "new");
         var reactor = TestProcessors.Reactor(new Reaction(repository), repository, source, "Reaction");
 
         // Act
         _ = await new ProjectorRunner(store).RunAsync(projector, ProjectionCheckpoint.Start,
-            new ProjectionRunOptions { RebuildId = "new" }, cancellation.Token);
+            ct: cancellation.Token);
         _ = await new ReactorRunner(store).RunAsync(reactor, ProjectionCheckpoint.Start, ct: cancellation.Token);
 
         // Assert

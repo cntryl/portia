@@ -228,13 +228,13 @@ sealed class JournalBenchmarkHost : IAsyncDisposable
         services.AddSingleton<IEventStore>(new FitzEventStore(client.Stream, new JsonDomainEventSerializer(
             new DomainEventTypeCatalog().Register<JournalBenchmarkEvent>(1, "benchmark.journal_event"),
             null, JournalBenchmarkJsonContext.Default.Options)));
+        services.AddScoped<IJournalBenchmarkProjection, JournalBenchmarkProjection>();
         services.AddPortia().AddFitz(client, fitz => fitz.DisableRequestWorkers()
                 .UseFleet(new FleetRunOptions
                 {
                     MembershipSelector = $"lease://{workload.Pattern.Realm}/members-{workload.Name}/*"
                 }).UseOperations(route))
-            .AddProjectionStore<IJournalBenchmarkProjection, JournalBenchmarkProjection>(workload.Name)
-            .AddProjector<JournalBenchmarkProjector>(workload.Name, workload.Pattern, options =>
+            .AddProjector<JournalBenchmarkProjector, IJournalBenchmarkProjection>(new CheckpointIdentity(workload.Name, workload.Pattern), options =>
             {
                 options.PollInterval = TimeSpan.FromMilliseconds(25);
                 options.MaximumFailureDelay = TimeSpan.FromMilliseconds(200);

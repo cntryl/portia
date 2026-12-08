@@ -22,12 +22,11 @@ public sealed class AccountProjectionBatchTests
         var repository = new InMemoryAccountRepository(tenant, null);
         await using var app = new ApplicationFixture(builder =>
         {
-            _ = builder.Services.AddSingleton(repository);
+            _ = builder.Services.AddScoped<IAccountProjectionRepository>(_ => repository);
             _ = builder.Services.AddSingleton<IAccountReadRepository>(repository);
             _ = builder.AddAccountsFeature(tenant, new ConfigurationBuilder().Build()).AddTransactionsFeature()
-                .AddProjectionStore<IAccountProjectionRepository, InMemoryAccountRepository>(
-                    AccountsPortiaExtensions.ProjectorName)
-                .AddAccountProjection(AccountsPortiaExtensions.BalanceProjection());
+                .AddAccountProjection(new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
+                    EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea)));
         });
         Assert.True((await app.SendAsync(new OpenAccount(tenant, first), RequestActor.System, ct)).IsSuccess);
         Assert.True((await app.SendAsync(new OpenAccount(tenant, second), RequestActor.System, ct)).IsSuccess);

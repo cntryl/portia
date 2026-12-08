@@ -33,6 +33,16 @@ public sealed class ProjectorScenario
         return this;
     }
 
+    /// <summary>Adds committed records on their original streams in the supplied order.</summary>
+    /// <param name="records">Records whose streams must match the bound projector pattern.</param>
+    /// <returns>This scenario.</returns>
+    /// <remarks>The isolated scenario store creates its own offsets and cursors.</remarks>
+    public ProjectorScenario GivenRecords(params DomainEventRecord[] records)
+    {
+        _history.AddRecords(records);
+        return this;
+    }
+
     /// <summary>Adds events numbered in order for the specified aggregate.</summary>
     /// <param name="aggregateId">The aggregate the events belong to.</param>
     /// <param name="events">The events, in delivery order.</param>
@@ -113,12 +123,9 @@ public sealed class ProjectorScenario
         ct.ThrowIfCancellationRequested();
         options?.Validate();
 
-        // The in-memory test repository exercises updates and progress without a schema lifecycle.
-        if (options?.Version is not null && projector.Store is InMemoryProjectionStore)
-            options = options with { Version = null };
-
+        projector.ValidateStore();
         _history.BeginRun();
-        var identity = new CheckpointIdentity(projector.Name, projector.Pattern, options?.GenerationId);
+        var identity = projector.Identity;
         var checkpoint = await projector.Store.LoadCheckpointAsync(identity, ct).ConfigureAwait(false);
 
         if (checkpoint != ProjectionCheckpoint.Start)
@@ -126,6 +133,10 @@ public sealed class ProjectorScenario
 
         await _history.SeedAsync(store, projector.Pattern, ct).ConfigureAwait(false);
         var runner = new ProjectorRunner(store);
+
+        if (identity.Version is not null)
+            options = (options ?? ProjectionRunOptions.Default) with { VersionOwner = new ProjectionVersionOwner() };
+
 
         while (true)
         {

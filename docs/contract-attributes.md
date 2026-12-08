@@ -139,10 +139,16 @@ that would round are rejected. The scalar exposes its `decimal Value` to the app
 public sealed record SetRate(
     [DecimalStringRange("0", "1", MinimumIsExclusive = true)] DecimalString Rate)
     : IRequest;
+
+public sealed record SetDepositLimits(
+    [DecimalStringRange("0", MinimumIsExclusive = true)] DecimalString OpeningDeposit,
+    [DecimalStringRange(maximum: "100.25")] DecimalString Adjustment)
+    : IRequest;
 ```
 
-The generated schema publishes a string pattern and keeps exact range bounds and exclusivity in
-`x-range`. Monetary units, arithmetic, and rounding belong to the application.
+Supply at least one bound. Bounds are inclusive by default. OpenAPI and MCP publish the string
+pattern and the supplied bounds with their exclusivity flags in `x-range`. Monetary units,
+arithmetic, and rounding belong to the application.
 
 ## Typed examples
 

@@ -309,6 +309,8 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
                     ? ParameterSource.Route
                     : bodyCapable
                         ? ParameterSource.Body
+                        : verb == "Get" && parameter.Type is INamedTypeSymbol type && SymbolNames.Is(type, "Cntryl.Portia.PageRequest")
+                            ? ParameterSource.Page
                         : ParameterSource.Query;
 
                 var underlying = parameter.Type is INamedTypeSymbol
@@ -339,6 +341,14 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
             })
             .ToArray();
 
+        var pages = parameters.Count(parameter => parameter.Source == ParameterSource.Page);
+
+        if (pages > 1 || pages == 1 && parameters.Any(parameter => parameter.Source == ParameterSource.Query
+            && (parameter.JsonName ?? parameter.Name).ToLowerInvariant() is "cursor" or "limit" or "includetotal"))
+        {
+            return Invalid(invocation, "a GET can bind one PageRequest and its cursor, limit, and includeTotal query names must be unique");
+        }
+
         for (var i = 0; i < parameters.Length; i++)
         {
             var parameter = primaryConstructor.Parameters[i];
@@ -346,7 +356,11 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
             if (parameters[i].JsonOnly && parameters[i].Source != ParameterSource.Body)
                 return Invalid(invocation, $"RequiredWhen member '{parameter.Name}' must bind from the JSON body");
 
-            if (!HttpBindingShape.IsSupportedParameter(parameter, parameters[i].Source != ParameterSource.Body))
+            if (parameters[i].Source == ParameterSource.Page && parameters[i] is { Nullable: true } or { Default: not null })
+                return Invalid(invocation, "a GET PageRequest must be a non-nullable constructor parameter with no explicit default");
+
+            if (parameters[i].Source != ParameterSource.Page &&
+                !HttpBindingShape.IsSupportedParameter(parameter, parameters[i].Source != ParameterSource.Body))
             {
                 return configured
                     ? Mapping([], false)
@@ -663,7 +677,7 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
         return GeneratedSource.Identity(key.ToString());
     }
 
-    static bool Redirectable(ParameterModel parameter) => parameter.Source != ParameterSource.Route &&
+    static bool Redirectable(ParameterModel parameter) => parameter.Source is not (ParameterSource.Route or ParameterSource.Page) &&
                                                                      (parameter.Source != ParameterSource.Body ||
                                                                       parameter.FormBindable);
 
@@ -1084,6 +1098,13 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
             {
                 foreach (var (parameter, i) in call.Parameters.Select((p, i) => (p, i)))
                 {
+                    if (parameter.Source == ParameterSource.Page)
+                    {
+                        _ = source.Append(indent).Append("value").Append(i)
+                            .AppendLine(" = global::Cntryl.Portia.PortiaHttpBinding.ReadPageQuery(httpContext);");
+                        continue;
+                    }
+
                     var name = parameter.JsonName is not null
                         ? Literal(parameter.JsonName)
                         : $"(jsonOptions.PropertyNamingPolicy?.ConvertName({Literal(parameter.Name)}) ?? {Literal(parameter.Name)})";
@@ -1425,7 +1446,8 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
     {
         Route,
         Body,
-        Query
+        Query,
+        Page
     }
 
     enum CallKind

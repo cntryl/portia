@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -177,6 +178,32 @@ public static partial class PortiaHttpBinding
             : values.Count == 1
                 ? values[0]
                 : throw new BadHttpRequestException($"Expected one value for '{name}'.");
+    }
+
+    /// <summary>Reads the query controls for a generated forward-page binding.</summary>
+    /// <param name="context">The current HTTP request.</param>
+    /// <returns>The requested page, including defaults for omitted controls.</returns>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static PageRequest ReadPageQuery(HttpContext context)
+    {
+        var limit = PageRequest.DefaultLimit;
+        var includeTotal = false;
+
+        if (ReadQuery(context, PageRequest.LimitName) is { } rawLimit &&
+            !int.TryParse(rawLimit, CultureInfo.InvariantCulture, out limit))
+        {
+            throw new BadHttpRequestException("Invalid page limit.");
+        }
+
+        if (ReadQuery(context, PageRequest.IncludeTotalName) is { } rawTotal && !bool.TryParse(rawTotal, out includeTotal))
+            throw new BadHttpRequestException("Invalid page total option.");
+
+        var request = new PageRequest(ReadQuery(context, PageRequest.CursorName), limit, includeTotal);
+
+        if (request.Validate() is { } invalid)
+            throw new BadHttpRequestException(invalid.Message);
+
+        return request;
     }
 
     /// <summary>Reads one HTTP header value, distinguishing omission from an empty value.</summary>

@@ -34,8 +34,8 @@ public static class ProjectorDispatch<T> where T : class, IProjector
             throw new InvalidOperationException($"Dispatch already registered for {typeof(T)}.");
     }
 
-    internal static Projector Create(T projector, IProjectionStore store, string name, EventStreamPattern source)
-        => new DispatchedProjector<T>(projector, Required.Invoke, store, source, name);
+    internal static Projector Create(T projector, IProjectionStore store, CheckpointIdentity identity)
+        => new DispatchedProjector<T>(projector, Required.Invoke, store, identity);
 }
 
 /// <summary>Runs one application projector's generated dispatch as Portia's projector.</summary>
@@ -48,10 +48,9 @@ sealed class DispatchedProjector<T> : Projector where T : class, IProjector
         T target,
         Func<T, IReadOnlyList<DomainEventRecord>, IProjectorContext, CancellationToken, ValueTask<Result>> dispatch,
         IProjectionStore store,
-        EventStreamPattern pattern,
-        string name
+        CheckpointIdentity identity
     )
-        : base(store, pattern, name)
+        : base(store, identity)
     {
         _target = target;
         _dispatch = dispatch;

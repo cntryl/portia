@@ -258,28 +258,25 @@ public sealed partial class PortiaBuilder
         return this;
     }
 
-    /// <summary>Adds a behavior descriptor built by Portia.Generators at compile time.</summary>
-    /// <param name="registration">The generated descriptor.</param>
-    /// <returns>This builder, for chaining.</returns>
-    /// <exception cref="InvalidOperationException">The same behavior is already registered at another order.</exception>
-    [EditorBrowsable(EditorBrowsableState.Never)]
-    public PortiaBuilder AddGeneratedBehavior(RequestPipelineBehaviorRegistration registration)
+    void ValidateBehavior(RequestPipelineBehaviorRegistration registration)
     {
-        ArgumentNullException.ThrowIfNull(registration);
         var key = (registration.ScopeType, registration.BehaviorType);
 
-        if (_catalog.Behaviors.TryGetValue(key, out var order))
+        if (_catalog.Behaviors.TryGetValue(key, out var order) && order != registration.Order)
+            throw new InvalidOperationException($"Pipeline behavior '{registration.BehaviorType}' has conflicting orders.");
+    }
+
+    internal PortiaBuilder AddGeneratedBehavior(RequestPipelineBehaviorRegistration registration)
+    {
+        ArgumentNullException.ThrowIfNull(registration);
+        ValidateBehavior(registration);
+
+        if (_catalog.Behaviors.TryAdd((registration.ScopeType, registration.BehaviorType), registration.Order))
         {
-            return order == registration.Order
-                ? this
-                : throw new InvalidOperationException(
-                    $"Pipeline behavior '{registration.BehaviorType}' has conflicting orders.");
+            _ = Services.AddSingleton(registration);
+            registration.Register(Services);
         }
 
-
-        _catalog.Behaviors.Add(key, registration.Order);
-        _ = Services.AddSingleton(registration);
-        registration.Register(Services);
         return this;
     }
 
@@ -370,190 +367,59 @@ public sealed partial class PortiaBuilder
         return this;
     }
 
-    /// <summary>Registers a typed projector with an explicit source and a separately registered projection store.</summary>
+    /// <summary>Registers a projector with the scoped write port that commits its data and progress.</summary>
     /// <typeparam name="TProjector">The application projector.</typeparam>
-    /// <param name="name">The workload and checkpoint name.</param>
-    /// <param name="source">The event streams to project.</param>
+    /// <typeparam name="TWritePort">The application port injected into the projector and implemented by its store.</typeparam>
+    /// <param name="identity">The stable component, stream pattern, and generation shared with readers.</param>
     /// <param name="configure">Optional workload settings.</param>
     /// <returns>This builder.</returns>
     public PortiaBuilder AddProjector<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TProjector>(
-        string name,
-        EventStreamPattern source,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TProjector, TWritePort>(
+        CheckpointIdentity identity,
         Action<WorkloadOptions>? configure = null
     )
         where TProjector : class, IProjector
+        where TWritePort : class
     {
-        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(identity);
 
-        // Refuse before dispatch lookup: an abstract projector has no generated dispatch to report.
         if (typeof(TProjector).IsAbstract)
             throw new ArgumentException("Register a concrete, closed component type.", nameof(TProjector));
 
-        var descriptor = new ProjectorRegistration(typeof(TProjector),
-            static services => services.GetRequiredService<ScopedDispatch<TProjector>>().Projector)
+        var descriptor = new ProjectorRegistration(typeof(TProjector), typeof(TWritePort), identity,
+            static services => services.GetRequiredService<ScopedDispatch<TProjector>>().Projector,
+            () => ProjectorConstructor<TProjector>.AcceptsPort(typeof(TWritePort)))
         {
-            Source = source,
-            StoreType = typeof(IProjectionStore),
-            StoreKey = name,
             Subscriptions = ProjectorDispatch<TProjector>.Subscriptions
         };
         var registered = _catalog.Workloads.ContainsKey(typeof(TProjector));
-        _catalog.ProjectionStores.TryGetValue(name, out var store);
-        var registration = new WorkloadRegistration(descriptor, name,
-            source.IsTenantTemplate ? WorkloadScope.PerTenant : WorkloadScope.Global, configure, store?.Version);
-
-        _ = AddWorkload(registration);
-        _ = _catalog.ProjectorStoreNames.Add(name);
-        _catalog.ProjectorTypes[name] = typeof(TProjector);
-        _catalog.ProjectorAcceptsPort[name] = ProjectorConstructor<TProjector>.AcceptsPort;
+        _ = AddWorkload(new WorkloadRegistration(descriptor, identity.ComponentName,
+            identity.Pattern.IsTenantTemplate ? WorkloadScope.PerTenant : WorkloadScope.Global, configure));
 
         if (registered)
             return this;
 
-        Services.AddScoped(services =>
-        {
-            var store = services.GetRequiredKeyedService<IProjectionStore>(name);
-            var port = _catalog.ProjectionStores.TryGetValue(name, out var declared)
-                ? declared.Port
-                : ProjectorConstructor<TProjector>.InferPort(store.GetType());
-
-            if (port is null || !port.IsInstanceOfType(store) || !ProjectorConstructor<TProjector>.AcceptsPort(port))
-                throw new InvalidOperationException(StoreParameterProblem(name, typeof(TProjector), port ?? store.GetType()));
-
-            return ActivatorUtilities.CreateInstance<TProjector>(new ProjectorServices(services, port, store));
-        });
+        Services.AddScoped(services => ActivatorUtilities.CreateInstance<TProjector>(services));
         Services.AddScoped<ScopedDispatch<TProjector>>(services =>
         {
-            var store = services.GetRequiredKeyedService<IProjectionStore>(name);
+            var adapter = services.GetService<TWritePort>()
+                ?? throw descriptor.BindingError("register the write port as an unkeyed scoped service.");
+
+            if (adapter is not IProjectionStore store)
+                throw descriptor.BindingError($"the adapter '{adapter.GetType()}' must implement {nameof(IProjectionStore)}.");
+
             return new(ProjectorDispatch<TProjector>.Create(
-                services.GetRequiredService<TProjector>(), store, name, source));
+                services.GetRequiredService<TProjector>(), store, identity));
         });
         return this;
     }
 
-    /// <summary>Registers one scoped store and application port under a projector name.</summary>
-    /// <typeparam name="TPort">The application port consumed by the projector or query.</typeparam>
-    /// <typeparam name="TStore">The concrete projection store.</typeparam>
-    /// <param name="name">The projector and checkpoint name served by the store.</param>
-    /// <returns>This builder.</returns>
-    public PortiaBuilder AddProjectionStore<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TPort,
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>(
-        string name
-    )
-        where TPort : class
-        where TStore : class, TPort, IProjectionStore =>
-        AddProjectionStoreCore<TPort, TStore>(name, null, null);
-
-    /// <summary>Registers one keyed scoped store and application port under a projector name.</summary>
-    /// <typeparam name="TPort">The application port consumed by the projector or query.</typeparam>
-    /// <typeparam name="TStore">The concrete projection store.</typeparam>
-    /// <param name="name">The projector and checkpoint name served by the store.</param>
-    /// <param name="storeKey">The key selecting the concrete store registration.</param>
-    /// <returns>This builder.</returns>
-    public PortiaBuilder AddProjectionStore<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TPort,
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>(
-        string name,
-        object storeKey
-    )
-        where TPort : class
-        where TStore : class, TPort, IProjectionStore =>
-        AddProjectionStoreCore<TPort, TStore>(name, storeKey, null);
-
-    internal PortiaBuilder AddProjectionStore<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TPort,
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>(
-        string name,
-        long version
-    )
-        where TPort : class
-        where TStore : class, TPort, IProjectionStore =>
-        AddProjectionStoreCore<TPort, TStore>(name, null, version);
-
-    PortiaBuilder AddProjectionStoreCore<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TPort,
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>(
-        string name,
-        object? storeKey,
-        long? version
-    )
-        where TPort : class
-        where TStore : class, TPort, IProjectionStore
+    internal void ValidateProjectorComposition()
     {
-        _ = IdentityText.Require(name, nameof(name));
-        var declaration = new ProjectionStoreRegistration(typeof(TPort), typeof(TStore), storeKey, version);
-
-        if (_catalog.ProjectionStores.TryGetValue(name, out var existing))
+        foreach (var workload in _catalog.Workloads.Values)
         {
-            if (existing != declaration)
-            {
-                throw new InvalidOperationException($"Projector '{name}' already has a projection store registration.");
-            }
-
-            return this;
-        }
-
-        if (_catalog.ProjectionPorts.TryGetValue(typeof(TPort), out var owner))
-        {
-            throw new InvalidOperationException(
-                $"Projector '{owner}' already registered {typeof(TPort).Name} as its projection store port, so injecting it for '{name}' would be ambiguous. Give each projection store its own application port.");
-        }
-
-        _catalog.ProjectionStores.Add(name, declaration);
-        _catalog.ProjectionPorts.Add(typeof(TPort), name);
-
-        if (storeKey is null)
-        {
-            Services.TryAddScoped<TStore>();
-        }
-
-        if (typeof(TPort) != typeof(TStore))
-        {
-            Services.AddScoped<TPort>(services => storeKey is null
-                ? services.GetRequiredService<TStore>()
-                : services.GetRequiredKeyedService<TStore>(storeKey));
-        }
-
-        Services.AddKeyedScoped<IProjectionStore>(name,
-            (services, _) => storeKey is null
-                ? services.GetRequiredService<TStore>()
-                : services.GetRequiredKeyedService<TStore>(storeKey));
-
-        if (_catalog.WorkloadNames.TryGetValue(name, out var projectorType))
-            _catalog.Workloads[projectorType].ApplyProjectionVersion(version);
-
-        return this;
-    }
-
-    // Typed projectors resolve their store by name, so a missing or misspelled store registration
-    // is only detectable once composition is complete.
-    internal IEnumerable<string> MissingProjectionStores(IServiceProviderIsKeyedService available) =>
-        _catalog.ProjectorStoreNames.Where(name => !available.IsKeyedService(typeof(IProjectionStore), name));
-
-    // AddProjector is the only way a projector is built: it activates the projector with the store registered
-    // under its name. A separate registration of the projector type would silently replace that, and a
-    // projector that never takes its store could not be activated at all.
-    static string StoreParameterProblem(string name, Type projector, Type port) =>
-        $"Projector '{name}' ({projector.Name}) cannot bind its projection store. Take the {port.Name} port as an unkeyed parameter in each public constructor or mark the constructor that takes it with ActivatorUtilitiesConstructor.";
-
-    internal IEnumerable<string> ProjectorConstructionProblems()
-    {
-        foreach (var name in _catalog.ProjectorStoreNames)
-        {
-            var projector = _catalog.ProjectorTypes[name];
-
-            if (Services.Count(descriptor => descriptor.ServiceType == projector && !descriptor.IsKeyedService) > 1)
-            {
-                yield return
-                    $"Projector '{name}' ({projector.Name}) is also registered as a service. AddProjector constructs it with the projection store registered under its name; remove the separate registration and inject other dependencies through the container.";
-            }
-
-            if (_catalog.ProjectionStores.TryGetValue(name, out var store) && !_catalog.ProjectorAcceptsPort[name](store.Port))
-            {
-                yield return StoreParameterProblem(name, projector, store.Port);
-            }
+            if (workload.Descriptor is ProjectorRegistration projector)
+                projector.ValidateComposition(Services);
         }
     }
 
@@ -579,12 +445,7 @@ public sealed partial class PortiaBuilder
             throw new InvalidOperationException($"Conflicting workload registration '{registration.Name}'.");
         }
 
-        // The descriptor registers itself under its own concrete type, so the builder never has
-        // to know which kinds of component exist.
-        if (_catalog.ComponentDescriptors.Add(registration.ComponentType))
-        {
-            registration.Descriptor.Register(Services);
-        }
+        registration.Descriptor.Register(Services);
 
         var workloadDescriptor = ServiceDescriptor.Singleton(registration);
         Services.Add(workloadDescriptor);
@@ -766,14 +627,6 @@ public sealed partial class PortiaBuilder
     // The remaining registration entry points use call-site interceptors. If an analyzer did
     // not generate the descriptor, fail during registration.
 #pragma warning disable CA1822 // These instance methods are replaced by generated call-site interceptors.
-    /// <summary>Registers a typed request pipeline behavior at the given order.</summary>
-    /// <typeparam name="TBehavior">The concrete behavior type, known at this call site.</typeparam>
-    /// <param name="order">The behavior's position in the pipeline; lower orders execute outermost.</param>
-    /// <returns>This builder, for chaining.</returns>
-    /// <remarks>The generator is supplied by Portia.DependencyInjection. Lower orders execute outermost.</remarks>
-    public PortiaBuilder AddRequestPipelineBehavior<TBehavior>(int order = 0) where TBehavior : class =>
-        throw MissingGeneratedRegistration(typeof(TBehavior), $"request pipeline behavior at order '{order}'");
-
     /// <summary>Explicitly registers a request whose concrete type is hidden from compile-time dispatch analysis.</summary>
     /// <typeparam name="TRequest">The concrete request type, known at this call site.</typeparam>
     /// <returns>This builder, for chaining.</returns>

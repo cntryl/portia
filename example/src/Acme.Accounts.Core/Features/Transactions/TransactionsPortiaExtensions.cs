@@ -1,4 +1,3 @@
-using Acme.Accounts.Common.Features.Transactions.Events;
 using Acme.Accounts.Core.Features.Transactions.Execution;
 using Acme.Accounts.Core.Features.Transactions.Handlers;
 
@@ -11,8 +10,7 @@ public static class TransactionsPortiaExtensions
     public static PortiaBuilder AddTransactionsFeature(this PortiaBuilder builder)
     {
         builder.Services.TryAddScoped<TransactionPosting>();
-        return builder.AddEvent<TransactionPosted>()
-            .AddRequestHandler<DepositFundsHandler>()
+        return builder.AddRequestHandler<DepositFundsHandler>()
             .AddRequestHandler<WithdrawFundsHandler>();
     }
 }

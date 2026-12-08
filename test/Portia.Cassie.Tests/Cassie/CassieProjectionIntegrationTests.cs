@@ -154,8 +154,8 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
             Assert.Null(await repository.GetAsync(Identity(otherRealm), account.ToString(), TestContext.Current.CancellationToken));
 
             var candidate = new CheckpointIdentity(identity.ComponentName, identity.Pattern, "candidate");
-            _ = await new ProjectorRunner(events).RunAsync(Adapt(repository, identity),
-                await repository.LoadCheckpointAsync(candidate, TestContext.Current.CancellationToken), new ProjectionRunOptions { RebuildId = "candidate" }, TestContext.Current.CancellationToken);
+            _ = await new ProjectorRunner(events).RunAsync(Adapt(repository, candidate),
+                await repository.LoadCheckpointAsync(candidate, TestContext.Current.CancellationToken), ct: TestContext.Current.CancellationToken);
             Assert.Equal(new AccountReadModel(account.ToString(), 625),
                 await repository.GetAsync(candidate, account.ToString(), TestContext.Current.CancellationToken));
             Assert.Equal(committed, await repository.LoadCheckpointAsync(identity, TestContext.Current.CancellationToken));
@@ -199,8 +199,7 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
         services.AddScoped<IProjectionStore>(_ => throw new InvalidOperationException("Unexpected store resolution."));
         services.AddSingleton(failures);
         services.AddPortia().AddCassie(database.Source.ConnectionString, database.Checkpoints)
-            .AddProjectionStore<AccountRepository, AccountRepository>(identity.ComponentName)
-            .AddProjector<AccountProjector>(identity.ComponentName, identity.Pattern,
+            .AddProjector<AccountProjector, AccountRepository>(identity,
                 configure: options =>
                 {
                     options.Processing = new ProjectionRunOptions { MaxBatchSize = batchSize };
@@ -342,8 +341,7 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
         new("AccountProjector", EventStreamPattern.ForPattern(realm, "accounts"));
 
     static Projector Adapt(AccountRepository repository, CheckpointIdentity identity, FailurePlan? failures = null) =>
-        ProjectorDispatch<AccountProjector>.Create(new AccountProjector(repository, failures), repository, identity.ComponentName,
-            identity.Pattern);
+        ProjectorDispatch<AccountProjector>.Create(new AccountProjector(repository, failures), repository, identity);
 
     sealed class Probe(Database database) : IProjectionStoreConformanceProbe
     {

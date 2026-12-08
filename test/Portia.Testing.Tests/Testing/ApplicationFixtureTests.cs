@@ -155,6 +155,7 @@ public sealed class ApplicationFixtureTests
         await using var app = new ApplicationFixture(builder =>
         {
             _ = builder.Services.AddScoped<List<Uuid>>(_ => throw new InvalidOperationException("Global workload was resolved."));
+            _ = builder.Services.AddScoped<IProjectionStore, InMemoryProjectionStore>();
             _ = builder.AddTestProjector<WelcomeProjector>("global", WelcomeProjector.Source);
             _ = builder.AddReactor<WelcomeReactor>("tenant", WelcomeReactor.TenantSource);
         });
@@ -165,6 +166,162 @@ public sealed class ApplicationFixtureTests
         // Assert
         Assert.Null(Assert.IsType<InvalidOperationException>(error).InnerException);
         Assert.Contains("tenant", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>A selected projector drains committed requests for one tenant and resumes from its saved cursor.</summary>
+    [Fact]
+    public async Task ShouldResumeSelectedProjectorGivenMoreCommittedRequests()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var tenant = new TenantId("test");
+        var id = Uuid.CreateVersion4();
+        var otherTenant = new TenantId("other");
+        var receipts = new List<int>();
+        var target = new InMemoryProjectionStore();
+        var projected = new List<string>();
+        var identity = new CheckpointIdentity("tenant-projector", RunUntilIdleTests.TenantProjector.TenantSource);
+        await using var app = new ApplicationFixture(builder =>
+        {
+            _ = builder.Services.AddScoped<IProjectionStore>(_ => target);
+            _ = builder.Services.AddSingleton(projected);
+            _ = builder.Services.AddSingleton(receipts);
+            _ = builder.AddRequestHandler<AppendFixtureChangeHandler>();
+            _ = builder.AddProjector<RunUntilIdleTests.TenantProjector, IProjectionStore>(identity);
+            _ = builder.AddReactor<FixtureChangeReactor>("receipts", identity.Pattern);
+        });
+        Assert.True((await app.SendAsync(new AppendFixtureChange(tenant, id, 0, 40), RequestActor.System, ct)).IsSuccess);
+        Assert.True((await app.SendAsync(new AppendFixtureChange(otherTenant, id, 0, 90), RequestActor.System, ct)).IsSuccess);
+        var first = await app.RunProcessorUntilIdleAsync<RunUntilIdleTests.TenantProjector>(tenant, ct);
+        Assert.True((await app.SendAsync(new AppendFixtureChange(tenant, id, 1, 42), RequestActor.System, ct)).IsSuccess);
+
+        // Act
+        var resumed = await app.RunProcessorUntilIdleAsync<RunUntilIdleTests.TenantProjector>(tenant, ct);
+
+        // Assert
+        Assert.NotEqual(ProjectionCheckpoint.Start, first);
+        Assert.NotEqual(first, resumed);
+        Assert.Equal([tenant.Value, tenant.Value], projected);
+        Assert.Empty(receipts);
+        Assert.Equal(resumed, await target.LoadCheckpointAsync(identity.BindTenant(tenant), ct));
+        Assert.Equal(ProjectionCheckpoint.Start, await target.LoadCheckpointAsync(identity.BindTenant(otherTenant), ct));
+    }
+
+    /// <summary>A selected reactor uses durable progress after failing to record an effect.</summary>
+    [Fact]
+    public async Task ShouldResumeSelectedReactorGivenRequiredWriteFailed()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var tenant = new TenantId("test");
+        var id = Uuid.CreateVersion4();
+        var receipts = new List<int>();
+        var target = new RecordingProjectionTarget();
+        var gate = new ReceiptGate();
+        var identity = new CheckpointIdentity("receipts", TestProjector.Source);
+        await using var app = new ApplicationFixture(builder =>
+        {
+            _ = builder.Services.AddScoped<ITestProjectionRepository>(_ => target);
+            _ = builder.Services.AddSingleton(receipts);
+            _ = builder.Services.AddSingleton(gate);
+            _ = builder.AddRequestHandler<AppendFixtureChangeHandler>();
+            _ = builder.AddRequestHandler<RecordFixtureReceiptHandler>();
+            _ = builder.AddReactor<FixtureChangeReactor>(identity.ComponentName, identity.Pattern);
+            _ = builder.AddProjector<TestProjector, ITestProjectionRepository>(new CheckpointIdentity(TestProjector.Name, identity.Pattern));
+        });
+        Assert.True((await app.SendAsync(new AppendFixtureChange(tenant, id, 0, 40), RequestActor.System, ct)).IsSuccess);
+        var first = await app.RunProcessorUntilIdleAsync<FixtureChangeReactor>(ct: ct);
+        Assert.True((await app.SendAsync(new AppendFixtureChange(tenant, id, 1, 42), RequestActor.System, ct)).IsSuccess);
+        gate.Failure = true;
+        var checkpoints = app.Services.GetRequiredService<IProjectionCheckpointStore>();
+
+        // Act
+        var error = await Record.ExceptionAsync(() => app.RunProcessorUntilIdleAsync<FixtureChangeReactor>(ct: ct).AsTask());
+        var afterFailure = await checkpoints.LoadAsync(identity, ct);
+        gate.Failure = false;
+        var resumed = await app.RunProcessorUntilIdleAsync<FixtureChangeReactor>(ct: ct);
+
+        // Assert
+        Assert.IsType<ProcessorFailureException>(error);
+        Assert.Equal(first, afterFailure);
+        Assert.NotEqual(first, resumed);
+        Assert.Equal(resumed, await checkpoints.LoadAsync(identity, ct));
+        Assert.Equal([40, 42], receipts);
+        Assert.Equal(0, target.Projection.HandlerCount);
+    }
+
+    /// <summary>A typed drain reports a missing processor registration.</summary>
+    [Fact]
+    public async Task ShouldRejectSelectedDrainGivenMissingProcessor()
+    {
+        // Arrange
+        await using var app = new ApplicationFixture(_ => { });
+        var ct = TestContext.Current.CancellationToken;
+
+        // Act
+        var error = await Record.ExceptionAsync(() => app.RunProcessorUntilIdleAsync<FixtureChangeReactor>(ct: ct).AsTask());
+
+        // Assert
+        Assert.Contains(nameof(FixtureChangeReactor), Assert.IsType<InvalidOperationException>(error).Message,
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>A typed drain checks tenant selection before resolving the processor.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ShouldRejectSelectedDrainGivenInvalidTenantSelection(bool scoped)
+    {
+        // Arrange
+        await using var app = new ApplicationFixture(builder => builder.AddReactor<FixtureChangeReactor>(
+            "receipts", scoped ? EventStreamPattern.ForTenant("projectors") : TestProjector.Source));
+        TenantId? tenant = scoped ? null : new TenantId("test");
+        var ct = TestContext.Current.CancellationToken;
+
+        // Act
+        var error = await Record.ExceptionAsync(() => app.RunProcessorUntilIdleAsync<FixtureChangeReactor>(tenant, ct).AsTask());
+
+        // Assert
+        Assert.Contains("tenant", Assert.IsType<ArgumentException>(error).Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal sealed record AppendFixtureChange(TenantId Tenant, Uuid Id, ulong Position, int Value) : IRequest;
+
+    internal sealed record RecordFixtureReceipt(int Value) : IRequest;
+
+    internal sealed class ReceiptGate
+    {
+        public bool Failure { get; set; }
+    }
+
+    internal sealed class AppendFixtureChangeHandler(IDomainEventWriter writer) : IRequestHandler<AppendFixtureChange>
+    {
+        public async ValueTask<Result> HandleAsync(IRequestContext<AppendFixtureChange> context, CancellationToken ct)
+        {
+            var request = context.Request;
+            var address = new EventStreamAddress(request.Tenant.Value, "projectors", request.Id.ToString());
+            var change = DomainEventSeed.Attach(new ValueChanged(request.Value), request.Id, request.Position + 1);
+            await writer.AppendAsync(address, request.Position, [change], ct);
+            return Result.Success;
+        }
+    }
+
+    internal sealed class RecordFixtureReceiptHandler(List<int> receipts, ReceiptGate gate) : IRequestHandler<RecordFixtureReceipt>
+    {
+        public ValueTask<Result> HandleAsync(IRequestContext<RecordFixtureReceipt> context, CancellationToken ct)
+        {
+            if (gate.Failure)
+                return ValueTask.FromResult(Result.Failure(RequestError.Unavailable("The required receipt write failed.")));
+
+            receipts.Add(context.Request.Value);
+            return ValueTask.FromResult(Result.Success);
+        }
+    }
+
+    internal sealed class FixtureChangeReactor(IRequestBus bus) : IReactorHandler<ValueChanged>
+    {
+        public ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct) =>
+            bus.SendAsync(new RecordFixtureReceipt(context.Trigger.Value), context, ct);
     }
 
     static void AssertDispatch(Dispatch dispatch, IdentifiedQuery request)

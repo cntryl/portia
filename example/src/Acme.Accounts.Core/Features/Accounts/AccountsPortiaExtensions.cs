@@ -29,7 +29,6 @@ public static class AccountsPortiaExtensions
         services.TryAddSingleton<ITenantDirectory>(_ => new FixedTenantDirectory(tenant));
 
         return builder.RequireAuthorization()
-            .AddEvent<AccountOpened>()
             .AddRequestHandler<OpenAccountHandler>()
             .AddRequestHandler<GetAccountHandler>()
             .AddRequestAuthorizer<TenantRequestAuthorizer>(AuthorizationStage.Principal)
@@ -37,16 +36,15 @@ public static class AccountsPortiaExtensions
             .AddRequestGuard<AccountTenantGuard>();
     }
 
-    /// <summary>Identifies the balance projection and generation shared by readers and writers.</summary>
-    public static CheckpointIdentity BalanceProjection(string? generation = null) =>
-        new(ProjectorName, EventStreamPattern.ForTenant(StreamArea), generation);
+    /// <summary>Registers the balance directory when the host supplies its read port.</summary>
+    public static PortiaBuilder AddAccountBalanceDirectory(this PortiaBuilder builder) =>
+        builder.AddRequestHandler<ListAccountBalancesHandler>().AddRequestAuthorizer<AccountBalanceDirectoryAuthorizer>();
 
     /// <summary>Registers the provider-neutral balance projector.</summary>
     public static PortiaBuilder AddAccountProjection(this PortiaBuilder builder, CheckpointIdentity identity) =>
-        builder.AddProjector<AccountProjector>(identity.ComponentName, identity.Pattern,
+        builder.AddProjector<AccountProjector, IAccountProjectionRepository>(identity,
             configure: options => options.Processing = new ProjectionRunOptions
             {
-                RebuildId = identity.RebuildId,
                 MaxBatchSize = IAccountProjectionRepository.MaxBatchSize
             });
 }

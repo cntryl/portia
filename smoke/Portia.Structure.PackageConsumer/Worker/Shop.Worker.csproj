@@ -3,7 +3,7 @@
   <PropertyGroup Condition="'$(PortiaSmokePackageVersion)' == ''">
     <InterceptorsNamespaces>$(InterceptorsNamespaces);Cntryl.Portia.Generated</InterceptorsNamespaces>
   </PropertyGroup>
-  <ItemGroup><ProjectReference Include="../Common/Shop.Common.csproj" /><ProjectReference Include="../Core/Shop.Core.csproj" />
+  <ItemGroup><ProjectReference Include="../Host/Shop.Host.csproj" />
     <PackageReference Include="Cntryl.Portia.Analyzers" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
     <PackageReference Include="Cntryl.Portia.Testing" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
     <ProjectReference Include="../../../src/Portia.Testing/Portia.Testing.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />

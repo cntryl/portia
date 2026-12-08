@@ -4,6 +4,57 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.24.0
+
+### Added
+
+- Seed a projector or reactor scenario with committed records via `GivenRecords`. Scenarios
+  preserve event metadata and stream addresses and reject records outside the bound source. Drain
+  a single registered processor and tenant through its saved checkpoint with
+  `ApplicationFixture.RunProcessorUntilIdleAsync<TProcessor>()`. Both fixture drains work with
+  the application's configured event store. [Testing](docs/testing.md)
+- Declare minimum-only or maximum-only `DecimalStringRange` bounds. OpenAPI and MCP preserve
+  the exact decimal text and describe the supplied endpoint.
+  [Contract attributes](docs/contract-attributes.md#exact-decimal-strings)
+- Use `PageRequest` and `Page<T>` for forward paging over HTTP and MCP. Cassie maps its keyset
+  pages into the shared response. `SnapshotPaging` pages a bounded in-memory snapshot.
+  [Forward paging](docs/http.md#forward-paging)
+
+### Changed
+
+- Select request handlers, authorizers, guards, and behaviors from feature extensions, generic helpers, and
+  method groups. Enable the generator in the declaring assembly and rebuild component libraries
+  with the new packages. Assemblies with no request components skip the request initializer.
+  In NativeAOT, the initializer retains the declaring assembly's request components and public
+  constructors. [Application composition](docs/application-setup.md#select-application-components)
+- Register projectors with `AddProjector<TProjector, TWritePort>(identity)` and one unkeyed
+  `AddScoped<TWritePort, TAdapter>()` binding. This replaces `AddProjector<TProjector>(name, source)`,
+  `AddProjectionStore`, and `AddCassieProjectionStore`. Move manual generations from
+  `ProjectionRunOptions.RebuildId` to the `CheckpointIdentity` constructor. Move automatic
+  versions from `ProjectionRunOptions.Version` to `CheckpointIdentity.ForVersion`. Reuse the
+  component name, source pattern, and generation to keep existing rows and progress.
+  [Projector composition](docs/projectors-and-reactors.md#projector-port-and-store-adapter)
+- Adapter hosting extensions register concrete repositories and provider-local services.
+  Shared Host setup selects application port bindings and supplies the identity to Core.
+  `PORTIA204` allows provider helpers next to adapter repositories, and `PORTIA217` flags direct
+  application port bindings and checkpoint identity creation in adapter composition.
+  [Project structure](docs/project-structure.md)
+- Replace `CassieProjectionVersion` and `ICassieVersionedProjectionStore` with a schema
+  version declared by the adapter and the same bound identity supplied to the worker and reader.
+  Keep the preparation callback on the adapter. For unversioned Cassie, pair
+  `AddCassieSchema` with `RequireCassieSchema(name)` for each required schema.
+  [Cassie composition](docs/cassie-projections.md#composition)
+- Remove MCP `.ReadOnly()` declarations. Implement `IReadOnlyRequest` on the query contract
+  to derive its MCP hint. Host exposure and tool visibility remain explicit.
+  [MCP tools](docs/mcp.md#declare-tools-with-the-application)
+
+### Fixed
+
+- Reject a worker's read-only Cassie write binding at startup while allowing read-only hosts
+  to observe committed checkpoints. [Cassie composition](docs/cassie-projections.md#composition)
+- Complete activation for an empty versioned projection during a fixture drain, even after
+  other processors have consumed the event budget. [Testing](docs/testing.md)
+
 ## 0.23.0
 
 ### Added

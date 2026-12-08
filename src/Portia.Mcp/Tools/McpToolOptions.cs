@@ -14,9 +14,6 @@ public sealed class McpToolOptions
     /// <summary>Gets or sets the optional human-readable title.</summary>
     internal string? Title { get; private set; }
 
-    /// <summary>Gets or sets whether the tool only reads state.</summary>
-    internal bool? ReadOnlyHint { get; private set; }
-
     /// <summary>Gets or sets whether the tool may destructively change state.</summary>
     internal bool? DestructiveHint { get; private set; }
 
@@ -106,18 +103,9 @@ public sealed class McpToolOptions
         return this;
     }
 
-    /// <summary>Marks the tool as reading without changing state.</summary>
-    public McpToolOptions ReadOnly()
-    {
-        ReadOnlyHint = true;
-        DestructiveHint = false;
-        return this;
-    }
-
     /// <summary>Marks the tool as capable of destructive state changes.</summary>
     public McpToolOptions Destructive()
     {
-        ReadOnlyHint = false;
         DestructiveHint = true;
         return this;
     }

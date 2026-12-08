@@ -1,6 +1,8 @@
 using System;
+using System.Linq;
 using Acme.Accounts.Common.Features.Transactions.Commands;
 using Acme.Accounts.Common.Features.Transactions.Events;
+using Acme.Accounts.Core.Features.Accounts.Authorization;
 using Acme.Accounts.Core.Features.Accounts.Projectors;
 using Acme.Accounts.Core.Features.Transactions;
 using Acme.Accounts.Core.Features.Transactions.Aggregates;
@@ -327,9 +329,15 @@ public sealed class AccountFeatureTests
     {
         // Arrange
         var cancellationToken = TestContext.Current.CancellationToken;
-        var opened = new AccountOpened(new ActorAttribution("account-test-user", "https://accounts.example.test"));
-        var deposited = new TransactionPosted(AccountId, 125);
-        var scenario = new ProjectorScenario(Tenant).Given(AccountId, opened).Given(Uuid.CreateVersion4(), deposited);
+        await using var ledger = CreateFixture();
+        var actor = AccountActor(AccountId);
+        var posting = Uuid.CreateVersion4();
+        Assert.True((await ledger.SendAsync(new OpenAccount(Tenant, AccountId), actor, cancellationToken)).IsSuccess);
+        Assert.True((await ledger.SendAsync(new DepositFunds(Tenant, AccountId, 125, posting), actor, cancellationToken)).IsSuccess);
+        var events = ledger.Services.GetRequiredService<IDomainEventReader>();
+        var opened = await events.ReadRecordAsync(new Account(Tenant, AccountId).Stream, 0, cancellationToken);
+        var deposited = await events.ReadRecordAsync(Transaction.StreamFor(Tenant, posting), 0, cancellationToken);
+        var scenario = new ProjectorScenario(Tenant).GivenRecords(opened!, deposited!);
         var accounts = new InMemoryAccountRepository(Tenant, null);
         var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
             EventStreamPattern.ForPattern(Tenant.Value, AccountsPortiaExtensions.StreamArea));
@@ -338,30 +346,94 @@ public sealed class AccountFeatureTests
         await scenario.RunAsync<AccountProjector>(builder =>
         {
             _ = builder.Services.AddSingleton(accounts);
-            _ = builder.AddProjectionStore<IAccountProjectionRepository, InMemoryAccountRepository>(
-                    AccountsPortiaExtensions.ProjectorName)
-                .AddAccountProjection(AccountsPortiaExtensions.BalanceProjection());
+            _ = builder.Services.AddScoped<IAccountProjectionRepository>(_ => accounts);
+            _ = builder.AddAccountProjection(new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
+                EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea)));
         }, cancellationToken);
 
         // Assert
         var (balance, history) = accounts.ReadCommitted(AccountId);
         Assert.Equal(new AccountReadModel(AccountId, 125), balance);
-        Assert.Equal(opened.Metadata.EventId, history?.Opening.EventId);
-        Assert.Equal(deposited.Metadata.EventId, history?.Latest.EventId);
+        Assert.Equal(DomainEventPosition.FromRecord(opened!), history?.Opening);
+        Assert.Equal(deposited!.Event.Metadata.EventId, history?.Latest.EventId);
+        Assert.Equal(deposited.Stream, history?.Latest.Stream);
         Assert.NotEqual(ProjectionCheckpoint.Start, await accounts.LoadCheckpointAsync(identity, cancellationToken));
     }
 
-    static ApplicationFixture CreateFixture(AccountReadModel? readModel = null, IConfiguration? configuration = null) =>
+    /// <summary>The directory handler uses a provider-neutral page and keeps its tenant and role checks.</summary>
+    [Fact]
+    public async Task ShouldPageBalancesGivenAnAuthorizedSnapshotQuery()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var rows = new[] { new AccountReadModel(AccountId, 125), new AccountReadModel(Uuid.CreateVersion4(), 0) };
+        await using var app = CreateFixture(configure: builder =>
+        {
+            _ = builder.Services.AddScoped<IAccountBalanceDirectory>(_ => new SnapshotDirectory(rows));
+            _ = builder.AddAccountBalanceDirectory().AddRequestPipelineBehavior<SnapshotPageLimit>();
+        });
+        var reader = AccountActor(AccountId);
+        ((ClaimsIdentity)reader.Identity!).AddClaim(new Claim(ClaimTypes.Role, AccountBalanceDirectoryAuthorizer.Role));
+        var request = new ListAccountBalances(Tenant, new PageRequest(Limit: 1));
+
+        // Act
+        var first = await app.SendAsync(request, reader, ct);
+        var next = await app.SendAsync(request with { Page = new PageRequest(first.Value.NextCursor, Limit: 2) }, reader, ct);
+        var aboveLocalLimit = await app.SendAsync(request with { Page = new PageRequest(Limit: 3) }, reader, ct);
+        var denied = await app.SendAsync(request, AccountActor(AccountId), ct);
+
+        // Assert
+        Assert.Equal(rows[0], Assert.Single(first.Value.Items));
+        Assert.NotNull(first.Value.NextCursor);
+        Assert.Equal(rows[1], Assert.Single(next.Value.Items));
+        Assert.Null(next.Value.NextCursor);
+        Assert.Equal(RequestErrorKind.Validation, aboveLocalLimit.Error?.Kind);
+        Assert.Equal(RequestErrorKind.Forbidden, denied.Error?.Kind);
+    }
+
+    internal sealed class SnapshotPageLimit : IRequestPipelineBehavior<ListAccountBalances, Page<AccountReadModel>>
+    {
+        public ValueTask<Result<Page<AccountReadModel>>> HandleAsync(
+            IRequestContext<ListAccountBalances> context,
+            RequestPipelineNext<Page<AccountReadModel>> continuation,
+            CancellationToken ct
+        ) => context.Request.Page.Limit <= 2
+            ? continuation(ct)
+            : ValueTask.FromResult(Result<Page<AccountReadModel>>.Failure(RequestError.Validation("The test snapshot allows at most two items.")));
+    }
+
+    sealed class SnapshotDirectory(IReadOnlyList<AccountReadModel> rows) : IAccountBalanceDirectory
+    {
+        public ValueTask<Result<Page<AccountReadModel>>> ReadPageAsync(
+            TenantId tenant,
+            PageRequest page,
+            DecimalString? minimumBalanceCents,
+            CancellationToken ct
+        )
+        {
+            ct.ThrowIfCancellationRequested();
+            var minimum = minimumBalanceCents?.Value;
+            var matches = rows.Where(row => minimum is null || row.BalanceCents >= minimum).ToArray();
+            return ValueTask.FromResult(SnapshotPaging.ReadPage($"{tenant.Value}:test-ledger:balances:{minimumBalanceCents}", matches, page));
+        }
+    }
+
+    static ApplicationFixture CreateFixture(
+        AccountReadModel? readModel = null,
+        IConfiguration? configuration = null,
+        Action<PortiaBuilder>? configure = null
+    ) =>
         new(portia =>
         {
             var accounts = new InMemoryAccountRepository(Tenant, readModel);
             _ = portia.Services.AddSingleton<IAccountReadRepository>(accounts);
             _ = portia.Services.AddSingleton(accounts);
+            _ = portia.Services.AddScoped<IAccountProjectionRepository>(_ => accounts);
             _ = portia.AddAccountsFeature(Tenant, configuration ?? new ConfigurationBuilder().Build())
-                .AddProjectionStore<IAccountProjectionRepository, InMemoryAccountRepository>(
-                    AccountsPortiaExtensions.ProjectorName)
-                .AddAccountProjection(AccountsPortiaExtensions.BalanceProjection())
+                .AddAccountProjection(new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
+                    EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea)))
                 .AddTransactionsFeature();
+            configure?.Invoke(portia);
         });
 
     static async Task OpenFundedAsync(ApplicationFixture app, ClaimsPrincipal actor, CancellationToken ct)

@@ -43,7 +43,6 @@ public sealed class FitzKvCheckpointIdentityTests
         var componentName = Record.Exception(() => new CheckpointIdentity("orders\0other", pattern));
         var rebuildId = Record.Exception(() => new CheckpointIdentity("orders", pattern, "part\0v2"));
         var workload = Record.Exception(() => new WorkloadIdentity("orders\0other"));
-        var runOptions = Record.Exception(() => new ProjectionRunOptions { RebuildId = "part\0v2" }.Validate());
         var registration = Record.Exception(() => new ServiceCollection().AddPortia()
             .AddTestProjector<TestProjector>("orders\0other", TestProjector.Source));
 
@@ -51,7 +50,6 @@ public sealed class FitzKvCheckpointIdentityTests
         Assert.Equal("componentName", Assert.IsType<ArgumentException>(componentName).ParamName);
         Assert.Equal("rebuildId", Assert.IsType<ArgumentException>(rebuildId).ParamName);
         _ = Assert.IsType<ArgumentException>(workload);
-        _ = Assert.IsType<ArgumentException>(runOptions);
         _ = Assert.IsType<ArgumentException>(registration);
     }
 

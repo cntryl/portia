@@ -20,7 +20,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 
     static readonly DiagnosticDescriptor Registration = new("PORTIA207",
         "Component registration is outside its feature registration file",
-        "Register {1} feature component(s) in Features/{0}/{0}PortiaExtensions.cs", "PortiaStructure",
+        "Register {1} feature component(s) in Core at Features/{0}/{0}PortiaExtensions.cs", "PortiaStructure",
         DiagnosticSeverity.Warning, true,
         customTags: [WellKnownDiagnosticTags.CompilationEnd]);
 
@@ -46,9 +46,14 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
         "Feature '{0}' is also declared by '{1}'; keep each feature in one Core project",
         "PortiaStructure", DiagnosticSeverity.Warning, true, customTags: [WellKnownDiagnosticTags.CompilationEnd]);
 
+    static readonly DiagnosticDescriptor AdapterComposition = new("PORTIA217",
+        "Application composition is owned by the host",
+        "Move {0} to shared Host setup. Adapter extensions register their concrete providers and repositories.",
+        "PortiaStructure", DiagnosticSeverity.Warning, true);
+
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-        [Dependency, Registration, CommandStub, Hydration, InternalRequestRegistration, LayerHosting, SplitFeature];
+        [Dependency, Registration, CommandStub, Hydration, InternalRequestRegistration, LayerHosting, SplitFeature, AdapterComposition];
 
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)
@@ -84,6 +89,13 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             start.RegisterOperationAction(operation =>
                     AnalyzeInvocation(operation, project, registrations, registeredHandlers, hydrationCalls),
                 OperationKind.Invocation);
+
+            if (project.Role == "Adapter")
+            {
+                var applicationName = ApplicationName(start.Compilation, project);
+                start.RegisterOperationAction(operation => AnalyzeAdapterComposition(operation, project, applicationName),
+                    OperationKind.Invocation, OperationKind.ObjectCreation);
+            }
 
             if (calledTypes is not null)
             {
@@ -282,6 +294,68 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
     static bool IsCoreLayer(string name, string applicationName) =>
         name == applicationName + ".Core" || name.StartsWith(applicationName + ".Core.", StringComparison.Ordinal);
 
+    static void AnalyzeAdapterComposition(OperationAnalysisContext context, ApplicationProject project, string applicationName)
+    {
+        var method = context.Operation switch
+        {
+            IInvocationOperation invocation => invocation.TargetMethod,
+            IObjectCreationOperation creation => creation.Constructor,
+            _ => null
+        };
+
+        if (method is null)
+            return;
+
+        var owner = method.ContainingType;
+        var site = context.Operation.Syntax;
+
+        if (method.Name is ".ctor" or "ForVersion" && SymbolNames.Is(owner, "Cntryl.Portia.CheckpointIdentity")
+            && project.IsAdapterHostingFile(project.RelativePath(site.SyntaxTree)))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(AdapterComposition, site.GetLocation(), "checkpoint identity creation"));
+        }
+
+        var descriptor = SymbolNames.Is(owner, "Microsoft.Extensions.DependencyInjection.ServiceDescriptor");
+
+        if (!descriptor
+            && !SymbolNames.Is(owner, "Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions")
+            && !SymbolNames.Is(owner, "Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions"))
+        {
+            return;
+        }
+
+        var name = method.Name;
+        var lifetime = name.StartsWith("TryAdd", StringComparison.Ordinal) ? name.Substring(6)
+            : name.StartsWith("Add", StringComparison.Ordinal) ? name.Substring(3) : name;
+
+        if (lifetime is not ("Scoped" or "Singleton" or "Transient" or "KeyedScoped" or "KeyedSingleton" or "KeyedTransient")
+            && !(descriptor && name is ".ctor" or "Describe" or "DescribeKeyed"))
+        {
+            return;
+        }
+
+        var arguments = context.Operation switch
+        {
+            IInvocationOperation invocation => invocation.Arguments,
+            IObjectCreationOperation creation => creation.Arguments,
+            _ => []
+        };
+        var service = method.TypeArguments.FirstOrDefault()
+                      ?? (arguments.FirstOrDefault(argument => argument.Parameter?.Name == "serviceType")?.Value
+                          as ITypeOfOperation)?.TypeOperand;
+
+        if (service is INamedTypeSymbol { TypeKind: TypeKind.Interface, ContainingAssembly.Name: var assembly } port
+            && (IsCoreLayer(assembly, applicationName)
+                || assembly == applicationName + ".Common"
+                || assembly.StartsWith(applicationName + ".", StringComparison.Ordinal)
+                   && assembly.EndsWith(".Abstractions", StringComparison.Ordinal)
+                || SymbolNames.Is(port, "Cntryl.Portia.IProjectionStore")
+                || SymbolNames.Is(port, "Cntryl.Portia.IProjectionCheckpointStore")))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(AdapterComposition, site.GetLocation(), $"the '{port.Name}' port binding"));
+        }
+    }
+
     static void AnalyzeInvocation(
         OperationAnalysisContext context,
         ApplicationProject project,
@@ -299,7 +373,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             hydrationCalls.Add(caller.OriginalDefinition, method.OriginalDefinition, invocation.Syntax, hydrates);
         }
 
-        // An adapter owns provider code behind Core's ports; it registers nothing, so every call is out of place.
+        // Adapters may register DI services. Portia business registrations belong in Core.
         if (project.Role is "Core" or "Adapter" && IsComponentRegistration(method))
         {
             if (method.Name == "AddRequestHandler" &&

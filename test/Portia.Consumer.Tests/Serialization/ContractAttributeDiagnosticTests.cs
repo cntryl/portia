@@ -11,6 +11,8 @@ public sealed class ContractAttributeDiagnosticTests
     [InlineData("[Required] public string? Name { private get; init; }")]
     [InlineData("[Range(typeof(decimal), \"1\", \"10\")] public decimal Amount;")]
     [InlineData("[RegularExpression(\"[\")] public string? Name { get; init; }")]
+    [InlineData("[DecimalStringRange(null, null)] public DecimalString Amount { get; init; }")]
+    [InlineData("[DecimalStringRange] public DecimalString? Amount { get; init; }")]
     public void ShouldRejectInvalidContractMetadataGivenUnsupportedDeclaration(string member)
     {
         // Arrange

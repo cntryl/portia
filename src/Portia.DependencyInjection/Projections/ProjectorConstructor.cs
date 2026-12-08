@@ -10,25 +10,6 @@ static class ProjectorConstructor<
 
     internal static bool AcceptsPort(Type port) => Array.IndexOf(Ports, port) >= 0;
 
-    // A directly keyed store has no declared port. Infer it only when the choice is unambiguous.
-    internal static Type? InferPort(Type store)
-    {
-        Type? match = null;
-
-        foreach (var port in Ports)
-        {
-            if (port == typeof(object) || !port.IsAssignableFrom(store))
-                continue;
-
-            if (match is not null)
-                return null;
-
-            match = port;
-        }
-
-        return match;
-    }
-
     static Type[] FindConstructorPorts()
     {
         var constructors = typeof(TProjector).GetConstructors();
@@ -53,26 +34,4 @@ static class ProjectorConstructor<
                                            && !parameter.IsDefined(typeof(ServiceKeyAttribute), false))
                 .Select(static parameter => parameter.ParameterType);
     }
-}
-
-// Constructor activation resolves the exact port to the store already selected for the checkpoint.
-// Other services, including keyed dependencies, still come from the original scope.
-sealed class ProjectorServices(IServiceProvider services, Type port, IProjectionStore store)
-    : IKeyedServiceProvider, IServiceProviderIsKeyedService
-{
-    readonly IServiceProviderIsService? _available = services.GetService<IServiceProviderIsService>();
-
-    public object? GetService(Type serviceType) => serviceType == port ? store
-        : serviceType == typeof(IServiceProviderIsService) && _available is not null ? this : services.GetService(serviceType);
-
-    public object? GetKeyedService(Type serviceType, object? serviceKey) =>
-        (services as IKeyedServiceProvider)?.GetKeyedService(serviceType, serviceKey);
-
-    public object GetRequiredKeyedService(Type serviceType, object? serviceKey) =>
-        services.GetRequiredKeyedService(serviceType, serviceKey);
-
-    public bool IsService(Type serviceType) => serviceType == port || _available?.IsService(serviceType) == true;
-
-    public bool IsKeyedService(Type serviceType, object? serviceKey) =>
-        _available is IServiceProviderIsKeyedService keyed && keyed.IsKeyedService(serviceType, serviceKey);
 }

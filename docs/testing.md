@@ -400,10 +400,8 @@ var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
 // Act
 await scenario.RunAsync<AccountProjector>(portia =>
 {
-    portia.Services.AddSingleton(accounts);
-    portia.AddProjectionStore<IAccountProjectionRepository, InMemoryAccountRepository>(
-            AccountsPortiaExtensions.ProjectorName)
-        .AddAccountProjection(AccountsPortiaExtensions.BalanceProjection());
+    portia.Services.AddScoped<IAccountProjectionRepository>(_ => accounts);
+    portia.AddAccountProjection(AccountsPortiaExtensions.BalanceProjection());
 }, ct);
 
 // Assert
@@ -416,6 +414,18 @@ runs once. Events given for the same aggregate ID receive successive versions,
 including across interleaved `Given` calls. Use a fresh test repository for synthetic history.
 To exercise two committed updates, dispatch real commands with a processor drain between them.
 
+Use `GivenRecords` in projector or reactor scenarios when you have committed
+`DomainEventRecord` values. The scenario preserves their stream addresses, event metadata,
+and supplied order. A record outside the bound pattern fails before processing. The scenario
+store assigns new offsets and cursors. Plain events supplied through `Given` form synthetic
+history for the processor's pattern.
+
+When a test sends several commands through the fixture and needs to advance one registered
+processor between them, call `fixture.RunProcessorUntilIdleAsync<TProcessor>(tenant, ct)`. It reads
+from the configured event source, resumes at the saved checkpoint, and returns committed
+progress. Supply the tenant for a tenant-scoped processor and omit it for a global one. For
+hosted workers, use the processor waits to observe progress from the worker's own passes.
+
 For a rebuild check, seed one committed history and run it into two independent, empty repositories.
 Read both results and compare them to the expected business state. A deposit is supposed to add to
 an existing balance. Replaying the deposit into a fresh generation demonstrates the rebuild
@@ -425,10 +435,9 @@ semantics, or switching readers between generations. See the
 
 ### Test a versioned Cassie repository
 
-`ProjectorScenario.RunAsync<T>` accepts a versioned registration whose store is an
-`InMemoryProjectionStore` test double. It keeps the registration's batch and pass settings and
-generation identity but drops the version, so no schema or rebuild lifecycle runs. Use this mode
-to check the projector's application logic.
+A scenario using an automatic generation needs a store that supports activation. Use a live or
+manual identity for in-memory tests. For automatic activation, use `CassieTestFixture` and a real
+Cassie repository so the test exercises schema preparation, replay, and activation.
 
 For a Cassie repository test, use an isolated Cassie database and the same
 `ProjectorScenario.RunAsync<T>` route with the actual store registration. See the

@@ -125,7 +125,7 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
                 new Dictionary<string, string?> { ["PORTIA_SYSTEM_ADMIN_ROLE"] = "platform-operators" }).Build());
             _ = services.AddSingleton<IEventStore>(events);
             _ = services.AddSingleton(control);
-            _ = services.AddSingleton(store);
+            _ = services.AddScoped<IProjectionStore>(_ => store);
             _ = services.AddSingleton<IProjectionCheckpointStore>(store);
             _ = services.AddSingleton<IRequestActorValidator, StatusActorValidator>();
 
@@ -140,7 +140,7 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
                     if (reader)
                         _ = fitz.AddProcessorStatusReader();
                 })
-                .AddTestProjector<StatusProjector, StatusStore>(StatusControl.ProjectorName, StatusProjector.Source,
+                .AddProjector<StatusProjector, IProjectionStore>(new CheckpointIdentity(StatusControl.ProjectorName, StatusProjector.Source),
                     options => options.PollInterval = TimeSpan.FromMilliseconds(10))
                 .AddReactor<StatusReactor>(StatusControl.ReactorName, StatusReactor.Source,
                     options => options.PollInterval = TimeSpan.FromMilliseconds(10));
@@ -164,13 +164,14 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
         _ = services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?> { ["PORTIA_SYSTEM_ADMIN_ROLE"] = "platform-operators" }).Build());
         _ = services.AddSingleton<StatusStore>();
+        _ = services.AddScoped<IProjectionStore>(sp => sp.GetRequiredService<StatusStore>());
         _ = services.AddSingleton<IProjectionCheckpointStore>(sp => sp.GetRequiredService<StatusStore>());
         _ = services.AddSingleton<StatusControl>();
         _ = services.AddSingleton<IRequestActorValidator, StatusActorValidator>();
         _ = services.AddSingleton<IDomainEventProgressReader, WaitingStatusProbe>();
         _ = services.AddPortia()
             .AddFitz(connection, fitz => fitz.DisableRequestWorkers().UseProcessorStatusRpc(application))
-            .AddTestProjector<StatusProjector, StatusStore>(StatusControl.ProjectorName, StatusProjector.Source);
+            .AddProjector<StatusProjector, IProjectionStore>(new CheckpointIdentity(StatusControl.ProjectorName, StatusProjector.Source));
         await using var provider = services.BuildServiceProvider();
         await using var endpoint = await provider.GetRequiredService<IProcessorStatusRpcRegistrar>()
             .RegisterAsync(new WorkloadIdentity(StatusControl.ProjectorName), ct);
