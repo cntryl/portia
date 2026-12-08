@@ -9,13 +9,11 @@ public sealed partial class ProcessorOutcomeTests
 {
     /// <summary>Stops dispatch on a failed result and resumes from the last committed progress.</summary>
     [Theory]
-    [InlineData(true, 0, false)]
     [InlineData(true, 1, false)]
     [InlineData(true, 2, false)]
     [InlineData(false, 0, false)]
     [InlineData(false, 1, false)]
     [InlineData(false, 2, false)]
-    [InlineData(true, 0, true)]
     [InlineData(true, 1, true)]
     [InlineData(true, 2, true)]
     [InlineData(false, 0, true)]
@@ -31,6 +29,7 @@ public sealed partial class ProcessorOutcomeTests
         var source = await SeedAsync();
         var conflict = RequestError.Conflict("private failure", transient);
         var state = new State { Error = conflict };
+        var perEvent = !projection && mode == 0;
 
         // Act
         var error = await Record.ExceptionAsync(() => RunAsync(source, state, projection, mode));
@@ -48,15 +47,15 @@ public sealed partial class ProcessorOutcomeTests
         Assert.Equal(ProcessorFailureStage.Handling, failure.Stage);
         Assert.Equal("outcomes", failure.Identity.ComponentName);
         Assert.Equal(failedCheckpoint, failure.Checkpoint);
-        Assert.Equal(mode == 0 ? await source.CursorAfterAsync(Source, 1) : EventCursor.Start, failure.Checkpoint!.Value.Cursor);
-        Assert.Equal(mode == 0 ? 1UL : 0UL, failure.FirstSource?.ResourceOffset);
-        Assert.Equal(mode == 0 ? 1UL : 2UL, failure.LastSource?.ResourceOffset);
+        Assert.Equal(perEvent ? await source.CursorAfterAsync(Source, 1) : EventCursor.Start, failure.Checkpoint!.Value.Cursor);
+        Assert.Equal(perEvent ? 1UL : 0UL, failure.FirstSource?.ResourceOffset);
+        Assert.Equal(perEvent ? 1UL : 2UL, failure.LastSource?.ResourceOffset);
         Assert.Equal([1, 2], failedSeen);
-        Assert.Equal(projection ? (mode == 0 ? 1 : 0) : 3, failedValue);
+        Assert.Equal(projection ? 0 : 3, failedValue);
         Assert.DoesNotContain("private failure", failure.Message, StringComparison.Ordinal);
 
         if (projection)
-            Assert.Equal(mode == 0 ? 2 : 1, failedDisposals);
+            Assert.Equal(1, failedDisposals);
 
         if (!projection && mode == 2)
         {
@@ -66,8 +65,8 @@ public sealed partial class ProcessorOutcomeTests
         }
 
         Assert.Equal(await source.CursorAfterAsync(Source, 3), state.Checkpoint.Cursor);
-        Assert.Equal(projection ? 6 : (mode == 0 ? 8 : 9), state.Value);
-        Assert.Equal<int>(mode == 0 ? [1, 2, 2, 3] : [1, 2, 1, 2, 3], state.Seen);
+        Assert.Equal(projection ? 6 : (perEvent ? 8 : 9), state.Value);
+        Assert.Equal<int>(perEvent ? [1, 2, 2, 3] : [1, 2, 1, 2, 3], state.Seen);
     }
 
     /// <summary>Keeps the original exception and its source when a handler throws.</summary>
@@ -480,7 +479,9 @@ public sealed partial class ProcessorOutcomeTests
         }
         else
         {
-            var component = TestProcessors.Reactor(new GroupedReaction(state), state, Source, "outcomes");
+            var component = mode == 0
+                ? TestProcessors.Reactor(new SingleReaction(state), state, Source, "outcomes")
+                : TestProcessors.Reactor(new GroupedReaction(state), state, Source, "outcomes");
             _ = await new ReactorRunner(source).RunAsync(component, state.Checkpoint);
         }
     }

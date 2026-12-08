@@ -258,8 +258,10 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
         internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    internal sealed class StatusProjector(StatusControl control) : IProjectorHandler<ValueChanged>
+    internal sealed class StatusProjector(StatusControl control, IProjectionStore store) : IProjectorHandler<ValueChanged>
     {
+        readonly IProjectionStore _store = store ?? throw new ArgumentNullException(nameof(store));
+
         public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("status-source", "events");
 
         public async ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)

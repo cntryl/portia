@@ -154,12 +154,30 @@ static partial class ProcessorOutcomeFixture
         }
     }
 
-    public sealed class GroupedReaction(State state) : IReactorHandler<Changed>
+    public sealed class SingleReaction(State state) : IReactorHandler<Changed>
     {
         public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("outcome-source");
 
         public ValueTask<Result> HandleAsync(IReactorContext<Changed> context, CancellationToken ct) =>
             ValueTask.FromResult(state.Apply(context.Trigger.Value));
+    }
+
+    public sealed class GroupedReaction(State state) : IBatchReactorHandler<Changed>
+    {
+        public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("outcome-source");
+
+        public ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<Changed>> contexts, CancellationToken ct)
+        {
+            foreach (var context in contexts)
+            {
+                var result = state.Apply(context.Trigger.Value);
+
+                if (!result.IsSuccess)
+                    return ValueTask.FromResult(result);
+            }
+
+            return ValueTask.FromResult(Result.Success);
+        }
     }
 
     public sealed class BulkReaction(State state) : IBatchReactorHandler<Changed>

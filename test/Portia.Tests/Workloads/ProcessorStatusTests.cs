@@ -998,6 +998,8 @@ public sealed class ProcessorStatusTests
 
     internal sealed class GlobalStatusProjector : IProjectorHandler<ValueChanged>
     {
+        public GlobalStatusProjector(IProjectionStore store) => ArgumentNullException.ThrowIfNull(store);
+
         public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("global", "events");
 
         public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct) =>
@@ -1006,6 +1008,8 @@ public sealed class ProcessorStatusTests
 
     internal sealed class TenantStatusProjector : IProjectorHandler<ValueChanged>
     {
+        public TenantStatusProjector(IProjectionStore store) => ArgumentNullException.ThrowIfNull(store);
+
         public static EventStreamPattern TenantSource { get; } = EventStreamPattern.ForTenant("events");
 
         public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct) =>

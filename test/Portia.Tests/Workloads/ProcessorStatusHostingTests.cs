@@ -99,8 +99,10 @@ public sealed class ProcessorStatusHostingTests
         internal TaskCompletionSource Reacted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    internal sealed class StatusHostingProjector(StatusHostingControl control) : IProjectorHandler<ValueChanged>
+    internal sealed class StatusHostingProjector(StatusHostingControl control, IProjectionStore store) : IProjectorHandler<ValueChanged>
     {
+        readonly IProjectionStore _store = store ?? throw new ArgumentNullException(nameof(store));
+
         public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("status-hosting", "source");
 
         public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)

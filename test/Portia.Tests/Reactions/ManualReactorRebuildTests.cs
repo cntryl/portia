@@ -82,7 +82,7 @@ public sealed class ManualReactorRebuildTests
             Reads++;
             ct.ThrowIfCancellationRequested();
             var id = Uuid.CreateVersion4();
-            var change = new ValueChanged(1);
+            var change = new Observed();
             change.AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), id, 1, DateTimeOffset.UtcNow));
             await Task.CompletedTask;
             yield return new DomainEventRecord(new EventStreamAddress("test", "reactors", id.ToString()),

@@ -1,6 +1,6 @@
 namespace Cntryl.Portia;
 
-sealed class FlakyOnSecondEventReactor : IReactorHandler<ValueChanged>
+sealed class FlakyOnSecondEventReactor : IBatchReactorHandler<ValueChanged>
 {
     public const string Name = "flaky-on-second-event-reactor";
 
@@ -11,15 +11,19 @@ sealed class FlakyOnSecondEventReactor : IReactorHandler<ValueChanged>
 
     public List<int> HandledValues { get; } = [];
 
-    public ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
+    public ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<ValueChanged>> contexts, CancellationToken ct)
     {
-        if (context.Trigger.Value == 2 && !_hasFailedOnce)
+        foreach (var context in contexts)
         {
-            _hasFailedOnce = true;
-            throw new InvalidOperationException("Simulated transient failure reacting to the second event.");
+            if (context.Trigger.Value == 2 && !_hasFailedOnce)
+            {
+                _hasFailedOnce = true;
+                throw new InvalidOperationException("Simulated transient failure reacting to the second event.");
+            }
+
+            HandledValues.Add(context.Trigger.Value);
         }
 
-        HandledValues.Add(context.Trigger.Value);
         return ValueTask.FromResult(Result.Success);
     }
 }
