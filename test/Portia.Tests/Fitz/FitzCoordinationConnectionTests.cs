@@ -29,7 +29,7 @@ public sealed class FitzCoordinationConnectionTests
         await using var client = new FitzClient(new ClientConfig(Endpoint));
         await using var coordination = new FitzClient(new ClientConfig(Endpoint));
         var services = new ServiceCollection();
-        _ = services.AddPortia().UseFitzClient(client, fitz => fitz.UseCoordinationClient(coordination));
+        _ = services.AddPortia().AddFitz(client, fitz => fitz.UseCoordinationClient(coordination));
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -47,7 +47,7 @@ public sealed class FitzCoordinationConnectionTests
         // Arrange
         await using var client = new FitzClient(new ClientConfig(Endpoint));
         var services = new ServiceCollection();
-        _ = services.AddPortia().UseFitzClient(client);
+        _ = services.AddPortia().AddFitz(client);
         await using var provider = services.BuildServiceProvider();
 
         // Act

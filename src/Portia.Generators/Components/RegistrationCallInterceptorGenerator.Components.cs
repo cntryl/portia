@@ -109,9 +109,9 @@ public sealed partial class RegistrationCallInterceptorGenerator
             var method = iface.OriginalDefinition.MetadataName switch
             {
                 "IStreamRequestHandler`2" => "AddStreamHandler",
-                "IRequestAuthorizer`1" => "AddAuthorizer",
+                "IRequestAuthorizer`1" => "AddRequestAuthorizer",
                 "IRequestPermissionAuthorizer`1" => "AddPermissionAuthorizer",
-                "IRequestGuard`1" => "AddGuard",
+                "IRequestGuard`1" => "AddRequestGuard",
                 _ => "AddRequestHandler"
             };
             _ = body.Append("registration.").Append(method).Append('<')

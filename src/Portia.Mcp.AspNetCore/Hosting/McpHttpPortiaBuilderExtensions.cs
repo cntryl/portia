@@ -4,7 +4,7 @@ using ModelContextProtocol.AspNetCore;
 namespace Cntryl.Portia;
 
 /// <summary>Activates Portia MCP tools over ASP.NET Core Streamable HTTP.</summary>
-public static class PortiaMcpHttpApplicationExtensions
+public static class McpHttpPortiaBuilderExtensions
 {
     /// <summary>Registers stateless Streamable HTTP services for the declared Portia MCP tools.</summary>
     /// <param name="application">The shared Portia application.</param>
@@ -17,7 +17,7 @@ public static class PortiaMcpHttpApplicationExtensions
     {
         ArgumentNullException.ThrowIfNull(application);
 
-        if (!PortiaMcpApplicationExtensions.HasDeclarations(application.Services))
+        if (!McpPortiaBuilderExtensions.HasDeclarations(application.Services))
         {
             throw new InvalidOperationException(
                 "AddMcpHttp requires at least one MCP declaration.");

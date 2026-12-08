@@ -124,7 +124,7 @@ public sealed partial class OperationalJourneyIntegrationTests(FitzBrokerFixture
         services.AddSingleton(control);
         services.AddSingleton<IOperationalAuthorizer, TestOperationalAuthorizer>();
         services.AddSingleton<IConfiguration>(TestOperationalAuthorizer.Configuration());
-        services.AddPortia().UseFitzClient(client, fitz => fitz.DisableRequestWorkers()
+        services.AddPortia().AddFitz(client, fitz => fitz.DisableRequestWorkers()
                 .UseFleet(new FleetRunOptions
                 { MembershipSelector = $"lease://{control.Pattern.Realm}/portia-members/*" }).UseOperations(route))
             .AddReactor<JourneyReactor>("journey", WorkloadScope.Global,

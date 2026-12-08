@@ -109,7 +109,7 @@ public sealed class PortiaFitzBuilderTests
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
         _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Queue]));
         await using var client = new FitzClient(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")));
-        _ = application.UseFitzClient(client, fitz => _ = fitz.AddQueueWorkers())
+        _ = application.AddFitz(client, fitz => _ = fitz.AddQueueWorkers())
             .RemoveRequiredDependency("fitz").AddWorkers();
         await using var provider = services.BuildServiceProvider();
 
@@ -143,7 +143,7 @@ public sealed class PortiaFitzBuilderTests
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
         _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Queue]));
         await using var client = new FitzClient(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")));
-        _ = application.UseFitzClient(client, fitz => _ = fitz.AddQueueWorkers())
+        _ = application.AddFitz(client, fitz => _ = fitz.AddQueueWorkers())
             .RemoveRequiredDependency("fitz").AddWorkers();
         await using var provider = services.BuildServiceProvider();
         var validation = provider.GetRequiredService<PortiaStartupValidationRegistry>().BeginEndpointValidation();
@@ -188,7 +188,7 @@ public sealed class PortiaFitzBuilderTests
         await locked.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         // Act
-        var registration = Task.Run(() => application.UseFitzClient(client));
+        var registration = Task.Run(() => application.AddFitz(client));
         var failure = await Record.ExceptionAsync(() => registration.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
 
         // Assert

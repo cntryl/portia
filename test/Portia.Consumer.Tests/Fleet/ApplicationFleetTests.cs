@@ -60,7 +60,7 @@ public sealed class ApplicationFleetTests
         _ = builder.Services.AddPortia()
             .AddReactor<ProbeReactor>("ProbeReactor", WorkloadScope.Global,
                 o => o.PollInterval = TimeSpan.FromMilliseconds(10))
-            .UseFitzClient(client, fitz => _ = fitz.UseFleet(new FleetRunOptions
+            .AddFitz(client, fitz => _ = fitz.UseFleet(new FleetRunOptions
             {
                 MembershipSelector = $"lease://{realm}/members/*",
                 WorkerId = worker,

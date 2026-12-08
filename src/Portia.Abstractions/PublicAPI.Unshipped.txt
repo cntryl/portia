@@ -1,1 +1,5 @@
 #nullable enable
+*REMOVED*Cntryl.Portia.IPortiaComponentRegistration.AddAuthorizer<TRequest, TAuthorizer>() -> void
+*REMOVED*Cntryl.Portia.IPortiaComponentRegistration.AddGuard<TRequest, TGuard>() -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddRequestAuthorizer<TRequest, TAuthorizer>() -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddRequestGuard<TRequest, TGuard>() -> void

@@ -96,7 +96,7 @@ public static partial class PortiaHttpBinding
     {
         ArgumentNullException.ThrowIfNull(app);
 
-        if (app.ServiceProvider.GetService<PortiaHttpExtensions.PortiaOpenApiMarker>() is null)
+        if (app.ServiceProvider.GetService<HttpPortiaBuilderExtensions.PortiaOpenApiMarker>() is null)
         {
             throw new InvalidOperationException(
                 "Portia HTTP endpoints require AddHttp() in the shared Portia application composition.");

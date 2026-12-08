@@ -20,7 +20,7 @@ public sealed class AwsSecretReaderTests
         // Arrange
         var response = new GetSecretValueResponse { VersionId = FirstVersion, SecretString = "text é" };
         using var client = new StubSecretsManager((_, _) => Task.FromResult(response));
-        using var services = new ServiceCollection().AddAwsSecretsManager(client).BuildServiceProvider();
+        using var services = new ServiceCollection().AddAwsSecrets(builder => builder.UseClient(client)).BuildServiceProvider();
         var reader = services.GetRequiredService<ISecretReader>();
         var cancellationToken = TestContext.Current.CancellationToken;
         const string secretId = "service/integration";

@@ -226,7 +226,7 @@ sealed class JournalBenchmarkHost : IAsyncDisposable
             new DomainEventTypeCatalog().Register<JournalBenchmarkEvent>(1, "benchmark.journal_event"),
             null, JournalBenchmarkJsonContext.Default.Options)));
         services.AddScoped<JournalBenchmarkProjection>();
-        services.AddPortia().UseFitzClient(client, fitz => fitz.DisableRequestWorkers()
+        services.AddPortia().AddFitz(client, fitz => fitz.DisableRequestWorkers()
                 .UseFleet(new FleetRunOptions
                 {
                     MembershipSelector = $"lease://{workload.Pattern.Realm}/members-{workload.Name}/*"

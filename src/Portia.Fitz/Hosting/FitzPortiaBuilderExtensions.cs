@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace Cntryl.Portia;
 
 /// <summary>Connects shared Portia application setup to Fitz.</summary>
-public static class PortiaFitzApplicationExtensions
+public static class FitzPortiaBuilderExtensions
 {
     static readonly ConditionalWeakTable<PortiaBuilder, FitzSetup> Setups = [];
 
@@ -93,15 +93,15 @@ public static class PortiaFitzApplicationExtensions
     /// <param name="application">The application composition root to connect to Fitz.</param>
     /// <param name="client">The caller-owned client; Portia does not dispose it.</param>
     /// <returns>The same composition root, for chaining.</returns>
-    public static PortiaBuilder UseFitzClient(this PortiaBuilder application, FitzClient client) =>
-        application.UseFitzClient(client, static _ => { });
+    public static PortiaBuilder AddFitz(this PortiaBuilder application, FitzClient client) =>
+        application.AddFitz(client, static _ => { });
 
     /// <summary>Uses an already connected client with optional worker selection or fleet membership.</summary>
     /// <param name="application">The application composition root to connect to Fitz.</param>
     /// <param name="client">The caller-owned client; Portia does not dispose it.</param>
     /// <param name="configure">Selects which workers run and how the fleet is composed.</param>
     /// <returns>The same composition root, for chaining.</returns>
-    public static PortiaBuilder UseFitzClient(
+    public static PortiaBuilder AddFitz(
         this PortiaBuilder application,
         FitzClient client,
         Action<PortiaFitzBuilder> configure

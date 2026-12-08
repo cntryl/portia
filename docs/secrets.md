@@ -13,7 +13,7 @@ The host owns the client and its lifetime.
 ```csharp
 using Cntryl.Portia.Secrets.Aws;
 
-services.AddAwsSecretsManager(secretsManager);
+services.AddAwsSecrets(builder => builder.UseClient(secretsManager));
 ```
 
 The adapter calls `GetSecretValue` at `AWSCURRENT` for each read. It provides UTF-8 bytes for

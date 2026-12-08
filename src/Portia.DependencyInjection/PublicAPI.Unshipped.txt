@@ -1,1 +1,7 @@
 #nullable enable
+*REMOVED*Cntryl.Portia.PortiaEventServiceCollectionExtensions
+*REMOVED*Cntryl.Portia.PortiaHostingServiceCollectionExtensions
+*REMOVED*static Cntryl.Portia.PortiaEventServiceCollectionExtensions.AddPortiaEvent<TEvent>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, int version, string! name) -> void
+*REMOVED*static Cntryl.Portia.PortiaHostingServiceCollectionExtensions.AddPortiaMultiTenantRunner<TWorkload>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+*REMOVED*static Cntryl.Portia.PortiaHostingServiceCollectionExtensions.AddPortiaQueueRunner(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+*REMOVED*static Cntryl.Portia.PortiaHostingServiceCollectionExtensions.AddPortiaRequestNotificationRunner(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

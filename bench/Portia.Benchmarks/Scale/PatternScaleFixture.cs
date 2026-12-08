@@ -238,7 +238,7 @@ sealed class ScaleHost : IAsyncDisposable
         services.AddSingleton<IEventStore>(new FitzEventStore(client.Stream, new JsonDomainEventSerializer(
             new DomainEventTypeCatalog().Register<ScaleBenchmarkEvent>(1, "benchmark.scale_event"),
             null, ScaleBenchmarkJsonContext.Default.Options)));
-        var portia = services.AddPortia().UseFitzClient(client, fitz => fitz.DisableRequestWorkers()
+        var portia = services.AddPortia().AddFitz(client, fitz => fitz.DisableRequestWorkers()
             .UseCoordinationWhen(coordination)
             .UseFleet(new FleetRunOptions
             {

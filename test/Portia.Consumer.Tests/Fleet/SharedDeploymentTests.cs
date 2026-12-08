@@ -168,7 +168,7 @@ public sealed class SharedDeploymentTests
         return services.AddPortia()
             .AddProjector<FirstProjector>("first-projector", WorkloadScope.Global,
                 o => { o.PollInterval = TimeSpan.FromMilliseconds(10); })
-            .UseFitzClient(client, fitz =>
+            .AddFitz(client, fitz =>
             {
                 _ = fitz.UseFleet(new FleetRunOptions { MembershipSelector = $"lease://app-{first}/members/*" });
 

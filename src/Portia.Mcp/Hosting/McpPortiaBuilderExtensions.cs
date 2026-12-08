@@ -15,7 +15,7 @@ using ModelContextProtocol.Server;
 namespace Cntryl.Portia;
 
 /// <summary>Adds MCP exposure to the shared Portia application composition.</summary>
-public static class PortiaMcpApplicationExtensions
+public static class McpPortiaBuilderExtensions
 {
     static readonly ConditionalWeakTable<PortiaBuilder, ToolCatalog> Catalogs = [];
     static readonly ConditionalWeakTable<PortiaBuilder, McpPrimitiveCatalog> PrimitiveCatalogs = [];

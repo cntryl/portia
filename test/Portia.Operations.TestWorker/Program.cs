@@ -34,7 +34,7 @@ static partial class Program
         builder.Services.AddSingleton<IEventStore>(events);
         builder.Services.AddSingleton(new Control(mode, signal));
         builder.Services.AddSingleton<IOperationalAuthorizer, Policy>();
-        builder.Services.AddPortia().UseFitzClient(client, fitz => fitz.DisableRequestWorkers()
+        builder.Services.AddPortia().AddFitz(client, fitz => fitz.DisableRequestWorkers()
                 .UseFleet(new FleetRunOptions { MembershipSelector = "lease://qualification/portia-members/*" })
                 .UseOperations(Route))
             .AddReactor<DurabilityReactor>(Target.Processor, WorkloadScope.Global,

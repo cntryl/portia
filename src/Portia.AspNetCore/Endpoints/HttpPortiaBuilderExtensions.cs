@@ -9,7 +9,7 @@ using Microsoft.OpenApi;
 namespace Cntryl.Portia;
 
 /// <summary>Explicitly activates Portia's generated HTTP and OpenAPI integration.</summary>
-public static class PortiaHttpExtensions
+public static class HttpPortiaBuilderExtensions
 {
     const string DocumentName = "v1";
 

@@ -16,7 +16,7 @@ using ModelContextProtocol.Server;
 namespace Cntryl.Portia;
 
 /// <summary>Hosts an independent administrative MCP surface and non-MCP operator approvals.</summary>
-public static class PortiaAdminMcpExtensions
+public static class AdminMcpPortiaBuilderExtensions
 {
     /// <summary>
     /// Adds stateless HTTP administration. Per-request options replace all application catalogs,

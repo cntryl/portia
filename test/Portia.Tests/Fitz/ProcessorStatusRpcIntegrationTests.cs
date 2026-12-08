@@ -31,7 +31,7 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
         await using var provider = BuildHost(reader: false);
         await using var readerHost = BuildHost(reader: true);
         var callerServices = new ServiceCollection();
-        _ = callerServices.AddPortia().UseFitzClient(connection,
+        _ = callerServices.AddPortia().AddFitz(connection,
             fitz => fitz.DisableRequestWorkers().UseProcessorStatusRpc(application));
         await using var caller = callerServices.BuildServiceProvider();
         var client = caller.GetRequiredService<IProcessorStatusClient>();
@@ -132,7 +132,7 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
                 _ = services.AddSingleton<IOperationalAuthorizer, TestOperationalAuthorizer>();
 
             var applicationBuilder = services.AddPortia()
-                .UseFitzClient(connection, fitz =>
+                .AddFitz(connection, fitz =>
                 {
                     _ = fitz.DisableRequestWorkers().UseFleet(fleet).UseProcessorStatusRpc(application);
 
@@ -167,7 +167,7 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
         _ = services.AddSingleton<IRequestActorValidator, StatusActorValidator>();
         _ = services.AddSingleton<IDomainEventProgressReader, WaitingStatusProbe>();
         _ = services.AddPortia()
-            .UseFitzClient(connection, fitz => fitz.DisableRequestWorkers().UseProcessorStatusRpc(application))
+            .AddFitz(connection, fitz => fitz.DisableRequestWorkers().UseProcessorStatusRpc(application))
             .AddProjector<StatusProjector>(StatusControl.ProjectorName, WorkloadScope.Global);
         await using var provider = services.BuildServiceProvider();
         await using var endpoint = await provider.GetRequiredService<IProcessorStatusRpcRegistrar>()

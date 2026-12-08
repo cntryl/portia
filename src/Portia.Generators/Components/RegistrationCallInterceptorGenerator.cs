@@ -272,7 +272,7 @@ public sealed partial class RegistrationCallInterceptorGenerator : IIncrementalG
         var containingType = (method.ReducedFrom?.ContainingType ?? method.ContainingType).ToDisplayString();
 
         if (method.Name == "AddMcpTool" && method.TypeArguments.Length == 1
-                                        && containingType == "Cntryl.Portia.PortiaMcpApplicationExtensions")
+                                        && containingType == "Cntryl.Portia.McpPortiaBuilderExtensions")
         {
             return "MCP tool";
         }
@@ -356,7 +356,7 @@ public sealed partial class RegistrationCallInterceptorGenerator : IIncrementalG
             _ = genericTypes.Append(", ").Append(Type(request.TypeArguments[0]));
 
         _ = genericTypes.Append('>');
-        var body = "_ = global::Cntryl.Portia.PortiaMcpApplicationExtensions.AddGeneratedMcpTool"
+        var body = "_ = global::Cntryl.Portia.McpPortiaBuilderExtensions.AddGeneratedMcpTool"
                    + genericTypes + "(builder, " + RequestTransportDiscovery.FormatStringLiteral(name!) + ", "
                    + RequestTransportDiscovery.FormatStringLiteral(description!) + ", " + configure + ");\n";
         return new Call(InterceptableLocationModel.From(location), "MCP tool", body, null, diagnosticLocation);

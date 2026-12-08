@@ -12,7 +12,7 @@ public sealed class OperationalConfigurationTests
         var services = new ServiceCollection();
 
         // Act
-        var exception = Record.Exception(() => services.AddPortia().UseFitzClient(client,
+        var exception = Record.Exception(() => services.AddPortia().AddFitz(client,
             fitz => fitz.UseOperations("kv://test/state/progress")));
 
         // Assert
@@ -31,7 +31,7 @@ public sealed class OperationalConfigurationTests
         await using var client = new FitzClient(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")));
         var services = new ServiceCollection();
         PortiaFitzBuilder? configured = null;
-        services.AddPortia().UseFitzClient(client, fitz =>
+        services.AddPortia().AddFitz(client, fitz =>
         {
             configured = fitz;
 
@@ -59,7 +59,7 @@ public sealed class OperationalConfigurationTests
         await using var client = new FitzClient(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")));
         var services = new ServiceCollection();
 
-        services.AddPortia().UseFitzClient(client);
+        services.AddPortia().AddFitz(client);
         var provider = services.BuildServiceProvider();
         var managed = provider.GetRequiredService<IFitzClientAccessor>().Client;
         var state = client.State;
@@ -86,7 +86,7 @@ public sealed class OperationalConfigurationTests
         var app = services.AddPortia();
 
         // Act
-        _ = borrow ? app.UseFitzClient(client) : app.AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")));
+        _ = borrow ? app.AddFitz(client) : app.AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")));
 
         // Assert
         Assert.Same(replacement, Assert.Single(services, service => service.ServiceType == typeof(IEventStore)).ImplementationInstance);

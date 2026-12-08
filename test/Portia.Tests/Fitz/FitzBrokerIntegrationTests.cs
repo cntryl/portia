@@ -39,7 +39,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
             _ = portia.UseSingleProcessWorkloads();
 
 
-        _ = portia.UseFitzClient(primary, fitz => fitz.UseFleet(new FleetRunOptions
+        _ = portia.AddFitz(primary, fitz => fitz.UseFleet(new FleetRunOptions
         {
             MembershipSelector = "lease://startup-coordination/portia-members/*"
         }).UseCoordinationClient(coordination).AddProcessorStatusReader());
@@ -96,13 +96,13 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         {
             _ = app.Services.AddSingleton<ITenantDirectory>(ownerDirectory);
             _ = app.Services.AddSingleton<ILogger<PortiaWorkloadService>>(ownerLog);
-            _ = app.UseFitzClient(firstClient, fitz => fitz.UseFleet(fleet with { WorkerId = ownerId }).DisableRequestWorkers());
+            _ = app.AddFitz(firstClient, fitz => fitz.UseFleet(fleet with { WorkerId = ownerId }).DisableRequestWorkers());
         }, scope: WorkloadScope.PerTenant);
         using var second = BootstrapWorkloadTests.BuildHost(identity.Name, successor, app =>
         {
             _ = app.Services.AddSingleton<ITenantDirectory>(successorDirectory);
             _ = app.Services.AddSingleton<ILogger<PortiaWorkloadService>>(successorLog);
-            _ = app.UseFitzClient(secondClient, fitz => fitz.UseFleet(fleet with { WorkerId = successorId }).DisableRequestWorkers());
+            _ = app.AddFitz(secondClient, fitz => fitz.UseFleet(fleet with { WorkerId = successorId }).DisableRequestWorkers());
         }, scope: WorkloadScope.PerTenant);
         var firstStopping = first.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
         var secondStopping = second.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
@@ -174,9 +174,9 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         var successor = new BootstrapWorkloadTests.StartupProbe();
         successor.Finish.TrySetResult(Result.Success);
         using var first = BootstrapWorkloadTests.BuildHost(identity.Name, owner,
-            app => app.UseFitzClient(firstClient, fitz => fitz.UseFleet(fleet with { WorkerId = ownerId }).DisableRequestWorkers()));
+            app => app.AddFitz(firstClient, fitz => fitz.UseFleet(fleet with { WorkerId = ownerId }).DisableRequestWorkers()));
         using var second = BootstrapWorkloadTests.BuildHost(identity.Name, successor,
-            app => app.UseFitzClient(secondClient, fitz => fitz.UseFleet(fleet with { WorkerId = successorId }).DisableRequestWorkers()));
+            app => app.AddFitz(secondClient, fitz => fitz.UseFleet(fleet with { WorkerId = successorId }).DisableRequestWorkers()));
         await first.StartAsync(deadline.Token);
         var firstIdentity = await owner.Started.Reader.ReadAsync(deadline.Token);
         await second.StartAsync(deadline.Token);

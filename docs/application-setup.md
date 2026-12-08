@@ -151,7 +151,7 @@ for AWS and Development registration and rotation.
 
 Register the chosen secret reader in shared setup for the hosts that use it. Code that reads
 secrets takes `ISecretReader` and references `Cntryl.Portia.Secrets.Abstractions`. AWS hosts can
-register the adapter with `AddAwsSecretsManager`. See [secrets](secrets.md).
+register the adapter with `AddAwsSecrets`. See [secrets](secrets.md).
 
 ## API deployment
 
@@ -494,7 +494,7 @@ workload's from its name. Every worker and status caller of an application must 
 `ShardCount`, and changing it requires restarting the whole fleet. Fleet coordination (membership,
 shard leases and owner probes) runs on its own connection so lease renewals never wait behind
 processor traffic: `AddFitz` opens a second client from the same settings, and an application using
-`UseFitzClient` can supply one with `fitz.UseCoordinationClient(client)`; otherwise coordination
+`AddFitz(client)` can supply one with `fitz.UseCoordinationClient(client)`; otherwise coordination
 shares the borrowed client.
 
 Tenant additions become available for assignment. Removal cancels that tenant's work
@@ -577,7 +577,7 @@ effects remain at-least-once.
 with a bounded timeout before listeners start. Worker scopes and RPC registrations
 are released on shutdown; host disposal releases the owned connection.
 
-`UseFitzClient(existingClient, configure)` accepts an already connected client and
+`AddFitz(existingClient, configure)` accepts an already connected client and
 neither connects nor disposes it. This allows an application to own the connection
 explicitly. Conflicting connection configurations are rejected.
 

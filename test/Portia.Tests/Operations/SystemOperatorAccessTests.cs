@@ -78,7 +78,7 @@ public sealed class SystemOperatorAccessTests
         _ = services.AddSingleton<IConfiguration>(TestOperationalAuthorizer.Configuration());
         _ = services.AddSingleton<IApplicationTopology>(topology);
         _ = services.AddSingleton<IOperationalAuthorizer, PermissivePolicy>();
-        _ = services.AddPortia().UseFitzClient(client, fitz => fitz.DisableRequestWorkers().UseOperations(
+        _ = services.AddPortia().AddFitz(client, fitz => fitz.DisableRequestWorkers().UseOperations(
             "kv://system-operator-tests/portia/checkpoints"));
 
         // Act
