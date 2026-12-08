@@ -406,8 +406,7 @@ public sealed partial class PortiaBuilder
         _ = AddWorkload(registration);
         _ = _catalog.ProjectorStoreNames.Add(name);
         _catalog.ProjectorTypes[name] = typeof(TProjector);
-        _catalog.ProjectorAcceptsStore[name] = static store => typeof(TProjector).GetConstructors()
-            .Any(constructor => constructor.GetParameters().Any(parameter => parameter.ParameterType.IsAssignableFrom(store)));
+        _catalog.ProjectorAcceptsPort[name] = ProjectorConstructor<TProjector>.AcceptsPort;
 
         if (registered)
             return this;
@@ -415,14 +414,14 @@ public sealed partial class PortiaBuilder
         Services.AddScoped(services =>
         {
             var store = services.GetRequiredKeyedService<IProjectionStore>(name);
+            var port = _catalog.ProjectionStores.TryGetValue(name, out var declared)
+                ? declared.Port
+                : ProjectorConstructor<TProjector>.InferPort(store.GetType());
 
-            if (!_catalog.ProjectorAcceptsStore[name](store.GetType()))
-            {
-                var port = _catalog.ProjectionStores.TryGetValue(name, out var declared) ? declared.Port : store.GetType();
-                throw new InvalidOperationException(StoreParameterProblem(name, typeof(TProjector), port));
-            }
+            if (port is null || !port.IsInstanceOfType(store) || !ProjectorConstructor<TProjector>.AcceptsPort(port))
+                throw new InvalidOperationException(StoreParameterProblem(name, typeof(TProjector), port ?? store.GetType()));
 
-            return ActivatorUtilities.CreateInstance<TProjector>(services, store);
+            return ActivatorUtilities.CreateInstance<TProjector>(new ProjectorServices(services, port, store));
         });
         Services.AddScoped<ScopedDispatch<TProjector>>(services =>
         {
@@ -537,7 +536,7 @@ public sealed partial class PortiaBuilder
     // under its name. A separate registration of the projector type would silently replace that, and a
     // projector that never takes its store could not be activated at all.
     static string StoreParameterProblem(string name, Type projector, Type port) =>
-        $"Projector '{name}' ({projector.Name}) has no public constructor parameter for its projection store. Take the {port.Name} port in its constructor.";
+        $"Projector '{name}' ({projector.Name}) cannot bind its projection store. Take the {port.Name} port as an unkeyed parameter in each public constructor or mark the constructor that takes it with ActivatorUtilitiesConstructor.";
 
     internal IEnumerable<string> ProjectorConstructionProblems()
     {
@@ -551,7 +550,7 @@ public sealed partial class PortiaBuilder
                     $"Projector '{name}' ({projector.Name}) is also registered as a service. AddProjector constructs it with the projection store registered under its name; remove the separate registration and inject other dependencies through the container.";
             }
 
-            if (_catalog.ProjectionStores.TryGetValue(name, out var store) && !_catalog.ProjectorAcceptsStore[name](store.Store))
+            if (_catalog.ProjectionStores.TryGetValue(name, out var store) && !_catalog.ProjectorAcceptsPort[name](store.Port))
             {
                 yield return StoreParameterProblem(name, projector, store.Port);
             }

@@ -245,9 +245,11 @@ public sealed class LayeredCoreAnalyzerTests
     }
 
     [Theory]
-    [InlineData(true, 0)]
-    [InlineData(false, 2)]
-    public void ShouldCountSharedCompositionGivenHostCallsApplicationRoot(bool compose, int missingCount)
+    [InlineData("services.AddApplication();", 0)]
+    [InlineData("services.AddApplication(true);", 2)]
+    [InlineData("OtherRoot.AddApplication(services);", 2)]
+    [InlineData("", 2)]
+    public void ShouldCountSharedCompositionGivenHostCallsApplicationRoot(string call, int missingCount)
     {
         // Arrange
         var access = Layer("Example.Shop.Core", "Accounts", """
@@ -275,16 +277,22 @@ public sealed class LayeredCoreAnalyzerTests
             namespace Shop.Shared;
             public static class ApplicationRoot
             {
-                public static object AddApplication(this object services) =>
-                    AddLayers(services);
+                static object AddLayers(object services) => AddBothLayers(services);
 
-                static object AddLayers(object services) =>
+                public static object AddApplication(this object services) => AddLayers(services);
+
+                public static object AddApplication(this object services, bool diagnosticsOnly) => services;
+
+                static object AddBothLayers(object services) =>
                     services.AddShopAccess().AddShopBilling();
+            }
+            public static class OtherRoot
+            {
+                public static object AddApplication(object services) => services;
             }
             """,
             [access, billing],
             new LayerCompositionMetadataGenerator());
-        var call = compose ? "services.AddApplication();" : "";
         var source = $$"""
             using Shop.Shared;
             namespace Shop.Api;

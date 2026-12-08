@@ -106,7 +106,7 @@ version with the hydrated aggregate inside the write operation. A projection can
 stream can advance after that comparison, so the aggregate decision and the event store's
 append check still apply. If the application exposes a business revision that advances on a
 specific subset of changes, project and validate that revision according to its own rules.
-[Runnable child-row example](../test/Portia.Tests/Testing/ProjectedAggregateRevisionTests.cs) ·
+[Runnable child-row example](../test/Portia.Testing.Tests/Testing/ProjectedAggregateRevisionTests.cs) ·
 [Request identity and retry](request-identities.md)
 
 ### Resolve append conflicts and unknown commits

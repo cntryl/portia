@@ -543,16 +543,23 @@ static class CoreLayers
     public static string MetadataName(INamedTypeSymbol type) =>
         type.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
-    public static string MethodMetadataName(IMethodSymbol method) =>
-        (method.ReducedFrom ?? method).OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+    public static string? MethodMetadataName(IMethodSymbol method)
+    {
+        method = (method.ReducedFrom ?? method).OriginalDefinition;
+        return method.MethodKind == MethodKind.LocalFunction && method.ContainingSymbol is IMethodSymbol owner
+            ? MethodMetadataName(owner) + "|local:" + method.Name + "@" +
+              method.Locations[0].SourceSpan.Start.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : method.GetDocumentationCommentId();
+    }
 
     public static IEnumerable<(string Assembly, string Type)> LayersComposedBy(IMethodSymbol method)
     {
         var containing = method.ContainingAssembly;
 
         if (containing is null
-            || !CompositionByAssembly.GetValue(containing, ReadComposition)
-                .TryGetValue(MethodMetadataName(method), out var layers))
+            || CompositionByAssembly.GetValue(containing, ReadComposition) is not { Count: > 0 } composition
+            || MethodMetadataName(method) is not { } name
+            || !composition.TryGetValue(name, out var layers))
         {
             return [];
         }

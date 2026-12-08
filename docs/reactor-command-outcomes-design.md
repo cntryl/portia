@@ -47,7 +47,7 @@ The [reservation tests](../test/Portia.Tests/Operations/OperationalValidationAut
 run the typed reservation and parent commands through the request bus. They cover an advisory
 race and an interrupted parent write. Replay completes the parent rejection once after the
 participant's refusal commits. The
-[consumer effect test](../test/Portia.Consumer.Tests/Processing/ReactorEffectPatternsTests.cs)
+[consumer effect test](../test/Portia.Core.Tests/Processing/ReactorEffectPatternsTests.cs)
 covers loss of the participant's response after commit.
 
 A card reactor might consider an already-resolved card finished, while an enrollment reactor

@@ -1,8 +1,8 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Operations;
 
 namespace Cntryl.Portia;
 
@@ -11,6 +11,7 @@ namespace Cntryl.Portia;
 public sealed class LayerCompositionMetadataGenerator : IIncrementalGenerator
 {
     const string Prefix = "Portia.LayerComposition:";
+    static readonly ConditionalWeakTable<Compilation, LayerReferences> ReferencedLayers = new();
 
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
@@ -28,7 +29,8 @@ public sealed class LayerCompositionMetadataGenerator : IIncrementalGenerator
                 return;
 
             var direct = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-            var calls = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            var callers = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            var pending = new Queue<(string Method, string Layer)>();
 
             foreach (var value in values)
             {
@@ -37,40 +39,34 @@ public sealed class LayerCompositionMetadataGenerator : IIncrementalGenerator
                     if (!direct.TryGetValue(value.Caller, out var layers))
                         direct.Add(value.Caller, layers = [with(StringComparer.Ordinal)]);
 
-                    layers.Add(layer);
+                    if (layers.Add(layer))
+                        pending.Enqueue((value.Caller, layer));
                 }
 
                 if (value.Callee is { } callee)
                 {
-                    if (!calls.TryGetValue(value.Caller, out var methods))
-                        calls.Add(value.Caller, methods = [with(StringComparer.Ordinal)]);
+                    if (!callers.TryGetValue(callee, out var methods))
+                        callers.Add(callee, methods = [with(StringComparer.Ordinal)]);
 
-                    methods.Add(callee);
+                    methods.Add(value.Caller);
                 }
             }
 
-            var pending = new Stack<string>(calls.Keys);
-
             while (pending.Count != 0)
             {
-                var caller = pending.Pop();
+                output.CancellationToken.ThrowIfCancellationRequested();
+                var (method, layer) = pending.Dequeue();
 
-                if (!calls.TryGetValue(caller, out var methods))
+                if (!callers.TryGetValue(method, out var dependents))
                     continue;
 
-                foreach (var callee in methods)
+                foreach (var caller in dependents)
                 {
-                    if (!direct.TryGetValue(callee, out var inherited) || inherited.Count == 0)
-                        continue;
-
                     if (!direct.TryGetValue(caller, out var layers))
                         direct.Add(caller, layers = [with(StringComparer.Ordinal)]);
 
-                    var count = layers.Count;
-                    layers.UnionWith(inherited);
-
-                    if (layers.Count != count)
-                        pending.Push(caller);
+                    if (layers.Add(layer))
+                        pending.Enqueue((caller, layer));
                 }
             }
 
@@ -100,25 +96,39 @@ public sealed class LayerCompositionMetadataGenerator : IIncrementalGenerator
     {
         ct.ThrowIfCancellationRequested();
 
-        if (context.SemanticModel.GetOperation(context.Node, ct) is not IInvocationOperation invocation
-            || Caller(context.SemanticModel.GetEnclosingSymbol(context.Node.SpanStart, ct)) is not { } caller)
+        var semantic = context.SemanticModel;
+        var compilation = semantic.Compilation;
+
+        // Most compilations have no Core layer to compose. Avoid binding their calls entirely.
+        if (!ReferencedLayers.GetValue(compilation, FindReferencedLayers).Any
+            || semantic.GetSymbolInfo(context.Node, ct).Symbol is not IMethodSymbol invocation)
         {
             return null;
         }
 
-        var target = invocation.TargetMethod.ReducedFrom ?? invocation.TargetMethod;
-        var targetMethod = CoreLayers.MethodMetadataName(target);
+        var target = invocation.ReducedFrom ?? invocation;
+        var local = SymbolEqualityComparer.Default.Equals(target.ContainingAssembly, compilation.Assembly);
 
-        if (SymbolEqualityComparer.Default.Equals(target.ContainingAssembly, context.SemanticModel.Compilation.Assembly))
-            return new InvocationFact(CoreLayers.MethodMetadataName(caller), targetMethod, null);
+        if ((!local && !CoreLayers.IsHostingExtension(target.ContainingType))
+            || Caller(semantic.GetEnclosingSymbol(context.Node.SpanStart, ct)) is not { } caller
+            || CoreLayers.MethodMetadataName(caller) is not { } callerName)
+        {
+            return null;
+        }
 
-        return CoreLayers.IsHostingExtension(target.ContainingType)
-            ? new InvocationFact(
-                CoreLayers.MethodMetadataName(caller),
-                null,
-                target.ContainingAssembly.Name + "|" + CoreLayers.MetadataName(target.ContainingType))
-            : null;
+        if (local)
+        {
+            return CoreLayers.MethodMetadataName(target) is { } targetName
+                ? new InvocationFact(callerName, targetName, null)
+                : null;
+        }
+
+        return new InvocationFact(callerName, null,
+            target.ContainingAssembly.Name + "|" + CoreLayers.MetadataName(target.ContainingType));
     }
+
+    static LayerReferences FindReferencedLayers(Compilation compilation) =>
+        new(compilation.SourceModule.ReferencedAssemblySymbols.Any(assembly => CoreLayers.HostingClasses(assembly).Length != 0));
 
     // A call inside a lambda belongs to the method that declares the lambda.
     static IMethodSymbol? Caller(ISymbol? symbol)
@@ -130,6 +140,8 @@ public sealed class LayerCompositionMetadataGenerator : IIncrementalGenerator
     }
 
     static string Literal(string value) => SymbolDisplay.FormatLiteral(value, quote: true);
+
+    sealed record LayerReferences(bool Any);
 
     sealed record InvocationFact(string Caller, string? Callee, string? Layer);
 }

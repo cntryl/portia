@@ -121,7 +121,7 @@ public sealed class CassieTestFixtureIntegrationTests(CassieTestFixture cassie)
         await using var database = await cassie.CreateDatabaseAsync(builder =>
         {
             ConfigureAccounts(builder);
-            _ = builder.AddProjectionStore<IProjectionStore, AccountRepository>(identity.ComponentName)
+            _ = builder.AddProjectionStore<AccountRepository, AccountRepository>(identity.ComponentName)
                 .AddProjector<AccountProjector>(identity.ComponentName, pattern);
         }, ct: ct);
         var writer = database.Application.Services.GetRequiredService<IEventStore>();

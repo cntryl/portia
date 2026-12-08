@@ -98,7 +98,7 @@ Assert.True(result.IsSuccess);
 await database.Application.RunUntilIdleAsync([tenant], ct);
 ```
 
-The [Cassie fixture integration test](../test/Portia.Tests/Testing/CassieTestFixtureIntegrationTests.cs)
+The [Cassie fixture integration test](../test/Portia.Testing.Tests/Testing/CassieTestFixtureIntegrationTests.cs)
 uses this composition to commit a read model and its checkpoint using only a Cassie database and in-memory events.
 
 ## Functional tests

@@ -421,7 +421,7 @@ Read both results and compare them to the expected business state. A deposit is 
 an existing balance. Replaying the deposit into a fresh generation demonstrates the rebuild
 contract. Use a provider integration test when the claim includes checkpoint recovery, native SQL
 semantics, or switching readers between generations. See the
-[Cassie recovery example](../test/Portia.Tests/Cassie/CassieProjectionPolicyTests.cs).
+[Cassie recovery example](../test/Portia.Cassie.Tests/Cassie/CassieProjectionPolicyTests.cs).
 
 ### Test a versioned Cassie repository
 
@@ -432,7 +432,7 @@ to check the projector's application logic.
 
 For a Cassie repository test, use an isolated Cassie database and the same
 `ProjectorScenario.RunAsync<T>` route with the actual store registration. See the
-[broker-free Cassie repository test](../test/Portia.Tests/Cassie/CassieProjectionReplayTests.cs).
+[broker-free Cassie repository test](../test/Portia.Cassie.Tests/Cassie/CassieProjectionReplayTests.cs).
 
 ## Reactors
 
@@ -473,7 +473,7 @@ For replay, attach metadata to the triggering event once and give that identifie
 fresh scenarios using the same reactor registration. Compare the outgoing operation ID and
 logical metadata in `Assert.Single(scenario.SentDispatches).Context`. Also assert the expected
 actor and causal event ID. Execution IDs identify individual attempts. Portia's
-[reactor scenario tests](../test/Portia.Tests/Testing/ReactorScenarioTests.cs) demonstrate this
+[reactor scenario tests](../test/Portia.Testing.Tests/Testing/ReactorScenarioTests.cs) demonstrate this
 using `context.CreateEffectId` and `SendAsync`. To prove the business outcome when a receiving
 owner sees the same operation twice, dispatch both attempts through `ApplicationFixture` with the
 actual receiving handler and assert one committed decision.
@@ -504,7 +504,7 @@ properties recursively. They exclude Portia metadata, static members, and privat
 collections and cycles retain their existing comparison behavior. Use an application assertion or
 comparer for payload state outside those supported members. Mismatches identify event/member/index paths.
 
-Portia tests the [checkpoint failure and recovery contract](../test/Portia.Tests/Testing/ReactorScenarioTests.cs)
+Portia tests the [checkpoint failure and recovery contract](../test/Portia.Testing.Tests/Testing/ReactorScenarioTests.cs)
 through its real runner. Application tests use scenarios to exercise the behavior that runs when
 the processor receives a fact.
 

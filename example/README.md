@@ -121,7 +121,7 @@ dotnet test --project example/test/Acme.Accounts.Functional.Tests --configuratio
 
 The HTTP tests use the API's demo credentials. They open an account before starting the Worker,
 then wait for the balance over HTTP. They cover worker restart, tenant authorization, and Cassie
-balance paging and withdrawal preflight. The focused [broker-free test](../test/Portia.Tests/Cassie/CassieProjectionReplayTests.cs)
+balance paging and withdrawal preflight. The focused [broker-free test](../test/Portia.Cassie.Tests/Cassie/CassieProjectionReplayTests.cs)
 uses a native Cassie repository with synthetic committed history.
 
 To exercise the same solution as a package consumer, pack Portia into the local feed and choose the

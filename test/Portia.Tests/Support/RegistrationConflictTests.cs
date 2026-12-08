@@ -528,6 +528,36 @@ public sealed class RegistrationConflictTests
 
     sealed class StorelessProjectionStore : InMemoryProjectionStore, IStorelessProjection;
 
+    /// <summary>The named store receives writes and commits progress even when it implements another dependency.</summary>
+    [Fact]
+    public async Task ShouldBindNamedStoreToDeclaredPortGivenAnotherMatchingDependency()
+    {
+        // Arrange
+        const string name = "balance";
+        var source = EventStreamPattern.ForPattern("test", "balances");
+        var store = new BalanceProjectionStore();
+        var otherBalance = new SeparateBalance();
+        var opening = new OpeningBalance();
+        var scenario = new ProjectorScenario().Given(new RepeatedEvent());
+        var ct = TestContext.Current.CancellationToken;
+
+        // Act
+        await scenario.RunAsync<BalanceProjector>(builder =>
+        {
+            _ = builder.Services.AddSingleton<IOpeningBalance>(opening);
+            _ = builder.Services.AddSingleton(store);
+            _ = builder.AddProjectionStore<IBalanceProjection, BalanceProjectionStore>(name)
+                .AddProjector<BalanceProjector>(name, source);
+            _ = builder.Services.AddSingleton<IBalanceProjection>(otherBalance);
+        }, ct);
+
+        // Assert
+        Assert.Equal(12, store.Balance);
+        Assert.Equal(0, otherBalance.Balance);
+        Assert.NotEqual(ProjectionCheckpoint.Start,
+            await store.LoadCheckpointAsync(new CheckpointIdentity(name, source), ct));
+    }
+
     /// <summary>
     ///     Two projection stores cannot share one application port: plain injection of the port would
     ///     silently resolve whichever store registered last.
@@ -567,12 +597,55 @@ sealed record TransportConflictRequest : IRequest;
 public sealed record RepeatedEvent : DomainEvent;
 
 // A typed projector registered more than once by the same composition.
-sealed class RepeatedProjector(InMemoryProjectionStore store) : IProjectorHandler<RepeatedEvent>
+sealed class RepeatedProjector(IProjectionStore store) : IProjectorHandler<RepeatedEvent>
 {
-    public InMemoryProjectionStore Store { get; } = store;
+    public IProjectionStore Store { get; } = store;
 
     public ValueTask<Result> HandleAsync(IProjectorContext<RepeatedEvent> context, CancellationToken ct) =>
         ValueTask.FromResult(Result.Success);
+}
+
+interface IBalanceProjection
+{
+    void Record(int balance);
+}
+
+interface IOpeningBalance
+{
+    int Opening { get; }
+}
+
+sealed class OpeningBalance : IOpeningBalance
+{
+    public int Opening => 12;
+}
+
+sealed class SeparateBalance : IBalanceProjection
+{
+    public int Balance { get; private set; }
+
+    public void Record(int balance) => Balance = balance;
+}
+
+sealed class BalanceProjectionStore : InMemoryProjectionStore, IOpeningBalance, IBalanceProjection
+{
+    public int Balance { get; private set; }
+    public int Opening => -1;
+
+    public void Record(int balance)
+    {
+        var previous = Balance;
+        StageWrite(() => Balance = balance, () => Balance = previous);
+    }
+}
+
+sealed class BalanceProjector(IOpeningBalance opening, IBalanceProjection balance) : IProjectorHandler<RepeatedEvent>
+{
+    public ValueTask<Result> HandleAsync(IProjectorContext<RepeatedEvent> context, CancellationToken ct)
+    {
+        balance.Record(opening.Opening);
+        return ValueTask.FromResult(Result.Success);
+    }
 }
 
 // A projector that cannot be constructed, used only to be refused.

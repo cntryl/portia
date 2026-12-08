@@ -115,13 +115,11 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
         _ = source.Append('\n');
         AppendDispatch(source, processor, target, context.CancellationToken);
         _ = source.Append('\n');
-        AppendDispatchOne(source, processor, target, context.CancellationToken);
 
         if (processor.Handlers.Any(h => h.Batch))
-        {
-            _ = source.Append('\n');
             AppendKind(source, processor);
-        }
+        else
+            AppendDispatchOne(source, processor, target, context.CancellationToken);
 
         Line(source, 0, "}");
         GeneratedSource.Add(context, processor.HintName + ".EventDispatcher.g.cs", source.ToString());
@@ -136,20 +134,12 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
         Line(source, 2, "switch (record.Event)");
         Line(source, 2, "{");
 
-        foreach (var handler in processor.Handlers.Where(h => !h.Batch))
+        foreach (var handler in processor.Handlers)
         {
             ct.ThrowIfCancellationRequested();
             Line(source, 3, "case " + handler.Type + " typed:");
-            _ = source.Append(' ', 16)
-                .Append("return global::Cntryl.Portia.ProcessingObservation.InvokeAsync(")
-                .Append(SymbolDisplay.FormatLiteral(handler.InterfaceType, true))
-                .Append(", ((global::Cntryl.Portia.")
-                .Append(processor.Projector ? "IProjectorHandler<" : "IReactorHandler<").Append(handler.Type)
-                .Append(">)target), ")
-                .Append(processor.Projector
-                    ? "new global::Cntryl.Portia.ProjectorContext<" + handler.Type + ">(typed, record, context), ct);"
-                    : "new global::Cntryl.Portia.ReactorContext<" + handler.Type + ">(typed, record, execution), ct);")
-                .Append('\n');
+            AppendInvocation(source, 4, processor, handler, "return ", SingleContext(processor, handler, "typed"),
+                ";");
         }
 
 
@@ -214,7 +204,23 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
             var handler = processor.Handlers[i];
 
             if (!handler.Batch)
+            {
+                Line(source, 4, $"case {i}:");
+                Line(source, 4, "{");
+                Line(source, 5, "var item = records[i++];");
+                Line(source, 5, processor.Projector ? "var record = item;" : "var record = item.Source;");
+
+                if (!processor.Projector)
+                    Line(source, 5, "var execution = item;");
+
+                AppendInvocation(source, 5, processor, handler, "var result = await ",
+                    SingleContext(processor, handler, "(" + handler.Type + ")record.Event"), ".ConfigureAwait(false);");
+                Line(source, 5, "if (!result.IsSuccess)");
+                Line(source, 6, "return result;");
+                Line(source, 5, "break;");
+                Line(source, 4, "}");
                 continue;
+            }
 
             var type = processor.Projector
                 ? "global::Cntryl.Portia.IProjectorContext<" + handler.Type + ">"
@@ -237,13 +243,7 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
                 ? "new global::Cntryl.Portia.ProjectorContext<" + handler.Type + ">((" + handler.Type + ")item.Event, item, context);"
                 : "new global::Cntryl.Portia.ReactorContext<" + handler.Type + ">((" + handler.Type + ")record.Event, record, item);"));
             Line(source, 5, "}");
-            _ = source.Append(' ', 20)
-                .Append("var result = await global::Cntryl.Portia.ProcessingObservation.InvokeAsync(")
-                .Append(SymbolDisplay.FormatLiteral(handler.InterfaceType, true))
-                .Append(", ((global::Cntryl.Portia.")
-                .Append(processor.Projector ? "IBatchProjectorHandler<" : "IBatchReactorHandler<")
-                .Append(handler.Type).Append(">)target), batch, ")
-                .Append("ct).ConfigureAwait(false);\n");
+            AppendInvocation(source, 5, processor, handler, "var result = await ", "batch", ".ConfigureAwait(false);");
             Line(source, 5, "if (!result.IsSuccess)");
             Line(source, 6, "return result;");
             Line(source, 5, "break;");
@@ -252,26 +252,37 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
 
 
         Line(source, 4, "default:");
-        Line(source, 4, "{");
-
-        if (processor.Projector)
-        {
-            Line(source, 5, "var result = await DispatchOne(target, records[i++], context, ct).ConfigureAwait(false);");
-        }
-        else
-        {
-            Line(source, 5, "var item = records[i++];");
-            Line(source, 5, "var result = await DispatchOne(target, item.Source, item, ct).ConfigureAwait(false);");
-        }
-
-        Line(source, 5, "if (!result.IsSuccess)");
-        Line(source, 6, "return result;");
+        Line(source, 5, "i++;");
         Line(source, 5, "break;");
-        Line(source, 4, "}");
         Line(source, 3, "}");
         Line(source, 2, "}");
         Line(source, 2, "return global::Cntryl.Portia.Result.Success;");
         Line(source, 1, "}");
+    }
+
+    static string SingleContext(Processor processor, Handler handler, string trigger) =>
+        processor.Projector
+            ? $"new global::Cntryl.Portia.ProjectorContext<{handler.Type}>({trigger}, record, context)"
+            : $"new global::Cntryl.Portia.ReactorContext<{handler.Type}>({trigger}, record, execution)";
+
+    static void AppendInvocation(
+        StringBuilder source,
+        int depth,
+        Processor processor,
+        Handler handler,
+        string prefix,
+        string context,
+        string suffix
+    )
+    {
+        _ = source.Append(' ', depth * 4).Append(prefix)
+            .Append("global::Cntryl.Portia.ProcessingObservation.InvokeAsync(")
+            .Append(SymbolDisplay.FormatLiteral(handler.InterfaceType, true))
+            .Append(", ((global::Cntryl.Portia.I")
+            .Append(handler.Batch ? "Batch" : "")
+            .Append(processor.Projector ? "Projector" : "Reactor")
+            .Append("Handler<").Append(handler.Type).Append(">)target), ")
+            .Append(context).Append(", ct)").Append(suffix).Append('\n');
     }
 
     static bool IsFirstDeclaration(INamedTypeSymbol symbol, ClassDeclarationSyntax declaration) =>
