@@ -16,7 +16,7 @@ namespace Cntryl.Portia;
 ///     only add the runner itself and the hosted service that drives it, the same "compose from
 ///     already-registered abstractions" shape as every other part of Portia's DI story.
 /// </summary>
-public static class PortiaHostingServiceCollectionExtensions
+static class PortiaHostingServiceCollectionExtensions
 {
     /// <summary>
     ///     Hosts a <see cref="QueueRunner" /> for the life of the host. Requires
@@ -26,7 +26,7 @@ public static class PortiaHostingServiceCollectionExtensions
     /// </summary>
     /// <param name="services">The service collection to add to.</param>
     /// <returns><paramref name="services" />, for chaining.</returns>
-    public static IServiceCollection AddPortiaQueueRunner(this IServiceCollection services)
+    internal static IServiceCollection AddPortiaQueueRunner(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
 
@@ -45,7 +45,7 @@ public static class PortiaHostingServiceCollectionExtensions
     /// </summary>
     /// <param name="services">The service collection to add to.</param>
     /// <returns><paramref name="services" />, for chaining.</returns>
-    public static IServiceCollection AddPortiaRequestNotificationRunner(this IServiceCollection services)
+    internal static IServiceCollection AddPortiaRequestNotificationRunner(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
 
@@ -67,7 +67,7 @@ public static class PortiaHostingServiceCollectionExtensions
     /// <typeparam name="TWorkload">The tenant-scoped component to run.</typeparam>
     /// <param name="services">The service collection to add to.</param>
     /// <returns><paramref name="services" />, for chaining.</returns>
-    public static IServiceCollection AddPortiaMultiTenantRunner<TWorkload>(this IServiceCollection services)
+    internal static IServiceCollection AddPortiaMultiTenantRunner<TWorkload>(this IServiceCollection services)
         where TWorkload : class, ITenantWorkload
     {
         ArgumentNullException.ThrowIfNull(services);

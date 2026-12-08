@@ -443,14 +443,14 @@ public sealed class WorkloadJournalAcquisitionTests
         target = new RecordingProjectionTarget();
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(events);
-        _ = services.AddSingleton(new TestProjector(target, Source));
+        _ = services.AddSingleton<ITestProjectionRepository>(target);
         _ = services.AddSingleton<IOperationalStore>(journal);
         _ = services.AddSingleton<IProjectionCheckpointStore>(journal.Inner);
         _ = services.AddSingleton<IOperationalReactionCheckpointStore>(journal.Inner);
         _ = services.AddSingleton(new OperationalOptions { JournalRetryDelay = TimeSpan.FromMilliseconds(1) });
         _ = services.AddSingleton<IApplicationTopology, EmptyApplicationTopology>();
         _ = services.AddScoped<OperationalExecution>();
-        _ = services.AddPortia().AddProjector<TestProjector>("test-projector", WorkloadScope.Global,
+        _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source,
             options => options.PollInterval = TimeSpan.FromMilliseconds(10));
         var provider = services.BuildServiceProvider();
         worker = new PortiaWorkloadService(provider.GetRequiredService<IServiceScopeFactory>(),

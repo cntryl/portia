@@ -223,32 +223,6 @@ public sealed class GeneratorFalsePositiveTests
     }
 
     [Fact]
-    public void ShouldNotRequirePartialGivenProcessorDerivedFromPartialDispatchingBase()
-    {
-        // Arrange
-        const string source = """
-                              using System.Threading;
-                              using System.Threading.Tasks;
-                              using Cntryl.Portia;
-                              public sealed record Changed : DomainEvent;
-                              public partial class BaseProjection(IProjectionStore store)
-                                  : Projector(store, EventStreamPattern.ForPattern("events")), IProjectorHandler<Changed>
-                              {
-                                  public ValueTask<Result> HandleAsync(IProjectorContext<Changed> context, CancellationToken ct) => ValueTask.FromResult(Result.Success);
-                              }
-                              public sealed class Projection(IProjectionStore store) : BaseProjection(store);
-                              """;
-
-        // Act
-        var diagnostics =
-            GeneratorCompilation.OutputDiagnostics(source, new ProjectorReactorEventDispatcherGenerator());
-
-        // Assert
-        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "PORTIA002");
-        AssertNoCompilerErrors(diagnostics);
-    }
-
-    [Fact]
     public void ShouldKnowUpcasterEventGivenEventDeclaredInReferencedFeature()
     {
         // Arrange

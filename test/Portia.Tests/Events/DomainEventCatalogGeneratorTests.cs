@@ -12,9 +12,9 @@ namespace Cntryl.Portia;
 public sealed class DomainEventCatalogGeneratorTests
 {
     /// <summary>
-    ///     Verifies that a plain, default-schema event type is registered under its CLR type name at
-    ///     version 1, and that a type carrying an explicit <see cref="DiscriminatorAttribute" /> is
-    ///     registered under its declared name and version.
+    ///     Verifies that every event type declared in the calling compilation is registered under its
+    ///     <see cref="DiscriminatorAttribute" /> name and version. Events declared in referenced
+    ///     assemblies are registered by that assembly's own call.
     /// </summary>
     [Fact]
     public void ShouldRegisterEveryDomainEventTypeGivenCompilationWithEventTypes()
@@ -26,8 +26,8 @@ public sealed class DomainEventCatalogGeneratorTests
         var registered = catalog.AddPortiaGeneratedDomainEvents();
 
         // Assert
-        Assert.True(registered.TryResolve("WidgetNamed", 1, out var widgetType));
-        Assert.Equal(typeof(WidgetNamed), widgetType);
+        Assert.True(registered.TryResolve("test.event.unhandled", 1, out var unhandledType));
+        Assert.Equal(typeof(UnhandledEvent), unhandledType);
 
         Assert.True(registered.TryResolve("OrderPlaced", 2, out var orderType));
         Assert.Equal(typeof(OrderPlacedV2), orderType);

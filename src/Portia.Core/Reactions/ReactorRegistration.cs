@@ -3,17 +3,17 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Cntryl.Portia;
 
 /// <summary>Describes how one registered reactor binds, subscribes, loads progress, and runs a pass.</summary>
-public sealed class ReactorRegistration : IWorkloadDescriptor
+sealed class ReactorRegistration : IWorkloadDescriptor
 {
     readonly Func<IServiceProvider, Reactor> _resolve;
-    readonly EventStreamPattern? _source;
-    readonly Action<IServiceCollection>? _registerAdapter;
+    readonly EventStreamPattern _source;
+    readonly Action<IServiceCollection> _registerAdapter;
 
     ReactorRegistration(
         Type reactorType,
         Func<IServiceProvider, Reactor> resolve,
-        EventStreamPattern? source = null,
-        Action<IServiceCollection>? registerAdapter = null
+        EventStreamPattern source,
+        Action<IServiceCollection> registerAdapter
     )
     {
         ReactorType = reactorType;
@@ -22,8 +22,7 @@ public sealed class ReactorRegistration : IWorkloadDescriptor
         _registerAdapter = registerAdapter;
     }
 
-    /// <summary>Gets the concrete reactor type.</summary>
-    public Type ReactorType { get; }
+    internal Type ReactorType { get; }
 
     Type IWorkloadDescriptor.ComponentType => ReactorType;
 
@@ -37,10 +36,11 @@ public sealed class ReactorRegistration : IWorkloadDescriptor
     bool IWorkloadDescriptor.SupportsRebuild => false;
 
     string IWorkloadDescriptor.Kind => ProcessorKinds.Reactor;
+
     void IWorkloadDescriptor.Register(IServiceCollection services)
     {
         _ = services.AddSingleton(this);
-        _registerAdapter?.Invoke(services);
+        _registerAdapter(services);
     }
 
     void IWorkloadDescriptor.Bind(IServiceProvider services, WorkloadIdentity identity, string? componentName)
@@ -101,18 +101,7 @@ public sealed class ReactorRegistration : IWorkloadDescriptor
     /// <summary>Resolves the reactor in the supplied application scope.</summary>
     /// <param name="services">The scope the reactor is resolved from.</param>
     /// <returns>The reactor instance for that scope.</returns>
-    public Reactor Resolve(IServiceProvider services) => _resolve(services);
-
-    /// <summary>
-    ///     Creates a typed descriptor. This is a pure factory with no container side effects — to
-    ///     register and run a reactor, call <c>PortiaBuilder.AddReactor</c>, which builds this
-    ///     descriptor and the workload declaration that drives it. Registering a descriptor by hand
-    ///     runs nothing.
-    /// </summary>
-    /// <typeparam name="TReactor">The concrete component.</typeparam>
-    /// <returns>The component descriptor.</returns>
-    public static ReactorRegistration Create<TReactor>() where TReactor : Reactor => new(
-        typeof(TReactor), static services => services.GetRequiredService<TReactor>());
+    internal Reactor Resolve(IServiceProvider services) => _resolve(services);
 
     internal static ReactorRegistration Create<TReactor>(string name, EventStreamPattern source)
         where TReactor : class, IReactor =>

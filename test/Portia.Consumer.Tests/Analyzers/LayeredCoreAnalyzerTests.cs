@@ -244,6 +244,159 @@ public sealed class LayeredCoreAnalyzerTests
         Assert.Contains("BillingHostingExtensions", missing.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("services.AddApplication();", 0)]
+    [InlineData("services.AddApplication(true);", 2)]
+    [InlineData("OtherRoot.AddApplication(services);", 2)]
+    [InlineData("", 2)]
+    public void ShouldCountSharedCompositionGivenHostCallsApplicationRoot(string call, int missingCount)
+    {
+        // Arrange
+        var access = Layer("Example.Shop.Core", "Accounts", """
+            namespace Shop.Core.Hosting
+            {
+                public static class AccessHostingExtensions
+                {
+                    public static object AddShopAccess(this object services) => services;
+                }
+            }
+            """);
+        var billing = Layer("Example.Shop.Core.Billing", "Invoices", """
+            namespace Shop.Core.Hosting
+            {
+                public static class BillingHostingExtensions
+                {
+                    public static object AddShopBilling(this object services) => services;
+                }
+            }
+            """);
+        var shared = GeneratorCompilation.ReferenceNamed(
+            "Example.Shop.Shared",
+            """
+            using Shop.Core.Hosting;
+            namespace Shop.Shared;
+            public static class ApplicationRoot
+            {
+                static object AddLayers(object services) => AddBothLayers(services);
+
+                public static object AddApplication(this object services) => AddLayers(services);
+
+                public static object AddApplication(this object services, bool diagnosticsOnly) => services;
+
+                static object AddBothLayers(object services) =>
+                    services.AddShopAccess().AddShopBilling();
+            }
+            public static class OtherRoot
+            {
+                public static object AddApplication(object services) => services;
+            }
+            """,
+            [access, billing],
+            new LayerCompositionMetadataGenerator());
+        var source = $$"""
+            using Shop.Shared;
+            namespace Shop.Api;
+            public static class Composition
+            {
+                public static void Compose(object services) { {{call}} }
+            }
+            """;
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze(
+            "Shop.Api",
+            new ApplicationBoundaryAnalyzer(),
+            [("Composition.cs", source)],
+            assemblyName: "Example.Shop.Api",
+            references: [access, billing, shared]);
+
+        // Assert
+        Assert.Equal(missingCount, diagnostics.Count(item => item.Id == "PORTIA215"));
+    }
+
+    [Theory]
+    [InlineData("services.Apply(value => value.AddShopAccess().AddShopBilling());\n        return services;")]
+    [InlineData("return AddLayers();\n        object AddLayers() => services.AddShopAccess().AddShopBilling();")]
+    public void ShouldCountSharedCompositionGivenLayerCallInsideLambdaOrLocalFunction(string body)
+    {
+        // Arrange
+        var access = Layer("Example.Shop.Core", "Accounts", """
+            namespace Shop.Core.Hosting
+            {
+                public static class AccessHostingExtensions
+                {
+                    public static object AddShopAccess(this object services) => services;
+                }
+            }
+            """);
+        var billing = Layer("Example.Shop.Core.Billing", "Invoices", """
+            namespace Shop.Core.Hosting
+            {
+                public static class BillingHostingExtensions
+                {
+                    public static object AddShopBilling(this object services) => services;
+                }
+            }
+            """);
+        var shared = GeneratorCompilation.ReferenceNamed(
+            "Example.Shop.Shared",
+            $$"""
+            using System;
+            using Shop.Core.Hosting;
+            namespace Shop.Shared;
+            public static class ApplicationRoot
+            {
+                public static object AddApplication(this object services)
+                {
+                    {{body}}
+                }
+
+                static void Apply(this object services, Func<object, object> configure) => configure(services);
+            }
+            """,
+            [access, billing],
+            new LayerCompositionMetadataGenerator());
+        const string source = """
+            using Shop.Shared;
+            namespace Shop.Api;
+            public static class Composition
+            {
+                public static void Compose(object services) => services.AddApplication();
+            }
+            """;
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze(
+            "Shop.Api",
+            new ApplicationBoundaryAnalyzer(),
+            [("Composition.cs", source)],
+            assemblyName: "Example.Shop.Api",
+            references: [access, billing, shared]);
+
+        // Assert
+        Assert.DoesNotContain(diagnostics, item => item.Id == "PORTIA215");
+    }
+
+    [Fact]
+    public void ShouldGenerateNothingGivenNoLayerComposition()
+    {
+        // Arrange
+        const string source = """
+            namespace Shop.Shared;
+            public static class ApplicationRoot
+            {
+                public static string AddApplication(object services) => Describe(services);
+                static string Describe(object services) => services.ToString()!;
+            }
+            """;
+
+        // Act
+        var files = GeneratorCompilation.GeneratedFiles(source, [], new LayerCompositionMetadataGenerator());
+
+        // Assert
+        Assert.Empty(files);
+    }
+
     [Fact]
     public void ShouldNotRequireHostingGivenCoreLayerProject()
     {
@@ -437,5 +590,45 @@ public sealed class LayeredCoreAnalyzerTests
         }
 
         public Assembly LoadFromPath(string fullPath) => Assembly.LoadFrom(fullPath);
+    }
+
+    [Theory]
+    [InlineData("Shop.Adapters.Cassie")]
+    [InlineData("Contoso.Core.Adapters.Fitz")]
+    public void ShouldKeepAdapterRoleGivenProviderProject(string project)
+    {
+        // Arrange
+        (string, string)[] files =
+        [
+            ("Misc/Helper.cs", $"namespace {project}.Misc; public static class Helper;")
+        ];
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze(project, new ApplicationStructureAnalyzer(), files);
+
+        // Assert
+        Assert.DoesNotContain(diagnostics, item => item.Id == "PORTIA213");
+        var misplaced = Assert.Single(diagnostics, item => item.Id == "PORTIA203");
+        Assert.Contains("Repositories", misplaced.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ShouldNotComposeOrSplitGivenAdapterProject()
+    {
+        // Arrange
+        (string, string)[] files =
+        [
+            ("Features/Invoices/Repositories/InvoiceStore.cs",
+                "namespace Shop.Adapters.Cassie.Features.Invoices.Repositories; public sealed class InvoiceStore;")
+        ];
+        var coreLayer = GeneratorCompilation.ReferenceNamed("Shop.Core",
+            "namespace Shop.Adapters.Cassie.Features.Invoices.Values { public sealed record Amount; }");
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Adapters.Cassie",
+            new ApplicationBoundaryAnalyzer(), files, references: [coreLayer]);
+
+        // Assert
+        Assert.DoesNotContain(diagnostics, item => item.Id is "PORTIA215" or "PORTIA216");
     }
 }

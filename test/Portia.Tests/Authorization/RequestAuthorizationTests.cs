@@ -15,7 +15,7 @@ public sealed class RequestAuthorizationTests
     public async Task ShouldDispatchRequestGivenUnguardedRequestWithoutEvaluator()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var bus = busHost.Bus;
 
         // Act
@@ -34,7 +34,7 @@ public sealed class RequestAuthorizationTests
     {
         // Arrange
         var handler = new GuardedActionHandler();
-        using var busHost = TestRequestBus.Create(guardedActionHandler: handler,
+        using var busHost = PortiaTestBus.Create(guardedActionHandler: handler,
             permissionEvaluator: TestPermissionEvaluator.DenyAll());
         var bus = busHost.Bus;
 
@@ -56,7 +56,7 @@ public sealed class RequestAuthorizationTests
     {
         // Arrange
         var handler = new GuardedActionHandler();
-        using var busHost = TestRequestBus.Create(guardedActionHandler: handler,
+        using var busHost = PortiaTestBus.Create(guardedActionHandler: handler,
             permissionEvaluator: TestPermissionEvaluator.AllowAll());
         var bus = busHost.Bus;
 
@@ -76,7 +76,7 @@ public sealed class RequestAuthorizationTests
     public async Task ShouldBlockWithResultRequestGivenPermissionDenied()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create(permissionEvaluator: TestPermissionEvaluator.DenyAll());
+        using var busHost = PortiaTestBus.Create(permissionEvaluator: TestPermissionEvaluator.DenyAll());
         var bus = busHost.Bus;
 
         // Act
@@ -98,7 +98,7 @@ public sealed class RequestAuthorizationTests
     {
         // Arrange
         var evaluator = TestPermissionEvaluator.AllowAll();
-        using var busHost = TestRequestBus.Create(permissionEvaluator: evaluator);
+        using var busHost = PortiaTestBus.Create(permissionEvaluator: evaluator);
         var bus = busHost.Bus;
 
         _ = await bus.SendAsync(new GetOrder(42), RequestActor.System, ct: TestContext.Current.CancellationToken);
@@ -120,7 +120,7 @@ public sealed class RequestAuthorizationTests
     {
         // Arrange
         var handler = new AuthorizedActionHandler();
-        using var busHost = TestRequestBus.Create(authorizedActionHandler: handler,
+        using var busHost = PortiaTestBus.Create(authorizedActionHandler: handler,
             authorizedActionAuthorizer: new AuthorizedActionAuthorizer());
         var bus = busHost.Bus;
 
@@ -141,7 +141,7 @@ public sealed class RequestAuthorizationTests
     public async Task ShouldGrantOrDenyGivenRequestInstanceData()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create(authorizedActionAuthorizer: new AuthorizedActionAuthorizer());
+        using var busHost = PortiaTestBus.Create(authorizedActionAuthorizer: new AuthorizedActionAuthorizer());
         var bus = busHost.Bus;
 
         var ownedResult = await bus.SendAsync(new AuthorizedAction(7), RequestActor.System, ct: TestContext.Current.CancellationToken);
@@ -165,7 +165,7 @@ public sealed class RequestAuthorizationTests
     {
         // Arrange
         var authorizer = new RecordingGuardedAndAuthorizedActionAuthorizer();
-        using var busHost = TestRequestBus.Create(
+        using var busHost = PortiaTestBus.Create(
             guardedAndAuthorizedActionAuthorizer: authorizer,
             permissionEvaluator: TestPermissionEvaluator.DenyAll());
         var bus = busHost.Bus;
@@ -187,7 +187,7 @@ public sealed class RequestAuthorizationTests
     {
         // Arrange
         var authorizer = new RecordingGuardedAndAuthorizedActionAuthorizer(false);
-        using var busHost = TestRequestBus.Create(
+        using var busHost = PortiaTestBus.Create(
             guardedAndAuthorizedActionAuthorizer: authorizer,
             permissionEvaluator: TestPermissionEvaluator.AllowAll());
         var bus = busHost.Bus;
@@ -210,7 +210,7 @@ public sealed class RequestAuthorizationTests
     {
         // Arrange
         var handler = new GuardedSequenceHandler();
-        using var busHost = TestRequestBus.Create(guardedSequenceHandler: handler,
+        using var busHost = PortiaTestBus.Create(guardedSequenceHandler: handler,
             permissionEvaluator: TestPermissionEvaluator.DenyAll());
 
         // Act
@@ -236,7 +236,7 @@ public sealed class RequestAuthorizationTests
     public async Task ShouldStreamItemsGivenPermissionGranted()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create(permissionEvaluator: TestPermissionEvaluator.AllowAll());
+        using var busHost = PortiaTestBus.Create(permissionEvaluator: TestPermissionEvaluator.AllowAll());
         var bus = busHost.Bus;
 
         var items = new List<int>();
@@ -330,7 +330,7 @@ public sealed class RequestAuthorizationTests
     {
         // Arrange
         var handler = new GuardedActionHandler();
-        using var busHost = TestRequestBus.Create(guardedActionHandler: handler,
+        using var busHost = PortiaTestBus.Create(guardedActionHandler: handler,
             permissionEvaluator: new UninitializedPermissionEvaluator());
 
         // Act

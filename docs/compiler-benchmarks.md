@@ -96,7 +96,7 @@ One giant source string hides costs tied to project and document count.
 | Small application | 20 requests, 20 events, 10 processors, 10 HTTP mappings, 2 JSON contexts, 100 unrelated types | Common interactive workload |
 | Standard application | 200 requests, 200 events, 50 processors, 40 HTTP mappings, 5 contexts, 2,000 unrelated types | Primary qualification workload |
 | Large application | 1,000 requests, 1,000 events, 200 processors, 100 HTTP mappings, 10 contexts, 10,000 unrelated types | Scale and stress |
-| Accounts | The checked-in application, captured with project references and compiler options | Real composition and generated-consumer build |
+| Accounts | The checked-in application (Common, Core, the Cassie, Fitz and Postgres adapters, and the hosts), captured with project references and compiler options | Real composition and generated-consumer build |
 | Negative controls | No Portia reference; Portia referenced but unused; unrelated attributes and same-named APIs | Cost of doing no useful Portia work |
 
 For Standard, start with 10 features and a four-project Common/Core/Api/Worker solution plus
@@ -211,7 +211,7 @@ and UI rendering need their own host measurement.
 |---|---|
 | `ApplicationStructureCodeFixProvider` | Split type (`PORTIA200`), rename file (`201`), synchronize namespace/references (`202`), make version explicit (`210`); name collisions, partial types, directives, linked files, nested constructor references, unavailable workspace capabilities |
 | `JsonMetadataCodeFixProvider` | Create context, add root to one/multiple/partial contexts, already-rooted/generated contexts, no candidate context; first discovery, same-project cache hit, new project after unrelated/context edits, concurrent discovery |
-| `PartialProcessorCodeFixProvider` | Make processor/enclosing types partial (`PORTIA002`, `005`, `015`); nested depth, shared enclosing types, nonrepairable shape diagnostics |
+| (retired) | The partial-processor code fix was removed with `PORTIA002`/`005`; generated dispatch no longer needs partial processors |
 
 For namespace changes vary 1/100/1,000/10,000 references across 1/5/20 projects. For JSON discovery
 vary unrelated documents independently of context count. For Fix All vary 1/10/100/1,000 diagnostics,

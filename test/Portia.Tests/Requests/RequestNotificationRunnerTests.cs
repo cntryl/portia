@@ -32,7 +32,7 @@ public sealed class RequestNotificationRunnerTests
         // Arrange
         using var capture = new RunnerExportCapture();
         using var caller = ambient ? new Activity("unrelated-caller").Start() : null;
-        using var busHost = TestRequestBus.Create(telemetryFailureActionHandler:
+        using var busHost = PortiaTestBus.Create(telemetryFailureActionHandler:
             fault
                 ? new TelemetryFailureActionHandler(new InvalidOperationException("Controlled handler fault."))
                 : null);
@@ -67,7 +67,7 @@ public sealed class RequestNotificationRunnerTests
     {
         // Arrange
         var handler = new ChangeValueHandler();
-        using var busHost = TestRequestBus.Create(handler);
+        using var busHost = PortiaTestBus.Create(handler);
         var bus = busHost.Bus;
         var consumer = new FakeRequestNotificationConsumer([
             new RequestNotification(new ChangeValue(1), "valid-token", RequestMetadata.Create(),
@@ -97,7 +97,7 @@ public sealed class RequestNotificationRunnerTests
     {
         // Arrange
         var handler = new ChangeValueHandler();
-        using var busHost = TestRequestBus.Create(handler);
+        using var busHost = PortiaTestBus.Create(handler);
         var bus = busHost.Bus;
         var consumer = new FakeRequestNotificationConsumer([
             new RequestNotification(new ThrowingChangeValue(0), "valid-token", RequestMetadata.Create(),
@@ -126,7 +126,7 @@ public sealed class RequestNotificationRunnerTests
     {
         // Arrange
         var handler = new ChangeValueHandler();
-        using var busHost = TestRequestBus.Create(handler);
+        using var busHost = PortiaTestBus.Create(handler);
         var bus = busHost.Bus;
         var consumer = new FakeRequestNotificationConsumer([
             new RequestNotification(new ChangeValue(1), "expired-token", RequestMetadata.Create(),
@@ -151,7 +151,7 @@ public sealed class RequestNotificationRunnerTests
     {
         // Arrange
         var handler = new ChangeValueHandler();
-        using var busHost = TestRequestBus.Create(handler);
+        using var busHost = PortiaTestBus.Create(handler);
         var bus = busHost.Bus;
         var consumer = new FakeRequestNotificationConsumer([
             new RequestNotification(new ChangeValue(1), "expired-token", RequestMetadata.Create(),
@@ -199,7 +199,7 @@ public sealed class RequestNotificationRunnerTests
         ActivitySource.AddActivityListener(listener);
 
         var handler = new ChangeValueHandler();
-        using var busHost = TestRequestBus.Create(handler);
+        using var busHost = PortiaTestBus.Create(handler);
         var schedule = new ScheduleInvocation("schedule://test/work/item/run");
         var consumer = new FakeRequestNotificationConsumer([
             new RequestNotification(new ChangeValue(1), null, RequestMetadata.Create(),

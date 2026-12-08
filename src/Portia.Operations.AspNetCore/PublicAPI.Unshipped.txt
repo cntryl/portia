@@ -1,1 +1,9 @@
 #nullable enable
+*REMOVED*Cntryl.Portia.PortiaAdminMcpExtensions
+*REMOVED*static Cntryl.Portia.PortiaAdminMcpExtensions.AddAdminMcpHttp(this Cntryl.Portia.PortiaBuilder! application) -> Cntryl.Portia.PortiaBuilder!
+*REMOVED*static Cntryl.Portia.PortiaAdminMcpExtensions.MapPortiaAdminMcp(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! pattern = "/admin/mcp") -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
+*REMOVED*static Cntryl.Portia.PortiaAdminMcpExtensions.MapPortiaRepairApprovals(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! pattern = "/admin/repairs") -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
+Cntryl.Portia.AdminMcpPortiaBuilderExtensions
+static Cntryl.Portia.AdminMcpPortiaBuilderExtensions.AddAdminMcpHttp(this Cntryl.Portia.PortiaBuilder! application) -> Cntryl.Portia.PortiaBuilder!
+static Cntryl.Portia.AdminMcpPortiaBuilderExtensions.MapPortiaAdminMcp(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! pattern = "/admin/mcp") -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
+static Cntryl.Portia.AdminMcpPortiaBuilderExtensions.MapPortiaRepairApprovals(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! pattern = "/admin/repairs") -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!

@@ -19,11 +19,20 @@ sealed class ApplicationProject(
     // IsTestProject; an explicit role says otherwise.
     public bool IsTest { get; } = isTest || explicitRole is null && name.Split('.').Last() is "Tests" or "Testing";
 
-    // A large application splits Core into layers named {App}.Core.{Layer}; each one is a Core project.
-    public string Role { get; } = explicitRole ?? (CoreLayerApplication(name) is null ? name.Split('.').Last() : "Core");
+    // A large application splits Core into layers named {App}.Core.{Layer}; each one is a Core project. A project
+    // named {App}.Adapters.{Provider} is an adapter: provider code behind Core's repository ports.
+    public string Role { get; } = explicitRole ?? (AdapterApplication(name) is not null ? "Adapter"
+        : CoreLayerApplication(name) is null ? name.Split('.').Last() : "Core");
 
-    public string ApplicationName { get; } = CoreLayerApplication(name)
+    public string ApplicationName { get; } = AdapterApplication(name) ?? CoreLayerApplication(name)
                                              ?? NameWithoutRole(name, name.Split('.').Last()) ?? name;
+
+    // The application an adapter belongs to, from a project or assembly name such as Shop.Adapters.Cassie.
+    public static string? AdapterApplication(string name)
+    {
+        var adapters = name.IndexOf(".Adapters.", StringComparison.Ordinal);
+        return adapters > 0 && adapters + ".Adapters.".Length < name.Length ? name.Substring(0, adapters) : null;
+    }
 
     public static string? NameWithoutRole(string name, string role)
     {
@@ -43,7 +52,7 @@ sealed class ApplicationProject(
     public static string? CoreLayerApplication(string name)
     {
         var core = name.IndexOf(".Core.", StringComparison.Ordinal);
-        return core > 0 && name.Split('.').Last() is not ("Common" or "Core" or "Api" or "Worker" or "Mcp" or "Host"
+        return core > 0 && AdapterApplication(name) is null && name.Split('.').Last() is not ("Common" or "Core" or "Api" or "Worker" or "Mcp" or "Host"
             or "Shared" or "Tests" or "Testing")
             ? name.Substring(0, core)
             : null;
@@ -123,15 +132,13 @@ sealed class ApplicationProject(
                                                                                        && SymbolNames.Is(returnType,
                                                                                            "Cntryl.Portia.DomainEventTypeCatalog"));
 
-    public static bool IsReactor(INamedTypeSymbol symbol) => DerivesFrom(symbol, "Reactor")
-                                                             || symbol.AllInterfaces.Any(iface =>
+    public static bool IsReactor(INamedTypeSymbol symbol) => symbol.AllInterfaces.Any(iface =>
                                                                  SymbolNames.Is(iface,
                                                                      "Cntryl.Portia.IReactorHandler`1")
                                                                  || SymbolNames.Is(iface,
                                                                      "Cntryl.Portia.IBatchReactorHandler`1"));
 
-    public static bool IsProjector(INamedTypeSymbol symbol) => DerivesFrom(symbol, "Projector")
-                                                               || symbol.AllInterfaces.Any(iface =>
+    public static bool IsProjector(INamedTypeSymbol symbol) => symbol.AllInterfaces.Any(iface =>
                                                                    SymbolNames.Is(iface,
                                                                        "Cntryl.Portia.IProjectorHandler`1")
                                                                    || SymbolNames.Is(iface,

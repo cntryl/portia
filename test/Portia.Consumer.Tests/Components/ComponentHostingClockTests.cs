@@ -21,7 +21,7 @@ public sealed partial class ComponentHostingTests
         var services = ConsumerHost.CreateServices();
         _ = services.AddSingleton<TimeProvider>(clock);
         _ = services.AddSingleton<IDomainEventNotifier>(changes);
-        _ = services.AddPortia().AddProjector<FirstProjector>("first-projector", WorkloadScope.Global,
+        _ = services.AddPortia().AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source,
             options => options.BackstopInterval = backstop).AddWorkers().UseSingleProcessWorkloads();
         await using var provider = ConsumerHost.Build(services);
         var effects = provider.GetRequiredService<ConsumerHost.Effects>();

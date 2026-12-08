@@ -4,7 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Cntryl.Portia;
 
 /// <summary>Registers explicitly selected domain event types.</summary>
-public static class PortiaEventServiceCollectionExtensions
+static class PortiaEventServiceCollectionExtensions
 {
     static readonly ConditionalWeakTable<IServiceCollection, HashSet<Type>> Events = [];
 
@@ -13,7 +13,7 @@ public static class PortiaEventServiceCollectionExtensions
     /// <param name="services">Application services.</param>
     /// <param name="version">The payload schema version.</param>
     /// <param name="name">The stable logical name.</param>
-    public static void AddPortiaEvent<TEvent>(this IServiceCollection services, int version, string name)
+    internal static void AddPortiaEvent<TEvent>(this IServiceCollection services, int version, string name)
         where TEvent : DomainEvent
     {
         HashSet<Type> events;

@@ -69,7 +69,7 @@ public sealed class DecimalStringConsumerTests
         var amount = schema.GetProperty("properties").GetProperty("amount");
         Assert.Equal(["string", "null"], amount.GetProperty("type").EnumerateArray().Select(type => type.GetString()).OrderDescending(StringComparer.Ordinal));
         Assert.NotEmpty(amount.GetProperty("pattern").GetString()!);
-        var range = amount.GetProperty("x-portia-range");
+        var range = amount.GetProperty("x-range");
         Assert.Equal("1.0000000000000000000000000001", range.GetProperty("minimum").GetString());
         Assert.True(range.GetProperty("maximumIsExclusive").GetBoolean());
     }

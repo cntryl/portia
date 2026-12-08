@@ -259,17 +259,14 @@ public sealed class SingleProcessWorkloadCoordinatorTests
     }
 
     /// <summary>
-    ///     The explicit registration name is the hosted checkpoint identity. The constructor name
-    ///     remains the default only when the component is driven manually outside hosting.
+    ///     The explicit registration name is the hosted checkpoint identity.
     /// </summary>
-    [Theory]
-    [InlineData(null, "declared-projection-name")]
-    [InlineData("chosen-by-the-host", "chosen-by-the-host")]
-    public async Task ShouldUseRegistrationNameAsCheckpointIdentityGivenHostedComponent(
-        string? workloadName,
-        string expected
-    )
+    [Fact]
+    public async Task ShouldUseRegistrationNameAsCheckpointIdentityGivenHostedComponent()
     {
+        const string workloadName = "chosen-by-the-host";
+        const string expected = workloadName;
+
         // Arrange
         var id = Uuid.CreateVersion4();
         var store = new InMemoryEventStore();
@@ -280,9 +277,9 @@ public sealed class SingleProcessWorkloadCoordinatorTests
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
         _ = services.AddFrameworkTests();
-        _ = services.AddSingleton(new NamedProjector(target));
-        _ = services.AddPortia().AddProjector<NamedProjector>(workloadName ?? "declared-projection-name",
-                WorkloadScope.Global, o => { o.PollInterval = TimeSpan.FromMilliseconds(10); }).AddWorkers()
+        _ = services.AddSingleton<ITestProjectionRepository>(target);
+        _ = services.AddPortia().AddTestProjector<TestProjector>(workloadName,
+                TestProjector.Source, o => { o.PollInterval = TimeSpan.FromMilliseconds(10); }).AddWorkers()
             .UseSingleProcessWorkloads();
 
         // Act

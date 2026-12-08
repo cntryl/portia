@@ -111,8 +111,9 @@ public sealed class GeneratorDiagnosticsTests
         // Arrange
         const string source = """
                               using Cntryl.Portia;
+                              public sealed record Changed : DomainEvent;
                               public sealed class Projection(IAggregateWriter writer, IAggregateExecutor executor, IAggregateReader reader)
-                                  : Projector(null!, EventStreamPattern.ForPattern("events"));
+                                  : IProjectorHandler<Changed>;
                               """;
 
         // Act
@@ -157,7 +158,7 @@ public sealed class GeneratorDiagnosticsTests
     }
 
     [Fact]
-    public void ShouldAllowReactorDispatchAndCheckpointDependenciesGivenPurityEnabled()
+    public void ShouldAllowReactorDispatchGivenPurityEnabled()
     {
         // Arrange
         const string source = """
@@ -166,8 +167,7 @@ public sealed class GeneratorDiagnosticsTests
                               using System.Threading.Tasks;
                               public sealed record Changed : DomainEvent;
                               public sealed class Reaction(
-                                  IRequestBus bus,
-                                  IProjectionCheckpointStore checkpoints) : IReactorHandler<Changed>
+                                  IRequestBus bus) : IReactorHandler<Changed>
                               {
                                   public ValueTask<Result> HandleAsync(
                                       IReactorContext<Changed> context, CancellationToken ct) => default;
@@ -506,8 +506,9 @@ public sealed class GeneratorDiagnosticsTests
                               using Cntryl.Portia;
                               using Microsoft.Extensions.DependencyInjection;
                               using System;
+                              public sealed record Changed : DomainEvent;
                               public sealed class Projection(IServiceProvider provider, IServiceScopeFactory scopes,
-                                  IServiceScope scope) : Projector(null!, EventStreamPattern.ForPattern("events"))
+                                  IServiceScope scope) : IProjectorHandler<Changed>
                               {
                                   public object Locate() => ActivatorUtilities.CreateInstance<object>(provider);
                               }
@@ -539,8 +540,9 @@ public sealed class GeneratorDiagnosticsTests
                               {
                                   public static object CreateInstance() => new();
                               }
+                              public sealed record Changed : DomainEvent;
                               public sealed class Projection(ApplicationGateway gateway)
-                                  : Projector(null!, EventStreamPattern.ForPattern("events"))
+                                  : IProjectorHandler<Changed>
                               {
                                   public object Call() => ActivatorUtilities.CreateInstance();
                               }
@@ -551,30 +553,6 @@ public sealed class GeneratorDiagnosticsTests
 
         // Assert
         Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id is "PORTIA100" or "PORTIA101");
-    }
-
-    [Fact]
-    public void ShouldNameProcessorAndHandlerGivenBatchHandlerWithoutBatchBase()
-    {
-        // Arrange
-        const string source = """
-                              using Cntryl.Portia;
-                              public sealed record Changed : DomainEvent;
-                              public sealed partial class Projection
-                                  : Projector(null!, EventStreamPattern.ForPattern("events")), IBatchProjectorHandler<Changed>;
-                              """;
-
-        // Act
-        var diagnostics = GeneratorCompilation.Diagnostics(source,
-            new ProjectorReactorEventDispatcherGenerator());
-
-        // Assert
-        var diagnostic = Assert.Single(diagnostics, item => item.Id == "PORTIA017");
-        Assert.Equal("Processor 'Projection' must use a batch base to implement handler " +
-                     "'Cntryl.Portia.IBatchProjectorHandler<Changed>'",
-            diagnostic.GetMessage(CultureInfo.InvariantCulture));
-        Assert.Equal("Projection", source.Substring(diagnostic.Location.SourceSpan.Start,
-            diagnostic.Location.SourceSpan.Length));
     }
 
     [Fact]
@@ -1262,8 +1240,7 @@ public sealed class GeneratorDiagnosticsTests
         const string state = """
                              using System.Net.Http;
                              using Cntryl.Portia;
-                             public sealed partial class View(IProjectionStore store, HttpClient http)
-                                 : Projector(store, EventStreamPattern.ForPattern("views"));
+                             public sealed partial class View(IProjectionStore store, HttpClient http);
                              """;
         var stateTree = CSharpSyntaxTree.ParseText(state, parseOptions, "View.cs", cancellationToken: TestContext.Current.CancellationToken);
         var compilation = CSharpCompilation.Create("PartialFiles", [handlers, stateTree],
@@ -1445,20 +1422,20 @@ public sealed class GeneratorDiagnosticsTests
     }
 
     [Fact]
-    public void ShouldIgnorePortia100GivenProjectorsOwnProjectionStore()
+    public void ShouldIgnorePortia100GivenProjectorsOwnProjectionStoreInterface()
     {
         // Arrange
         const string source = """
                               using System.Threading;
                               using System.Threading.Tasks;
+                              using Cntryl.Fitz;
                               using Cntryl.Portia;
-                              namespace Microsoft.EntityFrameworkCore { public abstract class DbContext; }
-                              public abstract class AccountsDb : Microsoft.EntityFrameworkCore.DbContext, IProjectionStore
+                              public sealed record Changed : DomainEvent;
+                              public interface IAccountsKv : IProjectionStore, IKvClient;
+                              public sealed class AccountProjector(IAccountsKv db) : IProjectorHandler<Changed>
                               {
-                                  public abstract ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(CheckpointIdentity identity, CancellationToken ct = default);
-                                  public abstract ValueTask<IProjectionBatch> BeginAsync(ProjectionBatchContext context, CancellationToken ct = default);
+                                  public ValueTask<Result> HandleAsync(IProjectorContext<Changed> context, CancellationToken ct) => default;
                               }
-                              public sealed class AccountProjector(AccountsDb db) : Projector(db, EventStreamPattern.ForPattern("events"));
                               """;
 
         // Act
@@ -1467,6 +1444,179 @@ public sealed class GeneratorDiagnosticsTests
         // Assert
         Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "PORTIA100");
     }
+
+    [Fact]
+    public void ShouldReportPortia100GivenProjectorsConcreteProjectionStoreWithEffectAncestry()
+    {
+        // Arrange
+        const string source = """
+                              using System.Threading;
+                              using System.Threading.Tasks;
+                              using Cntryl.Portia;
+                              namespace Microsoft.EntityFrameworkCore { public abstract class DbContext; }
+                              public sealed record Changed : DomainEvent;
+                              public abstract class AccountsDb : Microsoft.EntityFrameworkCore.DbContext, IProjectionStore
+                              {
+                                  public abstract ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(CheckpointIdentity identity, CancellationToken ct = default);
+                                  public abstract ValueTask<IProjectionBatch> BeginAsync(ProjectionBatchContext context, CancellationToken ct = default);
+                              }
+                              public sealed class AccountProjector(AccountsDb db) : IProjectorHandler<Changed>
+                              {
+                                  public ValueTask<Result> HandleAsync(IProjectorContext<Changed> context, CancellationToken ct) => default;
+                              }
+                              """;
+
+        // Act
+        var diagnostics = GeneratorCompilation.Diagnostics(source, new ComponentPracticeAnalyzer());
+
+        // Assert
+        _ = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PORTIA100");
+    }
+
+    [Fact]
+    public void ShouldReportOptInReactorPurityGivenCheckpointStoreDependency()
+    {
+        // Arrange
+        const string source = """
+                              using Cntryl.Portia;
+                              using System.Threading;
+                              using System.Threading.Tasks;
+                              public sealed record Changed : DomainEvent;
+                              public sealed class Reaction(IRequestBus bus, IProjectionCheckpointStore checkpoints) : IReactorHandler<Changed>
+                              {
+                                  public ValueTask<Result> HandleAsync(
+                                      IReactorContext<Changed> context, CancellationToken ct) => default;
+                              }
+                              """;
+
+        // Act
+        var diagnostics = GeneratorCompilation.DiagnosticsWithSeverity(source, "PORTIA110", ReportDiagnostic.Warn,
+                new ComponentPracticeAnalyzer())
+            .Where(diagnostic => diagnostic.Id == "PORTIA110").ToArray();
+
+        // Assert
+        Assert.Equal(["checkpoints"], Locations(source, diagnostics));
+    }
+
+    [Theory]
+    [InlineData("IProjectorHandler<Changed>", "IProjectorContext<Changed>")]
+    [InlineData("IReactorHandler<Changed>", "IReactorContext<Changed>")]
+    public void ShouldReportPortia112GivenTypedComponentTakingConcreteProjectionStore(string role, string context)
+    {
+        // Arrange
+        var source = $$"""
+                       using System.Threading;
+                       using System.Threading.Tasks;
+                       using Cntryl.Portia;
+                       public sealed record Changed : DomainEvent;
+                       public sealed class AccountsStore : IProjectionStore
+                       {
+                           public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(CheckpointIdentity identity, CancellationToken ct = default) => default;
+                           public ValueTask<IProjectionBatch> BeginAsync(ProjectionBatchContext context, CancellationToken ct = default) => default;
+                       }
+                       public sealed class Component(AccountsStore accounts) : {{role}}
+                       {
+                           public ValueTask<Result> HandleAsync({{context}} context, CancellationToken ct) => default;
+                       }
+                       """;
+
+        // Act
+        var diagnostics = GeneratorCompilation.Diagnostics(source, new ComponentPracticeAnalyzer())
+            .Where(diagnostic => diagnostic.Id == "PORTIA112").ToArray();
+
+        // Assert
+        Assert.Equal(["accounts"], Locations(source, diagnostics));
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
+        Assert.Contains("application port interface", diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ShouldReportPortia112GivenRequestHandlerTakingCheckpointStoreClass()
+    {
+        // Arrange
+        const string source = """
+                              using System.Threading;
+                              using System.Threading.Tasks;
+                              using Cntryl.Portia;
+                              public sealed record Query : IRequest;
+                              public sealed class Checkpoints : IProjectionCheckpointStore
+                              {
+                                  public ValueTask<ProjectionCheckpoint> LoadAsync(CheckpointIdentity identity, CancellationToken ct = default) => default;
+                                  public ValueTask SaveAsync(CheckpointIdentity identity, ProjectionCheckpoint checkpoint, CancellationToken ct = default) => default;
+                              }
+                              public sealed class Handler(Checkpoints checkpoints) : IRequestHandler<Query>
+                              {
+                                  public ValueTask<Result> HandleAsync(IRequestContext<Query> context, CancellationToken ct) => default;
+                              }
+                              """;
+
+        // Act
+        var diagnostics = GeneratorCompilation.Diagnostics(source, new ComponentPracticeAnalyzer())
+            .Where(diagnostic => diagnostic.Id == "PORTIA112");
+
+        // Assert
+        Assert.Equal(["checkpoints"], Locations(source, diagnostics));
+    }
+
+    [Fact]
+    public void ShouldReportPortia112GivenParameterDerivedFromRelationalProjectionStore()
+    {
+        // Arrange
+        const string source = """
+                              using System.Threading;
+                              using System.Threading.Tasks;
+                              using Cntryl.Portia;
+                              public sealed record Changed : DomainEvent;
+                              public abstract class AccountsRows : RelationalProjectionStore
+                              {
+                                  protected AccountsRows() : base(null!, "accounts", System.Data.IsolationLevel.ReadCommitted) { }
+                              }
+                              public sealed class Component(AccountsRows rows) : IReactorHandler<Changed>
+                              {
+                                  public ValueTask<Result> HandleAsync(IReactorContext<Changed> context, CancellationToken ct) => default;
+                              }
+                              """;
+
+        // Act
+        var diagnostics = GeneratorCompilation.Diagnostics(source, new ComponentPracticeAnalyzer())
+            .Where(diagnostic => diagnostic.Id == "PORTIA112");
+
+        // Assert
+        Assert.Equal(["rows"], Locations(source, diagnostics));
+    }
+
+    [Fact]
+    public void ShouldIgnorePortia112GivenApplicationPortInterfaceAndUnrelatedClass()
+    {
+        // Arrange
+        const string source = """
+                              using System.Threading;
+                              using System.Threading.Tasks;
+                              using Cntryl.Portia;
+                              public sealed record Changed : DomainEvent;
+                              public interface IAccountsPort : IProjectionStore;
+                              public sealed class Clock;
+                              public sealed class Store : IProjectionStore
+                              {
+                                  public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(CheckpointIdentity identity, CancellationToken ct = default) => default;
+                                  public ValueTask<IProjectionBatch> BeginAsync(ProjectionBatchContext context, CancellationToken ct = default) => default;
+                              }
+                              public sealed class Component(IAccountsPort accounts, Clock clock) : IProjectorHandler<Changed>
+                              {
+                                  public ValueTask<Result> HandleAsync(IProjectorContext<Changed> context, CancellationToken ct) => default;
+                              }
+                              public sealed class Utility(Store store);
+                              """;
+
+        // Act
+        var diagnostics = GeneratorCompilation.Diagnostics(source, new ComponentPracticeAnalyzer());
+
+        // Assert
+        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "PORTIA112");
+    }
+
 
     [Fact]
     public void ShouldIgnorePortia104GivenFailuresBuiltInsideLambdas()

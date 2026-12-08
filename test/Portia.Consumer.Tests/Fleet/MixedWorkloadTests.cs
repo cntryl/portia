@@ -24,11 +24,11 @@ public sealed class MixedWorkloadTests
         _ = builder.Services.AddSingleton<IWorkloadCoordinator>(coordinator);
         _ = builder.Services.AddSingleton<ITenantDirectory>(tenants);
         _ = builder.Services.AddPortia()
-            .AddProjector<TenantFirstProjector>("accounts", WorkloadScope.PerTenant,
+            .AddTestProjector<FirstProjector>("accounts", FirstProjector.TenantSource,
                 o => { o.PollInterval = TimeSpan.FromMilliseconds(10); })
-            .AddProjector<SecondProjector>("summary", WorkloadScope.Global,
+            .AddTestProjector<SecondProjector>("summary", SecondProjector.Source,
                 o => { o.PollInterval = TimeSpan.FromMilliseconds(10); })
-            .AddReactor<TenantFirstReactor>("reaction", WorkloadScope.PerTenant,
+            .AddReactor<FirstReactor>("reaction", FirstReactor.TenantSource,
                 o => { o.PollInterval = TimeSpan.FromMilliseconds(10); })
             .AddWorkers();
         using var host = builder.Build();
@@ -54,11 +54,11 @@ public sealed class MixedWorkloadTests
         {
             var effects = host.Services.GetRequiredService<ConsumerHost.Effects>();
             await effects.WaitForAsync("accounts", aggregateId: ids[0]);
-            await effects.WaitForAsync("reaction", aggregateId: ids[0]);
+            await effects.WaitForAsync(FirstReactor.Name, aggregateId: ids[0]);
             await effects.WaitForAsync("summary", aggregateId: ids[2]);
             tenants.Change(TenantLifecycleChangeKind.Added, "beta");
             await effects.WaitForAsync("accounts", aggregateId: ids[1]);
-            await effects.WaitForAsync("reaction", aggregateId: ids[1]);
+            await effects.WaitForAsync(FirstReactor.Name, aggregateId: ids[1]);
             var global = new WorkloadIdentity("summary");
             Assert.Equal(1, coordinator.Starts[global]);
             Assert.DoesNotContain(effects.Items,
@@ -75,12 +75,12 @@ public sealed class MixedWorkloadTests
                 [DomainEventSeed.Attach(new Deposited(8), ids[0], 2)], TestContext.Current.CancellationToken);
             tenants.Change(TenantLifecycleChangeKind.Added, "alpha");
             await effects.WaitForAsync("accounts", 2, ids[0]);
-            await effects.WaitForAsync("reaction", 2, ids[0]);
+            await effects.WaitForAsync(FirstReactor.Name, 2, ids[0]);
             Assert.Equal([1, 8],
                 effects.Items.Where(item => item.Component == "accounts" && item.AggregateId == ids[0])
                     .Select(item => item.Amount));
             Assert.Equal([1, 8],
-                effects.Items.Where(item => item.Component == "reaction" && item.AggregateId == ids[0])
+                effects.Items.Where(item => item.Component == FirstReactor.Name && item.AggregateId == ids[0])
                     .Select(item => item.Amount));
             Assert.Equal(1, coordinator.Starts[global]);
         }

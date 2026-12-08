@@ -4,7 +4,7 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
-## 0.22.0
+## 0.23.0
 
 ### Added
 
@@ -18,6 +18,12 @@ alerts are as breaking to change as an API.
 
 ### Changed
 
+- Replace Portia-namespaced OpenAPI extensions with standard keywords or neutral metadata:
+  required non-whitespace strings use `pattern`, faithful numeric ranges use
+  `minimum`/`maximum`/`exclusiveMinimum`/`exclusiveMaximum`, string maximums use `maxLength`, and
+  typed PUT cases rely on the existing opt-in `x-authorization`. Only metadata that JSON Schema
+  cannot express remains as `x-range`, `x-dotnet-pattern`, or `x-utf16-minLength`.
+  [Contract attributes](docs/contract-attributes.md#portable-schemas)
 - Return `RequestPermissionScope` from `IRequestPermissionAuthorizer.ResolveScopeAsync`.
   A null kind requests the stored scope. Implement `IScopedPermissionEvaluator` with the
   permission name and the validated scope. [HTTP authorization](docs/http.md)
@@ -26,10 +32,16 @@ alerts are as breaking to change as an API.
   with the new packages. Assemblies with no request components skip the request initializer.
   In NativeAOT, the initializer retains the declaring assembly's request components and public
   constructors. [Application composition](docs/application-setup.md#select-application-components)
-- Replace typed projector factory arguments with constructor injection. Register the repository
-  as scoped and pass `storeKey` for keyed registrations. Both typed `AddCassieProjection` overloads
-  provide a scoped default for concrete, unkeyed repositories. Portia uses the same instance for
-  injection, projection writes, and checkpoint commits. [Cassie composition](docs/cassie-projections.md#composition)
+- Register typed projectors through provider-neutral `AddProjector<TProjector>(name, source)`.
+  Register the scoped application port and store separately with `AddProjectionStore` or
+  `AddCassieProjectionStore`. Cassie version declarations are applied from the store registration;
+  the same projector registration works with in-memory, relational, Fitz, and Cassie stores.
+  [Cassie composition](docs/cassie-projections.md#composition)
+- Fail host startup when a typed projector has no projection store registered under its name, and
+  reject a second projection store that claims an application port already bound to another projector.
+- Fail host startup when a typed projector is also registered as a service, which `AddProjector`
+  would otherwise replace, or when no constructor parameter accepts its projection store.
+  [Projectors and reactors](docs/projectors-and-reactors.md#projector-port-and-store-adapter)
 - Replace `IFreshness<TQuery, TModel>` and `CassieProjectionSnapshot<TRow>` with repository reads
   that return `Result<ProjectionSnapshot<TModel>>`. Pass the read result to
   `ProjectionFreshnessObserver.ObserveAsync`. Repository errors propagate, and inconclusive source
@@ -44,6 +56,32 @@ alerts are as breaking to change as an API.
   [Reactor authoring](docs/projectors-and-reactors.md#reactions)
 - Generated JSON binding parses through the configured HTTP body limit using the parser's
   pooled buffer. Optional UTF-8 preambles are accepted, and oversized chunked bodies return 413.
+- Write projectors and reactors only as typed handlers. `Projector`, `BatchProjector`, `Reactor`,
+  `BatchReactor`, the `WorkloadScope` overloads of `AddProjector` and `AddReactor`, and the public
+  `ProjectorRunner` and `ReactorRunner` are removed. Generated dispatch registers a static delegate.
+  Projectors always process batches. Run a processor directly with `ProjectorScenario.RunAsync<T>`
+  or `ReactorScenario.RunAsync<T>`. `IReactorPrincipalProvider.GetPrincipal` takes the reactor name.
+  PORTIA002, PORTIA005, and PORTIA017 are retired.
+  [Projectors and reactors](docs/projectors-and-reactors.md)
+- Put provider repositories in `{App}.Adapters.{Provider}` projects. PORTIA206 now treats every
+  provider and host package, including `Portia.Cassie`, `Portia.Mcp`, `Portia.Jwt`,
+  `Portia.OpenTelemetry`, and `Portia.Testing*`, as infrastructure for Common and Core. Adapters
+  hold only `Features/{Feature}/Repositories` and register nothing. PORTIA204 also reports
+  projectors, reactors, and bootstrap handlers declared in Host or Shared projects.
+  [Project structure](docs/project-structure.md)
+- PORTIA112 reports a projector, reactor, or handler that depends on a concrete projection store
+  instead of an application port. PORTIA100 exempts only projection-contract interfaces, and
+  PORTIA110 no longer allows `IProjectionCheckpointStore` by default.
+- Rename `CassieProjectionRepository` to `CassieProjectionStore` and
+  `ICassieVersionedProjectionRepository` to `ICassieVersionedProjectionStore`. Register versioned
+  stores with `AddCassieProjectionStore<TPort, TStore>()`; the single-schema overload is removed.
+  [Cassie composition](docs/cassie-projections.md#composition)
+- Compose providers through one naming rule. `UseFitzClient` becomes `AddFitz(FitzClient)`,
+  `AddAwsSecretsManager(client)` becomes `AddAwsSecrets(builder => builder.UseClient(client))`,
+  `AddTwilioSms` requires its configuration, and `IPortiaComponentRegistration` uses
+  `AddRequestAuthorizer` and `AddRequestGuard`. Builder extension classes are named
+  `{Provider}PortiaBuilderExtensions`. `AddPortiaEvent` and the manual `AddPortia*Runner`
+  registrations are internal.
 
 ## 0.21.2
 

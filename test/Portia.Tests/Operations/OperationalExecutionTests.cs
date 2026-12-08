@@ -304,9 +304,10 @@ public sealed partial class OperationalExecutionTests
         return session;
     }
 
-    static EffectReactor Reactor(IProjectionCheckpointStore checkpoints, Effects effects)
+    internal static Reactor Reactor(IProjectionCheckpointStore checkpoints, Effects effects)
     {
-        var reactor = new EffectReactor(checkpoints, effects);
+        var reactor = TestProcessors.Reactor(new EffectReactor(effects), checkpoints, Target.Identity.Pattern,
+            Target.Processor);
         reactor.BindWorkload(new WorkloadIdentity(Target.Processor), Target.Processor);
         return reactor;
     }
@@ -339,22 +340,26 @@ public sealed partial class OperationalExecutionTests
         internal Func<IReactorContext<ValueChanged>, Task>? During { get; init; }
     }
 
-    internal sealed partial class EffectReactor(IProjectionCheckpointStore checkpoints, Effects effects)
-        : BatchReactor(checkpoints, Target.Identity.Pattern), IReactorHandler<ValueChanged>
+    // A batch reactor: one durable attempt covers every event in the committed batch.
+    internal sealed class EffectReactor(Effects effects) : IBatchReactorHandler<ValueChanged>
     {
-        public async ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
+        public async ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<ValueChanged>> contexts, CancellationToken ct)
         {
-            effects.Before?.Invoke();
+            foreach (var context in contexts)
+            {
+                effects.Before?.Invoke();
 
-            if (effects.During is { } during)
-                await during(context);
+                if (effects.During is { } during)
+                    await during(context);
 
-            effects.Executions.Add(context.ExecutionId);
+                effects.Executions.Add(context.ExecutionId);
 
-            if (effects.Fail && context.Trigger.Value == 2)
-                return Result.Failure(new RequestError(RequestErrorKind.Validation, "private failure"));
+                if (effects.Fail && context.Trigger.Value == 2)
+                    return Result.Failure(new RequestError(RequestErrorKind.Validation, "private failure"));
 
-            _ = effects.Ids.Add(context.CreateEffectId("effect"));
+                _ = effects.Ids.Add(context.CreateEffectId("effect"));
+            }
+
             return Result.Success;
         }
     }

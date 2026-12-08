@@ -12,6 +12,12 @@
     <InternalsVisibleTo Include="Portia.Mcp"/>
     <InternalsVisibleTo Include="Portia.Testing"/>
     <InternalsVisibleTo Include="Portia.Tests"/>
+    <InternalsVisibleTo Include="Portia.Core.Tests"/>
+    <InternalsVisibleTo Include="Portia.Fitz.Tests"/>
+    <InternalsVisibleTo Include="Portia.Cassie.Tests"/>
+    <InternalsVisibleTo Include="Portia.OpenTelemetry.Tests"/>
     <InternalsVisibleTo Include="Portia.Benchmarks"/>
+    <InternalsVisibleTo Include="Portia.Core.Support"/>
+    <InternalsVisibleTo Include="Portia.Testing.Tests"/>
   </ItemGroup>
 </Project>

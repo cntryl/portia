@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>false</IsTestProject>
+    <!-- Shared fixtures are public so test assemblies can use them; they are not a documented API surface. -->
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Cntryl.Fitz.Core"/>
+    <PackageReference Include="Cntryl.Fitz.Extensions"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Portia.Fitz/Portia.Fitz.csproj"/>
+  </ItemGroup>
+</Project>

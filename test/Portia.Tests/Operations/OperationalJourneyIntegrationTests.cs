@@ -1,8 +1,8 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
-using AccountProjector = Cntryl.Portia.CassieProjectionIntegrationTests.AccountProjector;
-using AccountRepository = Cntryl.Portia.CassieProjectionIntegrationTests.AccountRepository;
-using Database = Cntryl.Portia.CassieProjectionIntegrationTests.Database;
+using AccountProjector = Cntryl.Portia.CassieAccountFixtures.AccountProjector;
+using AccountRepository = Cntryl.Portia.CassieAccountFixtures.AccountRepository;
+using Database = Cntryl.Portia.CassieAccountFixtures.Database;
 
 namespace Cntryl.Portia;
 
@@ -124,12 +124,12 @@ public sealed partial class OperationalJourneyIntegrationTests(FitzBrokerFixture
         services.AddSingleton(control);
         services.AddSingleton<IOperationalAuthorizer, TestOperationalAuthorizer>();
         services.AddSingleton<IConfiguration>(TestOperationalAuthorizer.Configuration());
-        services.AddPortia().UseFitzClient(client, fitz => fitz.DisableRequestWorkers()
+        services.AddPortia().AddFitz(client, fitz => fitz.DisableRequestWorkers()
                 .UseFleet(new FleetRunOptions
                 { MembershipSelector = $"lease://{control.Pattern.Realm}/portia-members/*" }).UseOperations(route))
-            .AddReactor<JourneyReactor>("journey", WorkloadScope.Global,
+            .AddReactor<JourneyReactor>("journey", control.Pattern,
                 options => options.PollInterval = TimeSpan.FromMilliseconds(10))
-            .AddReactor<IndependentReactor>("independent", WorkloadScope.Global,
+            .AddReactor<IndependentReactor>("independent", control.Pattern,
                 options => options.PollInterval = TimeSpan.FromMilliseconds(10))
             .AddWorkers();
         return services;
@@ -167,13 +167,23 @@ public sealed partial class OperationalJourneyIntegrationTests(FitzBrokerFixture
             new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    internal sealed partial class JourneyReactor(
-        IProjectionCheckpointStore checkpoints,
-        IEventStore events,
-        JourneyControl control)
-        : BatchReactor(checkpoints, control.Pattern), IReactorHandler<ValueChanged>
+    // A batch reactor: one durable attempt covers every event in the committed batch.
+    internal sealed class JourneyReactor(IEventStore events, JourneyControl control) : IBatchReactorHandler<ValueChanged>
     {
-        public async ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
+        public async ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<ValueChanged>> contexts, CancellationToken ct)
+        {
+            foreach (var context in contexts)
+            {
+                var result = await ReactAsync(context, ct);
+
+                if (!result.IsSuccess)
+                    return result;
+            }
+
+            return Result.Success;
+        }
+
+        async ValueTask<Result> ReactAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
         {
             Interlocked.Increment(ref control.Invocations);
 
@@ -207,8 +217,7 @@ public sealed partial class OperationalJourneyIntegrationTests(FitzBrokerFixture
         }
     }
 
-    internal sealed partial class IndependentReactor(IProjectionCheckpointStore checkpoints, JourneyControl control)
-        : Reactor(checkpoints, control.Pattern), IReactorHandler<ValueChanged>
+    internal sealed class IndependentReactor(JourneyControl control) : IReactorHandler<ValueChanged>
     {
         public ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
         {

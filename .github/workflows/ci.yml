@@ -200,16 +200,16 @@ jobs:
       - name: Build Accounts and run its Docker-free tests
         run: |
           dotnet build example/Account.slnx --configuration Release
-          dotnet test --project example/test/Portia.Accounts.Core.Tests/Portia.Accounts.Core.Tests.csproj \
+          dotnet test --project example/test/Acme.Accounts.Core.Tests/Acme.Accounts.Core.Tests.csproj \
             --configuration Release --no-build
 
-  integration:
+  # Each integration area runs in its own job with only the services it needs, so test modules
+  # never share a broker or database across jobs. compose.yaml remains the local-run equivalent.
+  integration_storage:
     if: github.event_name != 'workflow_dispatch' || inputs.accounts_baseline == ''
-    name: Integration
+    name: Integration (storage)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-
-    # Integration images and settings match compose.yaml, which remains the local-run equivalent.
+    timeout-minutes: 20
     services:
       sqrzl:
         image: ${{ vars.SQRZL_TEST_IMAGE || 'ghcr.io/sqrzl/sqrzl:latest' }}
@@ -225,8 +225,35 @@ jobs:
         ports:
           - 127.0.0.1:9000:9000
         options: --init --security-opt no-new-privileges:true
+    env:
+      PORTIA_S3_TEST_ENDPOINT: http://127.0.0.1:9000
+    steps:
+      - &checkout
+        name: Check out repository
+        uses: actions/checkout@v7
+      - &setup_dotnet
+        name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Wait for services
+        run: >-
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors
+          --max-time 2 --output /dev/null http://127.0.0.1:9000/healthz
+      - name: Test storage and communications against the S3-compatible emulator
+        run: |
+          for project in Portia.Storage.Tests Portia.Communications.Tests; do
+            dotnet test --project "test/$project/$project.csproj" --configuration Release \
+              --filter-trait "Category=StorageIntegration"
+          done
 
-      fitz:
+  integration_broker:
+    if: github.event_name != 'workflow_dispatch' || inputs.accounts_baseline == ''
+    name: Integration (Fitz broker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      fitz: &fitz_service
         image: ${{ vars.FITZ_TEST_IMAGE || 'ghcr.io/cntryl/fitz:latest' }}
         credentials:
           username: ${{ github.actor }}
@@ -245,8 +272,35 @@ jobs:
           --read-only
           --tmpfs /tmp/fitz:rw,noexec,nosuid,size=64m,mode=1777
           --security-opt no-new-privileges:true
+    env:
+      FITZ_TEST_ENDPOINT: ws://127.0.0.1:4090/ws
+    steps:
+      - *checkout
+      - *setup_dotnet
+      - name: Wait for services
+        run: >-
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors
+          --max-time 2 --output /dev/null http://127.0.0.1:4090/readyz
+      - &ghcr_login
+        name: Authenticate test container pulls
+        shell: bash
+        run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      # The projects share one broker, so they run one after another.
+      - name: Test against the Fitz broker
+        run: |
+          for project in Portia.Fitz.Tests Portia.Consumer.Tests Portia.Tests; do
+            dotnet test --project "test/$project/$project.csproj" --configuration Release \
+              --filter-trait "Category=BrokerIntegration"
+          done
 
-      cassie:
+  integration_cassie:
+    if: github.event_name != 'workflow_dispatch' || inputs.accounts_baseline == ''
+    name: Integration (Cassie)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      fitz: *fitz_service
+      cassie: &cassie_service
         image: ${{ vars.CASSIE_TEST_IMAGE || 'ghcr.io/cntryl/cassie:latest' }}
         credentials:
           username: ${{ github.actor }}
@@ -259,77 +313,68 @@ jobs:
           - 127.0.0.1:5432:5432
           - 127.0.0.1:8080:8080
         options: --init --security-opt no-new-privileges:true
-
     env:
-      PORTIA_S3_TEST_ENDPOINT: http://127.0.0.1:9000
       FITZ_TEST_ENDPOINT: ws://127.0.0.1:4090/ws
       CASSIE_TEST_CONNECTION_STRING: Host=127.0.0.1;Port=5432;Database=postgres;Username=root;Password=portia-cassie-test;SSL Mode=Disable;Timeout=15
-
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-
-      - name: Set up .NET
-        uses: actions/setup-dotnet@v6
-        with:
-          global-json-file: global.json
-
-      - name: Restore packages
-        run: dotnet restore Portia.slnx
-
-      - name: Build solution
-        run: dotnet build Portia.slnx --configuration Release --no-restore
-
-      # Service containers start without a health check, so wait for each endpoint before testing.
-      - name: Wait for integration services
+      - *checkout
+      - *setup_dotnet
+      - name: Wait for services
         run: |
-          for url in http://127.0.0.1:9000/healthz http://127.0.0.1:4090/readyz http://127.0.0.1:8080/readyz; do
+          for url in http://127.0.0.1:4090/readyz http://127.0.0.1:8080/readyz; do
             curl --fail --silent --show-error --retry 30 --retry-delay 1 \
               --retry-connrefused --retry-all-errors --max-time 2 --output /dev/null "$url"
           done
-
-      - name: Authenticate test container pulls
-        shell: bash
-        run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-
-      - name: Test S3 storage integration
-        run: >-
-          dotnet test --project test/Portia.Tests/Portia.Tests.csproj
-          --configuration Release
-          --no-build
-          --filter-trait "Category=StorageIntegration"
-
-      - name: Test full broker integration
+      - *ghcr_login
+      - name: Test Cassie projections against Cassie and Fitz
         run: |
-          dotnet test --project test/Portia.Tests/Portia.Tests.csproj \
-            --configuration Release --no-build --filter-trait "Category=BrokerIntegration"
-          dotnet test --project test/Portia.Consumer.Tests/Portia.Consumer.Tests.csproj \
-            --configuration Release --no-build --filter-trait "Category=BrokerIntegration"
+          for project in Portia.Cassie.Tests Portia.Tests; do
+            dotnet test --project "test/$project/$project.csproj" --configuration Release \
+              --filter-trait "Category=CassieIntegration"
+          done
 
-      # These tests start and clean up their own isolated service containers.
-      - name: Test isolated services and operational crash durability
+  # These tests start and clean up their own isolated service containers.
+  integration_durability:
+    if: github.event_name != 'workflow_dispatch' || inputs.accounts_baseline == ''
+    name: Integration (durability)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *setup_dotnet
+      - *ghcr_login
+      - name: Test operational crash durability and the testing fixtures
+        run: |
+          for project in Portia.Tests Portia.Testing.Tests; do
+            dotnet test --project "test/$project/$project.csproj" --configuration Release \
+              --filter-trait "Category=DurabilityIntegration"
+          done
+
+  integration_accounts:
+    if: github.event_name != 'workflow_dispatch' || inputs.accounts_baseline == ''
+    name: Integration (Accounts sample)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      cassie: *cassie_service
+    env:
+      CASSIE_TEST_CONNECTION_STRING: Host=127.0.0.1;Port=5432;Database=postgres;Username=root;Password=portia-cassie-test;SSL Mode=Disable;Timeout=15
+    steps:
+      - *checkout
+      - *setup_dotnet
+      - name: Wait for services
         run: >-
-          dotnet test --project test/Portia.Tests/Portia.Tests.csproj
-          --configuration Release
-          --no-build
-          --filter-trait "Category=DurabilityIntegration"
-
-      - name: Test Accounts projection storage on Fitz
+          curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors
+          --max-time 2 --output /dev/null http://127.0.0.1:8080/readyz
+      - *ghcr_login
+      - name: Test Accounts projection storage
         run: >-
-          dotnet test --project example/test/Portia.Accounts.Integration.Tests/Portia.Accounts.Integration.Tests.csproj
+          dotnet test --project example/test/Acme.Accounts.Integration.Tests/Acme.Accounts.Integration.Tests.csproj
           --configuration Release
-
       - name: Run Accounts functional tests against the API and Worker
         run: >-
-          dotnet test --project example/test/Portia.Accounts.Functional.Tests/Portia.Accounts.Functional.Tests.csproj
+          dotnet test --project example/test/Acme.Accounts.Functional.Tests/Acme.Accounts.Functional.Tests.csproj
           --configuration Release
-
-      - name: Test Fitz Portia Cassie integration
-        run: >-
-          dotnet test --project test/Portia.Tests/Portia.Tests.csproj
-          --configuration Release
-          --no-build
-          --filter-trait "Category=CassieIntegration"
 
   packed_consumers:
     if: github.event_name != 'workflow_dispatch' || inputs.accounts_baseline == ''

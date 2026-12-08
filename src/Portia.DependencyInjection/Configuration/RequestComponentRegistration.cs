@@ -29,13 +29,13 @@ sealed class RequestComponentRegistration(AuthorizationStage stage = Authorizati
     ) =>
         Handlers.Add(new StreamRequestRegistration<TRequest, THandler, TResult>(permission) { StaticPermission = staticPermission });
 
-    void IPortiaComponentRegistration.AddAuthorizer<TRequest, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TAuthorizer>() =>
+    void IPortiaComponentRegistration.AddRequestAuthorizer<TRequest, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TAuthorizer>() =>
         Authorizers.Add(new RequestAuthorizerRegistration<TRequest, TAuthorizer>(stage));
 
     void IPortiaComponentRegistration.AddPermissionAuthorizer<TRequest, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TAuthorizer>() =>
         Authorizers.Add(new RequestPermissionAuthorizerRegistration<TRequest, TAuthorizer>(stage));
 
-    void IPortiaComponentRegistration.AddGuard<TRequest, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TGuard>() =>
+    void IPortiaComponentRegistration.AddRequestGuard<TRequest, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TGuard>() =>
         Guards.Add(new RequestGuardRegistration<TRequest, TGuard>());
 
     void IPortiaComponentRegistration.AddRequest(RequestTransportRegistration registration) => Requests.Add(registration);

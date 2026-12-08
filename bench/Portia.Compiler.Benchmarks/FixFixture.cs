@@ -10,7 +10,7 @@ namespace Cntryl.Portia.Compiler.Benchmarks;
 sealed class FixFixture : IDisposable
 {
     public static readonly string[] Names =
-        ["split", "rename", "namespace", "version", "partial", "reactor", "containers"];
+        ["split", "rename", "namespace", "version"];
 
     public AdhocWorkspace Workspace { get; } = new();
     public Document Document { get; private set; } = null!;
@@ -39,29 +39,16 @@ sealed class FixFixture : IDisposable
                 "namespace" => "namespace Old; public record Price(int Amount);",
                 "version" =>
                     "using Cntryl.Portia; namespace Bench.Core.Features.Work.Models; [Discriminator(\"work.price\")] public sealed record Price : DomainEvent;",
-                "partial" or "reactor" =>
-                    "using Cntryl.Portia; public sealed class Projection : Projector, IProjectorHandler<Changed> { public Projection() : base(null!, EventStreamPattern.ForPattern(\"events\")) { } public System.Threading.Tasks.ValueTask<Result> HandleAsync(IProjectorContext<Changed> context, System.Threading.CancellationToken ct) => System.Threading.Tasks.ValueTask.FromResult(Result.Success); } [Discriminator(\"bench.changed\", 1)] public sealed record Changed : DomainEvent;",
-                "containers" =>
-                    "using Cntryl.Portia; public class Outer { public sealed partial class Projection : Projector, IProjectorHandler<Changed> { public Projection() : base(null!, EventStreamPattern.ForPattern(\"events\")) { } public System.Threading.Tasks.ValueTask<Result> HandleAsync(IProjectorContext<Changed> context, System.Threading.CancellationToken ct) => System.Threading.Tasks.ValueTask.FromResult(Result.Success); } } [Discriminator(\"bench.changed\", 1)] public sealed record Changed : DomainEvent;",
                 _ => throw new ArgumentException("Unknown code fix: " + name, nameof(name))
             };
 
-            if (name == "reactor")
-            {
-                source = source.Replace("Projection", "Reaction", StringComparison.Ordinal)
-                    .Replace("Projector", "Reactor", StringComparison.Ordinal);
-            }
-
-            fixture.Provider = name is "partial" or "reactor" or "containers" ? new PartialProcessorCodeFixProvider()
-                : new ApplicationStructureCodeFixProvider();
+            fixture.Provider = new ApplicationStructureCodeFixProvider();
             fixture.ExpectedKey = name switch
             {
                 "split" => "Portia.MoveApplicationType",
                 "rename" => "Portia.RenameApplicationFile",
                 "namespace" => "Portia.SyncApplicationNamespace",
                 "version" => "Portia.ExplicitSchemaVersion",
-                "partial" or "reactor" => "Portia.MakeProcessorPartial",
-                "containers" => "Portia.MakeContainersPartial",
                 _ => throw new InvalidOperationException()
             };
             var project = fixture.Workspace.AddProject(ProjectInfo.Create(ProjectId.CreateNewId(),
@@ -142,17 +129,12 @@ sealed class FixFixture : IDisposable
             "rename" => "PORTIA201",
             "namespace" => "PORTIA202",
             "version" => "PORTIA210",
-            "partial" => "PORTIA002",
-            "reactor" => "PORTIA005",
-            "containers" => "PORTIA015",
             _ => throw new InvalidOperationException()
         };
-        var diagnostics = Name is "split" or "rename" or "namespace" or "version"
-            ? await compilation.WithAnalyzers(
+        var diagnostics = await compilation.WithAnalyzers(
                     [Name == "version" ? new ApplicationContractAnalyzer() : new ApplicationStructureAnalyzer()],
                     new AnalyzerOptions([], new FixtureOptions(Name == "version" ? "Common" : "Core")))
-                .GetAnalyzerDiagnosticsAsync(ct).ConfigureAwait(false)
-            : CompilerHost.Driver().RunGenerators(compilation, ct).GetRunResult().Diagnostics;
+                .GetAnalyzerDiagnosticsAsync(ct).ConfigureAwait(false);
         var mapped = new List<Diagnostic>();
 
         foreach (var diagnostic in diagnostics.Where(item => item.Id == expected))
@@ -207,9 +189,6 @@ sealed class FixFixture : IDisposable
             "namespace" => !text.Contains("Old.Price", StringComparison.Ordinal) &&
                            text.Contains("namespace Bench.Core.Features.Work.Models", StringComparison.Ordinal),
             "version" => text.Contains("\"work.price\", version: 1", StringComparison.Ordinal),
-            "partial" => text.Contains("partial class Projection", StringComparison.Ordinal),
-            "reactor" => text.Contains("partial class Reaction", StringComparison.Ordinal),
-            "containers" => text.Contains("partial class Outer", StringComparison.Ordinal),
             _ => false
         };
 
@@ -234,9 +213,7 @@ sealed class FixFixture : IDisposable
     {
         var targetCompilation =
             (await changed.GetProject(Document.Project.Id)!.GetCompilationAsync(ct).ConfigureAwait(false))!;
-        return Name is "partial" or "reactor" or "containers"
-            ? CompilerHost.Driver().RunGenerators(targetCompilation, ct).GetRunResult().Diagnostics
-            : await targetCompilation.WithAnalyzers(
+        return await targetCompilation.WithAnalyzers(
                     [Name == "version" ? new ApplicationContractAnalyzer() : new ApplicationStructureAnalyzer()],
                     new AnalyzerOptions([], new FixtureOptions(Name == "version" ? "Common" : "Core")))
                 .GetAnalyzerDiagnosticsAsync(ct).ConfigureAwait(false);

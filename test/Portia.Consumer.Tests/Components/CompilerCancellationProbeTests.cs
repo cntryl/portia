@@ -97,7 +97,7 @@ public sealed class CompilerCancellationProbeTests
     [Theory]
     [InlineData("generators", "body", "all")]
     [InlineData("analyzers", "full", "all")]
-    [InlineData("fixes", "compute", "partial")]
+    [InlineData("fixes", "compute", "split")]
     public async Task ShouldHonorCancellationGivenPreparedCompilerRequest(string kind, string stage, string component)
     {
         // Arrange

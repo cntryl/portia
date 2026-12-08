@@ -3,7 +3,7 @@
 Accounts enforces who can operate an account and what postings it accepts. The API can take a
 deposit with the worker stopped. When the worker returns, the query balance catches up from its last
 committed checkpoint. The API, worker, MCP host, and tests use the same rules and handlers in
-`Portia.Accounts.Core`. Follow the [developer journey](../docs/getting-started.md) to see
+`Acme.Accounts.Core`. Follow the [developer journey](../docs/getting-started.md) to see
 the rules and their tests before running the demo below.
 
 `Account` commits ownership once. `Transaction` commits one signed posting under a caller-supplied
@@ -14,12 +14,13 @@ The solution follows the [Portia application layout](../docs/project-structure.m
 
 | Project under `src/` | Responsibility |
 | --- | --- |
-| `Portia.Accounts.Common` | Account and transaction contracts and the balance read model. |
-| `Portia.Accounts.Core` | Ownership and posting rules, handlers, authorization, and the balance projector. |
-| `Portia.Accounts.Host` | Shared provider selection, repositories, startup wiring, and telemetry. |
-| `Portia.Accounts.Host.Api` | HTTP routes and authentication. |
-| `Portia.Accounts.Host.Mcp` | Authenticated MCP access to the existing balance query. |
-| `Portia.Accounts.Host.Worker` | Background projection and bootstrap execution. |
+| `Acme.Accounts.Common` | Account and transaction contracts and the balance read model. |
+| `Acme.Accounts.Core` | Ownership and posting rules, handlers, authorization, and the balance projector. |
+| `Acme.Accounts.Adapters.Cassie`, `.Fitz`, `.Postgres` | Provider repositories behind Core's `IAccountProjectionView` and projection ports. |
+| `Acme.Accounts.Host` | Shared provider selection, startup wiring, and telemetry. |
+| `Acme.Accounts.Host.Api` | HTTP routes and authentication. |
+| `Acme.Accounts.Host.Mcp` | Authenticated MCP access to the existing balance query. |
+| `Acme.Accounts.Host.Worker` | Background projection and bootstrap execution. |
 
 The projects under `test/` exercise Core rules, repository integrations, and the running hosts.
 The application enables Portia's structure analyzer. The revised ledger uses the `ledger` event
@@ -90,7 +91,7 @@ a caught-up balance for a new debit. It returns `503` when it cannot confirm fre
 when a caught-up balance shows insufficient funds. Two withdrawals can pass the same preflight
 and both commit. The projection then shows the negative balance. For a strict business requirement,
 such as reserving limited stock, the participant must commit its decision before the calling
-workflow resolves. [Withdrawal tests](test/Portia.Accounts.Core.Tests/TransactionFeatureTests.cs) ·
+workflow resolves. [Withdrawal tests](test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs) ·
 [Validation authority](../docs/validation-authority.md)
 
 The API enables its demo header authentication only in Development. Send both `X-Demo-Tenant` and
@@ -105,7 +106,7 @@ From the repository root, build the standalone Accounts solution and run the Doc
 
 ```sh
 dotnet build example/Account.slnx --configuration Release
-dotnet test --project example/test/Portia.Accounts.Core.Tests --configuration Release --no-build
+dotnet test --project example/test/Acme.Accounts.Core.Tests --configuration Release --no-build
 ```
 
 With Docker available, run the integration tests for Fitz tenant isolation and PostgreSQL rollback,
@@ -114,13 +115,13 @@ See the
 [testing pyramid](../docs/testing.md#the-testing-pyramid) for the requirements each suite covers.
 
 ```sh
-dotnet test --project example/test/Portia.Accounts.Integration.Tests --configuration Release --no-build
-dotnet test --project example/test/Portia.Accounts.Functional.Tests --configuration Release --no-build
+dotnet test --project example/test/Acme.Accounts.Integration.Tests --configuration Release --no-build
+dotnet test --project example/test/Acme.Accounts.Functional.Tests --configuration Release --no-build
 ```
 
 The HTTP tests use the API's demo credentials. They open an account before starting the Worker,
 then wait for the balance over HTTP. They cover worker restart, tenant authorization, and Cassie
-balance paging and withdrawal preflight. The focused [broker-free test](../test/Portia.Tests/Cassie/CassieProjectionReplayTests.cs)
+balance paging and withdrawal preflight. The focused [broker-free test](../test/Portia.Cassie.Tests/Cassie/CassieProjectionReplayTests.cs)
 uses a native Cassie repository with synthetic committed history.
 
 To exercise the same solution as a package consumer, pack Portia into the local feed and choose the
@@ -151,9 +152,9 @@ export Portia__Startup__Timeout=00:02:00
 Run one command per terminal after setting those variables.
 
 ```sh
-dotnet run --no-build -c Release --project example/src/Portia.Accounts.Host.Worker
-ASPNETCORE_URLS=http://127.0.0.1:5088 dotnet run --no-build -c Release --project example/src/Portia.Accounts.Host.Api
-ASPNETCORE_URLS=http://127.0.0.1:5089 dotnet run --no-build -c Release --project example/src/Portia.Accounts.Host.Mcp
+dotnet run --no-build -c Release --project example/src/Acme.Accounts.Host.Worker
+ASPNETCORE_URLS=http://127.0.0.1:5088 dotnet run --no-build -c Release --project example/src/Acme.Accounts.Host.Api
+ASPNETCORE_URLS=http://127.0.0.1:5089 dotnet run --no-build -c Release --project example/src/Acme.Accounts.Host.Mcp
 ```
 
 Use `/healthz` as the load balancer's readiness probe on both hosts. It returns `503` while
@@ -210,7 +211,7 @@ Fitz__Endpoint=ws://127.0.0.1:4090/ws \
 Fitz__ApplicationName=portia-accounts \
 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 \
 OTEL_EXPORTER_OTLP_PROTOCOL=grpc \
-dotnet run --project example/src/Portia.Accounts.Host.Worker \
+dotnet run --project example/src/Acme.Accounts.Host.Worker \
   --configuration Release
 ```
 
@@ -224,11 +225,11 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 \
 OTEL_EXPORTER_OTLP_PROTOCOL=grpc \
 ASPNETCORE_URLS=http://127.0.0.1:5088 \
 ASPNETCORE_ENVIRONMENT=Development \
-dotnet run --project example/src/Portia.Accounts.Host.Api \
+dotnet run --project example/src/Acme.Accounts.Host.Api \
   --configuration Release
 ```
 
-To try the MCP entry point, launch `example/src/Portia.Accounts.Host.Mcp` with the same tenant and
+To try the MCP entry point, launch `example/src/Acme.Accounts.Host.Mcp` with the same tenant and
 Fitz settings, set `ASPNETCORE_ENVIRONMENT=Development`, and choose a different local port. Connect
 an MCP client to `/mcp` with the same demo tenant and account headers. The `accounts.get_account`
 tool takes `tenant` and `account_id` and returns the projected balance after checking the caller's grant.

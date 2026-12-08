@@ -136,7 +136,7 @@ public sealed class SharedDeploymentTests
 
         _ = builder.Services.AddAccounts();
         _ = builder.Services.AddPortia()
-            .AddProjector<TenantFirstProjector>("first-projector", WorkloadScope.PerTenant)
+            .AddTestProjector<FirstProjector>("first-projector", FirstProjector.TenantSource)
             .AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")), fitz => fitz.UseFleet(
                 new FleetRunOptions { MembershipSelector = "lease://validation/tenants/*" }))
             .AddWorkers();
@@ -166,9 +166,9 @@ public sealed class SharedDeploymentTests
         _ = services.AddScoped<IQueuedRequestTerminalHandler, IgnoreTerminalRequest>();
         _ = services.AddAccounts();
         return services.AddPortia()
-            .AddProjector<FirstProjector>("first-projector", WorkloadScope.Global,
+            .AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source,
                 o => { o.PollInterval = TimeSpan.FromMilliseconds(10); })
-            .UseFitzClient(client, fitz =>
+            .AddFitz(client, fitz =>
             {
                 _ = fitz.UseFleet(new FleetRunOptions { MembershipSelector = $"lease://app-{first}/members/*" });
 

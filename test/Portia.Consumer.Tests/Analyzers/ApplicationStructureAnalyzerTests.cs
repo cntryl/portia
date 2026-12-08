@@ -410,7 +410,7 @@ public sealed class ApplicationStructureAnalyzerTests
         Assert.Equal("PORTIA203", diagnostic.Id);
         var message = diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
         Assert.Contains("Ports", message, StringComparison.Ordinal);
-        Assert.Contains("host adapters", message, StringComparison.Ordinal);
+        Assert.Contains("Adapters project", message, StringComparison.Ordinal);
         Assert.Contains("Repositories", message, StringComparison.Ordinal);
         Assert.Contains("with their owner", message, StringComparison.Ordinal);
     }
@@ -909,6 +909,7 @@ public sealed class ApplicationStructureAnalyzerTests
     [InlineData("Core")]
     [InlineData("Host")]
     [InlineData("Shared")]
+    [InlineData("Adapter")]
     public void ShouldAcceptExplicitPortiaProjectRoleGivenValidRole(string role)
     {
         // Arrange
@@ -1078,5 +1079,87 @@ public sealed class ApplicationStructureAnalyzerTests
 
         // Assert
         Assert.Empty(diagnostics);
+    }
+
+    [Fact]
+    public void ShouldAcceptRepositoryGivenAdapterProject()
+    {
+        // Arrange
+        var port = GeneratorCompilation.ReferenceNamed("Shop.Core",
+            "namespace Shop.Core.Features.Orders.Repositories { public interface IOrderRepository; }");
+        const string source = """
+                              namespace Shop.Adapters.Cassie.Features.Orders.Repositories;
+                              public sealed class CassieOrderRepository : Shop.Core.Features.Orders.Repositories.IOrderRepository;
+                              """;
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Adapters.Cassie",
+            new ApplicationStructureAnalyzer(),
+            [("Features/Orders/Repositories/CassieOrderRepository.cs", source)], references: [port]);
+
+        // Assert
+        Assert.DoesNotContain(diagnostics, item => item.Id is "PORTIA203" or "PORTIA204" or "PORTIA213");
+    }
+
+    [Theory]
+    [InlineData("Helpers/Helper.cs", "namespace Shop.Adapters.Cassie.Helpers; public static class Helper;", "PORTIA203")]
+    [InlineData("Features/Orders/Handlers/Helper.cs", "namespace Shop.Adapters.Cassie.Features.Orders.Handlers; public static class Helper;", "PORTIA203")]
+    [InlineData("Features/Orders/Execution/Helper.cs", "namespace Shop.Adapters.Cassie.Features.Orders.Execution; public static class Helper;", "PORTIA203")]
+    [InlineData("Features/Orders/Repositories/Helper.cs", "namespace Shop.Adapters.Cassie.Features.Orders.Repositories; public static class Helper;", "PORTIA204")]
+    public void ShouldReportMisplacedTypeGivenAdapterProject(string path, string source, string expected)
+    {
+        // Arrange
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Adapters.Cassie",
+            new ApplicationStructureAnalyzer(), [(path, source)]);
+
+        // Assert
+        _ = Assert.Single(diagnostics, item => item.Id == expected);
+    }
+
+    [Theory]
+    [InlineData("Shop.Host", "Handler")]
+    [InlineData("Shop.Shared", "Handler")]
+    [InlineData("Shop.Api", "Projector")]
+    [InlineData("Shop.Host", "Projector")]
+    [InlineData("Shop.Host", "Reactor")]
+    [InlineData("Shop.Worker", "Reactor")]
+    [InlineData("Shop.Host", "Bootstrap")]
+    [InlineData("Shop.Shared", "Bootstrap")]
+    [InlineData("Shop.Mcp", "Bootstrap")]
+    public void ShouldReportBusinessComponentGivenHostOrSharedProject(string project, string component)
+    {
+        // Arrange
+        var source = component switch
+        {
+            "Handler" => """
+                         using Cntryl.Portia;
+                         namespace Shop.Host;
+                         public interface Open : IRequestHandler<IRequest>;
+                         """,
+            "Projector" => """
+                           using Cntryl.Portia;
+                           namespace Shop.Host;
+                           public interface Open : IProjectorHandler<DomainEvent>;
+                           """,
+            "Reactor" => """
+                         using Cntryl.Portia;
+                         namespace Shop.Host;
+                         public interface Open : IReactorHandler<DomainEvent>;
+                         """,
+            _ => """
+                 using Cntryl.Portia;
+                 namespace Shop.Host;
+                 public interface Open : IBootstrapHandler;
+                 """
+        };
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze(project, new ApplicationStructureAnalyzer(),
+            [("Open.cs", source.Replace("namespace Shop.Host;", $"namespace {project};", StringComparison.Ordinal))]);
+
+        // Assert
+        _ = Assert.Single(diagnostics, item => item.Id == "PORTIA204");
     }
 }

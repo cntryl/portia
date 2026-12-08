@@ -87,7 +87,7 @@ public sealed class StartupValidationTests
 
         // Act
         var error = Record.Exception(() =>
-            services.AddPortia().AddProjector<FirstProjector>("first-projector", WorkloadScope.Global,
+            services.AddPortia().AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source,
                 o => o.Processing = new ProjectionRunOptions { MaxBatchSize = batchSize, RebuildId = rebuildId }));
 
         // Assert
@@ -105,10 +105,10 @@ public sealed class StartupValidationTests
 
         // Act
         var reactorError = Record.Exception(() =>
-            services.AddPortia().AddReactor<FirstReactor>("first-reactor", WorkloadScope.Global,
+            services.AddPortia().AddReactor<FirstReactor>("first-reactor", FirstReactor.Source,
                 o => o.PollInterval = TimeSpan.FromMilliseconds(milliseconds)));
         var projectorError = Record.Exception(() =>
-            services.AddPortia().AddProjector<FirstProjector>("first-projector", WorkloadScope.Global,
+            services.AddPortia().AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source,
                 o => o.PollInterval = TimeSpan.FromMilliseconds(milliseconds)));
 
         // Assert
@@ -127,7 +127,7 @@ public sealed class StartupValidationTests
 
         // Act
         var error = Record.Exception(() => services.AddPortia()
-            .AddProjector<FirstProjector>("first-projector", WorkloadScope.Global,
+            .AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source,
                 options => options.FailureAttemptLimit = attempts));
 
         // Assert
@@ -143,7 +143,7 @@ public sealed class StartupValidationTests
 
         // Act
         var error = Record.Exception(() => services.AddPortia()
-            .AddProjector<FirstProjector>("first-projector", WorkloadScope.Global,
+            .AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source,
                 options => options.MaximumFailureDelay = TimeSpan.Zero));
 
         // Assert
@@ -159,7 +159,7 @@ public sealed class StartupValidationTests
 
         // Act
         var error = Record.Exception(() =>
-            services.AddPortia().AddReactor<FirstReactor>("first-reactor", WorkloadScope.Global,
+            services.AddPortia().AddReactor<FirstReactor>("first-reactor", FirstReactor.Source,
                 o => o.Processing = new ProjectionRunOptions { RebuildId = "repair" }));
 
         // Assert

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Claims;
@@ -34,10 +35,10 @@ static partial class Program
         builder.Services.AddSingleton<IEventStore>(events);
         builder.Services.AddSingleton(new Control(mode, signal));
         builder.Services.AddSingleton<IOperationalAuthorizer, Policy>();
-        builder.Services.AddPortia().UseFitzClient(client, fitz => fitz.DisableRequestWorkers()
+        builder.Services.AddPortia().AddFitz(client, fitz => fitz.DisableRequestWorkers()
                 .UseFleet(new FleetRunOptions { MembershipSelector = "lease://qualification/portia-members/*" })
                 .UseOperations(Route))
-            .AddReactor<DurabilityReactor>(Target.Processor, WorkloadScope.Global,
+            .AddReactor<DurabilityReactor>(Target.Processor, Pattern,
                 options => options.PollInterval = TimeSpan.FromMilliseconds(20)).AddWorkers();
         using var host = builder.Build();
         var operations = host.Services.GetRequiredService<IPortiaOperations>();
@@ -114,13 +115,23 @@ static partial class Program
     [Discriminator("portia.durability.changed")]
     internal sealed record Changed(int Value) : DomainEvent;
 
-    internal sealed partial class DurabilityReactor(
-        IProjectionCheckpointStore checkpoints,
-        IEventStore events,
-        Control control)
-        : BatchReactor(checkpoints, Program.Pattern), IReactorHandler<Changed>
+    // A batch reactor: one durable attempt covers every event in the committed batch.
+    internal sealed class DurabilityReactor(IEventStore events, Control control) : IBatchReactorHandler<Changed>
     {
-        public async ValueTask<Result> HandleAsync(IReactorContext<Changed> context, CancellationToken ct)
+        public async ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<Changed>> contexts, CancellationToken ct)
+        {
+            foreach (var context in contexts)
+            {
+                var result = await ReactAsync(context, ct);
+
+                if (!result.IsSuccess)
+                    return result;
+            }
+
+            return Result.Success;
+        }
+
+        async ValueTask<Result> ReactAsync(IReactorContext<Changed> context, CancellationToken ct)
         {
             if (control.Mode == "blocked" && context.Trigger.Value == 2)
                 return Result.Failure(RequestError.Validation("qualification failure"));

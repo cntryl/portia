@@ -18,7 +18,7 @@ public sealed class RequestTransportMarkerTests
         // Arrange
         var implementation = new FakeRemoteRequestSender();
         IRemoteRequestSender sender = implementation;
-        var request = new RequestIdentityTests.IdentifiedCommand(Uuid.CreateVersion4());
+        var request = new IdentifiedCommand(Uuid.CreateVersion4());
 
         // Act
         var exception = await Record.ExceptionAsync(async () =>
@@ -38,19 +38,19 @@ public sealed class RequestTransportMarkerTests
         var queue = new FakeRequestQueuePublisher();
         var notice = new FakeNoticeRequestSender();
         var scheduler = new FakeRequestScheduler();
-        var request = new RequestIdentityTests.IdentifiedCommand(Uuid.CreateVersion4());
+        var request = new IdentifiedCommand(Uuid.CreateVersion4());
         var route = new RequestRouteValues();
-        var query = new RequestIdentityTests.IdentifiedQuery(Uuid.CreateVersion4());
+        var query = new IdentifiedQuery(Uuid.CreateVersion4());
 
         // Act
         _ = await ((IRemoteRequestSender)remote).SendAsync(request, route, null, TestContext.Current.CancellationToken);
         var sendId = remote.LastMetadata!.RequestId;
         _ = await ((IRemoteRequestSender)remote).SendWithOutcomeAsync(request, route, null, TestContext.Current.CancellationToken);
         var sendWithOutcomeId = remote.LastMetadata!.RequestId;
-        _ = await ((IRemoteRequestSender)remote).SendAsync<RequestIdentityTests.IdentifiedQuery, Uuid>(query, route,
+        _ = await ((IRemoteRequestSender)remote).SendAsync<IdentifiedQuery, Uuid>(query, route,
             null, TestContext.Current.CancellationToken);
         var queryId = remote.LastMetadata!.RequestId;
-        _ = await ((IRemoteRequestSender)remote).SendWithOutcomeAsync<RequestIdentityTests.IdentifiedQuery, Uuid>(query,
+        _ = await ((IRemoteRequestSender)remote).SendWithOutcomeAsync<IdentifiedQuery, Uuid>(query,
             route, null, TestContext.Current.CancellationToken);
         var queryWithOutcomeId = remote.LastMetadata!.RequestId;
         await ((IRequestQueuePublisher)queue).EnqueueAsync(request, route, null, TestContext.Current.CancellationToken);

@@ -1,1 +1,5 @@
 #nullable enable
+*REMOVED*Cntryl.Portia.PortiaMcpHttpApplicationExtensions
+*REMOVED*static Cntryl.Portia.PortiaMcpHttpApplicationExtensions.AddMcpHttp(this Cntryl.Portia.PortiaBuilder! application, System.Action<ModelContextProtocol.AspNetCore.HttpServerTransportOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.McpHttpPortiaBuilderExtensions
+static Cntryl.Portia.McpHttpPortiaBuilderExtensions.AddMcpHttp(this Cntryl.Portia.PortiaBuilder! application, System.Action<ModelContextProtocol.AspNetCore.HttpServerTransportOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!

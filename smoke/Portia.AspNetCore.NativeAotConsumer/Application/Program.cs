@@ -22,7 +22,8 @@ var smokeStore = new SmokeProjectionStore();
 void AddSmokeProjection(PortiaBuilder portia)
 {
     _ = portia.Services.AddSingleton(smokeStore);
-    _ = portia.AddProjector<SmokeProjector, SmokeProjectionStore>("SmokeProjector", source);
+    _ = portia.AddProjectionStore<ISmokeProjection, SmokeProjectionStore>("SmokeProjector")
+        .AddProjector<SmokeProjector>("SmokeProjector", source);
 }
 
 var builder = WebApplication.CreateSlimBuilder(args);
@@ -87,15 +88,12 @@ if (await labels.GetAsync("CA") != "label:CA")
 
 using (var scope = app.Services.CreateScope())
 {
-    var registration = scope.ServiceProvider.GetRequiredService<ProjectorRegistration>();
-    var projector = registration.Resolve(scope.ServiceProvider);
-
-    if (registration.ProjectorType != typeof(SmokeProjector) || projector.Name != "SmokeProjector")
-        throw new InvalidOperationException("Native projector registration lost its application type or name.");
+    if (scope.ServiceProvider.GetService<SmokeProjector>() is null)
+        throw new InvalidOperationException("Native projector registration lost its application type.");
 
     await scenario.RunAsync<SmokeProjector>(AddSmokeProjection);
 
-    var checkpoint = await smokeStore.LoadCheckpointAsync(new CheckpointIdentity(projector.Name, source));
+    var checkpoint = await smokeStore.LoadCheckpointAsync(new CheckpointIdentity("SmokeProjector", source));
 
     if (smokeStore.Events != "OC" || checkpoint == ProjectionCheckpoint.Start)
         throw new InvalidOperationException("The native projector did not commit the ordered events and checkpoint.");
@@ -744,7 +742,12 @@ sealed class SmokeBindingHandler : IRequestHandler<SmokeBinding, string>
         ValueTask.FromResult(Result<string>.Success($"{context.Request.A},{context.Request.B}"));
 }
 
-sealed class SmokeProjectionStore : InMemoryProjectionStore
+interface ISmokeProjection
+{
+    void Append(string marker);
+}
+
+sealed class SmokeProjectionStore : InMemoryProjectionStore, ISmokeProjection
 {
     public string Events { get; private set; } = "";
 
@@ -755,7 +758,7 @@ sealed class SmokeProjectionStore : InMemoryProjectionStore
     }
 }
 
-sealed class SmokeProjector(SmokeProjectionStore store)
+sealed class SmokeProjector(ISmokeProjection store)
     : IProjectorHandler<SmokeCatalogChanged>, IProjectorHandler<SmokeCatalogConfirmed>
 {
     public ValueTask<Result> HandleAsync(IProjectorContext<SmokeCatalogChanged> context, CancellationToken ct)

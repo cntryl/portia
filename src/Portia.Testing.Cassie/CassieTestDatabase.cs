@@ -18,21 +18,21 @@ public sealed class CassieTestDatabase : IAsyncDisposable
     public string ConnectionString { get; }
 
     /// <summary>Commits test rows through a registered projection repository without advancing source progress.</summary>
-    /// <typeparam name="TRepository">The repository registered in the test application.</typeparam>
+    /// <typeparam name="TStore">The repository registered in the test application.</typeparam>
     /// <param name="identity">The projection scope and generation the test will query.</param>
     /// <param name="write">The repository operations to run within one batch.</param>
     /// <param name="ct">Cancels the write.</param>
-    public async ValueTask WriteProjectionAsync<TRepository>(
+    public async ValueTask WriteProjectionAsync<TStore>(
         CheckpointIdentity identity,
-        Func<TRepository, CancellationToken, ValueTask> write,
+        Func<TStore, CancellationToken, ValueTask> write,
         CancellationToken ct = default
     )
-        where TRepository : CassieProjectionRepository
+        where TStore : CassieProjectionStore
     {
         ArgumentNullException.ThrowIfNull(identity);
         ArgumentNullException.ThrowIfNull(write);
         await using var scope = Application.Services.CreateAsyncScope();
-        var repository = scope.ServiceProvider.GetRequiredService<TRepository>();
+        var repository = scope.ServiceProvider.GetRequiredService<TStore>();
         var checkpoint = await repository.LoadCheckpointAsync(identity, ct).ConfigureAwait(false);
         await using var batch = await ((IProjectionStore)repository)
             .BeginAsync(new ProjectionBatchContext(identity, checkpoint), ct).ConfigureAwait(false);

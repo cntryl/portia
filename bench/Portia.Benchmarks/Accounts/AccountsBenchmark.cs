@@ -6,11 +6,11 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Acme.Accounts.Core.Features.Accounts.Repositories;
+using Acme.Accounts.Host.Api;
+using Acme.Accounts.Host.Worker;
 using Cntryl.Portia.Testing;
 using Microsoft.Extensions.DependencyInjection;
-using Portia.Accounts.Core.Features.Accounts.Repositories;
-using Portia.Accounts.Host.Api;
-using Portia.Accounts.Host.Worker;
 
 namespace Cntryl.Portia;
 

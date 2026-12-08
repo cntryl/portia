@@ -1,1 +1,16 @@
 #nullable enable
+*REMOVED*Cntryl.Portia.ProjectorRegistration
+*REMOVED*Cntryl.Portia.ProjectorRegistration.ProjectorType.get -> System.Type!
+*REMOVED*Cntryl.Portia.ProjectorRegistration.Resolve(System.IServiceProvider! services) -> Cntryl.Portia.Projector!
+*REMOVED*Cntryl.Portia.ProjectorRunner
+*REMOVED*Cntryl.Portia.ProjectorRunner.ProjectorRunner(Cntryl.Portia.IDomainEventReader! reader) -> void
+*REMOVED*Cntryl.Portia.ProjectorRunner.RunAsync(Cntryl.Portia.Projector! projector, Cntryl.Portia.ProjectionCheckpoint checkpoint, Cntryl.Portia.ProjectionRunOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ProjectionCheckpoint>
+*REMOVED*Cntryl.Portia.ReactorRegistration
+*REMOVED*Cntryl.Portia.ReactorRegistration.ReactorType.get -> System.Type!
+*REMOVED*Cntryl.Portia.ReactorRegistration.Resolve(System.IServiceProvider! services) -> Cntryl.Portia.Reactor!
+*REMOVED*Cntryl.Portia.ReactorRunner
+*REMOVED*Cntryl.Portia.ReactorRunner.ReactorRunner(Cntryl.Portia.IDomainEventReader! reader, Cntryl.Portia.IReactorPrincipalProvider? principals = null, System.TimeProvider? timeProvider = null) -> void
+*REMOVED*Cntryl.Portia.ReactorRunner.RunAsync(Cntryl.Portia.Reactor! reactor, Cntryl.Portia.ProjectionCheckpoint checkpoint, int maxBatchSize = 512, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ProjectionCheckpoint>
+*REMOVED*Cntryl.Portia.ReactorRunner.RunPassAsync(Cntryl.Portia.Reactor! reactor, Cntryl.Portia.ProjectionCheckpoint checkpoint, Cntryl.Portia.ProjectionRunOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ProjectionCheckpoint>
+*REMOVED*static Cntryl.Portia.ProjectorRegistration.Create<TProjector>() -> Cntryl.Portia.ProjectorRegistration!
+*REMOVED*static Cntryl.Portia.ReactorRegistration.Create<TReactor>() -> Cntryl.Portia.ReactorRegistration!

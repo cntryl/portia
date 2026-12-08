@@ -24,11 +24,12 @@ public sealed class ProcessorStatusHostingTests
         _ = services.AddSingleton<IDomainEventReader>(source);
         _ = services.AddSingleton(control);
         _ = services.AddSingleton<StatusHostingStore>();
+        _ = services.AddSingleton<IProjectionCheckpointStore>(sp => sp.GetRequiredService<StatusHostingStore>());
         _ = services.AddSingleton<IProcessorStatusRpcRegistrar>(endpoints);
         _ = services.AddPortia().UseSingleProcessWorkloads()
-            .AddProjector<StatusHostingProjector>("projector", WorkloadScope.Global,
+            .AddTestProjector<StatusHostingProjector, StatusHostingStore>("projector", StatusHostingProjector.Source,
                 options => options.PollInterval = TimeSpan.FromMilliseconds(10))
-            .AddReactor<StatusHostingReactor>("reactor", WorkloadScope.Global,
+            .AddReactor<StatusHostingReactor>("reactor", StatusHostingReactor.Source,
                 options => options.PollInterval = TimeSpan.FromMilliseconds(10))
             .AddWorkers();
         await using var provider = services.BuildServiceProvider();
@@ -92,34 +93,30 @@ public sealed class ProcessorStatusHostingTests
         Assert.Equal(1, Volatile.Read(ref validations));
     }
 
-    sealed class StatusHostingControl
+    internal sealed class StatusHostingControl
     {
         internal TaskCompletionSource Projected { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Reacted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    sealed class StatusHostingProjector(StatusHostingStore store, StatusHostingControl control)
-        : Projector(store, EventStreamPattern.ForPattern("status-hosting", "source"))
+    internal sealed class StatusHostingProjector(StatusHostingControl control, IProjectionStore store) : IProjectorHandler<ValueChanged>
     {
-        protected override ValueTask<Result> ProjectEventAsync(
-            DomainEventRecord record,
-            IProjectorContext context,
-            CancellationToken ct
-        )
+        readonly IProjectionStore _store = store ?? throw new ArgumentNullException(nameof(store));
+
+        public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("status-hosting", "source");
+
+        public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)
         {
             control.Projected.TrySetResult();
             return ValueTask.FromResult(Result.Success);
         }
     }
 
-    sealed class StatusHostingReactor(StatusHostingStore store, StatusHostingControl control)
-        : Reactor(store, EventStreamPattern.ForPattern("status-hosting", "source"))
+    internal sealed class StatusHostingReactor(StatusHostingControl control) : IReactorHandler<ValueChanged>
     {
-        protected override ValueTask<Result> ReactToEventAsync(
-            DomainEventRecord record,
-            IExecutionContext context,
-            CancellationToken ct
-        )
+        public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("status-hosting", "source");
+
+        public ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
         {
             control.Reacted.TrySetResult();
             return ValueTask.FromResult(Result.Success);

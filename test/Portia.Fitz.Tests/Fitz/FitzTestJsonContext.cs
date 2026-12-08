@@ -1,0 +1,19 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Cntryl.Portia;
+
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web, PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
+[JsonSerializable(typeof(TeamCreated))]
+[JsonSerializable(typeof(TeamRenamed))]
+[JsonSerializable(typeof(FitzOutboundCallableRequest))]
+[JsonSerializable(typeof(FitzOutboundOnlyRequest))]
+sealed partial class FitzTestJsonContext : JsonSerializerContext;
+
+/// <summary>Adds this assembly's generated metadata to the shared <see cref="TestJson" /> helpers.</summary>
+static class FitzTestJsonContextRegistration
+{
+    [ModuleInitializer]
+    internal static void Register() => TestJson.Register(FitzTestJsonContext.Default);
+}

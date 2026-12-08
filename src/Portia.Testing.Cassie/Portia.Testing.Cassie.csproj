@@ -12,6 +12,6 @@
   <ItemGroup>
     <Compile Include="../Shared/Testing/ManagedTestContainer.cs" Link="Infrastructure/ManagedTestContainer.cs"/>
     <Compile Include="../Shared/Testing/TestPortForwarder.cs" Link="Infrastructure/TestPortForwarder.cs"/>
-    <InternalsVisibleTo Include="Portia.Tests"/>
+    <InternalsVisibleTo Include="Portia.Testing.Tests"/>
   </ItemGroup>
 </Project>

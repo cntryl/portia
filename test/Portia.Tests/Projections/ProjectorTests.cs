@@ -14,7 +14,7 @@ public sealed class ProjectorTests
     public async Task ShouldDispatchHandlersGivenSameProjection()
     {
         // Arrange
-        var projector = new TestProjector(new RecordingProjectionTarget());
+        var projector = TestProcessors.CreateTestProjector(new RecordingProjectionTarget());
         var projection = ((ITestProjectionRepository)projector.Store).Projection;
         var stream = new EventStreamAddress("test", "projectors", "one");
         var first = Committed(new ValueChanged(40), 1);
@@ -49,7 +49,7 @@ public sealed class ProjectorTests
             Committed(new ValueIncremented(1), id, 3)
         ], TestContext.Current.CancellationToken);
         var target = new RecordingProjectionTarget();
-        var projector = new TestProjector(target);
+        var projector = TestProcessors.CreateTestProjector(target);
         var runner = new ProjectorRunner(store);
 
         // Act
@@ -79,7 +79,7 @@ public sealed class ProjectorTests
             Committed(new ValueIncremented(1), id, 3)
         ], TestContext.Current.CancellationToken);
         var target = new RecordingProjectionTarget();
-        var projector = new TestProjector(target);
+        var projector = TestProcessors.CreateTestProjector(target);
         var runner = new ProjectorRunner(store);
         var options = new ProjectionRunOptions { MaxBatchSize = 8, MaxEventsPerPass = 2 };
 
@@ -112,7 +112,7 @@ public sealed class ProjectorTests
             Committed(new ValueIncremented(1), id, 6)
         ], TestContext.Current.CancellationToken);
         var target = new RecordingProjectionTarget();
-        var projector = new TestProjector(target);
+        var projector = TestProcessors.CreateTestProjector(target);
         var runner = new ProjectorRunner(store);
         var options = new ProjectionRunOptions { MaxBatchSize = 3, MaxEventsPerPass = 5 };
 
@@ -136,7 +136,7 @@ public sealed class ProjectorTests
         var stream = new EventStreamAddress("test", "projectors", "stale");
         var record = new DomainEventRecord(stream, Committed(new ValueChanged(40), 1), 0, new EventCursor("1"));
         var runner = new ProjectorRunner(new StaleOffsetEventReader(record));
-        var projector = new TestProjector(new RecordingProjectionTarget());
+        var projector = TestProcessors.CreateTestProjector(new RecordingProjectionTarget());
 
         // Act
         var result = await runner.RunPassAsync(null, projector, new ProjectionCheckpoint(new EventCursor("1")),
@@ -155,7 +155,7 @@ public sealed class ProjectorTests
         var runner = new ProjectorRunner(new InMemoryEventStore());
 
         // Act
-        var projector = new TestProjector(new RecordingProjectionTarget());
+        var projector = TestProcessors.CreateTestProjector(new RecordingProjectionTarget());
 
         // Assert
         _ = await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => runner.RunAsync(projector,
@@ -171,7 +171,7 @@ public sealed class ProjectorTests
     public async Task ShouldSkipEventGivenUnhandledEventType()
     {
         // Arrange
-        var projector = new TestProjector(new RecordingProjectionTarget());
+        var projector = TestProcessors.CreateTestProjector(new RecordingProjectionTarget());
         var projection = ((ITestProjectionRepository)projector.Store).Projection;
         var stream = new EventStreamAddress("test", "projectors", "one");
         var ev = Committed(new ValueAudited("unhandled"), 1);

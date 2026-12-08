@@ -1,3 +1,6 @@
+// These fixtures deliberately bind a concrete projection store to exercise the store contract itself.
+#pragma warning disable PORTIA112
+
 namespace Cntryl.Portia;
 
 /// <summary>Projection authority remains in the application repository during operational recovery.</summary>
@@ -23,7 +26,7 @@ public sealed partial class OperationalProjectionTests
 
         // Assert
         var failure = await Assert.ThrowsAsync<ProcessorFailureException>(() =>
-            new ProjectorRunner(events).RunAsync(session, new ProbeProjector(native), ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken)
+            new ProjectorRunner(events).RunAsync(session, Probe(native), ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken)
                 .AsTask());
         Assert.Equal(ProcessorFailureStage.Disposing, failure.Stage);
         Assert.Equal("committed_cleanup_failed", Assert.Single(session.State.Attempts).Outcome);
@@ -39,7 +42,7 @@ public sealed partial class OperationalProjectionTests
         _ = await api.ExecuteRepairAsync(actor, Target, plan.Id, TestContext.Current.CancellationToken);
         Assert.True(await session.PrepareAsync(native.Checkpoint, TestContext.Current.CancellationToken));
         Assert.Equal("committed", (await api.VerifyRepairAsync(actor, Target, plan.Id, TestContext.Current.CancellationToken)).Status);
-        _ = await new ProjectorRunner(events).RunAsync(session, new ProbeProjector(native), native.Checkpoint, ct: TestContext.Current.CancellationToken);
+        _ = await new ProjectorRunner(events).RunAsync(session, Probe(native), native.Checkpoint, ct: TestContext.Current.CancellationToken);
         Assert.Equal(2, native.Changes);
     }
 
@@ -60,7 +63,7 @@ public sealed partial class OperationalProjectionTests
         var events = await OperationalExecutionTests.EventsAsync();
         using var interrupted = new CancellationTokenSource();
         var pending = new ProjectorRunner(events)
-            .RunAsync(session, new ProbeProjector(native), ProjectionCheckpoint.Start, ct: interrupted.Token).AsTask();
+            .RunAsync(session, Probe(native), ProjectionCheckpoint.Start, ct: interrupted.Token).AsTask();
 
         // Act
         await committed.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
@@ -74,7 +77,7 @@ public sealed partial class OperationalProjectionTests
         native.AfterCommit = null;
         var resumed = await SessionAsync(journal, native.Checkpoint);
         Assert.True(await resumed.PrepareAsync(native.Checkpoint, TestContext.Current.CancellationToken));
-        _ = await new ProjectorRunner(events).RunAsync(resumed, new ProbeProjector(native), native.Checkpoint, ct: TestContext.Current.CancellationToken);
+        _ = await new ProjectorRunner(events).RunAsync(resumed, Probe(native), native.Checkpoint, ct: TestContext.Current.CancellationToken);
         Assert.Equal(2, native.Changes);
         Assert.Equal(await OperationalExecutionTests.TailAsync(events), native.Checkpoint.Cursor.Value);
         Assert.Equal("indeterminate", Assert.Single(resumed.State.Attempts).Outcome);
@@ -102,7 +105,7 @@ public sealed partial class OperationalProjectionTests
 
         // Act
         var exception = await Record.ExceptionAsync(() => new ProjectorRunner(events)
-            .RunAsync(session, new ProbeProjector(native), ProjectionCheckpoint.Start,
+            .RunAsync(session, Probe(native), ProjectionCheckpoint.Start,
                 ct: TestContext.Current.CancellationToken).AsTask());
 
         // Assert
@@ -135,7 +138,7 @@ public sealed partial class OperationalProjectionTests
 
         // Act
         var exception = await Record.ExceptionAsync(() => new ProjectorRunner(events)
-            .RunAsync(session, new ProbeProjector(native), ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken).AsTask());
+            .RunAsync(session, Probe(native), ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken).AsTask());
 
         // Assert
         var failure = Assert.IsType<ProcessorFailureException>(exception);
@@ -195,9 +198,10 @@ public sealed partial class OperationalProjectionTests
         return session;
     }
 
-    internal sealed partial class ProbeProjector(NativeStore store)
-        : BatchProjector(store, Target.Identity.Pattern, Target.Processor),
-            IProjectorHandler<ValueChanged>
+    internal static Projector Probe(NativeStore store) =>
+        TestProcessors.Projector(new ProbeProjector(store), store, Target.Identity.Pattern, Target.Processor);
+
+    internal sealed class ProbeProjector(NativeStore store) : IProjectorHandler<ValueChanged>
     {
         public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)
         {

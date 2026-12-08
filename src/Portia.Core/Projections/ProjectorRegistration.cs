@@ -4,9 +4,9 @@ namespace Cntryl.Portia;
 
 /// <summary>
 ///     Describes how one registered projector resolves and runs a pass. Built by
-///     <c>PortiaBuilder.AddProjector</c>; applications do not construct it.
+///     <c>PortiaBuilder.AddProjector</c>.
 /// </summary>
-public sealed class ProjectorRegistration : IWorkloadDescriptor
+sealed class ProjectorRegistration : IWorkloadDescriptor
 {
     readonly Func<IServiceProvider, Projector> _resolve;
 
@@ -25,8 +25,7 @@ public sealed class ProjectorRegistration : IWorkloadDescriptor
         other is ProjectorRegistration descriptor && Source == descriptor.Source
         && StoreType == descriptor.StoreType && Equals(StoreKey, descriptor.StoreKey);
 
-    /// <summary>Gets the concrete projector type.</summary>
-    public Type ProjectorType { get; }
+    internal Type ProjectorType { get; }
 
     Type IWorkloadDescriptor.ComponentType => ProjectorType;
 
@@ -82,20 +81,5 @@ public sealed class ProjectorRegistration : IWorkloadDescriptor
             .ConfigureAwait(false);
     }
 
-    /// <summary>Resolves the projector in the supplied application scope.</summary>
-    /// <param name="services">The scope the projector is resolved from.</param>
-    /// <returns>The projector instance for that scope.</returns>
-    public Projector Resolve(IServiceProvider services) => _resolve(services);
-
-    /// <summary>
-    ///     Creates a typed descriptor. This is a pure factory with no container side effects — to
-    ///     register and run a projector, call <c>PortiaBuilder.AddProjector</c>, which builds this
-    ///     descriptor and the workload declaration that drives it. Registering a descriptor by hand
-    ///     runs nothing.
-    /// </summary>
-    /// <typeparam name="TProjector">The concrete component.</typeparam>
-    /// <returns>The component descriptor.</returns>
-    public static ProjectorRegistration Create<TProjector>()
-        where TProjector : Projector => new(
-        typeof(TProjector), static services => services.GetRequiredService<TProjector>());
+    internal Projector Resolve(IServiceProvider services) => _resolve(services);
 }

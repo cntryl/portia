@@ -43,12 +43,15 @@ public sealed class Program
 
         if (graph)
         {
-            portia.AddCassieProjection<GraphProjector, GraphRepository>("graph", WorkloadScope.Global, "example");
+            portia.AddProjectionStore<IGraphRepository, GraphRepository>("graph");
+            portia.AddProjector<GraphProjector>("graph", GraphProjector.Source);
         }
         else
         {
-            portia.AddCassieProjection<GlobalProjector, GlobalRepository>("global", WorkloadScope.Global, "example");
-            portia.AddCassieProjection<TenantProjector, TenantRepository>("tenant", WorkloadScope.PerTenant, "example");
+            portia.AddProjectionStore<IGlobalRepository, GlobalRepository>("global");
+            portia.AddProjectionStore<ITenantRepository, TenantRepository>("tenant");
+            portia.AddProjector<GlobalProjector>("global", GlobalProjector.Source);
+            portia.AddProjector<TenantProjector>("tenant", TenantProjector.Source);
         }
 
         portia.AddWorkers();
@@ -84,6 +87,7 @@ sealed class ExampleAuthenticationHandler(
 
 /// <summary>An example domain event.</summary>
 /// <param name="Value">The projected value.</param>
+[Discriminator("example-event", 1)]
 public sealed record ExampleEvent(string Value) : DomainEvent;
 
 [JsonSerializable(typeof(ExampleEvent))]
@@ -134,7 +138,7 @@ public static class ExampleSchema
         }
     }
 }
-abstract class ExampleRepository(CassieProjectionDatabase database, string name) : CassieProjectionRepository(database, name)
+abstract class ExampleRepository(CassieProjectionDatabase database, string name) : CassieProjectionStore(database, name)
 {
     public async ValueTask AddRowAsync(string value, CancellationToken ct)
     {
@@ -144,9 +148,21 @@ abstract class ExampleRepository(CassieProjectionDatabase database, string name)
         await command.ExecuteNonQueryAsync(ct);
     }
 }
-sealed class GlobalRepository(CassieProjectionDatabase db) : ExampleRepository(db, "global");
-sealed class TenantRepository(CassieProjectionDatabase db) : ExampleRepository(db, "tenant");
-sealed class GraphRepository(CassieProjectionDatabase db) : ExampleRepository(db, "graph")
+interface IGlobalRepository
+{
+    ValueTask AddRowAsync(string value, CancellationToken ct);
+}
+interface ITenantRepository
+{
+    ValueTask AddRowAsync(string value, CancellationToken ct);
+}
+interface IGraphRepository
+{
+    ValueTask AddGraphAsync(CancellationToken ct);
+}
+sealed class GlobalRepository(CassieProjectionDatabase db) : ExampleRepository(db, "global"), IGlobalRepository;
+sealed class TenantRepository(CassieProjectionDatabase db) : ExampleRepository(db, "tenant"), ITenantRepository;
+sealed class GraphRepository(CassieProjectionDatabase db) : ExampleRepository(db, "graph"), IGraphRepository
 {
     public async ValueTask AddGraphAsync(CancellationToken ct)
     {
@@ -157,32 +173,37 @@ sealed class GraphRepository(CassieProjectionDatabase db) : ExampleRepository(db
     }
 }
 
-sealed class GraphProjector(GraphRepository repository) : BatchProjector(repository, EventStreamPattern.ForPattern("example", "directory"), "graph")
+sealed class GraphProjector(IGraphRepository repository) : IBatchProjectorHandler<ExampleEvent>
 {
-    protected override async ValueTask<Result> ProjectBatchAsync(System.Collections.Generic.IReadOnlyList<DomainEventRecord> records, IProjectorContext context, CancellationToken ct)
+    public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("example", "directory");
+
+    public async ValueTask<Result> HandleAsync(System.Collections.Generic.IReadOnlyList<IProjectorContext<ExampleEvent>> contexts, CancellationToken ct)
     {
         await repository.AddGraphAsync(ct);
         return Result.Success;
     }
 }
-sealed class GlobalProjector(GlobalRepository repository) : BatchProjector(repository, EventStreamPattern.ForPattern("global", "rules"), "global")
+sealed class GlobalProjector(IGlobalRepository repository) : IBatchProjectorHandler<ExampleEvent>
 {
-    protected override async ValueTask<Result> ProjectBatchAsync(System.Collections.Generic.IReadOnlyList<DomainEventRecord> records, IProjectorContext context, CancellationToken ct)
+    public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("global", "rules");
+
+    public async ValueTask<Result> HandleAsync(System.Collections.Generic.IReadOnlyList<IProjectorContext<ExampleEvent>> contexts, CancellationToken ct)
     {
-        foreach (var record in records)
-            await repository.AddRowAsync(((ExampleEvent)record.Event).Value, ct);
+        foreach (var context in contexts)
+            await repository.AddRowAsync(context.Trigger.Value, ct);
 
         return Result.Success;
     }
 }
-sealed class TenantProjector(TenantRepository repository) : BatchProjector(repository, EventStreamPattern.ForTenant("cases"), "tenant")
+sealed class TenantProjector(ITenantRepository repository) : IBatchProjectorHandler<ExampleEvent>
 {
-    protected override async ValueTask<Result> ProjectBatchAsync(System.Collections.Generic.IReadOnlyList<DomainEventRecord> records, IProjectorContext context, CancellationToken ct)
+    public static EventStreamPattern Source { get; } = EventStreamPattern.ForTenant("cases");
+
+    public async ValueTask<Result> HandleAsync(System.Collections.Generic.IReadOnlyList<IProjectorContext<ExampleEvent>> contexts, CancellationToken ct)
     {
-        foreach (var record in records)
-            await repository.AddRowAsync(((ExampleEvent)record.Event).Value, ct);
+        foreach (var context in contexts)
+            await repository.AddRowAsync(context.Trigger.Value, ct);
 
         return Result.Success;
     }
 }
-

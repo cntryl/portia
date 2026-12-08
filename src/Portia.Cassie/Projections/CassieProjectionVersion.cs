@@ -22,7 +22,7 @@ public sealed class CassieProjectionVersion
 }
 
 /// <summary>Shares a repository's version declaration with its hosted workload.</summary>
-public interface ICassieVersionedProjectionRepository
+public interface ICassieVersionedProjectionStore
 {
     /// <summary>Gets the version used by this repository's constructor and registration.</summary>
     static abstract CassieProjectionVersion ProjectionVersion { get; }

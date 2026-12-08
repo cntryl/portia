@@ -116,8 +116,8 @@ register an `IReactorPrincipalProvider` through ordinary DI:
 ```csharp
 public sealed class ReactorPrincipals : IReactorPrincipalProvider
 {
-    public ClaimsPrincipal GetPrincipal(Reactor reactor)
-        => RequestActor.CreateSystem($"accounts:{reactor.Name}", "my-application");
+    public ClaimsPrincipal GetPrincipal(string reactorName)
+        => RequestActor.CreateSystem($"accounts:{reactorName}", "my-application");
 }
 
 services.AddSingleton<IReactorPrincipalProvider, ReactorPrincipals>();

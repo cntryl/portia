@@ -26,6 +26,9 @@ static class PortiaComponentRoles
     public static readonly string[] Behavior =
         ["IRequestPipelineBehavior`1", "IRequestPipelineBehavior`2", "IStreamRequestPipelineBehavior`2"];
 
+    /// <summary>Startup bootstrap handlers.</summary>
+    public static readonly string[] Bootstrap = ["IBootstrapHandler"];
+
     /// <summary>Every role interface, for checks that apply to components generally.</summary>
     public static readonly string[] All = [.. Handler, .. Authorizer, .. Behavior, .. Guard];
 
@@ -41,4 +44,8 @@ static class PortiaComponentRoles
     /// <summary>Reports whether a type implements any Portia component role.</summary>
     public static bool IsComponent(INamedTypeSymbol symbol) =>
         symbol.AllInterfaces.Any(iface => Is(iface, All));
+
+    /// <summary>Reports whether a type is a startup bootstrap handler, which is not a request component.</summary>
+    public static bool IsBootstrap(INamedTypeSymbol symbol) =>
+        symbol.AllInterfaces.Any(iface => Is(iface, Bootstrap));
 }

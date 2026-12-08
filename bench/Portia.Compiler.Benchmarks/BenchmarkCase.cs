@@ -178,7 +178,9 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
 
             if (combined && spec.Operation != "negative")
             {
-                var emitting = CompilerHost.Generators.Where(type => type != typeof(RequestShapeDiagnosticsGenerator))
+                var emitting = CompilerHost.Generators.Where(type =>
+                        type != typeof(RequestShapeDiagnosticsGenerator)
+                        && type != typeof(LayerCompositionMetadataGenerator))
                     .Select(type => type.Name);
                 // System.Text.Json's generator still runs, but an application without contexts gives it nothing to emit.
                 Verification.Coverage(emitting,

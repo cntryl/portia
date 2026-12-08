@@ -5,8 +5,8 @@ what remains application-owned. It describes current behavior rather than a futu
 
 ## Batching is the normal processor path
 
-Projectors and reactors process one ordered batch path. Single-event bases select batches of one;
-batch bases select a configured bound. This avoids separate correctness paths while retaining an
+Projectors and reactors process one ordered batch path. Single-event handlers select batches of one;
+batch handlers select a configured bound. This avoids separate correctness paths while retaining an
 explicit commit boundary. Generated dispatch and processor tests enforce ordering and checkpoint
 behavior. Applications choose a batch size based on how many backend operations each event causes.
 
@@ -24,7 +24,7 @@ independently. The projector can also maintain several rows, use a native merge,
 other operations within its batch. Those writes and progress share the provider's atomic
 commit. Application-owned interfaces let a test replace only the required dependency. They
 also let query handlers avoid receiving transaction and checkpoint methods. The
-[Accounts projector](../example/src/Portia.Accounts.Core/Features/Accounts/Projectors/AccountProjector.cs) illustrates
+[Accounts projector](../example/src/Acme.Accounts.Core/Features/Accounts/Projectors/AccountProjector.cs) illustrates
 the split between a pure reducer and transactional I/O.
 
 ## Read-model storage is first-party optimized and userland pluggable
@@ -35,7 +35,7 @@ time-series, and vector models. It must implement the same public projection bou
 an application-owned PostgreSQL, Snowflake, or other repository; no Cassie-only runner or weakened
 checkpoint semantics are permitted.
 
-An application repository implements `IProjectionStore`, participates in an `IProjectionBatch`,
+An application store adapter implements `IProjectionStore` behind its port, participates in an `IProjectionBatch`,
 and uses its backend's native client, schema, and query model. If its data mutations and checkpoint
 cannot commit atomically, the integration is an at-least-once reactor effect instead of a
 transactional projector. This distinction keeps additional stores easy to add without reducing all

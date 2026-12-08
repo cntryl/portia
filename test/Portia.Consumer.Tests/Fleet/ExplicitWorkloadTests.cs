@@ -7,22 +7,6 @@ namespace Cntryl.Portia.Consumer;
 public sealed class ExplicitWorkloadTests
 {
     [Fact]
-    public void ShouldRejectSourceRegistrationImmediatelyGivenBaseClassProjector()
-    {
-        // Arrange
-        var services = new ServiceCollection();
-        var portia = services.AddPortia();
-
-        // Act
-        var error = Record.Exception(() => portia.AddProjector<FirstProjector, InMemoryProjectionStore>("orders",
-            ConsumerStreams.AccountsPattern));
-
-        // Assert
-        Assert.Contains("WorkloadScope", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
-        Assert.DoesNotContain(services, descriptor => descriptor.ServiceType == typeof(FirstProjector));
-    }
-
-    [Fact]
     public void ShouldActivateDeclaredWorkloadsGivenApplicationWhenAddingWorkers()
     {
         // Arrange
@@ -30,7 +14,7 @@ public sealed class ExplicitWorkloadTests
 
         // Act
         _ = services.AddPortia()
-            .AddReactor<FirstReactor>("first-reactor", WorkloadScope.Global)
+            .AddReactor<FirstReactor>("first-reactor", FirstReactor.Source)
             .AddWorkers();
 
         // Assert
@@ -45,7 +29,7 @@ public sealed class ExplicitWorkloadTests
         // Arrange
         var services = ConsumerHost.CreateServices();
         _ = services.AddSingleton<IWorkloadCoordinator, CompletedCoordinator>();
-        _ = services.AddPortia().AddReactor<FirstReactor>("first-reactor", WorkloadScope.Global).AddWorkers();
+        _ = services.AddPortia().AddReactor<FirstReactor>("first-reactor", FirstReactor.Source).AddWorkers();
 
         // Act
         await using var provider = services.BuildServiceProvider();
@@ -71,7 +55,7 @@ public sealed class ExplicitWorkloadTests
     {
         // Arrange
         var services = ConsumerHost.CreateServices();
-        _ = services.AddPortia().AddReactor<FirstReactor>("first-reactor", WorkloadScope.Global).AddWorkers();
+        _ = services.AddPortia().AddReactor<FirstReactor>("first-reactor", FirstReactor.Source).AddWorkers();
 
         // Act
         await using var provider = services.BuildServiceProvider();
@@ -91,7 +75,7 @@ public sealed class ExplicitWorkloadTests
         // Arrange
         var services = ConsumerHost.CreateServices();
         _ = services.AddSingleton<IWorkloadCoordinator, CompletedCoordinator>();
-        _ = services.AddPortia().AddReactor<FirstReactor>("first-reactor", WorkloadScope.Global)
+        _ = services.AddPortia().AddReactor<FirstReactor>("first-reactor", FirstReactor.Source)
             .UseSingleProcessWorkloads().AddWorkers();
 
         // Act
@@ -143,8 +127,8 @@ public sealed class ExplicitWorkloadTests
 
 
             var portia = services.AddPortia().AddWorkers();
-            _ = portia.AddProjector<TenantFirstProjector>("first-projector", WorkloadScope.PerTenant);
-            _ = portia.AddProjector<SecondProjector>("second-projector", WorkloadScope.Global);
+            _ = portia.AddTestProjector<FirstProjector>("first-projector", FirstProjector.TenantSource);
+            _ = portia.AddTestProjector<SecondProjector>("second-projector", SecondProjector.Source);
 
             if (!infrastructureFirst)
             {
@@ -177,23 +161,23 @@ public sealed class ExplicitWorkloadTests
 
         // Act
         var portia = services.AddPortia()
-            .AddProjector<TenantFirstProjector>("first-projector", WorkloadScope.PerTenant)
-            .AddProjector<SecondProjector>("second-projector", WorkloadScope.Global)
-            .AddReactor<TenantFirstReactor>("first-reactor", WorkloadScope.PerTenant);
+            .AddTestProjector<FirstProjector>("first-projector", FirstProjector.TenantSource)
+            .AddTestProjector<SecondProjector>("second-projector", SecondProjector.Source)
+            .AddReactor<FirstReactor>("first-reactor", FirstReactor.TenantSource);
 
         // Assert
         var workloads = services.Where(service => service.ServiceType == typeof(WorkloadRegistration))
             .Select(service => Assert.IsType<WorkloadRegistration>(service.ImplementationInstance)).ToArray();
         Assert.Equal(3, workloads.Length);
         Assert.Equal(WorkloadScope.PerTenant,
-            workloads.Single(item => item.ComponentType == typeof(TenantFirstProjector)).Scope);
+            workloads.Single(item => item.ComponentType == typeof(FirstProjector)).Scope);
         Assert.Equal(WorkloadScope.Global,
             workloads.Single(item => item.ComponentType == typeof(SecondProjector)).Scope);
         Assert.DoesNotContain(services, service => service.ServiceType == typeof(IHostedService)
                                                    && service.ImplementationType is not null
                                                    && typeof(BackgroundService).IsAssignableFrom(
                                                        service.ImplementationType));
-        _ = portia.AddProjector<TenantFirstProjector>("first-projector", WorkloadScope.PerTenant);
+        _ = portia.AddTestProjector<FirstProjector>("first-projector", FirstProjector.TenantSource);
         Assert.Equal(3, services.Count(service => service.ServiceType == typeof(WorkloadRegistration)));
     }
 
@@ -204,12 +188,12 @@ public sealed class ExplicitWorkloadTests
         var services = new ServiceCollection();
 
         // Act
-        var portia = services.AddPortia().AddProjector<FirstProjector>("first-projector", WorkloadScope.Global,
+        var portia = services.AddPortia().AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source,
             options => options.FailureAttemptLimit = 3);
 
         // Assert
         var exception = Assert.Throws<InvalidOperationException>(() =>
-            portia.AddProjector<FirstProjector>("first-projector", WorkloadScope.Global,
+            portia.AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source,
                 options => options.FailureAttemptLimit = 4));
 
         Assert.Contains("Conflicting workload registration", exception.Message, StringComparison.Ordinal);
@@ -217,23 +201,18 @@ public sealed class ExplicitWorkloadTests
     }
 
     [Fact]
-    public void ShouldPreserveServicesGivenInvalidOrConflictingScopeWhenRegisteringWorkload()
+    public void ShouldPreserveServicesGivenConflictingScopeWhenRegisteringWorkload()
     {
         // Arrange
         var services = new ServiceCollection();
-        var portia = services.AddPortia();
+        var portia = services.AddPortia().AddTestProjector<FirstProjector>("first-projector", FirstProjector.TenantSource);
 
         // Act
         var count = services.Count;
 
         // Assert
-        _ = Assert.Throws<ArgumentOutOfRangeException>(() =>
-            portia.AddProjector<FirstProjector>("first-projector", (WorkloadScope)42));
-        Assert.Equal(count, services.Count);
-        _ = portia.AddProjector<TenantFirstProjector>("first-projector", WorkloadScope.PerTenant);
-        count = services.Count;
         _ = Assert.Throws<InvalidOperationException>(() =>
-            portia.AddProjector<TenantFirstProjector>("first-projector", WorkloadScope.Global));
+            portia.AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source));
         Assert.Equal(count, services.Count);
     }
 

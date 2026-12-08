@@ -111,7 +111,7 @@ public sealed class PutBodyCaseTests
             var branch = components.GetProperty(pointer.Split('/')[^1]);
             Assert.Contains("mode", branch.GetProperty("required").EnumerateArray().Select(value => value.GetString()));
             Assert.Equal(name, branch.GetProperty("properties").GetProperty("mode").GetProperty("const").GetString());
-            Assert.Equal("assets:" + name, branch.GetProperty("x-portia-permission").GetString());
+            Assert.False(branch.TryGetProperty("x-portia-permission", out _));
         }
     }
 

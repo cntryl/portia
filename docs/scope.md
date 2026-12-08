@@ -15,10 +15,7 @@ current, deliberate boundary.
   dependencies.
 - Portia and Fitz do not impose a KV key schema. Applications that use `Cntryl.LexKey` can pass its
   allocation-free `LexKey.AsMemory()` view directly to Fitz; neither Portia nor Fitz takes an
-  unnecessary dependency on the encoding package. CI proves this composition through a freshly
-  packed external consumer, published as a NativeAOT executable, whose `FitzKvProjectionStore`
-  repository commits a LexKey-keyed row with its checkpoint and reads it back, over the in-memory KV
-  client from `Cntryl.Fitz.Testing`.
+  unnecessary dependency on the encoding package.
 - Aggregate snapshotting is not supported and is not planned. Aggregates are expected to stay
   bounded enough to rehydrate directly from their event streams. Prefix truncation is also
   unsupported: readers must continue to expose original contiguous physical offsets.
@@ -45,15 +42,16 @@ current, deliberate boundary.
   Portia reads, declared custom bodies included, is buffered before binding.
 - Portia never skips a poison projection or reaction event. Hosted passes retry with bounded
   exponential backoff and then fault the worker, leaving the last successful checkpoint intact.
-- `Cntryl.Portia.Cassie` supplies `CassieProjectionRepository` over `Cntryl.Cassie` for native
+- `Cntryl.Portia.Cassie` supplies `CassieProjectionStore` over `Cntryl.Cassie` for native
   SQL model/checkpoint transactions, conditional checkpoint updates, isolated rebuild identities,
   and shared DI registration. Real Fitz/Cassie integration tests exercise the public projection
   conformance suite and hosted retries. Automatic promotion, freshness fences, crash/restart
   durability, and graph/time-series/vector visibility are separate gates; see the
   [Cassie guide](cassie-projections.md).
 - Durable event persistence is bundled for Fitz only. `Cntryl.Portia.Fitz` supplies `FitzEventStore`,
-  `FitzKvProjectionStore` — an abstract base the application's own repository derives from, so its
-  projection writes share the transaction Portia commits the checkpoint in — and
+  `FitzKvProjectionStore` — an abstract base the application's store adapter derives from in its
+  Adapters project behind a port, so its projection writes share the transaction Portia commits the
+  checkpoint in — and
   `FitzKvCheckpointStore` for reactor progress, selected with `UseKvCheckpoints`. See
   [projectors and reactors](projectors-and-reactors.md) for the wiring.
 - Read-model storage is an open userland boundary, not restricted to Fitz or a first-party engine.

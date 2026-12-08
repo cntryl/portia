@@ -32,7 +32,7 @@ public interface IPortiaComponentRegistration
         where THandler : class, IStreamRequestHandler<TRequest, TResult>;
 
     /// <summary>Contributes a request or request-family authorizer.</summary>
-    void AddAuthorizer<TRequest, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TAuthorizer>()
+    void AddRequestAuthorizer<TRequest, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TAuthorizer>()
         where TRequest : IRequestBase
         where TAuthorizer : class, IRequestAuthorizer<TRequest>;
 
@@ -42,7 +42,7 @@ public interface IPortiaComponentRegistration
         where TAuthorizer : class, IRequestPermissionAuthorizer<TRequest>;
 
     /// <summary>Contributes a request or request-family guard.</summary>
-    void AddGuard<TRequest, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TGuard>()
+    void AddRequestGuard<TRequest, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TGuard>()
         where TRequest : IRequestBase
         where TGuard : class, IRequestGuard<TRequest>;
 

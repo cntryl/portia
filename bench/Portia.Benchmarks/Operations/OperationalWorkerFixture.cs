@@ -87,8 +87,15 @@ sealed class JournalBenchmarkWorkload(string realm, int index, JournalBenchmarkO
         _commitLatencies.Enqueue(Stopwatch.GetElapsedTime(_published[sequence]).TotalMilliseconds);
 }
 
+/// <summary>The application port the journal benchmark projector stores through.</summary>
+interface IJournalBenchmarkProjection
+{
+    ValueTask StoreAsync(int sequence, CancellationToken ct);
+}
+
 sealed class JournalBenchmarkProjection(IKvClient kv, JournalBenchmarkWorkload workload) :
-    FitzKvProjectionStore(kv, workload.ProjectionRoute, workload.Name, KvDurability.Sync), IProjectionStore
+    FitzKvProjectionStore(kv, workload.ProjectionRoute, workload.Name, KvDurability.Sync), IProjectionStore,
+    IJournalBenchmarkProjection
 {
     int _sequence;
     bool _loadedCheckpoint;
@@ -106,7 +113,7 @@ sealed class JournalBenchmarkProjection(IKvClient kv, JournalBenchmarkWorkload w
         return new MeasuredBatch(await BeginAsync(context, ct), this);
     }
 
-    internal async ValueTask StoreAsync(int sequence, CancellationToken ct)
+    public async ValueTask StoreAsync(int sequence, CancellationToken ct)
     {
         _sequence = sequence;
         await Transaction.PutAsync(EventKey(sequence), "applied"u8.ToArray(), ct);
@@ -134,19 +141,15 @@ sealed class JournalBenchmarkProjection(IKvClient kv, JournalBenchmarkWorkload w
     void RecordCommit() => workload.RecordCommit(_sequence);
 }
 
-sealed class JournalBenchmarkProjector(JournalBenchmarkProjection store, JournalBenchmarkWorkload workload)
-    : Projector(store, workload.Pattern)
+sealed class JournalBenchmarkProjector(IJournalBenchmarkProjection store, JournalBenchmarkWorkload workload)
+    : IProjectorHandler<JournalBenchmarkEvent>
 {
-    protected override async ValueTask<Result> ProjectEventAsync(
-        DomainEventRecord record,
-        IProjectorContext context,
-        CancellationToken ct
-    )
+    public async ValueTask<Result> HandleAsync(IProjectorContext<JournalBenchmarkEvent> context, CancellationToken ct)
     {
         if (workload.OutageActive)
             return Result.Failure(RequestError.Validation("shared application dependency closed", isTransient: true));
 
-        await store.StoreAsync(((JournalBenchmarkEvent)record.Event).Sequence, ct);
+        await store.StoreAsync(context.Trigger.Sequence, ct);
         return Result.Success;
     }
 }
@@ -225,13 +228,13 @@ sealed class JournalBenchmarkHost : IAsyncDisposable
         services.AddSingleton<IEventStore>(new FitzEventStore(client.Stream, new JsonDomainEventSerializer(
             new DomainEventTypeCatalog().Register<JournalBenchmarkEvent>(1, "benchmark.journal_event"),
             null, JournalBenchmarkJsonContext.Default.Options)));
-        services.AddScoped<JournalBenchmarkProjection>();
-        services.AddPortia().UseFitzClient(client, fitz => fitz.DisableRequestWorkers()
+        services.AddPortia().AddFitz(client, fitz => fitz.DisableRequestWorkers()
                 .UseFleet(new FleetRunOptions
                 {
                     MembershipSelector = $"lease://{workload.Pattern.Realm}/members-{workload.Name}/*"
                 }).UseOperations(route))
-            .AddProjector<JournalBenchmarkProjector>(workload.Name, WorkloadScope.Global, options =>
+            .AddProjectionStore<IJournalBenchmarkProjection, JournalBenchmarkProjection>(workload.Name)
+            .AddProjector<JournalBenchmarkProjector>(workload.Name, workload.Pattern, options =>
             {
                 options.PollInterval = TimeSpan.FromMilliseconds(25);
                 options.MaximumFailureDelay = TimeSpan.FromMilliseconds(200);

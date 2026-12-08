@@ -6,11 +6,11 @@ namespace Cntryl.Portia;
 /// <summary>
 ///     Runs one instance of a per-tenant component for every currently active tenant, starting a new
 ///     instance as tenants are added and stopping it as they're removed — the tenant control plane.
-///     Deliberately decoupled from <see cref="Projector" />/<see cref="Reactor" />
+///     Deliberately decoupled from projector and reactor
 ///     specifics: a caller supplies what "start" and "stop" mean for one tenant (typically
 ///     constructing a tenant-scoped <see cref="EventStreamPattern" /> — using the tenant's own id as
 ///     its realm, the same convention <see cref="TenantId" /> documents — and driving
-///     <see cref="ProjectorRunner" />/<see cref="ReactorRunner" /> in a loop against it), so this
+///     a projector or reactor pass in a loop against it), so this
 ///     works the same way for any per-tenant component, not just projectors and reactors.
 ///     This is orthogonal to fleet distribution: fleet decides which worker process runs a given
 ///     component; this decides which tenants that component runs for, on whichever worker it's

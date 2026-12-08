@@ -201,51 +201,6 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
         Assert.Null(exception);
     }
 
-    /// <summary>A global workload must declare an exact realm rather than a tenant template.</summary>
-    [Fact]
-    public async Task ShouldRejectAtStartupGivenTenantTemplateForGlobalWorkload()
-    {
-        // Arrange
-        var builder = Host.CreateApplicationBuilder();
-        _ = builder.Services.AddSingleton<IDomainEventReader, InMemoryEventStore>();
-        _ = builder.Services.AddSingleton(new TestProjector(new RecordingProjectionTarget(),
-            EventStreamPattern.ForTenant("orders")));
-        _ = builder.Services.AddPortia()
-            .AddProjector<TestProjector>("orders", WorkloadScope.Global)
-            .AddWorkers().UseSingleProcessWorkloads();
-
-        // Act
-        using var host = builder.Build();
-
-        // Assert
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(TestContext.Current.CancellationToken));
-
-        Assert.Contains("ForPattern", error.Message, StringComparison.Ordinal);
-    }
-
-    /// <summary>A per-tenant workload must declare a tenant template rather than an exact realm.</summary>
-    [Fact]
-    public async Task ShouldRejectAtStartupGivenExactPatternForPerTenantWorkload()
-    {
-        // Arrange
-        var builder = Host.CreateApplicationBuilder();
-        _ = builder.Services.AddSingleton<IDomainEventReader, InMemoryEventStore>();
-        _ = builder.Services.AddSingleton<ITenantDirectory>(new HostingFakeTenantDirectory([]));
-        _ = builder.Services.AddSingleton(new TestProjector(new RecordingProjectionTarget(),
-            EventStreamPattern.ForPattern("placeholder", "orders")));
-        _ = builder.Services.AddPortia()
-            .AddProjector<TestProjector>("orders", WorkloadScope.PerTenant)
-            .AddWorkers().UseSingleProcessWorkloads();
-
-        // Act
-        using var host = builder.Build();
-
-        // Assert
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(TestContext.Current.CancellationToken));
-
-        Assert.Contains("ForTenant", error.Message, StringComparison.Ordinal);
-    }
-
     /// <summary>A failing worker contribution leaves the target collection unchanged.</summary>
     [Fact]
     public void ShouldStageAllWorkerRegistrationsGivenMultipleRegistrationsBeforeApplyingAny()
@@ -400,7 +355,7 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
 
         // Act
         var thrown = Record.Exception(() =>
-            services.AddPortia().AddReactor<TestReactor>("TestReactor", WorkloadScope.Global,
+            services.AddPortia().AddReactor<TestReactor>("TestReactor", TestReactor.Source,
                 o => o.Processing = new ProjectionRunOptions { MaxBatchSize = maxBatchSize }));
 
         // Assert
@@ -419,7 +374,7 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
         // Arrange
         var handler = new ChangeValueHandler();
         var services = new ServiceCollection();
-        using var busHost = TestRequestBus.Create(handler);
+        using var busHost = PortiaTestBus.Create(handler);
         _ = services.AddSingleton(busHost.Bus);
         _ = services.AddSingleton<IRequestQueueConsumer>(new HostingFakeQueueConsumer([new ChangeValue(42)]));
         _ = services.AddSingleton<IRequestActorValidator>(new TestRequestActorValidator());
@@ -484,9 +439,9 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
         _ = services.AddFrameworkTests();
-        _ = services.AddSingleton(new TestProjector(target));
+        _ = services.AddSingleton<ITestProjectionRepository>(target);
         _ = services.AddPortia()
-            .AddProjector<TestProjector>("test-projector", WorkloadScope.Global,
+            .AddTestProjector<TestProjector>("test-projector", TestProjector.Source,
                 o => o.PollInterval = TimeSpan.FromMilliseconds(20))
             .AddWorkers().UseSingleProcessWorkloads();
 
@@ -521,9 +476,9 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
         _ = services.AddFrameworkTests();
-        _ = services.AddSingleton(new TestProjector(target));
+        _ = services.AddSingleton<ITestProjectionRepository>(target);
         _ = services.AddPortia()
-            .AddProjector<TestProjector>("test-projector", WorkloadScope.Global,
+            .AddTestProjector<TestProjector>("test-projector", TestProjector.Source,
                 o => o.PollInterval = TimeSpan.FromMilliseconds(10))
             .AddWorkers().UseSingleProcessWorkloads();
 
@@ -561,8 +516,8 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
         _ = services.AddFrameworkTests();
-        _ = services.AddSingleton(new TestProjector(target));
-        _ = services.AddPortia().AddProjector<TestProjector>("test-projector", WorkloadScope.Global,
+        _ = services.AddSingleton<ITestProjectionRepository>(target);
+        _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source,
             o => { o.PollInterval = TimeSpan.FromMilliseconds(10); }).AddWorkers().UseSingleProcessWorkloads();
 
         // Act
@@ -682,37 +637,4 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
             yield break;
         }
     }
-}
-
-sealed class RecordingStartupScheduler : IRequestScheduler
-{
-    public List<string> Requests { get; } = [];
-    public Exception? Failure { get; init; }
-
-    public ValueTask<string> EnsureAsync<TRequest>(
-        TRequest request,
-        RequestScheduleSpec spec,
-        RequestRouteValues routeValues,
-        ClaimsPrincipal actor,
-        CancellationToken ct = default
-    ) where TRequest : IRequest, ISchedulable
-    {
-        if (Failure is not null)
-            return ValueTask.FromException<string>(Failure);
-
-        Requests.Add(routeValues.Realm!);
-        return ValueTask.FromResult(routeValues.Realm!);
-    }
-
-    public ValueTask<string> ScheduleAsync<TRequest>(
-        TRequest request,
-        RequestScheduleSpec spec,
-        RequestRouteValues routeValues,
-        ClaimsPrincipal actor,
-        RequestMetadata metadata,
-        CancellationToken ct = default
-    ) where TRequest : IRequest, ISchedulable =>
-        throw new NotSupportedException();
-
-    public ValueTask CancelAsync(string scheduleId, CancellationToken ct = default) => ValueTask.CompletedTask;
 }

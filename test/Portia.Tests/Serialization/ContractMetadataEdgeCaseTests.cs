@@ -42,7 +42,7 @@ public sealed class ContractMetadataEdgeCaseTests
         // Assert
         Assert.True(range.IsValid(10.4));
         Assert.Null(schema["maximum"]);
-        Assert.NotNull(schema["x-portia-range"]);
+        Assert.NotNull(schema["x-range"]);
     }
 
     /// <summary>A valid astral character must not be rejected by a stronger JSON code-point minimum.</summary>
@@ -61,7 +61,71 @@ public sealed class ContractMetadataEdgeCaseTests
         // Assert
         Assert.True(length.IsValid(value));
         Assert.True((schema["minLength"]?.GetValue<int>() ?? 0) <= value.EnumerateRunes().Count());
-        Assert.Equal(2, schema["x-portia-utf16-minLength"]!.GetValue<int>());
+        Assert.Equal(2, schema["x-utf16-minLength"]!.GetValue<int>());
+        Assert.Equal(3, schema["maxLength"]!.GetValue<int>());
+        Assert.Null(schema["x-portia-utf16-maxLength"]);
+    }
+
+    /// <summary>Portable numeric bounds do not need duplicate extension metadata.</summary>
+    [Fact]
+    public void ShouldUseStandardBoundsGivenFaithfulNumericRange()
+    {
+        // Arrange
+        var member = new PortiaContractMemberMetadata("Value", typeof(int))
+        {
+            Rules = [new RangeAttribute(1, 10)]
+        };
+        var schema = new JsonObject { ["type"] = "integer" };
+
+        // Act
+        PortiaJsonConstraints.Apply(schema, member, JsonSerializerOptions.Web);
+
+        // Assert
+        Assert.Equal(1D, schema["minimum"]!.GetValue<double>());
+        Assert.Equal(10D, schema["maximum"]!.GetValue<double>());
+        Assert.Null(schema["x-range"]);
+    }
+
+    /// <summary>Required strings describe the whitespace rule with standard JSON Schema.</summary>
+    [Fact]
+    public void ShouldUsePatternGivenRequiredString()
+    {
+        // Arrange
+        var member = new PortiaContractMemberMetadata("Value", typeof(string))
+        {
+            Rules = [new RequiredAttribute()]
+        };
+        var schema = new JsonObject { ["type"] = "string" };
+
+        // Act
+        PortiaJsonConstraints.Apply(schema, member, JsonSerializerOptions.Web);
+
+        // Assert
+        Assert.Equal(PortiaJsonConstraints.RequiredTextPattern, schema["pattern"]!.GetValue<string>());
+        Assert.Null(schema["x-portia-reject-whitespace"]);
+    }
+
+    /// <summary>Required and regex rules intersect through standard JSON Schema pattern keywords.</summary>
+    [Fact]
+    public void ShouldIntersectPatternsGivenRequiredRegularExpression()
+    {
+        // Arrange
+        var member = new PortiaContractMemberMetadata("Value", typeof(string))
+        {
+            Rules = [new RequiredAttribute(), new RegularExpressionAttribute("[A-Z]{2}")]
+        };
+        var schema = new JsonObject { ["type"] = "string" };
+
+        // Act
+        PortiaJsonConstraints.Apply(schema, member, JsonSerializerOptions.Web);
+
+        // Assert
+        Assert.Null(schema["pattern"]);
+        var patterns = Assert.IsType<JsonArray>(schema["allOf"])
+            .Select(item => item!["pattern"]!.GetValue<string>())
+            .ToArray();
+        Assert.Contains(PortiaJsonConstraints.RequiredTextPattern, patterns);
+        Assert.Contains("^(?:(?=([A-Z]{2}))\\1|)(?![\\s\\S])", patterns);
     }
 
     /// <summary>A declaration without an accessible generated getter cannot silently skip its rules.</summary>
@@ -142,6 +206,6 @@ public sealed class ContractMetadataEdgeCaseTests
         Assert.True(range.IsValid(value));
         Assert.Null(schema["minimum"]);
         Assert.Null(schema["maximum"]);
-        Assert.NotNull(schema["x-portia-range"]);
+        Assert.NotNull(schema["x-range"]);
     }
 }

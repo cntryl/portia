@@ -1,12 +1,12 @@
 namespace Cntryl.Portia.Consumer;
 
-public sealed partial class SecondReactor(
-    IConsumerEffects effects,
-    IConsumerScope scope,
-    IProjectionCheckpointStore checkpoints)
-    : Reactor(checkpoints, ConsumerStreams.AccountsPattern, "second-reactor"),
-        IReactorHandler<Deposited>, IReactorHandler<Declined>
+public sealed class SecondReactor(IConsumerEffects effects, IConsumerScope scope)
+    : IReactorHandler<Deposited>, IReactorHandler<Declined>
 {
+    public const string Name = "second-reactor";
+
+    public static EventStreamPattern Source => ConsumerStreams.AccountsPattern;
+
     public ValueTask<Result> HandleAsync(IReactorContext<Declined> context, CancellationToken ct)
     {
         effects.Record(Name, context.Trigger.Metadata.AggregateId, 0, scope.Id);

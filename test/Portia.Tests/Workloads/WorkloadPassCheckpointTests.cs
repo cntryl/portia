@@ -11,8 +11,8 @@ public sealed class WorkloadPassCheckpointTests
         var target = new RecordingProjectionTarget();
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(new InMemoryEventStore());
-        _ = services.AddSingleton(new TestProjector(target));
-        _ = services.AddPortia().AddProjector<TestProjector>("test-projector", WorkloadScope.Global);
+        _ = services.AddSingleton<ITestProjectionRepository>(target);
+        _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source);
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
         scope.ServiceProvider.GetRequiredService<WorkloadContext>()
@@ -37,8 +37,9 @@ public sealed class WorkloadPassCheckpointTests
         var checkpoints = new CountingCheckpointStore();
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(new InMemoryEventStore());
-        _ = services.AddSingleton(new TestReactor(new RecordingAggregateRepository(), checkpoints));
-        _ = services.AddPortia().AddReactor<TestReactor>("test-reactor", WorkloadScope.Global);
+        _ = services.AddSingleton<IProjectionCheckpointStore>(checkpoints);
+        _ = services.AddSingleton(new TestReactor(new RecordingAggregateRepository()));
+        _ = services.AddPortia().AddReactor<TestReactor>("test-reactor", TestReactor.Source);
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
         scope.ServiceProvider.GetRequiredService<WorkloadContext>()

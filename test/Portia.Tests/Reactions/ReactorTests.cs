@@ -17,7 +17,8 @@ public sealed class ReactorTests
         // Arrange
         var sourceId = Uuid.CreateVersion4();
         var repository = new RecordingAggregateRepository();
-        var reactor = new TestReactor(repository);
+        var handler = new TestReactor(repository);
+        var reactor = TestReactor.Create(handler);
         var stream = new EventStreamAddress("test", "reactors", sourceId.ToString());
         var ev = Committed(new ValueChanged(42), sourceId, 1);
 
@@ -37,7 +38,8 @@ public sealed class ReactorTests
     {
         // Arrange
         var repository = new RecordingAggregateRepository();
-        var reactor = new TestReactor(repository);
+        var handler = new TestReactor(repository);
+        var reactor = TestReactor.Create(handler);
         var stream = new EventStreamAddress("test", "reactors", "one");
         var ev = Committed(new ValueIncremented(3), Uuid.CreateVersion4(), 1);
 
@@ -45,7 +47,7 @@ public sealed class ReactorTests
         await reactor.ReactAsync(new DomainEventRecord(stream, ev, 0, new EventCursor("1")), TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(3, reactor.LastIncrementAmount);
+        Assert.Equal(3, handler.LastIncrementAmount);
     }
 
     /// <summary>
@@ -58,7 +60,8 @@ public sealed class ReactorTests
     {
         // Arrange
         var repository = new RecordingAggregateRepository();
-        var reactor = new TestReactor(repository);
+        var handler = new TestReactor(repository);
+        var reactor = TestReactor.Create(handler);
         var stream = new EventStreamAddress("test", "reactors", "one");
         var ev = Committed(new ValueAudited("unhandled"), Uuid.CreateVersion4(), 1);
 
@@ -67,7 +70,7 @@ public sealed class ReactorTests
 
         // Assert
         Assert.Empty(repository.SavedAggregates);
-        Assert.Null(reactor.LastIncrementAmount);
+        Assert.Null(handler.LastIncrementAmount);
     }
 
     /// <summary>Stable effect IDs vary only with checkpoint, source event, and effect name.</summary>
@@ -75,8 +78,8 @@ public sealed class ReactorTests
     public void ShouldCreateStableDistinctEffectIdsGivenReactionContextWhenNamingEffects()
     {
         // Arrange
-        var reactor = new TestReactor(new RecordingAggregateRepository(),
-            pattern: EventStreamPattern.ForTenant("reactors"));
+        var reactor = TestReactor.Create(new TestReactor(new RecordingAggregateRepository()),
+            source: EventStreamPattern.ForTenant("reactors"));
         var ev = Committed(new ValueChanged(42), Uuid.CreateVersion4(), 1);
         var record = new DomainEventRecord(new EventStreamAddress("test", "reactors", "one"), ev, 0,
             new EventCursor("1"));
@@ -105,8 +108,8 @@ public sealed class ReactorTests
     )
     {
         // Arrange
-        var reactor = new TestReactor(new RecordingAggregateRepository(),
-            pattern: EventStreamPattern.ForTenant("reactors"));
+        var reactor = TestReactor.Create(new TestReactor(new RecordingAggregateRepository()),
+            source: EventStreamPattern.ForTenant("reactors"));
 
         if (workloadName is not null)
         {
@@ -138,8 +141,8 @@ public sealed class ReactorTests
     public void ShouldRejectDifferentIdentityGivenAlreadyBoundReactorWhenBindingAgain()
     {
         // Arrange
-        var reactor = new TestReactor(new RecordingAggregateRepository(),
-            pattern: EventStreamPattern.ForTenant("reactors"));
+        var reactor = TestReactor.Create(new TestReactor(new RecordingAggregateRepository()),
+            source: EventStreamPattern.ForTenant("reactors"));
         var first = new WorkloadIdentity("test-reactor", new TenantId("one"));
         reactor.BindWorkload(first, null);
 

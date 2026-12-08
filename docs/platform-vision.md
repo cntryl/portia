@@ -28,8 +28,8 @@ vector representations. That privileged implementation status does not make it m
 
 An application may build a projection in PostgreSQL, Snowflake, or another backend without a
 Portia fork, a custom runner, or a framework-owned storage DSL. The projector constructor receives
-an application repository using that backend's native client and data model. The repository
-implements `IProjectionStore`; its unit-of-work handle implements `IProjectionBatch`.
+an application port. The store adapter registered behind it uses that backend's native client and
+data model and implements `IProjectionStore`; its unit-of-work handle implements `IProjectionBatch`.
 
 Portia deliberately specifies lifecycle and correctness rather than tables, documents, vertices,
 time-series samples, embeddings, indexes, or query syntax. A backend integration retains its native

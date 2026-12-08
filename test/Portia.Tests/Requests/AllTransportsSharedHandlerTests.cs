@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using System.Security.Claims;
 
 namespace Cntryl.Portia;
 
@@ -21,7 +20,7 @@ public sealed class AllTransportsSharedHandlerTests
     {
         // Arrange
         var handler = new UniversalActionHandler();
-        using var busHost = TestRequestBus.Create(universalActionHandler: handler);
+        using var busHost = PortiaTestBus.Create(universalActionHandler: handler);
         var bus = busHost.Bus;
 
 
@@ -64,11 +63,6 @@ public sealed class AllTransportsSharedHandlerTests
         Assert.Equal([1, 2, 3, 4], handler.HandledValues);
     }
 
-    sealed class AlwaysValidActorValidator : IRequestActorValidator
-    {
-        public ValueTask<Result<ClaimsPrincipal>> ValidateAsync(string? token, CancellationToken ct = default) =>
-            ValueTask.FromResult(Result<ClaimsPrincipal>.Success(RequestActor.System));
-    }
 
     sealed class IgnoreTerminalRequest : IQueuedRequestTerminalHandler
     {

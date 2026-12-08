@@ -10,7 +10,7 @@ namespace Cntryl.Portia;
 ///     The clock reaction executions are stamped with, or
 ///     <see langword="null" /> to use <see cref="TimeProvider.System" />.
 /// </param>
-public sealed class ReactorRunner(
+sealed class ReactorRunner(
     IDomainEventReader reader,
     IReactorPrincipalProvider? principals = null,
     TimeProvider? timeProvider = null)
@@ -113,7 +113,7 @@ public sealed class ReactorRunner(
                 $"{nameof(IConditionalProjectionCheckpointStore)} for conditional compare-and-advance saves.");
         }
 
-        var actor = PrincipalSnapshot.Copy(_principals.GetPrincipal(reactor));
+        var actor = PrincipalSnapshot.Copy(_principals.GetPrincipal(reactor.Name));
 
         if (!RequestActor.IsSystem(actor))
         {

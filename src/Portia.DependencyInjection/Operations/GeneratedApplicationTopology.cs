@@ -1,5 +1,3 @@
-using System.Reflection;
-
 namespace Cntryl.Portia;
 
 sealed class GeneratedApplicationTopology(
@@ -20,18 +18,10 @@ sealed class GeneratedApplicationTopology(
                 _ => null
             };
 
-            if (subscriptions is not null)
-            {
-                return new ProcessorTopology(w.Name, component, w.Descriptor.Kind, w.Scope.ToString(),
-                    subscriptions.ToArray(), "generated dispatch; opaque dependencies unknown");
-            }
-
-            var generated = w.ComponentType.GetCustomAttribute<ProcessorTopologyAttribute>();
-            return new ProcessorTopology(w.Name, component,
-                w.Descriptor.Kind, w.Scope.ToString(),
-                generated?.Subscriptions.ToArray() ?? [], generated is null
+            return new ProcessorTopology(w.Name, component, w.Descriptor.Kind, w.Scope.ToString(),
+                subscriptions?.ToArray() ?? [], subscriptions is null
                     ? "unknown: manual dispatch"
-                    : "generated dispatch; overrides and opaque dependencies unknown");
+                    : "generated dispatch; opaque dependencies unknown");
         }).OrderBy(w => w.Name, StringComparer.Ordinal).ToArray(),
         "selected registrations only; opaque dependencies and remote effects unknown");
 

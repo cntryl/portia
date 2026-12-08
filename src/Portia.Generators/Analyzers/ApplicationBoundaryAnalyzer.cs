@@ -15,7 +15,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 {
     static readonly DiagnosticDescriptor Dependency = new("PORTIA206",
         "Application dependency crosses its project boundary",
-        "Project '{0}' references '{1}'; Common owns contracts, Core depends on Common, application *.Abstractions projects, and Portia APIs, and Api/Worker/Mcp configure concrete infrastructure",
+        "Project '{0}' references '{1}'; Common owns contracts, Core depends on Common, Core layers, application *.Abstractions projects, and Portia APIs, Adapters reference provider packages behind Core's ports and never a Host, Shared, or another Adapter, and Host, Shared, Api, Worker, and Mcp compose Adapters and configure concrete infrastructure",
         "PortiaStructure", DiagnosticSeverity.Warning, true, customTags: [WellKnownDiagnosticTags.CompilationEnd]);
 
     static readonly DiagnosticDescriptor Registration = new("PORTIA207",
@@ -104,14 +104,13 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                     {
                         calledTypes.TryAdd((assembly.Name, CoreLayers.MetadataName(type)), 0);
                     }
+
+                    if (target is { ContainingAssembly: not null } method)
+                    {
+                        foreach (var layer in CoreLayers.LayersComposedBy(method))
+                            calledTypes.TryAdd(layer, 0);
+                    }
                 }, OperationKind.Invocation, OperationKind.MethodReference);
-            }
-
-
-            if (project.Role is "Common" or "Core")
-            {
-                start.RegisterOperationAction(operation => AnalyzeConnectionConstruction(operation, project),
-                    OperationKind.ObjectCreation);
             }
 
 
@@ -121,17 +120,18 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 
     static void AnalyzeDependencies(CompilationAnalysisContext context, ApplicationProject project)
     {
-        if (project.Role is not ("Common" or "Core" or "Api" or "Worker" or "Mcp" or "Host" or "Shared"))
+        if (project.Role is not ("Common" or "Core" or "Adapter" or "Api" or "Worker" or "Mcp" or "Host" or "Shared"))
             return;
 
         var references = context.Compilation.ReferencedAssemblyNames;
         var applicationName = ApplicationName(context.Compilation, project);
-        var cassieApi = references.Any(reference => reference.Name is "Portia.Cassie" or "Cntryl.Portia.Cassie");
         var siblingRoles = project.Role switch
         {
             "Api" => new[] { "Worker", "Mcp" },
             "Worker" => new[] { "Api", "Mcp" },
             "Mcp" => new[] { "Api", "Worker" },
+            "Shared" => new[] { "Api", "Worker", "Mcp" },
+            "Adapter" => new[] { "Api", "Worker", "Mcp", "Host", "Shared" },
             _ => []
         };
 
@@ -141,10 +141,9 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             var name = reference.Name;
             var applicationDependency = project.Role is "Common" or "Core"
                                         && name.StartsWith(applicationName + ".", StringComparison.Ordinal)
-                                        && !(project.Role == "Core" && (name == applicationName + ".Common"
-                                                                        || IsCoreLayer(name, applicationName)
-                                                                        || name.EndsWith(".Abstractions",
-                                                                            StringComparison.Ordinal)));
+                                        && !(name.EndsWith(".Abstractions", StringComparison.Ordinal)
+                                             || project.Role == "Core" && (name == applicationName + ".Common"
+                                                                           || IsCoreLayer(name, applicationName)));
             var frameworkName = name.StartsWith("Cntryl.Portia.", StringComparison.Ordinal) ? name.Substring(7) : name;
             var commonBehavior =
                 project.Role == "Common" && frameworkName.StartsWith("Portia.", StringComparison.Ordinal)
@@ -157,10 +156,13 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                                      or "Portia.Storage.Gcp"
                                      or "Portia.Communications.Aws" or "Portia.Communications.Azure"
                                      or "Portia.Communications.Twilio" or "Portia.DataProtection"
-                                     or "Portia.DataProtection.Aws" or "Portia.Secrets.Aws"
-                                 || name is "Cntryl.Fitz.Core" or "Cntryl.Fitz.Extensions"
-                                 || name == "Cntryl.Cassie" && !(project.Role == "Core" && cassieApi));
-            var siblingHost = siblingRoles.Any(role => ApplicationProject.NameWithoutRole(name, role) == applicationName);
+                                     or "Portia.DataProtection.Aws" or "Portia.Secrets.Aws" or "Portia.Cassie"
+                                     or "Portia.Mcp" or "Portia.Jwt" or "Portia.OpenTelemetry"
+                                 || frameworkName.StartsWith("Portia.Testing", StringComparison.Ordinal)
+                                 || name is "Cntryl.Fitz.Core" or "Cntryl.Fitz.Extensions" or "Cntryl.Cassie"
+                                 || name.StartsWith("Cntryl.Cassie.", StringComparison.Ordinal));
+            var siblingHost = siblingRoles.Any(role => ApplicationProject.NameWithoutRole(name, role) == applicationName)
+                              || project.Role == "Adapter" && ApplicationProject.AdapterApplication(name) == applicationName;
 
             if (applicationDependency || commonBehavior || infrastructure || siblingHost)
                 context.ReportDiagnostic(Diagnostic.Create(Dependency, Location.None, project.Name, name));
@@ -267,6 +269,10 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
     static string ApplicationName(Compilation compilation, ApplicationProject project)
     {
         var assemblyName = compilation.AssemblyName ?? project.Name;
+
+        if (project.Role == "Adapter")
+            return ApplicationProject.AdapterApplication(assemblyName) ?? project.ApplicationName;
+
         return ApplicationProject.NameWithoutRole(assemblyName, project.Role)
                ?? (project.Role == "Core" ? ApplicationProject.CoreLayerApplication(assemblyName) : null)
                ?? project.ApplicationName;
@@ -293,7 +299,8 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             hydrationCalls.Add(caller.OriginalDefinition, method.OriginalDefinition, invocation.Syntax, hydrates);
         }
 
-        if (project.Role == "Core" && IsComponentRegistration(method))
+        // An adapter owns provider code behind Core's ports; it registers nothing, so every call is out of place.
+        if (project.Role is "Core" or "Adapter" && IsComponentRegistration(method))
         {
             if (method.Name == "AddRequestHandler" &&
                 method.TypeArguments.FirstOrDefault() is INamedTypeSymbol registeredHandler)
@@ -305,21 +312,12 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             var feature = FeatureOf(method.TypeArguments.FirstOrDefault())
                           ?? (path.Length >= 2 && path[0] == "Features" ? path[1] : "Feature");
 
-            if (path.Length != 3 || path[0] != "Features" || path[1] != feature ||
+            if (project.Role == "Adapter" || path.Length != 3 || path[0] != "Features" || path[1] != feature ||
                 path[2] != feature + "PortiaExtensions.cs")
             {
                 registrations.Add((invocation.Syntax.GetLocation(), feature));
             }
         }
-
-        if (project.Role is "Common" or "Core" && method.Name == "AddCassie"
-                                               && SymbolNames.Is(method.ContainingType,
-                                                   "Cntryl.Portia.CassiePortiaBuilderExtensions"))
-        {
-            context.ReportDiagnostic(Diagnostic.Create(Dependency, invocation.Syntax.GetLocation(), project.Name,
-                "CassiePortiaBuilderExtensions.AddCassie"));
-        }
-
 
         if (!hydrates || context.ContainingSymbol.ContainingType is not { } component)
             return;
@@ -468,9 +466,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
     static bool IsComponentRegistration(IMethodSymbol method) =>
         SymbolNames.Is(method.ContainingType, "Cntryl.Portia.PortiaBuilder")
         && method.Name is "AddRequestHandler" or "AddProjector" or "AddReactor" or "AddRequestAuthorizer"
-            or "AddRequestGuard" or "AddRequestPipelineBehavior"
-        || SymbolNames.Is(method.ContainingType, "Cntryl.Portia.CassiePortiaBuilderExtensions")
-        && method.Name == "AddCassieProjection";
+            or "AddRequestGuard" or "AddRequestPipelineBehavior";
 
     static string? FeatureOf(ITypeSymbol? symbol)
     {
@@ -496,19 +492,6 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
         return contract is not null && (SymbolNames.Is(method.ContainingType, contract)
                                         || method.ContainingType.AllInterfaces.Any(iface =>
                                             SymbolNames.Is(iface, contract)));
-    }
-
-    static void AnalyzeConnectionConstruction(OperationAnalysisContext context, ApplicationProject project)
-    {
-        var creation = (IObjectCreationOperation)context.Operation;
-
-        if (creation.Type is INamedTypeSymbol type && (SymbolNames.Is(type, "Cntryl.Portia.CassieProjectionDatabase")
-                                                       || SymbolNames.Is(type,
-                                                           "Cntryl.Cassie.Connection.CassieDataSource")))
-        {
-            context.ReportDiagnostic(Diagnostic.Create(Dependency, creation.Syntax.GetLocation(), project.Name,
-                type.Name));
-        }
     }
 
     static void AnalyzeStub(SyntaxNodeAnalysisContext context)
@@ -548,7 +531,10 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 // project while its references are unchanged, so each one is walked once; only type names are kept.
 static class CoreLayers
 {
+    const string LayerCompositionPrefix = "Portia.LayerComposition:";
     static readonly ConditionalWeakTable<IAssemblySymbol, string[]> HostingByAssembly = new();
+    static readonly ConditionalWeakTable<IAssemblySymbol, Dictionary<string, (string Assembly, string Type)[]>>
+        CompositionByAssembly = new();
 
     // The public static {Layer}HostingExtensions classes in a Hosting namespace beside a Features namespace: the
     // shape of a Core layer. Only assemblies built against Portia are walked. Sorted, for a stable message.
@@ -556,6 +542,34 @@ static class CoreLayers
 
     public static string MetadataName(INamedTypeSymbol type) =>
         type.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+
+    public static string? MethodMetadataName(IMethodSymbol method)
+    {
+        method = (method.ReducedFrom ?? method).OriginalDefinition;
+        return method.MethodKind == MethodKind.LocalFunction && method.ContainingSymbol is IMethodSymbol owner
+            ? MethodMetadataName(owner) + "|local:" + method.Name + "@" +
+              method.Locations[0].SourceSpan.Start.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : method.GetDocumentationCommentId();
+    }
+
+    public static IEnumerable<(string Assembly, string Type)> LayersComposedBy(IMethodSymbol method)
+    {
+        var containing = method.ContainingAssembly;
+
+        if (containing is null
+            || CompositionByAssembly.GetValue(containing, ReadComposition) is not { Count: > 0 } composition
+            || MethodMetadataName(method) is not { } name
+            || !composition.TryGetValue(name, out var layers))
+        {
+            return [];
+        }
+
+        return layers;
+    }
+
+    public static bool IsHostingExtension(INamedTypeSymbol type) =>
+        type.IsStatic && type.DeclaredAccessibility == Accessibility.Public
+        && type.Name.EndsWith("HostingExtensions", StringComparison.Ordinal);
 
     public static bool HasTypes(INamespaceSymbol space) =>
         space.GetTypeMembers().Length != 0 || space.GetNamespaceMembers().Any(HasTypes);
@@ -585,14 +599,48 @@ static class CoreLayers
 
             foreach (var hosting in children.Where(child => child.Name == "Hosting"))
             {
-                classes.AddRange(hosting.GetTypeMembers().Where(type =>
-                        type is { IsStatic: true, DeclaredAccessibility: Accessibility.Public }
-                        && type.Name.EndsWith("HostingExtensions", StringComparison.Ordinal))
+                classes.AddRange(hosting.GetTypeMembers().Where(IsHostingExtension)
                     .Select(MetadataName));
             }
         }
 
         classes.Sort(StringComparer.Ordinal);
         return [.. classes];
+    }
+
+    static Dictionary<string, (string Assembly, string Type)[]> ReadComposition(IAssemblySymbol assembly)
+    {
+        var methods = new Dictionary<string, List<(string Assembly, string Type)>>(StringComparer.Ordinal);
+
+        foreach (var attribute in assembly.GetAttributes().Where(attribute =>
+                     attribute.AttributeClass?.ToDisplayString() == "System.Reflection.AssemblyMetadataAttribute"))
+        {
+            var arguments = attribute.ConstructorArguments;
+
+            if (arguments.Length != 2 ||
+                arguments[0].Value is not string key ||
+                arguments[1].Value is not string value ||
+                !key.StartsWith(LayerCompositionPrefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var separator = value.IndexOf('|');
+
+            if (separator <= 0 || separator == value.Length - 1)
+                continue;
+
+            var method = key.Substring(LayerCompositionPrefix.Length);
+            var layer = (value.Substring(0, separator), value.Substring(separator + 1));
+
+            if (!methods.TryGetValue(method, out var layers))
+                methods.Add(method, layers = []);
+
+            layers.Add(layer);
+        }
+
+        return methods.ToDictionary(item => item.Key,
+            item => item.Value.Distinct().ToArray(),
+            StringComparer.Ordinal);
     }
 }

@@ -7,7 +7,6 @@
 
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App"/>
-    <Compile Include="../Portia.Tests/Support/ManualTestClock.cs" Link="Support/ManualTestClock.cs"/>
   </ItemGroup>
 
   <ItemGroup>
@@ -17,6 +16,7 @@
     <PackageReference Include="OpenTelemetry.Exporter.InMemory"/>
     <PackageReference Include="Microsoft.AspNetCore.TestHost"/>
     <PackageReference Include="xunit.v3"/>
+    <ProjectReference Include="../Portia.Core.Support/Portia.Core.Support.csproj"/>
     <ProjectReference Include="../../src/Portia.Operations.AspNetCore/Portia.Operations.AspNetCore.csproj"/>
     <ProjectReference Include="../../src/Portia.OpenTelemetry/Portia.OpenTelemetry.csproj"/>
     <ProjectReference Include="../../src/Portia.Testing/Portia.Testing.csproj"/>

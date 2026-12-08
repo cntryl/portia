@@ -9,7 +9,4 @@
   <ItemGroup>
     <ProjectReference Include="../Portia.Testing.Xunit/Portia.Testing.Xunit.csproj"/>
   </ItemGroup>
-  <ItemGroup>
-    <InternalsVisibleTo Include="Portia.Tests"/>
-  </ItemGroup>
 </Project>

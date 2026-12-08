@@ -34,7 +34,7 @@ packages, use the [testing guide at the v0.19.0 tag](https://github.com/cntryl/p
 Keep Portia test packages aligned with the application version and
 [configure package access](getting-started.md#configure-package-access) before restoring.
 For a new .NET 11 test project using Microsoft.Testing.Platform, use the runner
-settings from the [Accounts test project](../example/test/Portia.Accounts.Core.Tests/Portia.Accounts.Core.Tests.csproj).
+settings from the [Accounts test project](../example/test/Acme.Accounts.Core.Tests/Acme.Accounts.Core.Tests.csproj).
 Follow the repository's version management and test runner setup when adding to an existing suite.
 Register the xUnit assembly fixtures you use and inject them into the test class. See
 [provider setup and isolation](parallel-integration-testing.md).
@@ -43,9 +43,9 @@ Run the unit project during feature work. Run the integration and functional pro
 dependencies are available. These commands exercise the three suites in Accounts.
 
 ```sh
-dotnet test --project example/test/Portia.Accounts.Core.Tests/Portia.Accounts.Core.Tests.csproj -c Release
-dotnet test --project example/test/Portia.Accounts.Integration.Tests/Portia.Accounts.Integration.Tests.csproj -c Release
-dotnet test --project example/test/Portia.Accounts.Functional.Tests/Portia.Accounts.Functional.Tests.csproj -c Release
+dotnet test --project example/test/Acme.Accounts.Core.Tests/Acme.Accounts.Core.Tests.csproj -c Release
+dotnet test --project example/test/Acme.Accounts.Integration.Tests/Acme.Accounts.Integration.Tests.csproj -c Release
+dotnet test --project example/test/Acme.Accounts.Functional.Tests/Acme.Accounts.Functional.Tests.csproj -c Release
 ```
 
 ## The testing pyramid
@@ -109,7 +109,7 @@ When a registration supplies a factory, DI build validation cannot see dependenc
 that factory. Resolve the affected service in a scope if its factory can run without a provider
 connection. Use a host integration test when activation needs a live provider or when testing
 startup, checkpoint bindings, and provider behavior. The
-[Accounts composition tests](../example/test/Portia.Accounts.Integration.Tests/AccountCompositionTests.cs)
+[Accounts composition tests](../example/test/Acme.Accounts.Integration.Tests/AccountCompositionTests.cs)
 use the shared registration from both hosts and demonstrate how to identify an omitted repository
 and how to check the Worker's projection selection.
 
@@ -364,7 +364,7 @@ Assert.Equal(expected, result.Value);
 ```
 
 Use `app.Services` to resolve an application repository when the test needs to check committed
-state. See the [Accounts unit tests](../example/test/Portia.Accounts.Core.Tests/AccountFeatureTests.cs)
+state. See the [Accounts unit tests](../example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs)
 for an authorized query and a denied command.
 
 To prepare committed history for a handler, append identified events at the exact address the
@@ -390,10 +390,10 @@ application's projector registration and assert the resulting read model.
 
 ```csharp
 // Arrange
-var accounts = new InMemoryAccountRepository();
+var accounts = new InMemoryAccountRepository(tenant, null);
 var scenario = new ProjectorScenario(tenant)
     .Given(accountId, new AccountOpened(owner))
-    .Given(transactionId, new TransactionPosted(accountId, 125));
+    .Given(Uuid.CreateVersion4(), new TransactionPosted(accountId, 125));
 var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
     EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea));
 
@@ -401,7 +401,9 @@ var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
 await scenario.RunAsync<AccountProjector>(portia =>
 {
     portia.Services.AddSingleton(accounts);
-    portia.AddAccountProjection<InMemoryAccountRepository>();
+    portia.AddProjectionStore<IAccountProjectionRepository, InMemoryAccountRepository>(
+            AccountsPortiaExtensions.ProjectorName)
+        .AddAccountProjection(AccountsPortiaExtensions.BalanceProjection());
 }, ct);
 
 // Assert
@@ -419,25 +421,18 @@ Read both results and compare them to the expected business state. A deposit is 
 an existing balance. Replaying the deposit into a fresh generation demonstrates the rebuild
 contract. Use a provider integration test when the claim includes checkpoint recovery, native SQL
 semantics, or switching readers between generations. See the
-[Cassie recovery example](../test/Portia.Tests/Cassie/CassieProjectionPolicyTests.cs).
+[Cassie recovery example](../test/Portia.Cassie.Tests/Cassie/CassieProjectionPolicyTests.cs).
 
 ### Test a versioned Cassie repository
 
-`ProjectorScenario` accepts a versioned registration with an `InMemoryProjectionStore` test
-double. It keeps the registration's batch and pass settings and runs with a live checkpoint
-identity. Use this mode to check the projector's application logic.
+`ProjectorScenario.RunAsync<T>` accepts a versioned registration whose store is an
+`InMemoryProjectionStore` test double. It keeps the registration's batch and pass settings and
+generation identity but drops the version, so no schema or rebuild lifecycle runs. Use this mode
+to check the projector's application logic.
 
-For a Cassie repository test, use an isolated Cassie database and pass a fresh
-`InMemoryEventStore` to `ProjectorRunner`. Append synthetic events to the projector's bound
-streams. Run with the actual version and start at `ProjectionCheckpoint.Start` for a fresh
-repository. The real runner prepares the tables, commits data with its checkpoint, and
-activates the version once it reaches the captured source position. Assert through the
-repository's normal queries.
-
-To process another round, append to the same in-memory store instance and resume from the
-checkpoint returned by the runner. A test can also reload it from the repository using
-`CheckpointIdentity.ForVersion(projector.Name, projector.Pattern, version)`. See the
-[broker-free Cassie repository test](../test/Portia.Tests/Cassie/CassieProjectionReplayTests.cs).
+For a Cassie repository test, use an isolated Cassie database and the same
+`ProjectorScenario.RunAsync<T>` route with the actual store registration. See the
+[broker-free Cassie repository test](../test/Portia.Cassie.Tests/Cassie/CassieProjectionReplayTests.cs).
 
 ## Reactors
 
@@ -478,7 +473,7 @@ For replay, attach metadata to the triggering event once and give that identifie
 fresh scenarios using the same reactor registration. Compare the outgoing operation ID and
 logical metadata in `Assert.Single(scenario.SentDispatches).Context`. Also assert the expected
 actor and causal event ID. Execution IDs identify individual attempts. Portia's
-[reactor scenario tests](../test/Portia.Tests/Testing/ReactorScenarioTests.cs) demonstrate this
+[reactor scenario tests](../test/Portia.Testing.Tests/Testing/ReactorScenarioTests.cs) demonstrate this
 using `context.CreateEffectId` and `SendAsync`. To prove the business outcome when a receiving
 owner sees the same operation twice, dispatch both attempts through `ApplicationFixture` with the
 actual receiving handler and assert one committed decision.
@@ -509,7 +504,7 @@ properties recursively. They exclude Portia metadata, static members, and privat
 collections and cycles retain their existing comparison behavior. Use an application assertion or
 comparer for payload state outside those supported members. Mismatches identify event/member/index paths.
 
-Portia tests the [checkpoint failure and recovery contract](../test/Portia.Tests/Testing/ReactorScenarioTests.cs)
+Portia tests the [checkpoint failure and recovery contract](../test/Portia.Testing.Tests/Testing/ReactorScenarioTests.cs)
 through its real runner. Application tests use scenarios to exercise the behavior that runs when
 the processor receives a fact.
 

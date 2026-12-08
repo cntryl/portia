@@ -11,7 +11,8 @@
     <ProjectReference Include="../Portia.DependencyInjection/Portia.DependencyInjection.csproj"/>
   </ItemGroup>
   <ItemGroup>
-    <InternalsVisibleTo Include="Portia.Tests"/>
+    <InternalsVisibleTo Include="Portia.Cassie.Tests"/>
+    <InternalsVisibleTo Include="Portia.Cassie.Support"/>
   </ItemGroup>
 
 </Project>

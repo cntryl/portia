@@ -1,1 +1,4 @@
 #nullable enable
+Cntryl.Portia.LayerCompositionMetadataGenerator
+Cntryl.Portia.LayerCompositionMetadataGenerator.LayerCompositionMetadataGenerator() -> void
+Cntryl.Portia.LayerCompositionMetadataGenerator.Initialize(Microsoft.CodeAnalysis.IncrementalGeneratorInitializationContext context) -> void

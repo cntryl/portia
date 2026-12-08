@@ -33,7 +33,7 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
         DiagnosticSeverity.Warning, true);
 
     static readonly DiagnosticDescriptor ProjectRole = new("PORTIA213", "Unsupported application project role",
-        "Application project '{0}' must use Common, Core, Api, Worker, Mcp, Host, or Shared, via PortiaProjectRole or portia_project_role; mark test projects with IsTestProject",
+        "Application project '{0}' must use Common, Core, Adapter, Api, Worker, Mcp, Host, or Shared, via PortiaProjectRole or portia_project_role; mark test projects with IsTestProject",
         "PortiaStructure", DiagnosticSeverity.Warning, true, customTags: [WellKnownDiagnosticTags.CompilationEnd]);
 
     static readonly string[] CommonFolders = ["Commands", "Queries", "Events", "Models", "Values", "Serialization"];
@@ -43,6 +43,9 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
         "Aggregates", "Handlers", "Capabilities", "Reactors", "Projectors", "Repositories", "Authorization", "Events",
         "Ports", "Values", "Models", "Execution", "Actions", "Errors", "Serialization"
     ];
+
+    // An adapter holds provider implementations of Core's ports and nothing else.
+    static readonly string[] AdapterFolders = ["Repositories"];
 
     static readonly string[] CoreSharedFolders = ["Events", "Execution", "Hosting"];
 
@@ -60,7 +63,7 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
             if (ApplicationProject.From(start.Options.AnalyzerConfigOptionsProvider) is not { } project)
                 return;
 
-            if (!project.IsTest && project.Role is not ("Common" or "Core" or "Api" or "Worker" or "Mcp" or "Host" or "Shared"))
+            if (!project.IsTest && project.Role is not ("Common" or "Core" or "Adapter" or "Api" or "Worker" or "Mcp" or "Host" or "Shared"))
             {
                 start.RegisterCompilationEndAction(end => end.ReportDiagnostic(
                     Diagnostic.Create(ProjectRole, Location.None, project.Name)));
@@ -83,19 +86,21 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
             .Where(node => node is BaseTypeDeclarationSyntax or DelegateDeclarationSyntax)
             .Where(node => node.Parent is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax).ToArray();
 
-        if (!project.IsTest && project.Role is "Api" or "Worker" or "Mcp")
+        if (!project.IsTest && project.Role is "Api" or "Worker" or "Mcp" or "Host" or "Shared")
         {
             foreach (var declaration in root.DescendantNodes().Where(node => node is BaseTypeDeclarationSyntax))
             {
                 if (context.SemanticModel.GetDeclaredSymbol(declaration, context.CancellationToken) is not INamedTypeSymbol type
                     || !(ApplicationProject.IsRequest(type) || ApplicationProject.DerivesFrom(type, "DomainEvent")
-                         || ApplicationProject.DerivesFrom(type, "Aggregate") || PortiaComponentRoles.IsComponent(type)))
+                         || ApplicationProject.DerivesFrom(type, "Aggregate") || PortiaComponentRoles.IsComponent(type)
+                         || ApplicationProject.IsProjector(type) || ApplicationProject.IsReactor(type)
+                         || PortiaComponentRoles.IsBootstrap(type)))
                 {
                     continue;
                 }
 
                 context.ReportDiagnostic(Diagnostic.Create(FolderRole, Identifier(declaration).GetLocation(), type.Name,
-                    project.Role, "hosts compose application features; authored aggregates, contracts, and Portia business components belong in Common or Core"));
+                    project.Role, "hosts compose application features; authored aggregates, contracts, projectors, reactors, bootstrap handlers, and Portia business components belong in Common or Core"));
             }
         }
 
@@ -134,8 +139,13 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
         }
 
 
-        var folders = project.Role == "Common" ? CommonFolders : CoreFolders;
-        var featureProject = !project.IsTest && project.Role is "Common" or "Core";
+        var folders = project.Role switch
+        {
+            "Common" => CommonFolders,
+            "Adapter" => AdapterFolders,
+            _ => CoreFolders
+        };
+        var featureProject = !project.IsTest && project.Role is "Common" or "Core" or "Adapter";
         var entityFile = project.Role == "Core" && path.Length >= 5 && path[0] == "Features"
                          && path[2] == "Aggregates" && path[3] == "Entities";
         var featureFile = path.Length >= 4 && path[0] == "Features"
@@ -165,7 +175,7 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
             var featureRole = path.Length >= 3 && path[0] == "Features" ? path[2] : null;
             var detail = featureRole switch
             {
-                "Sources" => "move external dependency interfaces to Core Ports and their implementations to host adapters. " +
+                "Sources" => "move external dependency interfaces to Core Ports and their implementations to an Adapters project. " +
                              "Put projection reads in Core Repositories and keep private helpers with their owner",
                 not null => $"'{featureRole}' is not a supported role; allowed roles: {string.Join(", ", folders)}",
                 _ => $"use Features/{{Feature}}/{{Role}}; allowed roles: {string.Join(", ", folders)}"
@@ -467,9 +477,10 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
                                                                       method.ParameterList.Parameters.Count == 0;
 
     static bool IsRepository(INamedTypeSymbol symbol, ApplicationProject project, string feature) =>
-        ApplicationProject.DerivesFrom(symbol, "CassieProjectionRepository")
+        ApplicationProject.DerivesFrom(symbol, "CassieProjectionStore")
         || symbol.AllInterfaces.Any(iface => SymbolNames.Is(iface, "Cntryl.Portia.IProjectionStore")
                                              || SymbolNames.Is(iface, "Cntryl.Portia.IProjectionCheckpointStore"))
+        || symbol.AllInterfaces.Any(iface => ApplicationProject.IsContractIn(iface, "Repositories"))
         || symbol.AllInterfaces.Any(iface => iface.DeclaringSyntaxReferences.Any(reference =>
         {
             var path = project.RelativePath(reference.SyntaxTree);

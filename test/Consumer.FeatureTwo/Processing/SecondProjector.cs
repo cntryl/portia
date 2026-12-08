@@ -1,9 +1,12 @@
 namespace Cntryl.Portia.Consumer;
 
-public sealed partial class SecondProjector(IAccountRepository target, IConsumerScope scope)
-    : BatchProjector(target, ConsumerStreams.AccountsPattern, "second-projector"),
-        IProjectorHandler<Deposited>, IProjectorHandler<Declined>
+public sealed class SecondProjector(IAccountRepository target, IConsumerScope scope)
+    : IProjectorHandler<Deposited>, IProjectorHandler<Declined>
 {
+    public const string Name = "second-projector";
+
+    public static EventStreamPattern Source => ConsumerStreams.AccountsPattern;
+
     public ValueTask<Result> HandleAsync(IProjectorContext<Declined> context, CancellationToken ct)
     {
         target.Add(context.Trigger.Metadata.AggregateId, 0, scope.Id);

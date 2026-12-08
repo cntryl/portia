@@ -295,8 +295,8 @@ public sealed partial class CassieProjectionTable<TRow, TKey> where TRow : class
             return new ProjectionSnapshot<TRow?>(null, identity, ProjectionCheckpoint.Start, null);
 
         var model = reader.IsDBNull(_columns.Length) ? null : _materialize(reader);
-        var checkpoint = CassieProjectionRepository.DecodeCheckpoint(reader.GetString(_columns.Length + 1));
-        var source = CassieProjectionRepository.DecodeSource(reader, _columns.Length + 2);
+        var checkpoint = CassieProjectionStore.DecodeCheckpoint(reader.GetString(_columns.Length + 1));
+        var source = CassieProjectionStore.DecodeSource(reader, _columns.Length + 2);
         return new ProjectionSnapshot<TRow?>(model, identity, checkpoint, source);
     }
 

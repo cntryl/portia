@@ -10,7 +10,7 @@ Broker storage and protocol upgrades follow the [broker migration guide](https:/
 
 ## Provider replacement points
 
-`AddFitz` and `UseFitzClient` register portable defaults with `TryAdd`. Register a replacement before
+`AddFitz` registers portable defaults with `TryAdd`. Register a replacement before
 calling either method. Replacing one capability leaves the other defaults available. Choose
 route-specific projection, checkpoint, tenant snapshot, and operations stores explicitly. Select
 managed request workers by transport when a host supplies a different inbound consumer.
@@ -139,21 +139,3 @@ A durable schedule definition produces live, non-backlogged Fitz firing deliveri
 add reservations, acknowledgment and redelivery, with best-effort persistence in Fitz.
 Applications that require crash-safe work admission need durable intent and recovery independent
 of queue acceptance; see [queue acceptance and crash recovery](fitz.md#queue-acceptance-and-crash-recovery).
-
-## Host a manual transport consumer
-
-Applications that deliberately own individual consumers can construct `FitzRpcRequestServer`,
-`FitzRequestQueueConsumer`, and the low-level runners directly. Do not combine manual hosting
-with `AddRequestWorkers()` for the same routes.
-
-Queue and notification hosting create a scope for each delivery, including nested
-dispatch, and dispose it on completion, failure, or cancellation. `AddFitz(...)`, or
-`UseFitzClient(fitz)` when the application owns the client as here, registers the request
-deserializer and the `RequestTransportCatalog` that checks each request's declared transport:
-
-```csharp
-services.AddSingleton<IRequestQueueConsumer>(provider => new FitzRequestQueueConsumer(
-    fitz.Queue, provider.GetRequiredService<IRequestDeserializer>(),
-    "queue://consumer/business/account-id", provider.GetRequiredService<RequestTransportCatalog>()));
-services.AddPortiaQueueRunner();
-```

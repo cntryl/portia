@@ -22,7 +22,7 @@ public sealed class ProviderStartupRegistrationTests
         if (overrideFirst)
             _ = portia.RequireDependency<ReadyCheck>("fitz");
 
-        _ = portia.UseFitzClient(client);
+        _ = portia.AddFitz(client);
 
         if (!overrideFirst)
             _ = portia.RequireDependency<ReadyCheck>("fitz");

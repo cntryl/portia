@@ -1,1 +1,9 @@
 #nullable enable
+*REMOVED*Cntryl.Portia.PortiaHttpExtensions
+*REMOVED*static Cntryl.Portia.PortiaHttpExtensions.AddHttp(this Cntryl.Portia.PortiaBuilder! builder, System.Action<Cntryl.Portia.PortiaHttpOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
+*REMOVED*static Cntryl.Portia.PortiaHttpExtensions.MapPortiaOpenApi(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! app) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!
+*REMOVED*static Cntryl.Portia.PortiaHttpExtensions.WritePortiaOpenApiYamlAsync(this Microsoft.AspNetCore.Builder.WebApplication! app, string! path = "openapi.yml", System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+Cntryl.Portia.HttpPortiaBuilderExtensions
+static Cntryl.Portia.HttpPortiaBuilderExtensions.AddHttp(this Cntryl.Portia.PortiaBuilder! builder, System.Action<Cntryl.Portia.PortiaHttpOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
+static Cntryl.Portia.HttpPortiaBuilderExtensions.MapPortiaOpenApi(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! app) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!
+static Cntryl.Portia.HttpPortiaBuilderExtensions.WritePortiaOpenApiYamlAsync(this Microsoft.AspNetCore.Builder.WebApplication! app, string! path = "openapi.yml", System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!

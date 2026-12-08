@@ -18,9 +18,9 @@ public sealed class ManualReactorRebuildTests
         var effects = new List<Uuid>();
 
         // Act
-        Reactor reactor = batch
-            ? new RecordingBatchReactor(checkpoints, effects)
-            : new RecordingReactor(checkpoints, effects);
+        var reactor = batch
+            ? TestProcessors.Reactor(new RecordingBatchReactor(effects), checkpoints, Source, nameof(RecordingBatchReactor))
+            : TestProcessors.Reactor(new RecordingReactor(effects), checkpoints, Source, nameof(RecordingReactor));
 
         // Assert
         _ = await Assert.ThrowsAsync<ArgumentException>(() => new ReactorRunner(reader).RunPassAsync(
@@ -42,9 +42,9 @@ public sealed class ManualReactorRebuildTests
         var reader = new RecordingReader();
         var checkpoints = new RecordingCheckpoints();
         var effects = new List<Uuid>();
-        Reactor reactor = batch
-            ? new RecordingBatchReactor(checkpoints, effects)
-            : new RecordingReactor(checkpoints, effects);
+        var reactor = batch
+            ? TestProcessors.Reactor(new RecordingBatchReactor(effects), checkpoints, Source, nameof(RecordingBatchReactor))
+            : TestProcessors.Reactor(new RecordingReactor(effects), checkpoints, Source, nameof(RecordingReactor));
 
         // Act
         var checkpoint = await new ReactorRunner(reader).RunPassAsync(
@@ -82,7 +82,7 @@ public sealed class ManualReactorRebuildTests
             Reads++;
             ct.ThrowIfCancellationRequested();
             var id = Uuid.CreateVersion4();
-            var change = new ValueChanged(1);
+            var change = new Observed();
             change.AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), id, 1, DateTimeOffset.UtcNow));
             await Task.CompletedTask;
             yield return new DomainEventRecord(new EventStreamAddress("test", "reactors", id.ToString()),
@@ -124,27 +124,23 @@ public sealed class ManualReactorRebuildTests
         }
     }
 
-    sealed class RecordingReactor(IProjectionCheckpointStore checkpoints, List<Uuid> effects)
-        : Reactor(checkpoints, EventStreamPattern.ForPattern("test", "reactors"))
+    static readonly EventStreamPattern Source = EventStreamPattern.ForPattern("test", "reactors");
+
+    [Discriminator("manual-reactor-observed", 1)]
+    internal sealed record Observed : DomainEvent;
+
+    internal sealed class RecordingReactor(List<Uuid> effects) : IReactorHandler<Observed>
     {
-        protected override ValueTask<Result> ReactToEventAsync(
-            DomainEventRecord record,
-            IExecutionContext context,
-            CancellationToken ct
-        )
+        public ValueTask<Result> HandleAsync(IReactorContext<Observed> context, CancellationToken ct)
         {
-            effects.Add(record.Event.Metadata.EventId);
+            effects.Add(context.Source.Event.Metadata.EventId);
             return ValueTask.FromResult(Result.Success);
         }
     }
 
-    sealed class RecordingBatchReactor(IProjectionCheckpointStore checkpoints, List<Uuid> effects)
-        : BatchReactor(checkpoints, EventStreamPattern.ForPattern("test", "reactors"))
+    internal sealed class RecordingBatchReactor(List<Uuid> effects) : IBatchReactorHandler<Observed>
     {
-        protected override ValueTask<Result> ReactBatchAsync(
-            IReadOnlyList<IReactorContext> contexts,
-            CancellationToken ct
-        )
+        public ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<Observed>> contexts, CancellationToken ct)
         {
             effects.AddRange(contexts.Select(context => context.Source.Event.Metadata.EventId));
             return ValueTask.FromResult(Result.Success);

@@ -51,12 +51,13 @@ public static class TwilioSmsServiceCollectionExtensions
     /// <returns>The services.</returns>
     public static IServiceCollection AddTwilioSms(
         this IServiceCollection services,
-        Action<TwilioSmsBuilder>? configure = null
+        Action<TwilioSmsBuilder> configure
     )
     {
         ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configure);
         var builder = new TwilioSmsBuilder();
-        configure?.Invoke(builder);
+        configure(builder);
         var client = builder.Client ?? new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         var callbacks = new TwilioStatusCallbackOptions(builder.StatusCallbackAddress);
         services.AddSingleton(callbacks);

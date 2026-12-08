@@ -10,9 +10,9 @@ public class ProcessorDispatchBenchmarks : IDisposable
 {
     readonly BenchmarkReader _reader = new();
     readonly BenchmarkProjectionStore _store = new();
-    BatchBenchmarkProjector _batch = null!;
+    Projector _batch = null!;
     ProjectorRunner _runner = null!;
-    SingleBenchmarkProjector _single = null!;
+    Projector _single = null!;
 
     /// <summary>Gets or sets the number of events processed by each invocation.</summary>
     [Params(1, 32, 512)]
@@ -39,11 +39,12 @@ public class ProcessorDispatchBenchmarks : IDisposable
                 new EventCursor((index + 1).ToString(CultureInfo.InvariantCulture)));
         }).ToArray();
         _runner = new ProjectorRunner(_reader);
-        _single = new SingleBenchmarkProjector(_store);
-        _batch = new BatchBenchmarkProjector(_store);
+        var source = EventStreamPattern.ForPattern("bench");
+        _single = BenchmarkProcessors.Projector(new SingleBenchmarkProjector(), _store, source, "single");
+        _batch = BenchmarkProcessors.Projector(new BatchBenchmarkProjector(), _store, source, "batch");
     }
 
-    /// <summary>Processes and commits every event individually.</summary>
+    /// <summary>Processes events through generated single-event handlers inside one commit per batch.</summary>
     [Benchmark(Baseline = true)]
     public ValueTask<ProjectionCheckpoint> SingleEvent() => _runner.RunAsync(_single, ProjectionCheckpoint.Start);
 
@@ -104,15 +105,13 @@ public class ProcessorDispatchBenchmarks : IDisposable
 [Discriminator("benchmark.processor")]
 sealed record ProcessorBenchmarkEvent(int Value) : DomainEvent;
 
-sealed partial class SingleBenchmarkProjector(IProjectionStore store)
-    : Projector(store, EventStreamPattern.ForPattern("bench")), IProjectorHandler<ProcessorBenchmarkEvent>
+sealed class SingleBenchmarkProjector : IProjectorHandler<ProcessorBenchmarkEvent>
 {
     public ValueTask<Result> HandleAsync(IProjectorContext<ProcessorBenchmarkEvent> context, CancellationToken ct) =>
         ValueTask.FromResult(Result.Success);
 }
 
-sealed partial class BatchBenchmarkProjector(IProjectionStore store)
-    : BatchProjector(store, EventStreamPattern.ForPattern("bench")), IBatchProjectorHandler<ProcessorBenchmarkEvent>
+sealed class BatchBenchmarkProjector : IBatchProjectorHandler<ProcessorBenchmarkEvent>
 {
     public ValueTask<Result> HandleAsync(
         IReadOnlyList<IProjectorContext<ProcessorBenchmarkEvent>> contexts,

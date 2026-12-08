@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>true</IsTestProject>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../Support/PostgresTestDatabase.cs'))" Link="PostgresTestDatabase.cs" />
+    <ProjectReference Include="../../src/Acme.Accounts.Host.Api/Acme.Accounts.Host.Api.csproj" />
+    <ProjectReference Include="../../src/Acme.Accounts.Host.Mcp/Acme.Accounts.Host.Mcp.csproj" />
+    <ProjectReference Include="../../src/Acme.Accounts.Host.Worker/Acme.Accounts.Host.Worker.csproj" />
+    <PackageReference Include="Cntryl.Portia.Testing.Xunit.AspNetCore" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
+    <ProjectReference Include="../../../src/Portia.Testing.Xunit.AspNetCore/Portia.Testing.Xunit.AspNetCore.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+    <PackageReference Include="Cntryl.Portia.Testing.Fitz" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
+    <ProjectReference Include="../../../src/Portia.Testing.Fitz/Portia.Testing.Fitz.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+    <PackageReference Include="Cntryl.Portia.Testing.Cassie" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
+    <ProjectReference Include="../../../src/Portia.Testing.Cassie/Portia.Testing.Cassie.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+    <PackageReference Include="Testcontainers" Version="4.17.0" />
+    <PackageReference Include="Cntryl.Conventions.Testing.Analyzers" Version="$(ConventionsPackageVersion)" PrivateAssets="all" />
+    <PackageReference Include="Cntryl.Conventions.Testing.CodeFixes" Version="$(ConventionsPackageVersion)" PrivateAssets="all" />
+    <PackageReference Include="xunit.v3" Version="4.0.3" />
+  </ItemGroup>
+</Project>

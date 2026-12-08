@@ -42,14 +42,14 @@ public sealed class GeneratorStabilityTests
                           }
                           public static partial class Outer
                           {
-                              internal sealed partial class View(IProjectionStore store)
-                                  : Projector(store, EventStreamPattern.ForTenant("things")), IProjectorHandler<Changed>
+                              internal sealed partial class View(IProjectionStore store) : IProjectorHandler<Changed>
                               {
+                                  public static EventStreamPattern Source => EventStreamPattern.ForTenant("things");
+
                                   public ValueTask<Result> HandleAsync(IProjectorContext<Changed> context, CancellationToken ct) => ValueTask.FromResult(Result.Success);
                               }
                           }
-                          public sealed partial class Mailer(IRequestBus bus, IProjectionCheckpointStore checkpoints)
-                              : BatchReactor(checkpoints, EventStreamPattern.ForPattern("r")), IBatchReactorHandler<Changed>
+                          public sealed partial class Mailer(IRequestBus bus) : IBatchReactorHandler<Changed>
                           {
                               public ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<Changed>> contexts, CancellationToken ct) => ValueTask.FromResult(Result.Success);
                           }
@@ -64,7 +64,7 @@ public sealed class GeneratorStabilityTests
                           public static class Composition
                           {
                               public static void Add(IServiceCollection services) =>
-                                  services.AddPortia().AddRequestHandler<GetThingHandler>().AddProjector<Outer.View>("view", WorkloadScope.PerTenant);
+                                  services.AddPortia().AddRequestHandler<GetThingHandler>().AddProjector<Outer.View>("view", Outer.View.Source);
                               public static void Map(IEndpointRouteBuilder app)
                               {
                                   var legacy = app.MapPortiaGet<GetThing, List<Changed>>("/things/{id:regex(^a?$)}");
@@ -100,7 +100,7 @@ public sealed class GeneratorStabilityTests
     public void ShouldCoverEveryGeneratorAndAnalyzerGivenCurrentAssemblies()
     {
         // Arrange
-        const int expectedGenerators = 7;
+        const int expectedGenerators = 8;
         const int expectedAnalyzers = 9;
 
         // Act

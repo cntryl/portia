@@ -72,7 +72,7 @@ The fixture reports an unconfirmed create or cleanup with the test database name
 [Cassie catalog fix and setup measurements](https://github.com/cntryl/cassie/pull/1646)
 
 For a host-free Fitz test, compose the feature and its storage on one ready SDK client. Each
-application fixture owns its own broker. The [Accounts repository tests](../example/test/Portia.Accounts.Integration.Tests/AccountRepositoryTests.cs)
+application fixture owns its own broker. The [Accounts repository tests](../example/test/Acme.Accounts.Integration.Tests/AccountRepositoryTests.cs)
 exercise both committed balance updates and tenant isolation.
 
 ```csharp
@@ -98,7 +98,7 @@ Assert.True(result.IsSuccess);
 await database.Application.RunUntilIdleAsync([tenant], ct);
 ```
 
-The [Cassie fixture integration test](../test/Portia.Tests/Testing/CassieTestFixtureIntegrationTests.cs)
+The [Cassie fixture integration test](../test/Portia.Testing.Tests/Testing/CassieTestFixtureIntegrationTests.cs)
 uses this composition to commit a read model and its checkpoint using only a Cassie database and in-memory events.
 
 ## Functional tests
@@ -168,7 +168,7 @@ Cassie and Fitz when provisioning a container with a `:latest` reference.
 Portia's provider conformance tests also accept `FITZ_TEST_ENDPOINT` to target a running
 broker. `FitzTestFixture` always provisions a dedicated broker so tests can reuse the same routes safely.
 
-The [Accounts functional tests](../example/test/Portia.Accounts.Functional.Tests/AccountHostTests.cs)
+The [Accounts functional tests](../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs)
 use one Fitz broker per test and contribute PostgreSQL to the same environment when exercising a
 replacement projection store. The [packed testing consumer](../smoke/Portia.Testing.Xunit.PackageConsumer/README.md) exercises
 Cassie schema callbacks, graph cleanup, and Fitz-to-Cassie workloads.

@@ -18,7 +18,8 @@ static class AccountsCapture
 {
     static readonly JsonSerializerOptions PrettyJson = new() { WriteIndented = true };
     public const string Format = "portia-accounts-capture-1";
-    public static readonly string[] Projects = ["Common", "Core", "Host", "Host.Api", "Host.Mcp", "Host.Worker"];
+    public static readonly string[] Projects = ["Common", "Core", "Adapters.Cassie", "Adapters.Fitz", "Adapters.Postgres", "Host", "Host.Api", "Host.Mcp",
+        "Host.Worker"];
 
     public static AccountsManifest Read(string directory)
     {
@@ -70,8 +71,8 @@ static class AccountsCapture
 
         foreach (var name in Projects)
         {
-            var project = Path.Combine(repository, "example", "src", "Portia.Accounts." + name,
-                "Portia.Accounts." + name + ".csproj");
+            var project = Path.Combine(repository, "example", "src", "Acme.Accounts." + name,
+                "Acme.Accounts." + name + ".csproj");
             _ = await DotnetAsync(["build", project, "--configuration", "Release", "--nologo"], repository, ct)
                 .ConfigureAwait(false);
             var json = await DotnetAsync(["msbuild", project, "-nologo", "-target:Compile",

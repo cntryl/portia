@@ -260,6 +260,13 @@ static class GeneratorCompilation
         string assemblyName,
         string source,
         params IIncrementalGenerator[] generators
+    ) => ReferenceNamed(assemblyName, source, [], generators);
+
+    public static MetadataReference ReferenceNamed(
+        string assemblyName,
+        string source,
+        IReadOnlyCollection<MetadataReference> additionalReferences,
+        params IIncrementalGenerator[] generators
     )
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Latest).WithFeatures(
@@ -268,7 +275,8 @@ static class GeneratorCompilation
             .Append(typeof(Aggregate).Assembly.Location)
             .Append(typeof(IRemoteRequestSender).Assembly.Location)
             .Distinct(StringComparer.Ordinal)
-            .Select(path => TestReferences.For(path));
+            .Select(path => TestReferences.For(path))
+            .Concat(additionalReferences);
         var compilation = CSharpCompilation.Create(
             assemblyName,
             [CSharpSyntaxTree.ParseText(source, parseOptions, "ReferenceScenario.cs")],

@@ -36,7 +36,7 @@ builder.Services.AddPortia().AddHttp();
 
 var app = builder.Build();
 app.UseCors("spa");
-app.MapPortiaPost<DepositAccount>("/accounts/{id}");
+app.MapPortiaPost<DepositFunds>("/tenants/{tenant}/accounts/{account_id}/deposits");
 ```
 
 A subdomain is a different origin, so it needs a CORS policy too. Behind a proxy that rewrites the
@@ -219,10 +219,11 @@ typed-dispatch generator. Neither tooling package requires a manual `Interceptor
 
 ```csharp
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddPortia().AddHttp().AddRequestHandler<DepositAccountHandler>();
-// Register persistence and application dependencies as above.
+builder.Services.AddPortia().AddHttp().AddAccountsFeature(tenant, builder.Configuration);
+// AddAccountsFeature lives in Features/Accounts/AccountsPortiaExtensions.cs and registers
+// DepositFundsHandler. Register persistence and application dependencies as above.
 var app = builder.Build();
-app.MapPortiaPost<DepositAccount>("/accounts/{id}");
+app.MapPortiaPost<DepositFunds>("/tenants/{tenant}/accounts/{account_id}/deposits");
 app.Run();
 ```
 
@@ -268,16 +269,16 @@ whole application. Define a contract in your own code, bind its member in `AddHt
 request that implements the contract reads that member from the header on every endpoint:
 
 ```csharp
-public interface ITenantRequest
+public interface ITenantHeaderRequest
 {
     string TenantId { get; }
 }
 
 builder.Services.AddPortia().AddHttp(http => http
-    .FromHeader<ITenantRequest>(x => x.TenantId, "Tenant-Id"));
+    .FromHeader<ITenantHeaderRequest>(x => x.TenantId, "Tenant-Id"));
 
 public sealed record GetOrders(string TenantId, int Page = 1)
-    : IRequest<OrdersView>, ITenantRequest;
+    : IRequest<OrdersView>, ITenantHeaderRequest;
 
 app.MapPortiaGet<GetOrders, OrdersView>("/v1/orders");
 ```
@@ -382,10 +383,10 @@ delivery](fitz.md#queue-acceptance-and-crash-recovery). To publish, register `IR
 and supply wildcard route values explicitly on the endpoint:
 
 ```csharp
-app.MapPortiaPost<DepositAccount>("/accounts/{id}")
+app.MapPortiaPost<DepositFunds>("/tenants/{tenant}/accounts/{account_id}/deposits")
     .WithPortiaRouteValues(context => new RequestRouteValues(
         Realm: context.User.FindFirstValue("tenant_id"),
-        Resource: context.Request.RouteValues["id"]!.ToString()));
+        Resource: context.Request.RouteValues["account_id"]!.ToString()));
 ```
 
 The request's configured concrete route segments remain authoritative. For a wildcard realm, derive

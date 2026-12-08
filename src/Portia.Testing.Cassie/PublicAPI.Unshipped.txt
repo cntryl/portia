@@ -1,1 +1,3 @@
 #nullable enable
+*REMOVED*Cntryl.Portia.Testing.CassieTestDatabase.WriteProjectionAsync<TRepository>(Cntryl.Portia.CheckpointIdentity! identity, System.Func<TRepository!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! write, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.CassieTestDatabase.WriteProjectionAsync<TStore>(Cntryl.Portia.CheckpointIdentity! identity, System.Func<TStore!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! write, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask

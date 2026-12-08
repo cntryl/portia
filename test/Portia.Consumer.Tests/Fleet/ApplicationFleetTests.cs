@@ -56,11 +56,10 @@ public sealed class ApplicationFleetTests
         _ = builder.Services.AddSingleton<IDomainEventReader>(store);
         _ = builder.Services.AddSingleton<IProjectionCheckpointStore, InMemoryProjectionCheckpointStore>();
         _ = builder.Services.AddScoped(provider => new ProbeReactor(worker, probe));
-        _ = builder.Services.AddSingleton(ReactorRegistration.Create<ProbeReactor>());
         _ = builder.Services.AddPortia()
-            .AddReactor<ProbeReactor>("ProbeReactor", WorkloadScope.Global,
+            .AddReactor<ProbeReactor>("ProbeReactor", ProbeReactor.Source,
                 o => o.PollInterval = TimeSpan.FromMilliseconds(10))
-            .UseFitzClient(client, fitz => _ = fitz.UseFleet(new FleetRunOptions
+            .AddFitz(client, fitz => _ = fitz.UseFleet(new FleetRunOptions
             {
                 MembershipSelector = $"lease://{realm}/members/*",
                 WorkerId = worker,
@@ -77,60 +76,5 @@ public sealed class ApplicationFleetTests
 
         while (!condition())
             await Task.Delay(10, timeout.Token);
-    }
-
-    sealed class Probe
-    {
-        public int Active;
-        public int Created;
-        public int Disposed;
-        public int MaximumActive;
-        public string? Owner;
-    }
-
-    sealed class ProbeReactor : Reactor, IDisposable
-    {
-        readonly Probe _probe;
-        readonly string _worker;
-
-        public ProbeReactor(string worker, Probe probe)
-            : base(new InMemoryProjectionCheckpointStore(),
-                EventStreamPattern.ForPattern("application-fleet", "events"), "probe")
-        {
-            _worker = worker;
-            _probe = probe;
-            _ = Interlocked.Increment(ref probe.Created);
-        }
-
-        public void Dispose() => Interlocked.Increment(ref _probe.Disposed);
-
-        protected override async ValueTask<Result> ReactToEventAsync(
-            DomainEventRecord record,
-            IExecutionContext context,
-            CancellationToken ct
-        )
-        {
-            lock (_probe)
-            {
-                _probe.Active++;
-                _probe.MaximumActive = Math.Max(_probe.MaximumActive, _probe.Active);
-                _probe.Owner = _worker;
-            }
-
-            try
-            {
-                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-            }
-            finally
-            {
-                lock (_probe)
-                {
-                    _probe.Owner = null;
-                    _probe.Active--;
-                }
-            }
-
-            return Result.Success;
-        }
     }
 }

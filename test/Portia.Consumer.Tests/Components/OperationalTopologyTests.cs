@@ -1,4 +1,3 @@
-using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Cntryl.Portia.Consumer;
@@ -12,8 +11,8 @@ public sealed class OperationalTopologyTests
         var services = new ServiceCollection();
         services.AddContracts();
         services.AddPortia()
-            .AddReactor<FirstReactor>("first", WorkloadScope.Global)
-            .AddReactor<TenantFirstReactor>("tenant", WorkloadScope.PerTenant)
+            .AddReactor<FirstReactor>("first", FirstReactor.Source)
+            .AddTestProjector<FirstProjector>("tenant", FirstProjector.TenantSource)
             .AddFitz(new Cntryl.Fitz.ClientConfig(new Uri("ws://127.0.0.1:1/ws")), fitz =>
                 fitz.UseOperations("kv://test/state/progress"));
         // These processors have unresolved application dependencies and Fitz is unreachable.
@@ -29,7 +28,7 @@ public sealed class OperationalTopologyTests
         Assert.StartsWith("unknown:", remote.Handler, StringComparison.Ordinal);
         Assert.DoesNotContain(topology.Processors,
             p => p.Component.Contains("SecondReactor", StringComparison.Ordinal));
-        var subscriptions = typeof(FirstReactor).GetCustomAttribute<ProcessorTopologyAttribute>()!.Subscriptions;
+        var subscriptions = topology.Processors[0].Subscriptions;
         Assert.Equal(2, subscriptions.Count);
         Assert.All(topology.Processors, p => Assert.Equal(subscriptions, p.Subscriptions));
         Assert.All(topology.Processors, p => Assert.Contains("unknown", p.Coverage, StringComparison.Ordinal));

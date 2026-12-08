@@ -32,12 +32,13 @@ public sealed class HostedReactorRecoveryTests
             Committed(new ValueChanged(4), id, 4)
         ], TestContext.Current.CancellationToken);
         var checkpointStore = new TransientReloadFailureCheckpointStore();
-        var reactor = new FlakyOnThirdAttemptReactor(checkpointStore);
+        var reactor = new FlakyOnThirdAttemptReactor();
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(eventStore);
         _ = services.AddSingleton(reactor);
+        _ = services.AddSingleton<IProjectionCheckpointStore>(checkpointStore);
         _ = services.AddPortia().AddReactor<FlakyOnThirdAttemptReactor>("flaky-on-third-attempt-reactor",
-            WorkloadScope.Global, o =>
+            FlakyOnThirdAttemptReactor.Source, o =>
             {
                 o.PollInterval = TimeSpan.FromMilliseconds(20);
                 o.Processing = new ProjectionRunOptions { MaxBatchSize = 2 };

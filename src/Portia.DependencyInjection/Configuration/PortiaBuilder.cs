@@ -347,43 +347,12 @@ public sealed partial class PortiaBuilder
             services.AddSingleton<IHostedService, RequestScheduleStartupService>());
     }
 
-    /// <summary>Registers one reactor with an explicitly selected execution scope.</summary>
-    /// <typeparam name="TReactor">The concrete reactor type.</typeparam>
-    /// <param name="name">The stable hosted ownership, checkpoint, and effect identity.</param>
-    /// <param name="scope">Whether the reactor runs once globally or once per active tenant.</param>
-    /// <param name="configure">
-    ///     Adjusts the workload's polling and failure behavior, or <see langword="null" /> for the
-    ///     defaults.
-    /// </param>
-    /// <returns>This builder, for chaining.</returns>
-    /// <remarks>
-    ///     Registering a workload also registers Portia's status query for it: a callable
-    ///     <c>portia.processor_status</c> request, its handler, and a principal-stage authorizer that denies
-    ///     everyone except the configured system-administrator role. It is served only once a transport
-    ///     activates worker endpoints. See "Operator inspection of a projector or reactor" in the projectors and reactors guide.
-    /// </remarks>
-    [SuppressMessage("ApiDesign", "RS0026", Justification = "The source and scope overloads have distinct required argument types.")]
-    public PortiaBuilder AddReactor<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
-    TReactor>(
-        string name,
-        WorkloadScope scope,
-        Action<WorkloadOptions>? configure = null
-    )
-        where TReactor : Reactor
-    {
-        var registration = new WorkloadRegistration(ReactorRegistration.Create<TReactor>(), name, scope, configure);
-        Services.TryAddScoped<TReactor>();
-        return AddWorkload(registration);
-    }
-
     /// <summary>Registers a typed reactor using the host's reactor checkpoint store.</summary>
     /// <typeparam name="TReactor">The application reactor implementing its typed handlers.</typeparam>
     /// <param name="name">The stable hosted ownership, checkpoint, and effect identity.</param>
     /// <param name="source">The watched stream pattern. Tenant templates run once per active tenant.</param>
     /// <param name="configure">Workload polling and failure settings.</param>
     /// <returns>This builder, for chaining.</returns>
-    [SuppressMessage("ApiDesign", "RS0026", Justification = "The source and scope overloads have distinct required argument types.")]
     public PortiaBuilder AddReactor<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TReactor>(
         string name,
@@ -401,86 +370,193 @@ public sealed partial class PortiaBuilder
         return this;
     }
 
-    /// <summary>Registers one projector with an explicitly selected execution scope.</summary>
-    /// <typeparam name="TProjector">The concrete projector type.</typeparam>
-    /// <param name="name">The stable hosted ownership and checkpoint identity.</param>
-    /// <param name="scope">Whether the projector runs once globally or once per active tenant.</param>
-    /// <param name="configure">
-    ///     Adjusts the workload's polling and failure behavior, or <see langword="null" /> for the
-    ///     defaults.
-    /// </param>
-    /// <returns>This builder, for chaining.</returns>
-    /// <remarks>
-    ///     Registering a workload also registers Portia's status query for it: a callable
-    ///     <c>portia.processor_status</c> request, its handler, and a principal-stage authorizer that denies
-    ///     everyone except the configured system-administrator role. It is served only once a transport
-    ///     activates worker endpoints. See "Operator inspection of a projector or reactor" in the projectors and reactors guide.
-    /// </remarks>
-    public PortiaBuilder AddProjector<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
-    TProjector>(
-        string name,
-        WorkloadScope scope,
-        Action<WorkloadOptions>? configure = null
-    )
-        where TProjector : Projector
-    {
-        var registration = new WorkloadRegistration(ProjectorRegistration.Create<TProjector>(), name, scope, configure);
-        Services.TryAddScoped<TProjector>();
-        return AddWorkload(registration);
-    }
-
-    /// <summary>Registers a typed projector with an explicit source and scoped projection store.</summary>
-    /// <remarks>Subclasses of <see cref="Projector" /> declare their own source and use the overload accepting <see cref="WorkloadScope" />.</remarks>
+    /// <summary>Registers a typed projector with an explicit source and a separately registered projection store.</summary>
     /// <typeparam name="TProjector">The application projector.</typeparam>
-    /// <typeparam name="TStore">The scoped adapter that owns the projection writes and checkpoint.</typeparam>
     /// <param name="name">The workload and checkpoint name.</param>
     /// <param name="source">The event streams to project.</param>
     /// <param name="configure">Optional workload settings.</param>
-    /// <param name="storeKey">Selects a keyed store. Pass null to use the ordinary service registration.</param>
     /// <returns>This builder.</returns>
-    [SuppressMessage("ApiDesign", "RS0026", Justification = "The source and scope overloads have distinct required argument types.")]
     public PortiaBuilder AddProjector<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TProjector,
-        TStore>(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TProjector>(
         string name,
         EventStreamPattern source,
-        Action<WorkloadOptions>? configure = null,
-        object? storeKey = null
+        Action<WorkloadOptions>? configure = null
     )
         where TProjector : class, IProjector
-        where TStore : class, IProjectionStore
     {
         ArgumentNullException.ThrowIfNull(source);
+
+        // Refuse before dispatch lookup: an abstract projector has no generated dispatch to report.
+        if (typeof(TProjector).IsAbstract)
+            throw new ArgumentException("Register a concrete, closed component type.", nameof(TProjector));
+
         var descriptor = new ProjectorRegistration(typeof(TProjector),
             static services => services.GetRequiredService<ScopedDispatch<TProjector>>().Projector)
         {
             Source = source,
-            StoreType = typeof(TStore),
-            StoreKey = storeKey,
+            StoreType = typeof(IProjectionStore),
+            StoreKey = name,
             Subscriptions = ProjectorDispatch<TProjector>.Subscriptions
         };
         var registered = _catalog.Workloads.ContainsKey(typeof(TProjector));
-        var constructor = registered ? null : ActivatorUtilities.CreateFactory<TProjector>([typeof(TStore)]);
-        _ = AddWorkload(new WorkloadRegistration(descriptor, name,
-            source.IsTenantTemplate ? WorkloadScope.PerTenant : WorkloadScope.Global, configure));
+        _catalog.ProjectionStores.TryGetValue(name, out var store);
+        var registration = new WorkloadRegistration(descriptor, name,
+            source.IsTenantTemplate ? WorkloadScope.PerTenant : WorkloadScope.Global, configure, store?.Version);
+
+        _ = AddWorkload(registration);
+        _ = _catalog.ProjectorStoreNames.Add(name);
+        _catalog.ProjectorTypes[name] = typeof(TProjector);
+        _catalog.ProjectorAcceptsPort[name] = ProjectorConstructor<TProjector>.AcceptsPort;
 
         if (registered)
             return this;
 
-        var key = new object();
-        Services.AddKeyedScoped<ScopedStore<TStore>>(key, (services, _) => new ScopedStore<TStore>(storeKey is null
-            ? services.GetRequiredService<TStore>()
-            : services.GetRequiredKeyedService<TStore>(storeKey)));
-        Services.AddKeyedScoped<TProjector>(key, (services, _) =>
-            constructor!(services, [services.GetRequiredKeyedService<ScopedStore<TStore>>(key).Store]));
-        Services.AddScoped<ScopedDispatch<TProjector>>(services => new(ProjectorDispatch<TProjector>.Create(
-            services.GetRequiredKeyedService<TProjector>(key),
-            services.GetRequiredKeyedService<ScopedStore<TStore>>(key).Store, name, source)));
+        Services.AddScoped(services =>
+        {
+            var store = services.GetRequiredKeyedService<IProjectionStore>(name);
+            var port = _catalog.ProjectionStores.TryGetValue(name, out var declared)
+                ? declared.Port
+                : ProjectorConstructor<TProjector>.InferPort(store.GetType());
+
+            if (port is null || !port.IsInstanceOfType(store) || !ProjectorConstructor<TProjector>.AcceptsPort(port))
+                throw new InvalidOperationException(StoreParameterProblem(name, typeof(TProjector), port ?? store.GetType()));
+
+            return ActivatorUtilities.CreateInstance<TProjector>(new ProjectorServices(services, port, store));
+        });
+        Services.AddScoped<ScopedDispatch<TProjector>>(services =>
+        {
+            var store = services.GetRequiredKeyedService<IProjectionStore>(name);
+            return new(ProjectorDispatch<TProjector>.Create(
+                services.GetRequiredService<TProjector>(), store, name, source));
+        });
         return this;
     }
 
-    sealed record ScopedStore<T>(T Store);
+    /// <summary>Registers one scoped store and application port under a projector name.</summary>
+    /// <typeparam name="TPort">The application port consumed by the projector or query.</typeparam>
+    /// <typeparam name="TStore">The concrete projection store.</typeparam>
+    /// <param name="name">The projector and checkpoint name served by the store.</param>
+    /// <returns>This builder.</returns>
+    public PortiaBuilder AddProjectionStore<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TPort,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>(
+        string name
+    )
+        where TPort : class
+        where TStore : class, TPort, IProjectionStore =>
+        AddProjectionStoreCore<TPort, TStore>(name, null, null);
+
+    /// <summary>Registers one keyed scoped store and application port under a projector name.</summary>
+    /// <typeparam name="TPort">The application port consumed by the projector or query.</typeparam>
+    /// <typeparam name="TStore">The concrete projection store.</typeparam>
+    /// <param name="name">The projector and checkpoint name served by the store.</param>
+    /// <param name="storeKey">The key selecting the concrete store registration.</param>
+    /// <returns>This builder.</returns>
+    public PortiaBuilder AddProjectionStore<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TPort,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>(
+        string name,
+        object storeKey
+    )
+        where TPort : class
+        where TStore : class, TPort, IProjectionStore =>
+        AddProjectionStoreCore<TPort, TStore>(name, storeKey, null);
+
+    internal PortiaBuilder AddProjectionStore<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TPort,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>(
+        string name,
+        long version
+    )
+        where TPort : class
+        where TStore : class, TPort, IProjectionStore =>
+        AddProjectionStoreCore<TPort, TStore>(name, null, version);
+
+    PortiaBuilder AddProjectionStoreCore<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TPort,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>(
+        string name,
+        object? storeKey,
+        long? version
+    )
+        where TPort : class
+        where TStore : class, TPort, IProjectionStore
+    {
+        _ = IdentityText.Require(name, nameof(name));
+        var declaration = new ProjectionStoreRegistration(typeof(TPort), typeof(TStore), storeKey, version);
+
+        if (_catalog.ProjectionStores.TryGetValue(name, out var existing))
+        {
+            if (existing != declaration)
+            {
+                throw new InvalidOperationException($"Projector '{name}' already has a projection store registration.");
+            }
+
+            return this;
+        }
+
+        if (_catalog.ProjectionPorts.TryGetValue(typeof(TPort), out var owner))
+        {
+            throw new InvalidOperationException(
+                $"Projector '{owner}' already registered {typeof(TPort).Name} as its projection store port, so injecting it for '{name}' would be ambiguous. Give each projection store its own application port.");
+        }
+
+        _catalog.ProjectionStores.Add(name, declaration);
+        _catalog.ProjectionPorts.Add(typeof(TPort), name);
+
+        if (storeKey is null)
+        {
+            Services.TryAddScoped<TStore>();
+        }
+
+        if (typeof(TPort) != typeof(TStore))
+        {
+            Services.AddScoped<TPort>(services => storeKey is null
+                ? services.GetRequiredService<TStore>()
+                : services.GetRequiredKeyedService<TStore>(storeKey));
+        }
+
+        Services.AddKeyedScoped<IProjectionStore>(name,
+            (services, _) => storeKey is null
+                ? services.GetRequiredService<TStore>()
+                : services.GetRequiredKeyedService<TStore>(storeKey));
+
+        if (_catalog.WorkloadNames.TryGetValue(name, out var projectorType))
+            _catalog.Workloads[projectorType].ApplyProjectionVersion(version);
+
+        return this;
+    }
+
+    // Typed projectors resolve their store by name, so a missing or misspelled store registration
+    // is only detectable once composition is complete.
+    internal IEnumerable<string> MissingProjectionStores(IServiceProviderIsKeyedService available) =>
+        _catalog.ProjectorStoreNames.Where(name => !available.IsKeyedService(typeof(IProjectionStore), name));
+
+    // AddProjector is the only way a projector is built: it activates the projector with the store registered
+    // under its name. A separate registration of the projector type would silently replace that, and a
+    // projector that never takes its store could not be activated at all.
+    static string StoreParameterProblem(string name, Type projector, Type port) =>
+        $"Projector '{name}' ({projector.Name}) cannot bind its projection store. Take the {port.Name} port as an unkeyed parameter in each public constructor or mark the constructor that takes it with ActivatorUtilitiesConstructor.";
+
+    internal IEnumerable<string> ProjectorConstructionProblems()
+    {
+        foreach (var name in _catalog.ProjectorStoreNames)
+        {
+            var projector = _catalog.ProjectorTypes[name];
+
+            if (Services.Count(descriptor => descriptor.ServiceType == projector && !descriptor.IsKeyedService) > 1)
+            {
+                yield return
+                    $"Projector '{name}' ({projector.Name}) is also registered as a service. AddProjector constructs it with the projection store registered under its name; remove the separate registration and inject other dependencies through the container.";
+            }
+
+            if (_catalog.ProjectionStores.TryGetValue(name, out var store) && !_catalog.ProjectorAcceptsPort[name](store.Port))
+            {
+                yield return StoreParameterProblem(name, projector, store.Port);
+            }
+        }
+    }
+
     sealed record ScopedDispatch<T>(Projector Projector);
 
     PortiaBuilder AddWorkload(WorkloadRegistration registration)
