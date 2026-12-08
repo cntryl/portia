@@ -18,9 +18,7 @@ public static class TestPortiaBuilderExtensions
         where TProjector : class, IProjector
     {
         ArgumentNullException.ThrowIfNull(builder);
-        var supplied = Supplied<TProjector>(builder);
         _ = builder.AddProjector<TProjector>(name, source, configure);
-        Reassert(builder, supplied);
         builder.Services.TryAddKeyedScoped<IProjectionStore>(name, static (services, _) =>
             (IProjectionStore?)services.GetService<ITestProjectionRepository>()
             ?? services.GetRequiredService<IProjectionStore>());
@@ -38,23 +36,10 @@ public static class TestPortiaBuilderExtensions
         where TStore : class, IProjectionStore
     {
         ArgumentNullException.ThrowIfNull(builder);
-        var supplied = Supplied<TProjector>(builder);
         _ = builder.AddProjector<TProjector>(name, source, configure);
-        Reassert(builder, supplied);
         builder.Services.TryAddKeyedScoped<IProjectionStore>(name, static (services, _) =>
             services.GetRequiredService<TStore>());
         return builder;
     }
 
-    // A test that registered its own projector instance keeps it; AddProjector would otherwise replace it
-    // with a store-activated one, which cannot build projectors that take no projection store.
-    static ServiceDescriptor? Supplied<TProjector>(PortiaBuilder builder) =>
-        builder.Services.LastOrDefault(descriptor =>
-            descriptor.ServiceType == typeof(TProjector) && !descriptor.IsKeyedService);
-
-    static void Reassert(PortiaBuilder builder, ServiceDescriptor? supplied)
-    {
-        if (supplied is not null)
-            builder.Services.Add(supplied);
-    }
 }

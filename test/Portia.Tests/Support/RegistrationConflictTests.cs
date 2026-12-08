@@ -464,6 +464,51 @@ public sealed class RegistrationConflictTests
         Assert.Contains("AddProjectionStore", failure.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>A projector type the application also registered itself fails at host start instead of being replaced.</summary>
+    [Fact]
+    public async Task ShouldRejectStartupGivenProjectorRegisteredOutsideAddProjector()
+    {
+        // Arrange
+        var builder = Host.CreateApplicationBuilder();
+        _ = builder.Services.AddScoped(_ => new RepeatedProjector(new InMemoryProjectionStore()));
+        _ = builder.Services.AddPortia()
+            .AddProjectionStore<IProjectionStore, InMemoryProjectionStore>("repeated")
+            .AddProjector<RepeatedProjector>("repeated", EventStreamPattern.ForPattern("test", "repeated"));
+        using var host = builder.Build();
+
+        // Act
+        var error = await Record.ExceptionAsync(() => host.StartAsync(TestContext.Current.CancellationToken));
+
+        // Assert
+        var failure = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains(nameof(RepeatedProjector), failure.Message, StringComparison.Ordinal);
+        Assert.Contains("AddProjector", failure.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A projector with no constructor parameter for its store fails at host start, naming the port.</summary>
+    [Fact]
+    public async Task ShouldRejectStartupGivenProjectorWithoutStoreParameter()
+    {
+        // Arrange
+        var builder = Host.CreateApplicationBuilder();
+        _ = builder.Services.AddPortia()
+            .AddProjectionStore<IStorelessProjection, StorelessProjectionStore>("storeless")
+            .AddProjector<StorelessProjector>("storeless", EventStreamPattern.ForPattern("test", "repeated"));
+        using var host = builder.Build();
+
+        // Act
+        var error = await Record.ExceptionAsync(() => host.StartAsync(TestContext.Current.CancellationToken));
+
+        // Assert
+        var failure = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains("'storeless'", failure.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(IStorelessProjection), failure.Message, StringComparison.Ordinal);
+    }
+
+    interface IStorelessProjection;
+
+    sealed class StorelessProjectionStore : InMemoryProjectionStore, IStorelessProjection;
+
     /// <summary>
     ///     Two projection stores cannot share one application port: plain injection of the port would
     ///     silently resolve whichever store registered last.
@@ -553,5 +598,12 @@ sealed class DualRoleComponent : IRequestAuthorizer<UniversalAction>, IRequestGu
         ValueTask.FromResult(Result.Success);
 
     public ValueTask<Result> GuardAsync(IRequestContext<UniversalAction> context, CancellationToken ct) =>
+        ValueTask.FromResult(Result.Success);
+}
+
+// A typed projector that never asks for its projection store, used only to be refused.
+sealed class StorelessProjector : IProjectorHandler<RepeatedEvent>
+{
+    public ValueTask<Result> HandleAsync(IProjectorContext<RepeatedEvent> context, CancellationToken ct) =>
         ValueTask.FromResult(Result.Success);
 }

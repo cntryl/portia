@@ -139,7 +139,7 @@ public sealed class RunUntilIdleTests
             [Committed(new ValueChanged(1), aggregate, 1)], TestContext.Current.CancellationToken);
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
-        _ = services.AddScoped(_ => new TenantProjector(seen));
+        _ = services.AddSingleton<List<string>>(seen);
         _ = services.AddSingleton<IProjectionStore>(checkpoints);
         _ = services.AddPortia().AddTestProjector<TenantProjector>("tenant-projector", TenantProjector.TenantSource);
         await using var provider = services.BuildServiceProvider();
@@ -171,7 +171,7 @@ public sealed class RunUntilIdleTests
 
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
-        _ = services.AddScoped(_ => new TenantProjector(seen));
+        _ = services.AddSingleton<List<string>>(seen);
         _ = services.AddSingleton<IProjectionStore>(checkpoints);
         _ = services.AddPortia().AddTestProjector<TenantProjector>("tenant-projector", TenantProjector.TenantSource);
         await using var provider = services.BuildServiceProvider();
@@ -199,7 +199,7 @@ public sealed class RunUntilIdleTests
         var expected = RequestError.Validation("participant outcome still unresolved");
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
-        _ = services.AddSingleton(new RejectingProjector(expected));
+        _ = services.AddSingleton(expected);
         _ = services.AddSingleton<IProjectionStore>(checkpoints);
         _ = services.AddPortia().AddTestProjector<RejectingProjector>("rejecting", RejectingProjector.Source);
         await using var provider = services.BuildServiceProvider();
@@ -229,7 +229,7 @@ public sealed class RunUntilIdleTests
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
-        _ = services.AddSingleton(new WaitingProjector(entered));
+        _ = services.AddSingleton(entered);
         _ = services.AddSingleton<IProjectionStore>(checkpoints);
         _ = services.AddPortia().AddTestProjector<WaitingProjector>("waiting", WaitingProjector.Source);
         await using var provider = services.BuildServiceProvider();
@@ -367,7 +367,7 @@ public sealed class RunUntilIdleTests
         var store = new InMemoryEventStore();
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
-        _ = services.AddScoped(_ => new TenantProjector([]));
+        _ = services.AddSingleton<List<string>>([]);
         _ = services.AddSingleton<IProjectionStore>(new InMemoryProjectionStore());
         _ = services.AddPortia().AddTestProjector<TenantProjector>("tenant-projector", TenantProjector.TenantSource);
         await using var provider = services.BuildServiceProvider();
@@ -386,16 +386,21 @@ public sealed class RunUntilIdleTests
         return ev;
     }
 
-    internal sealed class RejectingProjector(RequestError error) : IProjectorHandler<ValueChanged>
+    internal sealed class RejectingProjector(RequestError error, IProjectionStore? store = null) : IProjectorHandler<ValueChanged>
     {
+        public IProjectionStore? Store { get; } = store;
+
         public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("test", "projectors");
 
         public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct) =>
             ValueTask.FromResult(Result.Failure(error));
     }
 
-    internal sealed class TenantProjector(List<string> seen) : IProjectorHandler<ValueChanged>
+    // AddProjector activates these projectors with their store; they record into test state, so the store is optional.
+    internal sealed class TenantProjector(List<string> seen, IProjectionStore? store = null) : IProjectorHandler<ValueChanged>
     {
+        public IProjectionStore? Store { get; } = store;
+
         public static EventStreamPattern TenantSource { get; } = EventStreamPattern.ForTenant("projectors");
 
         public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)
@@ -405,8 +410,10 @@ public sealed class RunUntilIdleTests
         }
     }
 
-    internal sealed class WaitingProjector(TaskCompletionSource entered) : IProjectorHandler<ValueChanged>
+    internal sealed class WaitingProjector(TaskCompletionSource entered, IProjectionStore? store = null) : IProjectorHandler<ValueChanged>
     {
+        public IProjectionStore? Store { get; } = store;
+
         public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("test", "projectors");
 
         public async ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)

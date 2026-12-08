@@ -11,6 +11,8 @@ sealed class ApplicationComponentCatalog
     internal Dictionary<string, ProjectionStoreRegistration> ProjectionStores { get; } = [with(StringComparer.Ordinal)];
     internal Dictionary<Type, string> ProjectionPorts { get; } = [];
     internal SortedSet<string> ProjectorStoreNames { get; } = [with(StringComparer.Ordinal)];
+    internal Dictionary<string, Type> ProjectorTypes { get; } = [with(StringComparer.Ordinal)];
+    internal Dictionary<string, Func<Type, bool>> ProjectorAcceptsStore { get; } = [with(StringComparer.Ordinal)];
     internal HashSet<Type> ComponentDescriptors { get; } = [];
     internal Dictionary<Type, RequestTransportRegistration> Requests { get; } = [];
     internal Dictionary<Type, Type> HandlerRequests { get; } = [];

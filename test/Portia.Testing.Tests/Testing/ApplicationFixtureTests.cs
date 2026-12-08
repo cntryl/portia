@@ -154,7 +154,7 @@ public sealed class ApplicationFixtureTests
         // Arrange
         await using var app = new ApplicationFixture(builder =>
         {
-            _ = builder.Services.AddScoped<WelcomeProjector>(_ => throw new InvalidOperationException("Global workload was resolved."));
+            _ = builder.Services.AddScoped<List<Uuid>>(_ => throw new InvalidOperationException("Global workload was resolved."));
             _ = builder.AddTestProjector<WelcomeProjector>("global", WelcomeProjector.Source);
             _ = builder.AddReactor<WelcomeReactor>("tenant", WelcomeReactor.TenantSource);
         });

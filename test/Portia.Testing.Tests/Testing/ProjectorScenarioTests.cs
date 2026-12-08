@@ -22,7 +22,7 @@ public sealed class ProjectorScenarioTests
         await scenario.RunAsync<WelcomeProjector>(builder =>
         {
             _ = builder.Services.AddSingleton<IProjectionStore>(store);
-            _ = builder.Services.AddScoped(_ => new WelcomeProjector(users));
+            _ = builder.Services.AddSingleton<List<Uuid>>(users);
             _ = builder.AddTestProjector<WelcomeProjector>("welcome", WelcomeProjector.Source,
                 options => options.Processing = new ProjectionRunOptions { Version = 1 });
         }, ct);
@@ -51,7 +51,7 @@ public sealed class ProjectorScenarioTests
         await scenario.RunAsync<WelcomeProjector>(builder =>
         {
             _ = builder.Services.AddSingleton<IProjectionStore>(store);
-            _ = builder.Services.AddScoped(_ => new WelcomeProjector(users));
+            _ = builder.Services.AddSingleton<List<Uuid>>(users);
             _ = builder.AddTestProjector<WelcomeProjector>(name, WelcomeProjector.TenantSource);
         }, ct);
 
@@ -73,7 +73,7 @@ public sealed class ProjectorScenarioTests
         void Configure(PortiaBuilder builder)
         {
             _ = builder.Services.AddSingleton<IProjectionStore>(new InMemoryProjectionStore());
-            _ = builder.Services.AddScoped(_ => new WelcomeProjector(users));
+            _ = builder.Services.AddSingleton<List<Uuid>>(users);
             _ = builder.AddTestProjector<WelcomeProjector>("welcome", WelcomeProjector.Source);
         }
 
@@ -99,7 +99,7 @@ public sealed class ProjectorScenarioTests
         void Configure(PortiaBuilder builder)
         {
             _ = builder.Services.AddSingleton<IProjectionStore>(scenario.Store);
-            _ = builder.Services.AddScoped(_ => new WelcomeProjector(seen));
+            _ = builder.Services.AddSingleton<List<Uuid>>(seen);
             _ = builder.AddTestProjector<WelcomeProjector>("welcome", WelcomeProjector.Source);
         }
 
@@ -175,7 +175,7 @@ public sealed class ProjectorScenarioTests
         static void Configure(PortiaBuilder builder)
         {
             _ = builder.Services.AddSingleton<IProjectionStore>(new InMemoryProjectionStore());
-            _ = builder.Services.AddScoped(_ => new WelcomeProjector([]));
+            _ = builder.Services.AddSingleton<List<Uuid>>([]);
             _ = builder.AddTestProjector<WelcomeProjector>("welcome", WelcomeProjector.Source);
         }
 
@@ -205,7 +205,7 @@ public sealed class ProjectorScenarioTests
         void Configure(PortiaBuilder builder)
         {
             _ = builder.Services.AddSingleton<IProjectionStore>(store);
-            _ = builder.Services.AddScoped(_ => new WelcomeProjector(users));
+            _ = builder.Services.AddSingleton<List<Uuid>>(users);
             _ = builder.AddTestProjector<WelcomeProjector>(identity.ComponentName, WelcomeProjector.Source);
         }
 
@@ -292,7 +292,7 @@ public sealed class ProjectorScenarioTests
         void Configure(PortiaBuilder builder)
         {
             _ = builder.Services.AddSingleton<IProjectionStore>(new InMemoryProjectionStore());
-            _ = builder.Services.AddScoped(_ => new WelcomeProjector(users));
+            _ = builder.Services.AddSingleton<List<Uuid>>(users);
             _ = builder.AddTestProjector<WelcomeProjector>("welcome", WelcomeProjector.TenantSource);
         }
 

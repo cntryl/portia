@@ -405,6 +405,9 @@ public sealed partial class PortiaBuilder
 
         _ = AddWorkload(registration);
         _ = _catalog.ProjectorStoreNames.Add(name);
+        _catalog.ProjectorTypes[name] = typeof(TProjector);
+        _catalog.ProjectorAcceptsStore[name] = static store => typeof(TProjector).GetConstructors()
+            .Any(constructor => constructor.GetParameters().Any(parameter => parameter.ParameterType.IsAssignableFrom(store)));
 
         if (registered)
             return this;
@@ -522,6 +525,29 @@ public sealed partial class PortiaBuilder
     // is only detectable once composition is complete.
     internal IEnumerable<string> MissingProjectionStores(IServiceProviderIsKeyedService available) =>
         _catalog.ProjectorStoreNames.Where(name => !available.IsKeyedService(typeof(IProjectionStore), name));
+
+    // AddProjector is the only way a projector is built: it activates the projector with the store registered
+    // under its name. A separate registration of the projector type would silently replace that, and a
+    // projector that never takes its store could not be activated at all.
+    internal IEnumerable<string> ProjectorConstructionProblems()
+    {
+        foreach (var name in _catalog.ProjectorStoreNames)
+        {
+            var projector = _catalog.ProjectorTypes[name];
+
+            if (Services.Count(descriptor => descriptor.ServiceType == projector && !descriptor.IsKeyedService) > 1)
+            {
+                yield return
+                    $"Projector '{name}' ({projector.Name}) is also registered as a service. AddProjector constructs it with the projection store registered under its name; remove the separate registration and inject other dependencies through the container.";
+            }
+
+            if (_catalog.ProjectionStores.TryGetValue(name, out var store) && !_catalog.ProjectorAcceptsStore[name](store.Store))
+            {
+                yield return
+                    $"Projector '{name}' ({projector.Name}) has no public constructor parameter for its projection store. Take the {store.Port.Name} port in its constructor.";
+            }
+        }
+    }
 
     sealed record ScopedDispatch<T>(Projector Projector);
 

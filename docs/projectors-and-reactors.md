@@ -80,9 +80,12 @@ portia.AddProjectionStore<IAccountProjectionRepository, FitzAccountRepository>("
 `AddProjectionStore<TPort, TStore>(name)` registers the scoped adapter as the port and as the
 `IProjectionStore` for the projector with that name, so the projector's constructor and Portia's
 batch share one instance. Register a factory first if the adapter needs constructor values from
-application composition. A projector with no store registration fails host startup, and two stores
-may not claim one port. Query handlers take `IAccountReadRepository`; forward it to the same scoped
-adapter, as the [Fitz example](#fitz-kv-persistence) shows.
+application composition. `AddProjector` builds the projector itself: it takes its port in the
+constructor, and its other dependencies come from the container. Don't register the projector type
+yourself. Host startup fails when a projector has no store registration, takes no parameter for its
+store, or is registered separately, and two stores may not claim one port. Query handlers take
+`IAccountReadRepository`; forward it to the same scoped adapter, as the
+[Fitz example](#fitz-kv-persistence) shows.
 
 The adapter can use Fitz KV, Cassie, or a SQL database through ADO.NET. `RelationalProjectionStore`
 owns batch lifecycle, checkpoint comparison, and commit evidence. Its adapter supplies the native

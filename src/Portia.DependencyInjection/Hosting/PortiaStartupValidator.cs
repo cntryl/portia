@@ -57,6 +57,9 @@ sealed class PortiaStartupValidator(
                 $"These typed projectors have no projection store registered under their name: {string.Join(", ", missingStores.Select(name => $"'{name}'"))}. Register each store with AddProjectionStore or AddCassieProjectionStore using the projector's name.");
         }
 
+        if (builder.ProjectorConstructionProblems().ToArray() is { Length: > 0 } construction)
+            throw new InvalidOperationException(string.Join(" ", construction));
+
         if (builder.AuthorizationRequired && !requests.RequiresAuthorization)
         {
             throw new InvalidOperationException(

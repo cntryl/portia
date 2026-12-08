@@ -1,7 +1,11 @@
 namespace Cntryl.Portia;
 
-sealed class WelcomeProjector(List<Uuid> users) : IProjectorHandler<UserCreated>
+// AddProjector activates projectors with their store; this fixture records into a list, so the store is optional.
+sealed class WelcomeProjector(List<Uuid> users, IProjectionStore? store = null) : IProjectorHandler<UserCreated>
 {
+    /// <summary>The store AddProjector supplied, if any.</summary>
+    public IProjectionStore? Store { get; } = store;
+
     public const string Name = "welcome-projector";
 
     public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("test", "users");

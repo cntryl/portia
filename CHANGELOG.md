@@ -39,6 +39,9 @@ alerts are as breaking to change as an API.
   [Cassie composition](docs/cassie-projections.md#composition)
 - Fail host startup when a typed projector has no projection store registered under its name, and
   reject a second projection store that claims an application port already bound to another projector.
+- Fail host startup when a typed projector is also registered as a service, which `AddProjector`
+  would otherwise replace, or when no constructor parameter accepts its projection store.
+  [Projectors and reactors](docs/projectors-and-reactors.md#projector-port-and-store-adapter)
 - Replace `IFreshness<TQuery, TModel>` and `CassieProjectionSnapshot<TRow>` with repository reads
   that return `Result<ProjectionSnapshot<TModel>>`. Pass the read result to
   `ProjectionFreshnessObserver.ObserveAsync`. Repository errors propagate, and inconclusive source
