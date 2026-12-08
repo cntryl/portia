@@ -200,7 +200,7 @@ jobs:
       - name: Build Accounts and run its Docker-free tests
         run: |
           dotnet build example/Account.slnx --configuration Release
-          dotnet test --project example/test/Portia.Accounts.Core.Tests/Portia.Accounts.Core.Tests.csproj \
+          dotnet test --project example/test/Acme.Accounts.Core.Tests/Acme.Accounts.Core.Tests.csproj \
             --configuration Release --no-build
 
   integration:
@@ -316,12 +316,12 @@ jobs:
 
       - name: Test Accounts projection storage on Fitz
         run: >-
-          dotnet test --project example/test/Portia.Accounts.Integration.Tests/Portia.Accounts.Integration.Tests.csproj
+          dotnet test --project example/test/Acme.Accounts.Integration.Tests/Acme.Accounts.Integration.Tests.csproj
           --configuration Release
 
       - name: Run Accounts functional tests against the API and Worker
         run: >-
-          dotnet test --project example/test/Portia.Accounts.Functional.Tests/Portia.Accounts.Functional.Tests.csproj
+          dotnet test --project example/test/Acme.Accounts.Functional.Tests/Acme.Accounts.Functional.Tests.csproj
           --configuration Release
 
       - name: Test Fitz Portia Cassie integration
