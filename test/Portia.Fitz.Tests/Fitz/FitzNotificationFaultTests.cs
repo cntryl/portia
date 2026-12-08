@@ -17,8 +17,8 @@ public sealed class FitzNotificationFaultTests
     public async Task ShouldBindTypedOperationGivenEnsuredSchedule()
     {
         // Arrange
-        var request = new RequestIdentityTests.IdentifiedCommand(Uuid.CreateVersion4());
-        var serializer = TestJson.Serializer(typeof(RequestIdentityTests.IdentifiedCommand));
+        var request = new IdentifiedCommand(Uuid.CreateVersion4());
+        var serializer = TestJson.Serializer(typeof(IdentifiedCommand));
         var client = new TwoPayloadScheduleClient(ReadOnlyMemory<byte>.Empty);
         var scheduler = new FitzRequestScheduler(client, serializer);
 
@@ -41,15 +41,15 @@ public sealed class FitzNotificationFaultTests
     public async Task ShouldPreserveTypedOperationGivenScheduledFirings()
     {
         // Arrange
-        var request = new RequestIdentityTests.IdentifiedCommand(Uuid.CreateVersion4());
-        var serializer = TestJson.Serializer(typeof(RequestIdentityTests.IdentifiedCommand));
+        var request = new IdentifiedCommand(Uuid.CreateVersion4());
+        var serializer = TestJson.Serializer(typeof(IdentifiedCommand));
         var envelope = serializer.Serialize(request, null, RequestMetadata.FromRequest(request), null);
         var payload = JsonSerializer.SerializeToUtf8Bytes(
             new FitzScheduledRequestEnvelope(1, "portia:system", "Portia",
                 envelope.ToArray()), FitzJsonContext.Default.FitzScheduledRequestEnvelope);
         var consumer = new FitzScheduledRequestConsumer(new TwoPayloadScheduleClient(payload), serializer,
             "schedule://test/identity/command/apply",
-            TestJson.Catalog(RequestTransportId.Schedule, typeof(RequestIdentityTests.IdentifiedCommand)),
+            TestJson.Catalog(RequestTransportId.Schedule, typeof(IdentifiedCommand)),
             new AllowScheduledRequestActorValidator());
 
         // Act

@@ -1,3 +1,4 @@
+using static Cntryl.Portia.CassieAccountFixtures;
 using static Cntryl.Portia.CassieProjectionIntegrationTests;
 
 namespace Cntryl.Portia;

@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using Cntryl.Cassie.Diagnostics;
 
+using static Cntryl.Portia.CassieAccountFixtures;
+
 namespace Cntryl.Portia;
 
 public sealed partial class CassieProjectionIntegrationTests

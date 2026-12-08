@@ -1,8 +1,8 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
-using AccountProjector = Cntryl.Portia.CassieProjectionIntegrationTests.AccountProjector;
-using AccountRepository = Cntryl.Portia.CassieProjectionIntegrationTests.AccountRepository;
-using Database = Cntryl.Portia.CassieProjectionIntegrationTests.Database;
+using AccountProjector = Cntryl.Portia.CassieAccountFixtures.AccountProjector;
+using AccountRepository = Cntryl.Portia.CassieAccountFixtures.AccountRepository;
+using Database = Cntryl.Portia.CassieAccountFixtures.Database;
 
 namespace Cntryl.Portia;
 

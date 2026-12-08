@@ -1,6 +1,6 @@
 using Cntryl.Cassie.Connection;
-using AccountProjector = Cntryl.Portia.CassieProjectionIntegrationTests.AccountProjector;
-using AccountRepository = Cntryl.Portia.CassieProjectionIntegrationTests.AccountRepository;
+using AccountProjector = Cntryl.Portia.CassieAccountFixtures.AccountProjector;
+using AccountRepository = Cntryl.Portia.CassieAccountFixtures.AccountRepository;
 
 [assembly: AssemblyFixture(typeof(CassieTestFixture))]
 

@@ -85,20 +85,20 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         var assignment = new FleetAssignmentCache();
         var ownerId = workerIds.Single(id => assignment.GetAssignments([shard], workerIds, id).Contains(shard));
         var successorId = workerIds.Single(id => id != ownerId);
-        var owner = new BootstrapWorkloadTests.StartupProbe();
-        var successor = new BootstrapWorkloadTests.StartupProbe();
+        var owner = new BootstrapHost.StartupProbe();
+        var successor = new BootstrapHost.StartupProbe();
         successor.Finish.TrySetResult(RequestError.Conflict("Reference data differs."));
         var ownerDirectory = new BootstrapTenantDirectory(tenant);
         var successorDirectory = new BootstrapTenantDirectory(tenant);
-        var ownerLog = new BootstrapWorkloadTests.BootstrapFailureLog();
-        var successorLog = new BootstrapWorkloadTests.BootstrapFailureLog();
-        using var first = BootstrapWorkloadTests.BuildHost(identity.Name, owner, app =>
+        var ownerLog = new BootstrapHost.BootstrapFailureLog();
+        var successorLog = new BootstrapHost.BootstrapFailureLog();
+        using var first = BootstrapHost.Build(identity.Name, owner, app =>
         {
             _ = app.Services.AddSingleton<ITenantDirectory>(ownerDirectory);
             _ = app.Services.AddSingleton<ILogger<PortiaWorkloadService>>(ownerLog);
             _ = app.AddFitz(firstClient, fitz => fitz.UseFleet(fleet with { WorkerId = ownerId }).DisableRequestWorkers());
         }, scope: WorkloadScope.PerTenant);
-        using var second = BootstrapWorkloadTests.BuildHost(identity.Name, successor, app =>
+        using var second = BootstrapHost.Build(identity.Name, successor, app =>
         {
             _ = app.Services.AddSingleton<ITenantDirectory>(successorDirectory);
             _ = app.Services.AddSingleton<ILogger<PortiaWorkloadService>>(successorLog);
@@ -170,12 +170,12 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         var assignment = new FleetAssignmentCache();
         var ownerId = workerIds.Single(id => assignment.GetAssignments([shard], workerIds, id).Contains(shard));
         var successorId = workerIds.Single(id => id != ownerId);
-        var owner = new BootstrapWorkloadTests.StartupProbe();
-        var successor = new BootstrapWorkloadTests.StartupProbe();
+        var owner = new BootstrapHost.StartupProbe();
+        var successor = new BootstrapHost.StartupProbe();
         successor.Finish.TrySetResult(Result.Success);
-        using var first = BootstrapWorkloadTests.BuildHost(identity.Name, owner,
+        using var first = BootstrapHost.Build(identity.Name, owner,
             app => app.AddFitz(firstClient, fitz => fitz.UseFleet(fleet with { WorkerId = ownerId }).DisableRequestWorkers()));
-        using var second = BootstrapWorkloadTests.BuildHost(identity.Name, successor,
+        using var second = BootstrapHost.Build(identity.Name, successor,
             app => app.AddFitz(secondClient, fitz => fitz.UseFleet(fleet with { WorkerId = successorId }).DisableRequestWorkers()));
         await first.StartAsync(deadline.Token);
         var firstIdentity = await owner.Started.Reader.ReadAsync(deadline.Token);

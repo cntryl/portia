@@ -5,6 +5,8 @@ using Cntryl.Cassie.Connection;
 using Cntryl.Cassie.Data;
 using Microsoft.Extensions.Hosting;
 
+using static Cntryl.Portia.CassieAccountFixtures;
+
 namespace Cntryl.Portia;
 
 public sealed partial class CassieProjectionIntegrationTests

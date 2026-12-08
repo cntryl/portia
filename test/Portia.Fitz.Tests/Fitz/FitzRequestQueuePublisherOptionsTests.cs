@@ -40,9 +40,9 @@ public sealed class FitzRequestQueuePublisherOptionsTests
     {
         // Arrange
         var queue = new PublicationQueue();
-        var serializer = TestJson.Serializer(typeof(RequestIdentityTests.IdentifiedCommand));
+        var serializer = TestJson.Serializer(typeof(IdentifiedCommand));
         IRequestQueuePublisher publisher = new FitzRequestQueuePublisher(queue, serializer);
-        var request = new RequestIdentityTests.IdentifiedCommand(Uuid.CreateVersion4());
+        var request = new IdentifiedCommand(Uuid.CreateVersion4());
 
         // Act
         await publisher.EnqueueWithOptionsAsync(request, RequestRouteValues.None, "actor-token",
