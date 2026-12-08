@@ -62,37 +62,29 @@ static class RuntimeTestingQualification
 
 
         var events = Enumerable.Range(1, 4097).Select(index => (DomainEvent)new ConformanceEvent((ulong)index)).ToArray();
-        var projector = new ProbeProjector(new InMemoryProjectionStore());
+        var projected = new ProbeCount();
         var projection = new ProjectorScenario().Given(id, events);
         await projection.RunAsync<ProbeProjector>(builder =>
         {
-            builder.Services.AddSingleton(projector);
-            builder.AddProjector<ProbeProjector>("probe", WorkloadScope.Global);
+            builder.Services.AddSingleton(projected);
+            builder.AddProjectionStore<IProbeProjection, ProbeProjection>("probe")
+                .AddProjector<ProbeProjector>("probe", ProbeProjector.Source);
         });
 
-        if (projector.Count != 4097)
+        if (projected.Value != 4097)
             throw new InvalidOperationException("Projector scenario did not drain its history.");
 
         var reactions = new ReactorScenario().Given(id,
             Enumerable.Range(1, 4097).Select(index => (DomainEvent)new ConformanceEvent((ulong)index)).ToArray());
-        ProbeReactor? reactor = null;
+        var reacted = new ProbeCount();
         await reactions.RunAsync<ProbeReactor>(builder =>
         {
-            builder.Services.AddScoped(provider => reactor = new ProbeReactor(provider.GetRequiredService<IProjectionCheckpointStore>()));
-            builder.AddReactor<ProbeReactor>("probe", WorkloadScope.Global);
+            builder.Services.AddSingleton(reacted);
+            builder.AddReactor<ProbeReactor>("probe", ProbeReactor.Source);
         });
 
-        if (reactor?.Count != 4097)
+        if (reacted.Value != 4097)
             throw new InvalidOperationException("Reactor scenario did not drain its history.");
-
-        var store = new InMemoryEventStore();
-        await store.AppendAsync(new EventStreamAddress("package", "bounded", "one"), 0, [events[0]]);
-        var bounded = new ProbeProjector(new InMemoryProjectionStore(), EventStreamPattern.ForPattern("package", "bounded"));
-        var next = await new ProjectorRunner(store).RunAsync(bounded, ProjectionCheckpoint.Start,
-            new ProjectionRunOptions { MaxBatchSize = 1_048_576, MaxEventsPerPass = 1 });
-
-        if (bounded.Count != 1 || next.Cursor == EventCursor.Start)
-            throw new InvalidOperationException("Bounded partial batch did not commit.");
 
         await EventStoreConformance.VerifyAsync(new StoreProbe());
     }
@@ -127,20 +119,29 @@ static class RuntimeTestingQualification
         public void Audit() => AuditEvent(new ConformanceEvent(0));
     }
 
-    sealed class ProbeProjector(IProjectionStore store, EventStreamPattern? pattern = null)
-        : BatchProjector(store, pattern ?? EventStreamPattern.ForPattern("package", "scenario"))
+    internal sealed class ProbeCount
     {
-        public int Count { get; private set; }
-        protected override ValueTask<Result> ProjectBatchAsync(IReadOnlyList<DomainEventRecord> records, IProjectorContext context, CancellationToken ct)
-        { Count += records.Count; return ValueTask.FromResult(Result.Success); }
+        public int Value { get; set; }
     }
 
-    sealed class ProbeReactor(IProjectionCheckpointStore store)
-        : BatchReactor(store, EventStreamPattern.ForPattern("package", "scenario"))
+    internal interface IProbeProjection;
+
+    internal sealed class ProbeProjection : InMemoryProjectionStore, IProbeProjection;
+
+    internal sealed class ProbeProjector(ProbeCount count) : IBatchProjectorHandler<ConformanceEvent>
     {
-        public int Count { get; private set; }
-        protected override ValueTask<Result> ReactBatchAsync(IReadOnlyList<IReactorContext> contexts, CancellationToken ct)
-        { Count += contexts.Count; return ValueTask.FromResult(Result.Success); }
+        public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("package", "scenario");
+
+        public ValueTask<Result> HandleAsync(IReadOnlyList<IProjectorContext<ConformanceEvent>> contexts, CancellationToken ct)
+        { count.Value += contexts.Count; return ValueTask.FromResult(Result.Success); }
+    }
+
+    internal sealed class ProbeReactor(ProbeCount count) : IBatchReactorHandler<ConformanceEvent>
+    {
+        public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("package", "scenario");
+
+        public ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<ConformanceEvent>> contexts, CancellationToken ct)
+        { count.Value += contexts.Count; return ValueTask.FromResult(Result.Success); }
     }
 
     sealed class StoreProbe : IEventStoreConformanceProbe

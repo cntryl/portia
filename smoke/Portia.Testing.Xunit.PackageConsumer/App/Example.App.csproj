@@ -13,5 +13,6 @@
     <PackageReference Include="Cntryl.Portia.Fitz" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''"/>
     <ProjectReference Include="../../../src/Portia.Cassie/Portia.Cassie.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''"/>
     <ProjectReference Include="../../../src/Portia.Fitz/Portia.Fitz.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''"/>
+    <ProjectReference Include="../../../src/Portia.Generators/Portia.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Condition="'$(PortiaSmokePackageVersion)' == ''"/>
   </ItemGroup>
 </Project>

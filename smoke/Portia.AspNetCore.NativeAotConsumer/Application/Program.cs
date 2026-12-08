@@ -22,7 +22,7 @@ var smokeStore = new SmokeProjectionStore();
 void AddSmokeProjection(PortiaBuilder portia)
 {
     _ = portia.Services.AddSingleton(smokeStore);
-    _ = portia.AddProjectionStore<IProjectionStore, SmokeProjectionStore>("SmokeProjector")
+    _ = portia.AddProjectionStore<ISmokeProjection, SmokeProjectionStore>("SmokeProjector")
         .AddProjector<SmokeProjector>("SmokeProjector", source);
 }
 
@@ -745,7 +745,12 @@ sealed class SmokeBindingHandler : IRequestHandler<SmokeBinding, string>
         ValueTask.FromResult(Result<string>.Success($"{context.Request.A},{context.Request.B}"));
 }
 
-sealed class SmokeProjectionStore : InMemoryProjectionStore
+interface ISmokeProjection
+{
+    void Append(string marker);
+}
+
+sealed class SmokeProjectionStore : InMemoryProjectionStore, ISmokeProjection
 {
     public string Events { get; private set; } = "";
 
@@ -756,7 +761,7 @@ sealed class SmokeProjectionStore : InMemoryProjectionStore
     }
 }
 
-sealed class SmokeProjector(SmokeProjectionStore store)
+sealed class SmokeProjector(ISmokeProjection store)
     : IProjectorHandler<SmokeCatalogChanged>, IProjectorHandler<SmokeCatalogConfirmed>
 {
     public ValueTask<Result> HandleAsync(IProjectorContext<SmokeCatalogChanged> context, CancellationToken ct)
