@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Claims;
@@ -114,9 +115,23 @@ static partial class Program
     [Discriminator("portia.durability.changed")]
     internal sealed record Changed(int Value) : DomainEvent;
 
-    internal sealed class DurabilityReactor(IEventStore events, Control control) : IReactorHandler<Changed>
+    // A batch reactor: one durable attempt covers every event in the committed batch.
+    internal sealed class DurabilityReactor(IEventStore events, Control control) : IBatchReactorHandler<Changed>
     {
-        public async ValueTask<Result> HandleAsync(IReactorContext<Changed> context, CancellationToken ct)
+        public async ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<Changed>> contexts, CancellationToken ct)
+        {
+            foreach (var context in contexts)
+            {
+                var result = await ReactAsync(context, ct);
+
+                if (!result.IsSuccess)
+                    return result;
+            }
+
+            return Result.Success;
+        }
+
+        async ValueTask<Result> ReactAsync(IReactorContext<Changed> context, CancellationToken ct)
         {
             if (control.Mode == "blocked" && context.Trigger.Value == 2)
                 return Result.Failure(RequestError.Validation("qualification failure"));

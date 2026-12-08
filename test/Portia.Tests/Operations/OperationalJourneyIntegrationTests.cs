@@ -167,9 +167,23 @@ public sealed partial class OperationalJourneyIntegrationTests(FitzBrokerFixture
             new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    internal sealed class JourneyReactor(IEventStore events, JourneyControl control) : IReactorHandler<ValueChanged>
+    // A batch reactor: one durable attempt covers every event in the committed batch.
+    internal sealed class JourneyReactor(IEventStore events, JourneyControl control) : IBatchReactorHandler<ValueChanged>
     {
-        public async ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
+        public async ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<ValueChanged>> contexts, CancellationToken ct)
+        {
+            foreach (var context in contexts)
+            {
+                var result = await ReactAsync(context, ct);
+
+                if (!result.IsSuccess)
+                    return result;
+            }
+
+            return Result.Success;
+        }
+
+        async ValueTask<Result> ReactAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
         {
             Interlocked.Increment(ref control.Invocations);
 

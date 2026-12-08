@@ -385,6 +385,11 @@ public sealed partial class PortiaBuilder
         where TProjector : class, IProjector
     {
         ArgumentNullException.ThrowIfNull(source);
+
+        // Refuse before dispatch lookup: an abstract projector has no generated dispatch to report.
+        if (typeof(TProjector).IsAbstract)
+            throw new ArgumentException("Register a concrete, closed component type.", nameof(TProjector));
+
         var descriptor = new ProjectorRegistration(typeof(TProjector),
             static services => services.GetRequiredService<ScopedDispatch<TProjector>>().Projector)
         {

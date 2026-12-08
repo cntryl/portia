@@ -40,6 +40,7 @@ public sealed class ComponentRegistrationTests
         var services = new ServiceCollection();
         _ = services.AddSingleton(new RecordingAggregateRepository());
         _ = services.AddFrameworkTests();
+        _ = services.AddPortia().AddReactor<TestReactor>(TestReactor.Name, TestReactor.Source);
         using var provider = services.BuildServiceProvider();
 
         // Act
@@ -59,6 +60,7 @@ public sealed class ComponentRegistrationTests
         var services = new ServiceCollection();
         _ = services.AddSingleton<ITestProjectionRepository>(new UnusedProjectionTarget());
         _ = services.AddFrameworkTests();
+        _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source);
         using var provider = services.BuildServiceProvider();
 
         // Act
@@ -68,29 +70,32 @@ public sealed class ComponentRegistrationTests
         Assert.NotNull(projector);
     }
 
-    /// <summary>Container validation reports missing constructor dependencies of registered workloads.</summary>
+    /// <summary>
+    ///     Container validation reports a reactor's missing constructor dependencies, and the builder reports a
+    ///     typed projector whose projection store was never registered under its name.
+    /// </summary>
     [Fact]
     public void ShouldIdentifyComponentsGivenMissingWorkloadDependencies()
     {
         // Arrange
         var services = new ServiceCollection();
-        _ = services.AddPortia()
-            .AddTestProjector<TestProjector>("projector", TestProjector.Source)
+        var builder = services.AddPortia()
+            .AddProjector<TestProjector>("projector", TestProjector.Source)
             .AddReactor<TestReactor>("reactor", TestReactor.Source);
         var options = new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true };
 
         // Act
         var exception = Record.Exception(() => services.BuildServiceProvider(options));
+        using var provider = services.BuildServiceProvider();
+        var missingStores = builder.MissingProjectionStores(provider.GetRequiredService<IServiceProviderIsKeyedService>()).ToArray();
 
         // Assert
         var failure = Assert.IsType<AggregateException>(exception);
         var errors = failure.Flatten().InnerExceptions;
         Assert.Contains(errors, error =>
-            error.Message.Contains(nameof(TestProjector), StringComparison.Ordinal) &&
-            error.Message.Contains(nameof(ITestProjectionRepository), StringComparison.Ordinal));
-        Assert.Contains(errors, error =>
             error.Message.Contains(nameof(TestReactor), StringComparison.Ordinal) &&
             error.Message.Contains(nameof(RecordingAggregateRepository), StringComparison.Ordinal));
+        Assert.Equal(["projector"], missingStores);
     }
 
     /// <summary>A projector whose workload options are invalid is refused before it is registered.</summary>
@@ -139,7 +144,9 @@ public sealed class ComponentRegistrationTests
         // Arrange
         var services = new ServiceCollection();
         _ = services.AddSingleton(new RecordingAggregateRepository());
+        _ = services.AddSingleton<IProjectionCheckpointStore>(new InMemoryProjectionCheckpointStore());
         _ = services.AddFrameworkTests();
+        _ = services.AddPortia().AddReactor<TestReactor>(TestReactor.Name, TestReactor.Source);
 
         // Act
         using var provider = services.BuildServiceProvider();
@@ -149,7 +156,7 @@ public sealed class ComponentRegistrationTests
             r => r.ReactorType == typeof(TestReactor));
         var reactor = registration.Resolve(provider);
 
-        _ = Assert.IsType<TestReactor>(reactor);
+        _ = Assert.IsType<DispatchedReactor<TestReactor>>(reactor);
     }
 
     /// <summary>
@@ -170,6 +177,7 @@ public sealed class ComponentRegistrationTests
         var services = new ServiceCollection();
         _ = services.AddSingleton<ITestProjectionRepository>(target);
         _ = services.AddFrameworkTests();
+        _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source);
         using var provider = services.BuildServiceProvider();
 
         // Act
