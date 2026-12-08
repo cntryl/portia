@@ -12,6 +12,7 @@
     <InternalsVisibleTo Include="Portia.Tests"/>
     <InternalsVisibleTo Include="Portia.Core.Tests"/>
     <InternalsVisibleTo Include="Portia.Benchmarks"/>
+    <InternalsVisibleTo Include="Portia.Fitz.Tests"/>
     <InternalsVisibleTo Include="Portia.Consumer.Tests"/>
     <InternalsVisibleTo Include="Portia.DependencyInjection"/>
     <InternalsVisibleTo Include="Portia.AspNetCore"/>

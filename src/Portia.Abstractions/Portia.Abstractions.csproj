@@ -13,6 +13,8 @@
     <InternalsVisibleTo Include="Portia.Testing"/>
     <InternalsVisibleTo Include="Portia.Tests"/>
     <InternalsVisibleTo Include="Portia.Core.Tests"/>
+    <InternalsVisibleTo Include="Portia.Fitz.Tests"/>
+    <InternalsVisibleTo Include="Portia.Cassie.Tests"/>
     <InternalsVisibleTo Include="Portia.Benchmarks"/>
   </ItemGroup>
 </Project>

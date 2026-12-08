@@ -43,6 +43,15 @@
   <Folder Name="/test/">
     <Project Path="test/Portia.Tests/Portia.Tests.csproj"/>
     <Project Path="test/Portia.Core.Tests/Portia.Core.Tests.csproj"/>
+    <Project Path="test/Portia.Core.Support/Portia.Core.Support.csproj"/>
+    <Project Path="test/Portia.Fitz.Support/Portia.Fitz.Support.csproj"/>
+    <Project Path="test/Portia.Cassie.Support/Portia.Cassie.Support.csproj"/>
+    <Project Path="test/Portia.Cassie.Tests/Portia.Cassie.Tests.csproj"/>
+    <Project Path="test/Portia.Fitz.Tests/Portia.Fitz.Tests.csproj"/>
+    <Project Path="test/Portia.Storage.Tests/Portia.Storage.Tests.csproj"/>
+    <Project Path="test/Portia.Communications.Tests/Portia.Communications.Tests.csproj"/>
+    <Project Path="test/Portia.Secrets.Tests/Portia.Secrets.Tests.csproj"/>
+    <Project Path="test/Portia.DataProtection.Tests/Portia.DataProtection.Tests.csproj"/>
     <Project Path="test/Consumer.Contracts/Consumer.Contracts.csproj"/>
     <Project Path="test/Consumer.FeatureOne/Consumer.FeatureOne.csproj"/>
     <Project Path="test/Consumer.FeatureTwo/Consumer.FeatureTwo.csproj"/>

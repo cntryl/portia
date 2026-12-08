@@ -1,0 +1,17 @@
+global using System;
+global using System.Collections.Generic;
+global using System.Linq;
+global using System.Threading;
+global using System.Threading.Tasks;
+global using System.IO;
+global using System.Net.Http;
+global using System.Reflection;
+global using System.Security.Cryptography;
+global using Amazon.S3;
+global using Amazon.S3.Model;
+global using Cntryl.Portia.Storage;
+global using Cntryl.Portia.Storage.Aws;
+global using Cntryl.Portia.Testing;
+global using Microsoft.AspNetCore.DataProtection;
+global using Microsoft.Extensions.DependencyInjection;
+global using Xunit;

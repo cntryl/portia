@@ -11,6 +11,8 @@
     <InternalsVisibleTo Include="Portia.AspNetCore"/>
     <InternalsVisibleTo Include="Portia.Testing"/>
     <InternalsVisibleTo Include="Portia.Tests"/>
+    <InternalsVisibleTo Include="Portia.Fitz.Tests"/>
+    <InternalsVisibleTo Include="Portia.Cassie.Tests"/>
     <InternalsVisibleTo Include="Portia.Consumer.Tests"/>
   </ItemGroup>
 
