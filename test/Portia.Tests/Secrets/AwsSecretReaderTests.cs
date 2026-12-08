@@ -13,6 +13,21 @@ public sealed class AwsSecretReaderTests
     const string FirstVersion = "00000000000000000000000000000001";
     const string SecondVersion = "00000000000000000000000000000002";
 
+    /// <summary>Registration refuses a configuration that never supplies the Secrets Manager client.</summary>
+    [Fact]
+    public void ShouldRejectRegistrationGivenNoClient()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+
+        // Act
+        var error = Record.Exception(() => services.AddAwsSecrets(_ => { }));
+
+        // Assert
+        Assert.Contains("IAmazonSecretsManager", Assert.IsType<InvalidOperationException>(error).Message,
+            StringComparison.Ordinal);
+    }
+
     /// <summary>Resolves the host's reader and observes the current version on each read.</summary>
     [Fact]
     public async Task ShouldReadCurrentVersionGivenRotation()

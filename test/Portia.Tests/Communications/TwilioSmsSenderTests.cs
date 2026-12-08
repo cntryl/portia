@@ -203,6 +203,20 @@ public sealed class TwilioSmsSenderTests
         Assert.DoesNotContain("auth-token-value", printed, StringComparison.Ordinal);
     }
 
+    /// <summary>Registration requires the configuration callback, like every other transport provider.</summary>
+    [Fact]
+    public void ShouldRejectRegistrationGivenNoConfiguration()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+
+        // Act
+        var error = Record.Exception(() => services.AddTwilioSms(null!));
+
+        // Assert
+        Assert.Equal("configure", Assert.IsType<ArgumentNullException>(error).ParamName);
+    }
+
     /// <summary>Registration exposes the Twilio sender as the application's SMS sender.</summary>
     [Fact]
     public void ShouldResolveSmsSenderGivenTwilioRegistration()
