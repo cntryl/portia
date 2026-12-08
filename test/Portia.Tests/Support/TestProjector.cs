@@ -1,10 +1,15 @@
 namespace Cntryl.Portia;
 
-sealed partial class TestProjector(ITestProjectionRepository target, EventStreamPattern? pattern = null)
-    : BatchProjector(target, pattern ?? EventStreamPattern.ForPattern("test", "projectors"), "test-projector"),
-        IProjectorHandler<ValueChanged>,
+sealed class TestProjector(ITestProjectionRepository target)
+    : IProjectorHandler<ValueChanged>,
         IProjectorHandler<ValueIncremented>
 {
+    public const string Name = "test-projector";
+
+    public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("test", "projectors");
+
+    public static EventStreamPattern TenantSource { get; } = EventStreamPattern.ForTenant("projectors");
+
     public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)
     {
         target.Projection.Value = context.Trigger.Value;

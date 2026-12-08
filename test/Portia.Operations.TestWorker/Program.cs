@@ -37,7 +37,7 @@ static partial class Program
         builder.Services.AddPortia().AddFitz(client, fitz => fitz.DisableRequestWorkers()
                 .UseFleet(new FleetRunOptions { MembershipSelector = "lease://qualification/portia-members/*" })
                 .UseOperations(Route))
-            .AddReactor<DurabilityReactor>(Target.Processor, WorkloadScope.Global,
+            .AddReactor<DurabilityReactor>(Target.Processor, Pattern,
                 options => options.PollInterval = TimeSpan.FromMilliseconds(20)).AddWorkers();
         using var host = builder.Build();
         var operations = host.Services.GetRequiredService<IPortiaOperations>();
@@ -114,11 +114,7 @@ static partial class Program
     [Discriminator("portia.durability.changed")]
     internal sealed record Changed(int Value) : DomainEvent;
 
-    internal sealed partial class DurabilityReactor(
-        IProjectionCheckpointStore checkpoints,
-        IEventStore events,
-        Control control)
-        : BatchReactor(checkpoints, Program.Pattern), IReactorHandler<Changed>
+    internal sealed class DurabilityReactor(IEventStore events, Control control) : IReactorHandler<Changed>
     {
         public async ValueTask<Result> HandleAsync(IReactorContext<Changed> context, CancellationToken ct)
         {

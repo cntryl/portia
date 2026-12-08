@@ -76,9 +76,8 @@ public sealed class CompilerBenchmarkHarnessTests
     }
 
     [Theory]
-    [InlineData("partial")]
-    [InlineData("reactor")]
-    [InlineData("containers")]
+    [InlineData("split")]
+    [InlineData("rename")]
     public async Task ShouldRouteRealDiagnosticsGivenProjectFixAll(string fix)
     {
         // Arrange
@@ -173,9 +172,6 @@ public sealed class CompilerBenchmarkHarnessTests
     [InlineData("rename")]
     [InlineData("namespace")]
     [InlineData("version")]
-    [InlineData("partial")]
-    [InlineData("reactor")]
-    [InlineData("containers")]
     public async Task ShouldCompileCorrectedConsumerGivenCompleteCodeFix(string fix)
     {
         // Arrange

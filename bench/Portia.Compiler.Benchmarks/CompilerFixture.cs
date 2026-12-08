@@ -68,8 +68,8 @@ sealed record CompilerFixture(CSharpCompilation Compilation, FixtureSize Size)
             for (var i = 0; i < size.Processors; i++)
             {
                 Add($"Features/Work/Projectors/Projection{i}.cs", Header + $$"""
-                                                                             public sealed partial class Projection{{i}} : Projector, IProjectorHandler<Event0>
-                                                                             { public Projection{{i}}() : base(null!, EventStreamPattern.ForPattern("events")) { }
+                                                                             public sealed class Projection{{i}} : IProjectorHandler<Event0>
+                                                                             {
                                                                              public ValueTask<Result> HandleAsync(IProjectorContext<Event0> context, CancellationToken ct) => ValueTask.FromResult(Result.Success); }
                                                                              """);
             }

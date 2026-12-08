@@ -1,13 +1,14 @@
 namespace Cntryl.Portia.Consumer;
 
-public partial class FirstReactor(
-    IConsumerEffects effects,
-    IConsumerScope scope,
-    IProjectionCheckpointStore checkpoints,
-    EventStreamPattern? pattern = null)
-    : Reactor(checkpoints, pattern ?? ConsumerStreams.AccountsPattern, "first-reactor"),
-        IReactorHandler<Deposited>, IReactorHandler<Declined>
+public sealed class FirstReactor(IConsumerEffects effects, IConsumerScope scope)
+    : IReactorHandler<Deposited>, IReactorHandler<Declined>
 {
+    public const string Name = "first-reactor";
+
+    public static EventStreamPattern Source => ConsumerStreams.AccountsPattern;
+
+    public static EventStreamPattern TenantSource => EventStreamPattern.ForTenant(ConsumerStreams.Accounts);
+
     public ValueTask<Result> HandleAsync(IReactorContext<Declined> context, CancellationToken ct)
     {
         effects.Record(Name, context.Trigger.Metadata.AggregateId, 0, scope.Id);
@@ -20,9 +21,3 @@ public partial class FirstReactor(
         return ValueTask.FromResult(Result.Success);
     }
 }
-
-public sealed partial class TenantFirstReactor(
-    IConsumerEffects effects,
-    IConsumerScope scope,
-    IProjectionCheckpointStore checkpoints)
-    : FirstReactor(effects, scope, checkpoints, EventStreamPattern.ForTenant(ConsumerStreams.Accounts));

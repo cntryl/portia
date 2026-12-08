@@ -1,10 +1,11 @@
 namespace Cntryl.Portia;
 
-sealed partial class FlakyOnThirdEventReactor(IProjectionCheckpointStore? checkpoints = null)
-    : BatchReactor(checkpoints ?? new InMemoryProjectionCheckpointStore(),
-            EventStreamPattern.ForPattern("test", "reactors"), "flaky-on-third-event-reactor"),
-        IReactorHandler<ValueChanged>
+sealed class FlakyOnThirdEventReactor : IReactorHandler<ValueChanged>
 {
+    public const string Name = "flaky-on-third-event-reactor";
+
+    public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("test", "reactors");
+
     bool _hasFailedOnce;
 
 

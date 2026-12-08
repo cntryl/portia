@@ -1,12 +1,13 @@
 namespace Cntryl.Portia;
 
-sealed partial class WelcomeReactor(
-    IRequestBus bus,
-    EventStreamPattern? pattern = null,
-    IProjectionCheckpointStore? checkpoints = null)
-    : Reactor(checkpoints ?? new InMemoryProjectionCheckpointStore(), pattern ?? EventStreamPattern.ForPattern("test", "users")),
-        IReactorHandler<UserCreated>
+sealed class WelcomeReactor(IRequestBus bus) : IReactorHandler<UserCreated>
 {
+    public const string Name = "welcome-reactor";
+
+    public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("test", "users");
+
+    public static EventStreamPattern TenantSource { get; } = EventStreamPattern.ForTenant("users");
+
     public Uuid? LastEventId { get; private set; }
     public string? LastStreamRealm { get; private set; }
     public List<string> StreamResources { get; } = [];

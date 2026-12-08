@@ -1,9 +1,13 @@
 namespace Cntryl.Portia;
 
-sealed partial class WelcomeProjector(List<Uuid> users, IProjectionStore store, EventStreamPattern? pattern = null)
-    : Projector(store, pattern ?? EventStreamPattern.ForPattern("test", "users")),
-        IProjectorHandler<UserCreated>
+sealed class WelcomeProjector(List<Uuid> users) : IProjectorHandler<UserCreated>
 {
+    public const string Name = "welcome-projector";
+
+    public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("test", "users");
+
+    public static EventStreamPattern TenantSource { get; } = EventStreamPattern.ForTenant("users");
+
     public List<string> StreamResources { get; } = [];
 
     public ValueTask<Result> HandleAsync(IProjectorContext<UserCreated> context, CancellationToken ct)

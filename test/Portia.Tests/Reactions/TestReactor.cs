@@ -1,15 +1,15 @@
 namespace Cntryl.Portia;
 
-sealed partial class TestReactor(
-    RecordingAggregateRepository repository,
-    IProjectionCheckpointStore? checkpoints = null,
-    EventStreamPattern? pattern = null)
-    : Reactor(checkpoints ?? new InMemoryProjectionCheckpointStore(),
-            pattern ?? EventStreamPattern.ForPattern("test", "reactors"),
-            "test-reactor"),
-        IReactorHandler<ValueChanged>,
+sealed class TestReactor(RecordingAggregateRepository repository)
+    : IReactorHandler<ValueChanged>,
         IReactorHandler<ValueIncremented>
 {
+    public const string Name = "test-reactor";
+
+    public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("test", "reactors");
+
+    public static EventStreamPattern TenantSource { get; } = EventStreamPattern.ForTenant("reactors");
+
     public int? LastIncrementAmount { get; private set; }
 
     public async ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)

@@ -66,16 +66,26 @@ sealed class ApplicationFixture(Dictionary<string, CSharpCompilation> inputs)
                 $"[Discriminator(\"feature{i % features}.changed_{i}\", 1)] public sealed record Changed{i}(int Value) : DomainEvent;");
         }
 
+        Add("Core", "BenchStore.cs", """
+            public sealed class BenchStore : IProjectionStore
+            {
+                public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(CheckpointIdentity identity, CancellationToken ct = default)
+                    => ValueTask.FromResult(ProjectionCheckpoint.Start);
+                public ValueTask<IProjectionBatch> BeginAsync(ProjectionBatchContext context, CancellationToken ct = default)
+                    => throw new InvalidOperationException("Benchmark store.");
+            }
+            """);
+
         for (var i = 0; i < size.Processors; i++)
         {
             var feature = "Feature" + i % features;
             var contract = $"Bench.Common.Features.{feature}.Events.Changed{i % size.Events}";
             Add("Core", $"Features/{feature}/Projectors/Projection{i}.cs", $$"""
-                public sealed partial class Projection{{i}}(IProjectionStore store) : Projector(store, EventStreamPattern.ForPattern("events")), IProjectorHandler<{{contract}}>
+                public sealed class Projection{{i}} : IProjectorHandler<{{contract}}>
                 { public ValueTask<Result> HandleAsync(IProjectorContext<{{contract}}> context, CancellationToken ct) => ValueTask.FromResult(Result.Success); }
                 """);
             Add("Core", $"Features/{feature}/Reactors/Reaction{i}.cs", $$"""
-                public sealed partial class Reaction{{i}}(IProjectionCheckpointStore store) : Reactor(store, EventStreamPattern.ForPattern("events")), IReactorHandler<{{contract}}>
+                public sealed class Reaction{{i}} : IReactorHandler<{{contract}}>
                 { public ValueTask<Result> HandleAsync(IReactorContext<{{contract}}> context, CancellationToken ct) => ValueTask.FromResult(Result.Success); }
                 """);
         }
@@ -97,9 +107,9 @@ sealed class ApplicationFixture(Dictionary<string, CSharpCompilation> inputs)
             for (var j = i; j < size.Processors; j += features)
             {
                 registration.AppendLine(CultureInfo.InvariantCulture,
-                    $"builder.AddProjector<Projectors.Projection{j}>(\"projection{j}\", WorkloadScope.Global);");
+                    $"builder.AddProjector<Projectors.Projection{j}, Bench.Core.BenchStore>(\"projection{j}\", EventStreamPattern.ForPattern(\"events\"));");
                 registration.AppendLine(CultureInfo.InvariantCulture,
-                    $"builder.AddReactor<Reactors.Reaction{j}>(\"reaction{j}\", WorkloadScope.Global);");
+                    $"builder.AddReactor<Reactors.Reaction{j}>(\"reaction{j}\", EventStreamPattern.ForPattern(\"events\"));");
             }
 
             Add("Core", $"Features/Feature{i}/Feature{i}PortiaExtensions.cs", registration.AppendLine("return builder; } }").ToString());

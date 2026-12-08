@@ -38,8 +38,7 @@ static class CompilerHost
 
     public static readonly Type[] CodeFixes =
     [
-        typeof(ApplicationStructureCodeFixProvider),
-        typeof(PartialProcessorCodeFixProvider)
+        typeof(ApplicationStructureCodeFixProvider)
     ];
 
     public static readonly ImmutableArray<MetadataReference> References =
