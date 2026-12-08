@@ -1,8 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Cntryl.Portia;
 
@@ -13,16 +11,10 @@ static class GeneratedTypeShape
         "Component '{0}' cannot be generated: {1}",
         "Portia", DiagnosticSeverity.Error, true);
 
-    /// <summary>
-    ///     The diagnostic property marking a PORTIA015 whose only cause is enclosing types that are not partial,
-    ///     which a code fix can repair mechanically.
-    /// </summary>
-    public const string PartialContainersProperty = "PartialContainers";
+    public static bool IsSupported(INamedTypeSymbol symbol) =>
+        UnsupportedReason(symbol) is null;
 
-    public static bool IsSupported(INamedTypeSymbol symbol, bool requirePartialContainers = false) =>
-        UnsupportedReason(symbol, requirePartialContainers) is null;
-
-    public static string? UnsupportedReason(INamedTypeSymbol symbol, bool requirePartialContainers = false)
+    public static string? UnsupportedReason(INamedTypeSymbol symbol)
     {
         for (var current = symbol; current is not null; current = current.ContainingType)
         {
@@ -35,14 +27,6 @@ static class GeneratedTypeShape
 
             if (VisibilityReason(current) is { } hidden)
                 return hidden;
-
-            if (requirePartialContainers && !SymbolEqualityComparer.Default.Equals(current, symbol)
-                                         && current.DeclaringSyntaxReferences.Any(reference =>
-                                             reference.GetSyntax() is not TypeDeclarationSyntax declaration
-                                             || !declaration.Modifiers.Any(SyntaxKind.PartialKeyword)))
-            {
-                return $"enclosing type '{current.ToDisplayString()}' must be partial";
-            }
         }
 
         return null;

@@ -1,40 +1,36 @@
 namespace Cntryl.Portia;
 
 /// <summary>
-///     Reacts to individual events and saves progress after each successful reaction. Effects and
-///     progress are not atomic; reactions must tolerate replay.
+///     Portia's own unit of reaction work: bounded events handed to application effects, with progress
+///     saved after each successful pass. Effects and progress are not atomic; reactions must tolerate
+///     replay.
 ///     <para>
-///         This is where effects belong — a command dispatch, an integration call, a publish —
-///         because they cannot join a projection's transaction. Driving a reactor is Portia's job: the
-///         members a runner needs are internal, so <c>ReactorRunner</c> is the only implementation of
-///         that role.
+///         Applications never subclass this. They implement typed <see cref="IReactorHandler{TEvent}" /> or
+///         <see cref="IBatchReactorHandler{TEvent}" /> handlers on an <see cref="IReactor" />, and the
+///         generated dispatch is wrapped in a <c>DispatchedReactor</c> when the host registers it.
 ///     </para>
 /// </summary>
-public abstract class Reactor
+abstract class Reactor
 {
     WorkloadIdentity? _boundIdentity;
 
     /// <summary>Uses constructor-injected persistence for reaction progress.</summary>
     /// <param name="checkpoints">The store that persists this reactor's progress.</param>
     /// <param name="pattern">The event streams this reactor consumes.</param>
-    /// <param name="name">
-    ///     The stable checkpoint name, or <see langword="null" /> to use the reactor's
-    ///     own type name.
-    /// </param>
-    protected Reactor(IProjectionCheckpointStore checkpoints, EventStreamPattern pattern, string? name = null)
+    /// <param name="name">The stable checkpoint name.</param>
+    protected Reactor(IProjectionCheckpointStore checkpoints, EventStreamPattern pattern, string name)
     {
         Checkpoints = checkpoints ?? throw new ArgumentNullException(nameof(checkpoints));
         Pattern = pattern ?? throw new ArgumentNullException(nameof(pattern));
-        Name = name ?? GetType().FullName ?? GetType().Name;
+        Name = name;
         _ = IdentityText.Require(Name, nameof(Name));
     }
 
     /// <summary>
     ///     Gets the stable checkpoint name. Fixed for the life of this instance once the component
-    ///     starts running: hosting replaces it with the name passed to <c>AddReactor</c>, and outside
-    ///     hosting it keeps the name given at construction. It is never reassigned afterwards —
-    ///     rebinding to a second workload throws rather than silently repointing the checkpoint this
-    ///     component has already been writing.
+    ///     starts running: hosting replaces it with the name passed to <c>AddReactor</c>. It is never
+    ///     reassigned afterwards; rebinding to a second workload throws rather than silently repointing
+    ///     the checkpoint this component has already been writing.
     /// </summary>
     public string Name { get; private set; }
 
@@ -45,7 +41,12 @@ public abstract class Reactor
     public EventStreamPattern Pattern { get; private set; }
 
     internal IProjectionCheckpointStore Checkpoints { get; }
-    internal virtual bool IsBatch => false;
+
+    /// <summary>
+    ///     Whether the reactor accepts bounded batches. A reactor that does not saves progress after each event.
+    /// </summary>
+    internal abstract bool IsBatch { get; }
+
     internal Type ComponentType => ApplicationType ?? GetType();
     internal Type? ApplicationType { get; set; }
     internal ReactionEffectIdentity EffectIdentity => new(Name, _boundIdentity);
@@ -53,9 +54,7 @@ public abstract class Reactor
     /// <summary>
     ///     Applies the running workload's tenant and, when the workload is hosted, its name.
     ///     <paramref name="componentName" /> is the required <c>name</c> argument of <c>AddReactor</c>,
-    ///     and null when the reactor runs outside hosting — the component's own <see cref="Name" /> is
-    ///     its checkpoint identity, so a binding that does not name the workload must not silently
-    ///     repoint it.
+    ///     and null when the reactor runs outside hosting.
     /// </summary>
     internal void BindWorkload(WorkloadIdentity identity, string? componentName)
     {
@@ -73,42 +72,9 @@ public abstract class Reactor
         }
     }
 
-    internal ValueTask<Result> ReactAsync(DomainEventRecord record, CancellationToken ct) =>
-        ReactToEventAsync(record,
-            ReactionExecutionContext.FromSystemSnapshot(record, RequestActor.System, TimeProvider.System, EffectIdentity), ct);
-
-    internal ValueTask<Result> ReactAsync(IReadOnlyList<IReactorContext> contexts, CancellationToken ct) =>
-        ReactBatchAsync(contexts, ct);
-
-    /// <summary>Dispatches a triggering event with its own system execution context.</summary>
-    /// <param name="record">The triggering event, with its stream position.</param>
-    /// <param name="context">The execution the reaction's effects are attributed to.</param>
-    /// <param name="ct">A token that can cancel the operation.</param>
-    /// <returns>A task that completes once the reaction has run.</returns>
-    protected virtual ValueTask<Result> ReactToEventAsync(
-        DomainEventRecord record,
-        IExecutionContext context,
-        CancellationToken ct
-    )
-        => ValueTask.FromResult(Result.Success);
-
     /// <summary>Handles reactions in source order, preserving each event's causal context.</summary>
     /// <param name="contexts">One context per triggering event, in source order.</param>
     /// <param name="ct">A token that can cancel the operation.</param>
     /// <returns>A task that completes once every reaction has run.</returns>
-    protected virtual async ValueTask<Result> ReactBatchAsync(
-        IReadOnlyList<IReactorContext> contexts,
-        CancellationToken ct
-    )
-    {
-        foreach (var context in contexts)
-        {
-            var result = await ReactToEventAsync(context.Source, context, ct).ConfigureAwait(false);
-
-            if (!result.IsSuccess)
-                return result;
-        }
-
-        return Result.Success;
-    }
+    internal abstract ValueTask<Result> ReactAsync(IReadOnlyList<IReactorContext> contexts, CancellationToken ct);
 }

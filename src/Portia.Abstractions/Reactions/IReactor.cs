@@ -7,35 +7,69 @@ public interface IReactor;
 /// <typeparam name="T">The application reactor type.</typeparam>
 public static class ReactorDispatch<T> where T : class, IReactor
 {
-    sealed record Dispatch(Func<T, IProjectionCheckpointStore, string, EventStreamPattern, Reactor> Factory,
+    sealed record Dispatch(
+        Func<T, IReadOnlyList<IReactorContext>, CancellationToken, ValueTask<Result>> Invoke,
+        bool Batch,
         IReadOnlyList<string> Subscriptions);
 
     static Dispatch? Registered;
 
     static Dispatch Required => Volatile.Read(ref Registered) ?? throw new InvalidOperationException(
-        typeof(Reactor).IsAssignableFrom(typeof(T))
-            ? $"{typeof(T)} derives from Reactor and declares its own source. Use the WorkloadScope registration overload."
-            : $"Missing generated dispatch for {typeof(T)}. Implement a typed reactor handler and reference the Portia generator.");
+        $"Missing generated dispatch for {typeof(T)}. Implement a typed reactor handler and reference the Portia generator.");
 
     internal static IReadOnlyList<string> Subscriptions => Required.Subscriptions;
 
-    /// <summary>Installs the factory emitted by the Portia generator.</summary>
-    /// <param name="factory">Constructs the scoped dispatch adapter.</param>
-    /// <param name="subscriptions">The event types selected by the adapter.</param>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1000", Justification = "The generated factory is stored per closed reactor type.")]
-    public static void Register(Func<T, IProjectionCheckpointStore, string, EventStreamPattern, Reactor> factory, params string[] subscriptions)
+    /// <summary>Installs the dispatch emitted by the Portia generator.</summary>
+    /// <param name="dispatch">Reacts to one ordered unit of events.</param>
+    /// <param name="batch">
+    ///     Whether the reactor accepts bounded batches. When false, progress is saved after each event.
+    /// </param>
+    /// <param name="subscriptions">The event types selected by the dispatch.</param>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1000", Justification = "The generated dispatch is stored per closed reactor type.")]
+    public static void Register(
+        Func<T, IReadOnlyList<IReactorContext>, CancellationToken, ValueTask<Result>> dispatch,
+        bool batch,
+        params string[] subscriptions
+    )
     {
-        ArgumentNullException.ThrowIfNull(factory);
-        var dispatch = new Dispatch(factory, Array.AsReadOnly(subscriptions));
+        ArgumentNullException.ThrowIfNull(dispatch);
+        var registration = new Dispatch(dispatch, batch, Array.AsReadOnly(subscriptions));
 
-        if (Interlocked.CompareExchange(ref Registered, dispatch, null) is not null)
+        if (Interlocked.CompareExchange(ref Registered, registration, null) is not null)
             throw new InvalidOperationException($"Dispatch already registered for {typeof(T)}.");
     }
 
     internal static Reactor Create(T handler, IProjectionCheckpointStore store, string name, EventStreamPattern source)
     {
-        var reactor = Required.Factory(handler, store, name, source);
-        reactor.ApplicationType = typeof(T);
-        return reactor;
+        var dispatch = Required;
+        return new DispatchedReactor<T>(handler, dispatch.Invoke, dispatch.Batch, store, source, name);
     }
+}
+
+/// <summary>Runs one application reactor's generated dispatch as Portia's reactor.</summary>
+sealed class DispatchedReactor<T> : Reactor where T : class, IReactor
+{
+    readonly T _target;
+    readonly Func<T, IReadOnlyList<IReactorContext>, CancellationToken, ValueTask<Result>> _dispatch;
+
+    internal DispatchedReactor(
+        T target,
+        Func<T, IReadOnlyList<IReactorContext>, CancellationToken, ValueTask<Result>> dispatch,
+        bool batch,
+        IProjectionCheckpointStore checkpoints,
+        EventStreamPattern pattern,
+        string name
+    )
+        : base(checkpoints, pattern, name)
+    {
+        _target = target;
+        _dispatch = dispatch;
+        IsBatch = batch;
+        ApplicationType = typeof(T);
+    }
+
+    internal override bool IsBatch { get; }
+
+    internal override ValueTask<Result> ReactAsync(IReadOnlyList<IReactorContext> contexts, CancellationToken ct)
+        => _dispatch(_target, contexts, ct);
 }

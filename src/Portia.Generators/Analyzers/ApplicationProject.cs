@@ -132,15 +132,13 @@ sealed class ApplicationProject(
                                                                                        && SymbolNames.Is(returnType,
                                                                                            "Cntryl.Portia.DomainEventTypeCatalog"));
 
-    public static bool IsReactor(INamedTypeSymbol symbol) => DerivesFrom(symbol, "Reactor")
-                                                             || symbol.AllInterfaces.Any(iface =>
+    public static bool IsReactor(INamedTypeSymbol symbol) => symbol.AllInterfaces.Any(iface =>
                                                                  SymbolNames.Is(iface,
                                                                      "Cntryl.Portia.IReactorHandler`1")
                                                                  || SymbolNames.Is(iface,
                                                                      "Cntryl.Portia.IBatchReactorHandler`1"));
 
-    public static bool IsProjector(INamedTypeSymbol symbol) => DerivesFrom(symbol, "Projector")
-                                                               || symbol.AllInterfaces.Any(iface =>
+    public static bool IsProjector(INamedTypeSymbol symbol) => symbol.AllInterfaces.Any(iface =>
                                                                    SymbolNames.Is(iface,
                                                                        "Cntryl.Portia.IProjectorHandler`1")
                                                                    || SymbolNames.Is(iface,

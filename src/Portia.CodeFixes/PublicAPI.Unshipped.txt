@@ -1,1 +1,6 @@
 #nullable enable
+*REMOVED*Cntryl.Portia.PartialProcessorCodeFixProvider
+*REMOVED*Cntryl.Portia.PartialProcessorCodeFixProvider.PartialProcessorCodeFixProvider() -> void
+*REMOVED*override Cntryl.Portia.PartialProcessorCodeFixProvider.FixableDiagnosticIds.get -> System.Collections.Immutable.ImmutableArray<string!>
+*REMOVED*override Cntryl.Portia.PartialProcessorCodeFixProvider.GetFixAllProvider() -> Microsoft.CodeAnalysis.CodeFixes.FixAllProvider!
+*REMOVED*override Cntryl.Portia.PartialProcessorCodeFixProvider.RegisterCodeFixesAsync(Microsoft.CodeAnalysis.CodeFixes.CodeFixContext context) -> System.Threading.Tasks.Task!

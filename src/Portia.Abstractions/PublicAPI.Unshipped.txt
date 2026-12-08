@@ -3,3 +3,30 @@
 *REMOVED*Cntryl.Portia.IPortiaComponentRegistration.AddGuard<TRequest, TGuard>() -> void
 Cntryl.Portia.IPortiaComponentRegistration.AddRequestAuthorizer<TRequest, TAuthorizer>() -> void
 Cntryl.Portia.IPortiaComponentRegistration.AddRequestGuard<TRequest, TGuard>() -> void
+*REMOVED*Cntryl.Portia.BatchProjector
+*REMOVED*Cntryl.Portia.BatchProjector.BatchProjector(Cntryl.Portia.IProjectionStore! store, Cntryl.Portia.EventStreamPattern! pattern, string? name = null) -> void
+*REMOVED*Cntryl.Portia.BatchReactor
+*REMOVED*Cntryl.Portia.BatchReactor.BatchReactor(Cntryl.Portia.IProjectionCheckpointStore! checkpoints, Cntryl.Portia.EventStreamPattern! pattern, string? name = null) -> void
+*REMOVED*Cntryl.Portia.IReactorPrincipalProvider.GetPrincipal(Cntryl.Portia.Reactor! reactor) -> System.Security.Claims.ClaimsPrincipal!
+*REMOVED*Cntryl.Portia.ProcessorTopologyAttribute
+*REMOVED*Cntryl.Portia.ProcessorTopologyAttribute.ProcessorTopologyAttribute(params string![]! subscriptions) -> void
+*REMOVED*Cntryl.Portia.ProcessorTopologyAttribute.Subscriptions.get -> System.Collections.Generic.IReadOnlyList<string!>!
+*REMOVED*Cntryl.Portia.Projector
+*REMOVED*Cntryl.Portia.Projector.Name.get -> string!
+*REMOVED*Cntryl.Portia.Projector.Pattern.get -> Cntryl.Portia.EventStreamPattern!
+*REMOVED*Cntryl.Portia.Projector.Projector(Cntryl.Portia.IProjectionStore! store, Cntryl.Portia.EventStreamPattern! pattern, string? name = null) -> void
+*REMOVED*Cntryl.Portia.Reactor
+*REMOVED*Cntryl.Portia.Reactor.Name.get -> string!
+*REMOVED*Cntryl.Portia.Reactor.Pattern.get -> Cntryl.Portia.EventStreamPattern!
+*REMOVED*Cntryl.Portia.Reactor.Reactor(Cntryl.Portia.IProjectionCheckpointStore! checkpoints, Cntryl.Portia.EventStreamPattern! pattern, string? name = null) -> void
+*REMOVED*Cntryl.Portia.SystemReactorPrincipalProvider.GetPrincipal(Cntryl.Portia.Reactor! reactor) -> System.Security.Claims.ClaimsPrincipal!
+*REMOVED*static Cntryl.Portia.ProjectorDispatch<T>.Register(System.Func<T!, Cntryl.Portia.IProjectionStore!, string!, Cntryl.Portia.EventStreamPattern!, Cntryl.Portia.Projector!>! factory, params string![]! subscriptions) -> void
+*REMOVED*static Cntryl.Portia.ReactorDispatch<T>.Register(System.Func<T!, Cntryl.Portia.IProjectionCheckpointStore!, string!, Cntryl.Portia.EventStreamPattern!, Cntryl.Portia.Reactor!>! factory, params string![]! subscriptions) -> void
+*REMOVED*virtual Cntryl.Portia.Projector.ProjectBatchAsync(System.Collections.Generic.IReadOnlyList<Cntryl.Portia.DomainEventRecord!>! records, Cntryl.Portia.IProjectorContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
+*REMOVED*virtual Cntryl.Portia.Projector.ProjectEventAsync(Cntryl.Portia.DomainEventRecord! record, Cntryl.Portia.IProjectorContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
+*REMOVED*virtual Cntryl.Portia.Reactor.ReactBatchAsync(System.Collections.Generic.IReadOnlyList<Cntryl.Portia.IReactorContext!>! contexts, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
+*REMOVED*virtual Cntryl.Portia.Reactor.ReactToEventAsync(Cntryl.Portia.DomainEventRecord! record, Cntryl.Portia.IExecutionContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
+Cntryl.Portia.IReactorPrincipalProvider.GetPrincipal(string! reactorName) -> System.Security.Claims.ClaimsPrincipal!
+Cntryl.Portia.SystemReactorPrincipalProvider.GetPrincipal(string! reactorName) -> System.Security.Claims.ClaimsPrincipal!
+static Cntryl.Portia.ProjectorDispatch<T>.Register(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.DomainEventRecord!>!, Cntryl.Portia.IProjectorContext!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, params string![]! subscriptions) -> void
+static Cntryl.Portia.ReactorDispatch<T>.Register(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.IReactorContext!>!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, bool batch, params string![]! subscriptions) -> void

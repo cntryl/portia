@@ -6,7 +6,7 @@ namespace Cntryl.Portia;
 ///     Runs datastore-agnostic projectors in bounded, checkpointed batches.
 /// </summary>
 /// <param name="reader">The domain-event reader.</param>
-public sealed class ProjectorRunner(IDomainEventReader reader)
+sealed class ProjectorRunner(IDomainEventReader reader)
 {
     readonly IDomainEventReader _reader = reader ?? throw new ArgumentNullException(nameof(reader));
 
@@ -58,7 +58,7 @@ public sealed class ProjectorRunner(IDomainEventReader reader)
         options.Validate();
 
         var startingCheckpoint = checkpoint;
-        var batchSize = projector.IsBatch ? options.MaxBatchSize : 1;
+        var batchSize = options.MaxBatchSize;
         var identity = new CheckpointIdentity(projector.Name, projector.Pattern, options.GenerationId);
         IVersionedProjectionStore? versioned = null;
 

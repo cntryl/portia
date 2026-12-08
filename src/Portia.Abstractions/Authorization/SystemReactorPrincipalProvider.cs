@@ -6,5 +6,5 @@ namespace Cntryl.Portia;
 public sealed class SystemReactorPrincipalProvider : IReactorPrincipalProvider
 {
     /// <inheritdoc />
-    public ClaimsPrincipal GetPrincipal(Reactor reactor) => RequestActor.System;
+    public ClaimsPrincipal GetPrincipal(string reactorName) => RequestActor.System;
 }

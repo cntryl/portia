@@ -347,43 +347,12 @@ public sealed partial class PortiaBuilder
             services.AddSingleton<IHostedService, RequestScheduleStartupService>());
     }
 
-    /// <summary>Registers one reactor with an explicitly selected execution scope.</summary>
-    /// <typeparam name="TReactor">The concrete reactor type.</typeparam>
-    /// <param name="name">The stable hosted ownership, checkpoint, and effect identity.</param>
-    /// <param name="scope">Whether the reactor runs once globally or once per active tenant.</param>
-    /// <param name="configure">
-    ///     Adjusts the workload's polling and failure behavior, or <see langword="null" /> for the
-    ///     defaults.
-    /// </param>
-    /// <returns>This builder, for chaining.</returns>
-    /// <remarks>
-    ///     Registering a workload also registers Portia's status query for it: a callable
-    ///     <c>portia.processor_status</c> request, its handler, and a principal-stage authorizer that denies
-    ///     everyone except the configured system-administrator role. It is served only once a transport
-    ///     activates worker endpoints. See "Operator inspection of a projector or reactor" in the projectors and reactors guide.
-    /// </remarks>
-    [SuppressMessage("ApiDesign", "RS0026", Justification = "The source and scope overloads have distinct required argument types.")]
-    public PortiaBuilder AddReactor<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
-    TReactor>(
-        string name,
-        WorkloadScope scope,
-        Action<WorkloadOptions>? configure = null
-    )
-        where TReactor : Reactor
-    {
-        var registration = new WorkloadRegistration(ReactorRegistration.Create<TReactor>(), name, scope, configure);
-        Services.TryAddScoped<TReactor>();
-        return AddWorkload(registration);
-    }
-
     /// <summary>Registers a typed reactor using the host's reactor checkpoint store.</summary>
     /// <typeparam name="TReactor">The application reactor implementing its typed handlers.</typeparam>
     /// <param name="name">The stable hosted ownership, checkpoint, and effect identity.</param>
     /// <param name="source">The watched stream pattern. Tenant templates run once per active tenant.</param>
     /// <param name="configure">Workload polling and failure settings.</param>
     /// <returns>This builder, for chaining.</returns>
-    [SuppressMessage("ApiDesign", "RS0026", Justification = "The source and scope overloads have distinct required argument types.")]
     public PortiaBuilder AddReactor<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TReactor>(
         string name,
@@ -401,45 +370,12 @@ public sealed partial class PortiaBuilder
         return this;
     }
 
-    /// <summary>Registers one projector with an explicitly selected execution scope.</summary>
-    /// <typeparam name="TProjector">The concrete projector type.</typeparam>
-    /// <param name="name">The stable hosted ownership and checkpoint identity.</param>
-    /// <param name="scope">Whether the projector runs once globally or once per active tenant.</param>
-    /// <param name="configure">
-    ///     Adjusts the workload's polling and failure behavior, or <see langword="null" /> for the
-    ///     defaults.
-    /// </param>
-    /// <returns>This builder, for chaining.</returns>
-    /// <remarks>
-    ///     Registering a workload also registers Portia's status query for it: a callable
-    ///     <c>portia.processor_status</c> request, its handler, and a principal-stage authorizer that denies
-    ///     everyone except the configured system-administrator role. It is served only once a transport
-    ///     activates worker endpoints. See "Operator inspection of a projector or reactor" in the projectors and reactors guide.
-    /// </remarks>
-    public PortiaBuilder AddProjector<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
-    TProjector>(
-        string name,
-        WorkloadScope scope,
-        Action<WorkloadOptions>? configure = null
-    )
-        where TProjector : Projector
-    {
-        _catalog.ProjectionStores.TryGetValue(name, out var store);
-        var registration = new WorkloadRegistration(ProjectorRegistration.Create<TProjector>(), name, scope,
-            configure, store?.Version);
-
-        Services.TryAddScoped<TProjector>();
-        return AddWorkload(registration);
-    }
-
     /// <summary>Registers a typed projector with an explicit source and a separately registered projection store.</summary>
     /// <typeparam name="TProjector">The application projector.</typeparam>
     /// <param name="name">The workload and checkpoint name.</param>
     /// <param name="source">The event streams to project.</param>
     /// <param name="configure">Optional workload settings.</param>
     /// <returns>This builder.</returns>
-    [SuppressMessage("ApiDesign", "RS0026", Justification = "The source and scope overloads have distinct required argument types.")]
     public PortiaBuilder AddProjector<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TProjector>(
         string name,
@@ -448,12 +384,6 @@ public sealed partial class PortiaBuilder
     )
         where TProjector : class, IProjector
     {
-        if (typeof(Projector).IsAssignableFrom(typeof(TProjector)))
-        {
-            throw new InvalidOperationException(
-                $"{typeof(TProjector).Name} derives from Projector and declares its own source. Use the WorkloadScope registration overload.");
-        }
-
         ArgumentNullException.ThrowIfNull(source);
         var descriptor = new ProjectorRegistration(typeof(TProjector),
             static services => services.GetRequiredService<ScopedDispatch<TProjector>>().Projector)
