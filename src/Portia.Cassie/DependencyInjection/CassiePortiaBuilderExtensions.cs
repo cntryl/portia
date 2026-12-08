@@ -107,71 +107,45 @@ public static class CassiePortiaBuilderExtensions
 
     /// <summary>Registers an unversioned Cassie repository and the application port for one projector.</summary>
     /// <typeparam name="TPort">The provider-neutral port consumed by the projector or query.</typeparam>
-    /// <typeparam name="TRepository">The scoped Cassie repository implementing the port.</typeparam>
+    /// <typeparam name="TStore">The scoped Cassie repository implementing the port.</typeparam>
     /// <param name="builder">The application's Portia composition.</param>
     /// <param name="name">The projector and checkpoint name served by the repository.</param>
     /// <param name="schemaName">The application-owned schema required by the projector.</param>
     /// <returns>The same builder for further composition.</returns>
     public static PortiaBuilder AddCassieProjectionStore<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TPort,
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TRepository>(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>(
         this PortiaBuilder builder,
         string name,
         string schemaName
     )
         where TPort : class
-        where TRepository : CassieProjectionRepository, TPort
+        where TStore : CassieProjectionStore, TPort
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentException.ThrowIfNullOrWhiteSpace(schemaName);
-        builder.AddProjectionStore<TPort, TRepository>(name);
+        builder.AddProjectionStore<TPort, TStore>(name);
         builder.Services.AddSingleton(new CassieSchemaRequirement(schemaName));
         return builder;
     }
 
-    /// <summary>Registers a versioned Cassie repository and derives its projector name and version.</summary>
+    /// <summary>Registers a versioned Cassie store and derives its projector name and version.</summary>
     /// <typeparam name="TPort">The provider-neutral port consumed by the projector or query.</typeparam>
-    /// <typeparam name="TRepository">The scoped Cassie repository implementing the port.</typeparam>
+    /// <typeparam name="TStore">The scoped Cassie store implementing the port.</typeparam>
     /// <param name="builder">The application's Portia composition.</param>
     /// <returns>The same builder for further composition.</returns>
     public static PortiaBuilder AddCassieProjectionStore<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TPort,
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TRepository>(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TStore>(
         this PortiaBuilder builder
     )
         where TPort : class
-        where TRepository : CassieProjectionRepository, TPort, ICassieVersionedProjectionRepository
+        where TStore : CassieProjectionStore, TPort, ICassieVersionedProjectionStore
     {
         ArgumentNullException.ThrowIfNull(builder);
-        return builder.AddCassieProjectionStore<TPort, TRepository>(null);
-    }
-
-    /// <summary>Registers a versioned Cassie repository and an additional application schema dependency.</summary>
-    /// <typeparam name="TPort">The provider-neutral port consumed by the projector or query.</typeparam>
-    /// <typeparam name="TRepository">The scoped Cassie repository implementing the port.</typeparam>
-    /// <param name="builder">The application's Portia composition.</param>
-    /// <param name="schemaName">The non-versioned application schema required alongside the owned model tables.</param>
-    /// <returns>The same builder for further composition.</returns>
-    public static PortiaBuilder AddCassieProjectionStore<
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TPort,
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TRepository>(
-        this PortiaBuilder builder,
-        string? schemaName
-    )
-        where TPort : class
-        where TRepository : CassieProjectionRepository, TPort, ICassieVersionedProjectionRepository
-    {
-        ArgumentNullException.ThrowIfNull(builder);
-        var declared = TRepository.ProjectionVersion;
+        var declared = TStore.ProjectionVersion;
         ArgumentNullException.ThrowIfNull(declared);
-        builder.AddProjectionStore<TPort, TRepository>(declared.ComponentName, declared.Version);
-
-        if (schemaName is not null)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(schemaName);
-            builder.Services.AddSingleton(new CassieSchemaRequirement(schemaName));
-        }
-
+        builder.AddProjectionStore<TPort, TStore>(declared.ComponentName, declared.Version);
         return builder;
     }
 }

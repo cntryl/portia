@@ -303,9 +303,9 @@ public sealed partial class CassieProjectionIntegrationTests
     }
 
     internal sealed class VersionedTypedRepository(Database database, EventStreamPattern pattern, Action? onRead = null)
-        : CassieProjectionRepository(database.Persistence, ProjectionVersion,
+        : CassieProjectionStore(database.Persistence, ProjectionVersion,
             [database.VersionedAccounts], (schema, ct) => Table(database.VersionedAccounts).CreateSchemaAsync(schema, ct),
-            readPattern: pattern), ICassieVersionedProjectionRepository
+            readPattern: pattern), ICassieVersionedProjectionStore
     {
         public static CassieProjectionVersion ProjectionVersion { get; } = new("typed-accounts", 1);
 
@@ -344,7 +344,7 @@ public sealed partial class CassieProjectionIntegrationTests
     sealed class TypedAccountRepository(
         CassieProjectionDatabase database,
         CassieProjectionTable<AccountRow, AccountKey> table
-    ) : CassieProjectionRepository(database, "AccountProjector")
+    ) : CassieProjectionStore(database, "AccountProjector")
     {
         internal ValueTask PutAsync(AccountRow row, CancellationToken ct) => UpsertRowAsync(table, row, ct);
 

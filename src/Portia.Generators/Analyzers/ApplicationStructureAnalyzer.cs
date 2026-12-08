@@ -467,7 +467,7 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
                                                                       method.ParameterList.Parameters.Count == 0;
 
     static bool IsRepository(INamedTypeSymbol symbol, ApplicationProject project, string feature) =>
-        ApplicationProject.DerivesFrom(symbol, "CassieProjectionRepository")
+        ApplicationProject.DerivesFrom(symbol, "CassieProjectionStore")
         || symbol.AllInterfaces.Any(iface => SymbolNames.Is(iface, "Cntryl.Portia.IProjectionStore")
                                              || SymbolNames.Is(iface, "Cntryl.Portia.IProjectionCheckpointStore"))
         || symbol.AllInterfaces.Any(iface => iface.DeclaringSyntaxReferences.Any(reference =>

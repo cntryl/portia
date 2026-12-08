@@ -21,7 +21,7 @@ services.AddPortia()
 ```
 
 `AddCassie` registers one shared native data source and `CassieProjectionDatabase`.
-`AddCassieProjectionStore<TPort, TRepository>` registers the selected scoped repository behind an
+`AddCassieProjectionStore<TPort, TStore>` registers the selected scoped repository behind an
 application port and as the projector's `IProjectionStore`. Standard
 `AddProjector<TProjector>` then registers the workload without naming its provider. For an
 application-owned schema, startup rejects missing schemas, duplicate schema registrations, and
@@ -197,7 +197,7 @@ application SQL or establish query authorization.
 
 ```csharp
 public sealed class AccountRepository(CassieProjectionDatabase database)
-    : CassieProjectionRepository(database, ProjectorName)
+    : CassieProjectionStore(database, ProjectorName)
 {
     public const string ProjectorName = "AccountProjector";
 

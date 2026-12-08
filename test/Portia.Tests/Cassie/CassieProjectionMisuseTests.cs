@@ -19,7 +19,7 @@ public sealed partial class CassieProjectionMisuseTests
         _ = services.AddScoped(sp =>
             new ProbeRepository(sp.GetRequiredService<CassieProjectionDatabase>(), "Probe"));
         _ = services.AddPortia().AddCassie(UnreachableServer)
-            .AddCassieProjectionStore<CassieProjectionRepository, ProbeRepository>("Probe", "Probe")
+            .AddCassieProjectionStore<CassieProjectionStore, ProbeRepository>("Probe", "Probe")
             .AddProjector<TypedProbeProjector>(
                 "Probe", EventStreamPattern.ForPattern("misuse", "accounts"))
             .AddWorkers().UseSingleProcessWorkloads();
@@ -63,14 +63,14 @@ public sealed partial class CassieProjectionMisuseTests
         if (versioned)
         {
             _ = builder
-                .AddCassieProjectionStore<CassieProjectionRepository, DeclaredRepository>()
+                .AddCassieProjectionStore<CassieProjectionStore, DeclaredRepository>()
                 .AddProjector<TypedProbeProjector>(
                     DeclaredRepository.ProjectionVersion.ComponentName, Identity.Pattern);
         }
         else
         {
             _ = builder.AddCassieSchema("unversioned", static (_, _) => ValueTask.CompletedTask)
-                .AddCassieProjectionStore<CassieProjectionRepository, UnversionedRepository>(
+                .AddCassieProjectionStore<CassieProjectionStore, UnversionedRepository>(
                     "unversioned", "unversioned")
                 .AddProjector<TypedProbeProjector>("unversioned", Identity.Pattern);
         }
@@ -95,7 +95,6 @@ public sealed partial class CassieProjectionMisuseTests
     [Theory]
     [InlineData("unversioned")]
     [InlineData("versioned")]
-    [InlineData("versioned-with-schema")]
     public void ShouldRejectNullBuilderGivenCassieProjectionStoreRegistration(string overload)
     {
         // Arrange
@@ -104,10 +103,9 @@ public sealed partial class CassieProjectionMisuseTests
         // Act
         var error = Record.Exception(() => _ = overload switch
         {
-            "unversioned" => builder.AddCassieProjectionStore<CassieProjectionRepository, UnversionedRepository>(
+            "unversioned" => builder.AddCassieProjectionStore<CassieProjectionStore, UnversionedRepository>(
                 "unversioned", "unversioned"),
-            "versioned" => builder.AddCassieProjectionStore<CassieProjectionRepository, DeclaredRepository>(),
-            _ => builder.AddCassieProjectionStore<CassieProjectionRepository, DeclaredRepository>("schema")
+            _ => builder.AddCassieProjectionStore<CassieProjectionStore, DeclaredRepository>()
         });
 
         // Assert
@@ -121,11 +119,11 @@ public sealed partial class CassieProjectionMisuseTests
         // Arrange
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(new InMemoryEventStore());
-        _ = services.AddScoped<CassieProjectionRepository>(static sp =>
+        _ = services.AddScoped<CassieProjectionStore>(static sp =>
             new ProbeRepository(sp.GetRequiredService<CassieProjectionDatabase>(), "Probe"));
         _ = services.AddPortia().AddCassie(UnreachableServer)
             .AddCassieSchema("Probe", static (_, _) => ValueTask.CompletedTask)
-            .AddProjectionStore<CassieProjectionRepository, CassieProjectionRepository>("Probe")
+            .AddProjectionStore<CassieProjectionStore, CassieProjectionStore>("Probe")
             .AddProjector<TypedProbeProjector>("Probe", Identity.Pattern);
 
         // Act
@@ -134,7 +132,7 @@ public sealed partial class CassieProjectionMisuseTests
         var projector = scope.ServiceProvider.GetRequiredService<ProjectorRegistration>().Resolve(scope.ServiceProvider);
 
         // Assert
-        Assert.Same(scope.ServiceProvider.GetRequiredService<CassieProjectionRepository>(), projector.Store);
+        Assert.Same(scope.ServiceProvider.GetRequiredService<CassieProjectionStore>(), projector.Store);
     }
 
     /// <summary>Reading through the query path inside an open batch is a defect a retry cannot fix.</summary>
@@ -197,7 +195,7 @@ public sealed partial class CassieProjectionMisuseTests
             new ProbeRepository(sp.GetRequiredService<CassieProjectionDatabase>(), "SomethingElse"));
         _ = services.AddPortia().AddCassie(UnreachableServer)
             .AddCassieSchema("Probe", static (_, _) => ValueTask.CompletedTask)
-            .AddCassieProjectionStore<CassieProjectionRepository, ProbeRepository>("Probe", "Probe")
+            .AddCassieProjectionStore<CassieProjectionStore, ProbeRepository>("Probe", "Probe")
             .AddProjector<ProbeProjector>("Probe", WorkloadScope.Global)
             .AddWorkers().UseSingleProcessWorkloads();
 
@@ -225,7 +223,7 @@ public sealed partial class CassieProjectionMisuseTests
             new ProbeRepository(sp.GetRequiredService<CassieProjectionDatabase>(), "Probe"));
         _ = services.AddPortia().AddCassie(UnreachableServer)
             .AddCassieSchema("Probe", static (_, _) => ValueTask.CompletedTask)
-            .AddCassieProjectionStore<CassieProjectionRepository, ProbeRepository>("Probe", "Probe")
+            .AddCassieProjectionStore<CassieProjectionStore, ProbeRepository>("Probe", "Probe")
             .AddProjector<ProbeProjector>("Probe", WorkloadScope.Global,
                 options => options.Processing = new ProjectionRunOptions { Version = 1 })
             .AddWorkers().UseSingleProcessWorkloads();
@@ -281,7 +279,7 @@ public sealed partial class CassieProjectionMisuseTests
         // Act
         _ = builder.AddProjector<TypedProbeProjector>(
             DeclaredRepository.ProjectionVersion.ComponentName, Identity.Pattern);
-        _ = builder.AddCassieProjectionStore<CassieProjectionRepository, DeclaredRepository>();
+        _ = builder.AddCassieProjectionStore<CassieProjectionStore, DeclaredRepository>();
 
         // Assert
         var registration = Assert.Single(builder.Services
@@ -300,7 +298,7 @@ public sealed partial class CassieProjectionMisuseTests
 
         // Act
         var error = Record.Exception(() => builder
-            .AddCassieProjectionStore<CassieProjectionRepository, DeclaredRepository>()
+            .AddCassieProjectionStore<CassieProjectionStore, DeclaredRepository>()
             .AddProjector<TypedProbeProjector>(
                 DeclaredRepository.ProjectionVersion.ComponentName,
                 Identity.Pattern,
@@ -374,7 +372,7 @@ public sealed partial class CassieProjectionMisuseTests
         new(Identity, ProjectionCheckpoint.Start, ProcessorFailureStage.Handling, innerException: thrown);
 
     internal sealed class ProbeRepository(CassieProjectionDatabase database, string componentName)
-        : CassieProjectionRepository(database, componentName)
+        : CassieProjectionStore(database, componentName)
     {
         public void Write() => CreateCommand("SELECT 1").Dispose();
     }
@@ -388,14 +386,14 @@ public sealed partial class CassieProjectionMisuseTests
     }
 
     internal sealed class DeclaredRepository(CassieProjectionDatabase database)
-        : CassieProjectionRepository(database, ProjectionVersion, ["declared"], static (_, _) => ValueTask.CompletedTask),
-            ICassieVersionedProjectionRepository
+        : CassieProjectionStore(database, ProjectionVersion, ["declared"], static (_, _) => ValueTask.CompletedTask),
+            ICassieVersionedProjectionStore
     {
         public static CassieProjectionVersion ProjectionVersion { get; } = new("declared", 2);
     }
 
     internal sealed class UnversionedRepository(CassieProjectionDatabase database)
-        : CassieProjectionRepository(database, "unversioned");
+        : CassieProjectionStore(database, "unversioned");
 
     internal sealed partial class DeclaredProjector(DeclaredRepository repository)
         : BatchProjector(repository, EventStreamPattern.ForPattern("misuse", "accounts"),
@@ -405,10 +403,10 @@ public sealed partial class CassieProjectionMisuseTests
             ValueTask.FromResult(Result.Success);
     }
 
-    internal sealed class TypedProbeProjector(CassieProjectionRepository repository)
+    internal sealed class TypedProbeProjector(CassieProjectionStore repository)
         : IProjectorHandler<ValueChanged>
     {
-        public CassieProjectionRepository Repository { get; } = repository;
+        public CassieProjectionStore Repository { get; } = repository;
 
         public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct) =>
             ValueTask.FromResult(Result.Success);

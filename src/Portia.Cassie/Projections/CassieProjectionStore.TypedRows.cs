@@ -2,7 +2,7 @@ using System.Collections.Generic;
 
 namespace Cntryl.Portia;
 
-public abstract partial class CassieProjectionRepository
+public abstract partial class CassieProjectionStore
 {
     /// <summary>Finds a row while the version configured for this repository is available.</summary>
     /// <returns>The row when found, or a retryable failure if the model is being rebuilt.</returns>

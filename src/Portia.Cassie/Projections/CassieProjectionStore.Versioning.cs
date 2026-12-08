@@ -8,7 +8,7 @@ using Cntryl.Cassie.Data;
 
 namespace Cntryl.Portia;
 
-public abstract partial class CassieProjectionRepository
+public abstract partial class CassieProjectionStore
 {
     readonly long? _version;
     readonly EventStreamPattern? _readPattern;
@@ -23,7 +23,7 @@ public abstract partial class CassieProjectionRepository
     /// <param name="tables">The unqualified SQL table names exclusively owned by this projector and bound source.</param>
     /// <param name="prepareSchema">Creates the declared tables and indexes in the reset transaction.</param>
     /// <param name="readPattern">The bound event source for this repository's typed reads.</param>
-    protected CassieProjectionRepository(
+    protected CassieProjectionStore(
         CassieProjectionDatabase database,
         CassieProjectionVersion version,
         IReadOnlyCollection<string> tables,

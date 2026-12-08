@@ -5,8 +5,8 @@ namespace Acme.Accounts.Core.Cassie.Features.Accounts.Repositories;
 
 /// <summary>Stores the typed Accounts read model and evidence in a versioned Cassie projection.</summary>
 public sealed class CassieAccountRepository(CassieProjectionDatabase database, EventStreamPattern pattern)
-    : CassieProjectionRepository(database, ProjectionVersion, [TableName], PrepareAsync, pattern),
-        ICassieVersionedProjectionRepository, IAccountProjectionView, IAccountProjectionRepository
+    : CassieProjectionStore(database, ProjectionVersion, [TableName], PrepareAsync, pattern),
+        ICassieVersionedProjectionStore, IAccountProjectionView, IAccountProjectionRepository
 {
     const string TableName = "account_ledger_balances";
     static readonly CassieProjectionTable<AccountProjectionEntry, Uuid> Balances = CreateTable();

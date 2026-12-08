@@ -1,6 +1,6 @@
 namespace Cntryl.Portia;
 
-public abstract partial class CassieProjectionRepository
+public abstract partial class CassieProjectionStore
 {
     /// <summary>Reads a keyset page while the version configured for this repository is available.</summary>
     /// <returns>The page, a cursor validation error, or a retryable failure if the model is being rebuilt.</returns>

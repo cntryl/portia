@@ -5,7 +5,7 @@ using Cntryl.Cassie.Commands;
 
 namespace Cntryl.Portia;
 
-public abstract partial class CassieProjectionRepository
+public abstract partial class CassieProjectionStore
 {
     async ValueTask<DomainEventPosition?> IProjectionSourceStore.ReadCheckpointSourceAsync(
         ProjectionBatchContext context,

@@ -429,7 +429,7 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
         CassieProjectionDatabase persistence,
         string accountsTable,
         Action? onCommitted = null)
-        : CassieProjectionRepository(persistence, "AccountProjector"),
+        : CassieProjectionStore(persistence, "AccountProjector"),
             IProjectionStoreConformanceSession, IProjectionStore
     {
         public AccountRepository(Database database, Action? onCommitted = null)

@@ -16,8 +16,8 @@ tables outside this contract before adopting it for an existing model.
 
 ```csharp
 public sealed class AccountBalances(CassieProjectionDatabase database)
-    : CassieProjectionRepository(database, ProjectionVersion, ["account_balances"], CreateSchemaAsync),
-        ICassieVersionedProjectionRepository
+    : CassieProjectionStore(database, ProjectionVersion, ["account_balances"], CreateSchemaAsync),
+        ICassieVersionedProjectionStore
 {
     public static CassieProjectionVersion ProjectionVersion { get; } = new("AccountBalances", 2);
 

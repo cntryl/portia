@@ -430,9 +430,9 @@ batching is not an external transaction or an exactly-once guarantee. Use the tr
 
 ## Cassie persistence
 
-Use `CassieProjectionRepository` for native Cassie SQL updates and queries with an atomic Portia
+Use `CassieProjectionStore` for native Cassie SQL updates and queries with an atomic Portia
 checkpoint. `AddCassie(...)` supplies shared infrastructure;
-`AddCassieProjectionStore<TPort, TRepository>` registers the repository behind an application
+`AddCassieProjectionStore<TPort, TStore>` registers the repository behind an application
 port, and `AddProjector<TProjector>` registers the provider-neutral workload. The
 [Cassie guide](cassie-projections.md) shows the data contract, repository, projector, and registration.
 

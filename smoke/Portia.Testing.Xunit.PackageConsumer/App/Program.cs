@@ -137,7 +137,7 @@ public static class ExampleSchema
         }
     }
 }
-abstract class ExampleRepository(CassieProjectionDatabase database, string name) : CassieProjectionRepository(database, name)
+abstract class ExampleRepository(CassieProjectionDatabase database, string name) : CassieProjectionStore(database, name)
 {
     public async ValueTask AddRowAsync(string value, CancellationToken ct)
     {

@@ -34,7 +34,7 @@ Worker and Mcp.
 
 Keep storage selection and connection setup in composition. A feature declares the read and
 write operations it needs. Typed projector registration binds the store that commits those writes
-and the checkpoint together. Cassie repositories can use `CassieProjectionRepository` for that
+and the checkpoint together. Cassie repositories can use `CassieProjectionStore` for that
 transaction and standard ADO.NET commands for their SQL. A feature can supply an adapter for
 another datastore without changing its handlers.
 
@@ -150,7 +150,7 @@ the root slot is not a general exception for root-level helpers.
 
 A repository does not always need a feature-local interface: an implementation that satisfies an
 existing persistence contract, such as `IProjectionStore`, `IProjectionCheckpointStore`, or
-`CassieProjectionRepository`, is accepted directly. For an
+`CassieProjectionStore`, is accepted directly. For an
 application-specific repository, a feature-local interface describes the feature's read/write
 boundary. Registering and calling a concrete helper alone does not establish that it is a repository;
 do not add an empty interface merely to silence PORTIA204.

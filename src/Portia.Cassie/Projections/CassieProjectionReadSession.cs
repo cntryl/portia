@@ -11,7 +11,7 @@ namespace Cntryl.Portia;
 public sealed class CassieProjectionReadSession : IAsyncDisposable
 {
     readonly CassieConnection _connection;
-    readonly CassieProjectionRepository _repository;
+    readonly CassieProjectionStore _repository;
     CassieProjectionActivityGate.ReadLease? _lease;
 
     internal CheckpointIdentity? VersionedIdentity { get; set; }
@@ -19,7 +19,7 @@ public sealed class CassieProjectionReadSession : IAsyncDisposable
     internal CassieProjectionReadSession(
         CassieConnection connection,
         CassieProjectionActivityGate.ReadLease lease,
-        CassieProjectionRepository repository
+        CassieProjectionStore repository
     )
     {
         _connection = connection;
@@ -27,7 +27,7 @@ public sealed class CassieProjectionReadSession : IAsyncDisposable
         _repository = repository;
     }
 
-    internal void ValidateScope(CassieProjectionRepository repository, CheckpointIdentity identity)
+    internal void ValidateScope(CassieProjectionStore repository, CheckpointIdentity identity)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _lease) is null, this);
 

@@ -18,7 +18,7 @@ namespace Cntryl.Portia;
 ///     opened by this repository to be disposed. Each repository serves one explicitly named projector,
 ///     and each batch has an independent tenant, pattern, and generation key.
 /// </remarks>
-public abstract partial class CassieProjectionRepository : IProjectionSourceStore, IProjectorBoundStore, IAsyncDisposable,
+public abstract partial class CassieProjectionStore : IProjectionSourceStore, IProjectorBoundStore, IAsyncDisposable,
     IVersionedProjectionStore
 {
     readonly CassieProjectionDatabase _database;
@@ -30,7 +30,7 @@ public abstract partial class CassieProjectionRepository : IProjectionSourceStor
     /// <summary>Creates the application repository's projection persistence boundary.</summary>
     /// <param name="database">Shared Cassie connection and metadata initialization.</param>
     /// <param name="componentName">The explicit stable name used to register this projector.</param>
-    protected CassieProjectionRepository(CassieProjectionDatabase database, string componentName)
+    protected CassieProjectionStore(CassieProjectionDatabase database, string componentName)
     {
         ArgumentNullException.ThrowIfNull(database);
         ArgumentException.ThrowIfNullOrWhiteSpace(componentName);
@@ -363,7 +363,7 @@ public abstract partial class CassieProjectionRepository : IProjectionSourceStor
     }
 
     sealed class Session(
-        CassieProjectionRepository owner,
+        CassieProjectionStore owner,
         CassieConnection connection,
         CassieTransaction transaction,
         CheckpointIdentity identity,
