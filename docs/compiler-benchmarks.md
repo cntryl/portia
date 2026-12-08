@@ -96,7 +96,7 @@ One giant source string hides costs tied to project and document count.
 | Small application | 20 requests, 20 events, 10 processors, 10 HTTP mappings, 2 JSON contexts, 100 unrelated types | Common interactive workload |
 | Standard application | 200 requests, 200 events, 50 processors, 40 HTTP mappings, 5 contexts, 2,000 unrelated types | Primary qualification workload |
 | Large application | 1,000 requests, 1,000 events, 200 processors, 100 HTTP mappings, 10 contexts, 10,000 unrelated types | Scale and stress |
-| Accounts | The checked-in application, captured with project references and compiler options | Real composition and generated-consumer build |
+| Accounts | The checked-in application (Common, Core, the Cassie, Fitz and Postgres adapters, and the hosts), captured with project references and compiler options | Real composition and generated-consumer build |
 | Negative controls | No Portia reference; Portia referenced but unused; unrelated attributes and same-named APIs | Cost of doing no useful Portia work |
 
 For Standard, start with 10 features and a four-project Common/Core/Api/Worker solution plus
