@@ -728,7 +728,7 @@ queries the feature needs and by what its write path can commit atomically:
 | --- | --- |
 | Native SQL in Cassie | [Derive an adapter from `CassieProjectionStore`](cassie-projections.md#composition). Portia and Cassie own the transaction and checkpoint plumbing. Supply the schema, scoped keys, SQL, and projector handlers. |
 | Keyed state in Fitz | [Derive an adapter from `FitzKvProjectionStore`](#fitz-kv-persistence). Put model keys and the checkpoint in the same KV transaction. |
-| Another transactional backend | Implement `IProjectionStore` on the adapter and return an `IProjectionBatch` from its transaction. Run `ProjectionStoreConformance` against the actual backend. The [external package consumer](../smoke/Portia.ProjectionStore.PackageConsumer/Projections/UserlandProjectionStoreProbe.cs) shows the public contracts and test wiring. |
+| Another transactional backend | Implement `IProjectionStore` on the adapter and return an `IProjectionBatch` from its transaction. Run `ProjectionStoreConformance` against the actual backend. The conformance suites below describe the probe it implements. |
 | A target with a separate commit boundary | Use a reactor and supply a stable effect ID that the target can use for deduplication or reconciliation. |
 
 For a rebuild, write to a candidate generation, check its checkpoint and representative queries, then
