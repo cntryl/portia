@@ -65,6 +65,7 @@ static class ManualBoundedPassExample
         throw new InvalidOperationException("Canceled scenario run did not propagate cancellation.");
     }
 
+    [Discriminator("manual-bounded-observed", 1)]
     internal sealed record Observed(int Value) : DomainEvent;
 
     internal sealed class Seen

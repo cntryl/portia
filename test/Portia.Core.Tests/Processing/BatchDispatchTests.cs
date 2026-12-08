@@ -41,8 +41,10 @@ public sealed class BatchDispatchTests
         Assert.All(repository.Reactions, c => Assert.True(RequestActor.IsSystem(c.Actor)));
     }
 
+    [Discriminator("batch-dispatch-root", 1)]
     public record Root(int Amount) : DomainEvent;
 
+    [Discriminator("batch-dispatch-child", 1)]
     public sealed record Child(int Amount) : Root(Amount);
 
     internal sealed class Repository : IProjectionStore, IProjectionCheckpointStore, IConditionalProjectionCheckpointStore

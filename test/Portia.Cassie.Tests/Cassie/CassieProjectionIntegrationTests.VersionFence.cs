@@ -1,3 +1,5 @@
+// These fixtures deliberately bind a concrete projection store to exercise the store contract itself.
+#pragma warning disable PORTIA112
 using System.Data;
 using System.Text;
 using System.Text.Json;
@@ -5,7 +7,6 @@ using Cntryl.Cassie.Connection;
 using Cntryl.Cassie.Data;
 using Microsoft.Extensions.Hosting;
 
-using static Cntryl.Portia.CassieAccountFixtures;
 
 namespace Cntryl.Portia;
 

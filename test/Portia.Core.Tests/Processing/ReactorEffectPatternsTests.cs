@@ -14,7 +14,8 @@ public sealed class ReactorEffectPatternsTests
         var bus = new OutcomeBus(Result.Failure(new RequestError(RequestErrorKind.Conflict, "closed")));
 
         // Act
-        var reactor = new CommandReaction(checkpoints, bus, aggregateId);
+        var reactor = TestProcessors.Reactor(new CommandReaction(bus), checkpoints,
+            EventStreamPattern.ForPattern("testing", "reactions", aggregateId.ToString()), "command-reaction");
 
         // Assert
         _ = await Assert.ThrowsAsync<ProcessorFailureException>(() =>
@@ -90,8 +91,10 @@ public sealed class ReactorEffectPatternsTests
         });
     }
 
+    [Discriminator("placed-after-availability-check", 1)]
     internal sealed record PlacedAfterAvailabilityCheck : DomainEvent;
 
+    [Discriminator("inventory-refused", 1)]
     internal sealed record InventoryRefused : DomainEvent;
 
     internal sealed record ReserveInventory(Uuid RequestId) : IRequest<ReservationDecision>, IIdentifiedRequest;

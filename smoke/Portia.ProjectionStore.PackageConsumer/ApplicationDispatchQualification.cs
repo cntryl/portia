@@ -63,10 +63,10 @@ static class ApplicationDispatchQualification
         throw new InvalidOperationException("Application dispatch swallowed caller cancellation.");
     }
 
-    sealed record Command : IRequest;
-    sealed record Query : IRequest<int>;
-    sealed record Stream : IStreamRequest<int>;
-    sealed class Handler : IRequestHandler<Command>, IRequestHandler<Query, int>, IStreamRequestHandler<Stream, int>
+    internal sealed record Command : IRequest;
+    internal sealed record Query : IRequest<int>;
+    internal sealed record Stream : IStreamRequest<int>;
+    internal sealed class Handler : IRequestHandler<Command>, IRequestHandler<Query, int>, IStreamRequestHandler<Stream, int>
     {
         public ValueTask<Result> HandleAsync(IRequestContext<Command> context, CancellationToken ct)
         {

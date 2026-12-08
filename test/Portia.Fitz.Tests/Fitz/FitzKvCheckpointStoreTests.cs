@@ -239,7 +239,7 @@ public sealed class FitzKvCheckpointStoreTests
         var tenantA = new CheckpointIdentity("reactor", EventStreamPattern.ForPattern("tenant-a", "orders"));
         var tenantB = new CheckpointIdentity("reactor", EventStreamPattern.ForPattern("tenant-b", "orders"));
         await store.SaveAsync(tenantA, new ProjectionCheckpoint(new EventCursor("1")), TestContext.Current.CancellationToken);
-        await using var held = await client.BeginAsync(client.LastTransaction.Route, cancellationToken: TestContext.Current.CancellationToken);
+        await using var held = await client.BeginAsync(client.LastTransaction.Route, ct: TestContext.Current.CancellationToken);
 
         // Act
         await store.SaveAsync(tenantB, new ProjectionCheckpoint(new EventCursor("1")), TestContext.Current.CancellationToken);

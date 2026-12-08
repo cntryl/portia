@@ -4,8 +4,10 @@ using static Cntryl.Portia.ProcessorOutcomeFixture;
 
 namespace Cntryl.Portia;
 
+/// <summary>Verifies how processors report failures, cleanup and committed progress.</summary>
 public sealed partial class ProcessorOutcomeTests
 {
+    /// <summary>Stops dispatch on a failed result and resumes from the last committed progress.</summary>
     [Theory]
     [InlineData(true, 0, false)]
     [InlineData(true, 1, false)]
@@ -68,6 +70,7 @@ public sealed partial class ProcessorOutcomeTests
         Assert.Equal<int>(mode == 0 ? [1, 2, 2, 3] : [1, 2, 1, 2, 3], state.Seen);
     }
 
+    /// <summary>Keeps the original exception and its source when a handler throws.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -91,6 +94,7 @@ public sealed partial class ProcessorOutcomeTests
         Assert.Equal([1, 2], state.Seen);
     }
 
+    /// <summary>Leaves progress unchanged when a handler returns an uninitialized result.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -110,6 +114,7 @@ public sealed partial class ProcessorOutcomeTests
         Assert.Equal([1, 2], state.Seen);
     }
 
+    /// <summary>Stops without retry and names the processor when a handler returns an uninitialized result.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -129,6 +134,7 @@ public sealed partial class ProcessorOutcomeTests
             StringComparison.Ordinal);
     }
 
+    /// <summary>Reports the handler failure, not the cleanup failure that follows it.</summary>
     [Fact]
     public async Task ShouldKeepHandlerFailureGivenCleanupFailure()
     {
@@ -150,6 +156,7 @@ public sealed partial class ProcessorOutcomeTests
         Assert.Equal(ProjectionCheckpoint.Start, state.Checkpoint);
     }
 
+    /// <summary>Reports the committed checkpoint when cleanup fails after the commit.</summary>
     [Fact]
     public async Task ShouldReportConfirmedCheckpointGivenCleanupAfterCommit()
     {
@@ -172,6 +179,7 @@ public sealed partial class ProcessorOutcomeTests
         Assert.Equal(6, state.Value);
     }
 
+    /// <summary>Carries the resume checkpoint on a source read failure.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -198,6 +206,7 @@ public sealed partial class ProcessorOutcomeTests
         Assert.Null(failure.LastSource);
     }
 
+    /// <summary>Hosting stops on permanent results and retries transient ones.</summary>
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, false)]
@@ -261,6 +270,7 @@ public sealed partial class ProcessorOutcomeTests
         }
     }
 
+    /// <summary>Hosting honours the exception classification and keeps the cause.</summary>
     [Theory]
     [InlineData(true, true, 0)]
     [InlineData(false, true, 0)]
@@ -359,6 +369,7 @@ public sealed partial class ProcessorOutcomeTests
         }
     }
 
+    /// <summary>Typed contexts share metadata within a transaction and not across transactions.</summary>
     [Fact]
     public async Task ShouldShareMetadataWithinTransactionOnlyGivenTypedContexts()
     {
@@ -386,6 +397,7 @@ public sealed partial class ProcessorOutcomeTests
             new ProjectorContext<Changed>(new Changed(1), first.Source, first.Batch));
     }
 
+    /// <summary>Keeps the declared failure when source cleanup also fails.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -422,6 +434,7 @@ public sealed partial class ProcessorOutcomeTests
         }
     }
 
+    /// <summary>Reports confirmed progress when source cleanup fails after success.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

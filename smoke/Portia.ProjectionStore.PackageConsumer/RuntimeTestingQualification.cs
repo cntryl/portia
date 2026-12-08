@@ -105,6 +105,8 @@ static class RuntimeTestingQualification
         public ReplayProbeAggregate(Uuid id, Exception? failure = null)
             : base(id, new EventStreamAddress("package", "replay", id.ToString()))
         {
+            // The probe throws on purpose to qualify how a damaged replay is discarded.
+#pragma warning disable PORTIA108
             On<ConformanceEvent>(_ =>
             {
                 Applied++;
@@ -112,6 +114,7 @@ static class RuntimeTestingQualification
                 if (failure is not null)
                     throw failure;
             });
+#pragma warning restore PORTIA108
         }
 
         public int Applied { get; private set; }

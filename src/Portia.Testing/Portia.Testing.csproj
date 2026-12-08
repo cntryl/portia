@@ -10,7 +10,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Portia.Tests"/>
     <InternalsVisibleTo Include="Portia.Testing.Tests"/>
+    <InternalsVisibleTo Include="Portia.Fitz.Tests"/>
     <InternalsVisibleTo Include="Portia.Testing.Xunit"/>
     <InternalsVisibleTo Include="Portia.Testing.Fitz"/>
     <InternalsVisibleTo Include="Portia.Testing.Cassie"/>

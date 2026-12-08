@@ -126,6 +126,7 @@ public sealed class ManualReactorRebuildTests
 
     static readonly EventStreamPattern Source = EventStreamPattern.ForPattern("test", "reactors");
 
+    [Discriminator("manual-reactor-observed", 1)]
     internal sealed record Observed : DomainEvent;
 
     internal sealed class RecordingReactor(List<Uuid> effects) : IReactorHandler<Observed>

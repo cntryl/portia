@@ -65,7 +65,7 @@ public sealed class AccountCompositionTests
 
         // Assert
         Assert.Contains(services, descriptor => descriptor.ServiceType == typeof(IAccountReadRepository));
-        Assert.DoesNotContain(services, descriptor => descriptor.ServiceType == typeof(ProjectorRegistration));
+        Assert.DoesNotContain(services, descriptor => typeof(IProjector).IsAssignableFrom(descriptor.ServiceType));
         Assert.DoesNotContain(services.Skip(baseline), descriptor => descriptor.ServiceType == typeof(IHostedService));
     }
 

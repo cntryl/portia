@@ -164,7 +164,7 @@ public sealed class ScenarioDrainTests
             List<Uuid> seen,
             Exception? failure = null,
             CancellationTokenSource? cancellation = null
-        ) => TestProcessors.Projector(DrainProjector.Create(seen, failure, cancellation), store, Source, "drain-projector");
+        ) => TestProcessors.Projector(new DrainProjector(seen, failure, cancellation), store, Source, "drain-projector");
 
         public ValueTask<Result> HandleAsync(IProjectorContext<UserCreated> context, CancellationToken ct)
         {
@@ -192,7 +192,7 @@ public sealed class ScenarioDrainTests
             List<Uuid> seen,
             Exception? failure = null,
             CancellationTokenSource? cancellation = null
-        ) => TestProcessors.Reactor(DrainReactor.Create(seen, failure, cancellation), store, Source, "drain-reactor");
+        ) => TestProcessors.Reactor(new DrainReactor(seen, failure, cancellation), store, Source, "drain-reactor");
 
         public ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<UserCreated>> contexts, CancellationToken ct)
         {

@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 
 namespace Cntryl.Portia;
 
-public static partial class ProcessorOutcomeFixture
+static partial class ProcessorOutcomeFixture
 {
     [Discriminator("processor-outcome.changed")]
     public sealed record Changed(int Value) : DomainEvent;

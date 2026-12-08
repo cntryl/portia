@@ -29,7 +29,7 @@ public sealed class FitzKvTenantDirectorySnapshotStoreTests
         Assert.NotEqual(kv.Transactions[^2].Route, kv.Transactions[^1].Route);
 
         _ = await store.LoadAsync(pattern, TestContext.Current.CancellationToken);
-        await using var held = await kv.BeginAsync(kv.LastTransaction.Route, cancellationToken: TestContext.Current.CancellationToken);
+        await using var held = await kv.BeginAsync(kv.LastTransaction.Route, ct: TestContext.Current.CancellationToken);
         Assert.False(await store.TrySaveAsync(pattern, second.Cursor,
             new TenantDirectorySnapshot(new EventCursor("3"), [new TenantId("gamma")]), TestContext.Current.CancellationToken));
     }

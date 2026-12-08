@@ -87,6 +87,7 @@ sealed class ExampleAuthenticationHandler(
 
 /// <summary>An example domain event.</summary>
 /// <param name="Value">The projected value.</param>
+[Discriminator("example-event", 1)]
 public sealed record ExampleEvent(string Value) : DomainEvent;
 
 [JsonSerializable(typeof(ExampleEvent))]

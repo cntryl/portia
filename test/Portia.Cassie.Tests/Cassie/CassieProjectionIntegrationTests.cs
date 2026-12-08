@@ -1,7 +1,6 @@
 using Cntryl.Cassie;
 using Microsoft.Extensions.Hosting;
 
-using static Cntryl.Portia.CassieAccountFixtures;
 
 namespace Cntryl.Portia;
 

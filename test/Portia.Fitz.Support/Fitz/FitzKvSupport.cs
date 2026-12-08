@@ -41,10 +41,10 @@ public sealed class FakeKvClient : IKvClient
     public Task<IKvTransaction> BeginAsync(
         string route,
         KvMode mode = KvMode.ReadWrite,
-        CancellationToken cancellationToken = default
+        CancellationToken ct = default
     )
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        ct.ThrowIfCancellationRequested();
 
         if (mode == KvMode.ReadWrite && !WriteLocks.Add(route))
         {
@@ -60,7 +60,7 @@ public sealed class FakeKvClient : IKvClient
 
     public async Task<IReadOnlyList<KvGetResult>> GetBatchAsync(
         IReadOnlyList<KvGetBatchRequest> requests,
-        CancellationToken cancellationToken = default
+        CancellationToken ct = default
     )
     {
         BatchRequestCounts.Add(requests.Count);
@@ -68,15 +68,15 @@ public sealed class FakeKvClient : IKvClient
 
         foreach (var request in requests)
         {
-            await using var transaction = await BeginAsync(request.Route, KvMode.ReadOnly, cancellationToken)
+            await using var transaction = await BeginAsync(request.Route, KvMode.ReadOnly, ct)
                 .ConfigureAwait(false);
-            results.Add(await transaction.GetAsync(request.Key, cancellationToken).ConfigureAwait(false));
+            results.Add(await transaction.GetAsync(request.Key, ct).ConfigureAwait(false));
         }
 
         return results;
     }
 
-    public Task<KvSubscription> SubscribeAsync(string pattern, CancellationToken cancellationToken = default) =>
+    public Task<KvSubscription> SubscribeAsync(string pattern, CancellationToken ct = default) =>
         throw new NotSupportedException();
 
     /// <summary>Reads a committed value by its key bytes, as the adapters encode them.</summary>

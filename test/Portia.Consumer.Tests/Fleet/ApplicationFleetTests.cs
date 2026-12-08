@@ -78,7 +78,7 @@ public sealed class ApplicationFleetTests
             await Task.Delay(10, timeout.Token);
     }
 
-    sealed class Probe
+    internal sealed class Probe
     {
         public int Active;
         public int Created;

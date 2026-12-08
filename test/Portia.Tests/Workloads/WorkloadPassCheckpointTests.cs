@@ -37,7 +37,8 @@ public sealed class WorkloadPassCheckpointTests
         var checkpoints = new CountingCheckpointStore();
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(new InMemoryEventStore());
-        _ = services.AddSingleton(new TestReactor(new RecordingAggregateRepository(), checkpoints));
+        _ = services.AddSingleton<IProjectionCheckpointStore>(checkpoints);
+        _ = services.AddSingleton(new TestReactor(new RecordingAggregateRepository()));
         _ = services.AddPortia().AddReactor<TestReactor>("test-reactor", TestReactor.Source);
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();

@@ -143,6 +143,7 @@ public sealed class ManualEffectIdentityTests
             reactor.EffectIdentity);
     }
 
+    [Discriminator("manual-effect-triggered", 1)]
     internal sealed record Triggered : DomainEvent;
 
     internal sealed class EffectHandler : IReactorHandler<Triggered>

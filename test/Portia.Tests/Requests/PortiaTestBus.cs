@@ -20,7 +20,7 @@ static class PortiaTestBus
         TelemetryFailureActionHandler? telemetryFailureActionHandler = null,
         IPermissionEvaluator? permissionEvaluator = null,
         IRequestActorValidator? actorValidator = null
-    ) => PortiaTestBus.Create(changeValueHandler: changeValueHandler, guardedSequenceHandler: guardedSequenceHandler,
+    ) => TestRequestBus.Create(changeValueHandler: changeValueHandler, guardedSequenceHandler: guardedSequenceHandler,
         rpcChangeValueHandler: rpcChangeValueHandler, universalActionHandler: universalActionHandler,
         telemetryFailureActionHandler: telemetryFailureActionHandler, permissionEvaluator: permissionEvaluator,
         actorValidator: actorValidator, register: portia => portia.AddFrameworkTestHandlers(),

@@ -2,7 +2,7 @@
   <PropertyGroup>
     <IsTestProject>false</IsTestProject>
     <!-- Shared fixtures are public so test assemblies can use them; they are not a documented API surface. -->
-    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
   </PropertyGroup>
 
   <!-- A few shared fixtures (TestProcessors, the workload lifecycle host, the bootstrap probes) drive Portia's

@@ -88,15 +88,12 @@ if (await labels.GetAsync("CA") != "label:CA")
 
 using (var scope = app.Services.CreateScope())
 {
-    var registration = scope.ServiceProvider.GetRequiredService<ProjectorRegistration>();
-    var projector = registration.Resolve(scope.ServiceProvider);
-
-    if (registration.ProjectorType != typeof(SmokeProjector) || projector.Name != "SmokeProjector")
-        throw new InvalidOperationException("Native projector registration lost its application type or name.");
+    if (scope.ServiceProvider.GetService<SmokeProjector>() is null)
+        throw new InvalidOperationException("Native projector registration lost its application type.");
 
     await scenario.RunAsync<SmokeProjector>(AddSmokeProjection);
 
-    var checkpoint = await smokeStore.LoadCheckpointAsync(new CheckpointIdentity(projector.Name, source));
+    var checkpoint = await smokeStore.LoadCheckpointAsync(new CheckpointIdentity("SmokeProjector", source));
 
     if (smokeStore.Events != "OC" || checkpoint == ProjectionCheckpoint.Start)
         throw new InvalidOperationException("The native projector did not commit the ordered events and checkpoint.");
