@@ -92,7 +92,9 @@ public sealed class BatchDispatchTests
                     || !ReferenceEquals(repository.Events[(int)c.Source.ResourceOffset], c.Trigger)
                     || c.Source.Stream.Realm != "batch"
                     || c.Source.NextCursor == EventCursor.Start))
+            {
                 throw new InvalidOperationException("Lost projector event, context, or cancellation token");
+            }
 
             repository.Projections.AddRange(contexts);
             repository.Calls.Add("root:" + string.Join(",", contexts.Select(c => c.Trigger.Amount)));
@@ -105,7 +107,9 @@ public sealed class BatchDispatchTests
                     || !ReferenceEquals(repository.Events[(int)c.Source.ResourceOffset], c.Trigger)
                     || c.Source.Stream.Realm != "batch"
                     || c.Source.NextCursor == EventCursor.Start))
+            {
                 throw new InvalidOperationException("Lost projector event or cancellation token");
+            }
 
             repository.Projections.AddRange(contexts);
             repository.Calls.Add("child:" + string.Join(",", contexts.Select(c => c.Trigger.Amount)));

@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Cntryl.Portia;
 
-internal sealed class BootstrapFailureLog : ILogger<PortiaWorkloadService>
+sealed class BootstrapFailureLog : ILogger<PortiaWorkloadService>
 {
     internal TaskCompletionSource<(string Message, Exception? Exception)> Failure { get; } =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -26,7 +26,7 @@ internal sealed class BootstrapFailureLog : ILogger<PortiaWorkloadService>
     }
 }
 
-internal sealed class StartupProbe
+sealed class StartupProbe
 {
     internal Func<CancellationToken, ValueTask<Result>>? Run { get; set; }
     internal TaskCompletionSource? FinishDisposal { get; init; }
@@ -39,9 +39,9 @@ internal sealed class StartupProbe
     internal bool SawSystemActor { get; set; }
 }
 
-internal sealed record StartupCommand : IRequest;
+sealed record StartupCommand : IRequest;
 
-internal sealed class StartupBootstrapHandler(StartupProbe probe, IRequestBus requests, WorkloadContext workload)
+sealed class StartupBootstrapHandler(StartupProbe probe, IRequestBus requests, WorkloadContext workload)
     : IBootstrapHandler, IAsyncDisposable
 {
     public async ValueTask<Result> HandleAsync(CancellationToken ct)
@@ -71,7 +71,7 @@ internal sealed class StartupBootstrapHandler(StartupProbe probe, IRequestBus re
     }
 }
 
-internal sealed class StartupHandler(StartupProbe probe) : IRequestHandler<StartupCommand>
+sealed class StartupHandler(StartupProbe probe) : IRequestHandler<StartupCommand>
 {
     public async ValueTask<Result> HandleAsync(IRequestContext<StartupCommand> context, CancellationToken ct)
     {

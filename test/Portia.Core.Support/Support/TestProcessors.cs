@@ -1,7 +1,7 @@
 namespace Cntryl.Portia;
 
 /// <summary>Builds Portia's internal projector and reactor over typed application handlers, as hosting does.</summary>
-internal static class TestProcessors
+static class TestProcessors
 {
     public static Projector Projector<T>(T application, IProjectionStore store, EventStreamPattern source, string name)
         where T : class, IProjector

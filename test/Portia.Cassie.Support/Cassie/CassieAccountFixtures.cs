@@ -3,7 +3,6 @@
 
 using System.Data;
 using System.Globalization;
-using Cntryl.Cassie;
 using Cntryl.Cassie.Commands;
 using Cntryl.Cassie.Connection;
 

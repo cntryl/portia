@@ -1,11 +1,11 @@
 global using System;
 global using System.Collections.Generic;
-global using System.Linq;
-global using System.Threading;
-global using System.Threading.Tasks;
 global using System.IO;
+global using System.Linq;
 global using System.Net.Http;
 global using System.Reflection;
+global using System.Threading;
+global using System.Threading.Tasks;
 global using Cntryl.Portia.Communications;
 global using Cntryl.Portia.Testing;
 global using Microsoft.Extensions.DependencyInjection;
