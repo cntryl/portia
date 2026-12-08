@@ -100,7 +100,7 @@ public sealed class GeneratorStabilityTests
     public void ShouldCoverEveryGeneratorAndAnalyzerGivenCurrentAssemblies()
     {
         // Arrange
-        const int expectedGenerators = 7;
+        const int expectedGenerators = 8;
         const int expectedAnalyzers = 9;
 
         // Act
