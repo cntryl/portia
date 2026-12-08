@@ -35,6 +35,11 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         "Reactor '{0}' calls '{1}' in a handler. Read the trigger and send a command through IRequestBus; move every read, decision, and external effect into the command handler.",
         "Portia", DiagnosticSeverity.Warning, false);
 
+    static readonly DiagnosticDescriptor ConcreteProjectionStore = new("PORTIA112",
+        "Component depends on a concrete projection store",
+        "'{0}' takes concrete projection store '{1}'. Depend on an application port interface instead so the component does not bind to a provider's store or its commit contract.",
+        "Portia", DiagnosticSeverity.Warning, true);
+
     static readonly DiagnosticDescriptor CaughtExceptionAsResult = new("PORTIA104",
         "Unexpected failure converted to a Result",
         "'{0}' catches Exception and returns a failed Result. Result describes failures a handler anticipates; an unrecognized failure must stay an exception so transports can tell 'this request is invalid' from 'this call broke'.",
@@ -118,17 +123,24 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         "Cntryl.Portia.IProjectionCheckpointStore"
     ];
 
+    // Store classes whose concrete type must not reach a component: the provider bases applications derive from.
+    static readonly string[] ConcreteStoreBases =
+    [
+        "Cntryl.Portia.CassieProjectionStore",
+        "Cntryl.Portia.FitzKvProjectionStore",
+        "Cntryl.Portia.RelationalProjectionStore"
+    ];
+
     static readonly string[] DefaultReactorDependencies =
     [
-        "Cntryl.Portia.IRequestBus",
-        "Cntryl.Portia.IProjectionCheckpointStore"
+        "Cntryl.Portia.IRequestBus"
     ];
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
     [
         ProjectorEffect, ServiceLocation, AggregateService, ReactorPurity, CaughtExceptionAsResult, GuardEffect,
-        AuthorizerEffect, SplitDependentReactions, ReactorBodyPurity
+        AuthorizerEffect, SplitDependentReactions, ReactorBodyPurity, ConcreteProjectionStore
     ];
 
     /// <inheritdoc />
@@ -191,6 +203,8 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         if (aggregate)
             ReportAggregateServices(findings, symbol, parameters);
 
+        ReportConcreteProjectionStores(findings, symbol, parameters, projector || reactor
+                                                                    || symbol.AllInterfaces.Any(iface => PortiaComponentRoles.Is(iface, PortiaComponentRoles.Handler)));
         ReportPreflightEffects(findings, symbol, parameters);
         ReportServiceLocation(findings, symbol, node, semanticModel, parameters, aggregate);
         ReportCaughtExceptionAsResult(findings, symbol, node, semanticModel, ct);
@@ -304,11 +318,31 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         return configuredTypes.Length == 0 ? DefaultReactorDependencies : configuredTypes;
     }
 
+    static void ReportConcreteProjectionStores(
+        List<Finding> findings,
+        INamedTypeSymbol symbol,
+        IParameterSymbol[] parameters,
+        bool applies
+    )
+    {
+        if (!applies)
+            return;
+
+        foreach (var parameter in parameters.Where(parameter => parameter.Type is { TypeKind: not TypeKind.Interface }
+                                                                 && (Matches(parameter.Type, ProjectionContracts)
+                                                                     || Matches(parameter.Type, ConcreteStoreBases))))
+        {
+            findings.Add(Finding.Create(Kind.ConcreteProjectionStore, Location(parameter), symbol.Name,
+                Display(parameter)));
+        }
+    }
+
     static void ReportProjectorEffects(List<Finding> findings, INamedTypeSymbol symbol, IParameterSymbol[] parameters)
     {
-        // The projector's own projection store shares its commit, whatever else that repository derives from.
+        // The projector's own projection store port shares its commit, whatever else that port inherits.
         foreach (var parameter in Parameters(parameters, EffectTypes)
-                     .Where(parameter => !Matches(parameter.Type, ProjectionContracts)))
+                     .Where(parameter => parameter.Type.TypeKind != TypeKind.Interface
+                                         || !Matches(parameter.Type, ProjectionContracts)))
         {
             findings.Add(Finding.Create(Kind.ProjectorEffect, Location(parameter), symbol.Name, Display(parameter)));
         }
@@ -599,6 +633,7 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         Kind.GuardEffect => GuardEffect,
         Kind.AuthorizerEffect => AuthorizerEffect,
         Kind.ReactorBodyPurity => ReactorBodyPurity,
+        Kind.ConcreteProjectionStore => ConcreteProjectionStore,
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
@@ -611,7 +646,8 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         CaughtExceptionAsResult,
         GuardEffect,
         AuthorizerEffect,
-        ReactorBodyPurity
+        ReactorBodyPurity,
+        ConcreteProjectionStore
     }
 
     sealed class Finding(Kind kind, Location location, object[] arguments)

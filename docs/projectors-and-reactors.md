@@ -23,7 +23,8 @@ dependency. It recognizes known Portia, HTTP, mail, Stripe, EF Core, and generat
 as well as ADO.NET connections and data sources and the Fitz KV client. The check follows base
 types and implemented interfaces. Application-defined gateways still need review.
 `PORTIA101` likewise warns about known DI
-service-location dependencies and semantic `ActivatorUtilities` calls. Architecture review
+service-location dependencies and semantic `ActivatorUtilities` calls. `PORTIA112` warns when a projector, reactor, or request handler
+takes a concrete projection store class rather than an application port interface. Architecture review
 remains responsible for arbitrary application behavior.
 
 All typed handlers receive a context and an explicit cancellation token. Request handlers receive
@@ -44,8 +45,7 @@ ordering barrier. The opt-in `PORTIA109` rule recognizes direct, statically visi
 `SendAsync(command, context, ct)` calls that send complementary `CreateX` and `CancelX` commands from
 different reactors and recommends consolidation. Applications that opt into `PORTIA110` also
 receive a constructor-dependency check for known effect types, helping keep reaction handlers
-limited to deterministic command dispatch. The default allowed dependencies are `IRequestBus` and
-`IProjectionCheckpointStore`; replace that list per file with the comma-separated
+limited to deterministic command dispatch. The default allowed dependency is `IRequestBus`; replace that list per file with the comma-separated
 `portia_reactor_allowed_dependencies` `.editorconfig` option. Both rules are intentionally conservative; arbitrary
 application gateways and indirect command flow still require architectural review.
 

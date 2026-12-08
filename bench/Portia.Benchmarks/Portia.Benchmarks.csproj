@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <!-- Benchmarks bind concrete stores to measure the runner without an application port. -->
+    <NoWarn>$(NoWarn);PORTIA112</NoWarn>
     <InterceptorsNamespaces>$(InterceptorsNamespaces);Cntryl.Portia.Generated</InterceptorsNamespaces>
   </PropertyGroup>
 

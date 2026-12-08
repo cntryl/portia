@@ -2,6 +2,8 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+    <!-- Framework tests bind concrete stores to exercise provider and runner contracts directly. -->
+    <NoWarn>$(NoWarn);PORTIA112</NoWarn>
     <!-- RequestHttpBindingGenerator intercepts MapPortia* call sites to inline route/query/body
          binding — needed here so HttpBindingTests can exercise real generated bindings, not just
          the generator's own model, through a real ASP.NET Core TestServer. -->
