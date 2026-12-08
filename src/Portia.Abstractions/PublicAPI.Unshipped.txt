@@ -41,3 +41,40 @@ Cntryl.Portia.IPortiaComponentRegistration.AddRequestBehavior<TRequest, TBehavio
 Cntryl.Portia.IPortiaComponentRegistration.AddStreamBehavior<TRequest, TBehavior, TResult>() -> void
 static Cntryl.Portia.GeneratedRequestComponent<T>.Register(System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? handler, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? authorizer, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? guard, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? behavior, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? events) -> void
 *REMOVED*static Cntryl.Portia.GeneratedRequestComponent<T>.Register(System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? handler, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? authorizer, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? guard, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? events) -> void
+Cntryl.Portia.Page<T>
+Cntryl.Portia.Page<T>.<Clone>$() -> Cntryl.Portia.Page<T>!
+Cntryl.Portia.Page<T>.Deconstruct(out System.Collections.Immutable.ImmutableArray<T> Items, out string? NextCursor, out long? Total) -> void
+Cntryl.Portia.Page<T>.Equals(Cntryl.Portia.Page<T>? other) -> bool
+Cntryl.Portia.Page<T>.Items.get -> System.Collections.Immutable.ImmutableArray<T>
+Cntryl.Portia.Page<T>.Items.init -> void
+Cntryl.Portia.Page<T>.NextCursor.get -> string?
+Cntryl.Portia.Page<T>.NextCursor.init -> void
+Cntryl.Portia.Page<T>.Page(System.Collections.Immutable.ImmutableArray<T> Items, string? NextCursor = null, long? Total = null) -> void
+Cntryl.Portia.Page<T>.Total.get -> long?
+Cntryl.Portia.Page<T>.Total.init -> void
+Cntryl.Portia.PageRequest
+Cntryl.Portia.PageRequest.<Clone>$() -> Cntryl.Portia.PageRequest!
+Cntryl.Portia.PageRequest.Cursor.get -> string?
+Cntryl.Portia.PageRequest.Cursor.init -> void
+Cntryl.Portia.PageRequest.Deconstruct(out string? Cursor, out int Limit, out bool IncludeTotal) -> void
+Cntryl.Portia.PageRequest.Equals(Cntryl.Portia.PageRequest? other) -> bool
+Cntryl.Portia.PageRequest.IncludeTotal.get -> bool
+Cntryl.Portia.PageRequest.IncludeTotal.init -> void
+Cntryl.Portia.PageRequest.Limit.get -> int
+Cntryl.Portia.PageRequest.Limit.init -> void
+Cntryl.Portia.PageRequest.PageRequest(string? Cursor = null, int Limit = 50, bool IncludeTotal = false) -> void
+Cntryl.Portia.SnapshotPaging
+const Cntryl.Portia.PageRequest.DefaultLimit = 50 -> int
+const Cntryl.Portia.PageRequest.MaximumCursorLength = 65536 -> int
+const Cntryl.Portia.PageRequest.MaximumLimit = 200 -> int
+override Cntryl.Portia.Page<T>.Equals(object? obj) -> bool
+override Cntryl.Portia.Page<T>.GetHashCode() -> int
+override Cntryl.Portia.Page<T>.ToString() -> string!
+override Cntryl.Portia.PageRequest.Equals(object? obj) -> bool
+override Cntryl.Portia.PageRequest.GetHashCode() -> int
+override Cntryl.Portia.PageRequest.ToString() -> string!
+static Cntryl.Portia.Page<T>.operator !=(Cntryl.Portia.Page<T>? left, Cntryl.Portia.Page<T>? right) -> bool
+static Cntryl.Portia.Page<T>.operator ==(Cntryl.Portia.Page<T>? left, Cntryl.Portia.Page<T>? right) -> bool
+static Cntryl.Portia.PageRequest.operator !=(Cntryl.Portia.PageRequest? left, Cntryl.Portia.PageRequest? right) -> bool
+static Cntryl.Portia.PageRequest.operator ==(Cntryl.Portia.PageRequest? left, Cntryl.Portia.PageRequest? right) -> bool
+static Cntryl.Portia.SnapshotPaging.ReadPage<T>(string! snapshotId, System.Collections.Generic.IReadOnlyList<T>! items, Cntryl.Portia.PageRequest! request) -> Cntryl.Portia.Result<Cntryl.Portia.Page<T>!>

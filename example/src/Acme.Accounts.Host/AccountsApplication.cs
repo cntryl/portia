@@ -57,6 +57,9 @@ public static class AccountsApplication
             var provider => throw new InvalidOperationException($"Unsupported Accounts projection provider '{provider}'.")
         };
 
+        if (application.HasAccountBalanceDirectory())
+            _ = application.AddAccountBalanceDirectory();
+
         if (configuration["Accounts:BootstrapAccountId"] is { } bootstrapAccountId)
         {
             var accountId = Uuid.Parse(bootstrapAccountId, null);

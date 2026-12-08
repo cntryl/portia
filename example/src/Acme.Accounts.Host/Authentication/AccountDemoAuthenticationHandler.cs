@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using Acme.Accounts.Core.Features.Accounts.Authorization;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -42,6 +43,13 @@ sealed class AccountDemoAuthenticationHandler(
                 new Claim("account_id", accountId[0]!),
                 new Claim("sub", "accounts-demo-user", ClaimValueTypes.String, "https://accounts.example.test")],
             SchemeName);
+
+        if (Request.Headers.TryGetValue("X-Demo-Balance-Directory", out var directory) &&
+            directory.Count == 1 && directory[0] == "true")
+        {
+            identity.AddClaim(new Claim(ClaimTypes.Role, AccountBalanceDirectoryAuthorizer.Role));
+        }
+
         var principal = new ClaimsPrincipal(identity);
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, SchemeName)));
     }

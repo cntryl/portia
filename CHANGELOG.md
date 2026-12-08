@@ -23,6 +23,9 @@ alerts are as breaking to change as an API.
 - Declare minimum-only or maximum-only `DecimalStringRange` bounds. OpenAPI and MCP preserve
   the exact decimal text and describe the supplied endpoint.
   [Contract attributes](docs/contract-attributes.md#exact-decimal-strings)
+- Use `PageRequest` and `Page<T>` for forward paging over HTTP and MCP. Cassie maps its keyset
+  pages into the shared response. `SnapshotPaging` pages a bounded in-memory snapshot.
+  [Forward paging](docs/http.md#forward-paging)
 
 ### Changed
 

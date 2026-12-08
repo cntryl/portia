@@ -1,4 +1,6 @@
 #nullable enable
+Cntryl.Portia.CassieProjectionPage<TRow>.ToPage<T>(System.Func<TRow, T>! map) -> Cntryl.Portia.Page<T>!
+Cntryl.Portia.CassieProjectionPageOptions.CassieProjectionPageOptions(System.Collections.Generic.IReadOnlyList<Cntryl.Portia.CassieProjectionPageOrder!>! order, Cntryl.Portia.PageRequest! request, string? filter = null, System.Collections.Generic.IReadOnlyDictionary<string!, object?>? parameters = null) -> void
 *REMOVED*Cntryl.Portia.CassieProjectionRepository
 Cntryl.Portia.CassieProjectionStore
 *REMOVED*Cntryl.Portia.CassieProjectionRepository.BeginAsync(Cntryl.Portia.ProjectionBatchContext! context, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.IProjectionBatch!>

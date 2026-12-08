@@ -304,17 +304,17 @@ Use `ReadPageAsync` with a committed read session, a typed table, its projection
 all of the table's logical key columns. Add further sort columns before the key for views such
 as newest first. Provide any additional SQL predicate as application code and bind its values through
 `parameters`. Page sizes are 1 through 200. Parameter names must be unique regardless of case.
-`scope` and every name beginning with `page_` are reserved. The options constructor rejects these
-names and out-of-range page sizes. Validate a caller-supplied page size before constructing options.
+`scope` and every name beginning with `page_` are reserved. Use `PageRequest` on a transported
+query to validate its paging controls before the handler runs.
 
 ```csharp
 var page = await ReadPageAsync(read, Balances, identity,
     new CassieProjectionPageOptions(
         [new("balance_cents", descending: true), new("account_id")],
-        limit: 30,
-        cursor: continuation,
+        request.Page,
         filter: "balance_cents >= @minimum",
         parameters: new Dictionary<string, object?> { ["minimum"] = minimumBalance }), ct);
+return page.Map(result => result.ToPage(row => row.Balance));
 ```
 
 Return the successful page's `NextCursor` to continue the same query. The cursor binds to the
@@ -322,6 +322,7 @@ projection scope, table, filter values, and ordering. A malformed cursor or a cu
 query returns a validation error. Portia reads continuation values from the database row used by the sort. With
 `includeTotal`, the count describes all matching rows in a separate committed read.
 A concurrent write can make that count differ from the state observed by the page.
+[Accounts balance directory](../example/src/Acme.Accounts.Adapters.Cassie/Features/Accounts/Repositories/CassieAccountRepository.cs)
 
 ## Bulk writes
 

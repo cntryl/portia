@@ -295,3 +295,9 @@ Standard `[Description]` on request types supplies the default tool description.
 `[Description]` and literal `[Display(Description = ...)]` text flows into input and output schemas,
 including nested contracts. The same attributes feed OpenAPI. `DescribedAs` and `DescribeProperty`
 provide tool-specific overrides. See [contract descriptions](openapi-descriptions.md).
+
+A tool can accept a `PageRequest` member and return `Page<T>`. MCP keeps the controls grouped
+under the request member's JSON name. For a member named `Page`, the client can send
+`{"page":{"limit":20,"includeTotal":true}}`. Carry `nextCursor` from the returned result into
+the next call's `page.cursor` with the same query arguments.
+[Shared paging contract](http.md#forward-paging)

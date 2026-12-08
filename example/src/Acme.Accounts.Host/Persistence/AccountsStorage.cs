@@ -71,8 +71,13 @@ public static class AccountsStorage
         builder.Services.AddCassieAccountRepositories(identity);
         builder.Services.TryAddScoped<IAccountProjectionRepository>(static scope => scope.GetRequiredService<CassieAccountRepository>());
         builder.Services.TryAddScoped<IAccountProjectionView>(static scope => scope.GetRequiredService<CassieAccountRepository>());
+        builder.Services.TryAddScoped<IAccountBalanceDirectory>(static scope => scope.GetRequiredService<CassieAccountRepository>());
         return builder.AddCassie(connectionString, readOnly: readOnly);
     }
+
+    /// <summary>Whether this composition supplies the balance directory read port.</summary>
+    public static bool HasAccountBalanceDirectory(this PortiaBuilder builder) =>
+        builder.Services.Any(static service => service.ServiceType == typeof(IAccountBalanceDirectory) && !service.IsKeyedService);
 
     sealed class PostgresSchema(DbDataSource source) : IHostedService
     {

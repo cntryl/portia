@@ -46,6 +46,29 @@ The check is not DNS-rebinding protection: a page on a host name rebound to your
 same-origin with it. Set ASP.NET Core's `AllowedHosts` to the host names the application serves when
 browsers can reach it; [MCP endpoints](mcp.md#streamable-http) show the setting.
 
+## Forward paging
+
+Accept a `PageRequest` in a GET query and return `Page<T>`. Portia binds `cursor`, `limit`,
+and `includeTotal` directly from the query string and lists them in OpenAPI. Omit `cursor` to
+start at the beginning. The default limit is 50 and the portable ceiling is 200. Applications
+can apply a smaller limit in request validation.
+
+```csharp
+public sealed record ListOrders(PageRequest Page) : IRequest<Page<OrderView>>, IReadOnlyRequest, ICallable;
+
+app.MapPortiaGet<ListOrders, Page<OrderView>>("/orders");
+```
+
+Return `items` in query order. A response has a `nextCursor` when more items are available and a
+`total` when it was requested and can be supplied. A client carries `nextCursor` forward unchanged
+with the same filters and ordering. Query authorization runs on every request. A cursor
+issuer verifies whether it can continue the current query.
+
+Use `SnapshotPaging.ReadPage` for a bounded, already ordered in-memory snapshot. Give it a
+snapshot identity that includes the query's scope, filters, ordering, and revision. Changing that
+identity invalidates earlier continuations. Cassie uses its own keyset cursor.
+[Cassie typed pages](cassie-projections.md#page-typed-rows)
+
 ## Streaming responses
 
 `MapPortiaGetStream<TRequest, TOut>` writes an incremental JSON array;

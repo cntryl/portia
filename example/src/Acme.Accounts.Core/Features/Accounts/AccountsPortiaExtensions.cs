@@ -36,6 +36,10 @@ public static class AccountsPortiaExtensions
             .AddRequestGuard<AccountTenantGuard>();
     }
 
+    /// <summary>Registers the balance directory when the host supplies its read port.</summary>
+    public static PortiaBuilder AddAccountBalanceDirectory(this PortiaBuilder builder) =>
+        builder.AddRequestHandler<ListAccountBalancesHandler>().AddRequestAuthorizer<AccountBalanceDirectoryAuthorizer>();
+
     /// <summary>Registers the provider-neutral balance projector.</summary>
     public static PortiaBuilder AddAccountProjection(this PortiaBuilder builder, CheckpointIdentity identity) =>
         builder.AddProjector<AccountProjector, IAccountProjectionRepository>(identity,

@@ -1,7 +1,6 @@
 global using System;
 global using System.Threading;
 global using System.Threading.Tasks;
-global using Acme.Accounts.Adapters.Cassie.Features.Accounts.Repositories;
 global using Acme.Accounts.Adapters.Fitz.Features.Accounts.Repositories;
 global using Acme.Accounts.Adapters.Postgres.Features.Accounts.Repositories;
 global using Acme.Accounts.Common.Features.Accounts.Commands;

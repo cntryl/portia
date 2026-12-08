@@ -5,6 +5,7 @@ using Acme.Accounts.Common.Features.Transactions.Commands;
 using Acme.Accounts.Host;
 using Acme.Accounts.Host.Api;
 using Acme.Accounts.Host.Authentication;
+using Acme.Accounts.Host.Persistence;
 using Acme.Accounts.Host.Telemetry;
 using Cntryl.Portia;
 using Microsoft.AspNetCore.Builder;
@@ -36,6 +37,9 @@ var balance = app.MapPortiaGet<GetAccount, AccountReadModel>("/tenants/{tenant}/
 
 if (conditionalBalance)
     balance.Add(static endpoint => endpoint.Metadata.Add(new ProducesResponseTypeMetadata(StatusCodes.Status304NotModified, typeof(void), [])));
+
+if (portia.HasAccountBalanceDirectory())
+    app.MapPortiaGet<ListAccountBalances, Page<AccountReadModel>>("/tenants/{tenant}/accounts/balances");
 
 app.MapPortiaOpenApi();
 await app.RunAsync();

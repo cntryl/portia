@@ -91,6 +91,13 @@ set `Accounts__CassieReadOnly=true` and grant read access to the provisioned mod
   `ConnectionStrings__Cassie='Host=127.0.0.1;Port=5543;Database=postgres;Username=root;Password=portia-demo;SSL Mode=Disable'`
   on each host. The worker builds the declared repository version from Fitz. Reads return `503`
   until activation. [Versioned rebuilds](../docs/projection-rebuild-design.md)
+- **Balance directory.** With Cassie selected, GET
+  `/tenants/demo/accounts/balances?limit=2&includeTotal=true` or call `accounts.list_balances`
+  with `{"tenant":"demo","page":{"limit":2,"includeTotal":true}}`. In Development, add
+  `X-Demo-Balance-Directory: true` alongside the existing demo headers. The same query
+  requires the `accounts.balance-directory` role and tenant membership. It lists the committed
+  projection and accepts an exact nonnegative `minimum_balance_cents` filter. Continue with the
+  response's `nextCursor` and retain the same filter. [Paging](../docs/http.md#forward-paging)
 - **PostgreSQL or Fitz KV cutover.** Select PostgreSQL with `Accounts__ProjectionProvider=Postgres`
   and `ConnectionStrings__AccountsProjection`. For either provider, replay the same retained
   Fitz source with a separate worker fleet and `Accounts__ProjectionGeneration=candidate`.

@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Text;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Data.Common;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -37,7 +38,7 @@ public sealed class CassieProjectionPageOptions
     {
         ArgumentNullException.ThrowIfNull(order);
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, 200);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, PageRequest.MaximumLimit);
         Order = order.ToArray();
         Limit = limit;
         Cursor = cursor;
@@ -63,6 +64,22 @@ public sealed class CassieProjectionPageOptions
                 throw new ArgumentException("Filter parameter names must be unique and may not use scope or page_*.", nameof(parameters));
             }
         }
+    }
+
+    /// <summary>Creates a Cassie keyset query from application paging controls and a provider-owned order and filter.</summary>
+    /// <param name="order">The unique sort order. Include all logical key columns.</param>
+    /// <param name="request">The forward-page controls received by the application.</param>
+    /// <param name="filter">Optional application-owned SQL predicate with bound parameters.</param>
+    /// <param name="parameters">Values referenced by the predicate, without the @ prefix.</param>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "A required PageRequest selects the overload.")]
+    public CassieProjectionPageOptions(
+        IReadOnlyList<CassieProjectionPageOrder> order,
+        PageRequest request,
+        string? filter = null,
+        IReadOnlyDictionary<string, object?>? parameters = null
+    ) : this(order, (request ?? throw new ArgumentNullException(nameof(request))).Limit,
+        request.Cursor, request.IncludeTotal, filter, parameters)
+    {
     }
 
     internal CassieProjectionPageOrder[] Order { get; }
@@ -97,12 +114,20 @@ public sealed class CassieProjectionPage<TRow>
 
     /// <summary>Gets the separately observed count when requested.</summary>
     public long? Total { get; }
+
+    /// <summary>Maps the rows to the public page shape and carries the continuation and count unchanged.</summary>
+    /// <typeparam name="T">The application's output item type.</typeparam>
+    /// <param name="map">Maps one materialized row to an output item.</param>
+    /// <returns>Ordered mapped items with the original continuation and optional count.</returns>
+    public Page<T> ToPage<T>(Func<TRow, T> map)
+    {
+        ArgumentNullException.ThrowIfNull(map);
+        return new Page<T>(Rows.Select(map).ToImmutableArray(), NextCursor, Total);
+    }
 }
 
 public sealed partial class CassieProjectionTable<TRow, TKey>
 {
-    const int MaxCursorLength = 65536;
-
     internal async ValueTask<Result<CassieProjectionPage<TRow>>> PageAsync(
         CassieProjectionReadSession read,
         string scope,
@@ -259,7 +284,7 @@ public sealed partial class CassieProjectionTable<TRow, TKey>
         writer.Flush();
         var cursor = Base64Url.EncodeToString(data.WrittenSpan);
 
-        if (cursor.Length > MaxCursorLength)
+        if (cursor.Length > PageRequest.MaximumCursorLength)
             throw new InvalidOperationException("The page key is too large to encode as a continuation.");
 
         return cursor;
@@ -269,7 +294,7 @@ public sealed partial class CassieProjectionTable<TRow, TKey>
     {
         try
         {
-            if (cursor.Length > MaxCursorLength)
+            if (cursor.Length > PageRequest.MaximumCursorLength)
                 return null;
 
             using var document = JsonDocument.Parse(Base64Url.DecodeFromChars(cursor));

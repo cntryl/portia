@@ -6,13 +6,14 @@ namespace Acme.Accounts.Adapters.Cassie.Features.Accounts.Repositories;
 /// <summary>Stores the typed Accounts read model and evidence in a versioned Cassie projection.</summary>
 public sealed class CassieAccountRepository(CassieProjectionDatabase database, CheckpointIdentity identity)
     : CassieProjectionStore(database, identity, SchemaVersion, [TableName], PrepareAsync),
-        IAccountProjectionView, IAccountProjectionRepository
+        IAccountProjectionView, IAccountProjectionRepository, IAccountBalanceDirectory
 {
     /// <summary>The deployed Accounts balance schema version.</summary>
     public const long SchemaVersion = 1;
 
     const string TableName = "account_ledger_balances";
     static readonly CassieProjectionTable<AccountProjectionEntry, Uuid> Balances = CreateTable();
+    static readonly CassieProjectionPageOrder[] BalanceOrder = [new("balance_cents", descending: true), new("account_id")];
 
     /// <inheritdoc />
     public async ValueTask<(AccountReadModel? Balance, AccountProjectionHistory? History)> GetForUpdateAsync(
@@ -63,18 +64,23 @@ public sealed class CassieAccountRepository(CassieProjectionDatabase database, C
         return ReadVersionedRowAsync(Balances, account, ct);
     }
 
-    /// <summary>Lists balances in descending order with a stable account ID tie breaker.</summary>
-    public async ValueTask<Result<CassieProjectionPage<AccountReadModel>>> ListBalancesAsync(
-        int limit,
-        string? cursor = null,
-        CancellationToken ct = default
+    /// <inheritdoc />
+    public async ValueTask<Result<Page<AccountReadModel>>> ReadPageAsync(
+        TenantId tenant,
+        PageRequest page,
+        DecimalString? minimumBalanceCents,
+        CancellationToken ct
     )
     {
-        var page = await ReadVersionedPageAsync(Balances,
-            new CassieProjectionPageOptions([new("balance_cents", descending: true), new("account_id")], limit, cursor), ct)
-            .ConfigureAwait(false);
-        return page.Map(static result => new CassieProjectionPage<AccountReadModel>(
-            result.Rows.Select(static row => row.Balance).ToArray(), result.NextCursor, result.Total));
+        if (VersionedIdentity.Pattern.Realm != tenant.Value)
+            return RequestError.Validation("The selected projection does not serve this tenant.");
+
+        var options = minimumBalanceCents is { } minimum
+            ? new CassieProjectionPageOptions(BalanceOrder, page, "balance_cents >= @minimum",
+                new Dictionary<string, object?> { ["minimum"] = minimum.Value })
+            : new CassieProjectionPageOptions(BalanceOrder, page);
+        var result = await ReadVersionedPageAsync(Balances, options, ct).ConfigureAwait(false);
+        return result.Map(static rows => rows.ToPage(static row => row.Balance));
     }
 
     void RequireIdentity(CheckpointIdentity identity)

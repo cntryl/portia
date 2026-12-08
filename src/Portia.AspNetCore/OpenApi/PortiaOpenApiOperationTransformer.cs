@@ -15,6 +15,12 @@ sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
     const string RequestAuthorizationExtensionName = "x-authorization";
 
     static readonly ConditionalWeakTable<OpenApiDocument, DefaultErrorResponses> DefaultErrorResponsesByDocument = [];
+    static readonly PortiaOpenApiParameter[] PageParameters =
+    [
+        new(nameof(PageRequest.Cursor), typeof(string), "query", false, false, null, PageRequest.CursorName) { IsNullable = true },
+        new(nameof(PageRequest.Limit), typeof(int), "query", false, true, PageRequest.DefaultLimit, PageRequest.LimitName),
+        new(nameof(PageRequest.IncludeTotal), typeof(bool), "query", false, true, false, PageRequest.IncludeTotalName)
+    ];
 
     public async Task TransformAsync(
         OpenApiOperation operation,
@@ -215,8 +221,21 @@ sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
         // required-ness cannot drift apart.
         foreach (var parameter in custom is null ? metadata.Parameters.Where(parameter => !IsBody(parameter)) : [])
         {
+            if (parameter.Source == "page")
+            {
+                foreach (var control in PageParameters)
+                    AppendParameter(control, typeof(PageRequest), null);
+            }
+            else
+            {
+                AppendParameter(parameter, metadata.RequestType, HeaderName(parameter.ClrName));
+            }
+        }
+
+        void AppendParameter(PortiaOpenApiParameter parameter, Type? requestType, string? headerName)
+        {
             var contractMember =
-                PortiaJsonDescriptions.MemberMetadata(jsonOptions, metadata.RequestType, parameter.ClrName);
+                PortiaJsonDescriptions.MemberMetadata(jsonOptions, requestType, parameter.ClrName);
             var schema = PortiaOpenApiSchemaGenerator.Create(parameter.Type, jsonOptions, context.Document!, schemaType,
                 parameter.IsNullable, schemaCollectionElementIsNullable, descriptions, contractMember, input: true);
 
@@ -229,17 +248,15 @@ sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
             }
 
 
-            var headerName = HeaderName(parameter.ClrName);
             var wireName = headerName ?? parameter.WireName ??
                 jsonOptions.PropertyNamingPolicy?.ConvertName(parameter.ClrName) ?? parameter.ClrName;
             operation.Parameters.Add(new OpenApiParameter
             {
-                Description = MemberDescription(parameter, wireName, metadata.RequestType),
+                Description = MemberDescription(parameter, wireName, requestType),
                 Name = wireName,
                 In = headerName is not null || parameter.Source == "header" ? ParameterLocation.Header
                     : parameter.Source == "route" ? ParameterLocation.Path : ParameterLocation.Query,
-                Required = parameter.Source == "route" || parameter.Required || PortiaJsonConstraints.RequiresPresence(
-                    PortiaJsonDescriptions.MemberMetadata(jsonOptions, metadata.RequestType, parameter.ClrName)),
+                Required = parameter.Source == "route" || parameter.Required || PortiaJsonConstraints.RequiresPresence(contractMember),
                 Schema = schema
             });
         }

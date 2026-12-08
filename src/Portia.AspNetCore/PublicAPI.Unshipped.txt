@@ -1,4 +1,5 @@
 #nullable enable
+static Cntryl.Portia.PortiaHttpBinding.ReadPageQuery(Microsoft.AspNetCore.Http.HttpContext! context) -> Cntryl.Portia.PageRequest!
 *REMOVED*Cntryl.Portia.PortiaHttpExtensions
 *REMOVED*static Cntryl.Portia.PortiaHttpExtensions.AddHttp(this Cntryl.Portia.PortiaBuilder! builder, System.Action<Cntryl.Portia.PortiaHttpOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
 *REMOVED*static Cntryl.Portia.PortiaHttpExtensions.MapPortiaOpenApi(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! app) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!

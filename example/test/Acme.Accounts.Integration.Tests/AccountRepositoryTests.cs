@@ -4,6 +4,7 @@ using Acme.Accounts.Common.Features.Accounts.Queries;
 using Acme.Accounts.Common.Features.Transactions.Commands;
 using Acme.Accounts.Common.Features.Transactions.Events;
 using Acme.Accounts.Core.Features.Accounts.Aggregates;
+using Acme.Accounts.Core.Features.Accounts.Projectors;
 using Acme.Accounts.Core.Features.Transactions;
 using Acme.Accounts.Core.Features.Transactions.Aggregates;
 using Cntryl.Fitz;
@@ -32,13 +33,15 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         await using var app = await fitz.CreateApplicationAsync(builder =>
         {
             _ = builder.Services.AddScoped<IAccountProjectionView, ReplacementReadAdapter>();
+            _ = builder.Services.AddSingleton<IDomainEventReader>(scope =>
+                new ObservedEventReader(scope.GetRequiredService<IEventStore>()));
             _ = builder.AddAccountsFeature(tenant, configuration).AddTransactionsFeature().AddAccountsFitzStorage(configuration);
         }, ct);
 
         // Act
         var opening = await app.SendAsync(new OpenAccount(tenant, accountId), RequestActor.System, ct);
         var deposit = await app.SendAsync(new DepositFunds(tenant, accountId, 125, Uuid.CreateVersion4()), RequestActor.System, ct);
-        await app.RunUntilIdleAsync([tenant], ct);
+        var committed = await app.RunProcessorUntilIdleAsync<AccountProjector>(tenant, ct);
         var result = await app.SendAsync(new GetAccount(tenant, accountId), RequestActor.System, ct);
 
         // Assert
@@ -48,8 +51,30 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         var writer = Assert.IsType<FitzAccountRepository>(app.Services.GetRequiredService<IAccountProjectionRepository>());
         var snapshot = (await writer.ReadAsync(identity, accountId, ct)).Value;
         Assert.Equal(new AccountReadModel(accountId, 125), snapshot.Model?.Balance);
-        var reader = app.Services.GetRequiredService<IDomainEventReader>();
+        Assert.Equal(committed, snapshot.Checkpoint);
+        var reader = Assert.IsType<ObservedEventReader>(app.Services.GetRequiredService<IDomainEventReader>());
+        Assert.True(reader.PatternReads > 0);
         Assert.Equal(await reader.GetTailCursorAsync(identity.Pattern, ct), snapshot.Checkpoint.Cursor);
+    }
+
+    sealed class ObservedEventReader(IDomainEventReader source) : IDomainEventReader
+    {
+        public int PatternReads { get; private set; }
+
+        public IAsyncEnumerable<DomainEventRecord> ReadAsync(EventStreamAddress stream, ulong fromOffset, CancellationToken ct) =>
+            source.ReadAsync(stream, fromOffset, ct);
+
+        public ValueTask<DomainEventRecord?> ReadRecordAsync(EventStreamAddress stream, ulong offset, CancellationToken ct) =>
+            source.ReadRecordAsync(stream, offset, ct);
+
+        public ValueTask<EventCursor> GetTailCursorAsync(EventStreamPattern pattern, CancellationToken ct = default) =>
+            source.GetTailCursorAsync(pattern, ct);
+
+        public IAsyncEnumerable<DomainEventRecord> ReadAsync(EventStreamPattern pattern, EventCursor cursor, CancellationToken ct)
+        {
+            PatternReads++;
+            return source.ReadAsync(pattern, cursor, ct);
+        }
     }
 
     sealed class ReplacementReadAdapter(FitzAccountRepository evidence) : IAccountProjectionView
