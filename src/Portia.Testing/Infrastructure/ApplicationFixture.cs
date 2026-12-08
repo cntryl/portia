@@ -26,7 +26,9 @@ public sealed class ApplicationFixture : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(configure);
 
         var services = new ServiceCollection();
-        configure(services.AddPortia());
+        var builder = services.AddPortia();
+        configure(builder);
+        builder.ValidateProjectorComposition();
         services.TryAddSingleton<IEventStore, InMemoryEventStore>();
         services.TryAddSingleton<IDomainEventReader>(static provider => provider.GetRequiredService<IEventStore>());
         services.TryAddSingleton<IDomainEventWriter>(static provider => provider.GetRequiredService<IEventStore>());
@@ -94,7 +96,7 @@ public sealed class ApplicationFixture : IAsyncDisposable
             yield return item;
     }
 
-    /// <summary>Drains registered processors over in-memory events using their real checkpoints.</summary>
+    /// <summary>Drains registered processors over the fixture's configured event source using their real checkpoints.</summary>
     /// <param name="tenants">Tenant workloads to run alongside global workloads. May be empty for global-only processors.</param>
     /// <param name="ct">Cancels processing.</param>
     /// <returns>A task that completes when all selected processors are idle.</returns>
@@ -103,6 +105,15 @@ public sealed class ApplicationFixture : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(tenants);
         _ = await _provider.RunUntilIdleAsync(tenants, ct: ct).ConfigureAwait(false);
     }
+
+    /// <summary>Drains one registered projector or reactor from its saved checkpoint.</summary>
+    /// <typeparam name="TProcessor">The registered processor type.</typeparam>
+    /// <param name="tenant">The selected tenant for a tenant-scoped processor. Omit for a global processor.</param>
+    /// <param name="ct">Cancels processing.</param>
+    /// <returns>The processor's committed checkpoint when it becomes idle.</returns>
+    public ValueTask<ProjectionCheckpoint> RunProcessorUntilIdleAsync<TProcessor>(TenantId? tenant = null, CancellationToken ct = default)
+        where TProcessor : class =>
+        TestProcessorRunner.RunProcessorUntilIdleAsync<TProcessor>(_provider, tenant, ct);
 
     /// <summary>Disposes the application scopes and any providers owned by the fixture.</summary>
     public ValueTask DisposeAsync()

@@ -14,11 +14,11 @@ public sealed class AccountCompositionTests
 {
     static readonly TenantId Tenant = new("tenant-a");
 
-    /// <summary>API and Worker register their intended workloads without opening providers.</summary>
+    /// <summary>Both host roles declare the projection, and only the worker initializes its schema.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void ShouldExposeExpectedWorkloadsGivenAccountHostComposition(bool worker)
+    public void ShouldActivateOnlyWorkerServicesGivenSharedAccountComposition(bool worker)
     {
         // Arrange
         var builder = ComposeHost(worker);
@@ -29,8 +29,10 @@ public sealed class AccountCompositionTests
         // Assert
         var registered = host.Services.GetRequiredService<IServiceProviderIsService>();
         Assert.True(registered.IsService(typeof(IAccountReadRepository)));
-        string[] expectedWorkloads = worker ? [AccountsPortiaExtensions.ProjectorName] : [];
-        Assert.Equal(expectedWorkloads, host.Services.GetServices<WorkloadRegistration>().Select(workload => workload.Name));
+        var projection = Assert.Single(host.Services.GetServices<WorkloadRegistration>());
+        Assert.Equal(AccountsPortiaExtensions.ProjectorName, projection.Name);
+        Assert.Equal(worker, host.Services.GetServices<IHostedService>()
+            .Any(service => service.GetType().DeclaringType == typeof(AccountsStorage)));
     }
 
     /// <summary>An omitted repository fails at build time with the affected handler named.</summary>
@@ -53,7 +55,7 @@ public sealed class AccountCompositionTests
 
     /// <summary>Query hosts can use credentials without schema or checkpoint write privileges.</summary>
     [Fact]
-    public void ShouldRegisterNoProjectionOrSchemaInitializerGivenReadOnlyHost()
+    public void ShouldDeclareProjectionWithoutActivatingSchemaInitializerGivenReadOnlyHost()
     {
         // Arrange
         var services = new ServiceCollection();
@@ -61,21 +63,19 @@ public sealed class AccountCompositionTests
         var baseline = services.Count;
 
         // Act
-        _ = portia.AddAccountsPostgresStorage("Host=localhost;Database=accounts", projectBalances: false);
+        _ = portia.AddAccountsPostgresStorage("Host=localhost;Database=accounts");
 
         // Assert
         Assert.Contains(services, descriptor => descriptor.ServiceType == typeof(IAccountReadRepository));
-        Assert.DoesNotContain(services, descriptor => typeof(IProjector).IsAssignableFrom(descriptor.ServiceType));
+        Assert.Contains(services, descriptor => typeof(IProjector).IsAssignableFrom(descriptor.ServiceType));
         Assert.DoesNotContain(services.Skip(baseline), descriptor => descriptor.ServiceType == typeof(IHostedService));
     }
 
     /// <summary>Each deployment binds its Accounts projection to one storage adapter.</summary>
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public void ShouldRejectCompositionGivenTwoProjectionProviders(bool postgresFirst, bool projectBalances)
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShouldRejectCompositionGivenTwoProjectionProviders(bool postgresFirst)
     {
         // Arrange
         const string connection = "Host=localhost;Database=accounts";
@@ -83,16 +83,16 @@ public sealed class AccountCompositionTests
         var builder = new ServiceCollection().AddPortia().AddAccountsFeature(Tenant, configuration);
 
         if (postgresFirst)
-            _ = builder.AddAccountsPostgresStorage(connection, projectBalances);
+            _ = builder.AddAccountsPostgresStorage(connection);
         else
-            _ = builder.AddAccountsFitzStorage(configuration, projectBalances);
+            _ = builder.AddAccountsFitzStorage(configuration);
 
         var registrations = builder.Services.Count;
 
         // Act
         var exception = Record.Exception(() => postgresFirst
-            ? builder.AddAccountsFitzStorage(configuration, projectBalances)
-            : builder.AddAccountsPostgresStorage(connection, projectBalances));
+            ? builder.AddAccountsFitzStorage(configuration)
+            : builder.AddAccountsPostgresStorage(connection));
 
         // Assert
         var error = Assert.IsType<InvalidOperationException>(exception);
@@ -111,7 +111,7 @@ public sealed class AccountCompositionTests
 
         // Act
         var exception = Record.Exception(() =>
-            services.AddAccountsApplication(configuration, environment, projectBalances: false));
+            services.AddAccountsApplication(configuration, environment));
 
         // Assert
         _ = Assert.IsType<InvalidOperationException>(exception);
@@ -133,7 +133,7 @@ public sealed class AccountCompositionTests
         var environment = new TestHostEnvironment(Environments.Development);
 
         // Act
-        var exception = Record.Exception(() => services.AddAccountsApplication(configuration, environment, projectBalances: false));
+        var exception = Record.Exception(() => services.AddAccountsApplication(configuration, environment));
 
         // Assert
         var failure = Assert.IsType<InvalidOperationException>(exception);
@@ -155,7 +155,7 @@ public sealed class AccountCompositionTests
         var environment = new TestHostEnvironment(Environments.Development);
 
         // Act
-        _ = services.AddAccountsApplication(configuration, environment, projectBalances: false);
+        _ = services.AddAccountsApplication(configuration, environment);
         using var provider = services.BuildServiceProvider();
         var serves = provider.GetRequiredService<IAccountTenantScope>().Serves(new TenantId("demo"));
 
@@ -181,7 +181,7 @@ public sealed class AccountCompositionTests
             ValidateOnBuild = true,
             ValidateScopes = true
         }));
-        var portia = builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment, worker);
+        var portia = builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment);
 
         if (worker)
             _ = portia.AddWorkers();

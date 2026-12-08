@@ -5,7 +5,7 @@ static class BenchmarkProcessors
 {
     public static Projector Projector<T>(T application, IProjectionStore store, EventStreamPattern source, string name)
         where T : class, IProjector
-        => ProjectorDispatch<T>.Create(application, store, name, source);
+        => ProjectorDispatch<T>.Create(application, store, new CheckpointIdentity(name, source));
 
     public static Reactor Reactor<T>(
         T application,

@@ -18,6 +18,59 @@ namespace Acme.Accounts.Integration.Tests;
 [Trait("Category", "DockerIntegration")]
 public sealed class AccountRepositoryTests(FitzTestFixture fitz)
 {
+    /// <summary>The request bus can use a replacement reader while the Fitz writer commits the ledger.</summary>
+    [Fact]
+    public async Task ShouldKeepFitzWriterGivenReplacementReadAdapter()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var tenant = new TenantId("north");
+        var accountId = Uuid.CreateVersion4();
+        var configuration = new ConfigurationBuilder().Build();
+        var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
+            EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea));
+        await using var app = await fitz.CreateApplicationAsync(builder =>
+        {
+            _ = builder.Services.AddScoped<IAccountProjectionView, ReplacementReadAdapter>();
+            _ = builder.AddAccountsFeature(tenant, configuration).AddTransactionsFeature().AddAccountsFitzStorage(configuration);
+        }, ct);
+
+        // Act
+        var opening = await app.SendAsync(new OpenAccount(tenant, accountId), RequestActor.System, ct);
+        var deposit = await app.SendAsync(new DepositFunds(tenant, accountId, 125, Uuid.CreateVersion4()), RequestActor.System, ct);
+        await app.RunUntilIdleAsync([tenant], ct);
+        var result = await app.SendAsync(new GetAccount(tenant, accountId), RequestActor.System, ct);
+
+        // Assert
+        Assert.True(opening.IsSuccess);
+        Assert.True(deposit.IsSuccess);
+        Assert.Equal(new AccountReadModel(accountId, 900), result.Value);
+        var writer = Assert.IsType<FitzAccountRepository>(app.Services.GetRequiredService<IAccountProjectionRepository>());
+        var snapshot = (await writer.ReadAsync(identity, accountId, ct)).Value;
+        Assert.Equal(new AccountReadModel(accountId, 125), snapshot.Model?.Balance);
+        var reader = app.Services.GetRequiredService<IDomainEventReader>();
+        Assert.Equal(await reader.GetTailCursorAsync(identity.Pattern, ct), snapshot.Checkpoint.Cursor);
+    }
+
+    sealed class ReplacementReadAdapter(FitzAccountRepository evidence) : IAccountProjectionView
+    {
+        public ValueTask<Result<ProjectionSnapshot<AccountProjectionEntry?>>> ReadAsync(
+            CheckpointIdentity identity,
+            Uuid account,
+            CancellationToken ct
+        ) => evidence.ReadAsync(identity, account, ct);
+
+        public async ValueTask<Result<AccountProjectionEntry?>> ReadBalanceAsync(
+            CheckpointIdentity identity,
+            Uuid account,
+            CancellationToken ct
+        )
+        {
+            var snapshot = await evidence.ReadBalanceAsync(identity, account, ct);
+            return snapshot.Map(entry => entry is null ? null : entry with { Balance = new AccountReadModel(account, 900) });
+        }
+    }
+
     /// <summary>Rollback keeps the old snapshot and replay recovers an atomic commit whose response was lost.</summary>
     [Fact]
     public async Task ShouldRecoverBalanceAndEvidenceGivenAbandonedBatchAndLostCommitResponse()
@@ -31,13 +84,10 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         var drop = new ProjectionResponseLoss();
         await using var app = await fitz.CreateApplicationAsync(builder =>
         {
-            _ = builder.Services.AddScoped(scope => new UnconfirmedAccountProjection<FitzAccountRepository>(
+            _ = builder.Services.AddScoped<IAccountProjectionRepository>(scope => new UnconfirmedAccountProjection<FitzAccountRepository>(
                 scope.GetRequiredService<FitzAccountRepository>(), drop));
             _ = builder.AddAccountsFeature(tenant, configuration).AddTransactionsFeature()
-                .AddAccountsFitzStorage(configuration, projectBalances: false)
-                .AddProjectionStore<IAccountProjectionRepository, UnconfirmedAccountProjection<FitzAccountRepository>>(
-                    AccountsPortiaExtensions.ProjectorName)
-                .AddAccountProjection(AccountsPortiaExtensions.BalanceProjection());
+                .AddAccountsFitzStorage(configuration);
         }, ct);
         Assert.True((await app.SendAsync(new OpenAccount(tenant, account), RequestActor.System, ct)).IsSuccess);
         Assert.True((await app.SendAsync(new OpenAccount(tenant, otherAccount), RequestActor.System, ct)).IsSuccess);
@@ -147,7 +197,8 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         var account = Uuid.CreateVersion4();
         await using var app = await CreateApplicationAsync(tenant, ct);
         Assert.True((await app.SendAsync(new OpenAccount(tenant, account), RequestActor.System, ct)).IsSuccess);
-        var identity = AccountsPortiaExtensions.BalanceProjection().BindTenant(tenant);
+        var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
+            EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea));
         var events = app.Services.GetRequiredService<IDomainEventReader>();
         var record = await events.ReadRecordAsync(Account.StreamFor(tenant, account), 0, ct);
         var source = DomainEventPosition.FromRecord(record!);
@@ -172,29 +223,29 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         Assert.Equal(ProjectionFreshnessDiagnostic.SourceEvidenceMissing, observation.Value.Freshness.Diagnostic);
     }
 
-    /// <summary>Projection writes use the repository that owns the checkpoint.</summary>
+    /// <summary>A duplicate writer is a composition error before the processor sees any events.</summary>
     [Fact]
-    public async Task ShouldCommitBalanceGivenAnUnrelatedWriterRegistration()
+    public async Task ShouldRejectCompositionGivenDuplicateWritePort()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         var tenant = new TenantId("north");
-        var account = Uuid.CreateVersion4();
         var configuration = new ConfigurationBuilder().Build();
-        await using var app = await fitz.CreateApplicationAsync(builder =>
-        {
-            _ = builder.Services.AddSingleton<IAccountProjectionRepository>(new UnrelatedWriter());
-            _ = builder.AddAccountsFeature(tenant, configuration).AddTransactionsFeature().AddAccountsFitzStorage(configuration);
-        }, ct);
-        Assert.True((await app.SendAsync(new OpenAccount(tenant, account), RequestActor.System, ct)).IsSuccess);
-        Assert.True((await app.SendAsync(new DepositFunds(tenant, account, 500, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
 
         // Act
-        await app.RunUntilIdleAsync([tenant], ct);
+        var error = await Record.ExceptionAsync(async () =>
+        {
+            await using var app = await fitz.CreateApplicationAsync(builder =>
+            {
+                _ = builder.AddAccountsFeature(tenant, configuration).AddTransactionsFeature().AddAccountsFitzStorage(configuration);
+                _ = builder.Services.AddScoped<IAccountProjectionRepository, UnrelatedWriter>();
+            }, ct);
+        });
 
         // Assert
-        var reader = app.Services.GetRequiredService<IAccountReadRepository>();
-        Assert.Equal(new AccountReadModel(account, 500), (await reader.GetAsync(tenant, account, ct)).Value);
+        var failure = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains(AccountsPortiaExtensions.ProjectorName, failure.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(IAccountProjectionRepository), failure.Message, StringComparison.Ordinal);
     }
 
     sealed class UnrelatedWriter : IAccountProjectionRepository

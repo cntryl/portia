@@ -7,8 +7,7 @@ public sealed record WorkloadRegistration
         IWorkloadDescriptor descriptor,
         string name,
         WorkloadScope scope,
-        Action<WorkloadOptions>? configure,
-        long? projectionVersion = null
+        Action<WorkloadOptions>? configure
     )
     {
         if (!Enum.IsDefined(scope))
@@ -17,7 +16,6 @@ public sealed record WorkloadRegistration
         var options = new WorkloadOptions();
         configure?.Invoke(options);
         ArgumentNullException.ThrowIfNull(options.Processing);
-        options.Processing = ApplyProjectionVersion(name, options.Processing, projectionVersion);
         Scope = scope;
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.PollInterval, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThan(options.FailureAttemptLimit, 1);
@@ -25,15 +23,6 @@ public sealed record WorkloadRegistration
         options.Processing.Validate();
         _ = IdentityText.Require(name, nameof(name));
         Name = name;
-
-        if (!descriptor.SupportsRebuild &&
-            // Asked of the descriptor rather than tested against a known descriptor type, so a
-            // component kind added later answers for itself instead of silently gaining rebuilds.
-            options.Processing.GenerationId is not null)
-        {
-            throw new ArgumentException("Reactors do not support projection rebuild generations.", nameof(configure));
-        }
-
 
         Descriptor = descriptor;
         ComponentType = descriptor.ComponentType;
@@ -71,39 +60,9 @@ public sealed record WorkloadRegistration
     public TimeSpan MaximumFailureDelay { get; }
 
     /// <summary>Gets batch processing settings.</summary>
-    public ProjectionRunOptions Processing { get; private set; }
+    public ProjectionRunOptions Processing { get; }
 
-    internal void ApplyProjectionVersion(long? version)
-    {
-        Processing = ApplyProjectionVersion(Name, Processing, version);
-        Processing.Validate();
-    }
-
-    static ProjectionRunOptions ApplyProjectionVersion(
-        string name,
-        ProjectionRunOptions processing,
-        long? version
-    )
-    {
-        if (version is not long declared)
-            return processing;
-
-        if (processing.Version is { } configured && configured != declared)
-        {
-            throw new InvalidOperationException(
-                $"Projector '{name}' uses version {declared}, not configured version {configured}.");
-        }
-
-        var versionId = CheckpointIdentity.VersionId(declared);
-
-        if (processing.RebuildId is { } rebuildId && rebuildId != versionId)
-        {
-            throw new InvalidOperationException(
-                $"Projector '{name}' combines store version {declared} with rebuild '{rebuildId}'.");
-        }
-
-        return processing with { Version = declared, RebuildId = null };
-    }
+    internal CheckpointIdentity? ProjectionIdentity => Descriptor.ProjectionIdentity;
 
     internal TimeSpan GetFailureDelay(int consecutiveFailures) =>
         WorkloadFailureBackoff.Delay(PollInterval, MaximumFailureDelay, consecutiveFailures);

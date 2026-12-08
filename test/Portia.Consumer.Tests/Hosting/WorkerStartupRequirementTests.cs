@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 
 namespace Cntryl.Portia.Consumer;
@@ -15,6 +16,11 @@ public sealed class WorkerStartupRequirementTests
     {
         // Arrange
         var builder = Host.CreateApplicationBuilder();
+
+        foreach (var descriptor in ConsumerHost.CreateServices())
+            builder.Services.Add(descriptor);
+
+        _ = builder.Services.RemoveAll<IDomainEventReader>();
         _ = builder.Services.AddPortia().AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source)
             .AddWorkers().UseSingleProcessWorkloads();
 

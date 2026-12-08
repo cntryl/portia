@@ -9,7 +9,6 @@ sealed class WorkloadLifecycleDescriptor(
     Func<CancellationToken, ValueTask<ProjectionCheckpoint>>? loadCheckpoint = null) : IWorkloadDescriptor
 {
     public Type ComponentType => typeof(WorkloadLifecycleDescriptor);
-    public bool SupportsRebuild => true;
     public string Kind => "projector";
 
     public void Bind(IServiceProvider services, WorkloadIdentity identity, string? componentName)

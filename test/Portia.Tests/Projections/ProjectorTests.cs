@@ -49,14 +49,14 @@ public sealed class ProjectorTests
             Committed(new ValueIncremented(1), id, 3)
         ], TestContext.Current.CancellationToken);
         var target = new RecordingProjectionTarget();
-        var projector = TestProcessors.CreateTestProjector(target);
+        var projector = TestProcessors.CreateTestProjector(target, generation: "rebuild-1");
         var runner = new ProjectorRunner(store);
 
         // Act
         var checkpoint = await runner.RunAsync(
             projector,
             ProjectionCheckpoint.Start,
-            new ProjectionRunOptions { MaxBatchSize = 2, RebuildId = "rebuild-1" }, TestContext.Current.CancellationToken);
+            new ProjectionRunOptions { MaxBatchSize = 2 }, TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal(42, target.Projection.Value);

@@ -34,7 +34,7 @@ public sealed class TransportParityTests
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton<IEventStore, InMemoryEventStore>();
         _ = QualifiedApplication.Add(builder.Services).AddHttp()
-            .AddMcpTool<QualifiedChange>(tool => tool.ReadOnly().Idempotent())
+            .AddMcpTool<QualifiedChange>(tool => tool.Idempotent())
             .AddMcpTool<QualifiedRead>()
             .AddMcpResource<QualifiedRead, QualifiedState>("qualification://values/{tenant}",
                 values => new QualifiedRead(values["tenant"]), options =>

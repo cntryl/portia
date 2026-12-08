@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Cntryl.Cassie;
 using Cntryl.Cassie.Connection;
+using Cntryl.Cassie.Data;
 
 namespace Cntryl.Portia;
 
@@ -20,10 +21,12 @@ public sealed class CassieProjectionDatabase : IDisposable
     /// <param name="dataSource">The application's Cassie data source.</param>
     /// <param name="checkpointTable">An unqualified metadata table name, using ASCII letters, digits, and underscores.</param>
     /// <param name="writePolicy">The transaction durability declaration for projection writes.</param>
+    /// <param name="readOnly">Verify existing metadata without issuing writes.</param>
     public CassieProjectionDatabase(
         CassieDataSource dataSource,
         string checkpointTable = "portia_projection_checkpoints",
-        CassieProjectionWritePolicy writePolicy = CassieProjectionWritePolicy.CassieDefault
+        CassieProjectionWritePolicy writePolicy = CassieProjectionWritePolicy.CassieDefault,
+        bool readOnly = false
     )
     {
         ArgumentNullException.ThrowIfNull(dataSource);
@@ -41,6 +44,7 @@ public sealed class CassieProjectionDatabase : IDisposable
 
         DataSource = dataSource;
         WritePolicy = writePolicy;
+        ReadOnly = readOnly;
         CheckpointTable = "\"" + checkpointTable + "\"";
         var namespaceHash = SHA256.HashData(Encoding.UTF8.GetBytes(checkpointTable)).AsSpan(0, 16);
         VersionTable = "\"portia_versions_" + Convert.ToHexStringLower(namespaceHash) + "\"";
@@ -52,6 +56,14 @@ public sealed class CassieProjectionDatabase : IDisposable
 
     /// <summary>Gets the durability declaration used by projection transactions.</summary>
     public CassieProjectionWritePolicy WritePolicy { get; }
+
+    internal bool ReadOnly { get; }
+
+    internal void RequireWritable()
+    {
+        if (ReadOnly)
+            throw new InvalidOperationException("The Cassie projection database is configured for read-only access.");
+    }
 
     internal string CheckpointTable { get; }
     internal string VersionTable { get; }
@@ -91,14 +103,19 @@ public sealed class CassieProjectionDatabase : IDisposable
             await using var connection = await DataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
             await RejectLegacyVersionTableAsync(command, ct).ConfigureAwait(false);
-            command.CommandText = $"CREATE TABLE IF NOT EXISTS {VersionTable} "
-                + "(identity TEXT PRIMARY KEY, requested BIGINT NOT NULL, binding TEXT NOT NULL, "
-                + "active BIGINT NOT NULL, prepared BIGINT NOT NULL, target TEXT NOT NULL, "
-                + "owner TEXT NOT NULL, fence BIGINT NOT NULL, write_count BIGINT NOT NULL, reached BOOLEAN NOT NULL)";
-            _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-            command.CommandText = $"CREATE TABLE IF NOT EXISTS {OwnedTables} "
-                + "(table_name TEXT PRIMARY KEY, owner TEXT NOT NULL)";
-            _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+
+            if (!ReadOnly)
+            {
+                command.CommandText = $"CREATE TABLE IF NOT EXISTS {VersionTable} "
+                    + "(identity TEXT PRIMARY KEY, requested BIGINT NOT NULL, binding TEXT NOT NULL, "
+                    + "active BIGINT NOT NULL, prepared BIGINT NOT NULL, target TEXT NOT NULL, "
+                    + "owner TEXT NOT NULL, fence BIGINT NOT NULL, write_count BIGINT NOT NULL, reached BOOLEAN NOT NULL)";
+                _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                command.CommandText = $"CREATE TABLE IF NOT EXISTS {OwnedTables} "
+                    + "(table_name TEXT PRIMARY KEY, owner TEXT NOT NULL)";
+                _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
             command.CommandText = $"SELECT prepared FROM {VersionTable} WHERE 1 = 0";
 
             try
@@ -157,20 +174,52 @@ public sealed class CassieProjectionDatabase : IDisposable
                 return;
 
             await using var connection = await DataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using (var create = connection.CreateCommand())
+
+            if (!ReadOnly)
             {
+                await using var create = connection.CreateCommand();
                 create.CommandText =
                     $"CREATE TABLE IF NOT EXISTS {CheckpointTable} "
                     + "(identity TEXT PRIMARY KEY, cursor TEXT NOT NULL, revision BIGINT NOT NULL, source_event TEXT)";
                 _ = await create.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
 
-            await VerifySchemaAsync(connection, ct).ConfigureAwait(false);
+            if (ReadOnly)
+            {
+                await VerifyColumnsAsync(connection, null, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await VerifySchemaAsync(connection, ct).ConfigureAwait(false);
+            }
+
             _initialized = true;
         }
         finally
         {
             _initialization.Release();
+        }
+    }
+
+    async ValueTask VerifyColumnsAsync(CassieConnection connection, CassieTransaction? transaction, CancellationToken ct)
+    {
+        await using var schema = connection.CreateCommand();
+        schema.Transaction = transaction;
+        schema.CommandText = $"SELECT identity, cursor, revision, source_event FROM {CheckpointTable} WHERE 1 = 0";
+
+        try
+        {
+            await using var fields = await schema.ExecuteReaderAsync(ct).ConfigureAwait(false);
+
+            if (fields.GetFieldType(0) != typeof(string) || fields.GetFieldType(1) != typeof(string) ||
+                fields.GetFieldType(2) != typeof(long) || fields.GetFieldType(3) != typeof(string))
+            {
+                throw Incompatible(null);
+            }
+        }
+        catch (CassieException ex) when (IsCheckpointSchemaFailure(ex))
+        {
+            throw Incompatible(ex);
         }
     }
 
@@ -183,18 +232,7 @@ public sealed class CassieProjectionDatabase : IDisposable
 
         try
         {
-            await using (var schema = connection.CreateCommand())
-            {
-                schema.Transaction = transaction;
-                schema.CommandText = $"SELECT identity, cursor, revision, source_event FROM {CheckpointTable} WHERE 1 = 0";
-                await using var fields = await schema.ExecuteReaderAsync(ct).ConfigureAwait(false);
-
-                if (fields.GetFieldType(0) != typeof(string) || fields.GetFieldType(1) != typeof(string) ||
-                    fields.GetFieldType(2) != typeof(long) || fields.GetFieldType(3) != typeof(string))
-                {
-                    failure = Incompatible(null);
-                }
-            }
+            await VerifyColumnsAsync(connection, transaction, ct).ConfigureAwait(false);
 
             if (failure is null)
             {

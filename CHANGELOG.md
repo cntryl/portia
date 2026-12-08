@@ -15,6 +15,14 @@ alerts are as breaking to change as an API.
 - In-memory projection repositories can stage writes and read batch-local state. Committing
   applies the staged writes with the checkpoint. A failed batch rolls back attempted writes and
   leaves its checkpoint available for replay. [Projector tests](docs/testing.md#projectors)
+- Seed a projector or reactor scenario with committed records via `GivenRecords`. Scenarios
+  preserve event metadata and stream addresses and reject records outside the bound source. Drain
+  a single registered processor and tenant through its saved checkpoint with
+  `ApplicationFixture.RunProcessorUntilIdleAsync<TProcessor>()`. Both fixture drains work with
+  the application's configured event store. [Testing](docs/testing.md)
+- Declare minimum-only or maximum-only `DecimalStringRange` bounds. OpenAPI and MCP preserve
+  the exact decimal text and describe the supplied endpoint.
+  [Contract attributes](docs/contract-attributes.md#exact-decimal-strings)
 
 ### Changed
 
@@ -27,21 +35,31 @@ alerts are as breaking to change as an API.
 - Return `RequestPermissionScope` from `IRequestPermissionAuthorizer.ResolveScopeAsync`.
   A null kind requests the stored scope. Implement `IScopedPermissionEvaluator` with the
   permission name and the validated scope. [HTTP authorization](docs/http.md)
-- Select request handlers, authorizers, and guards from feature extensions, generic helpers, and
+- Select request handlers, authorizers, guards, and behaviors from feature extensions, generic helpers, and
   method groups. Enable the generator in the declaring assembly and rebuild component libraries
   with the new packages. Assemblies with no request components skip the request initializer.
   In NativeAOT, the initializer retains the declaring assembly's request components and public
   constructors. [Application composition](docs/application-setup.md#select-application-components)
-- Register typed projectors through provider-neutral `AddProjector<TProjector>(name, source)`.
-  Register the scoped application port and store separately with `AddProjectionStore` or
-  `AddCassieProjectionStore`. Cassie version declarations are applied from the store registration;
-  the same projector registration works with in-memory, relational, Fitz, and Cassie stores.
+- Register projectors with `AddProjector<TProjector, TWritePort>(identity)` and one unkeyed
+  `AddScoped<TWritePort, TAdapter>()` binding. This replaces `AddProjector<TProjector>(name, source)`,
+  `AddProjectionStore`, and `AddCassieProjectionStore`. Move manual generations from
+  `ProjectionRunOptions.RebuildId` to the `CheckpointIdentity` constructor. Move automatic
+  versions from `ProjectionRunOptions.Version` to `CheckpointIdentity.ForVersion`. Reuse the
+  component name, source pattern, and generation to keep existing rows and progress.
+  [Projector composition](docs/projectors-and-reactors.md#projector-port-and-store-adapter)
+- Adapter hosting extensions register concrete repositories and provider-local services.
+  Shared Host setup selects application port bindings and supplies the identity to Core.
+  `PORTIA204` allows provider helpers next to adapter repositories, and `PORTIA217` flags direct
+  application port bindings and checkpoint identity creation in adapter composition.
+  [Project structure](docs/project-structure.md)
+- Replace `CassieProjectionVersion` and `ICassieVersionedProjectionStore` with a schema
+  version declared by the adapter and the same bound identity supplied to the worker and reader.
+  Keep the preparation callback on the adapter. For unversioned Cassie, pair
+  `AddCassieSchema` with `RequireCassieSchema(name)` for each required schema.
   [Cassie composition](docs/cassie-projections.md#composition)
-- Fail host startup when a typed projector has no projection store registered under its name, and
-  reject a second projection store that claims an application port already bound to another projector.
-- Fail host startup when a typed projector is also registered as a service, which `AddProjector`
-  would otherwise replace, or when no constructor parameter accepts its projection store.
-  [Projectors and reactors](docs/projectors-and-reactors.md#projector-port-and-store-adapter)
+- Remove MCP `.ReadOnly()` declarations. Implement `IReadOnlyRequest` on the query contract
+  to derive its MCP hint. Host exposure and tool visibility remain explicit.
+  [MCP tools](docs/mcp.md#declare-tools-with-the-application)
 - Replace `IFreshness<TQuery, TModel>` and `CassieProjectionSnapshot<TRow>` with repository reads
   that return `Result<ProjectionSnapshot<TModel>>`. Pass the read result to
   `ProjectionFreshnessObserver.ObserveAsync`. Repository errors propagate, and inconclusive source
@@ -66,16 +84,14 @@ alerts are as breaking to change as an API.
 - Put provider repositories in `{App}.Adapters.{Provider}` projects. PORTIA206 now treats every
   provider and host package, including `Portia.Cassie`, `Portia.Mcp`, `Portia.Jwt`,
   `Portia.OpenTelemetry`, and `Portia.Testing*`, as infrastructure for Common and Core. Adapters
-  hold only `Features/{Feature}/Repositories` and register nothing. PORTIA204 also reports
+  keep provider implementations, SQL helpers, and schema code in `Features/{Feature}/Repositories`.
+  Shared host setup owns registration. PORTIA204 also reports
   projectors, reactors, and bootstrap handlers declared in Host or Shared projects.
   [Project structure](docs/project-structure.md)
 - PORTIA112 reports a projector, reactor, or handler that depends on a concrete projection store
   instead of an application port. PORTIA100 exempts only projection-contract interfaces, and
   PORTIA110 no longer allows `IProjectionCheckpointStore` by default.
-- Rename `CassieProjectionRepository` to `CassieProjectionStore` and
-  `ICassieVersionedProjectionRepository` to `ICassieVersionedProjectionStore`. Register versioned
-  stores with `AddCassieProjectionStore<TPort, TStore>()`; the single-schema overload is removed.
-  [Cassie composition](docs/cassie-projections.md#composition)
+- Rename `CassieProjectionRepository` to `CassieProjectionStore`.
 - Compose providers through one naming rule. `UseFitzClient` becomes `AddFitz(FitzClient)`,
   `AddAwsSecretsManager(client)` becomes `AddAwsSecrets(builder => builder.UseClient(client))`,
   `AddTwilioSms` requires its configuration, and `IPortiaComponentRegistration` uses

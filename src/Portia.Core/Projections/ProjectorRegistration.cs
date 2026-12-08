@@ -6,52 +6,57 @@ namespace Cntryl.Portia;
 ///     Describes how one registered projector resolves and runs a pass. Built by
 ///     <c>PortiaBuilder.AddProjector</c>.
 /// </summary>
-sealed class ProjectorRegistration : IWorkloadDescriptor
+sealed class ProjectorRegistration(
+    Type projectorType,
+    Type writePort,
+    CheckpointIdentity identity,
+    Func<IServiceProvider, Projector> resolve,
+    Func<bool> acceptsPort) : IWorkloadDescriptor
 {
-    readonly Func<IServiceProvider, Projector> _resolve;
-
-    internal ProjectorRegistration(Type projectorType, Func<IServiceProvider, Projector> resolve)
-    {
-        ProjectorType = projectorType;
-        _resolve = resolve;
-    }
-
-    internal EventStreamPattern? Source { get; init; }
-    internal Type? StoreType { get; init; }
-    internal object? StoreKey { get; init; }
     internal IReadOnlyList<string>? Subscriptions { get; init; }
 
     bool IWorkloadDescriptor.Matches(IWorkloadDescriptor other) =>
-        other is ProjectorRegistration descriptor && Source == descriptor.Source
-        && StoreType == descriptor.StoreType && Equals(StoreKey, descriptor.StoreKey);
+        other is ProjectorRegistration descriptor && identity == descriptor.Identity && writePort == descriptor.WritePort;
 
-    internal Type ProjectorType { get; }
+    CheckpointIdentity Identity => identity;
+    Type WritePort => writePort;
+
+    internal Type ProjectorType => projectorType;
 
     Type IWorkloadDescriptor.ComponentType => ProjectorType;
+    CheckpointIdentity IWorkloadDescriptor.ProjectionIdentity => identity;
 
-    bool IWorkloadDescriptor.SupportsRebuild => true;
+    internal void ValidateComposition(IServiceCollection services)
+    {
+        var ports = services.Where(service => service.ServiceType == writePort && !service.IsKeyedService).ToArray();
+
+        if (ports is not [{ Lifetime: ServiceLifetime.Scoped }])
+            throw BindingError($"register exactly one unkeyed scoped service for the write port. Found {ports.Length} unkeyed registrations.");
+
+        if (ports[0].ImplementationType is { } adapter && !typeof(IProjectionStore).IsAssignableFrom(adapter))
+            throw BindingError($"the adapter '{adapter}' must implement {nameof(IProjectionStore)}.");
+
+        if (services.Count(service => service.ServiceType == projectorType && !service.IsKeyedService) != 1)
+            throw BindingError("remove the separate projector registration because AddProjector registers the component.");
+
+        if (!acceptsPort())
+            throw BindingError("take the write port as an unkeyed parameter in each public constructor, or mark the constructor that takes it with ActivatorUtilitiesConstructor.");
+    }
+
+    internal InvalidOperationException BindingError(string detail, Exception? innerException = null) =>
+        new($"Projector '{identity.ComponentName}' ({projectorType.Name}) expects write port '{writePort.Name}': {detail}", innerException);
 
     string IWorkloadDescriptor.Kind => ProcessorKinds.Projector;
 
     void IWorkloadDescriptor.Register(IServiceCollection services) => _ = services.AddSingleton(this);
 
     void IWorkloadDescriptor.Bind(IServiceProvider services, WorkloadIdentity identity, string? componentName)
-        => _resolve(services).BindWorkload(identity, componentName);
+        => resolve(services).BindWorkload(identity, componentName);
 
-    EventStreamPattern IWorkloadDescriptor.Pattern(IServiceProvider services) => _resolve(services).Pattern;
+    EventStreamPattern IWorkloadDescriptor.Pattern(IServiceProvider services) => resolve(services).Pattern;
 
     void IWorkloadDescriptor.Validate(IServiceProvider services, string componentName, ProjectionRunOptions processing)
-    {
-        var store = _resolve(services).Store;
-
-        if (store is IProjectorBoundStore bound)
-            bound.EnsureServes(componentName);
-
-        if (store is IVersionedProjectionStore versioned)
-            versioned.ValidateVersion(processing.Version);
-        else if (processing.Version is not null)
-            throw new InvalidOperationException($"Projector '{componentName}' requires a store that supports version activation.");
-    }
+        => ValidateStore(resolve(services));
 
     ValueTask<ProjectionCheckpoint> IWorkloadDescriptor.LoadCheckpoint(
         IServiceProvider services,
@@ -59,9 +64,21 @@ sealed class ProjectorRegistration : IWorkloadDescriptor
         CancellationToken ct
     )
     {
-        var component = _resolve(services);
-        return ProcessorCheckpoints.LoadAsync(component.Store,
-            new CheckpointIdentity(component.Name, component.Pattern, options.GenerationId), ct);
+        var component = resolve(services);
+        ValidateStore(component);
+        return ProcessorCheckpoints.LoadAsync(component.Store, component.Identity, ct);
+    }
+
+    void ValidateStore(Projector component)
+    {
+        try
+        {
+            component.ValidateStore();
+        }
+        catch (InvalidOperationException error)
+        {
+            throw BindingError(error.Message, error);
+        }
     }
 
     async ValueTask<ProjectionPassResult> IWorkloadDescriptor.RunPass(
@@ -72,14 +89,14 @@ sealed class ProjectorRegistration : IWorkloadDescriptor
     )
     {
         options.Validate();
-        var projector = _resolve(services);
+        var projector = resolve(services);
         WorkloadBinding.Apply(services, projector.BindWorkload);
-        checkpoint ??= await ProcessorCheckpoints.LoadAsync(projector.Store,
-            new CheckpointIdentity(projector.Name, projector.Pattern, options.GenerationId), ct).ConfigureAwait(false);
+        ValidateStore(projector);
+        checkpoint ??= await ProcessorCheckpoints.LoadAsync(projector.Store, projector.Identity, ct).ConfigureAwait(false);
         return await services.GetRequiredService<ProjectorRunner>().RunPassAsync(
                 services.GetService<OperationalExecution>()?.Session, projector, checkpoint.Value, options, ct)
             .ConfigureAwait(false);
     }
 
-    internal Projector Resolve(IServiceProvider services) => _resolve(services);
+    internal Projector Resolve(IServiceProvider services) => resolve(services);
 }

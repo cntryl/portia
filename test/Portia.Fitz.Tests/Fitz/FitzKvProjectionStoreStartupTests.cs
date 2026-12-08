@@ -59,10 +59,9 @@ public sealed class FitzKvProjectionStoreStartupTests
         _ = builder.Services.AddSingleton<ITenantDirectory>(new NoTenants());
         _ = builder.Services.AddScoped(_ => new OrdersRepository(new FakeKvClient(), repositoryServes));
         _ = builder.Services.AddPortia()
-            .AddProjector<OrdersProjector>(registeredAs, scope == WorkloadScope.PerTenant
+            .AddProjector<OrdersProjector, OrdersRepository>(new CheckpointIdentity(registeredAs, scope == WorkloadScope.PerTenant
                 ? EventStreamPattern.ForTenant("orders")
-                : EventStreamPattern.ForPattern("test", "orders"))
-            .AddProjectionStore<OrdersRepository, OrdersRepository>(registeredAs)
+                : EventStreamPattern.ForPattern("test", "orders")))
             .AddWorkers()
             .UseSingleProcessWorkloads();
         return builder.Build();

@@ -14,7 +14,7 @@ using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateBuilder(args);
 var conditionalBalance = builder.Configuration.GetValue<bool>("Accounts:BalanceConditionalRequests");
-var portia = builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment, projectBalances: false);
+var portia = builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment);
 builder.Services.AddAccountsTelemetry("portia.accounts.api",
     tracing => tracing.AddAspNetCoreInstrumentation());
 builder.Services.AddAccountsAuthentication(builder.Environment);

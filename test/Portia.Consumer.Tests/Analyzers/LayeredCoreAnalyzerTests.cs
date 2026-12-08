@@ -612,6 +612,57 @@ public sealed class LayeredCoreAnalyzerTests
         Assert.Contains("Repositories", misplaced.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("services.AddScoped<SqlRepository>();", null)]
+    [InlineData("services.AddScoped<SqlRepository>(); _ = supplied;", null)]
+    [InlineData("services.AddScoped<IOrderRepository, SqlRepository>();", "IOrderRepository")]
+    [InlineData("services.TryAddScoped<IOrderRepository>(sp => sp.GetRequiredService<SqlRepository>());", "IOrderRepository")]
+    [InlineData("services.AddScoped(typeof(IOrderRepository), typeof(SqlRepository));", "IOrderRepository")]
+    [InlineData("services.Add(ServiceDescriptor.Scoped<IOrderRepository, SqlRepository>());", "IOrderRepository")]
+    [InlineData("""_ = new CheckpointIdentity("orders", EventStreamPattern.ForTenant("orders"));""", "checkpoint identity")]
+    [InlineData("""_ = CheckpointIdentity.ForVersion("orders", EventStreamPattern.ForTenant("orders"), 1);""", "checkpoint identity")]
+    public void ShouldEnforceHostChoicesGivenAdapterRegistration(string body, string? expected)
+    {
+        // Arrange
+        var port = GeneratorCompilation.ReferenceNamed("Shop.Core",
+            "namespace Shop.Core.Features.Orders.Ports; public interface IOrderRepository;");
+        var source = $$"""
+                       using Cntryl.Portia;
+                       using Microsoft.Extensions.DependencyInjection;
+                       using Microsoft.Extensions.DependencyInjection.Extensions;
+                       using Shop.Core.Features.Orders.Ports;
+                       namespace Shop.Adapters.Sql.Hosting;
+                       public static class OrdersHostingExtensions
+                       {
+                           public static IServiceCollection AddOrders(this IServiceCollection services, CheckpointIdentity supplied)
+                           {
+                               {{body}}
+                               return services;
+                           }
+
+                           private sealed class SqlRepository : IOrderRepository;
+                       }
+                       """;
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Adapters.Sql", new ApplicationBoundaryAnalyzer(),
+            [("Hosting/OrdersHostingExtensions.cs", source)], references: [port]);
+
+        // Assert
+        var ownership = diagnostics.Where(diagnostic => diagnostic.Id == "PORTIA217");
+
+        if (expected is null)
+        {
+            Assert.Empty(ownership);
+        }
+        else
+        {
+            var message = Assert.Single(ownership).GetMessage(CultureInfo.InvariantCulture);
+            Assert.Contains(expected, message, StringComparison.Ordinal);
+            Assert.Contains("shared Host setup", message, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public void ShouldNotComposeOrSplitGivenAdapterProject()
     {

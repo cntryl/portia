@@ -24,10 +24,11 @@ public sealed class ProcessorStatusHostingTests
         _ = services.AddSingleton<IDomainEventReader>(source);
         _ = services.AddSingleton(control);
         _ = services.AddSingleton<StatusHostingStore>();
+        _ = services.AddScoped<IProjectionStore>(sp => sp.GetRequiredService<StatusHostingStore>());
         _ = services.AddSingleton<IProjectionCheckpointStore>(sp => sp.GetRequiredService<StatusHostingStore>());
         _ = services.AddSingleton<IProcessorStatusRpcRegistrar>(endpoints);
         _ = services.AddPortia().UseSingleProcessWorkloads()
-            .AddTestProjector<StatusHostingProjector, StatusHostingStore>("projector", StatusHostingProjector.Source,
+            .AddProjector<StatusHostingProjector, IProjectionStore>(new CheckpointIdentity("projector", StatusHostingProjector.Source),
                 options => options.PollInterval = TimeSpan.FromMilliseconds(10))
             .AddReactor<StatusHostingReactor>("reactor", StatusHostingReactor.Source,
                 options => options.PollInterval = TimeSpan.FromMilliseconds(10))

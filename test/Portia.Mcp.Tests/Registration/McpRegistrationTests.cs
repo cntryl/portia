@@ -141,7 +141,7 @@ public sealed class McpRegistrationTests
         var application = services.AddPortia().AddRequestHandler<ReadGreetingHandler>();
 
         // Act
-        var returned = application.AddMcpTool<ReadGreeting>(tool => tool.ReadOnly().Titled("Read greeting"));
+        var returned = application.AddMcpTool<ReadGreeting>(tool => tool.Titled("Read greeting"));
 
         // Assert
         Assert.Same(application, returned);
@@ -157,6 +157,19 @@ public sealed class McpRegistrationTests
         Assert.Equal("string", tool.ProtocolTool.OutputSchema?.GetProperty("properties")
             .GetProperty("result").GetProperty("type")[0].GetString());
         Assert.Single(provider.GetServices<McpToolRegistration>());
+    }
+
+    [Fact]
+    public void ShouldRejectDestructiveHintGivenReadOnlyRequest()
+    {
+        // Arrange
+        var application = new ServiceCollection().AddPortia().AddRequestHandler<ReadGreetingHandler>();
+
+        // Act
+        var error = Record.Exception(() => application.AddMcpTool<ReadGreeting>(tool => tool.Destructive()));
+
+        // Assert
+        Assert.Contains(nameof(ReadGreeting), Assert.IsType<InvalidOperationException>(error).Message);
     }
 
     [Fact]
@@ -352,7 +365,7 @@ public sealed class McpRegistrationTests
         builder.WebHost.UseTestServer();
         _ = builder.Services.AddPortia()
             .AddRequestHandler<ReadGreetingHandler>()
-            .AddMcpTool<ReadGreeting>(tool => tool.ReadOnly())
+            .AddMcpTool<ReadGreeting>()
             .AddMcpHttp();
         await using var app = builder.Build();
         UseTestActor(app);
@@ -391,7 +404,7 @@ public sealed class McpRegistrationTests
             options.AddPolicy("agents", policy => policy.WithOrigins("https://agent.example")));
         _ = builder.Services.AddPortia()
             .AddRequestHandler<ReadGreetingHandler>()
-            .AddMcpTool<ReadGreeting>(tool => tool.ReadOnly())
+            .AddMcpTool<ReadGreeting>()
             .AddMcpHttp();
         await using var app = builder.Build();
         UseTestActor(app);
@@ -423,7 +436,7 @@ public sealed class McpRegistrationTests
         builder.Configuration["AllowedHosts"] = "localhost";
         _ = builder.Services.AddPortia()
             .AddRequestHandler<ReadGreetingHandler>()
-            .AddMcpTool<ReadGreeting>(tool => tool.ReadOnly())
+            .AddMcpTool<ReadGreeting>()
             .AddMcpHttp();
         await using var app = builder.Build();
         UseTestActor(app);
@@ -1439,7 +1452,7 @@ public sealed class McpRegistrationTests
     /// <summary>Reads a greeting without changing application state.</summary>
     [Discriminator("greetings.read")]
     [RequestRoute("public", "greetings", "message", "read")]
-    public sealed record ReadGreeting(string Name) : IRequest<string>, ICallable;
+    public sealed record ReadGreeting(string Name) : IRequest<string>, ICallable, IReadOnlyRequest;
 
     /// <summary>Reads a greeting by its documented name.</summary>
     /// <param name="Name">The person whose greeting should be read.</param>

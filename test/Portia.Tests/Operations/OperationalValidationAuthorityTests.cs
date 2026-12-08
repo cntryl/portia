@@ -98,38 +98,45 @@ public sealed partial class OperationalValidationAuthorityTests
         var ct = TestContext.Current.CancellationToken;
         var events = new InMemoryEventStore();
         var repository = new AggregateRepository(events);
-        var inventory = new Inventory(Uuid.CreateVersion4());
-        var order = new Order(Uuid.CreateVersion4());
-        order.Place(inventory.Id);
-        await repository.SaveAsync(order, new RequestDispatchContext(RequestActor.System), ct);
         var checkpoints = new InMemoryProjectionCheckpointStore();
-        using var failingServices = CreateApplication(events, checkpoints, new UnavailableOrderWriter(repository));
-        using var failingScope = failingServices.CreateScope();
-        var reactor = ResolveReactor(failingScope.ServiceProvider);
-        var identity = new CheckpointIdentity(reactor.Name, reactor.Pattern);
         var runner = new ReactorRunner(events);
         using var recoveredServices = CreateApplication(events, checkpoints);
         using var recoveredScope = recoveredServices.CreateScope();
         var recovered = ResolveReactor(recoveredScope.ServiceProvider);
+        var inventory = new Inventory(Uuid.CreateVersion4());
+        var previous = new Order(Uuid.CreateVersion4());
+        previous.Place(inventory.Id);
+        await repository.SaveAsync(previous, new RequestDispatchContext(RequestActor.System), ct);
+        var placedCheckpoint = await runner.RunAsync(recovered, ProjectionCheckpoint.Start, ct: ct);
+        var previousCheckpoint = await runner.RunAsync(recovered, placedCheckpoint, ct: ct);
+        var pendingInventory = new Inventory(Uuid.CreateVersion4());
+        var order = new Order(Uuid.CreateVersion4());
+        order.Place(pendingInventory.Id);
+        await repository.SaveAsync(order, new RequestDispatchContext(RequestActor.System), ct);
+        using var failingServices = CreateApplication(events, checkpoints, new UnavailableOrderWriter(repository));
+        using var failingScope = failingServices.CreateScope();
+        var reactor = ResolveReactor(failingScope.ServiceProvider);
+        var identity = new CheckpointIdentity(reactor.Name, reactor.Pattern);
 
         // Act
-        var failure = await Record.ExceptionAsync(() => runner.RunAsync(reactor, ProjectionCheckpoint.Start, ct: ct).AsTask());
+        var failure = await Record.ExceptionAsync(() => runner.RunAsync(reactor, previousCheckpoint, ct: ct).AsTask());
         var checkpoint = await checkpoints.LoadAsync(identity, ct);
         var pending = await repository.HydrateAsync(new Order(order.Id), ct);
-        var committedRefusal = await events.ReadRecordAsync(inventory.Stream, 0, ct);
+        var committedRefusal = await events.ReadRecordAsync(pendingInventory.Stream, 0, ct);
         var resumed = await runner.RunAsync(recovered, checkpoint, ct: ct);
 
         // Assert
         Assert.IsType<IOException>(Assert.IsType<ProcessorFailureException>(failure).InnerException);
-        Assert.Equal(ProjectionCheckpoint.Start, checkpoint);
+        Assert.NotEqual(ProjectionCheckpoint.Start, previousCheckpoint);
+        Assert.Equal(previousCheckpoint, checkpoint);
         Assert.Equal("pending", pending.State);
         var refusal = Assert.IsType<ReservationRefused>(committedRefusal?.Event);
-        Assert.NotEqual(ProjectionCheckpoint.Start, resumed);
+        Assert.NotEqual(previousCheckpoint, resumed);
         var resolved = await repository.HydrateAsync(new Order(order.Id), ct);
         Assert.Equal("rejected", resolved.State);
         var placed = await events.ReadRecordAsync(order.Stream, 0, ct);
         Assert.Equal(Assert.IsType<OrderPlaced>(placed?.Event).Metadata.EventId, refusal.Reservation);
-        Assert.Null(await events.ReadRecordAsync(inventory.Stream, 1, ct));
+        Assert.Null(await events.ReadRecordAsync(pendingInventory.Stream, 1, ct));
         var rejected = await events.ReadRecordAsync(order.Stream, 1, ct);
         _ = Assert.IsType<OrderRejected>(rejected?.Event);
         Assert.Null(await events.ReadRecordAsync(order.Stream, 2, ct));
@@ -153,6 +160,9 @@ public sealed partial class OperationalValidationAuthorityTests
         var reactor = ResolveReactor(unreliableScope.ServiceProvider);
         var runner = new ReactorRunner(events);
         var identity = new CheckpointIdentity(reactor.Name, reactor.Pattern);
+        using var stillUnavailable = CreateApplication(events, checkpoints, new UnavailableOrderWriter(repository));
+        using var replayScope = stillUnavailable.CreateScope();
+        var stillPending = ResolveReactor(replayScope.ServiceProvider);
         using var live = CreateApplication(events, checkpoints);
         using var liveScope = live.CreateScope();
         var recovered = ResolveReactor(liveScope.ServiceProvider);
@@ -165,12 +175,18 @@ public sealed partial class OperationalValidationAuthorityTests
         var replenished = await repository.HydrateAsync(new Inventory(inventory.Id), ct);
         replenished.AddStock();
         await repository.SaveAsync(replenished, new RequestDispatchContext(RequestActor.System), ct);
-        var resolvedCheckpoint = await runner.RunAsync(recovered, savedCheckpoint, ct: ct);
+        var replayError = await Record.ExceptionAsync(() => runner.RunAsync(stillPending, savedCheckpoint, ct: ct).AsTask());
+        var replayCheckpoint = await checkpoints.LoadAsync(identity, ct);
+        var pendingAfterReplay = await repository.HydrateAsync(new Order(order.Id), ct);
+        var resolvedCheckpoint = await runner.RunAsync(recovered, replayCheckpoint, ct: ct);
 
         // Assert
         Assert.IsType<IOException>(Assert.IsType<ProcessorFailureException>(error).InnerException);
         Assert.Equal(ProjectionCheckpoint.Start, savedCheckpoint);
         Assert.Equal("pending", pending.State);
+        Assert.IsType<IOException>(Assert.IsType<ProcessorFailureException>(replayError).InnerException);
+        Assert.Equal(savedCheckpoint, replayCheckpoint);
+        Assert.Equal("pending", pendingAfterReplay.State);
         var placed = Assert.IsType<OrderPlaced>((await events.ReadRecordAsync(order.Stream, 0, ct))?.Event);
         Assert.Equal(placed.Metadata.EventId, Assert.IsType<ReservationRefused>(committed?.Event).Reservation);
         Assert.IsType<StockAdded>((await events.ReadRecordAsync(inventory.Stream, 1, ct))?.Event);

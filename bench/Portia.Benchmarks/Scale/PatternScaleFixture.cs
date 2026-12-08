@@ -233,8 +233,9 @@ static class ScaleRegistrar
         where TSlot : IScaleSlot
     {
         Install(typeof(ScaleProjector<TSlot>), ScaleProjector<TSlot>.RegisterDispatch);
-        _ = portia.AddProjectionStore<IScaleProjection<TSlot>, ScaleProjection<TSlot>>(name)
-            .AddProjector<ScaleProjector<TSlot>>(name, EventStreamPattern.ForTenant(ScaleShape.Current.Area(TSlot.Index)));
+        _ = portia.Services.AddScoped<IScaleProjection<TSlot>, ScaleProjection<TSlot>>();
+        _ = portia.AddProjector<ScaleProjector<TSlot>, IScaleProjection<TSlot>>(
+            new CheckpointIdentity(name, EventStreamPattern.ForTenant(ScaleShape.Current.Area(TSlot.Index))));
     }
 
     internal static void Reactor<TSlot>(PortiaBuilder portia, string name)

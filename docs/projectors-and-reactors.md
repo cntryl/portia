@@ -9,7 +9,7 @@ implements that port and the contract Portia needs to manage progress.
 | Projector | `IProjectorHandler<TEvent>` for ordered single events, `IBatchProjectorHandler<TEvent>` for contiguous groups | One checkpoint and atomic commit per bounded batch |
 | Reactor | `IReactorHandler<TEvent>` for single events, `IBatchReactorHandler<TEvent>` for contiguous groups | Checkpoint after all reactions in the unit succeed |
 
-Projectors always process batches. Register each workload with `AddProjector<T>(name, pattern)` or
+Projectors always process batches. Register each workload with `AddProjector<TProjector, TWritePort>(identity)` or
 `AddReactor<T>(name, pattern)` in the feature's `PortiaExtensions.cs` in Core.
 
 ## Projectors are pure
@@ -66,27 +66,22 @@ Three roles keep the layers apart:
 - **Projector (Core).** `AccountProjector` takes only the port interface. `PORTIA112` warns when a
   projector, reactor, or request handler takes a concrete store class.
 
-Core's feature file registers the workload without naming a provider. Host composition registers the
-adapter as the store behind the port:
+Shared application setup supplies the identity and binds the write port to a scoped adapter.
 
 ```csharp
-// Core: Features/Accounts/AccountsPortiaExtensions.cs
-builder.AddProjector<AccountProjector>("AccountProjector", EventStreamPattern.ForTenant("ledger"));
-
-// Host composition
-portia.AddProjectionStore<IAccountProjectionRepository, FitzAccountRepository>("AccountProjector");
+var balance = new CheckpointIdentity("AccountProjector", EventStreamPattern.ForTenant("ledger"));
+portia.AddProjector<AccountProjector, IAccountProjectionRepository>(balance);
+services.AddScoped<IAccountProjectionRepository, FitzAccountRepository>();
 ```
 
-`AddProjectionStore<TPort, TStore>(name)` registers the scoped adapter as the port and as the
-`IProjectionStore` for the projector with that name, so the projector's constructor and Portia's
-batch share one instance. Register a factory first if the adapter needs constructor values from
-application composition. Declare an unkeyed constructor parameter of the registered port type.
-`AddProjector` supplies the named store to that parameter and resolves other dependencies from the
-container. If only one of several public constructors takes the port, mark that constructor with
-`[ActivatorUtilitiesConstructor]`. Host startup refuses missing store bindings, incompatible
-constructors, and separate projector registrations. Each store claims its own port. Query handlers take
-`IAccountReadRepository`; forward it to the same scoped adapter, as the
-[Fitz example](#fitz-kv-persistence) shows.
+The projector takes an unkeyed constructor parameter of the write port type. Portia resolves
+that same scoped instance as `IProjectionStore` to load progress and start the batch.
+If only one of several public constructors takes the port, mark it with
+`[ActivatorUtilitiesConstructor]`. Host startup rejects missing, duplicate, or non-scoped write
+port registrations and separate registrations of the projector. When a scope resolves the writer,
+Portia checks the adapter before loading progress. Query handlers use a separate read port and
+the shared identity. Register live and manual rebuilds with `CheckpointIdentity`, and use
+`CheckpointIdentity.ForVersion` for stores that support automatic activation.
 
 The adapter can use Fitz KV, Cassie, or a SQL database through ADO.NET. `RelationalProjectionStore`
 owns batch lifecycle, checkpoint comparison, and commit evidence. Its adapter supplies the native
@@ -443,9 +438,8 @@ batching is not an external transaction or an exactly-once guarantee. Use the tr
 ## Cassie persistence
 
 Derive the adapter from `CassieProjectionStore` for native Cassie SQL updates and queries with an
-atomic Portia checkpoint. `AddCassie(...)` supplies shared infrastructure;
-`AddCassieProjectionStore<TPort, TStore>` registers the adapter behind an application
-port, and `AddProjector<T>` registers the provider-neutral workload. The
+atomic Portia checkpoint. `AddCassie(...)` supplies shared infrastructure, and scoped DI binds the
+adapter to the write port declared by `AddProjector<TProjector, TWritePort>`. The
 [Cassie guide](cassie-projections.md) shows the data contract, adapter, projector, and registration.
 
 ## Fitz KV persistence
@@ -518,7 +512,8 @@ Core's feature file registers the typed workloads, which name no provider. The p
 ```csharp
 // Core: Features/Accounts/AccountsPortiaExtensions.cs
 var ledger = EventStreamPattern.ForTenant("ledger");
-builder.AddProjector<AccountProjector>(AccountsPortiaExtensions.ProjectorName, ledger)
+var balance = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName, ledger);
+builder.AddProjector<AccountProjector, IAccountProjectionRepository>(balance)
     .AddReactor<WelcomeMailer>("WelcomeMailer", ledger);
 ```
 
@@ -528,20 +523,18 @@ Host composition supplies the Fitz client, the checkpoint route for reactors, an
 // Host composition
 services.AddScoped(sp => new FitzAccountRepository(
     sp.GetRequiredService<IFitzClientAccessor>().Client.Kv, "kv://accounts/balances/projection"));
+services.AddScoped<IAccountProjectionRepository>(sp => sp.GetRequiredService<FitzAccountRepository>());
 services.AddScoped<IAccountReadRepository>(sp => sp.GetRequiredService<FitzAccountRepository>());
 
 services.AddPortia()
     .AddAccountsFeature(tenant, configuration)
     .AddFitz(configuration.GetSection("Fitz"), fitz => fitz.UseKvCheckpoints("kv://accounts/progress/checkpoints"))
-    .AddProjectionStore<IAccountProjectionRepository, FitzAccountRepository>(AccountsPortiaExtensions.ProjectorName)
     .AddWorkers();
 ```
 
-`AddFitz` registers `IFitzClientAccessor`; the adapter takes `Client.Kv` from it. Register the
-factory before `AddProjectionStore`, which reuses an existing scoped registration, so the projector's
-port, the query port, and Portia's batch all resolve the same instance. `AddProjectionStore` binds
-the store to the projector by name. Host startup fails when a projector has no store, and two stores
-may not claim one port.
+`AddFitz` registers `IFitzClientAccessor` and the adapter takes `Client.Kv` from it. Pass the
+shared `balance` identity to the read adapter and bind its tenant before querying. The reader
+can use a different adapter as long as it serves the selected projection.
 
 Each Fitz candidate owns a resource derived from its bound checkpoint identity. Open a read transaction
 with `BeginReadAsync(identity, ct)` and inspect its `Route` to identify the exact resource. Verify the
@@ -697,14 +690,14 @@ public sealed class FitzTeamRepository(IKvClient kv)
 
 ```csharp
 // Core: Features/Teams/TeamsPortiaExtensions.cs
-builder.AddProjector<TeamProjector>(FitzTeamRepository.Projector, EventStreamPattern.ForTenant("teams"));
+var directory = new CheckpointIdentity(FitzTeamRepository.Projector, EventStreamPattern.ForTenant("teams"));
+builder.AddProjector<TeamProjector, ITeamProjectionRepository>(directory);
 
 // Host composition
 services.AddScoped(sp => new FitzTeamRepository(sp.GetRequiredService<IFitzClientAccessor>().Client.Kv));
+services.AddScoped<ITeamProjectionRepository>(sp => sp.GetRequiredService<FitzTeamRepository>());
 services.AddScoped<ITeamReadRepository>(sp => sp.GetRequiredService<FitzTeamRepository>());
-services.AddPortia()
-    .AddFitz(configuration.GetSection("Fitz"))
-    .AddProjectionStore<ITeamProjectionRepository, FitzTeamRepository>(FitzTeamRepository.Projector);
+services.AddPortia().AddFitz(configuration.GetSection("Fitz"));
 ```
 
 `FitzKvDirectoryProjectionTests` runs this example against a real broker (only the base route is

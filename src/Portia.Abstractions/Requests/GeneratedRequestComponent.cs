@@ -15,6 +15,7 @@ public static class GeneratedRequestComponent<T> where T : class
         Action<IPortiaComponentRegistration>? Handler,
         Action<IPortiaComponentRegistration>? Authorizer,
         Action<IPortiaComponentRegistration>? Guard,
+        Action<IPortiaComponentRegistration>? Behavior,
         Action<IPortiaComponentRegistration>? Events);
 
     internal static Roles? Load()
@@ -31,16 +32,18 @@ public static class GeneratedRequestComponent<T> where T : class
     /// <param name="handler">Handler metadata, if implemented.</param>
     /// <param name="authorizer">Authorizer metadata, if implemented.</param>
     /// <param name="guard">Guard metadata, if implemented.</param>
+    /// <param name="behavior">Behavior metadata, if implemented.</param>
     /// <param name="events">The assembly's shared event metadata, if present.</param>
     [SuppressMessage("Design", "CA1000", Justification = "Module initializers publish metadata to a slot specific to the component type.")]
     public static void Register(
         Action<IPortiaComponentRegistration>? handler,
         Action<IPortiaComponentRegistration>? authorizer,
         Action<IPortiaComponentRegistration>? guard,
+        Action<IPortiaComponentRegistration>? behavior,
         Action<IPortiaComponentRegistration>? events
     )
     {
-        var roles = new Roles(handler, authorizer, guard, events);
+        var roles = new Roles(handler, authorizer, guard, behavior, events);
 
         if (Interlocked.CompareExchange(ref RegisteredRoles, roles, null) is not null)
             throw new InvalidOperationException($"Request component metadata is already registered for '{typeof(T)}'.");

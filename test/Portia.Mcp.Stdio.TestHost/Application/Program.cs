@@ -77,7 +77,7 @@ if (args.Contains("--qualification", StringComparer.Ordinal))
 
     _ = builder.Services.AddSingleton<IEventStore, InMemoryEventStore>();
     var qualification = QualifiedApplication.Add(builder.Services)
-        .AddMcpTool<QualifiedChange>(tool => tool.ReadOnly().Idempotent())
+        .AddMcpTool<QualifiedChange>(tool => tool.Idempotent())
         .AddMcpTool<QualifiedRead>()
         .AddMcpResource<QualifiedRead, QualifiedState>("qualification://values/{tenant}",
             values => new QualifiedRead(values["tenant"]), options =>

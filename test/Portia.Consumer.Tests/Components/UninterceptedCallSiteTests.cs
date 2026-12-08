@@ -113,7 +113,7 @@ public sealed class UninterceptedCallSiteTests
     [Theory]
     [InlineData("AddHandler<Handler>(builder)", "request handler", "No generated")]
     [InlineData("builder.AddRequestAuthorizer<Authorizer>()", "request authorizer", "No generated")]
-    [InlineData("builder.AddRequestPipelineBehavior<Behavior>(3)", "request pipeline behavior at order '3'", "did not intercept registration")]
+    [InlineData("builder.AddRequestPipelineBehavior<Behavior>(3)", "request pipeline behavior", "No generated")]
     [InlineData("builder.AddRequestGuard<Guard>()", "request guard", "No generated")]
     [InlineData("builder.RegisterDynamicRequest<Command>()", "request", "did not intercept registration")]
     [InlineData("builder.AddEvent<Happened>()", "domain event", "did not intercept registration")]

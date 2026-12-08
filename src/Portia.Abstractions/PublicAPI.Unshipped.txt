@@ -1,4 +1,10 @@
 #nullable enable
+*REMOVED*Cntryl.Portia.DecimalStringRangeAttribute.DecimalStringRangeAttribute(string! minimum, string! maximum) -> void
+*REMOVED*Cntryl.Portia.DecimalStringRangeAttribute.Maximum.get -> string!
+*REMOVED*Cntryl.Portia.DecimalStringRangeAttribute.Minimum.get -> string!
+Cntryl.Portia.DecimalStringRangeAttribute.DecimalStringRangeAttribute(string? minimum = null, string? maximum = null) -> void
+Cntryl.Portia.DecimalStringRangeAttribute.Maximum.get -> string?
+Cntryl.Portia.DecimalStringRangeAttribute.Minimum.get -> string?
 *REMOVED*Cntryl.Portia.IPortiaComponentRegistration.AddAuthorizer<TRequest, TAuthorizer>() -> void
 *REMOVED*Cntryl.Portia.IPortiaComponentRegistration.AddGuard<TRequest, TGuard>() -> void
 Cntryl.Portia.IPortiaComponentRegistration.AddRequestAuthorizer<TRequest, TAuthorizer>() -> void
@@ -30,3 +36,8 @@ Cntryl.Portia.IReactorPrincipalProvider.GetPrincipal(string! reactorName) -> Sys
 Cntryl.Portia.SystemReactorPrincipalProvider.GetPrincipal(string! reactorName) -> System.Security.Claims.ClaimsPrincipal!
 static Cntryl.Portia.ProjectorDispatch<T>.Register(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.DomainEventRecord!>!, Cntryl.Portia.IProjectorContext!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, params string![]! subscriptions) -> void
 static Cntryl.Portia.ReactorDispatch<T>.Register(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.IReactorContext!>!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, bool batch, params string![]! subscriptions) -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddRequestBehavior<TRequest, TBehavior>() -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddRequestBehavior<TRequest, TBehavior, TResult>() -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddStreamBehavior<TRequest, TBehavior, TResult>() -> void
+static Cntryl.Portia.GeneratedRequestComponent<T>.Register(System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? handler, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? authorizer, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? guard, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? behavior, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? events) -> void
+*REMOVED*static Cntryl.Portia.GeneratedRequestComponent<T>.Register(System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? handler, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? authorizer, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? guard, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? events) -> void

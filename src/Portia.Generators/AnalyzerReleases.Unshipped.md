@@ -14,6 +14,7 @@
  Rule ID   | Category | Severity | Notes
 -----------|----------|----------|------
  PORTIA112 | Portia | Warning | Projectors, reactors and request handlers depend on application port interfaces, not concrete projection store classes.
+ PORTIA217 | PortiaStructure | Warning | Shared Host setup owns application port bindings and projector identities.
 
 ### Removed Rules
 

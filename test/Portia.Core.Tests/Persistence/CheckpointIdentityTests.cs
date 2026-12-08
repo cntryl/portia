@@ -51,10 +51,10 @@ public sealed class CheckpointIdentityTests
 
         async Task Pass(string? rebuildId) =>
             _ = await new ProjectorRunner(events).RunAsync(
-                TestProcessors.Projector(new Projection(target), target, pattern, "same"),
+                TestProcessors.Projector(new Projection(target), target, pattern, "same", rebuildId),
                 await target.LoadCheckpointAsync(new CheckpointIdentity("same", pattern, rebuildId),
                     TestContext.Current.CancellationToken),
-                new ProjectionRunOptions { RebuildId = rebuildId }, TestContext.Current.CancellationToken);
+                ct: TestContext.Current.CancellationToken);
 
         var live = new CheckpointIdentity("same", pattern);
         var first = new CheckpointIdentity("same", pattern, "first");
@@ -113,10 +113,10 @@ public sealed class CheckpointIdentityTests
 
         async Task Pass(EventStreamPattern pattern) =>
             _ = await new ProjectorRunner(events).RunAsync(
-                TestProcessors.Projector(new Projection(target), target, pattern, "same"),
+                TestProcessors.Projector(new Projection(target), target, pattern, "same", "interrupted"),
                 await target.LoadCheckpointAsync(new CheckpointIdentity("same", pattern, "interrupted"),
                     TestContext.Current.CancellationToken),
-                new ProjectionRunOptions { RebuildId = "interrupted", MaxBatchSize = 1 },
+                new ProjectionRunOptions { MaxBatchSize = 1 },
                 TestContext.Current.CancellationToken);
 
         // Act

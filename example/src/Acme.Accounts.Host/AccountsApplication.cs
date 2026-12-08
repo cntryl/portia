@@ -5,20 +5,18 @@ using Acme.Accounts.Host.Persistence;
 
 namespace Acme.Accounts.Host;
 
-/// <summary>Central application setup reused by the API and worker hosts.</summary>
+/// <summary>Application setup shared by the API, MCP, and worker hosts.</summary>
 public static class AccountsApplication
 {
     /// <summary>Registers shared services, account feature composition, and the Fitz client.</summary>
     /// <param name="services">Host services.</param>
     /// <param name="configuration">Application configuration.</param>
     /// <param name="environment">Host environment.</param>
-    /// <param name="projectBalances">Whether this host writes the balance projection.</param>
     /// <returns>The configured Portia builder.</returns>
     public static PortiaBuilder AddAccountsApplication(
         this IServiceCollection services,
         IConfiguration configuration,
-        IHostEnvironment environment,
-        bool projectBalances
+        IHostEnvironment environment
     )
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -45,15 +43,17 @@ public static class AccountsApplication
 
         _ = configuration["Accounts:ProjectionProvider"] switch
         {
-            null or "Fitz" => application.AddAccountsFitzStorage(configuration, projectBalances),
+            null or "Fitz" => application.AddAccountsFitzStorage(configuration),
             "Postgres" => application.AddAccountsPostgresStorage(configuration.GetConnectionString("AccountsProjection")
                 ?? throw new InvalidOperationException("Configuration value 'ConnectionStrings:AccountsProjection' is required."),
-                projectBalances, configuration["Accounts:ProjectionGeneration"], configuration.GetValue<bool>("Accounts:ShareBalanceReads")),
+                generation: configuration["Accounts:ProjectionGeneration"],
+                shareBalanceReads: configuration.GetValue<bool>("Accounts:ShareBalanceReads")),
             "Cassie" when configuration["Accounts:ProjectionGeneration"] is not null =>
                 throw new InvalidOperationException("Cassie uses the repository's declared version. Clear 'Accounts:ProjectionGeneration'."),
             "Cassie" => application.AddAccountsCassieStorage(configuration.GetConnectionString("Cassie")
                 ?? throw new InvalidOperationException("Configuration value 'ConnectionStrings:Cassie' is required."),
-                tenant, projectBalances, configuration.GetValue<bool>("Accounts:ShareBalanceReads")),
+                tenant, shareBalanceReads: configuration.GetValue<bool>("Accounts:ShareBalanceReads"),
+                readOnly: configuration.GetValue<bool>("Accounts:CassieReadOnly")),
             var provider => throw new InvalidOperationException($"Unsupported Accounts projection provider '{provider}'.")
         };
 
@@ -64,12 +64,9 @@ public static class AccountsApplication
                 provider.GetRequiredService<AccountProjectionReader>(), tenant, accountId));
             _ = probes.AddReadinessCheck<StartupAccountReadiness>("reference-account");
 
-            if (projectBalances)
-            {
-                services.TryAddScoped(provider => new OpenStartupAccount(provider.GetRequiredService<IRequestBus>(),
-                    provider.GetRequiredService<WorkloadContext>(), accountId));
-                _ = application.AddBootstrap<OpenStartupAccount>($"accounts.open/{accountId}", WorkloadScope.PerTenant);
-            }
+            services.TryAddScoped(provider => new OpenStartupAccount(provider.GetRequiredService<IRequestBus>(),
+                provider.GetRequiredService<WorkloadContext>(), accountId));
+            _ = application.AddBootstrap<OpenStartupAccount>($"accounts.open/{accountId}", WorkloadScope.PerTenant);
         }
 
         return application.AddFitz(configuration.GetSection("Fitz"), fitz => fitz.DisableRequestWorkers());

@@ -15,15 +15,13 @@ public sealed class CassieProjectionReplayTests
         await using var database = await Database.OpenAsync();
         var stream = new EventStreamAddress("typed-registration", "accounts", "one");
         var pattern = EventStreamPattern.ForPattern(stream.Realm, stream.Area);
+        var identity = CheckpointIdentity.ForVersion("typed-accounts", pattern, VersionedTypedRepository.SchemaVersion);
         var account = Uuid.CreateVersion4();
         await using var app = new ApplicationFixture(builder =>
         {
-            _ = builder.Services.AddScoped(_ => new VersionedTypedRepository(database, pattern));
+            _ = builder.Services.AddScoped(_ => new VersionedTypedRepository(database, identity));
             _ = builder
-                .AddCassieProjectionStore<VersionedTypedRepository, VersionedTypedRepository>()
-                .AddProjector<TypedVersionProjector>(
-                    VersionedTypedRepository.ProjectionVersion.ComponentName,
-                    pattern,
+                .AddProjector<TypedVersionProjector, VersionedTypedRepository>(identity,
                     configure: options => options.Processing = new ProjectionRunOptions
                     {
                         MaxEventsPerPass = 1
@@ -32,16 +30,20 @@ public sealed class CassieProjectionReplayTests
         var events = app.Services.GetRequiredService<IEventStore>();
         await events.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueChanged(500), account, 1)], ct);
         var repository = app.Services.GetRequiredService<VersionedTypedRepository>();
-        var version = VersionedTypedRepository.ProjectionVersion;
 
         // Act
-        await app.RunUntilIdleAsync([], ct);
-        var result = await repository.FindAsync(account.ToGuid(), ct);
+        var activated = await app.RunProcessorUntilIdleAsync<TypedVersionProjector>(ct: ct);
+        var first = await repository.FindAsync(account.ToGuid(), ct);
+        await events.AppendAsync(stream, 1, [DomainEventSeed.Attach(new ValueChanged(625), account, 2)], ct);
+        var resumed = await app.RunProcessorUntilIdleAsync<TypedVersionProjector>(ct: ct);
+        var second = await repository.FindAsync(account.ToGuid(), ct);
 
         // Assert
-        Assert.Equal(new VersionedTypedRow(account.ToGuid(), 500), result.Value);
-        Assert.NotEqual(ProjectionCheckpoint.Start,
-            await repository.LoadCheckpointAsync(CheckpointIdentity.ForVersion(version.ComponentName, pattern, version.Version), ct));
+        Assert.Equal(new VersionedTypedRow(account.ToGuid(), 500), first.Value);
+        Assert.NotEqual(ProjectionCheckpoint.Start, activated);
+        Assert.NotEqual(activated, resumed);
+        Assert.Equal(new VersionedTypedRow(account.ToGuid(), 625), second.Value);
+        Assert.Equal(resumed, await repository.LoadCheckpointAsync(identity, ct));
     }
 
     /// <summary>A newer commit cannot make an older model appear caught up to the source.</summary>
@@ -53,23 +55,21 @@ public sealed class CassieProjectionReplayTests
         await using var database = await Database.OpenAsync();
         var stream = new EventStreamAddress("snapshot", "accounts", "one");
         var pattern = EventStreamPattern.ForPattern(stream.Realm, stream.Area);
+        var identity = CheckpointIdentity.ForVersion("typed-accounts", pattern, VersionedTypedRepository.SchemaVersion);
         var account = Uuid.CreateVersion4();
         var events = new InMemoryEventStore();
         await events.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueChanged(500), account, 1)], ct);
         var replaced = new InMemoryEventStore();
         await replaced.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueChanged(900), account, 1)], ct);
-        await using var writer = new VersionedTypedRepository(database, pattern);
-        var version = VersionedTypedRepository.ProjectionVersion;
-        var identity = CheckpointIdentity.ForVersion(version.ComponentName, pattern, version.Version);
-        var projector = ProjectorDispatch<TypedVersionProjector>.Create(new TypedVersionProjector(writer), writer,
-            version.ComponentName, pattern);
+        await using var writer = new VersionedTypedRepository(database, identity);
+        var projector = ProjectorDispatch<TypedVersionProjector>.Create(new TypedVersionProjector(writer), writer, identity);
         var runner = new ProjectorRunner(events);
-        var options = new ProjectionRunOptions { Version = version.Version };
+        var options = ProjectionRunOptions.Default;
         var first = await runner.RunAsync(projector, ProjectionCheckpoint.Start, options, ct);
         var firstRecord = await events.ReadRecordAsync(stream, 0, ct);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var resume = new ManualResetEventSlim();
-        await using var reader = new VersionedTypedRepository(database, pattern, () =>
+        await using var reader = new VersionedTypedRepository(database, identity, () =>
         {
             started.TrySetResult();
 
@@ -127,17 +127,17 @@ public sealed class CassieProjectionReplayTests
         var account = Uuid.CreateVersion4();
         await events.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueChanged(500), account, 1)], ct);
         var runner = new ProjectorRunner(events);
-        await using var store = new VersionedAccountRepository(database, 1);
-        var options = new ProjectionRunOptions { Version = 1 };
+        var identity = CheckpointIdentity.ForVersion("VersionedAccounts", pattern, version: 1);
+        await using var store = new VersionedAccountRepository(database, identity);
+        var options = ProjectionRunOptions.Default;
         var projector = ProjectorDispatch<VersionedAccountProjector>.Create(
-            new VersionedAccountProjector(store), store, "VersionedAccounts", pattern);
-        var identity = CheckpointIdentity.ForVersion(projector.Name, pattern, version: 1);
+            new VersionedAccountProjector(store), store, identity);
 
         // Act
         var initial = await runner.RunAsync(projector, ProjectionCheckpoint.Start, options, ct);
-        var initialized = await store.ReadAsync(pattern, ct);
+        var initialized = await store.ReadAsync(ct);
         var firstRecord = await events.ReadRecordAsync(stream, 0, ct);
-        await using var reopened = new VersionedAccountRepository(database, 1);
+        await using var reopened = new VersionedAccountRepository(database, identity);
         var sourceStore = Assert.IsAssignableFrom<IProjectionSourceStore>(reopened);
         var firstProof = await sourceStore.ReadCheckpointSourceAsync(new ProjectionBatchContext(identity, initial), ct);
         await events.AppendAsync(stream, 1, [DomainEventSeed.Attach(new ValueChanged(625), account, 2)], ct);
@@ -151,7 +151,7 @@ public sealed class CassieProjectionReplayTests
         Assert.Equal(initial, persisted);
         Assert.NotEqual(initial, resumed);
         Assert.Equal(resumed, await store.LoadCheckpointAsync(identity, ct));
-        Assert.Equal(625L, (await store.ReadAsync(pattern, ct)).Value);
+        Assert.Equal(625L, (await store.ReadAsync(ct)).Value);
         Assert.NotNull(firstRecord);
         Assert.NotNull(secondRecord);
         Assert.Equal(DomainEventPosition.FromRecord(firstRecord), firstProof);
@@ -192,6 +192,6 @@ public sealed class CassieProjectionReplayTests
         Assert.Equal(500L, (await reopened.GetAsync(identity, account.ToString(), ct))?.BalanceCents);
 
         Projector Bind(AccountRepository repository) => ProjectorDispatch<AccountProjector>.Create(
-            new AccountProjector(repository), repository, identity.ComponentName, pattern);
+            new AccountProjector(repository), repository, identity);
     }
 }

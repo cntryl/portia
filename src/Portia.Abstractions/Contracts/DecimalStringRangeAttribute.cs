@@ -6,30 +6,31 @@ namespace Cntryl.Portia;
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter)]
 public sealed class DecimalStringRangeAttribute : ValidationAttribute
 {
-    readonly decimal _lower;
-    readonly decimal _upper;
+    readonly decimal? _lower;
+    readonly decimal? _upper;
 
-    /// <summary>Creates a range using exact decimal string bounds.</summary>
-    public DecimalStringRangeAttribute(string minimum, string maximum)
+    /// <summary>Creates a range with at least one exact decimal string bound. Omit a bound to leave that side open.</summary>
+    public DecimalStringRangeAttribute(string? minimum = null, string? maximum = null)
         : base("The field {0} is outside its decimal string range.")
     {
-        if (!DecimalString.TryParse(minimum, out var lower))
-            throw new ArgumentException("Expected an exact decimal string.", nameof(minimum));
+        if (minimum is null && maximum is null)
+            throw new ArgumentException("Specify at least one decimal bound.");
 
-        if (!DecimalString.TryParse(maximum, out var upper) || upper.Value < lower.Value)
-            throw new ArgumentException("Expected an exact decimal string at or above the minimum.", nameof(maximum));
+        _lower = ParseBound(minimum, nameof(minimum));
+        _upper = ParseBound(maximum, nameof(maximum));
+
+        if (_upper < _lower)
+            throw new ArgumentException("The maximum must be at or above the minimum.", nameof(maximum));
 
         Minimum = minimum;
         Maximum = maximum;
-        _lower = lower.Value;
-        _upper = upper.Value;
     }
 
-    /// <summary>Gets the lower bound of the range as declared.</summary>
-    public string Minimum { get; }
+    /// <summary>Gets the declared lower bound, or null for an open lower side.</summary>
+    public string? Minimum { get; }
 
-    /// <summary>Gets the upper bound of the range as declared.</summary>
-    public string Maximum { get; }
+    /// <summary>Gets the declared upper bound, or null for an open upper side.</summary>
+    public string? Maximum { get; }
 
     /// <summary>Whether the lower bound is excluded.</summary>
     public bool MinimumIsExclusive { get; init; }
@@ -39,6 +40,17 @@ public sealed class DecimalStringRangeAttribute : ValidationAttribute
 
     /// <inheritdoc />
     public override bool IsValid(object? value) => value is null || value is DecimalString number &&
-        (MinimumIsExclusive ? number.Value > _lower : number.Value >= _lower) &&
-        (MaximumIsExclusive ? number.Value < _upper : number.Value <= _upper);
+        (_lower is not { } lower || (MinimumIsExclusive ? number.Value > lower : number.Value >= lower)) &&
+        (_upper is not { } upper || (MaximumIsExclusive ? number.Value < upper : number.Value <= upper));
+
+    static decimal? ParseBound(string? text, string parameterName)
+    {
+        if (text is null)
+            return null;
+
+        if (!DecimalString.TryParse(text, out var bound))
+            throw new ArgumentException("Expected an exact decimal string.", parameterName);
+
+        return bound.Value;
+    }
 }

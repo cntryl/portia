@@ -405,9 +405,26 @@ jobs:
           portia_version="$(dotnet msbuild src/Portia.Abstractions/Portia.Abstractions.csproj -getProperty:PackageVersion -nologo)"
           dotnet build smoke/Portia.Structure.PackageConsumer/Api/Shop.Api.csproj \
             --configuration Release -p:PortiaSmokePackageVersion="$portia_version"
+          dotnet build smoke/Portia.Structure.PackageConsumer/Mcp/Shop.Mcp.csproj \
+            --configuration Release -p:PortiaSmokePackageVersion="$portia_version"
           dotnet build smoke/Portia.Structure.PackageConsumer/Worker/Shop.Worker.csproj \
             --configuration Release -p:PortiaSmokePackageVersion="$portia_version"
-          for role in Common Core Worker; do
+          missing_layer_log="$(mktemp)"
+          if dotnet build smoke/Portia.Structure.PackageConsumer/Api/Shop.Api.csproj \
+            --configuration Release -p:PortiaSmokePackageVersion="$portia_version" \
+            -p:PortiaOmitSharedLayer=true -warnaserror:PORTIA215 > "$missing_layer_log" 2>&1; then
+            cat "$missing_layer_log"
+            exit 1
+          fi
+          cat "$missing_layer_log"
+          grep -q 'error PORTIA215:.*Shop.Core' "$missing_layer_log"
+          for role in Api Mcp Worker; do
+            jq -e --arg version "$portia_version" '
+              [.libraries | to_entries[] | select(.key | startswith("Cntryl.Portia."))] as $portia |
+              ($portia | length) > 0 and all($portia[]; .value.type == "package" and (.key | endswith("/" + $version)))
+            ' "smoke/Portia.Structure.PackageConsumer/$role/obj/project.assets.json"
+          done
+          for role in Common Core Host Worker; do
             assets="smoke/Portia.Structure.PackageConsumer/$role/obj/project.assets.json"
             jq -e '(
               (.libraries | keys) + [.project.frameworks[] | (.frameworkReferences // {} | keys[])]

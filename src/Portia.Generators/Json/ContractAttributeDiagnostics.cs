@@ -183,6 +183,8 @@ static class ContractAttributeDiagnostics
 
             if (scalar is not INamedTypeSymbol named || !SymbolNames.Is(named, "Cntryl.Portia.DecimalString"))
                 reason = "DecimalStringRange requires a DecimalString or nullable DecimalString member.";
+            else if (args.Length == 2 && args[0].IsNull && args[1].IsNull)
+                reason = "DecimalStringRange requires at least one bound.";
         }
 
 

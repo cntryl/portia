@@ -95,10 +95,6 @@ sealed class ReactorRunner(
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
 
-        if (options.RebuildId is not null)
-            throw new ArgumentException("Reactors do not support projection rebuild generations.", nameof(options));
-
-
         var checkpoints = checkpointStore ?? reactor.Checkpoints;
         var journal = checkpoints as IOperationalReactionCheckpointStore;
         var conditional = checkpoints as IConditionalProjectionCheckpointStore;

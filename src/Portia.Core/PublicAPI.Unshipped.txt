@@ -14,3 +14,7 @@
 *REMOVED*Cntryl.Portia.ReactorRunner.RunPassAsync(Cntryl.Portia.Reactor! reactor, Cntryl.Portia.ProjectionCheckpoint checkpoint, Cntryl.Portia.ProjectionRunOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ProjectionCheckpoint>
 *REMOVED*static Cntryl.Portia.ProjectorRegistration.Create<TProjector>() -> Cntryl.Portia.ProjectorRegistration!
 *REMOVED*static Cntryl.Portia.ReactorRegistration.Create<TReactor>() -> Cntryl.Portia.ReactorRegistration!
+*REMOVED*Cntryl.Portia.ProjectionRunOptions.RebuildId.get -> string?
+*REMOVED*Cntryl.Portia.ProjectionRunOptions.RebuildId.init -> void
+*REMOVED*Cntryl.Portia.ProjectionRunOptions.Version.get -> long?
+*REMOVED*Cntryl.Portia.ProjectionRunOptions.Version.init -> void

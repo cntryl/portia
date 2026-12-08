@@ -14,8 +14,7 @@ interface IWorkloadDescriptor
     /// <summary>Checks registration-specific settings for an already selected component type.</summary>
     bool Matches(IWorkloadDescriptor other) => Kind == other.Kind;
 
-    /// <summary>Gets whether this kind of component can run a separate rebuild generation.</summary>
-    bool SupportsRebuild { get; }
+    CheckpointIdentity? ProjectionIdentity => null;
 
     /// <summary>Gets the component's <see cref="ProcessorKinds" /> value, as operators and the journal name it.</summary>
     string Kind { get; }

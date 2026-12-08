@@ -65,6 +65,32 @@ public sealed partial class ReactorScenarioTests
             requests.SendAsync(new SendWelcomeEmail(context.Trigger.UserId), context, ct);
     }
 
+    /// <summary>Invalid source history is rejected before any matching record can dispatch an effect.</summary>
+    [Fact]
+    public async Task ShouldDispatchNothingGivenCommittedRecordOutsideReactorPattern()
+    {
+        // Arrange
+        var tenant = new TenantId("team");
+        var pattern = EventStreamPattern.ForTenant("users");
+        var correct = new EventStreamAddress(tenant.Value, "users", "one");
+        var incorrect = new EventStreamAddress(tenant.Value, "other", "two");
+        var scenario = new ReactorScenario(tenant).GivenRecords(CreateRecord(correct), CreateRecord(incorrect));
+        var ct = TestContext.Current.CancellationToken;
+
+        // Act
+        var failure = await Record.ExceptionAsync(() =>
+            scenario.RunAsync<WelcomeHandler>(builder => builder.AddReactor<WelcomeHandler>("welcome", pattern), ct));
+
+        // Assert
+        var error = Assert.IsType<InvalidOperationException>(failure);
+        Assert.Contains(incorrect.ToString(), error.Message, StringComparison.Ordinal);
+        Assert.Contains(pattern.BindTenant(tenant).ToString(), error.Message, StringComparison.Ordinal);
+        Assert.Empty(scenario.SentRequests);
+
+        static DomainEventRecord CreateRecord(EventStreamAddress stream) => new(stream,
+            DomainEventSeed.Attach(new UserCreated(Uuid.CreateVersion4()), Uuid.CreateVersion4(), 1), 0, EventCursor.Start);
+    }
+
     /// <summary>Replay keeps the effect and its causal identity while recording a new dispatch attempt.</summary>
     [Fact]
     public async Task ShouldRecordDispatchIdentityGivenReplayOfCommittedEvent()

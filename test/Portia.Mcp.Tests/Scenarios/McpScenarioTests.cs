@@ -279,7 +279,7 @@ public sealed class McpScenarioTests
             .AddRequestHandler<McpRegistrationTests.ReadGreetingHandler>()
             .AddRequestHandler<McpRegistrationTests.RejectGreetingHandler>()
             .AddRequestHandler<McpRegistrationTests.ReadActorHandler>()
-            .AddMcpTool<McpRegistrationTests.ReadGreeting>(tool => tool.ReadOnly().Titled("Read greeting"))
+            .AddMcpTool<McpRegistrationTests.ReadGreeting>(tool => tool.Titled("Read greeting"))
             .AddMcpTool<McpRegistrationTests.RejectGreeting>()
             .AddMcpTool<McpRegistrationTests.ReadActor>()
             .AddMcpResource<McpRegistrationTests.ReadGreeting, string>("greetings://scenario/{name}",

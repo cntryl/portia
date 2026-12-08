@@ -9,62 +9,45 @@ port that the adapter implements.
 
 Three roles keep Core free of the provider:
 
-- **Ports (Core).** `IAccountProjectionRepository` declares what the projector writes, and
-  `IAccountReadRepository` declares what queries read.
+- **Ports (Core).** `IAccountProjectionRepository` declares what the projector writes.
+  `IAccountProjectionView` lets the reader load the balance and checkpoint evidence.
 - **Adapter (`Acme.Accounts.Adapters.Cassie`).** `Features/Accounts/Repositories/CassieAccountRepository.cs`
   derives from `CassieProjectionStore` and implements both ports. See
   [Data and store](#data-and-store).
-- **Registration.** Core's feature file registers the projector. Host composition registers
-  Cassie and the store.
+- **Registration.** Core's feature file registers the projector. The adapter's hosting
+  extension registers its concrete repository. Host composition supplies the identity,
+  connects Cassie, and selects the read and write port bindings.
 
 ```csharp
-// Core: Features/Accounts/AccountsPortiaExtensions.cs
-builder.AddProjector<AccountProjector>(
-    AccountsPortiaExtensions.ProjectorName,
-    EventStreamPattern.ForTenant("ledger"));
+var balance = CheckpointIdentity.ForVersion("AccountProjector",
+    EventStreamPattern.ForPattern(tenant.Value, "ledger"), CassieAccountRepository.SchemaVersion);
+services.AddCassieAccountRepositories(balance);
+services.AddScoped<IAccountProjectionRepository>(scope => scope.GetRequiredService<CassieAccountRepository>());
+services.AddScoped<IAccountProjectionView>(scope => scope.GetRequiredService<CassieAccountRepository>());
+services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(tenant));
 
-// Host composition
-services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(new TenantId("demo")));
 services.AddPortia()
-    .AddAccountsFeature(tenant, configuration)
+    .AddAccountsFeature(balance) // Core calls AddProjector<AccountProjector, IAccountProjectionRepository>(balance).
     .AddCassie(connectionString)
-    .AddCassieSchema("accounts", InitializeAccountsAsync)
-    .AddCassieProjectionStore<IAccountProjectionRepository, CassieAccountRepository>(
-        AccountsPortiaExtensions.ProjectorName, "accounts")
-    .AddFitz(configuration.GetSection("Fitz"))
-    .AddWorkers();
+    .AddFitz(configuration.GetSection("Fitz"));
 ```
 
-`AddCassie` registers one shared native data source and `CassieProjectionDatabase`.
-`AddCassieProjectionStore<TPort, TStore>(name, schemaName)` registers the scoped adapter behind the
-application port and as the projector's `IProjectionStore`, and ties the store to the named schema.
-The projector's registration then names no provider. For an application-owned schema, startup
-rejects missing schemas, duplicate schema registrations, and dependency cycles. A projector with no
-store registration fails host startup, and two stores may not claim one port.
+`AddCassie` registers one native data source and `CassieProjectionDatabase`. The adapter
+implements the application write port and `IProjectionStore`. Register the port as a scoped
+service. Use `RequireCassieSchema` once for each unversioned application schema the host
+requires. Startup rejects missing declarations, duplicate declarations, and dependency cycles.
+Call `AddWorkers()` in the worker host.
 
-For a versioned model, the adapter declares its name and version, so call
-`AddCassieProjectionStore<TPort, TStore>()` with no arguments. Use the adapter's schema callback and
-[versioned registration](projection-rebuild-design.md#register-the-model). There is no
-single-string overload.
+For [versioned projections](projection-rebuild-design.md#register-the-model), create the identity
+with `CheckpointIdentity.ForVersion` and pass it to the adapter and readers. The adapter
+declares its schema version, owned tables, and preparation callback. For a query host using
+read-only credentials, set `readOnly: true` on `AddCassie` and grant `SELECT` on the
+pre-provisioned model and metadata.
 
-Supply a scoped factory when the adapter needs constructor values from application composition,
-such as a bound read pattern. Register the factory before composing the store. The store
-registration reuses that scoped instance for the application port and the checkpointed batch.
-
-Keep schema registration beside store registration and exercise the projector against
-`CassieTestFixture`.
-Queries take the read port, never the concrete adapter. Forward the port to the same scoped
-instance:
-
-```csharp
-services.AddScoped<IAccountReadRepository>(
-    static services => services.GetRequiredService<CassieAccountRepository>());
-```
-
-A query port describes what its callers read. A projector's port describes what it needs to read
-or write during a batch. The adapter implements both ports. Portia injects the selected
-scoped adapter into the projector and opens and commits its batches as an `IProjectionStore`. See the
-[Accounts projection registration](../example/src/Acme.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs).
+Queries take a separate read port and use the same identity. A single adapter can implement
+both ports and a host can substitute a different adapter for either capability. Exercise
+the scoped writer against real Cassie with `CassieTestFixture`.
+[Accounts composition](../example/src/Acme.Accounts.Host/Persistence/AccountsStorage.cs)
 
 ### Choose a database per read model
 
@@ -81,16 +64,14 @@ store registration.
 RegisterReadDatabase(services, "accounts", accountsConnectionString);
 RegisterReadDatabase(services, "reporting", reportingConnectionString);
 
-services.AddScoped(sp => new CassieAccountRepository(
+services.AddScoped<IAccountProjectionRepository>(sp => new CassieAccountRepository(
     sp.GetRequiredKeyedService<CassieProjectionDatabase>("accounts")));
-services.AddScoped(sp => new CassieReportingRepository(
+services.AddScoped<IReportingProjectionRepository>(sp => new CassieReportingRepository(
     sp.GetRequiredKeyedService<CassieProjectionDatabase>("reporting")));
 
 services.AddPortia()
-    .AddCassieProjectionStore<IAccountProjectionRepository, CassieAccountRepository>(
-        AccountsPortiaExtensions.ProjectorName, "accounts")
-    .AddCassieProjectionStore<IReportingProjectionRepository, CassieReportingRepository>(
-        ReportingPortiaExtensions.ProjectorName, "reporting");
+    .AddProjector<AccountProjector, IAccountProjectionRepository>(accountIdentity)
+    .AddProjector<ReportingProjector, IReportingProjectionRepository>(reportingIdentity);
 
 static void RegisterReadDatabase(IServiceCollection services, string name, string connectionString)
 {
@@ -100,10 +81,8 @@ static void RegisterReadDatabase(IServiceCollection services, string name, strin
 }
 ```
 
-Bind each projector to its scoped adapter with `AddCassieProjectionStore`. Versioned
-adapters declare their component name and version, and the store registration supplies both
-to the provider-neutral `AddProjector` workload. Query
-handlers take the read port for the model they need. Portia initializes checkpoint metadata
+Each projector uses the adapter registered for its scoped write port. Versioned adapters
+take the worker's bound identity. Query handlers take the read port for the model they need. Portia initializes checkpoint metadata
 on first use for databases composed this way. Versioned models create their owned schema during
 rebuild. For other models, run the application schema initializer against that model's database
 before running its projector. Each projector commits within its own Cassie database.
@@ -138,8 +117,8 @@ startup with a `NotSupportedException` naming the table. To adopt the source-evi
 an older checkpoint schema, build into a fresh projection database and replay retained events.
 Hosting stops when a projector is registered under a name other than the one its store adapter passes
 to the base constructor.
-Register application-owned initialization with `AddCassieSchema` and associate each Cassie
-projector with its schema name. The initialization callback receives a scoped service provider
+Register application-owned initialization with `AddCassieSchema` and call
+`RequireCassieSchema(name)` once for each required schema. The initialization callback receives a scoped service provider
 and a cancellation token. It can run the application's migration code through the registered
 `CassieDataSource`; Portia cannot infer the SQL from a projector. List shared schema names as
 dependencies after the callback. Startup rejects missing, duplicate, or cyclic registrations
@@ -422,7 +401,6 @@ identity to preview it. Read-your-writes fences, crash/restart durability, and g
 and vector index visibility remain separate delivery gates.
 Ordinary queries read committed projection data and are eventually consistent with Fitz.
 
-For an automatically rebuilt schema, use the versioned adapter constructor and register it with
-`AddCassieProjectionStore<TPort, TStore>()`. The store registration supplies the version to the
-workload; do not set `ProjectionRunOptions.Version` yourself. The application supplies the owned
-tables and their current schema and routes queries through the versioned read callback. See [versioned rebuilds](projection-rebuild-design.md).
+For an automatically rebuilt schema, pass the same `CheckpointIdentity.ForVersion` value to
+the worker and the versioned adapter. The application declares the schema version, supplies
+the owned tables and preparation callback, and routes queries through the versioned read callback. See [versioned rebuilds](projection-rebuild-design.md).

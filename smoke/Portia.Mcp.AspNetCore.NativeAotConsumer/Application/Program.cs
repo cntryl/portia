@@ -13,7 +13,7 @@ _ = builder.Services.AddPortia()
     .RequireDependency<SmokeDependency>("native-startup")
     .AddExample("normal", new ReadGreeting("example"), use: PortiaContractUse.Input)
     .AddRequestHandler<ReadGreetingHandler>()
-    .AddMcpTool<ReadGreeting>(tool => tool.ReadOnly())
+    .AddMcpTool<ReadGreeting>()
     .AddMcpResource<ReadGreeting, string>("greetings://local/{name}",
         values => new ReadGreeting(values["name"]),
         options => { options.Authenticated(); options.AsText("text/plain", value => value); })
@@ -105,7 +105,7 @@ sealed class SmokeDependency : IStartupDependency
 [System.ComponentModel.Description("Reads an attributed greeting.")]
 [Discriminator("greetings.read")]
 [RequestRoute("public", "greetings", "message", "read")]
-sealed record ReadGreeting([property: System.ComponentModel.Description("Greeting recipient."), System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.StringLength(64, MinimumLength = 1)] string Name) : IRequest<string>, ICallable;
+sealed record ReadGreeting([property: System.ComponentModel.Description("Greeting recipient."), System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.StringLength(64, MinimumLength = 1)] string Name) : IRequest<string>, ICallable, IReadOnlyRequest;
 
 sealed class ReadGreetingHandler : IRequestHandler<ReadGreeting, string>
 {

@@ -31,10 +31,6 @@ sealed class ReactorRegistration : IWorkloadDescriptor
     bool IWorkloadDescriptor.Matches(IWorkloadDescriptor other) =>
         other is ReactorRegistration registration && _source == registration._source;
 
-    // Reaction effects are not transactional with progress, so a reactor has no separate
-    // generation to build into; a rebuild would re-fire every effect.
-    bool IWorkloadDescriptor.SupportsRebuild => false;
-
     string IWorkloadDescriptor.Kind => ProcessorKinds.Reactor;
 
     void IWorkloadDescriptor.Register(IServiceCollection services)

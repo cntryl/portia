@@ -76,11 +76,9 @@ public sealed class StartupValidationTests
     }
 
     [Theory]
-    [InlineData(0, null)]
-    [InlineData(-1, null)]
-    [InlineData(1, "")]
-    [InlineData(1, " ")]
-    public void ShouldNotMutateRegistrationsGivenInvalidProjectionOptions(int batchSize, string? rebuildId)
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void ShouldNotMutateRegistrationsGivenInvalidProjectionOptions(int batchSize)
     {
         // Arrange
         var services = new ServiceCollection();
@@ -88,7 +86,7 @@ public sealed class StartupValidationTests
         // Act
         var error = Record.Exception(() =>
             services.AddPortia().AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source,
-                o => o.Processing = new ProjectionRunOptions { MaxBatchSize = batchSize, RebuildId = rebuildId }));
+                o => o.Processing = new ProjectionRunOptions { MaxBatchSize = batchSize }));
 
         // Assert
         _ = Assert.IsAssignableFrom<ArgumentException>(error);
@@ -148,22 +146,6 @@ public sealed class StartupValidationTests
 
         // Assert
         _ = Assert.IsType<ArgumentOutOfRangeException>(error);
-        Assert.DoesNotContain(services, item => item.ServiceType == typeof(WorkloadRegistration));
-    }
-
-    [Fact]
-    public void ShouldRejectReactorGivenRebuildGeneration()
-    {
-        // Arrange
-        var services = new ServiceCollection();
-
-        // Act
-        var error = Record.Exception(() =>
-            services.AddPortia().AddReactor<FirstReactor>("first-reactor", FirstReactor.Source,
-                o => o.Processing = new ProjectionRunOptions { RebuildId = "repair" }));
-
-        // Assert
-        _ = Assert.IsAssignableFrom<ArgumentException>(error);
         Assert.DoesNotContain(services, item => item.ServiceType == typeof(WorkloadRegistration));
     }
 

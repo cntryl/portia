@@ -443,7 +443,8 @@ public sealed class WorkloadJournalAcquisitionTests
         target = new RecordingProjectionTarget();
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(events);
-        _ = services.AddSingleton<ITestProjectionRepository>(target);
+        var repository = target;
+        _ = services.AddScoped<ITestProjectionRepository>(_ => repository);
         _ = services.AddSingleton<IOperationalStore>(journal);
         _ = services.AddSingleton<IProjectionCheckpointStore>(journal.Inner);
         _ = services.AddSingleton<IOperationalReactionCheckpointStore>(journal.Inner);
@@ -567,7 +568,6 @@ public sealed class WorkloadJournalAcquisitionTests
             = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Type ComponentType => typeof(ScopedDescriptor);
-        public bool SupportsRebuild => true;
         public string Kind => ProcessorKinds.Projector;
 
         public void Bind(IServiceProvider services, WorkloadIdentity identity, string? componentName)

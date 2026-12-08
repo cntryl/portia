@@ -38,20 +38,21 @@ public sealed class Program
         builder.Services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(new TenantId("tenant-a"), new TenantId("tenant-b")));
         var portia = builder.Services.AddPortia().AddCassie(cassie)
             .AddCassieSchema("example", ExampleSchema.InitializeAsync)
+            .RequireCassieSchema("example")
             .AddFitz(new ClientConfig(fitz), options =>
                 options.DisableRequestWorkers().UseFleet(new FleetRunOptions { MembershipSelector = "lease://example/members/*" }));
 
         if (graph)
         {
-            portia.AddProjectionStore<IGraphRepository, GraphRepository>("graph");
-            portia.AddProjector<GraphProjector>("graph", GraphProjector.Source);
+            builder.Services.AddScoped<IGraphRepository, GraphRepository>();
+            portia.AddProjector<GraphProjector, IGraphRepository>(new CheckpointIdentity("graph", GraphProjector.Source));
         }
         else
         {
-            portia.AddProjectionStore<IGlobalRepository, GlobalRepository>("global");
-            portia.AddProjectionStore<ITenantRepository, TenantRepository>("tenant");
-            portia.AddProjector<GlobalProjector>("global", GlobalProjector.Source);
-            portia.AddProjector<TenantProjector>("tenant", TenantProjector.Source);
+            builder.Services.AddScoped<IGlobalRepository, GlobalRepository>();
+            builder.Services.AddScoped<ITenantRepository, TenantRepository>();
+            portia.AddProjector<GlobalProjector, IGlobalRepository>(new CheckpointIdentity("global", GlobalProjector.Source));
+            portia.AddProjector<TenantProjector, ITenantRepository>(new CheckpointIdentity("tenant", TenantProjector.Source));
         }
 
         portia.AddWorkers();

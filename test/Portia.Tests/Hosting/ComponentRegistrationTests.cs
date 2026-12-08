@@ -58,7 +58,7 @@ public sealed class ComponentRegistrationTests
     {
         // Arrange
         var services = new ServiceCollection();
-        _ = services.AddSingleton<ITestProjectionRepository>(new UnusedProjectionTarget());
+        _ = services.AddScoped<ITestProjectionRepository>(_ => new UnusedProjectionTarget());
         _ = services.AddFrameworkTests();
         _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source);
         using var provider = services.BuildServiceProvider();
@@ -80,14 +80,13 @@ public sealed class ComponentRegistrationTests
         // Arrange
         var services = new ServiceCollection();
         var builder = services.AddPortia()
-            .AddProjector<TestProjector>("projector", TestProjector.Source)
+            .AddProjector<TestProjector, ITestProjectionRepository>(new CheckpointIdentity("projector", TestProjector.Source))
             .AddReactor<TestReactor>("reactor", TestReactor.Source);
         var options = new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true };
 
         // Act
         var exception = Record.Exception(() => services.BuildServiceProvider(options));
-        using var provider = services.BuildServiceProvider();
-        var missingStores = builder.MissingProjectionStores(provider.GetRequiredService<IServiceProviderIsKeyedService>()).ToArray();
+        var binding = Record.Exception(builder.ValidateProjectorComposition);
 
         // Assert
         var failure = Assert.IsType<AggregateException>(exception);
@@ -95,7 +94,7 @@ public sealed class ComponentRegistrationTests
         Assert.Contains(errors, error =>
             error.Message.Contains(nameof(TestReactor), StringComparison.Ordinal) &&
             error.Message.Contains(nameof(RecordingAggregateRepository), StringComparison.Ordinal));
-        Assert.Equal(["projector"], missingStores);
+        Assert.Contains(nameof(ITestProjectionRepository), Assert.IsType<InvalidOperationException>(binding).Message, StringComparison.Ordinal);
     }
 
     /// <summary>A projector whose workload options are invalid is refused before it is registered.</summary>
@@ -175,7 +174,7 @@ public sealed class ComponentRegistrationTests
         await store.AppendAsync(stream, 0, [ev], TestContext.Current.CancellationToken);
         var target = new RecordingProjectionTarget();
         var services = new ServiceCollection();
-        _ = services.AddSingleton<ITestProjectionRepository>(target);
+        _ = services.AddScoped<ITestProjectionRepository>(_ => target);
         _ = services.AddFrameworkTests();
         _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source);
         using var provider = services.BuildServiceProvider();
@@ -201,7 +200,7 @@ public sealed class ComponentRegistrationTests
         // Arrange
         var services = new ServiceCollection();
         _ = services.AddSingleton(new RecordingAggregateRepository());
-        _ = services.AddSingleton<ITestProjectionRepository>(new UnusedProjectionTarget());
+        _ = services.AddScoped<ITestProjectionRepository>(_ => new UnusedProjectionTarget());
         _ = services.AddFrameworkTests();
         using var provider = services.BuildServiceProvider();
 

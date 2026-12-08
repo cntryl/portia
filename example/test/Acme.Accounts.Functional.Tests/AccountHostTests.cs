@@ -12,6 +12,7 @@ using Acme.Accounts.Common.Features.Transactions.Events;
 using Acme.Accounts.Core.Features.Transactions.Aggregates;
 using Acme.Accounts.Host.Mcp;
 using Acme.Accounts.Tests.Support;
+using Cntryl.Cassie.Connection;
 using Cntryl.Fitz;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -421,6 +422,80 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         Assert.Equal(new AccountReadModel(second, 0), Assert.Single(continuation.Rows));
         Assert.Null(continuation.NextCursor);
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+    }
+
+    /// <summary>A query host uses the replayed Cassie generation with SELECT-only credentials.</summary>
+    [Fact]
+    public async Task ShouldReadReplayedBalanceGivenCassieReadOnlyMcpHost()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        await using var test = await fixture.CreateTestAsync(AddFitzAndCassieAsync, ct);
+        await using var api = await test.StartWebHostAsync<AccountsApi>("api", CassieSettings, ct);
+        using var client = AuthenticatedClient(api, account);
+        using var opened = await OpenFundedAsync(client, account, ct);
+        _ = opened.EnsureSuccessStatusCode();
+        using var before = await client.GetAsync(Route(account), ct);
+        await using (var worker = await test.StartHostAsync<AccountsWorker>("worker", CassieSettings, ct))
+            _ = await WaitForBalanceAsync(client, account, 500, ct);
+
+        var source = api.Services.GetRequiredService<CassieProjectionDatabase>().DataSource;
+        var readerConnection = await CreateCassieReaderAsync(source, ct);
+        var settings = new PortiaHostOptions
+        {
+            Settings = new Dictionary<string, string>(CassieSettings.Settings!, StringComparer.Ordinal)
+            {
+                ["Accounts:CassieReadOnly"] = "true",
+                ["ConnectionStrings:Cassie"] = readerConnection
+            }
+        };
+
+        // Act
+        await using var host = await test.StartWebHostAsync<AccountsMcp>("read-only-mcp", settings, ct);
+        using var http = AuthenticatedClient(host, account);
+        await using var mcp = await ConnectMcpAsync(http, ct);
+        var result = await mcp.CallToolAsync("accounts.get_account", new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["tenant"] = Tenant,
+            ["account_id"] = account.ToString()
+        }, cancellationToken: ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, before.StatusCode);
+        Assert.False(result.IsError);
+        Assert.Equal(500, result.StructuredContent?.GetProperty("result").GetProperty("balance_cents").GetInt64());
+    }
+
+    static async ValueTask<string> CreateCassieReaderAsync(CassieDataSource source, CancellationToken ct)
+    {
+        var settings = new CassieConnectionStringBuilder(source.ConnectionString);
+        var role = $"accounts_reader_{Guid.NewGuid():N}";
+        var password = Guid.NewGuid().ToString("N");
+
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT table_name FROM information_schema.tables WHERE table_name LIKE 'portia_versions_%'";
+        var versions = Assert.IsType<string>(await command.ExecuteScalarAsync(ct));
+        string[] statements =
+        [
+            $"CREATE ROLE {role} LOGIN PASSWORD '{password}'",
+            $"GRANT CONNECT ON DATABASE \"{settings.Database}\" TO {role}",
+            $"GRANT USAGE ON SCHEMA public TO {role}",
+            $"GRANT SELECT ON TABLE public.portia_projection_checkpoints TO {role}",
+            $"GRANT SELECT ON TABLE public.account_ledger_balances TO {role}",
+            $"GRANT SELECT ON TABLE public.\"{versions}\" TO {role}"
+        ];
+
+        foreach (var statement in statements)
+        {
+            command.CommandText = statement;
+            _ = await command.ExecuteNonQueryAsync(ct);
+        }
+
+        settings.Username = role;
+        settings.Password = password;
+        return settings.ConnectionString;
     }
 
     /// <summary>Two callers can both post after observing the same valid advisory Cassie balance.</summary>

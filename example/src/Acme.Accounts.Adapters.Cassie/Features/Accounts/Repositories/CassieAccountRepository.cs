@@ -4,16 +4,15 @@ using System.Linq;
 namespace Acme.Accounts.Adapters.Cassie.Features.Accounts.Repositories;
 
 /// <summary>Stores the typed Accounts read model and evidence in a versioned Cassie projection.</summary>
-public sealed class CassieAccountRepository(CassieProjectionDatabase database, EventStreamPattern pattern)
-    : CassieProjectionStore(database, ProjectionVersion, [TableName], PrepareAsync, pattern),
-        ICassieVersionedProjectionStore, IAccountProjectionView, IAccountProjectionRepository
+public sealed class CassieAccountRepository(CassieProjectionDatabase database, CheckpointIdentity identity)
+    : CassieProjectionStore(database, identity, SchemaVersion, [TableName], PrepareAsync),
+        IAccountProjectionView, IAccountProjectionRepository
 {
+    /// <summary>The deployed Accounts balance schema version.</summary>
+    public const long SchemaVersion = 1;
+
     const string TableName = "account_ledger_balances";
     static readonly CassieProjectionTable<AccountProjectionEntry, Uuid> Balances = CreateTable();
-    readonly CheckpointIdentity _identity = CheckpointIdentity.ForVersion(ProjectionVersion.ComponentName, pattern, ProjectionVersion.Version);
-
-    /// <inheritdoc />
-    public static CassieProjectionVersion ProjectionVersion { get; } = new(AccountsPortiaExtensions.ProjectorName, 1);
 
     /// <inheritdoc />
     public async ValueTask<(AccountReadModel? Balance, AccountProjectionHistory? History)> GetForUpdateAsync(
@@ -80,7 +79,7 @@ public sealed class CassieAccountRepository(CassieProjectionDatabase database, E
 
     void RequireIdentity(CheckpointIdentity identity)
     {
-        if (identity != _identity)
+        if (identity != VersionedIdentity)
             throw new ArgumentException("Use the configured Accounts projection identity.", nameof(identity));
     }
 

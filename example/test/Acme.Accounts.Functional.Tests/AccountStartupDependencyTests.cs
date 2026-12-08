@@ -25,7 +25,7 @@ public sealed class AccountStartupDependencyTests
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Configuration["Accounts:Tenant"] = "startup";
         builder.Configuration["Fitz:Endpoint"] = $"ws://{unavailable.LocalEndPoint}/ws";
-        _ = builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment, projectBalances: false);
+        _ = builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment);
         await using var app = builder.Build();
         app.MapPortiaProbes(readinessPath: "/healthz");
         using var startup = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);

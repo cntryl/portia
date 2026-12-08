@@ -45,7 +45,7 @@ public sealed record OperationalTarget(
             if (Scope.Tenant is { } tenant && pattern.Realm != tenant)
                 throw new ArgumentException("The target pattern must belong to its exact tenant scope.");
 
-            return new CheckpointIdentity(Processor, pattern, RebuildId);
+            return CheckpointIdentity.FromGeneration(Processor, pattern, RebuildId);
         }
     }
 }

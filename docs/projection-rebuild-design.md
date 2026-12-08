@@ -7,19 +7,19 @@ store remains the source of truth throughout the rebuild.
 
 ## Register the model
 
-Use the same projector name, bound Fitz area or realm pattern, database, and owned table
-names across versions. Declare the version on the repository and use that declaration in
-its base constructor. Register the workload with provider-neutral `AddProjector` using the declared component name; the
-store registration supplies the version. Its preparation callback creates the schema during replay.
-The initial version also builds the model from events. Stop any old code that accesses the
-tables outside this contract before adopting it for an existing model.
+Keep the projector name, bound Fitz pattern, database, and owned table names stable
+across versions. The adapter declares its schema version and preparation callback. The
+initial version also builds the model from committed events. Retire callers that access
+the tables outside the versioned read contract before adopting it for an existing model.
 
 ```csharp
-public sealed class AccountBalances(CassieProjectionDatabase database)
-    : CassieProjectionStore(database, ProjectionVersion, ["account_balances"], CreateSchemaAsync),
-        ICassieVersionedProjectionStore
+public sealed class AccountBalances(CassieProjectionDatabase database, CheckpointIdentity identity)
+    : CassieProjectionStore(database, identity, SchemaVersion, ["account_balances"], CreateSchemaAsync),
+        IAccountBalanceRows
 {
-    public static CassieProjectionVersion ProjectionVersion { get; } = new("AccountBalances", 2);
+    public const long SchemaVersion = 2;
+
+    // IAccountBalanceRows methods use the active projection batch.
 
     static async ValueTask CreateSchemaAsync(CassieProjectionSchema schema, CancellationToken ct)
     {
@@ -34,41 +34,31 @@ public sealed class AccountBalances(CassieProjectionDatabase database)
 }
 ```
 
-For a typed projector, supply its source pattern. Portia injects the repository that owns writes and
-progress. The repository's declaration supplies the version and name. When the repository takes
-only services in its constructor, use the default scoped registration.
-
-```csharp
-portia.AddCassieProjectionStore<IAccountBalanceRows, AccountBalances>();
-portia.AddProjector<AccountBalancesProjector>(
-    AccountBalances.ProjectionVersion.ComponentName,
-    EventStreamPattern.ForPattern(tenant.Value, "ledger"));
-```
-
-The Accounts example also needs the same bound pattern for its query path. Register a scoped factory
-to supply that application value.
+Shared setup creates the automatic generation once and gives it to the adapter, worker, and readers.
 
 ```csharp
 var source = EventStreamPattern.ForPattern(tenant.Value, "ledger");
-portia.Services.AddScoped(services =>
-    new CassieAccountRepository(services.GetRequiredService<CassieProjectionDatabase>(), source));
-portia.AddCassieProjectionStore<IAccountProjectionRepository, CassieAccountRepository>();
-portia.AddProjector<AccountProjector>(
-    CassieAccountRepository.ProjectionVersion.ComponentName,
-    source);
+var balance = CheckpointIdentity.ForVersion("AccountBalances", source, AccountBalances.SchemaVersion);
+
+services.AddScoped<IAccountBalanceRows>(scope =>
+    new AccountBalances(scope.GetRequiredService<CassieProjectionDatabase>(), balance));
+portia.AddProjector<AccountBalancesProjector, IAccountBalanceRows>(balance);
 ```
+
+The worker validates the adapter's bound identity before accessing progress. A read host
+can use `AddCassie(connectionString, readOnly: true)` after the writer provisions the
+metadata. Grant the query credentials access to the metadata and model tables.
 
 Declare only tables this projector owns exclusively. One bound source owns the table set.
 Use a globally registered projector for a shared model, with tenant isolation enforced by
-application keys, predicates, and authorization. The store takes a bound read pattern and
-rejects a tenant template. A per-tenant projector that shares a table
+application keys, predicates, and authorization. The adapter takes a checkpoint identity with a bound source pattern. A per-tenant projector that shares a table
 with other tenants cannot use this table-level rebuild. For simultaneous serving models,
 register a parallel projector with its own name, tables, and checkpoint. It can use the
 same database or a separate one. [Choose a Cassie database per read model](cassie-projections.md#choose-a-database-per-read-model)
 
-Use `CurrentProjectionKey` in model writes and `GetVersionedProjectionKey(pattern)`
-when constructing query predicates. Run model queries through `ReadVersionedAsync` with
-the same bound pattern and return its result to the caller. Materialize the query result
+Use `CurrentProjectionKey` in model writes and `GetProjectionKey(VersionedIdentity)`
+in query predicates. Run model queries through `ReadVersionedAsync` and return its
+result to the caller. Materialize the query result
 inside that callback. Portia checks readiness before the query and again before returning
 its value. A read that overlaps a rebuild returns retryable `RequestError.Unavailable`,
 even if Cassie resolves the query against the replacement table during the overlap.

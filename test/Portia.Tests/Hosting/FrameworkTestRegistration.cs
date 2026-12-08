@@ -25,7 +25,12 @@ static class FrameworkTestRegistration
         _ = portia.AddRequestHandler<QueueRunnerTests.InvalidChangeValueHandler>();
         _ = portia.AddRequestAuthorizer<AuthorizedActionAuthorizer>();
         _ = portia.AddRequestAuthorizer<RecordingGuardedAndAuthorizedActionAuthorizer>();
-        _ = portia.AddRequestPipelineBehavior<ChangeValuePipelineBehavior>(10);
+        _ = AddOrderedBehavior<ChangeValuePipelineBehavior>(portia, 10);
         return portia;
+    }
+    static PortiaBuilder AddOrderedBehavior<T>(PortiaBuilder portia, int order) where T : class
+    {
+        Func<int, PortiaBuilder> register = portia.AddRequestPipelineBehavior<T>;
+        return register(order);
     }
 }

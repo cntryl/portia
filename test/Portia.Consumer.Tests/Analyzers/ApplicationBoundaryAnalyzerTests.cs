@@ -574,6 +574,13 @@ public sealed class ApplicationBoundaryAnalyzerTests
 
         // Assert
         Assert.Equal(forbidden ? 1 : 0, diagnostics.Count(item => item.Id == "PORTIA207"));
+
+        if (forbidden)
+        {
+            var registration = Assert.Single(diagnostics, item => item.Id == "PORTIA207");
+            Assert.Contains("in Core", registration.GetMessage(System.Globalization.CultureInfo.InvariantCulture),
+                StringComparison.Ordinal);
+        }
     }
 
     [Fact]

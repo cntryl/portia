@@ -67,12 +67,15 @@ without recording another opening. [Aggregate decisions](aggregates.md) · [Acco
 2. Apply committed facts in a deterministic projector. Store its changes and source checkpoint in
    the same backend transaction. Include the component, tenant and pattern, and rebuild generation
    when selecting the stored model and checkpoint. [Account projector] · [Projectors and reactors](projectors-and-reactors.md)
-3. When the caller needs advisory freshness, expose a read method on the repository that measures
-   the whole projection from the checkpoint captured with the model. Share the configured
-   `CheckpointIdentity` with the worker setup. Let application
-   policy decide how to use `CaughtUp`, `Behind`, and `Unknown`. [Advisory reads](projectors-and-reactors.md#observe-freshness-for-an-advisory-read)
-4. Test two facts in source order, the projected value, and the checkpoint. For a lifecycle change,
-   verify that a worker starting late or restarting catches up from committed progress.
+3. Declare the checkpoint identity in shared setup and pass it to the reader and to the Core
+   feature's `AddProjector<TProjector, TWritePort>(identity)` registration. Register the concrete
+   scoped repository in the Adapter's hosting extension. Choose the read and write port
+   bindings independently in shared setup. Let query policy
+   decide how to use `CaughtUp`, `Behind`, and `Unknown`. [Accounts storage]
+4. Register the test write port with ordinary scoped DI and assert the projected value and
+   committed checkpoint through `ProjectorScenario`. Use the request bus and processor waits
+   to test a restart. Verify a manual candidate against live reads before cutover. Exercise
+   `CheckpointIdentity.ForVersion` against real Cassie so the test observes activation after replay.
    [Account feature tests] · [Accounts host tests]
 5. Give a quoted query latency or catch-up rate only after measuring a representative workload.
    Include the backend, event and tenant counts, batch settings, and projection freshness with
@@ -156,7 +159,9 @@ all have legitimate reasons to inspect event types.
    processing result means work remains incomplete and the processor cannot advance.
 5. Write the race first. Let the preflight pass with a caught-up observation, let another operation
    consume the resource, and replay the original trigger. Assert one durable refusal, one terminal parent decision,
-   and no completion without the required positive outcome. [Validation authority] ·
+   and no completion without the required positive outcome. Lose a participant reply and replay while
+   the parent write is unavailable. Verify that the order stays pending and processor progress
+   remains at its last committed checkpoint. [Validation authority] ·
    [Executable reservation race]
 
 ## Run startup business logic
@@ -197,3 +202,4 @@ and the conditions that produced it.
 [Executable reservation race]: ../test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs
 [Projection preflight]: ../example/src/Acme.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs
 [Ledger race]: ../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs
+[Accounts storage]: ../example/src/Acme.Accounts.Host/Persistence/AccountsStorage.cs

@@ -4,7 +4,7 @@ using Acme.Accounts.Host.Worker;
 using Microsoft.Extensions.Logging;
 
 var builder = Host.CreateApplicationBuilder(args);
-_ = builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment, projectBalances: true).AddWorkers();
+_ = builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment).AddWorkers();
 builder.Services.AddAccountsTelemetry("portia.accounts.worker");
 
 using var host = builder.Build();

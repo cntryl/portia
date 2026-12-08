@@ -21,7 +21,7 @@ Tool declarations can also be shared by multiple hosts that expose the same cata
 return services.AddPortia()
     .AddRequestHandler<GetAccountHandler>()
     .AddRequestHandler<DepositAccountHandler>()
-    .AddMcpTool<GetAccount>(tool => tool.ReadOnly())
+    .AddMcpTool<GetAccount>(tool => tool.Authenticated())
     .AddMcpTool<DepositAccount>(tool => tool
         .DescribedAs("Deposits funds into an account.")
         .Destructive());
@@ -62,7 +62,9 @@ the interface; they do not define authorization, validation, side effects, or ex
 failures. Document those on the request and its handler, and keep guards and authorizers responsible
 for enforcing policy. Use `DescribedAs(...)` to override the generated request summary when needed.
 
-Presentation metadata can be refined without changing the domain request:
+Portia derives the read-only tool hint from `IReadOnlyRequest`. A destructive hint on a
+read-only request fails during tool registration. Hosts select tools and their visibility
+explicitly. Presentation options can supply other annotations.
 
 ```csharp
 .AddMcpTool<DepositAccount>(tool => tool
@@ -81,7 +83,7 @@ Portia never automatically retries commands, including tools marked `Idempotent(
 A tool is listed and callable only for callers its visibility allows. Choose one on the declaration:
 
 ```csharp
-.AddMcpTool<GetAccount>(tool => tool.ReadOnly().VisibleTo<AccountToolPolicy>())
+.AddMcpTool<GetAccount>(tool => tool.VisibleTo<AccountToolPolicy>())
 .AddMcpTool<GetStatus>(tool => tool.Public())
 ```
 

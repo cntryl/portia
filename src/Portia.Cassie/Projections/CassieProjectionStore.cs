@@ -142,6 +142,7 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
         CancellationToken ct = default
     )
     {
+        EnsureBoundIdentity(identity);
         var key = GetProjectionKey(identity);
         await using var read = await OpenReadCoreAsync(ct).ConfigureAwait(false);
         await using var command =
@@ -167,6 +168,8 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
     {
         ArgumentNullException.ThrowIfNull(context);
         ObjectDisposedException.ThrowIf(_disposed, this);
+        EnsureBoundIdentity(context.Identity);
+        _database.RequireWritable();
         var key = GetProjectionKey(context.Identity);
 
         if (_version is not null && _versionState?.Identity != context.Identity)
@@ -273,16 +276,21 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
         ? session
         : throw new NotSupportedException("Write through this repository only while its projection batch is open.");
 
-    // Queries derive their keys from this repository's projector name, so a projector registered under
-    // any other name would write rows no query reads; hosting checks this before workloads start.
-    void IProjectorBoundStore.EnsureServes(string componentName)
+    void IProjectorBoundStore.EnsureServes(CheckpointIdentity identity) => EnsureBoundIdentity(identity);
+
+    void EnsureBoundIdentity(CheckpointIdentity identity)
     {
-        if (!string.Equals(componentName, _componentName, StringComparison.Ordinal))
+        if (identity.ComponentName != _componentName)
+            throw new InvalidOperationException($"Repository '{GetType().Name}' serves projector '{_componentName}' but was given workload '{identity.ComponentName}'.");
+
+        if (_boundProjection is { } bound)
         {
-            throw new InvalidOperationException(
-                $"Repository '{GetType().FullName}' serves projector '{_componentName}' but was given workload "
-                + $"'{componentName}'. Register the projector under the name this repository is "
-                + "constructed with, so its query-side reads find the data it writes.");
+            var configured = identity.Pattern.IsTenantTemplate
+                ? identity.BindTenant(new TenantId(bound.Pattern.Realm))
+                : identity;
+
+            if (configured != bound)
+                throw new InvalidOperationException($"Cassie repository '{GetType().Name}' is bound to '{bound}', but the projector uses '{configured}'.");
         }
     }
 
@@ -296,7 +304,7 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
                 nameof(identity));
         }
 
-        if (_readPattern is not null && _readPattern != identity.Pattern)
+        if (_boundProjection is { } bound && bound.Pattern != identity.Pattern)
             throw new ArgumentException("Use the stream pattern bound to this repository.", nameof(identity));
     }
 

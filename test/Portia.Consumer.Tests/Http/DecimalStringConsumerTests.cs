@@ -5,6 +5,53 @@ namespace Cntryl.Portia.Consumer;
 public sealed class DecimalStringConsumerTests
 {
     [Theory]
+    [InlineData("minimum: \"0\"", "minimum", "maximum", "79228162514264337593543950335", "-0.0000000000000000000000000001")]
+    [InlineData("maximum: \"0\"", "maximum", "minimum", "-79228162514264337593543950335", "0.0000000000000000000000000001")]
+    public async Task ShouldValidateAndDescribeGivenOneSidedDecimalRange(
+        string bound,
+        string present,
+        string absent,
+        string valid,
+        string invalid
+    )
+    {
+        // Arrange
+        var assembly = HttpConsumerScenario.Compile(
+            $$"""
+            public sealed record Binding([property: DecimalStringRange({{bound}})] DecimalString Amount)
+                : IRequest<string>, ICallable;
+            """,
+            "request.Amount.ToString()",
+            "app.MapPortiaPost<Binding, string>(\"/quotes\"); app.MapPortiaOpenApi();");
+
+        // Act
+        var (status, document) = await HttpConsumerScenario.RunAsync(assembly, "/openapi/v1.json");
+        var (validStatus, _) = await HttpConsumerScenario.RunAsync(assembly, "/quotes", $$"""{"amount":"{{valid}}"}""");
+        var (invalidStatus, _) = await HttpConsumerScenario.RunAsync(assembly, "/quotes", $$"""{"amount":"{{invalid}}"}""");
+
+        // Assert
+        Assert.Equal(200, status);
+        Assert.Equal(200, validStatus);
+        Assert.Equal(400, invalidStatus);
+        using var openApi = JsonDocument.Parse(document);
+        var root = openApi.RootElement;
+        var schema = root.GetProperty("paths").GetProperty("/quotes").GetProperty("post")
+            .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema");
+
+        if (schema.TryGetProperty("$ref", out var reference))
+        {
+            schema = root.GetProperty("components").GetProperty("schemas")
+                .GetProperty(reference.GetString()!.Split('/')[^1]);
+        }
+
+        var range = schema.GetProperty("properties").GetProperty("amount").GetProperty("x-range");
+        Assert.Equal("0", range.GetProperty(present).GetString());
+        Assert.False(range.GetProperty(present + "IsExclusive").GetBoolean());
+        Assert.False(range.TryGetProperty(absent, out _));
+        Assert.False(range.TryGetProperty(absent + "IsExclusive", out _));
+    }
+
+    [Theory]
     [InlineData("/quotes/1.25?maximum=2.125", 200)]
     [InlineData("/quotes/1.25?maximum=1.25", 200)]
     [InlineData("/quotes/1?maximum=1", 400)]

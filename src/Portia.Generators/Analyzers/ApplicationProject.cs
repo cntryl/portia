@@ -96,6 +96,10 @@ sealed class ApplicationProject(
             : [];
     }
 
+    public bool IsAdapterHostingFile(string[] path) =>
+        Role == "Adapter" && path.Length == 2 && path[0] == "Hosting"
+        && path[1].EndsWith("HostingExtensions.cs", StringComparison.Ordinal);
+
     public static bool DerivesFrom(INamedTypeSymbol symbol, string name)
     {
         for (var current = symbol.BaseType; current is not null; current = current.BaseType)

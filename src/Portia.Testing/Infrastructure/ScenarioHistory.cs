@@ -2,15 +2,15 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Cntryl.Portia.Testing;
 
-// Events are delivered in the order supplied. The processor's pattern supplies the realm and
-// area, and the named resource or aggregate identity selects the stream within that pattern.
+// Committed records carry their stream address. Synthetic events take their address from the
+// processor pattern and the resource or aggregate selected by the caller.
 sealed class ScenarioHistory
 {
     readonly TenantId? _tenant;
     readonly Uuid _defaultAggregate = Uuid.CreateVersion4();
     readonly Dictionary<string, Uuid> _resources = [];
     readonly Dictionary<Uuid, ulong> _versions = [];
-    readonly List<(DomainEvent Event, string? Resource)> _events = [];
+    readonly List<(DomainEvent Event, string? Resource, EventStreamAddress? Stream)> _events = [];
     int _started;
 
     public ScenarioHistory(TenantId? tenant = null)
@@ -48,6 +48,20 @@ sealed class ScenarioHistory
         AddCore(aggregateId, resource, events);
     }
 
+    public void AddRecords(DomainEventRecord[] records)
+    {
+        ArgumentNullException.ThrowIfNull(records);
+
+        foreach (var record in records)
+        {
+            ArgumentNullException.ThrowIfNull(record);
+            ArgumentNullException.ThrowIfNull(record.Stream);
+            ArgumentNullException.ThrowIfNull(record.Event);
+            RememberVersion(record.Event.Metadata);
+            _events.Add((record.Event, null, record.Stream));
+        }
+    }
+
     void AddCore(Uuid aggregateId, string? resource, DomainEvent[] events, bool requireMatchingHistory = false)
     {
         ArgumentNullException.ThrowIfNull(events);
@@ -65,7 +79,7 @@ sealed class ScenarioHistory
                         nameof(events));
                 }
 
-                _versions[metadata.AggregateId] = Math.Max(_versions.GetValueOrDefault(metadata.AggregateId), metadata.AggregateVersion);
+                RememberVersion(metadata);
             }
             else
             {
@@ -74,9 +88,12 @@ sealed class ScenarioHistory
                 _versions[aggregateId] = version;
             }
 
-            _events.Add((ev, resource));
+            _events.Add((ev, resource, null));
         }
     }
+
+    void RememberVersion(DomainEventMetadata metadata) =>
+        _versions[metadata.AggregateId] = Math.Max(_versions.GetValueOrDefault(metadata.AggregateId), metadata.AggregateVersion);
 
     public WorkloadIdentity Workload(string name) => new(name,
         _tenant ?? throw new InvalidOperationException($"Processor '{name}' requires an explicit tenant for this scenario."));
@@ -99,19 +116,25 @@ sealed class ScenarioHistory
 
     public async ValueTask SeedAsync(InMemoryEventStore store, EventStreamPattern pattern, CancellationToken ct)
     {
-        Dictionary<EventStreamAddress, ulong> positions = [];
-
-        foreach (var (ev, resource) in _events)
+        ct.ThrowIfCancellationRequested();
+        var history = _events.Select(entry =>
         {
-            if (resource is not null && pattern.Resource is not null
-                                     && !string.Equals(resource, pattern.Resource, StringComparison.Ordinal))
+            var stream = entry.Stream ?? new EventStreamAddress(pattern.Realm, pattern.Area ?? "scenario",
+                entry.Resource ?? pattern.Resource ?? entry.Event.Metadata.AggregateId.ToString());
+
+            if (!InMemoryEventStore.Matches(stream, pattern))
             {
                 throw new InvalidOperationException(
-                    $"Events were given on stream resource '{resource}', which the pattern '{pattern}' never delivers.");
+                    $"Events were given on stream resource '{stream.Resource}' at '{stream}', which the pattern '{pattern}' never delivers.");
             }
 
-            var stream = new EventStreamAddress(pattern.Realm, pattern.Area ?? "scenario",
-                resource ?? pattern.Resource ?? ev.Metadata.AggregateId.ToString());
+            return (entry.Event, Stream: stream);
+        }).ToArray();
+
+        Dictionary<EventStreamAddress, ulong> positions = [];
+
+        foreach (var (ev, stream) in history)
+        {
             var position = positions.GetValueOrDefault(stream);
             await store.AppendAsync(stream, position, [ev], ct).ConfigureAwait(false);
             positions[stream] = position + 1;

@@ -137,13 +137,13 @@ authority, generated topology, and cross-surface MCP calls.
 
 `OperationalJourneyIntegrationTests` uses real Fitz effects, restarts the owning worker while blocked,
 approves and verifies recovery, checks independent workload progress, and projects committed effects
-into Cassie. Run it with the normal Fitz and Cassie integration environment.
+into Cassie. Run it with the [Fitz and Cassie integration environment](../CONTRIBUTING.md#provider-and-host-tests).
 
 ```shell
-dotnet test --project test/Portia.Tests/Portia.Tests.csproj -c Release --filter-trait "Category=DurabilityIntegration"
+dotnet test --project test/Portia.Tests -c Release --filter-class '*OperationalJourneyIntegrationTests'
 ```
 
-The durability test owns an isolated Fitz container and named persistent volume, uses an executable
+The `DurabilityIntegration` group owns an isolated Fitz container and named persistent volume, uses an executable
 test worker to reach controlled interruption points, kills that process, recreates the broker, and
 asserts preserved failures, interrupted attempts, source identities, effect deduplication, and progress.
 It requires Docker and cleans up its own resources. The ordinary tmpfs Fitz fixture and memory Cassie

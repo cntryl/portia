@@ -12,7 +12,7 @@ public abstract partial class CassieProjectionStore
     {
         ArgumentNullException.ThrowIfNull(table);
         ArgumentNullException.ThrowIfNull(options);
-        return ReadVersionedResultAsync(RequireReadPattern(), (read, token) =>
+        return ReadVersionedResultAsync((read, token) =>
             ReadPageAsync(read, table, read.VersionedIdentity!, options, token), ct);
     }
 

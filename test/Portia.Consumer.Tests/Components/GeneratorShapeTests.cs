@@ -102,7 +102,7 @@ public sealed class GeneratorShapeTests
     }
 
     [Fact]
-    public void ShouldReportUnsupportedCallSiteGivenBehaviorRegistrationMethodGroupWhenGenerating()
+    public void ShouldGenerateDeclaredBehaviorGivenRegistrationMethodGroup()
     {
         // Arrange
         const string source = """
@@ -129,11 +129,9 @@ public sealed class GeneratorShapeTests
         var diagnostics = GeneratorCompilation.Diagnostics(source, new RegistrationCallInterceptorGenerator());
 
         // Assert
-        var diagnostic = Assert.Single(diagnostics, candidate => candidate.Id == "PORTIA019");
-        Assert.Contains("ordinary call or feature-local extension method",
-            diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        Assert.DoesNotContain("reflection", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture),
-            StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(diagnostics, candidate => candidate.Id == "PORTIA019");
+        var generated = GeneratorCompilation.GeneratedSource(source, new RegistrationCallInterceptorGenerator());
+        Assert.Contains("registration.AddRequestBehavior<global::Request, global::Handler>()", generated, StringComparison.Ordinal);
     }
 
     [Fact]

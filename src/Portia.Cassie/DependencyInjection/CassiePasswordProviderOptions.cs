@@ -16,4 +16,6 @@ public sealed class CassiePasswordProviderOptions
 
     /// <summary>Gets the transaction durability declaration for projection writes.</summary>
     public CassieProjectionWritePolicy WritePolicy { get; init; } = CassieProjectionWritePolicy.CassieDefault;
+    /// <summary>Gets whether startup verifies pre-provisioned metadata without writes.</summary>
+    public bool ReadOnly { get; init; }
 }

@@ -164,7 +164,7 @@ public sealed class FitzBalanceVerificationTests
             var configuration = new ConfigurationBuilder()
                 .AddInMemoryCollection(new Dictionary<string, string?> { ["Accounts:ShareBalanceReads"] = shareSnapshots.ToString() })
                 .Build();
-            _ = services.AddPortia().AddAccountsFitzStorage(configuration, projectBalances: false);
+            _ = services.AddPortia().AddAccountsFitzStorage(configuration);
             _services = services.BuildServiceProvider();
         }
 

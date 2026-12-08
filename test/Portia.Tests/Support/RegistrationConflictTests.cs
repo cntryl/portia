@@ -384,75 +384,58 @@ public sealed class RegistrationConflictTests
         Assert.DoesNotContain(services, item => item.ServiceType == typeof(WorkloadRegistration));
     }
 
-    /// <summary>Repeated composition with the same store registration is idempotent.</summary>
+    /// <summary>Repeated declarations of the same projector create one workload.</summary>
     [Fact]
     public void ShouldAcceptRegistrationGivenRepeatedTypedProjector()
     {
         // Arrange
         var services = new ServiceCollection();
-        var builder = services.AddPortia();
-        var pattern = EventStreamPattern.ForPattern("test", "repeated");
-        _ = builder.AddProjectionStore<IProjectionStore, InMemoryProjectionStore>("repeated")
-            .AddProjector<RepeatedProjector>("repeated", pattern);
+        var identity = new CheckpointIdentity("repeated", EventStreamPattern.ForPattern("test", "repeated"));
+        var builder = services.AddPortia().AddProjector<RepeatedProjector, IProjectionStore>(identity);
+        _ = services.AddScoped<IProjectionStore, InMemoryProjectionStore>();
 
         // Act
-        var error = Record.Exception(() =>
-            builder.AddProjectionStore<IProjectionStore, InMemoryProjectionStore>("repeated")
-                .AddProjector<RepeatedProjector>("repeated", pattern));
+        var error = Record.Exception(() => builder.AddProjector<RepeatedProjector, IProjectionStore>(identity));
 
         // Assert
         Assert.Null(error);
         _ = Assert.Single(services, item => item.ServiceType == typeof(WorkloadRegistration));
     }
 
-    /// <summary>Changing the bound store contract conflicts even for the same projector.</summary>
+    /// <summary>A projector cannot be redeclared with a different durable identity.</summary>
     [Fact]
-    public void ShouldRejectRegistrationGivenDifferentStoreType()
+    public void ShouldRejectRegistrationGivenDifferentProjectionIdentity()
     {
         // Arrange
-        var builder = new ServiceCollection().AddPortia();
         var pattern = EventStreamPattern.ForPattern("test", "repeated");
-        _ = builder.AddProjectionStore<IProjectionStore, InMemoryProjectionStore>("repeated")
-            .AddProjector<RepeatedProjector>("repeated", pattern);
+        var builder = new ServiceCollection().AddPortia()
+            .AddProjector<RepeatedProjector, IProjectionStore>(new CheckpointIdentity("repeated", pattern));
 
         // Act
-        var error = Record.Exception(() =>
-            builder.AddProjectionStore<IProjectionStore, AlternativeProjectionStore>("repeated"));
-
-        // Assert
-        Assert.Contains("already has a projection store registration",
-            Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
-    }
-
-    /// <summary>A projector name cannot be bound to a different source.</summary>
-    [Fact]
-    public void ShouldRejectRegistrationGivenDifferentStoreKey()
-    {
-        // Arrange
-        var builder = new ServiceCollection().AddPortia();
-        var pattern = EventStreamPattern.ForPattern("test", "repeated");
-        _ = builder.AddProjectionStore<IProjectionStore, InMemoryProjectionStore>("repeated")
-            .AddProjector<RepeatedProjector>("repeated", pattern);
-
-        // Act
-        var error = Record.Exception(() =>
-            builder.AddProjector<RepeatedProjector>(
-                "repeated", EventStreamPattern.ForPattern("test", "different")));
+        var error = Record.Exception(() => builder.AddProjector<RepeatedProjector, IProjectionStore>(
+            new CheckpointIdentity("repeated", pattern, "candidate")));
 
         // Assert
         Assert.Contains("Conflicting workload registration",
             Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
     }
 
-    /// <summary>A typed projector whose store name was never registered fails at host start, naming it.</summary>
-    [Fact]
-    public async Task ShouldRejectStartupGivenTypedProjectorWithoutStoreRegistration()
+    /// <summary>Composition requires one unkeyed scoped writer.</summary>
+    [Theory]
+    [InlineData(0, ServiceLifetime.Scoped)]
+    [InlineData(2, ServiceLifetime.Scoped)]
+    [InlineData(1, ServiceLifetime.Transient)]
+    [InlineData(1, ServiceLifetime.Singleton)]
+    public async Task ShouldRejectStartupGivenInvalidWritePortBinding(int count, ServiceLifetime lifetime)
     {
         // Arrange
         var builder = Host.CreateApplicationBuilder();
-        _ = builder.Services.AddPortia()
-            .AddProjectionStore<IProjectionStore, InMemoryProjectionStore>("balance")
-            .AddProjector<RepeatedProjector>("balances", EventStreamPattern.ForPattern("test", "repeated"));
+        _ = builder.Services.AddPortia().AddProjector<RepeatedProjector, IProjectionStore>(
+            new CheckpointIdentity("balances", EventStreamPattern.ForPattern("test", "repeated")));
+
+        for (var i = 0; i < count; i++)
+            builder.Services.Add(ServiceDescriptor.Describe(typeof(IProjectionStore), typeof(InMemoryProjectionStore), lifetime));
+
         using var host = builder.Build();
 
         // Act
@@ -461,19 +444,20 @@ public sealed class RegistrationConflictTests
         // Assert
         var failure = Assert.IsType<InvalidOperationException>(error);
         Assert.Contains("'balances'", failure.Message, StringComparison.Ordinal);
-        Assert.Contains("AddProjectionStore", failure.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(IProjectionStore), failure.Message, StringComparison.Ordinal);
+        Assert.Contains("exactly one unkeyed scoped service", failure.Message, StringComparison.Ordinal);
     }
 
-    /// <summary>A projector type the application also registered itself fails at host start instead of being replaced.</summary>
+    /// <summary>Composition rejects an extra projector registration.</summary>
     [Fact]
     public async Task ShouldRejectStartupGivenProjectorRegisteredOutsideAddProjector()
     {
         // Arrange
         var builder = Host.CreateApplicationBuilder();
         _ = builder.Services.AddScoped(_ => new RepeatedProjector(new InMemoryProjectionStore()));
-        _ = builder.Services.AddPortia()
-            .AddProjectionStore<IProjectionStore, InMemoryProjectionStore>("repeated")
-            .AddProjector<RepeatedProjector>("repeated", EventStreamPattern.ForPattern("test", "repeated"));
+        _ = builder.Services.AddScoped<IProjectionStore, InMemoryProjectionStore>();
+        _ = builder.Services.AddPortia().AddProjector<RepeatedProjector, IProjectionStore>(
+            new CheckpointIdentity("repeated", EventStreamPattern.ForPattern("test", "repeated")));
         using var host = builder.Build();
 
         // Act
@@ -485,15 +469,15 @@ public sealed class RegistrationConflictTests
         Assert.Contains("AddProjector", failure.Message, StringComparison.Ordinal);
     }
 
-    /// <summary>A projector with no constructor parameter for its store fails at host start, naming the port.</summary>
+    /// <summary>The projector must take the write port it declares.</summary>
     [Fact]
-    public async Task ShouldRejectStartupGivenProjectorWithoutStoreParameter()
+    public async Task ShouldRejectStartupGivenProjectorWithoutWritePortParameter()
     {
         // Arrange
         var builder = Host.CreateApplicationBuilder();
-        _ = builder.Services.AddPortia()
-            .AddProjectionStore<IStorelessProjection, StorelessProjectionStore>("storeless")
-            .AddProjector<StorelessProjector>("storeless", EventStreamPattern.ForPattern("test", "repeated"));
+        _ = builder.Services.AddScoped<IStorelessProjection, StorelessProjectionStore>();
+        _ = builder.Services.AddPortia().AddProjector<StorelessProjector, IStorelessProjection>(
+            new CheckpointIdentity("storeless", EventStreamPattern.ForPattern("test", "repeated")));
         using var host = builder.Build();
 
         // Act
@@ -505,81 +489,63 @@ public sealed class RegistrationConflictTests
         Assert.Contains(nameof(IStorelessProjection), failure.Message, StringComparison.Ordinal);
     }
 
-    /// <summary>Activating a projector that cannot take its store names the port, even outside a started host.</summary>
+    /// <summary>A scoped factory must produce a projection store before history is processed.</summary>
     [Fact]
-    public async Task ShouldNamePortGivenScenarioProjectorWithoutStoreParameter()
+    public async Task ShouldRejectScenarioGivenWritePortFactoryReturningNonStore()
     {
         // Arrange
         var scenario = new ProjectorScenario().Given(new RepeatedEvent());
+        var separate = new SeparateBalance();
+        var identity = new CheckpointIdentity("balance", EventStreamPattern.ForPattern("test", "balances"));
 
         // Act
-        var error = await Record.ExceptionAsync(() => scenario.RunAsync<StorelessProjector>(builder =>
-            builder.AddProjectionStore<IStorelessProjection, StorelessProjectionStore>("storeless")
-                .AddProjector<StorelessProjector>("storeless", EventStreamPattern.ForPattern("test", "repeated")),
-            TestContext.Current.CancellationToken));
+        var error = await Record.ExceptionAsync(() => scenario.RunAsync<BalanceProjector>(builder =>
+        {
+            _ = builder.Services.AddScoped<IBalanceProjection>(_ => separate);
+            _ = builder.Services.AddScoped<IOpeningBalance, OpeningBalance>();
+            _ = builder.AddProjector<BalanceProjector, IBalanceProjection>(identity);
+        }, TestContext.Current.CancellationToken));
 
         // Assert
         var failure = Assert.IsType<InvalidOperationException>(error);
-        Assert.Contains("'storeless'", failure.Message, StringComparison.Ordinal);
-        Assert.Contains(nameof(IStorelessProjection), failure.Message, StringComparison.Ordinal);
+        Assert.Contains("'balance'", failure.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(IBalanceProjection), failure.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(IProjectionStore), failure.Message, StringComparison.Ordinal);
+        Assert.Equal(0, separate.Balance);
     }
 
     interface IStorelessProjection;
 
     sealed class StorelessProjectionStore : InMemoryProjectionStore, IStorelessProjection;
 
-    /// <summary>The named store receives writes and commits progress even when it implements another dependency.</summary>
+    /// <summary>Projection updates and the checkpoint use the same scoped store.</summary>
     [Fact]
-    public async Task ShouldBindNamedStoreToDeclaredPortGivenAnotherMatchingDependency()
+    public async Task ShouldCommitThroughScopedWritePortGivenAnotherMatchingDependency()
     {
         // Arrange
-        const string name = "balance";
-        var source = EventStreamPattern.ForPattern("test", "balances");
-        var store = new BalanceProjectionStore();
-        var otherBalance = new SeparateBalance();
-        var opening = new OpeningBalance();
+        var identity = new CheckpointIdentity("balance", EventStreamPattern.ForPattern("test", "balances"));
+        BalanceProjectionStore? store = null;
         var scenario = new ProjectorScenario().Given(new RepeatedEvent());
         var ct = TestContext.Current.CancellationToken;
+        var resolutions = 0;
 
         // Act
         await scenario.RunAsync<BalanceProjector>(builder =>
         {
-            _ = builder.Services.AddSingleton<IOpeningBalance>(opening);
-            _ = builder.Services.AddSingleton(store);
-            _ = builder.AddProjectionStore<IBalanceProjection, BalanceProjectionStore>(name)
-                .AddProjector<BalanceProjector>(name, source);
-            _ = builder.Services.AddSingleton<IBalanceProjection>(otherBalance);
+            _ = builder.Services.AddScoped<IOpeningBalance, OpeningBalance>();
+            _ = builder.Services.AddScoped<IBalanceProjection>(_ =>
+            {
+                resolutions++;
+                return store = new BalanceProjectionStore();
+            });
+            _ = builder.AddProjector<BalanceProjector, IBalanceProjection>(identity);
         }, ct);
 
         // Assert
-        Assert.Equal(12, store.Balance);
-        Assert.Equal(0, otherBalance.Balance);
-        Assert.NotEqual(ProjectionCheckpoint.Start,
-            await store.LoadCheckpointAsync(new CheckpointIdentity(name, source), ct));
+        Assert.Equal(1, resolutions);
+        Assert.Equal(12, store!.Balance);
+        Assert.NotEqual(ProjectionCheckpoint.Start, await store.LoadCheckpointAsync(identity, ct));
     }
-
-    /// <summary>
-    ///     Two projection stores cannot share one application port: plain injection of the port would
-    ///     silently resolve whichever store registered last.
-    /// </summary>
-    [Fact]
-    public void ShouldRejectRegistrationGivenTwoStoresClaimingOnePort()
-    {
-        // Arrange
-        var builder = new ServiceCollection().AddPortia();
-        _ = builder.AddProjectionStore<IProjectionStore, InMemoryProjectionStore>("balances-v1");
-
-        // Act
-        var error = Record.Exception(() =>
-            builder.AddProjectionStore<IProjectionStore, AlternativeProjectionStore>("balances-v2"));
-
-        // Assert
-        var failure = Assert.IsType<InvalidOperationException>(error);
-        Assert.Contains("'balances-v1'", failure.Message, StringComparison.Ordinal);
-        Assert.Contains(nameof(IProjectionStore), failure.Message, StringComparison.Ordinal);
-    }
-
-    sealed class AlternativeProjectionStore : InMemoryProjectionStore;
 
     static RequestTransportRegistration Transport(
         string operation = "execute",

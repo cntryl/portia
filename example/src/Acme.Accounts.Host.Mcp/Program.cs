@@ -8,8 +8,8 @@ using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddAccountsAuthentication(builder.Environment);
 builder.Services.AddAccountsTelemetry("portia.accounts.mcp");
-_ = builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment, projectBalances: false)
-    .AddMcpTool<GetAccount>(tool => tool.ReadOnly().Authenticated())
+_ = builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment)
+    .AddMcpTool<GetAccount>(tool => tool.Authenticated())
     .AddMcpHttp();
 
 await using var app = builder.Build();

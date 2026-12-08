@@ -106,7 +106,7 @@ public sealed partial class OperationalJourneyIntegrationTests(FitzBrokerFixture
         var identity = new CheckpointIdentity("AccountProjector", EventStreamPattern.ForPattern(realm, "accounts"));
         await using var accounts = new AccountRepository(database);
         _ = await new ProjectorRunner(events).RunAsync(ProjectorDispatch<AccountProjector>.Create(
-                new AccountProjector(accounts), accounts, identity.ComponentName, identity.Pattern),
+                new AccountProjector(accounts), accounts, identity),
             await accounts.LoadCheckpointAsync(identity, TestContext.Current.CancellationToken), ct: TestContext.Current.CancellationToken);
         var committedEffects = await ReadEffectsAsync(events, realm);
 

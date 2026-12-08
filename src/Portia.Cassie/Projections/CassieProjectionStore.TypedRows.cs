@@ -13,7 +13,7 @@ public abstract partial class CassieProjectionStore
     ) where TRow : class where TKey : notnull
     {
         ArgumentNullException.ThrowIfNull(table);
-        return ReadVersionedResultAsync<TRow?>(RequireReadPattern(), async (read, token) =>
+        return ReadVersionedResultAsync<TRow?>(async (read, token) =>
             Result<TRow?>.Success(await ReadRowAsync(read, table, read.VersionedIdentity!, key, token)
                 .ConfigureAwait(false)), ct);
     }
@@ -27,7 +27,7 @@ public abstract partial class CassieProjectionStore
     ) where TRow : class where TKey : notnull
     {
         ArgumentNullException.ThrowIfNull(table);
-        return ReadVersionedAsync(RequireReadPattern(), (read, token) =>
+        return ReadVersionedAsync((read, token) =>
         {
             var identity = read.VersionedIdentity!;
             return table.ReadSnapshotAsync(read, _database.CheckpointTable, identity, GetTypedReadScope(read, identity), key, token);
