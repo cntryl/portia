@@ -104,7 +104,10 @@ Some .NET rules have no exactly equivalent portable JSON Schema keyword:
 - .NET string length counts UTF-16 code units; JSON Schema counts Unicode characters. Portia emits
   conservative Unicode lower bounds and uses the standard `maxLength` for the upper bound. Exact
   UTF-16 lower-bound metadata is retained as `x-utf16-minLength` where Unicode code points cannot
-  express the .NET rule without rejecting valid astral characters.
+  express the .NET rule without rejecting valid astral characters. The upper bound is intentionally
+  permissive: `maxLength` never rejects a value .NET accepts, but a string with astral characters
+  can pass it and still exceed the UTF-16 limit, so the server rejects it. No exact-maximum
+  extension is published; the server remains the authority for the upper bound.
 - Integer `Range` bounds use BCL integer conversion. Prefer `[Range(1D, 10D)]` for fractional values.
   Conversion details are retained in `x-range` only when standard numeric bounds cannot describe
   the accepted values faithfully. Numeric bounds use `minimum`, `maximum`, `exclusiveMinimum`,

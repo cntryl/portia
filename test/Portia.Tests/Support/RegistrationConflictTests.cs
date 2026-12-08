@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Hosting;
+
 namespace Cntryl.Portia;
 
 /// <summary>
@@ -437,6 +439,47 @@ public sealed class RegistrationConflictTests
         // Assert
         Assert.Contains("Conflicting workload registration",
             Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A typed projector whose store name was never registered fails at host start, naming it.</summary>
+    [Fact]
+    public async Task ShouldRejectStartupGivenTypedProjectorWithoutStoreRegistration()
+    {
+        // Arrange
+        var builder = Host.CreateApplicationBuilder();
+        _ = builder.Services.AddPortia()
+            .AddProjectionStore<IProjectionStore, InMemoryProjectionStore>("balance")
+            .AddProjector<RepeatedProjector>("balances", EventStreamPattern.ForPattern("test", "repeated"));
+        using var host = builder.Build();
+
+        // Act
+        var error = await Record.ExceptionAsync(() => host.StartAsync(TestContext.Current.CancellationToken));
+
+        // Assert
+        var failure = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains("'balances'", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("AddProjectionStore", failure.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    ///     Two projection stores cannot share one application port: plain injection of the port would
+    ///     silently resolve whichever store registered last.
+    /// </summary>
+    [Fact]
+    public void ShouldRejectRegistrationGivenTwoStoresClaimingOnePort()
+    {
+        // Arrange
+        var builder = new ServiceCollection().AddPortia();
+        _ = builder.AddProjectionStore<IProjectionStore, InMemoryProjectionStore>("balances-v1");
+
+        // Act
+        var error = Record.Exception(() =>
+            builder.AddProjectionStore<IProjectionStore, AlternativeProjectionStore>("balances-v2"));
+
+        // Assert
+        var failure = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains("'balances-v1'", failure.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(IProjectionStore), failure.Message, StringComparison.Ordinal);
     }
 
     sealed class AlternativeProjectionStore : InMemoryProjectionStore;

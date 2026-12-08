@@ -37,6 +37,8 @@ alerts are as breaking to change as an API.
   `AddCassieProjectionStore`. Cassie version declarations are applied from the store registration;
   the same projector registration works with in-memory, relational, Fitz, and Cassie stores.
   [Cassie composition](docs/cassie-projections.md#composition)
+- Fail host startup when a typed projector has no projection store registered under its name, and
+  reject a second projection store that claims an application port already bound to another projector.
 - Replace `IFreshness<TQuery, TModel>` and `CassieProjectionSnapshot<TRow>` with repository reads
   that return `Result<ProjectionSnapshot<TModel>>`. Pass the read result to
   `ProjectionFreshnessObserver.ObserveAsync`. Repository errors propagate, and inconclusive source
@@ -276,9 +278,9 @@ alerts are as breaking to change as an API.
   Replace `Cntryl.Portia.Mcp.Testing`, `Cntryl.Portia.Admin.Mcp.AspNetCore`, and
   `Cntryl.Portia.Telemetry`, respectively, in direct package references. The assemblies, projects,
   and directories use the new names as well.
-- Register typed projectors independently from their stores. `AddProjector<TProjector>` resolves
-  the workload through ordinary application ports while a separate store registration supplies
-  the same scoped `IProjectionStore` to the runner. The store owns the write batch and checkpoint.
+- Register typed projectors with `AddProjector<TProjector, TStore>` and a factory. Portia resolves
+  one scoped store for the handler and runner. The store owns the write batch and checkpoint, and
+  application handlers can depend on their own write interface.
 - Run `ProjectorScenario.RunAsync<T>` and `ReactorScenario.RunAsync<T>` with the application's
   registration callback and a fresh seeded history. Bind an explicit tenant for tenant workloads.
   Projector handlers and their injected readers see the same history. Reactor scenarios record
@@ -345,7 +347,7 @@ alerts are as breaking to change as an API.
 
 ### Upgrade notes
 
-- Pass the registered schema name to `AddCassieSchema` and register its initializer with
+- Pass the registered schema name to `AddCassieProjection` and register its initializer with
   `AddCassieSchema`. See the [before-and-after registration](docs/cassie-projections.md#upgrade-to-0190-from-earlier-releases).
 - Cassie projection repositories use the configured server write policy by default. The strict
   projection write policy was removed. Use the replayable policy when the application can rebuild
@@ -962,7 +964,7 @@ Package publication and deployment are separate release steps.
   layout, with code actions for splitting files, filenames, namespaces, and explicit schema versions
   where the host can safely apply file changes.
 - Add `Cntryl.Portia.Cassie` with `CassieProjectionRepository`, shared metadata initialization,
-  native transaction commands, stable scope keys, and `AddCassie`/`AddProjector` composition.
+  native transaction commands, stable scope keys, and `AddCassie`/`AddCassieProjection` composition.
 - Add a pinned Cassie Compose service and required CI integration tests for public projection-store
   conformance and the complete Fitz-to-Portia-to-Cassie account projection and query flow.
 

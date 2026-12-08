@@ -469,6 +469,7 @@ public sealed partial class PortiaBuilder
             source.IsTenantTemplate ? WorkloadScope.PerTenant : WorkloadScope.Global, configure, store?.Version);
 
         _ = AddWorkload(registration);
+        _ = _catalog.ProjectorStoreNames.Add(name);
 
         if (registered)
             return this;
@@ -550,7 +551,14 @@ public sealed partial class PortiaBuilder
             return this;
         }
 
+        if (_catalog.ProjectionPorts.TryGetValue(typeof(TPort), out var owner))
+        {
+            throw new InvalidOperationException(
+                $"Projector '{owner}' already registered {typeof(TPort).Name} as its projection store port, so injecting it for '{name}' would be ambiguous. Give each projection store its own application port.");
+        }
+
         _catalog.ProjectionStores.Add(name, declaration);
+        _catalog.ProjectionPorts.Add(typeof(TPort), name);
 
         if (storeKey is null)
         {
@@ -574,6 +582,11 @@ public sealed partial class PortiaBuilder
 
         return this;
     }
+
+    // Typed projectors resolve their store by name, so a missing or misspelled store registration
+    // is only detectable once composition is complete.
+    internal IEnumerable<string> MissingProjectionStores(IServiceProviderIsKeyedService available) =>
+        _catalog.ProjectorStoreNames.Where(name => !available.IsKeyedService(typeof(IProjectionStore), name));
 
     sealed record ScopedDispatch<T>(Projector Projector);
 

@@ -122,6 +122,7 @@ public static class CassiePortiaBuilderExtensions
         where TPort : class
         where TRepository : CassieProjectionRepository, TPort
     {
+        ArgumentNullException.ThrowIfNull(builder);
         ArgumentException.ThrowIfNullOrWhiteSpace(schemaName);
         builder.AddProjectionStore<TPort, TRepository>(name);
         builder.Services.AddSingleton(new CassieSchemaRequirement(schemaName));
@@ -139,8 +140,11 @@ public static class CassiePortiaBuilderExtensions
         this PortiaBuilder builder
     )
         where TPort : class
-        where TRepository : CassieProjectionRepository, TPort, ICassieVersionedProjectionRepository =>
-        builder.AddCassieProjectionStore<TPort, TRepository>(null);
+        where TRepository : CassieProjectionRepository, TPort, ICassieVersionedProjectionRepository
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        return builder.AddCassieProjectionStore<TPort, TRepository>(null);
+    }
 
     /// <summary>Registers a versioned Cassie repository and an additional application schema dependency.</summary>
     /// <typeparam name="TPort">The provider-neutral port consumed by the projector or query.</typeparam>
@@ -157,6 +161,7 @@ public static class CassiePortiaBuilderExtensions
         where TPort : class
         where TRepository : CassieProjectionRepository, TPort, ICassieVersionedProjectionRepository
     {
+        ArgumentNullException.ThrowIfNull(builder);
         var declared = TRepository.ProjectionVersion;
         ArgumentNullException.ThrowIfNull(declared);
         builder.AddProjectionStore<TPort, TRepository>(declared.ComponentName, declared.Version);

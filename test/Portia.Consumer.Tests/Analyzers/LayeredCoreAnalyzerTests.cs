@@ -306,6 +306,89 @@ public sealed class LayeredCoreAnalyzerTests
         Assert.Equal(missingCount, diagnostics.Count(item => item.Id == "PORTIA215"));
     }
 
+    [Theory]
+    [InlineData("services.Apply(value => value.AddShopAccess().AddShopBilling());\n        return services;")]
+    [InlineData("return AddLayers();\n        object AddLayers() => services.AddShopAccess().AddShopBilling();")]
+    public void ShouldCountSharedCompositionGivenLayerCallInsideLambdaOrLocalFunction(string body)
+    {
+        // Arrange
+        var access = Layer("Example.Shop.Core", "Accounts", """
+            namespace Shop.Core.Hosting
+            {
+                public static class AccessHostingExtensions
+                {
+                    public static object AddShopAccess(this object services) => services;
+                }
+            }
+            """);
+        var billing = Layer("Example.Shop.Core.Billing", "Invoices", """
+            namespace Shop.Core.Hosting
+            {
+                public static class BillingHostingExtensions
+                {
+                    public static object AddShopBilling(this object services) => services;
+                }
+            }
+            """);
+        var shared = GeneratorCompilation.ReferenceNamed(
+            "Example.Shop.Shared",
+            $$"""
+            using System;
+            using Shop.Core.Hosting;
+            namespace Shop.Shared;
+            public static class ApplicationRoot
+            {
+                public static object AddApplication(this object services)
+                {
+                    {{body}}
+                }
+
+                static void Apply(this object services, Func<object, object> configure) => configure(services);
+            }
+            """,
+            [access, billing],
+            new LayerCompositionMetadataGenerator());
+        const string source = """
+            using Shop.Shared;
+            namespace Shop.Api;
+            public static class Composition
+            {
+                public static void Compose(object services) => services.AddApplication();
+            }
+            """;
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze(
+            "Shop.Api",
+            new ApplicationBoundaryAnalyzer(),
+            [("Composition.cs", source)],
+            assemblyName: "Example.Shop.Api",
+            references: [access, billing, shared]);
+
+        // Assert
+        Assert.DoesNotContain(diagnostics, item => item.Id == "PORTIA215");
+    }
+
+    [Fact]
+    public void ShouldGenerateNothingGivenNoLayerComposition()
+    {
+        // Arrange
+        const string source = """
+            namespace Shop.Shared;
+            public static class ApplicationRoot
+            {
+                public static string AddApplication(object services) => Describe(services);
+                static string Describe(object services) => services.ToString()!;
+            }
+            """;
+
+        // Act
+        var files = GeneratorCompilation.GeneratedFiles(source, [], new LayerCompositionMetadataGenerator());
+
+        // Assert
+        Assert.Empty(files);
+    }
+
     [Fact]
     public void ShouldNotRequireHostingGivenCoreLayerProject()
     {

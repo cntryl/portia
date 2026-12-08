@@ -91,6 +91,29 @@ public sealed partial class CassieProjectionMisuseTests
         Assert.Equal(useFactory ? 2 : 0, factoryCalls);
     }
 
+    /// <summary>Every Cassie store overload names the missing builder instead of failing inside composition.</summary>
+    [Theory]
+    [InlineData("unversioned")]
+    [InlineData("versioned")]
+    [InlineData("versioned-with-schema")]
+    public void ShouldRejectNullBuilderGivenCassieProjectionStoreRegistration(string overload)
+    {
+        // Arrange
+        PortiaBuilder builder = null!;
+
+        // Act
+        var error = Record.Exception(() => _ = overload switch
+        {
+            "unversioned" => builder.AddCassieProjectionStore<CassieProjectionRepository, UnversionedRepository>(
+                "unversioned", "unversioned"),
+            "versioned" => builder.AddCassieProjectionStore<CassieProjectionRepository, DeclaredRepository>(),
+            _ => builder.AddCassieProjectionStore<CassieProjectionRepository, DeclaredRepository>("schema")
+        });
+
+        // Assert
+        Assert.Equal("builder", Assert.IsType<ArgumentNullException>(error).ParamName);
+    }
+
     /// <summary>A port registration selects one scoped Cassie repository.</summary>
     [Fact]
     public async Task ShouldResolveRepositoryPortGivenTypedCassieRegistration()

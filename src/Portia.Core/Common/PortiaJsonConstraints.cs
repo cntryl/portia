@@ -140,6 +140,8 @@ static class PortiaJsonConstraints
         Lower(schema, "x-utf16-minLength", units);
     }
 
+    // A code-point maximum equal to the UTF-16 limit never rejects a value .NET accepts. It can
+    // accept astral strings .NET rejects; that upper bound stays server-enforced by design.
     static void StringMaximum(JsonObject schema, int units)
         => Upper(schema, "maxLength", units);
 
