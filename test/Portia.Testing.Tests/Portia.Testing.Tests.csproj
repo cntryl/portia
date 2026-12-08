@@ -2,9 +2,6 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
-    <!-- Scenario and conformance tests bind concrete projection stores to exercise the testing
-         package's store contracts directly. -->
-    <NoWarn>$(NoWarn);PORTIA112</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -22,7 +19,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../Portia.TestSupport/Portia.TestSupport.csproj"/>
+    <ProjectReference Include="../Portia.Core.Support/Portia.Core.Support.csproj"/>
+    <ProjectReference Include="../Portia.Cassie.Support/Portia.Cassie.Support.csproj"/>
     <ProjectReference Include="../../src/Portia.Core/Portia.Core.csproj"/>
     <ProjectReference Include="../../src/Portia.DependencyInjection/Portia.DependencyInjection.csproj"/>
     <ProjectReference Include="../../src/Portia.Cassie/Portia.Cassie.csproj"/>

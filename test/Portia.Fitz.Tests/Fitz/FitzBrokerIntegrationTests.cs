@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Runtime.CompilerServices;
-using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -85,13 +84,13 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         var assignment = new FleetAssignmentCache();
         var ownerId = workerIds.Single(id => assignment.GetAssignments([shard], workerIds, id).Contains(shard));
         var successorId = workerIds.Single(id => id != ownerId);
-        var owner = new BootstrapHost.StartupProbe();
-        var successor = new BootstrapHost.StartupProbe();
+        var owner = new StartupProbe();
+        var successor = new StartupProbe();
         successor.Finish.TrySetResult(RequestError.Conflict("Reference data differs."));
         var ownerDirectory = new BootstrapTenantDirectory(tenant);
         var successorDirectory = new BootstrapTenantDirectory(tenant);
-        var ownerLog = new BootstrapHost.BootstrapFailureLog();
-        var successorLog = new BootstrapHost.BootstrapFailureLog();
+        var ownerLog = new BootstrapFailureLog();
+        var successorLog = new BootstrapFailureLog();
         using var first = BootstrapHost.Build(identity.Name, owner, app =>
         {
             _ = app.Services.AddSingleton<ITenantDirectory>(ownerDirectory);
@@ -170,8 +169,8 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         var assignment = new FleetAssignmentCache();
         var ownerId = workerIds.Single(id => assignment.GetAssignments([shard], workerIds, id).Contains(shard));
         var successorId = workerIds.Single(id => id != ownerId);
-        var owner = new BootstrapHost.StartupProbe();
-        var successor = new BootstrapHost.StartupProbe();
+        var owner = new StartupProbe();
+        var successor = new StartupProbe();
         successor.Finish.TrySetResult(Result.Success);
         using var first = BootstrapHost.Build(identity.Name, owner,
             app => app.AddFitz(firstClient, fitz => fitz.UseFleet(fleet with { WorkerId = ownerId }).DisableRequestWorkers()));
@@ -1154,14 +1153,6 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
                 identity.RebuildId ?? string.Empty));
     }
 
-    sealed class AlwaysValidActorValidator : IRequestActorValidator
-    {
-        public ValueTask<Result<ClaimsPrincipal>> ValidateAsync(
-            string? token,
-            CancellationToken ct = default
-        ) =>
-            ValueTask.FromResult(Result<ClaimsPrincipal>.Success(RequestActor.System));
-    }
 
     sealed class RecordingTerminalRequest(List<QueuedRequestFailureContext> failures)
         : IQueuedRequestTerminalHandler

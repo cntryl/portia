@@ -374,7 +374,7 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
         // Arrange
         var handler = new ChangeValueHandler();
         var services = new ServiceCollection();
-        using var busHost = TestRequestBus.Create(handler);
+        using var busHost = PortiaTestBus.Create(handler);
         _ = services.AddSingleton(busHost.Bus);
         _ = services.AddSingleton<IRequestQueueConsumer>(new HostingFakeQueueConsumer([new ChangeValue(42)]));
         _ = services.AddSingleton<IRequestActorValidator>(new TestRequestActorValidator());
@@ -637,37 +637,4 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
             yield break;
         }
     }
-}
-
-sealed class RecordingStartupScheduler : IRequestScheduler
-{
-    public List<string> Requests { get; } = [];
-    public Exception? Failure { get; init; }
-
-    public ValueTask<string> EnsureAsync<TRequest>(
-        TRequest request,
-        RequestScheduleSpec spec,
-        RequestRouteValues routeValues,
-        ClaimsPrincipal actor,
-        CancellationToken ct = default
-    ) where TRequest : IRequest, ISchedulable
-    {
-        if (Failure is not null)
-            return ValueTask.FromException<string>(Failure);
-
-        Requests.Add(routeValues.Realm!);
-        return ValueTask.FromResult(routeValues.Realm!);
-    }
-
-    public ValueTask<string> ScheduleAsync<TRequest>(
-        TRequest request,
-        RequestScheduleSpec spec,
-        RequestRouteValues routeValues,
-        ClaimsPrincipal actor,
-        RequestMetadata metadata,
-        CancellationToken ct = default
-    ) where TRequest : IRequest, ISchedulable =>
-        throw new NotSupportedException();
-
-    public ValueTask CancelAsync(string scheduleId, CancellationToken ct = default) => ValueTask.CompletedTask;
 }

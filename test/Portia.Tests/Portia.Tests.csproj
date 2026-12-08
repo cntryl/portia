@@ -2,8 +2,6 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
-    <!-- Framework tests bind concrete stores to exercise provider and runner contracts directly. -->
-    <NoWarn>$(NoWarn);PORTIA112</NoWarn>
     <!-- RequestHttpBindingGenerator intercepts MapPortia* call sites to inline route/query/body
          binding — needed here so HttpBindingTests can exercise real generated bindings, not just
          the generator's own model, through a real ASP.NET Core TestServer. -->
@@ -15,7 +13,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Cntryl.Cassie.DependencyInjection"/>
     <PackageReference Include="Cntryl.Conventions.Testing.Analyzers"/>
     <PackageReference Include="Cntryl.Conventions.Testing.CodeFixes"/>
     <PackageReference Include="Cntryl.Fitz.Core"/>
@@ -33,7 +30,6 @@
     <ProjectReference Include="../Portia.Fitz.Support/Portia.Fitz.Support.csproj"/>
     <ProjectReference Include="../Portia.Cassie.Support/Portia.Cassie.Support.csproj"/>
     <ProjectReference Include="../../src/Portia.Core/Portia.Core.csproj"/>
-    <ProjectReference Include="../../src/Portia.Cassie/Portia.Cassie.csproj"/>
     <ProjectReference Include="../../src/Portia.Testing/Portia.Testing.csproj"/>
     <ProjectReference Include="../../src/Portia.OpenTelemetry/Portia.OpenTelemetry.csproj"/>
     <ProjectReference Include="../../src/Portia.DependencyInjection/Portia.DependencyInjection.csproj"/>

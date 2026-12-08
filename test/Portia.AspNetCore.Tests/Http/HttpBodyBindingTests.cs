@@ -35,7 +35,7 @@ public sealed class HttpBodyBindingTests
     {
         // Arrange
         const long declared = 8L * 1024 * 1024;
-        await using var provider = new ServiceCollection().AddFrameworkTests()
+        await using var provider = new ServiceCollection().AddHttpTests()
             .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         await using var scope = provider.CreateAsyncScope();
 

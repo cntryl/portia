@@ -163,7 +163,7 @@ public sealed class ServerSentEventTests : IAsyncDisposable
     {
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
         _ = builder.Services.AddSingleton<IPermissionEvaluator>(TestPermissionEvaluator.AllowAll());
         _ = builder.Services.Configure<PortiaHttpOptions>(options =>
             options.ServerSentEventKeepAlive = keepAlive);

@@ -2,8 +2,6 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
-    <!-- Fitz tests bind concrete Fitz stores to exercise provider and runner contracts directly. -->
-    <NoWarn>$(NoWarn);PORTIA112</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

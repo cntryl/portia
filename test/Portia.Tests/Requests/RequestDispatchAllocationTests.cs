@@ -29,7 +29,7 @@ public sealed class RequestDispatchAllocationTests
     public void ShouldStayWithinAllocationBudgetsGivenSteadyStateDispatch()
     {
         // Arrange
-        using var host = TestRequestBus.Create();
+        using var host = PortiaTestBus.Create();
         var context = host.Bus.CreateContext(new ClaimsPrincipal(new ClaimsIdentity()));
         var action = new AllocationProbeAction();
         var query = new AllocationProbeQuery();

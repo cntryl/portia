@@ -135,7 +135,7 @@ public sealed class FitzNotificationPoisonMessageTests
 
         // Assert
         Assert.Empty(await ReadAllAsync(consumer));
-        Assert.Equal([(1002, LogLevel.Error), (1004, LogLevel.Warning)], logger.Entries);
+        Assert.Equal([(1002, LogLevel.Error), (1004, LogLevel.Warning)], logger.Events);
     }
 
     /// <summary>
@@ -159,7 +159,7 @@ public sealed class FitzNotificationPoisonMessageTests
         // Assert
         _ = Assert.Single(delivered);
         _ = Assert.IsType<UniversalAction>(delivered[0].Request);
-        Assert.Equal((1004, LogLevel.Warning), Assert.Single(logger.Entries));
+        Assert.Equal((1004, LogLevel.Warning), Assert.Single(logger.Events));
     }
 
     /// <summary>
@@ -184,7 +184,7 @@ public sealed class FitzNotificationPoisonMessageTests
         // Assert
         _ = Assert.Single(delivered);
         _ = Assert.IsType<UniversalAction>(delivered[0].Request);
-        Assert.Equal([(1002, LogLevel.Error), (1004, LogLevel.Warning)], logger.Entries);
+        Assert.Equal([(1002, LogLevel.Error), (1004, LogLevel.Warning)], logger.Events);
     }
 
     /// <summary>F2: A retryable notice envelope is currently lost and the next notice continues.</summary>
@@ -371,21 +371,4 @@ public sealed class FitzNotificationPoisonMessageTests
         }
     }
 
-    sealed class CapturingLogger<T> : ILogger<T>
-    {
-        public List<(int EventId, LogLevel Level)> Entries { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state)
-            where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter
-        ) => Entries.Add((eventId.Id, logLevel));
-    }
 }

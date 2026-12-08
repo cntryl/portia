@@ -267,7 +267,7 @@ public sealed class HttpCrossOriginTests : IAsyncDisposable
         if (corsRegisteredFirst)
             configureCors?.Invoke(builder.Services);
 
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
         _ = builder.Services.AddPortia().AddHttp()
             .AddRequestHandler<HttpCrossOriginReplaceHandler>()
             .AddRequestHandler<HttpCrossOriginPatchHandler>()

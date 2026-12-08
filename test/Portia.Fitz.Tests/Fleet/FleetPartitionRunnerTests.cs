@@ -65,7 +65,7 @@ public sealed class FleetPartitionRunnerTests
     {
         // Arrange
         const string partition = "lease://portia/fleet/stuck";
-        var logger = new CapturingLogger();
+        var logger = new CapturingLogger<FleetPartitionRunner>();
         var runner = new FleetPartitionRunner(new InMemoryLeaseClient(), new SingleWorkerMembership(), logger);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -706,20 +706,4 @@ public sealed class FleetPartitionRunnerTests
         }
     }
 
-    sealed class CapturingLogger : ILogger<FleetPartitionRunner>
-    {
-        public List<(LogLevel Level, EventId EventId, string Message, Exception? Exception)> Entries { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter
-        ) =>
-            Entries.Add((logLevel, eventId, formatter(state, exception), exception));
-    }
 }

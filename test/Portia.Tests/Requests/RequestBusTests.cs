@@ -13,7 +13,7 @@ public sealed class RequestBusTests
     {
         // Arrange
         var handler = new ChangeValueHandler();
-        using var busHost = TestRequestBus.Create(handler);
+        using var busHost = PortiaTestBus.Create(handler);
         var bus = busHost.Bus;
 
         // Act
@@ -32,7 +32,7 @@ public sealed class RequestBusTests
     public async Task ShouldDispatchRequestGivenRequestWithResult()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var bus = busHost.Bus;
 
         // Act

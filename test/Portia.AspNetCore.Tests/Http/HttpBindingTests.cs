@@ -38,7 +38,7 @@ public sealed class HttpBindingTests : IAsyncDisposable
         var gate = new HttpDependencyGate();
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
         _ = builder.Services.AddSingleton<IPermissionEvaluator>(TestPermissionEvaluator.AllowAll());
         _ = builder.Services.AddSingleton(gate);
         _ = builder.Services.AddPortia().RequireDependency<HttpStartupCheck>("test");
@@ -89,14 +89,14 @@ public sealed class HttpBindingTests : IAsyncDisposable
     {
         // Arrange
         var publisher = new RecordingRequestQueuePublisher();
-        var authorization = new RequestIdentityTests.IdentityAuthorizer();
+        var authorization = new IdentityAuthorizer();
         var client = await StartAsync(app =>
-            app.MapPortiaPost<RequestIdentityTests.IdentifiedCommand>("/identified/{command_id}"), services =>
+            app.MapPortiaPost<IdentifiedCommand>("/identified/{command_id}"), services =>
         {
             _ = services.AddSingleton<IRequestQueuePublisher>(publisher);
             _ = services.AddSingleton(authorization);
-            _ = services.AddPortia().AddRequestHandler<RequestIdentityTests.IdentifiedCommandHandler>()
-                .AddRequestAuthorizer<RequestIdentityTests.IdentityAuthorizer>();
+            _ = services.AddPortia().AddRequestHandler<IdentifiedCommandHandler>()
+                .AddRequestAuthorizer<IdentityAuthorizer>();
         });
         var id = Uuid.CreateVersion4();
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/identified/{id}")
@@ -115,7 +115,7 @@ public sealed class HttpBindingTests : IAsyncDisposable
         Assert.Equal(id.ToString(), receipt.RootElement.GetProperty("request_id").GetString());
         Assert.Equal(id, Assert.Single(publisher.Metadata).RequestId);
         Assert.Equal(id,
-            Assert.IsType<RequestIdentityTests.IdentifiedCommand>(Assert.Single(publisher.Enqueued)).CommandId);
+            Assert.IsType<IdentifiedCommand>(Assert.Single(publisher.Enqueued)).CommandId);
         Assert.Equal(id, authorization.LastRequestId);
     }
 
@@ -127,13 +127,13 @@ public sealed class HttpBindingTests : IAsyncDisposable
     {
         // Arrange
         var client = await StartAsync(app =>
-                app.MapPortiaPost<RequestIdentityTests.IdentifiedCommand>("/form-identity/{command_id}")
+                app.MapPortiaPost<IdentifiedCommand>("/form-identity/{command_id}")
                     .DisableAntiforgery(),
             services =>
             {
                 _ = services.AddSingleton<IRequestQueuePublisher>(new RecordingRequestQueuePublisher());
-                _ = services.AddPortia().AddRequestHandler<RequestIdentityTests.IdentifiedCommandHandler>()
-                    .AddRequestAuthorizer<RequestIdentityTests.IdentityAuthorizer>();
+                _ = services.AddPortia().AddRequestHandler<IdentifiedCommandHandler>()
+                    .AddRequestAuthorizer<IdentityAuthorizer>();
             });
         var id = Uuid.CreateVersion4();
 
@@ -420,7 +420,7 @@ public sealed class HttpBindingTests : IAsyncDisposable
     {
         // Arrange
         var builder = WebApplication.CreateBuilder();
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
 
         // Act
         _app = builder.Build();
@@ -583,7 +583,7 @@ public sealed class HttpBindingTests : IAsyncDisposable
     {
         // Arrange
         var builder = WebApplication.CreateBuilder();
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
         _app = builder.Build();
 
         // Act
@@ -707,7 +707,7 @@ public sealed class HttpBindingTests : IAsyncDisposable
         BindTenantHeader(builder.Services);
         _ = builder.Services.Configure<PortiaHttpOptions>(http =>
             http.FromHeader<IHttpLinesScoped>(x => x.Lines, "Order-Lines"));
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
         _app = builder.Build();
 
         // Act
@@ -1410,7 +1410,7 @@ public sealed class HttpBindingTests : IAsyncDisposable
         // Arrange
         PortiaEndpointConfiguration<HttpOptionalBody, string>? captured = null;
         var builder = WebApplication.CreateBuilder();
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
         _app = builder.Build();
 
         // Act
@@ -1470,7 +1470,7 @@ public sealed class HttpBindingTests : IAsyncDisposable
         // Arrange
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
         var scheduler = new RecordingStartupScheduler();
         _ = builder.Services.AddSingleton<IRequestScheduler>(scheduler);
         _ = builder.Services.AddPortia()
@@ -1501,7 +1501,7 @@ public sealed class HttpBindingTests : IAsyncDisposable
         // Arrange
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
         var scheduler = new RecordingStartupScheduler();
         _ = builder.Services.AddSingleton<IRequestScheduler>(scheduler);
         _ = builder.Services.AddPortia()
@@ -1532,7 +1532,7 @@ public sealed class HttpBindingTests : IAsyncDisposable
         // Arrange
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
         var scheduler = new RecordingStartupScheduler();
         _ = builder.Services.AddSingleton<IRequestScheduler>(scheduler);
         _ = builder.Services.AddPortia()
@@ -1563,7 +1563,7 @@ public sealed class HttpBindingTests : IAsyncDisposable
         // Arrange
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
         var scheduler = new RecordingStartupScheduler();
         _ = builder.Services.AddSingleton<IRequestScheduler>(scheduler);
         _ = builder.Services.AddPortia()
@@ -2323,7 +2323,7 @@ public sealed class HttpBindingTests : IAsyncDisposable
             options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower);
         _ = builder.Services.AddSingleton<IPermissionEvaluator, DebugHeaderPermissionEvaluator>();
         configureServices?.Invoke(builder.Services);
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
 
         _app = builder.Build();
 

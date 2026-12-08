@@ -1,3 +1,6 @@
+// These fixtures deliberately bind a concrete projection store to exercise the store contract itself.
+#pragma warning disable PORTIA112
+
 namespace Cntryl.Portia;
 
 /// <summary>Demonstrates returning the owning root's revision with a projected child row.</summary>

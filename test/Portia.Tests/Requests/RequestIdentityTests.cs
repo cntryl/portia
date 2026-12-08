@@ -226,42 +226,6 @@ public sealed class RequestIdentityTests
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
     }
 
-    [Discriminator("test.identity.query", 1)]
-    internal sealed record IdentifiedQuery(Uuid CommandId) : IRequest<Uuid>, IIdentifiedRequest, ICallable
-    {
-        Uuid IIdentifiedRequest.RequestId => CommandId;
-    }
-
-    [Discriminator("test.identity.command", 1)]
-    [RequestRoute("test", "identity", "command", "apply")]
-    internal sealed record IdentifiedCommand(Uuid CommandId) : IRequest, IIdentifiedRequest, ICallable, IQueuable,
-        ISchedulable, INotifiable
-    {
-        Uuid IIdentifiedRequest.RequestId => CommandId;
-    }
-
-    internal sealed class IdentifiedQueryHandler : IRequestHandler<IdentifiedQuery, Uuid>
-    {
-        public List<Uuid> Executions { get; } = [];
-
-        public ValueTask<Result<Uuid>> HandleAsync(IRequestContext<IdentifiedQuery> context, CancellationToken ct)
-        {
-            Executions.Add(context.ExecutionId);
-            return ValueTask.FromResult(Result<Uuid>.Success(context.RequestId));
-        }
-    }
-
-    internal sealed class IdentifiedCommandHandler : IRequestHandler<IdentifiedCommand>
-    {
-        public List<IRequestContext<IdentifiedCommand>> Contexts { get; } = [];
-
-        public ValueTask<Result> HandleAsync(IRequestContext<IdentifiedCommand> context, CancellationToken ct)
-        {
-            Contexts.Add(context);
-            return ValueTask.FromResult(Result.Success);
-        }
-    }
-
     sealed class IdentityActorValidator : IRequestActorValidator
     {
         public ValueTask<Result<System.Security.Claims.ClaimsPrincipal>> ValidateAsync(
@@ -269,21 +233,5 @@ public sealed class RequestIdentityTests
             CancellationToken ct = default
         ) =>
             ValueTask.FromResult(Result<System.Security.Claims.ClaimsPrincipal>.Success(RequestActor.System));
-    }
-
-    internal sealed class IdentityAuthorizer : IRequestAuthorizer<IdentifiedCommand>
-    {
-        public bool Allowed { get; init; } = true;
-        public int Calls { get; private set; }
-        public Uuid LastRequestId { get; private set; }
-
-        public ValueTask<Result> AuthorizeAsync(IRequestContext<IdentifiedCommand> context, CancellationToken ct)
-        {
-            Calls++;
-            LastRequestId = context.RequestId;
-            return ValueTask.FromResult(Allowed
-                ? Result.Success
-                : Result.Failure(new RequestError(RequestErrorKind.Forbidden, "Denied")));
-        }
     }
 }

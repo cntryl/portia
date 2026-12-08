@@ -93,7 +93,7 @@ public sealed class OpenApiDocumentCachingTests : IAsyncDisposable
         // Arrange
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
         _ = builder.Services.AddPortia().AddHttp();
         _ = builder.Services.AddSingleton<IPermissionEvaluator>(TestPermissionEvaluator.AllowAll());
         _app = builder.Build();
@@ -118,7 +118,7 @@ public sealed class OpenApiDocumentCachingTests : IAsyncDisposable
     {
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
         _ = builder.Services.AddPortia().AddHttp();
         _ = builder.Services.AddSingleton<IPermissionEvaluator>(TestPermissionEvaluator.AllowAll());
         _app = builder.Build();

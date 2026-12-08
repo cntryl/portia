@@ -97,7 +97,7 @@ public sealed class HttpTenantBindingTests : IAsyncDisposable
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
         _ = builder.Services.AddSingleton<IPermissionEvaluator>(TestPermissionEvaluator.AllowAll());
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
         _app = builder.Build();
         _ = _app.MapPortiaOpenApi();
         _ = _app.MapPortiaPost<HttpTenantProbe, string>("/tenants/{tenant}/probe");

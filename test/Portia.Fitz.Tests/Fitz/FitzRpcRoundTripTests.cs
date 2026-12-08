@@ -304,11 +304,6 @@ public sealed class FitzRpcRoundTripTests
         Assert.Equal(7, result.Value);
     }
 
-    sealed class AlwaysValidActorValidator : IRequestActorValidator
-    {
-        public ValueTask<Result<ClaimsPrincipal>> ValidateAsync(string? token, CancellationToken ct = default) =>
-            ValueTask.FromResult(Result<ClaimsPrincipal>.Success(RequestActor.System));
-    }
 
     sealed class RejectingActorValidator : IRequestActorValidator
     {

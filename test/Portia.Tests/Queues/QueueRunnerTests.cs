@@ -25,7 +25,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldApplyRetryDelayGivenConfiguredDelayAndIncompleteDeliveries(string situation)
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var queued = situation switch
         {
             "transient" => new FakeQueuedRequest(new InvalidChangeValue(1, true)),
@@ -54,7 +54,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldNotRetryDispositionGivenNativeRetryFails()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var queued = new FakeQueuedRequest(new InvalidChangeValue(1, true), throwOnRetry: true);
 
         // Act
@@ -78,7 +78,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldRejectBeforeProcessingGivenInvalidRetryDelay(int milliseconds)
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var queued = new FakeQueuedRequest(new ChangeValue(1));
 
         // Act
@@ -102,7 +102,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldNotRetryGivenLostReservationOrFailedAcknowledgment(bool lost)
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         using var reservation = new CancellationTokenSource();
 
         if (lost)
@@ -128,12 +128,12 @@ public sealed class QueueRunnerTests
     public async Task ShouldPreserveTypedIdentityAcrossAttemptsGivenQueuedRedelivery()
     {
         // Arrange
-        var handler = new RequestIdentityTests.IdentifiedCommandHandler();
-        using var provider = RequestIdentityTests.Compose(new RequestIdentityTests.IdentifiedQueryHandler(),
-            handler, new RequestIdentityTests.IdentityAuthorizer());
+        var handler = new IdentifiedCommandHandler();
+        using var provider = RequestIdentityTests.Compose(new IdentifiedQueryHandler(),
+            handler, new IdentityAuthorizer());
         using var scope = provider.CreateScope();
         var bus = scope.ServiceProvider.GetRequiredService<IRequestBus>();
-        var request = new RequestIdentityTests.IdentifiedCommand(Uuid.CreateVersion4());
+        var request = new IdentifiedCommand(Uuid.CreateVersion4());
         var metadata = RequestMetadata.FromRequest(request);
         var items = new[]
         {
@@ -168,7 +168,7 @@ public sealed class QueueRunnerTests
         // Arrange
         using var capture = new RunnerExportCapture();
         using var caller = ambient ? new Activity("unrelated-caller").Start() : null;
-        using var busHost = TestRequestBus.Create(telemetryFailureActionHandler:
+        using var busHost = PortiaTestBus.Create(telemetryFailureActionHandler:
             mode == "fault"
                 ? new TelemetryFailureActionHandler(new InvalidOperationException("Controlled handler fault."))
                 : null);
@@ -205,7 +205,7 @@ public sealed class QueueRunnerTests
         // Arrange
         using var capture = new RunnerExportCapture();
         using var caller = new Activity("unrelated-concurrent-caller").Start();
-        using var busHost = TestRequestBus.Create(telemetryFailureActionHandler:
+        using var busHost = PortiaTestBus.Create(telemetryFailureActionHandler:
             new TelemetryFailureActionHandler(new InvalidOperationException("Controlled concurrent fault.")));
 
         Task RunAsync() => new QueueRunner(new FakeQueueConsumer([new FakeQueuedRequest(new TelemetryFailureAction())]),
@@ -226,8 +226,8 @@ public sealed class QueueRunnerTests
     public async Task ShouldRecordOneDeliveryOutcomeGivenRetryOrBusinessErrorWithoutLogNoise()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
-        var logger = new CapturingLogger();
+        using var busHost = PortiaTestBus.Create();
+        var logger = new CapturingLogger<QueueRunner>();
         var items = new IQueuedRequest[]
         {
             new FakeQueuedRequest(new ChangeValue(1)),
@@ -259,7 +259,7 @@ public sealed class QueueRunnerTests
     {
         // Arrange
         var handler = new ChangeValueHandler();
-        using var busHost = TestRequestBus.Create(handler);
+        using var busHost = PortiaTestBus.Create(handler);
         var bus = busHost.Bus;
         var items = new[]
         {
@@ -289,7 +289,7 @@ public sealed class QueueRunnerTests
     {
         // Arrange
         var handler = new ChangeValueHandler();
-        using var busHost = TestRequestBus.Create(handler);
+        using var busHost = PortiaTestBus.Create(handler);
         var bus = busHost.Bus;
         var failing = new FakeQueuedRequest(new ChangeValue(1), true);
         var succeeding = new FakeQueuedRequest(new ChangeValue(2));
@@ -314,7 +314,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldLeaveForTransportRedeliveryGivenNonTransientFailureAfterCallback()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var bus = busHost.Bus;
         var invalid = new FakeQueuedRequest(new InvalidChangeValue(1));
         var terminal = new RecordingTerminalHandler();
@@ -343,7 +343,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldAbandonGivenTerminalFailureAndNoOptionalHandler()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var queued = new FakeQueuedRequest(new InvalidChangeValue(1));
         var consumer = new FakeQueueConsumer([queued]);
         var runner = new QueueRunner(consumer,
@@ -363,7 +363,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldRunQueueGivenSuccessAndNoOptionalHandler()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create(new ChangeValueHandler());
+        using var busHost = PortiaTestBus.Create(new ChangeValueHandler());
         var queued = new FakeQueuedRequest(new ChangeValue(1));
         var runner = new QueueRunner(new FakeQueueConsumer([queued]),
             RequestDeliveryScopes.FixedQueue(busHost.Bus, new TestRequestActorValidator()));
@@ -385,7 +385,7 @@ public sealed class QueueRunnerTests
     {
         // Arrange
         var handler = new ChangeValueHandler();
-        using var busHost = TestRequestBus.Create(handler);
+        using var busHost = PortiaTestBus.Create(handler);
         var bus = busHost.Bus;
         var expired = new FakeQueuedRequest(new ChangeValue(1), actorToken: "expired-token");
         var terminal = new RecordingTerminalHandler();
@@ -416,7 +416,7 @@ public sealed class QueueRunnerTests
     {
         // Arrange
         var handler = new ChangeValueHandler();
-        using var busHost = TestRequestBus.Create(handler);
+        using var busHost = PortiaTestBus.Create(handler);
         var bus = busHost.Bus;
         var expired = new FakeQueuedRequest(new ChangeValue(1), actorToken: "expired-token");
         var valid = new FakeQueuedRequest(new ChangeValue(2), actorToken: "valid-token");
@@ -441,7 +441,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldAbandonExactlyOnceGivenTerminalCallback()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var operations = new List<string>();
         var queued = new FakeQueuedRequest(new InvalidChangeValue(1), operations: operations);
         var terminal = new RecordingTerminalHandler(operations: operations);
@@ -462,7 +462,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldReadInvocationOnceGivenTerminalCallbackAndAbandonment()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var queued = new FakeQueuedRequest(new InvalidChangeValue(1), invocationMayBeReadOnce: true);
         var terminal = new RecordingTerminalHandler();
         var runner = new QueueRunner(new FakeQueueConsumer([queued]), RequestDeliveryScopes.FixedQueue(
@@ -484,7 +484,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldContinueAndLeaveWithTransportGivenTerminalDelivery()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var faults = new List<KeyValuePair<string, object?>[]>();
         using var deliveryMeter = ListenToDeliveries(out var deliveryOutcomes);
         using var meterListener = new MeterListener();
@@ -524,7 +524,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldNotDeadLetterGivenSuccessfulRequestWhoseAcknowledgmentFailsAtTerminalAttempt()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         using var deliveryMeter = ListenToDeliveries(out var deliveryOutcomes);
         var queued = new FakeQueuedRequest(new ChangeValue(5), attempt: 3, throwOnAcknowledge: true);
         var terminal = new RecordingTerminalHandler();
@@ -549,7 +549,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldLeaveDeliveryGivenReservationLostToTransport()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         using var deliveryMeter = ListenToDeliveries(out var deliveryOutcomes);
         using var lost = new CancellationTokenSource();
         await lost.CancelAsync();
@@ -578,10 +578,10 @@ public sealed class QueueRunnerTests
     public async Task ShouldLeaveDeliveryGivenReservationLostWhileHandlerRuns(bool fails)
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         using var deliveryMeter = ListenToDeliveries(out var deliveryOutcomes);
         using var lost = new CancellationTokenSource();
-        var logger = new CapturingLogger();
+        var logger = new CapturingLogger<QueueRunner>();
         var queued = new FakeQueuedRequest(fails ? new InvalidChangeValue(5) : new ChangeValue(5), attempt: 3,
             reservation: lost.Token);
         var terminal = new RecordingTerminalHandler();
@@ -608,11 +608,11 @@ public sealed class QueueRunnerTests
     public async Task ShouldTreatAsCancellationGivenHostShutdownAfterDispatch()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         using var deliveryMeter = ListenToDeliveries(out var deliveryOutcomes);
         using var host = new CancellationTokenSource();
         using var reservation = CancellationTokenSource.CreateLinkedTokenSource(host.Token);
-        var logger = new CapturingLogger();
+        var logger = new CapturingLogger<QueueRunner>();
         var queued = new FakeQueuedRequest(new ChangeValue(5), reservation: reservation.Token);
         var runner = new QueueRunner(new FakeQueueConsumer([queued]), RequestDeliveryScopes.FixedQueue(
             new AfterDispatchBus(busHost.Bus, host.Cancel), new TestRequestActorValidator(),
@@ -632,7 +632,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldInvokeTerminalHandlerGivenRetryableResultAtTerminalAttempt()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var queued = new FakeQueuedRequest(new InvalidChangeValue(1, true), attempt: 3);
         var terminal = new RecordingTerminalHandler();
         var runner = new QueueRunner(new FakeQueueConsumer([queued]), RequestDeliveryScopes.FixedQueue(
@@ -655,7 +655,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldAbandonGivenRetryableEnvelopeFailureBelowTerminalAttempt()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var queued = new FakeQueuedRequest(new ChangeValue(1), attempt: 2,
             readException: RequestEnvelopeFailure.Create(RequestEnvelopeFailureKind.Retryable, "unknown contract"));
         var terminal = new RecordingTerminalHandler();
@@ -676,7 +676,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldAbandonRetryableEnvelopeFailureAtTerminalAttemptGivenHandler()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var queued = new FakeQueuedRequest(new ChangeValue(1), attempt: 3,
             readException: RequestEnvelopeFailure.Create(RequestEnvelopeFailureKind.Retryable, "unknown contract"));
         var terminal = new RecordingTerminalHandler();
@@ -698,7 +698,7 @@ public sealed class QueueRunnerTests
     {
         // Arrange
         var handler = new ChangeValueHandler();
-        using var busHost = TestRequestBus.Create(handler);
+        using var busHost = PortiaTestBus.Create(handler);
         var malformed = new FakeQueuedRequest(new ChangeValue(1),
             readException: RequestEnvelopeFailure.Create(RequestEnvelopeFailureKind.Permanent, "malformed"));
         var later = new FakeQueuedRequest(new ChangeValue(7));
@@ -722,7 +722,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldRecordExactlyOnceGivenAbandonedReadFailure()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var faults = new List<KeyValuePair<string, object?>[]>();
         using var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, meterListener) =>
@@ -753,7 +753,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldAbandonPermanentEnvelopeFailureAsDeserializationFailureGivenHandler()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var queued = new FakeQueuedRequest(new ChangeValue(1),
             readException: RequestEnvelopeFailure.Create(RequestEnvelopeFailureKind.Permanent, "malformed"));
         var terminal = new RecordingTerminalHandler();
@@ -774,7 +774,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldTerminalizeGivenRetryableEnvelopeFailureAtThreshold()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var queued = new FakeQueuedRequest(new ChangeValue(1), attempt: 3,
             readException: RequestEnvelopeFailure.Create(RequestEnvelopeFailureKind.Retryable, "unknown contract"));
         var terminal = new RecordingTerminalHandler();
@@ -795,7 +795,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldRejectTerminalAttemptGivenTransportDoesNotSupportDurableAttempts()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var queued = new FakeQueuedRequest(new ChangeValue(1), supportsDurableAttempts: false);
 
         // Act
@@ -816,7 +816,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldRejectBeforeReadingDeliveryGivenZeroTerminalAttempt()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var queued = new FakeQueuedRequest(new ChangeValue(1));
 
         // Act
@@ -842,7 +842,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldFaultHostedRunnerGivenUnusableTerminalAttempt(uint terminalAttempt, bool durable)
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var consumer = new FakeQueueConsumer([
             new FakeQueuedRequest(new ChangeValue(1), supportsDurableAttempts: durable),
             new FakeQueuedRequest(new ChangeValue(2), supportsDurableAttempts: durable)
@@ -866,7 +866,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldAbandonAsInvalidTransportGivenQueueCapabilityMismatch()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var queued = new FakeQueuedRequest(new ChangeValue(1), transportMismatch: true);
         var terminal = new RecordingTerminalHandler();
         var runner = new QueueRunner(new FakeQueueConsumer([queued]), RequestDeliveryScopes.FixedQueue(
@@ -888,7 +888,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldInvokeTerminalHandlerGivenUnexpectedFailureAtTerminalAttempt()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var queued = new FakeQueuedRequest(new ChangeValue(1), true, attempt: 3);
         var terminal = new RecordingTerminalHandler();
         var runner = new QueueRunner(new FakeQueueConsumer([queued]), RequestDeliveryScopes.FixedQueue(
@@ -913,7 +913,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldAbandonGivenRetryableResultBelowThresholdOrNoThreshold(uint? terminalAttempt)
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var queued = new FakeQueuedRequest(new InvalidChangeValue(1, true), attempt: 2);
         var terminal = new RecordingTerminalHandler();
         var runner = new QueueRunner(new FakeQueueConsumer([queued]), RequestDeliveryScopes.FixedQueue(
@@ -934,7 +934,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldLeaveDeliveryUnacknowledgedGivenTerminalHandlerFailureWhenAttemptIsTerminal()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var queued = new FakeQueuedRequest(new ChangeValue(1), true, attempt: 3);
 
         // Act
@@ -955,7 +955,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldFaultHostedRunnerGivenTerminalHandlerFailure()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var queued = new FakeQueuedRequest(new ChangeValue(1), true, attempt: 3);
         var runner = new QueueRunner(new FakeQueueConsumer([queued]), RequestDeliveryScopes.FixedQueue(
             busHost.Bus, new TestRequestActorValidator(), new QueueRunnerOptions { TerminalAttempt = 3 },
@@ -979,7 +979,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldAbandonAtRetryLimitGivenNoTerminalHandler()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var queued = new FakeQueuedRequest(new ChangeValue(1), true, attempt: 3);
         var runner = new QueueRunner(new FakeQueueConsumer([queued]), RequestDeliveryScopes.FixedQueue(
             busHost.Bus, new TestRequestActorValidator(), new QueueRunnerOptions { TerminalAttempt = 3 }));
@@ -997,7 +997,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldAbandonGivenFailureBelowRetryLimitAndMissingHandler()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var queued = new FakeQueuedRequest(new ChangeValue(1), true, attempt: 2);
         var runner = new QueueRunner(new FakeQueueConsumer([queued]), RequestDeliveryScopes.FixedQueue(
             busHost.Bus, new TestRequestActorValidator(), new QueueRunnerOptions { TerminalAttempt = 3 },
@@ -1016,7 +1016,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldRunHostedQueueGivenNoTerminalHandler()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create(new ChangeValueHandler());
+        using var busHost = PortiaTestBus.Create(new ChangeValueHandler());
         var queued = new FakeQueuedRequest(new ChangeValue(1));
         var consumer = new OneThenWaitQueueConsumer(queued);
         var runner = new QueueRunner(consumer,
@@ -1084,7 +1084,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldDisposePreflightScopeAndUseFreshDeliveryScopeGivenDelivery()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var scopes = new RecordingQueueScopeFactory(busHost.Bus, new TestRequestActorValidator(),
             _ => true);
         var queued = new FakeQueuedRequest(new ChangeValue(1));
@@ -1104,7 +1104,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldAllowDeliveryScopeGivenNoOptionalTerminalObserver()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var scopes = new RecordingQueueScopeFactory(busHost.Bus, new TestRequestActorValidator(),
             index => index == 0);
         var queued = new FakeQueuedRequest(new ChangeValue(1));
@@ -1133,7 +1133,7 @@ public sealed class QueueRunnerTests
     )
     {
         // Arrange
-        using var busHost = TestRequestBus.Create(new ChangeValueHandler());
+        using var busHost = PortiaTestBus.Create(new ChangeValueHandler());
         Exception exception = failureKind switch
         {
             "permanent" => RequestEnvelopeFailure.Create(RequestEnvelopeFailureKind.Permanent, cellId),
@@ -1144,7 +1144,7 @@ public sealed class QueueRunnerTests
             throwOnInvocation: throwInvocation);
         var next = new FakeQueuedRequest(new ChangeValue(9));
         var handler = new RecordingTerminalHandler();
-        var logger = new CapturingLogger();
+        var logger = new CapturingLogger<QueueRunner>();
         using var deliveries = ListenToDeliveries(out var outcomes);
         using var faults = ListenToRunnerFaults(out var recordedFaults);
         var runner = new QueueRunner(new FakeQueueConsumer([failed, next]), RequestDeliveryScopes.FixedQueue(
@@ -1196,7 +1196,7 @@ public sealed class QueueRunnerTests
     public async Task ShouldRetainOwnershipGivenTerminalHandlerThrowsForMatrixCell(string cellId, string situation)
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var failed = situation switch
         {
             "read" => new FakeQueuedRequest(new ChangeValue(1),
@@ -1506,22 +1506,4 @@ public sealed class QueueRunnerTests
             inner.DispatchStreamAsync(request, context, ct);
     }
 
-    sealed class CapturingLogger : ILogger<QueueRunner>
-    {
-        public List<(LogLevel Level, EventId EventId, string Message, Exception? Exception)> Entries { get; } = [];
-
-        public IDisposable? BeginScope<TState>(TState state)
-            where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter
-        ) =>
-            Entries.Add((logLevel, eventId, formatter(state, exception), exception));
-    }
 }

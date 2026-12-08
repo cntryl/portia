@@ -380,7 +380,7 @@ public sealed class OpenApiTests : IAsyncDisposable
         // Arrange
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
         _ = builder.Services.AddPortia().AddHttp();
         _ = builder.Services.AddSingleton<IPermissionEvaluator>(TestPermissionEvaluator.AllowAll());
         _ = builder.Services.AddAntiforgery();
@@ -598,7 +598,7 @@ public sealed class OpenApiTests : IAsyncDisposable
         // Arrange
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
         _ = builder.Services.AddPortia().AddHttp();
         _ = builder.Services.AddSingleton<IPermissionEvaluator>(TestPermissionEvaluator.AllowAll());
         _app = builder.Build();
@@ -626,7 +626,7 @@ public sealed class OpenApiTests : IAsyncDisposable
         // Arrange
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
         builder.Services.Configure<OpenApiOptions>("v1", options => options.AddOperationTransformer((_, context, _) =>
         {
             var components = context.Document!.Components ??= new OpenApiComponents();
@@ -667,7 +667,7 @@ public sealed class OpenApiTests : IAsyncDisposable
         // Arrange
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
         _ = builder.Services.AddPortia().AddHttp();
         _ = builder.Services.AddSingleton<IPermissionEvaluator>(TestPermissionEvaluator.AllowAll());
         _app = builder.Build();
@@ -735,7 +735,7 @@ public sealed class OpenApiTests : IAsyncDisposable
         // Arrange
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
         _ = builder.Services.AddPortia().AddHttp();
         _ = builder.Services.AddSingleton<IPermissionEvaluator>(TestPermissionEvaluator.AllowAll());
         _app = builder.Build();
@@ -767,7 +767,7 @@ public sealed class OpenApiTests : IAsyncDisposable
         // Arrange
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
         _ = builder.Services.AddPortia().AddHttp();
         _ = builder.Services.AddSingleton<IPermissionEvaluator>(TestPermissionEvaluator.AllowAll());
         _app = builder.Build();
@@ -802,7 +802,7 @@ public sealed class OpenApiTests : IAsyncDisposable
         // Arrange
         var builder = WebApplication.CreateBuilder();
         _ = builder.WebHost.UseTestServer();
-        _ = builder.Services.AddFrameworkTests();
+        _ = builder.Services.AddHttpTests();
         _ = builder.Services.AddPortia().AddHttp();
         _ = builder.Services.AddSingleton<IPermissionEvaluator>(TestPermissionEvaluator.AllowAll());
         _app = builder.Build();

@@ -19,7 +19,7 @@ public sealed class PermissionCultureTests
     {
         // Arrange
         var evaluator = TestPermissionEvaluator.AllowAll();
-        using var busHost = TestRequestBus.Create(permissionEvaluator: evaluator);
+        using var busHost = PortiaTestBus.Create(permissionEvaluator: evaluator);
         var original = CultureInfo.CurrentCulture;
 
         CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("sv-SE");

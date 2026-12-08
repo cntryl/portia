@@ -94,7 +94,7 @@ public sealed class EventStreamPatternTests
     public void ShouldBindToWorkloadTenantGivenTenantTemplate()
     {
         // Arrange
-        var projector = TestProjector.Create(new RecordingProjectionTarget(),
+        var projector = TestProcessors.CreateTestProjector(new RecordingProjectionTarget(),
             EventStreamPattern.ForTenant("orders"));
 
         // Act
@@ -140,7 +140,7 @@ public sealed class EventStreamPatternTests
     public async Task ShouldRejectManualRunGivenUnboundTenantTemplate()
     {
         // Arrange
-        var projector = TestProjector.Create(new RecordingProjectionTarget(),
+        var projector = TestProcessors.CreateTestProjector(new RecordingProjectionTarget(),
             EventStreamPattern.ForTenant("orders"));
 
         // Act
@@ -158,7 +158,7 @@ public sealed class EventStreamPatternTests
     public void ShouldRejectBindingGivenExactPatternAndTenantWorkload()
     {
         // Arrange
-        var projector = TestProjector.Create(new RecordingProjectionTarget(),
+        var projector = TestProcessors.CreateTestProjector(new RecordingProjectionTarget(),
             EventStreamPattern.ForPattern("placeholder", "orders"));
 
         // Act

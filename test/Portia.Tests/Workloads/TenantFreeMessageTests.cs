@@ -66,7 +66,7 @@ public sealed class TenantFreeMessageTests
     public void ShouldOmitTenantGivenProjectorRebound()
     {
         // Arrange
-        var projector = TestProjector.Create(new RecordingProjectionTarget(), EventStreamPattern.ForTenant("orders"));
+        var projector = TestProcessors.CreateTestProjector(new RecordingProjectionTarget(), EventStreamPattern.ForTenant("orders"));
 
         // Act
         projector.BindWorkload(new WorkloadIdentity("orders", new TenantId(Tenant)), null);

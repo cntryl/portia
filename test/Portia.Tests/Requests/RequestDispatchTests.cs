@@ -12,7 +12,7 @@ public sealed class RequestDispatchTests
     public async Task ShouldReturnQueryResultGivenActorValidationSuccess()
     {
         // Arrange
-        using var busHost = TestRequestBus.Create();
+        using var busHost = PortiaTestBus.Create();
         var delivery = new RequestDelivery("test.get_value", new QueueInvocation("queue://test/work/item", 1),
             RequestMetadata.Create(), "valid-token");
 
@@ -36,7 +36,7 @@ public sealed class RequestDispatchTests
     {
         // Arrange
         var handler = new ChangeValueHandler();
-        using var busHost = TestRequestBus.Create(handler);
+        using var busHost = PortiaTestBus.Create(handler);
         var bus = busHost.Bus;
         var validator = new TestRequestActorValidator("expired-token");
 
@@ -61,7 +61,7 @@ public sealed class RequestDispatchTests
     {
         // Arrange
         var handler = new ChangeValueHandler();
-        using var busHost = TestRequestBus.Create(handler);
+        using var busHost = PortiaTestBus.Create(handler);
         var bus = busHost.Bus;
         var validator = new TestRequestActorValidator();
 

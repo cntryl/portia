@@ -20,7 +20,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../Portia.TestSupport/Portia.TestSupport.csproj"/>
+    <ProjectReference Include="../Portia.Core.Support/Portia.Core.Support.csproj"/>
     <ProjectReference Include="../../src/Portia.Core/Portia.Core.csproj"/>
     <ProjectReference Include="../../src/Portia.DependencyInjection/Portia.DependencyInjection.csproj"/>
     <!-- ShouldKeepOpenTelemetryReferencesOutGivenCorePackages inspects the built assemblies of
