@@ -185,43 +185,6 @@ public sealed partial class ComponentHostingTests
         }
     }
 
-    [Fact]
-    public async Task ShouldRetainSubscriptionPatternGivenScopedComponentThatChangesIt()
-    {
-        // Arrange
-        var changes = new Changes();
-        var services = ConsumerHost.CreateServices();
-        _ = services.AddSingleton<IDomainEventNotifier>(changes);
-        _ = services.AddSingleton<PatternSequence>();
-        _ = services.AddPortia().AddTestProjector<ChangingPatternProjector>("ChangingPatternProjector",
-            ChangingPatternProjector.Source, options =>
-            {
-                options.FailureAttemptLimit = 1;
-                options.PollInterval = TimeSpan.FromDays(1);
-            }).AddWorkers().UseSingleProcessWorkloads();
-
-        // Act
-        await using var provider = ConsumerHost.Build(services);
-
-        // Assert
-        var worker = Assert.Single(provider.GetServices<IHostedService>().OfType<BackgroundService>());
-        await worker.StartAsync(TestContext.Current.CancellationToken);
-        await changes.Subscribed.Task.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
-        changes.Signal();
-
-        var failure = await Assert.ThrowsAsync<WorkloadFailureException>(async () =>
-            await (worker.ExecuteTask ?? throw new InvalidOperationException("The worker did not start.")));
-
-        var message = failure.InnerException?.Message;
-        Assert.Contains("changed its event-stream pattern", message, StringComparison.Ordinal);
-        // The realm is the tenant for tenant-scoped workloads, so neither pattern's realm may leak.
-        Assert.DoesNotContain("first-pattern", message, StringComparison.Ordinal);
-        Assert.DoesNotContain("second-pattern", message, StringComparison.Ordinal);
-        Assert.Equal(1, changes.SubscriptionCount);
-        Assert.Equal(1, changes.DisposalCount);
-        worker.Dispose();
-    }
-
     [Theory]
     [InlineData(null)]
     [InlineData("repair")]
@@ -611,20 +574,5 @@ public sealed partial class ComponentHostingTests
                 return ValueTask.CompletedTask;
             }
         }
-    }
-
-    internal sealed class PatternSequence
-    {
-        int _created;
-
-        public EventStreamPattern Next() => EventStreamPattern.ForPattern(
-            Interlocked.Increment(ref _created) <= 2 ? "first-pattern" : "second-pattern");
-    }
-
-    sealed class ChangingPatternProjector(IAccountRepository target, PatternSequence patterns)
-        : Projector(target, patterns.Next(), "changing-pattern"), IProjectorHandler<Deposited>
-    {
-        public ValueTask<Result> HandleAsync(IProjectorContext<Deposited> context, CancellationToken ct) =>
-            ValueTask.FromResult(Result.Success);
     }
 }

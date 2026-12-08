@@ -1,6 +1,6 @@
 using System.Security.Claims;
 
-namespace Cntryl.Portia.Consumer;
+namespace Cntryl.Portia;
 
 public sealed class ReactionIdentityTests
 {
@@ -22,7 +22,9 @@ public sealed class ReactionIdentityTests
         var actor = userPrincipal
             ? new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "alice")], "user"))
             : RequestActor.CreateSystem("billing", "services");
-        var reactor = new RecordingReactor();
+        var handler = new RecordingReactor();
+        var reactor = TestProcessors.Reactor(handler, new InMemoryProjectionCheckpointStore(),
+            EventStreamPattern.ForPattern("identity", "source"), "billing");
         var clock = new Clock();
 
         // Act
@@ -33,12 +35,12 @@ public sealed class ReactionIdentityTests
         {
             _ = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
                 await runner.RunAsync(reactor, ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken));
-            Assert.Null(reactor.Context);
+            Assert.Null(handler.Context);
             return;
         }
 
         _ = await runner.RunAsync(reactor, ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken);
-        var context = Assert.IsAssignableFrom<IExecutionContext>(reactor.Context);
+        var context = Assert.IsAssignableFrom<IExecutionContext>(handler.Context);
         Assert.Equal("billing", context.Actor.FindFirst(ClaimTypes.NameIdentifier)!.Value);
         Assert.Equal(source.Metadata.EventId, context.CauseId);
         Assert.Equal(source.Metadata.EventId, context.CorrelationId);
@@ -53,19 +55,14 @@ public sealed class ReactionIdentityTests
 
     sealed class PrincipalProvider(ClaimsPrincipal actor) : IReactorPrincipalProvider
     {
-        public ClaimsPrincipal GetPrincipal(Reactor reactor) => actor;
+        public ClaimsPrincipal GetPrincipal(string reactorName) => actor;
     }
 
-    sealed class RecordingReactor() : Reactor(new InMemoryProjectionCheckpointStore(),
-        EventStreamPattern.ForPattern("identity", "source"), "billing")
+    internal sealed class RecordingReactor : IReactorHandler<Deposited>
     {
         public IExecutionContext? Context { get; private set; }
 
-        protected override ValueTask<Result> ReactToEventAsync(
-            DomainEventRecord record,
-            IExecutionContext context,
-            CancellationToken ct
-        )
+        public ValueTask<Result> HandleAsync(IReactorContext<Deposited> context, CancellationToken ct)
         {
             Context = context;
             return ValueTask.FromResult(Result.Success);

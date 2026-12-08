@@ -1,18 +1,14 @@
-using Microsoft.Extensions.DependencyInjection;
+namespace Cntryl.Portia;
 
-namespace Cntryl.Portia.Consumer;
-
-public sealed class ProcessorBaseTests
+public sealed class ProcessorHostTests
 {
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ShouldCommitDataAndProgressAtBoundaryGivenInjectedRepository(bool batch)
+    [Fact]
+    public async Task ShouldCommitDataAndProgressAtBoundaryGivenInjectedRepository()
     {
         // Arrange
         var events = await Seed();
         var repository = new Repository();
-        Projector projector = batch ? new BatchAccounts(repository) : new Accounts(repository);
+        var projector = TestProcessors.Projector(new Accounts(repository), repository, AccountsPattern, "accounts");
         var runner = new ProjectorRunner(events);
 
         // Act
@@ -20,8 +16,8 @@ public sealed class ProcessorBaseTests
 
         // Assert
         Assert.Equal(6, repository.Value);
-        Assert.Equal(await Cursors(events, batch ? [2, 3] : [1, 2, 3]), repository.Commits);
-        Assert.Equal(batch ? 2 : 3, repository.Disposals);
+        Assert.Equal(await Cursors(events, [2, 3]), repository.Commits);
+        Assert.Equal(2, repository.Disposals);
         Assert.Equal(await events.CursorAfterAsync(AccountsPattern, 3), repository.Checkpoint.Cursor);
     }
 
@@ -31,40 +27,23 @@ public sealed class ProcessorBaseTests
         // Arrange
         var events = await Seed();
         var repository = new Repository { Fail = true };
+        var projector = TestProcessors.Projector(new Accounts(repository), repository, AccountsPattern, "accounts");
 
         // Act
         var runner = new ProjectorRunner(events);
 
         // Assert
         var failure = await Assert.ThrowsAsync<ProcessorFailureException>(() =>
-            runner.RunAsync(new BatchAccounts(repository), ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken).AsTask());
+            runner.RunAsync(projector, ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken).AsTask());
         Assert.IsType<InvalidOperationException>(failure.InnerException);
         Assert.Equal(ProcessorFailureStage.Committing, failure.Stage);
         Assert.Equal(0, repository.Value);
         Assert.Equal(ProjectionCheckpoint.Start, repository.Checkpoint);
         Assert.Equal(1, repository.Disposals);
         repository.Fail = false;
-        _ = await runner.RunAsync(new BatchAccounts(repository), repository.Checkpoint, ct: TestContext.Current.CancellationToken);
+        _ = await runner.RunAsync(projector, repository.Checkpoint, ct: TestContext.Current.CancellationToken);
         Assert.Equal(6, repository.Value);
         Assert.Equal(await events.CursorAfterAsync(AccountsPattern, 3), repository.Checkpoint.Cursor);
-    }
-
-    [Fact]
-    public void ShouldResolveProjectorGivenOnlyApplicationRepositoryRegistered()
-    {
-        // Arrange
-        var services = new ServiceCollection();
-        _ = services.AddScoped<Repository>();
-        _ = services.AddSingleton<IDomainEventReader, InMemoryEventStore>();
-        _ = services.AddPortia().AddTestProjector<BatchAccounts>("BatchAccounts", BatchAccounts.Source);
-        using var provider = services.BuildServiceProvider(new ServiceProviderOptions
-        { ValidateScopes = true, ValidateOnBuild = true });
-
-        // Act
-        using var scope = provider.CreateScope();
-
-        // Assert
-        Assert.NotNull(scope.ServiceProvider.GetRequiredService<BatchAccounts>());
     }
 
     [Theory]
@@ -75,7 +54,7 @@ public sealed class ProcessorBaseTests
         // Arrange
         var events = await Seed();
         var repository = new ReactionRepository();
-        Reactor reactor = batch ? new BatchReaction(repository) : new Reaction(repository);
+        var reactor = HostReaction(repository, batch);
 
         // Act
         _ = await new ReactorRunner(events).RunAsync(reactor, ProjectionCheckpoint.Start, 2, TestContext.Current.CancellationToken);
@@ -98,7 +77,7 @@ public sealed class ProcessorBaseTests
         // Arrange
         var events = await Seed();
         var repository = new ReactionRepository { FailSave = true };
-        Reactor reactor = batch ? new BatchReaction(repository) : new Reaction(repository);
+        var reactor = HostReaction(repository, batch);
 
         // Act
         var runner = new ReactorRunner(events);
@@ -123,20 +102,24 @@ public sealed class ProcessorBaseTests
         // Arrange
         using var cancellation = new CancellationTokenSource();
         var repository = new Repository { OnAdd = cancellation.Cancel };
+        var projector = TestProcessors.Projector(new Accounts(repository), repository, AccountsPattern, "accounts");
 
         // Act
         var runner = new ProjectorRunner(await Seed());
 
         // Assert
         _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            runner.RunAsync(new BatchAccounts(repository), ProjectionCheckpoint.Start, ct: cancellation.Token)
-                .AsTask());
+            runner.RunAsync(projector, ProjectionCheckpoint.Start, ct: cancellation.Token).AsTask());
         Assert.Equal(0, repository.Value);
         Assert.Equal(ProjectionCheckpoint.Start, repository.Checkpoint);
         Assert.Equal(1, repository.Disposals);
     }
 
     static readonly EventStreamPattern AccountsPattern = EventStreamPattern.ForPattern("bases", "accounts");
+
+    static Reactor HostReaction(ReactionRepository repository, bool batch) => batch
+        ? TestProcessors.Reactor(new BatchReaction(repository), repository, AccountsPattern, "reaction")
+        : TestProcessors.Reactor(new Reaction(repository), repository, AccountsPattern, "reaction");
 
     static async Task<EventCursor[]> Cursors(InMemoryEventStore events, int[] counts)
     {
@@ -160,34 +143,25 @@ public sealed class ProcessorBaseTests
         return events;
     }
 
-    sealed class Reaction(ReactionRepository repository)
-        : Reactor(repository, AccountsPattern)
+    internal sealed class Reaction(ReactionRepository repository) : IReactorHandler<Deposited>
     {
-        protected override ValueTask<Result> ReactToEventAsync(
-            DomainEventRecord record,
-            IExecutionContext context,
-            CancellationToken ct
-        )
+        public ValueTask<Result> HandleAsync(IReactorContext<Deposited> context, CancellationToken ct)
         {
-            repository.Contexts.Add((IReactorContext)context);
+            repository.Contexts.Add(context);
             return ValueTask.FromResult(Result.Success);
         }
     }
 
-    sealed class BatchReaction(ReactionRepository repository)
-        : BatchReactor(repository, AccountsPattern)
+    internal sealed class BatchReaction(ReactionRepository repository) : IBatchReactorHandler<Deposited>
     {
-        protected override ValueTask<Result> ReactBatchAsync(
-            IReadOnlyList<IReactorContext> contexts,
-            CancellationToken ct
-        )
+        public ValueTask<Result> HandleAsync(IReadOnlyList<IReactorContext<Deposited>> contexts, CancellationToken ct)
         {
             repository.Contexts.AddRange(contexts);
             return ValueTask.FromResult(Result.Success);
         }
     }
 
-    sealed class ReactionRepository : IProjectionCheckpointStore, IConditionalProjectionCheckpointStore
+    internal sealed class ReactionRepository : IProjectionCheckpointStore, IConditionalProjectionCheckpointStore
     {
         public ProjectionCheckpoint Checkpoint;
         public bool FailSave;
@@ -217,9 +191,7 @@ public sealed class ProcessorBaseTests
         )
         {
             if (FailSave)
-            {
                 throw new IOException("Checkpoint write failed");
-            }
 
             Checkpoint = checkpoint;
             Commits.Add(checkpoint.Cursor);
@@ -227,37 +199,16 @@ public sealed class ProcessorBaseTests
         }
     }
 
-    sealed class Accounts(Repository repository)
-        : Projector(repository, AccountsPattern)
+    internal sealed class Accounts(Repository repository) : IProjectorHandler<Deposited>
     {
-        protected override ValueTask<Result> ProjectEventAsync(
-            DomainEventRecord record,
-            IProjectorContext context,
-            CancellationToken ct
-        )
+        public ValueTask<Result> HandleAsync(IProjectorContext<Deposited> context, CancellationToken ct)
         {
-            repository.Add(((Deposited)record.Event).Amount);
+            repository.Add(context.Trigger.Amount);
             return ValueTask.FromResult(Result.Success);
         }
     }
 
-    sealed class BatchAccounts(Repository repository)
-        : BatchProjector(repository, AccountsPattern)
-    {
-        protected override ValueTask<Result> ProjectBatchAsync(
-            IReadOnlyList<DomainEventRecord> records,
-            IProjectorContext context,
-            CancellationToken ct
-        )
-        {
-            foreach (var record in records)
-                repository.Add(((Deposited)record.Event).Amount);
-
-            return ValueTask.FromResult(Result.Success);
-        }
-    }
-
-    sealed class Repository : IProjectionStore
+    internal sealed class Repository : IProjectionStore
     {
         public ProjectionCheckpoint Checkpoint;
         public int Disposals;
@@ -291,10 +242,7 @@ public sealed class ProcessorBaseTests
                 ct.ThrowIfCancellationRequested();
 
                 if (repository.Fail)
-                {
                     throw new InvalidOperationException("Commit failed");
-                }
-
 
                 repository.Value += repository._pending;
                 repository.Checkpoint = checkpoint;

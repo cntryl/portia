@@ -111,8 +111,9 @@ public sealed class GeneratorDiagnosticsTests
         // Arrange
         const string source = """
                               using Cntryl.Portia;
+                              public sealed record Changed : DomainEvent;
                               public sealed class Projection(IAggregateWriter writer, IAggregateExecutor executor, IAggregateReader reader)
-                                  : Projector(null!, EventStreamPattern.ForPattern("events"));
+                                  : IProjectorHandler<Changed>;
                               """;
 
         // Act
@@ -505,8 +506,9 @@ public sealed class GeneratorDiagnosticsTests
                               using Cntryl.Portia;
                               using Microsoft.Extensions.DependencyInjection;
                               using System;
+                              public sealed record Changed : DomainEvent;
                               public sealed class Projection(IServiceProvider provider, IServiceScopeFactory scopes,
-                                  IServiceScope scope) : Projector(null!, EventStreamPattern.ForPattern("events"))
+                                  IServiceScope scope) : IProjectorHandler<Changed>
                               {
                                   public object Locate() => ActivatorUtilities.CreateInstance<object>(provider);
                               }
@@ -538,8 +540,9 @@ public sealed class GeneratorDiagnosticsTests
                               {
                                   public static object CreateInstance() => new();
                               }
+                              public sealed record Changed : DomainEvent;
                               public sealed class Projection(ApplicationGateway gateway)
-                                  : Projector(null!, EventStreamPattern.ForPattern("events"))
+                                  : IProjectorHandler<Changed>
                               {
                                   public object Call() => ActivatorUtilities.CreateInstance();
                               }
@@ -550,30 +553,6 @@ public sealed class GeneratorDiagnosticsTests
 
         // Assert
         Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id is "PORTIA100" or "PORTIA101");
-    }
-
-    [Fact]
-    public void ShouldNameProcessorAndHandlerGivenBatchHandlerWithoutBatchBase()
-    {
-        // Arrange
-        const string source = """
-                              using Cntryl.Portia;
-                              public sealed record Changed : DomainEvent;
-                              public sealed partial class Projection
-                                  : Projector(null!, EventStreamPattern.ForPattern("events")), IBatchProjectorHandler<Changed>;
-                              """;
-
-        // Act
-        var diagnostics = GeneratorCompilation.Diagnostics(source,
-            new ProjectorReactorEventDispatcherGenerator());
-
-        // Assert
-        var diagnostic = Assert.Single(diagnostics, item => item.Id == "PORTIA017");
-        Assert.Equal("Processor 'Projection' must use a batch base to implement handler " +
-                     "'Cntryl.Portia.IBatchProjectorHandler<Changed>'",
-            diagnostic.GetMessage(CultureInfo.InvariantCulture));
-        Assert.Equal("Projection", source.Substring(diagnostic.Location.SourceSpan.Start,
-            diagnostic.Location.SourceSpan.Length));
     }
 
     [Fact]
@@ -1261,8 +1240,7 @@ public sealed class GeneratorDiagnosticsTests
         const string state = """
                              using System.Net.Http;
                              using Cntryl.Portia;
-                             public sealed partial class View(IProjectionStore store, HttpClient http)
-                                 : Projector(store, EventStreamPattern.ForPattern("views"));
+                             public sealed partial class View(IProjectionStore store, HttpClient http);
                              """;
         var stateTree = CSharpSyntaxTree.ParseText(state, parseOptions, "View.cs", cancellationToken: TestContext.Current.CancellationToken);
         var compilation = CSharpCompilation.Create("PartialFiles", [handlers, stateTree],

@@ -1,6 +1,6 @@
 using System.Security.Claims;
 
-namespace Cntryl.Portia.Consumer;
+namespace Cntryl.Portia;
 
 public sealed class ReactorEffectPatternsTests
 {
@@ -33,7 +33,8 @@ public sealed class ReactorEffectPatternsTests
         // Arrange
         var aggregateId = Uuid.CreateVersion4();
         var effects = new RecordingEffects();
-        var reactor = new DirectEffectReaction(new InMemoryProjectionCheckpointStore(), effects, aggregateId);
+        var reactor = TestProcessors.Reactor(new DirectEffectReaction(effects), new InMemoryProjectionCheckpointStore(),
+            EventStreamPattern.ForPattern("testing", "reactions", aggregateId.ToString()), "direct-effect-reaction");
 
         // Act
         _ = await new ReactorRunner(await StoreWithDeposit(aggregateId))
@@ -56,7 +57,7 @@ public sealed class ReactorEffectPatternsTests
         Assert.True(participant.CanReserve);
         participant.CanReserve = false;
         var checkpoints = new InMemoryProjectionCheckpointStore();
-        var reactor = new ReservationReaction(checkpoints, participant, orderId);
+        var reactor = Reservation(checkpoints, participant, orderId);
         var runner = new ReactorRunner(store);
         var identity = new CheckpointIdentity(reactor.Name, reactor.Pattern);
 
@@ -68,7 +69,7 @@ public sealed class ReactorEffectPatternsTests
         var resolvedCheckpoint = await runner.RunAsync(reactor, unknownCheckpoint, ct: TestContext.Current.CancellationToken);
         // Deliberate redelivery uses a fresh local checkpoint store. Reusing the committed store
         // with Start would be an invalid stale-checkpoint write rather than a redelivery exercise.
-        var redelivery = new ReservationReaction(new InMemoryProjectionCheckpointStore(), participant, orderId);
+        var redelivery = Reservation(new InMemoryProjectionCheckpointStore(), participant, orderId);
         _ = await new ReactorRunner(store).RunAsync(redelivery, ProjectionCheckpoint.Start,
             ct: TestContext.Current.CancellationToken);
 
@@ -89,21 +90,21 @@ public sealed class ReactorEffectPatternsTests
         });
     }
 
-    sealed record PlacedAfterAvailabilityCheck : DomainEvent;
+    internal sealed record PlacedAfterAvailabilityCheck : DomainEvent;
 
-    sealed record InventoryRefused : DomainEvent;
+    internal sealed record InventoryRefused : DomainEvent;
 
-    sealed record ReserveInventory(Uuid RequestId) : IRequest<ReservationDecision>, IIdentifiedRequest;
+    internal sealed record ReserveInventory(Uuid RequestId) : IRequest<ReservationDecision>, IIdentifiedRequest;
 
-    sealed record RejectOrder(Uuid RequestId) : IRequest, IIdentifiedRequest;
+    internal sealed record RejectOrder(Uuid RequestId) : IRequest, IIdentifiedRequest;
 
-    enum ReservationDecision
+    internal enum ReservationDecision
     {
         Reserved,
         Refused
     }
 
-    sealed class InventoryParticipant(IEventStore store) : IRequestBus
+    internal sealed class InventoryParticipant(IEventStore store) : IRequestBus
     {
         public bool CanReserve { get; set; } = true;
         public int CommittedRefusals { get; private set; }
@@ -166,17 +167,18 @@ public sealed class ReactorEffectPatternsTests
         ) => throw new NotSupportedException();
     }
 
-    sealed class ReservationReaction(IProjectionCheckpointStore checkpoints, IRequestBus bus, Uuid orderId)
-        : Reactor(checkpoints, EventStreamPattern.ForPattern("testing", "orders", orderId.ToString()),
-            "reservation-reaction")
+    static Reactor Reservation(IProjectionCheckpointStore checkpoints, IRequestBus bus, Uuid orderId) =>
+        TestProcessors.Reactor(new ReservationReaction(bus), checkpoints,
+            EventStreamPattern.ForPattern("testing", "orders", orderId.ToString()), "reservation-reaction");
+
+    internal sealed class ReservationReaction(IRequestBus bus) : IReactorHandler<PlacedAfterAvailabilityCheck>
     {
-        protected override async ValueTask<Result> ReactToEventAsync(
-            DomainEventRecord record,
-            IExecutionContext context,
+        public async ValueTask<Result> HandleAsync(
+            IReactorContext<PlacedAfterAvailabilityCheck> context,
             CancellationToken ct
         )
         {
-            var id = record.Event.Metadata.EventId;
+            var id = context.Trigger.Metadata.EventId;
             var outcome = await bus.SendAsync(new ReserveInventory(id), context, ct).ConfigureAwait(false);
 
             if (!outcome.IsSuccess)
@@ -202,7 +204,7 @@ public sealed class ReactorEffectPatternsTests
         return store;
     }
 
-    sealed class OutcomeBus(Result outcome) : IRequestBus
+    internal sealed class OutcomeBus(Result outcome) : IRequestBus
     {
         public Result Outcome { get; set; } = outcome;
 
@@ -237,7 +239,7 @@ public sealed class ReactorEffectPatternsTests
             throw new NotSupportedException();
     }
 
-    sealed class RecordingEffects
+    internal sealed class RecordingEffects
     {
         public int Receipts { get; private set; }
 
@@ -256,37 +258,22 @@ public sealed class ReactorEffectPatternsTests
         }
     }
 
-    sealed record SendReceipt(Uuid AccountId) : IRequest;
+    internal sealed record SendReceipt(Uuid AccountId) : IRequest;
 
-    sealed class CommandReaction(IProjectionCheckpointStore checkpoints, IRequestBus bus, Uuid aggregateId)
-        : Reactor(checkpoints, EventStreamPattern.ForPattern("testing", "reactions", aggregateId.ToString()),
-            "command-reaction")
+    internal sealed class CommandReaction(IRequestBus bus) : IReactorHandler<Deposited>
     {
-        protected override async ValueTask<Result> ReactToEventAsync(
-            DomainEventRecord record,
-            IExecutionContext context,
-            CancellationToken ct
-        )
+        public async ValueTask<Result> HandleAsync(IReactorContext<Deposited> context, CancellationToken ct)
         {
             return await bus.SendAsync(
-                new SendReceipt(record.Event.Metadata.AggregateId), context, ct).ConfigureAwait(false);
+                new SendReceipt(context.Trigger.Metadata.AggregateId), context, ct).ConfigureAwait(false);
         }
     }
 
-    sealed class DirectEffectReaction(
-        IProjectionCheckpointStore checkpoints,
-        RecordingEffects effects,
-        Uuid aggregateId)
-        : Reactor(checkpoints, EventStreamPattern.ForPattern("testing", "reactions", aggregateId.ToString()),
-            "direct-effect-reaction")
+    internal sealed class DirectEffectReaction(RecordingEffects effects) : IReactorHandler<Deposited>
     {
-        protected override async ValueTask<Result> ReactToEventAsync(
-            DomainEventRecord record,
-            IExecutionContext context,
-            CancellationToken ct
-        )
+        public async ValueTask<Result> HandleAsync(IReactorContext<Deposited> context, CancellationToken ct)
         {
-            await effects.SendReceiptAsync((Deposited)record.Event, (IReactorContext)context, ct).ConfigureAwait(false);
+            await effects.SendReceiptAsync(context.Trigger, context, ct).ConfigureAwait(false);
             return Result.Success;
         }
     }

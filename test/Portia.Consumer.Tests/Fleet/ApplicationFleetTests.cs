@@ -56,7 +56,6 @@ public sealed class ApplicationFleetTests
         _ = builder.Services.AddSingleton<IDomainEventReader>(store);
         _ = builder.Services.AddSingleton<IProjectionCheckpointStore, InMemoryProjectionCheckpointStore>();
         _ = builder.Services.AddScoped(provider => new ProbeReactor(worker, probe));
-        _ = builder.Services.AddSingleton(ReactorRegistration.Create<ProbeReactor>());
         _ = builder.Services.AddPortia()
             .AddReactor<ProbeReactor>("ProbeReactor", ProbeReactor.Source,
                 o => o.PollInterval = TimeSpan.FromMilliseconds(10))
@@ -88,27 +87,23 @@ public sealed class ApplicationFleetTests
         public string? Owner;
     }
 
-    sealed class ProbeReactor : Reactor, IDisposable
+    internal sealed class ProbeReactor : IReactorHandler<Deposited>, IDisposable
     {
         readonly Probe _probe;
         readonly string _worker;
 
         public ProbeReactor(string worker, Probe probe)
-            : base(new InMemoryProjectionCheckpointStore(),
-                EventStreamPattern.ForPattern("application-fleet", "events"), "probe")
         {
             _worker = worker;
             _probe = probe;
             _ = Interlocked.Increment(ref probe.Created);
         }
 
+        public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("application-fleet", "events");
+
         public void Dispose() => Interlocked.Increment(ref _probe.Disposed);
 
-        protected override async ValueTask<Result> ReactToEventAsync(
-            DomainEventRecord record,
-            IExecutionContext context,
-            CancellationToken ct
-        )
+        public async ValueTask<Result> HandleAsync(IReactorContext<Deposited> context, CancellationToken ct)
         {
             lock (_probe)
             {

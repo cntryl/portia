@@ -7,22 +7,6 @@ namespace Cntryl.Portia.Consumer;
 public sealed class ExplicitWorkloadTests
 {
     [Fact]
-    public void ShouldRejectSourceRegistrationImmediatelyGivenBaseClassProjector()
-    {
-        // Arrange
-        var services = new ServiceCollection();
-        var portia = services.AddPortia();
-
-        // Act
-        var error = Record.Exception(() => portia.AddProjector<FirstProjector>("orders",
-            ConsumerStreams.AccountsPattern));
-
-        // Assert
-        Assert.Contains("WorkloadScope", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
-        Assert.DoesNotContain(services, descriptor => descriptor.ServiceType == typeof(FirstProjector));
-    }
-
-    [Fact]
     public void ShouldActivateDeclaredWorkloadsGivenApplicationWhenAddingWorkers()
     {
         // Arrange
@@ -186,7 +170,7 @@ public sealed class ExplicitWorkloadTests
             .Select(service => Assert.IsType<WorkloadRegistration>(service.ImplementationInstance)).ToArray();
         Assert.Equal(3, workloads.Length);
         Assert.Equal(WorkloadScope.PerTenant,
-            workloads.Single(item => item.ComponentType == typeof(TenantFirstProjector)).Scope);
+            workloads.Single(item => item.ComponentType == typeof(FirstProjector)).Scope);
         Assert.Equal(WorkloadScope.Global,
             workloads.Single(item => item.ComponentType == typeof(SecondProjector)).Scope);
         Assert.DoesNotContain(services, service => service.ServiceType == typeof(IHostedService)
@@ -217,23 +201,18 @@ public sealed class ExplicitWorkloadTests
     }
 
     [Fact]
-    public void ShouldPreserveServicesGivenInvalidOrConflictingScopeWhenRegisteringWorkload()
+    public void ShouldPreserveServicesGivenConflictingScopeWhenRegisteringWorkload()
     {
         // Arrange
         var services = new ServiceCollection();
-        var portia = services.AddPortia();
+        var portia = services.AddPortia().AddTestProjector<FirstProjector>("first-projector", FirstProjector.TenantSource);
 
         // Act
         var count = services.Count;
 
         // Assert
-        _ = Assert.Throws<ArgumentOutOfRangeException>(() =>
-            portia.AddProjector<FirstProjector>("first-projector", (WorkloadScope)42));
-        Assert.Equal(count, services.Count);
-        _ = portia.AddTestProjector<FirstProjector>("first-projector", FirstProjector.TenantSource);
-        count = services.Count;
         _ = Assert.Throws<InvalidOperationException>(() =>
-            portia.AddTestProjector<FirstProjector>("first-projector", FirstProjector.TenantSource));
+            portia.AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source));
         Assert.Equal(count, services.Count);
     }
 

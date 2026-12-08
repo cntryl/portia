@@ -123,7 +123,7 @@ public sealed class GeneratorInvalidShapeTests
                               [Discriminator("app.ev")]
                               public sealed record Ev : DomainEvent;
                               file sealed partial class View(IProjectionStore store)
-                                  : Projector(store, EventStreamPattern.ForPattern("test")), IProjectorHandler<Ev>
+                                  : IProjectorHandler<Ev>
                               {
                                   public ValueTask<Result> HandleAsync(IProjectorContext<Ev> context, CancellationToken ct) => ValueTask.FromResult(Result.Success);
                               }

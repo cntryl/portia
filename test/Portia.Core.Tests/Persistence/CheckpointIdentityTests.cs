@@ -1,7 +1,6 @@
 using System.Globalization;
-using Microsoft.Extensions.DependencyInjection;
 
-namespace Cntryl.Portia.Consumer;
+namespace Cntryl.Portia;
 
 public sealed class CheckpointIdentityTests
 {
@@ -47,15 +46,12 @@ public sealed class CheckpointIdentityTests
         var id = Uuid.CreateVersion4();
         await events.AppendAsync(stream, 0, [DomainEventSeed.Attach(new Declined("one"), id, 1)], TestContext.Current.CancellationToken);
 
-        async Task Pass(string? rebuildId)
-        {
-            var services = new ServiceCollection();
-            _ = services.AddSingleton(new Projection(target, pattern));
-            _ = services.AddSingleton(new ProjectorRunner(events));
-            await using var provider = services.BuildServiceProvider();
-            _ = await ((IWorkloadDescriptor)ProjectorRegistration.Create<Projection>())
-                .RunPass(provider, new ProjectionRunOptions { RebuildId = rebuildId }, null, default);
-        }
+        async Task Pass(string? rebuildId) =>
+            _ = await new ProjectorRunner(events).RunAsync(
+                TestProcessors.Projector(new Projection(target), target, pattern, "same"),
+                await target.LoadCheckpointAsync(new CheckpointIdentity("same", pattern, rebuildId),
+                    TestContext.Current.CancellationToken),
+                new ProjectionRunOptions { RebuildId = rebuildId }, TestContext.Current.CancellationToken);
 
         var live = new CheckpointIdentity("same", pattern);
         var first = new CheckpointIdentity("same", pattern, "first");
@@ -112,15 +108,13 @@ public sealed class CheckpointIdentityTests
         }
 
 
-        async Task Pass(EventStreamPattern pattern)
-        {
-            var services = new ServiceCollection();
-            _ = services.AddSingleton(new Projection(target, pattern));
-            _ = services.AddSingleton(new ProjectorRunner(events));
-            await using var provider = services.BuildServiceProvider();
-            _ = await ((IWorkloadDescriptor)ProjectorRegistration.Create<Projection>()).RunPass(provider,
-                new ProjectionRunOptions { RebuildId = "interrupted", MaxBatchSize = 1 }, null, default);
-        }
+        async Task Pass(EventStreamPattern pattern) =>
+            _ = await new ProjectorRunner(events).RunAsync(
+                TestProcessors.Projector(new Projection(target), target, pattern, "same"),
+                await target.LoadCheckpointAsync(new CheckpointIdentity("same", pattern, "interrupted"),
+                    TestContext.Current.CancellationToken),
+                new ProjectionRunOptions { RebuildId = "interrupted", MaxBatchSize = 1 },
+                TestContext.Current.CancellationToken);
 
         // Act
         target.FailCommitNumber = 2;
@@ -142,20 +136,16 @@ public sealed class CheckpointIdentityTests
         }
     }
 
-    sealed class Projection(Target target, EventStreamPattern pattern) : BatchProjector(target, pattern, "same")
+    internal sealed class Projection(Target target) : IProjectorHandler<Declined>
     {
-        protected override ValueTask<Result> ProjectEventAsync(
-            DomainEventRecord record,
-            IProjectorContext context,
-            CancellationToken ct
-        )
+        public ValueTask<Result> HandleAsync(IProjectorContext<Declined> context, CancellationToken ct)
         {
             target.Add(context.IsRebuild);
             return ValueTask.FromResult(Result.Success);
         }
     }
 
-    sealed class Target : IProjectionStore
+    internal sealed class Target : IProjectionStore
     {
         readonly Dictionary<CheckpointIdentity, ProjectionCheckpoint> _checkpoints = [];
         int _commits;

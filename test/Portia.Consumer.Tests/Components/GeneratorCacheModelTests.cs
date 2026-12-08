@@ -80,7 +80,7 @@ public sealed class GeneratorCacheModelTests
             "PortiaProcessorImplementations", """
                                               using Cntryl.Portia;
                                               public sealed record Changed : DomainEvent;
-                                              public sealed partial class Projection : Projector(null!, EventStreamPattern.ForPattern("events")), IProjectorHandler<Changed>;
+                                              public sealed partial class Projection : IProjectorHandler<Changed>;
                                               """, moveLocation: true);
 
     [Fact]
