@@ -19,7 +19,7 @@ sealed class AccountsFixture
     readonly ImmutableArray<MetadataReference> _references;
     readonly ImmutableArray<ISourceGenerator> _generators;
     // Generators can resolve dependencies after this constructor, including after a benchmark forces a collection.
-    readonly Dictionary<string, SnapshotAssemblyLoader> _loaders = new(StringComparer.Ordinal);
+    readonly Dictionary<string, SnapshotAssemblyLoader> _loaders = [];
     readonly AnalyzerConfigOptionsProvider _options;
     readonly ImmutableArray<AdditionalText> _additional;
     public string Identity { get; }
