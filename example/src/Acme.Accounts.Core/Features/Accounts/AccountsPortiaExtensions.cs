@@ -41,10 +41,9 @@ public static class AccountsPortiaExtensions
     public static CheckpointIdentity BalanceProjection(string? generation = null) =>
         new(ProjectorName, EventStreamPattern.ForTenant(StreamArea), generation);
 
-    /// <summary>Binds the balance projector to the scoped adapter that owns its writes and progress.</summary>
-    public static PortiaBuilder AddAccountProjection<TStore>(this PortiaBuilder builder, CheckpointIdentity identity)
-        where TStore : class, IAccountProjectionRepository, IProjectionStore =>
-        builder.AddProjector<AccountProjector, TStore>(identity.ComponentName, identity.Pattern,
+    /// <summary>Registers the provider-neutral balance projector.</summary>
+    public static PortiaBuilder AddAccountProjection(this PortiaBuilder builder, CheckpointIdentity identity) =>
+        builder.AddProjector<AccountProjector>(identity.ComponentName, identity.Pattern,
             configure: options => options.Processing = new ProjectionRunOptions
             {
                 RebuildId = identity.RebuildId,

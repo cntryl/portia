@@ -18,20 +18,20 @@ public sealed class CassieProjectionReplayTests
         var account = Uuid.CreateVersion4();
         await using var app = new ApplicationFixture(builder =>
         {
-            _ = builder.Services.AddKeyedScoped<VersionedTypedRepository>("candidate", (_, _) => new VersionedTypedRepository(database, pattern));
-            _ = builder.AddProjector<TypedVersionProjector, VersionedTypedRepository>(
-                VersionedTypedRepository.ProjectionVersion.ComponentName,
-                pattern,
-                configure: options => options.Processing = new ProjectionRunOptions
-                {
-                    Version = VersionedTypedRepository.ProjectionVersion.Version,
-                    MaxEventsPerPass = 1
-                },
-                storeKey: "candidate");
+            _ = builder.Services.AddScoped(_ => new VersionedTypedRepository(database, pattern));
+            _ = builder
+                .AddCassieProjectionStore<VersionedTypedRepository, VersionedTypedRepository>()
+                .AddProjector<TypedVersionProjector>(
+                    VersionedTypedRepository.ProjectionVersion.ComponentName,
+                    pattern,
+                    configure: options => options.Processing = new ProjectionRunOptions
+                    {
+                        MaxEventsPerPass = 1
+                    });
         });
         var events = app.Services.GetRequiredService<IEventStore>();
         await events.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueChanged(500), account, 1)], ct);
-        var repository = app.Services.GetRequiredKeyedService<VersionedTypedRepository>("candidate");
+        var repository = app.Services.GetRequiredService<VersionedTypedRepository>();
         var version = VersionedTypedRepository.ProjectionVersion;
 
         // Act

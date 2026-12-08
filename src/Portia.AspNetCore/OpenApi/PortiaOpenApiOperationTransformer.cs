@@ -394,12 +394,6 @@ sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
                 schema.Properties![putBody.Selector] = new OpenApiSchema
                 { Type = JsonSchemaType.String, Const = typed.Value };
 
-                if (typed.Permission is { } permission)
-                {
-                    (schema.Extensions ??= new Dictionary<string, IOpenApiExtension>(StringComparer.Ordinal))
-                        ["x-portia-permission"] = new JsonNodeExtension(System.Text.Json.Nodes.JsonValue.Create(permission)!);
-                }
-
                 if (registry is not null)
                 {
                     (schema.Extensions ??= new Dictionary<string, IOpenApiExtension>(StringComparer.Ordinal))

@@ -338,7 +338,9 @@ public sealed class AccountFeatureTests
         await scenario.RunAsync<AccountProjector>(builder =>
         {
             _ = builder.Services.AddSingleton(accounts);
-            _ = builder.AddAccountProjection<InMemoryAccountRepository>(AccountsPortiaExtensions.BalanceProjection());
+            _ = builder.AddProjectionStore<IAccountProjectionRepository, InMemoryAccountRepository>(
+                    AccountsPortiaExtensions.ProjectorName)
+                .AddAccountProjection(AccountsPortiaExtensions.BalanceProjection());
         }, cancellationToken);
 
         // Assert
@@ -356,7 +358,9 @@ public sealed class AccountFeatureTests
             _ = portia.Services.AddSingleton<IAccountReadRepository>(accounts);
             _ = portia.Services.AddSingleton(accounts);
             _ = portia.AddAccountsFeature(Tenant, configuration ?? new ConfigurationBuilder().Build())
-                .AddAccountProjection<InMemoryAccountRepository>(AccountsPortiaExtensions.BalanceProjection())
+                .AddProjectionStore<IAccountProjectionRepository, InMemoryAccountRepository>(
+                    AccountsPortiaExtensions.ProjectorName)
+                .AddAccountProjection(AccountsPortiaExtensions.BalanceProjection())
                 .AddTransactionsFeature();
         });
 

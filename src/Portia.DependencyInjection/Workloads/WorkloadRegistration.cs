@@ -7,7 +7,8 @@ public sealed record WorkloadRegistration
         IWorkloadDescriptor descriptor,
         string name,
         WorkloadScope scope,
-        Action<WorkloadOptions>? configure
+        Action<WorkloadOptions>? configure,
+        long? projectionVersion = null
     )
     {
         if (!Enum.IsDefined(scope))
@@ -15,11 +16,12 @@ public sealed record WorkloadRegistration
 
         var options = new WorkloadOptions();
         configure?.Invoke(options);
+        ArgumentNullException.ThrowIfNull(options.Processing);
+        options.Processing = ApplyProjectionVersion(name, options.Processing, projectionVersion);
         Scope = scope;
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.PollInterval, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThan(options.FailureAttemptLimit, 1);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaximumFailureDelay, TimeSpan.Zero);
-        ArgumentNullException.ThrowIfNull(options.Processing);
         options.Processing.Validate();
         _ = IdentityText.Require(name, nameof(name));
         Name = name;
@@ -69,7 +71,39 @@ public sealed record WorkloadRegistration
     public TimeSpan MaximumFailureDelay { get; }
 
     /// <summary>Gets batch processing settings.</summary>
-    public ProjectionRunOptions Processing { get; }
+    public ProjectionRunOptions Processing { get; private set; }
+
+    internal void ApplyProjectionVersion(long? version)
+    {
+        Processing = ApplyProjectionVersion(Name, Processing, version);
+        Processing.Validate();
+    }
+
+    static ProjectionRunOptions ApplyProjectionVersion(
+        string name,
+        ProjectionRunOptions processing,
+        long? version
+    )
+    {
+        if (version is not long declared)
+            return processing;
+
+        if (processing.Version is { } configured && configured != declared)
+        {
+            throw new InvalidOperationException(
+                $"Projector '{name}' uses version {declared}, not configured version {configured}.");
+        }
+
+        var versionId = CheckpointIdentity.VersionId(declared);
+
+        if (processing.RebuildId is { } rebuildId && rebuildId != versionId)
+        {
+            throw new InvalidOperationException(
+                $"Projector '{name}' combines store version {declared} with rebuild '{rebuildId}'.");
+        }
+
+        return processing with { Version = declared, RebuildId = null };
+    }
 
     internal TimeSpan GetFailureDelay(int consecutiveFailures) =>
         WorkloadFailureBackoff.Delay(PollInterval, MaximumFailureDelay, consecutiveFailures);

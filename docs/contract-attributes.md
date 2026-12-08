@@ -102,19 +102,19 @@ JSON direction follows the serializer's actual access and ignore/population conf
 Some .NET rules have no exactly equivalent portable JSON Schema keyword:
 
 - .NET string length counts UTF-16 code units; JSON Schema counts Unicode characters. Portia emits
-  conservative Unicode bounds and retains exact unit bounds in `x-portia-utf16-minLength` and
-  `x-portia-utf16-maxLength`. This avoids rejecting a valid astral character solely because the two
-  systems count it differently.
+  conservative Unicode lower bounds and uses the standard `maxLength` for the upper bound. Exact
+  UTF-16 lower-bound metadata is retained as `x-utf16-minLength` where Unicode code points cannot
+  express the .NET rule without rejecting valid astral characters.
 - Integer `Range` bounds use BCL integer conversion. Prefer `[Range(1D, 10D)]` for fractional values.
-  Conversion details are retained in `x-portia-range`; numeric bounds are emitted when they describe
-  the accepted values faithfully. Double conversion can also lose decimal or large 64-bit integer
-  precision, and `float` uses a shorter JSON representation than its converted double value. These
-  cases retain the exact range extension without stronger literal bounds that could reject an
-  accepted value.
+  Conversion details are retained in `x-range` only when standard numeric bounds cannot describe
+  the accepted values faithfully. Numeric bounds use `minimum`, `maximum`, `exclusiveMinimum`,
+  and `exclusiveMaximum` directly otherwise. Double conversion can also lose decimal or large
+  64-bit integer precision, and `float` uses a shorter JSON representation than its converted
+  double value. These cases retain the exact range extension without stronger literal bounds.
 - Portable regex patterns preserve whole-value matching and the BCL's optional empty value. Other
-  .NET patterns remain in `x-portia-dotnet-pattern`, without a misleading ECMA-262 pattern.
-- `x-portia-reject-whitespace` retains the non-whitespace part of the default `Required` string rule.
-  Formats remain informative; runtime validation enforces the BCL rule.
+.NET patterns remain in `x-dotnet-pattern`, without a misleading ECMA-262 pattern.
+- The non-whitespace part of the default `Required` string rule uses the standard `pattern`
+keyword. Formats remain informative; runtime validation enforces the BCL rule.
 
 See [JSON Schema string validation](https://json-schema.org/draft/2020-12/json-schema-validation#section-6.3)
 and [.NET Range implementation](https://source.dot.net/System.ComponentModel.Annotations/System/ComponentModel/DataAnnotations/RangeAttribute.cs.html).
@@ -139,7 +139,7 @@ public sealed record SetRate(
 ```
 
 The generated schema publishes a string pattern and keeps exact range bounds and exclusivity in
-`x-portia-range`. Monetary units, arithmetic, and rounding belong to the application.
+`x-range`. Monetary units, arithmetic, and rounding belong to the application.
 
 ## Typed examples
 
@@ -251,6 +251,7 @@ app.MapPortiaPutByBody("/assets/{asset_id}", "updateAsset", "mode")
 
 Describe a shared credential scheme with the existing security configuration. OpenAPI references
 each case schema in `oneOf` and publishes its generated static permission as
-`x-portia-permission`. The selector value is required on the wire. Its value is compared ordinally.
+`x-authorization.permission` when `IncludeRequestAuthorization` is enabled. The selector value is
+required on the wire. Its value is compared ordinally.
 A typed map such as `MapPortiaPutByBody<AssetUpdate>` requires every case to return `AssetUpdate`.
 Use an ordinary map for a single request contract.

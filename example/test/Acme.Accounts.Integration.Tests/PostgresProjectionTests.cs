@@ -152,12 +152,14 @@ public sealed class PostgresProjectionTests
         var dropResponse = new ProjectionResponseLoss();
         await using var app = new ApplicationFixture(builder =>
         {
+            _ = builder.Services.AddScoped(provider => new UnconfirmedAccountProjection<PostgresAccountRepository>(
+                provider.GetRequiredService<PostgresAccountRepository>(), dropResponse));
             _ = builder.AddAccountsFeature(Tenant, new ConfigurationBuilder().Build())
                 .AddTransactionsFeature()
                 .AddAccountsPostgresStorage(database.ConnectionString, projectBalances: false)
-                .AddAccountProjection<UnconfirmedAccountProjection<PostgresAccountRepository>>(AccountsPortiaExtensions.BalanceProjection());
-            _ = builder.Services.AddScoped(provider => new UnconfirmedAccountProjection<PostgresAccountRepository>(
-                provider.GetRequiredService<PostgresAccountRepository>(), dropResponse));
+                .AddProjectionStore<IAccountProjectionRepository, UnconfirmedAccountProjection<PostgresAccountRepository>>(
+                    AccountsPortiaExtensions.ProjectorName)
+                .AddAccountProjection(AccountsPortiaExtensions.BalanceProjection());
         });
         Assert.True((await app.SendAsync(new OpenAccount(Tenant, id), RequestActor.System, ct)).IsSuccess);
         Assert.True((await app.SendAsync(new DepositFunds(Tenant, id, 500, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);

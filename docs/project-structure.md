@@ -17,7 +17,7 @@ application root. The [Accounts solution](../example/Account.slnx) uses this lay
 
 | Project | Owns |
 | --- | --- |
-| `{App}.Common` | Commands, queries, events, models, and shared values grouped by feature; data contracts without executable behavior. |
+| `{App}.Common` | Commands, queries, events, models, and shared values grouped by feature; data contracts without executable behavior. It may depend on contract-only `{App}.*.Abstractions` projects. |
 | `{App}.Core` | Aggregates, handlers, reactors, projectors, repositories, and their feature registration. Its application project dependencies are Common and any `{App}.*.Abstractions` projects. |
 | `{App}.Core.{Layer}` | Optional Core layer for a large application: more features, with the same layout and root namespace as Core. A layer may also reference the Core projects below it. |
 | `{App}.Host.Api` | HTTP routes, transport mapping, authentication, and API composition. |
@@ -248,7 +248,7 @@ retain their behavior regardless of this opt-in.
 | PORTIA203 | Common/Core files fall outside the closed feature folders, including files in a feature's `Sources/` folder. | Diagnostic explains the allowed folders or how to place the code by responsibility. |
 | PORTIA204 | A known component role is in the wrong folder, or a port is not an interface. It also rejects authored aggregates, request/event contracts, and recognized Portia business components declared in Api or Worker; `Aggregates/Entities/` holds child entity classes and record classes. | Diagnostic identifies the misplaced type and the folder's role. |
 | PORTIA205 | One handler implements contracts for multiple requests. | Separate the operations deliberately. |
-| PORTIA206 | Common references another application project, or Core references one other than Common, another Core project, or a `*.Abstractions` project; either references a known infrastructure adapter; Cassie connection setup occurs outside Api/Worker; Api and Worker reference each other. | Move composition to a root; Core's Cassie repository API is allowed. |
+| PORTIA206 | Common references an application project other than a `*.Abstractions` project, or Core references one other than Common, another Core project, or a `*.Abstractions` project; either references a known infrastructure adapter; Cassie connection setup occurs outside Api/Worker; Api and Worker reference each other. | Move composition to a root; Core's Cassie repository API is allowed. |
 | PORTIA207 | Core component registration occurs outside its feature registration file. | Diagnostic names the destination file. |
 | PORTIA209 | Common declares executable members, except construction of sealed record values in Values. | Move other behavior into Core. |
 | PORTIA210 | A request/event lacks a valid feature discriminator or explicit positive version. | Make an omitted default version explicit; never guess or change a wire identity. |

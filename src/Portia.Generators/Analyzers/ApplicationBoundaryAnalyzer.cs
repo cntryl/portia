@@ -15,7 +15,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 {
     static readonly DiagnosticDescriptor Dependency = new("PORTIA206",
         "Application dependency crosses its project boundary",
-        "Project '{0}' references '{1}'; Common owns contracts, Core depends on Common, application *.Abstractions projects, and Portia APIs, and Api/Worker/Mcp configure concrete infrastructure",
+        "Project '{0}' references '{1}'; Common depends on application *.Abstractions projects, Core depends on Common and application *.Abstractions projects, and Api/Worker/Mcp configure concrete infrastructure",
         "PortiaStructure", DiagnosticSeverity.Warning, true, customTags: [WellKnownDiagnosticTags.CompilationEnd]);
 
     static readonly DiagnosticDescriptor Registration = new("PORTIA207",
@@ -141,10 +141,9 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             var name = reference.Name;
             var applicationDependency = project.Role is "Common" or "Core"
                                         && name.StartsWith(applicationName + ".", StringComparison.Ordinal)
-                                        && !(project.Role == "Core" && (name == applicationName + ".Common"
-                                                                        || IsCoreLayer(name, applicationName)
-                                                                        || name.EndsWith(".Abstractions",
-                                                                            StringComparison.Ordinal)));
+                                        && !(name.EndsWith(".Abstractions", StringComparison.Ordinal)
+                                             || project.Role == "Core" && (name == applicationName + ".Common"
+                                                                           || IsCoreLayer(name, applicationName)));
             var frameworkName = name.StartsWith("Cntryl.Portia.", StringComparison.Ordinal) ? name.Substring(7) : name;
             var commonBehavior =
                 project.Role == "Common" && frameworkName.StartsWith("Portia.", StringComparison.Ordinal)

@@ -128,8 +128,9 @@ public sealed class ProjectorScenarioTests
             _ = builder.Services.AddSingleton(observed);
             _ = builder.Services.AddSingleton(defaultStore);
             _ = builder.Services.AddKeyedScoped<InMemoryProjectionStore>("selected", (_, _) => store);
-            _ = builder.AddProjector<HistoryProjector, InMemoryProjectionStore>(
-                identity.ComponentName, pattern, storeKey: "selected");
+            _ = builder.AddProjectionStore<IProjectionStore, InMemoryProjectionStore>(
+                    identity.ComponentName, "selected")
+                .AddProjector<HistoryProjector>(identity.ComponentName, pattern);
         }
         var scenario = new ProjectorScenario().Given(first, second);
 

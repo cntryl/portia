@@ -63,14 +63,16 @@ other constructor dependencies from the workload scope. Queries have their own r
 services.AddScoped<AccountRepository>();
 services.AddScoped<IAccountReadRepository>(sp => sp.GetRequiredService<AccountRepository>());
 
-services.AddPortia().AddProjector<AccountProjector, AccountRepository>(
-    "AccountProjector",
-    EventStreamPattern.ForTenant("ledger"));
+services.AddPortia()
+    .AddProjectionStore<IAccountProjectionRepository, AccountRepository>("AccountProjector")
+    .AddProjector<AccountProjector>(
+        "AccountProjector",
+        EventStreamPattern.ForTenant("ledger"));
 ```
 
 `AccountProjector` takes `IAccountProjectionRepository` and applies committed ledger events through
-it. Add `storeKey` to the projector registration to select a keyed scoped repository. Query handlers
-take `IAccountReadRepository`. The implementation can use Fitz KV, Cassie, or a
+it. The projector registration names only the workload; provider-specific composition binds
+the projection store separately. Query handlers take `IAccountReadRepository`. The implementation can use Fitz KV, Cassie, or a
 SQL database through ADO.NET. `RelationalProjectionStore` owns batch lifecycle, checkpoint comparison,
 and commit evidence. Its adapter supplies the native commands to read, lock, and advance the
 checkpoint. Use the batch execution and query methods for the application's SQL. The [Accounts example](../example/README.md) runs this projector
@@ -429,8 +431,9 @@ batching is not an external transaction or an exactly-once guarantee. Use the tr
 ## Cassie persistence
 
 Use `CassieProjectionRepository` for native Cassie SQL updates and queries with an atomic Portia
-checkpoint. `AddCassie(...)` supplies shared infrastructure; `AddProjector<TProjector, TRepository>`
-registers the application projector and repository with the standard runner. The
+checkpoint. `AddCassie(...)` supplies shared infrastructure;
+`AddCassieProjectionStore<TPort, TRepository>` registers the repository behind an application
+port, and `AddProjector<TProjector>` registers the provider-neutral workload. The
 [Cassie guide](cassie-projections.md) shows the data contract, repository, projector, and registration.
 
 ## Fitz KV persistence

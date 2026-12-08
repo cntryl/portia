@@ -221,7 +221,9 @@ public sealed class TransactionFeatureTests
         _ = portia.Services.AddSingleton(repository);
         _ = portia.Services.AddSingleton<IAccountReadRepository>(repository);
         _ = portia.AddAccountsFeature(Tenant, new ConfigurationBuilder().Build())
-            .AddAccountProjection<InMemoryAccountRepository>(AccountsPortiaExtensions.BalanceProjection())
+            .AddProjectionStore<IAccountProjectionRepository, InMemoryAccountRepository>(
+                AccountsPortiaExtensions.ProjectorName)
+            .AddAccountProjection(AccountsPortiaExtensions.BalanceProjection())
             .AddTransactionsFeature();
         configure?.Invoke(portia);
     });

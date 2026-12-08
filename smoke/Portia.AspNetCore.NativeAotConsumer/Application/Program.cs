@@ -22,7 +22,8 @@ var smokeStore = new SmokeProjectionStore();
 void AddSmokeProjection(PortiaBuilder portia)
 {
     _ = portia.Services.AddSingleton(smokeStore);
-    _ = portia.AddProjector<SmokeProjector, SmokeProjectionStore>("SmokeProjector", source);
+    _ = portia.AddProjectionStore<IProjectionStore, SmokeProjectionStore>("SmokeProjector")
+        .AddProjector<SmokeProjector>("SmokeProjector", source);
 }
 
 var builder = WebApplication.CreateSlimBuilder(args);

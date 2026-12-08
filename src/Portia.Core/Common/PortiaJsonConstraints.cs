@@ -39,12 +39,12 @@ static class PortiaJsonConstraints
                     if (!required.AllowEmptyStrings && HasType(schema, "string"))
                     {
                         Lower(schema, "minLength", 1);
-                        schema["x-portia-reject-whitespace"] = true;
+                        IntersectPattern(schema, RequiredTextPattern);
                     }
 
                     break;
                 case DecimalStringRangeAttribute decimalRange:
-                    schema["x-portia-range"] = new JsonObject
+                    schema["x-range"] = new JsonObject
                     {
                         ["minimum"] = decimalRange.Minimum,
                         ["maximum"] = decimalRange.Maximum,
@@ -54,14 +54,6 @@ static class PortiaJsonConstraints
                     };
                     break;
                 case RangeAttribute range:
-                    schema["x-portia-range"] = new JsonObject
-                    {
-                        ["minimum"] = JsonValue.Create(Convert.ToString(range.Minimum, CultureInfo.InvariantCulture)),
-                        ["maximum"] = JsonValue.Create(Convert.ToString(range.Maximum, CultureInfo.InvariantCulture)),
-                        ["operandType"] = range.OperandType?.FullName,
-                        ["minimumIsExclusive"] = range.MinimumIsExclusive,
-                        ["maximumIsExclusive"] = range.MaximumIsExclusive
-                    };
                     var valueType = Nullable.GetUnderlyingType(member.Type) ?? member.Type;
                     if (valueType.IsEnum)
                         valueType = Enum.GetUnderlyingType(valueType);
@@ -80,6 +72,17 @@ static class PortiaJsonConstraints
                     {
                         Bound(schema, range.MinimumIsExclusive ? "exclusiveMinimum" : "minimum", range.Minimum);
                         Bound(schema, range.MaximumIsExclusive ? "exclusiveMaximum" : "maximum", range.Maximum);
+                    }
+                    else
+                    {
+                        schema["x-range"] = new JsonObject
+                        {
+                            ["minimum"] = JsonValue.Create(Convert.ToString(range.Minimum, CultureInfo.InvariantCulture)),
+                            ["maximum"] = JsonValue.Create(Convert.ToString(range.Maximum, CultureInfo.InvariantCulture)),
+                            ["operandType"] = range.OperandType?.FullName,
+                            ["minimumIsExclusive"] = range.MinimumIsExclusive,
+                            ["maximumIsExclusive"] = range.MaximumIsExclusive
+                        };
                     }
 
                     break;
@@ -100,11 +103,12 @@ static class PortiaJsonConstraints
                         Upper(schema, maximumKeyword, maximum.Length);
                     break;
                 case RegularExpressionAttribute expression when HasType(schema, "string"):
-                    schema["x-portia-dotnet-pattern"] = expression.Pattern;
                     // The BCL checks the length of its first match. An atomic lookahead captures
                     // that match before the end check can backtrack into a longer alternative.
                     if (PortablePattern(expression.Pattern))
-                        schema["pattern"] = "^(?:(?=(" + expression.Pattern + "))\\1|)(?![\\s\\S])";
+                        IntersectPattern(schema, "^(?:(?=(" + expression.Pattern + "))\\1|)(?![\\s\\S])");
+                    else
+                        schema["x-dotnet-pattern"] = expression.Pattern;
                     break;
                 case EmailAddressAttribute when HasType(schema, "string"):
                     schema["format"] = "email";
@@ -133,20 +137,32 @@ static class PortiaJsonConstraints
         // Each Unicode scalar consumes one or two UTF-16 units. This portable lower bound
         // must never reject a value accepted by .NET; the extension retains the exact rule.
         Lower(schema, "minLength", units / 2 + units % 2);
-        Lower(schema, "x-portia-utf16-minLength", units);
+        Lower(schema, "x-utf16-minLength", units);
     }
 
     static void StringMaximum(JsonObject schema, int units)
-    {
-        Upper(schema, "maxLength", units);
-        Upper(schema, "x-portia-utf16-maxLength", units);
-    }
+        => Upper(schema, "maxLength", units);
 
     static void Lower(JsonObject schema, string name, int value) =>
         schema[name] = Math.Max(schema[name]?.GetValue<int>() ?? 0, value);
 
     static void Upper(JsonObject schema, string name, int value) =>
         schema[name] = Math.Min(schema[name]?.GetValue<int>() ?? int.MaxValue, value);
+
+    static void IntersectPattern(JsonObject schema, string pattern)
+    {
+        if (schema["pattern"] is not JsonValue existing)
+        {
+            schema["pattern"] = pattern;
+            return;
+        }
+
+        _ = schema.Remove("pattern");
+        var alternatives = schema["allOf"]?.AsArray() ?? [];
+        alternatives.Add((JsonNode)new JsonObject { ["pattern"] = existing.DeepClone() });
+        alternatives.Add((JsonNode)new JsonObject { ["pattern"] = pattern });
+        schema["allOf"] = alternatives;
+    }
 
     static void Bound(JsonObject schema, string keyword, object bound)
     {

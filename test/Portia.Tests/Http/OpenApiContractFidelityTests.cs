@@ -195,7 +195,7 @@ public sealed class OpenApiContractFidelityTests
         // Assert
         Assert.True(rule.IsValid("]"));
         Assert.Null(schema["pattern"]);
-        Assert.Equal("[]]", schema["x-portia-dotnet-pattern"]!.GetValue<string>());
+        Assert.Equal("[]]", schema["x-dotnet-pattern"]!.GetValue<string>());
     }
 
     /// <summary>Literal .NET braces outside a quantifier are syntax errors in Unicode ECMAScript.</summary>
@@ -216,7 +216,7 @@ public sealed class OpenApiContractFidelityTests
         // Assert
         Assert.True(rule.IsValid(pattern));
         Assert.Null(schema["pattern"]);
-        Assert.Equal(pattern, schema["x-portia-dotnet-pattern"]!.GetValue<string>());
+        Assert.Equal(pattern, schema["x-dotnet-pattern"]!.GetValue<string>());
     }
 
     /// <summary>The schema must use the first match chosen by the runtime before checking its length.</summary>
@@ -257,7 +257,7 @@ public sealed class OpenApiContractFidelityTests
 
         // Assert
         Assert.NotNull(schema["pattern"]);
-        Assert.Equal(pattern, schema["x-portia-dotnet-pattern"]!.GetValue<string>());
+        Assert.Null(schema["x-dotnet-pattern"]);
     }
 
     /// <summary>Preserves the runtime contract in the published schema.</summary>

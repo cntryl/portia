@@ -39,13 +39,10 @@ progress. The repository's declaration supplies the version and name. When the r
 only services in its constructor, use the default scoped registration.
 
 ```csharp
-portia.AddProjector<AccountBalancesProjector, AccountBalances>(
+portia.AddCassieProjectionStore<IAccountBalanceRows, AccountBalances>();
+portia.AddProjector<AccountBalancesProjector>(
     AccountBalances.ProjectionVersion.ComponentName,
-    EventStreamPattern.ForPattern(tenant.Value, "ledger"),
-    configure: options => options.Processing = new ProjectionRunOptions
-    {
-        Version = AccountBalances.ProjectionVersion.Version
-    });
+    EventStreamPattern.ForPattern(tenant.Value, "ledger"));
 ```
 
 The Accounts example also needs the same bound pattern for its query path. Register a scoped factory
@@ -55,13 +52,10 @@ to supply that application value.
 var source = EventStreamPattern.ForPattern(tenant.Value, "ledger");
 portia.Services.AddScoped(services =>
     new CassieAccountRepository(services.GetRequiredService<CassieProjectionDatabase>(), source));
-portia.AddProjector<AccountProjector, CassieAccountRepository>(
+portia.AddCassieProjectionStore<IAccountProjectionRepository, CassieAccountRepository>();
+portia.AddProjector<AccountProjector>(
     CassieAccountRepository.ProjectionVersion.ComponentName,
-    source,
-    configure: options => options.Processing = new ProjectionRunOptions
-    {
-        Version = CassieAccountRepository.ProjectionVersion.Version
-    });
+    source);
 ```
 
 Declare only tables this projector owns exclusively. One bound source owns the table set.

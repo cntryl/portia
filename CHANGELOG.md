@@ -18,6 +18,12 @@ alerts are as breaking to change as an API.
 
 ### Changed
 
+- Replace Portia-namespaced OpenAPI extensions with standard keywords or neutral metadata:
+  required non-whitespace strings use `pattern`, faithful numeric ranges use
+  `minimum`/`maximum`/`exclusiveMinimum`/`exclusiveMaximum`, string maximums use `maxLength`, and
+  typed PUT cases rely on the existing opt-in `x-authorization`. Only metadata that JSON Schema
+  cannot express remains as `x-range`, `x-dotnet-pattern`, or `x-utf16-minLength`.
+  [Contract attributes](docs/contract-attributes.md#portable-schemas)
 - Return `RequestPermissionScope` from `IRequestPermissionAuthorizer.ResolveScopeAsync`.
   A null kind requests the stored scope. Implement `IScopedPermissionEvaluator` with the
   permission name and the validated scope. [HTTP authorization](docs/http.md)
@@ -26,10 +32,11 @@ alerts are as breaking to change as an API.
   with the new packages. Assemblies with no request components skip the request initializer.
   In NativeAOT, the initializer retains the declaring assembly's request components and public
   constructors. [Application composition](docs/application-setup.md#select-application-components)
-- Replace typed projector factory arguments with constructor injection. Register the repository
-  as scoped and pass `storeKey` for keyed registrations. Both typed `AddProjector` overloads
-  provide a scoped default for concrete, unkeyed repositories. Portia uses the same instance for
-  injection, projection writes, and checkpoint commits. [Cassie composition](docs/cassie-projections.md#composition)
+- Register typed projectors through provider-neutral `AddProjector<TProjector>(name, source)`.
+  Register the scoped application port and store separately with `AddProjectionStore` or
+  `AddCassieProjectionStore`. Cassie version declarations are applied from the store registration;
+  the same projector registration works with in-memory, relational, Fitz, and Cassie stores.
+  [Cassie composition](docs/cassie-projections.md#composition)
 - Replace `IFreshness<TQuery, TModel>` and `CassieProjectionSnapshot<TRow>` with repository reads
   that return `Result<ProjectionSnapshot<TModel>>`. Pass the read result to
   `ProjectionFreshnessObserver.ObserveAsync`. Repository errors propagate, and inconclusive source
@@ -269,9 +276,9 @@ alerts are as breaking to change as an API.
   Replace `Cntryl.Portia.Mcp.Testing`, `Cntryl.Portia.Admin.Mcp.AspNetCore`, and
   `Cntryl.Portia.Telemetry`, respectively, in direct package references. The assemblies, projects,
   and directories use the new names as well.
-- Register typed projectors with `AddProjector<TProjector, TStore>` and a factory. Portia resolves
-  one scoped store for the handler and runner. The store owns the write batch and checkpoint, and
-  application handlers can depend on their own write interface.
+- Register typed projectors independently from their stores. `AddProjector<TProjector>` resolves
+  the workload through ordinary application ports while a separate store registration supplies
+  the same scoped `IProjectionStore` to the runner. The store owns the write batch and checkpoint.
 - Run `ProjectorScenario.RunAsync<T>` and `ReactorScenario.RunAsync<T>` with the application's
   registration callback and a fresh seeded history. Bind an explicit tenant for tenant workloads.
   Projector handlers and their injected readers see the same history. Reactor scenarios record

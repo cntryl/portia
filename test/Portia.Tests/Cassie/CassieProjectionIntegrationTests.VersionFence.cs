@@ -359,7 +359,8 @@ public sealed partial class CassieProjectionIntegrationTests
             _ = services.AddSingleton<IDomainEventReader>(events);
             _ = services.AddScoped(_ => new VersionedAccountRepository(database, 2, beforeSchema));
             _ = services.AddPortia()
-                .AddProjector<VersionedAccountProjector, VersionedAccountRepository>("VersionedAccounts", pattern,
+                .AddProjectionStore<IProjectionStore, VersionedAccountRepository>("VersionedAccounts")
+                .AddProjector<VersionedAccountProjector>("VersionedAccounts", pattern,
                     configure: options => options.Processing = new ProjectionRunOptions { Version = 2 })
                 .AddWorkers().UseSingleProcessWorkloads();
             return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });

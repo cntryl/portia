@@ -14,7 +14,7 @@ public sealed class ExplicitWorkloadTests
         var portia = services.AddPortia();
 
         // Act
-        var error = Record.Exception(() => portia.AddProjector<FirstProjector, InMemoryProjectionStore>("orders",
+        var error = Record.Exception(() => portia.AddProjector<FirstProjector>("orders",
             ConsumerStreams.AccountsPattern));
 
         // Assert

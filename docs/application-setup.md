@@ -104,7 +104,8 @@ services.AddPortia()
     .AddRequestAuthorizer<TenantRequestAuthorizer>(AuthorizationStage.Principal)
     .AddRequestAuthorizer<AccountRequestAuthorizer>()
     .AddRequestGuard<AccountTenantGuard>()
-    .AddProjector<AccountProjector, AccountRepository>("AccountProjector", ledger)
+    .AddProjectionStore<IAccountProjectionRepository, AccountRepository>("AccountProjector")
+    .AddProjector<AccountProjector>("AccountProjector", ledger)
     .AddReactor<DepositReceiptReactor>("deposit-receipts", ledger);
 ```
 
@@ -453,8 +454,8 @@ from the source pattern:
 
 ```csharp
 var ledger = EventStreamPattern.ForTenant("ledger");
-portia.Services.AddKeyedScoped<AccountRepository>("balances");
-portia.AddProjector<AccountProjector, AccountRepository>("AccountProjector", ledger, storeKey: "balances");
+portia.AddProjectionStore<IAccountProjectionRepository, AccountRepository>("AccountProjector");
+portia.AddProjector<AccountProjector>("AccountProjector", ledger);
 portia.AddReactor<DepositReceiptReactor>("deposit-receipts", ledger);
 ```
 
@@ -466,9 +467,9 @@ realm. Either mismatch fails startup, and an unbound template cannot be driven m
 
 A missing ID, an invalid explicit scope, a conflicting registration, or a duplicate workload ID
 fails during configuration. Repeating an identical registration is idempotent. A typed
-projector binding includes the store type and key. Omit `storeKey` to select an ordinary scoped
-registration. Portia injects the selected store into the projector and uses that same instance to
-commit the data and checkpoint.
+projector is bound to the `IProjectionStore` registered under its workload name. Store
+registration is a separate composition step, so the projector remains independent of the selected
+provider and concrete repository.
 The explicit ID is used both to coordinate ownership and as the hosted component's checkpoint identity;
 for reactors it is also the stable effect identity. Constructor-selected component names are used
 only when a component is driven manually outside hosting, so changing a hosted registration name is

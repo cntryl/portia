@@ -19,11 +19,9 @@ public sealed partial class CassieProjectionMisuseTests
         _ = services.AddScoped(sp =>
             new ProbeRepository(sp.GetRequiredService<CassieProjectionDatabase>(), "Probe"));
         _ = services.AddPortia().AddCassie(UnreachableServer)
-            .AddProjector<TypedProbeProjector, ProbeRepository>(
-                "Probe",
-                EventStreamPattern.ForPattern("misuse", "accounts"),
-                configure: null)
-            .AddCassieSchema("Probe", static (_, _) => ValueTask.CompletedTask)
+            .AddCassieProjectionStore<CassieProjectionRepository, ProbeRepository>("Probe", "Probe")
+            .AddProjector<TypedProbeProjector>(
+                "Probe", EventStreamPattern.ForPattern("misuse", "accounts"))
             .AddWorkers().UseSingleProcessWorkloads();
         await using var provider = services.BuildServiceProvider();
 
@@ -64,21 +62,17 @@ public sealed partial class CassieProjectionMisuseTests
 
         if (versioned)
         {
-            _ = builder.AddProjector<TypedProbeProjector, DeclaredRepository>(
-                DeclaredRepository.ProjectionVersion.ComponentName,
-                Identity.Pattern,
-                configure: options => options.Processing = new ProjectionRunOptions
-                {
-                    Version = DeclaredRepository.ProjectionVersion.Version
-                });
+            _ = builder
+                .AddCassieProjectionStore<CassieProjectionRepository, DeclaredRepository>()
+                .AddProjector<TypedProbeProjector>(
+                    DeclaredRepository.ProjectionVersion.ComponentName, Identity.Pattern);
         }
         else
         {
             _ = builder.AddCassieSchema("unversioned", static (_, _) => ValueTask.CompletedTask)
-                .AddCassieSchema("unversioned", static (_, _) => ValueTask.CompletedTask)
-                .AddProjector<TypedProbeProjector, UnversionedRepository>(
-                    "unversioned",
-                    Identity.Pattern);
+                .AddCassieProjectionStore<CassieProjectionRepository, UnversionedRepository>(
+                    "unversioned", "unversioned")
+                .AddProjector<TypedProbeProjector>("unversioned", Identity.Pattern);
         }
 
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
@@ -97,21 +91,19 @@ public sealed partial class CassieProjectionMisuseTests
         Assert.Equal(useFactory ? 2 : 0, factoryCalls);
     }
 
-    /// <summary>A store key can select a named Cassie repository through its base type.</summary>
+    /// <summary>A port registration selects one scoped Cassie repository.</summary>
     [Fact]
-    public async Task ShouldResolveNamedRepositoryGivenTypedCassieRegistration()
+    public async Task ShouldResolveRepositoryPortGivenTypedCassieRegistration()
     {
         // Arrange
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(new InMemoryEventStore());
-        _ = services.AddKeyedScoped<CassieProjectionRepository>("named", static (sp, _) =>
+        _ = services.AddScoped<CassieProjectionRepository>(static sp =>
             new ProbeRepository(sp.GetRequiredService<CassieProjectionDatabase>(), "Probe"));
         _ = services.AddPortia().AddCassie(UnreachableServer)
             .AddCassieSchema("Probe", static (_, _) => ValueTask.CompletedTask)
-            .AddProjector<TypedProbeProjector, CassieProjectionRepository>(
-                "Probe",
-                Identity.Pattern,
-                storeKey: "named");
+            .AddProjectionStore<CassieProjectionRepository, CassieProjectionRepository>("Probe")
+            .AddProjector<TypedProbeProjector>("Probe", Identity.Pattern);
 
         // Act
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
@@ -119,9 +111,7 @@ public sealed partial class CassieProjectionMisuseTests
         var projector = scope.ServiceProvider.GetRequiredService<ProjectorRegistration>().Resolve(scope.ServiceProvider);
 
         // Assert
-        Assert.Same(scope.ServiceProvider.GetRequiredKeyedService<CassieProjectionRepository>("named"), projector.Store);
-        Assert.DoesNotContain(services, descriptor =>
-            descriptor.ServiceType == typeof(CassieProjectionRepository) && !descriptor.IsKeyedService);
+        Assert.Same(scope.ServiceProvider.GetRequiredService<CassieProjectionRepository>(), projector.Store);
     }
 
     /// <summary>Reading through the query path inside an open batch is a defect a retry cannot fix.</summary>
@@ -184,6 +174,7 @@ public sealed partial class CassieProjectionMisuseTests
             new ProbeRepository(sp.GetRequiredService<CassieProjectionDatabase>(), "SomethingElse"));
         _ = services.AddPortia().AddCassie(UnreachableServer)
             .AddCassieSchema("Probe", static (_, _) => ValueTask.CompletedTask)
+            .AddCassieProjectionStore<CassieProjectionRepository, ProbeRepository>("Probe", "Probe")
             .AddProjector<ProbeProjector>("Probe", WorkloadScope.Global)
             .AddWorkers().UseSingleProcessWorkloads();
 
@@ -211,6 +202,7 @@ public sealed partial class CassieProjectionMisuseTests
             new ProbeRepository(sp.GetRequiredService<CassieProjectionDatabase>(), "Probe"));
         _ = services.AddPortia().AddCassie(UnreachableServer)
             .AddCassieSchema("Probe", static (_, _) => ValueTask.CompletedTask)
+            .AddCassieProjectionStore<CassieProjectionRepository, ProbeRepository>("Probe", "Probe")
             .AddProjector<ProbeProjector>("Probe", WorkloadScope.Global,
                 options => options.Processing = new ProjectionRunOptions { Version = 1 })
             .AddWorkers().UseSingleProcessWorkloads();
@@ -236,27 +228,63 @@ public sealed partial class CassieProjectionMisuseTests
         _ = services.AddSingleton<IDomainEventReader>(new InMemoryEventStore());
         _ = services.AddScoped<DeclaredRepository>();
         _ = services.AddPortia().AddCassie(UnreachableServer)
+            .AddCassieProjectionStore<DeclaredRepository, DeclaredRepository>()
             .AddProjector<DeclaredProjector>(
                 DeclaredRepository.ProjectionVersion.ComponentName,
                 WorkloadScope.Global,
                 options => options.Processing = new ProjectionRunOptions
                 {
-                    Version = DeclaredRepository.ProjectionVersion.Version,
                     MaxEventsPerPass = 7
-                })
-            .AddWorkers().UseSingleProcessWorkloads();
-        await using var provider = services.BuildServiceProvider();
-        var worker = Assert.IsAssignableFrom<IHostedLifecycleService>(
-            Assert.Single(provider.GetServices<IHostedService>().OfType<BackgroundService>()));
+                });
 
         // Act
-        await worker.StartingAsync(TestContext.Current.CancellationToken);
+        await using var provider = services.BuildServiceProvider();
 
         // Assert
         var registration = Assert.Single(provider.GetServices<WorkloadRegistration>());
         Assert.Equal("declared", registration.Name);
         Assert.Equal(2L, registration.Processing.Version);
         Assert.Equal(7, registration.Processing.MaxEventsPerPass);
+    }
+
+    /// <summary>The provider may declare its store after the provider-neutral projector registration.</summary>
+    [Fact]
+    public void ShouldApplyDeclaredVersionGivenCassieStoreRegisteredAfterProjector()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        var builder = services.AddPortia();
+
+        // Act
+        _ = builder.AddProjector<TypedProbeProjector>(
+            DeclaredRepository.ProjectionVersion.ComponentName, Identity.Pattern);
+        _ = builder.AddCassieProjectionStore<CassieProjectionRepository, DeclaredRepository>();
+
+        // Assert
+        var registration = Assert.Single(builder.Services
+            .Where(static descriptor => descriptor.ServiceType == typeof(WorkloadRegistration))
+            .Select(static descriptor => descriptor.ImplementationInstance)
+            .OfType<WorkloadRegistration>());
+        Assert.Equal(DeclaredRepository.ProjectionVersion.Version, registration.Processing.Version);
+    }
+
+    /// <summary>A manually configured version cannot disagree with the registered provider store.</summary>
+    [Fact]
+    public void ShouldRejectConflictingDeclaredVersionGivenCassieStore()
+    {
+        // Arrange
+        var builder = new ServiceCollection().AddPortia();
+
+        // Act
+        var error = Record.Exception(() => builder
+            .AddCassieProjectionStore<CassieProjectionRepository, DeclaredRepository>()
+            .AddProjector<TypedProbeProjector>(
+                DeclaredRepository.ProjectionVersion.ComponentName,
+                Identity.Pattern,
+                options => options.Processing = new ProjectionRunOptions { Version = 1 }));
+
+        // Assert
+        Assert.Contains("uses version 2", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
     }
 
     /// <summary>Rejects competing authentication settings before any services are registered.</summary>

@@ -31,11 +31,13 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         var drop = new ProjectionResponseLoss();
         await using var app = await fitz.CreateApplicationAsync(builder =>
         {
-            _ = builder.AddAccountsFeature(tenant, configuration).AddTransactionsFeature()
-                .AddAccountsFitzStorage(configuration, projectBalances: false)
-                .AddAccountProjection<UnconfirmedAccountProjection<FitzAccountRepository>>(AccountsPortiaExtensions.BalanceProjection());
             _ = builder.Services.AddScoped(scope => new UnconfirmedAccountProjection<FitzAccountRepository>(
                 scope.GetRequiredService<FitzAccountRepository>(), drop));
+            _ = builder.AddAccountsFeature(tenant, configuration).AddTransactionsFeature()
+                .AddAccountsFitzStorage(configuration, projectBalances: false)
+                .AddProjectionStore<IAccountProjectionRepository, UnconfirmedAccountProjection<FitzAccountRepository>>(
+                    AccountsPortiaExtensions.ProjectorName)
+                .AddAccountProjection(AccountsPortiaExtensions.BalanceProjection());
         }, ct);
         Assert.True((await app.SendAsync(new OpenAccount(tenant, account), RequestActor.System, ct)).IsSuccess);
         Assert.True((await app.SendAsync(new OpenAccount(tenant, otherAccount), RequestActor.System, ct)).IsSuccess);

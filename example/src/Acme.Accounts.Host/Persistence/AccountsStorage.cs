@@ -1,7 +1,6 @@
 using System.Data.Common;
 using System.Linq;
 using Acme.Accounts.Core.Cassie.Features.Accounts.Repositories;
-using Acme.Accounts.Core.Features.Accounts.Projectors;
 using Npgsql;
 
 namespace Acme.Accounts.Host.Persistence;
@@ -24,7 +23,9 @@ public static class AccountsStorage
         return builder.AddAccountStorage(provider => new FitzAccountRepository(
             provider.GetRequiredService<IFitzClientAccessor>().Client.Kv, route), identity,
             configuration.GetValue<bool>("Accounts:ShareBalanceReads"),
-            projectBalances ? portia => portia.AddAccountProjection<FitzAccountRepository>(identity) : null,
+            projectBalances ? portia => portia
+                .AddProjectionStore<IAccountProjectionRepository, FitzAccountRepository>(identity.ComponentName)
+                .AddAccountProjection(identity) : null,
             FitzBalanceVerificationLimit);
     }
 
@@ -47,7 +48,9 @@ public static class AccountsStorage
         var identity = AccountsPortiaExtensions.BalanceProjection(generation);
         _ = builder.AddAccountStorage(static provider => new PostgresAccountRepository(
             provider.GetRequiredKeyedService<DbDataSource>(AccountsPortiaExtensions.ProjectorName)), identity, shareBalanceReads,
-            projectBalances ? portia => portia.AddAccountProjection<PostgresAccountRepository>(identity) : null);
+            projectBalances ? portia => portia
+                .AddProjectionStore<IAccountProjectionRepository, PostgresAccountRepository>(identity.ComponentName)
+                .AddAccountProjection(identity) : null);
         builder.Services.TryAddKeyedSingleton<DbDataSource>(AccountsPortiaExtensions.ProjectorName,
             (_, _) => NpgsqlDataSource.Create(connectionString));
 
@@ -75,12 +78,9 @@ public static class AccountsStorage
             EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea), version.Version);
         _ = builder.AddAccountStorage(provider => new CassieAccountRepository(
                 provider.GetRequiredService<CassieProjectionDatabase>(), identity.Pattern), identity, shareBalanceReads,
-            projectBalances ? portia => portia.AddProjector<AccountProjector, CassieAccountRepository>(version.ComponentName, identity.Pattern,
-                configure: options => options.Processing = new ProjectionRunOptions
-                {
-                    Version = version.Version,
-                    MaxBatchSize = IAccountProjectionRepository.MaxBatchSize
-                }) : null);
+            projectBalances ? portia => portia
+                .AddCassieProjectionStore<IAccountProjectionRepository, CassieAccountRepository>()
+                .AddAccountProjection(identity) : null);
         return builder.AddCassie(connectionString);
     }
 

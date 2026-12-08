@@ -123,5 +123,7 @@ Cntryl.Portia.LocalReadCacheOptions.PendingLimit.get -> int
 Cntryl.Portia.LocalReadCacheOptions.SizeLimit.get -> int
 Cntryl.Portia.PortiaBuilder.AddLocalReadCache<TKey, TValue>(string! name, Cntryl.Portia.LocalReadCacheOptions! options, System.Func<System.IServiceProvider!, TKey, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<TValue?>>! load) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddReactor<TReactor>(string! name, Cntryl.Portia.EventStreamPattern! source, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
-Cntryl.Portia.PortiaBuilder.AddProjector<TProjector, TStore>(string! name, Cntryl.Portia.EventStreamPattern! source, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null, object? storeKey = null) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.AddProjectionStore<TPort, TStore>(string! name) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.AddProjectionStore<TPort, TStore>(string! name, object! storeKey) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.AddProjector<TProjector>(string! name, Cntryl.Portia.EventStreamPattern! source, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddGeneratedComponentEvents(System.Action<Cntryl.Portia.IPortiaComponentRegistration!>! events) -> Cntryl.Portia.PortiaBuilder!
