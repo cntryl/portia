@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App"/>
+    <None Include="../testconfig.json" Link="testconfig.json" CopyToOutputDirectory="PreserveNewest"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Cntryl.Conventions.Testing.Analyzers"/>
+    <PackageReference Include="Cntryl.Conventions.Testing.CodeFixes"/>
+    <PackageReference Include="Cntryl.Fitz.Core"/>
+    <PackageReference Include="Cntryl.Fitz.Extensions"/>
+    <PackageReference Include="coverlet.MTP" PrivateAssets="all"/>
+    <PackageReference Include="OpenTelemetry.Exporter.InMemory"/>
+    <PackageReference Include="xunit.v3"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Portia.TestSupport/Portia.TestSupport.csproj"/>
+    <ProjectReference Include="../../src/Portia.Core/Portia.Core.csproj"/>
+    <ProjectReference Include="../../src/Portia.DependencyInjection/Portia.DependencyInjection.csproj"/>
+    <!-- ShouldKeepOpenTelemetryReferencesOutGivenCorePackages inspects the built assemblies of
+         every opt-out package, so each must be referenced and copied to the output directory. -->
+    <ProjectReference Include="../../src/Portia.AspNetCore/Portia.AspNetCore.csproj"/>
+    <ProjectReference Include="../../src/Portia.Fitz/Portia.Fitz.csproj"/>
+    <ProjectReference Include="../../src/Portia.Jwt/Portia.Jwt.csproj"/>
+    <ProjectReference Include="../../src/Portia.OpenTelemetry/Portia.OpenTelemetry.csproj"/>
+    <ProjectReference Include="../../src/Portia.Testing/Portia.Testing.csproj"/>
+    <ProjectReference Include="../../src/Portia.Generators/Portia.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
+  </ItemGroup>
+</Project>

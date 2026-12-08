@@ -52,6 +52,9 @@
     <Project Path="test/Portia.Communications.Tests/Portia.Communications.Tests.csproj"/>
     <Project Path="test/Portia.Secrets.Tests/Portia.Secrets.Tests.csproj"/>
     <Project Path="test/Portia.DataProtection.Tests/Portia.DataProtection.Tests.csproj"/>
+    <Project Path="test/Portia.AspNetCore.Tests/Portia.AspNetCore.Tests.csproj"/>
+    <Project Path="test/Portia.OpenTelemetry.Tests/Portia.OpenTelemetry.Tests.csproj"/>
+    <Project Path="test/Portia.Testing.Tests/Portia.Testing.Tests.csproj"/>
     <Project Path="test/Consumer.Contracts/Consumer.Contracts.csproj"/>
     <Project Path="test/Consumer.FeatureOne/Consumer.FeatureOne.csproj"/>
     <Project Path="test/Consumer.FeatureTwo/Consumer.FeatureTwo.csproj"/>

@@ -23,7 +23,6 @@
     <PackageReference Include="coverlet.MTP" PrivateAssets="all"/>
     <PackageReference Include="Microsoft.AspNetCore.TestHost"/>
     <PackageReference Include="Microsoft.OpenApi"/>
-    <PackageReference Include="Microsoft.OpenApi.YamlReader"/>
     <PackageReference Include="OpenTelemetry.Exporter.InMemory"/>
     <PackageReference Include="xunit.v3"/>
   </ItemGroup>
@@ -36,12 +35,6 @@
     <ProjectReference Include="../../src/Portia.Core/Portia.Core.csproj"/>
     <ProjectReference Include="../../src/Portia.Cassie/Portia.Cassie.csproj"/>
     <ProjectReference Include="../../src/Portia.Testing/Portia.Testing.csproj"/>
-    <ProjectReference Include="../../src/Portia.Testing.Cassie/Portia.Testing.Cassie.csproj"/>
-    <ProjectReference Include="../../src/Portia.Testing.Fitz/Portia.Testing.Fitz.csproj"/>
-    <ProjectReference Include="../../src/Portia.Testing.Xunit/Portia.Testing.Xunit.csproj"/>
-    <ProjectReference Include="../../src/Portia.Testing.Xunit.AspNetCore/Portia.Testing.Xunit.AspNetCore.csproj"/>
-    <ProjectReference Include="../Portia.Testing.Xunit.TestApp/Portia.Testing.Xunit.TestApp.csproj"/>
-    <ProjectReference Include="../Portia.Testing.Xunit.TestWorker/Portia.Testing.Xunit.TestWorker.csproj"/>
     <ProjectReference Include="../../src/Portia.OpenTelemetry/Portia.OpenTelemetry.csproj"/>
     <ProjectReference Include="../../src/Portia.DependencyInjection/Portia.DependencyInjection.csproj"/>
     <ProjectReference Include="../../src/Portia.AspNetCore/Portia.AspNetCore.csproj"/>
