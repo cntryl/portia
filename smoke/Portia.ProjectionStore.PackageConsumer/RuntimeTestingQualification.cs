@@ -131,8 +131,10 @@ static class RuntimeTestingQualification
 
     internal sealed class ProbeProjection : InMemoryProjectionStore, IProbeProjection;
 
-    internal sealed class ProbeProjector(ProbeCount count) : IBatchProjectorHandler<ConformanceEvent>
+    internal sealed class ProbeProjector(IProbeProjection projection, ProbeCount count) : IBatchProjectorHandler<ConformanceEvent>
     {
+        public IProbeProjection Projection { get; } = projection;
+
         public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("package", "scenario");
 
         public ValueTask<Result> HandleAsync(IReadOnlyList<IProjectorContext<ConformanceEvent>> contexts, CancellationToken ct)

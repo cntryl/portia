@@ -505,6 +505,25 @@ public sealed class RegistrationConflictTests
         Assert.Contains(nameof(IStorelessProjection), failure.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>Activating a projector that cannot take its store names the port, even outside a started host.</summary>
+    [Fact]
+    public async Task ShouldNamePortGivenScenarioProjectorWithoutStoreParameter()
+    {
+        // Arrange
+        var scenario = new ProjectorScenario().Given(new RepeatedEvent());
+
+        // Act
+        var error = await Record.ExceptionAsync(() => scenario.RunAsync<StorelessProjector>(builder =>
+            builder.AddProjectionStore<IStorelessProjection, StorelessProjectionStore>("storeless")
+                .AddProjector<StorelessProjector>("storeless", EventStreamPattern.ForPattern("test", "repeated")),
+            TestContext.Current.CancellationToken));
+
+        // Assert
+        var failure = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains("'storeless'", failure.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(IStorelessProjection), failure.Message, StringComparison.Ordinal);
+    }
+
     interface IStorelessProjection;
 
     sealed class StorelessProjectionStore : InMemoryProjectionStore, IStorelessProjection;

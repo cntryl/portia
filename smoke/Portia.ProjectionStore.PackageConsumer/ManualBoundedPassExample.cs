@@ -77,8 +77,10 @@ static class ManualBoundedPassExample
 
     internal sealed class CountingProjection : InMemoryProjectionStore, ICountingProjection;
 
-    internal sealed class CountingProjector(Seen seen) : IBatchProjectorHandler<Observed>
+    internal sealed class CountingProjector(ICountingProjection projection, Seen seen) : IBatchProjectorHandler<Observed>
     {
+        public ICountingProjection Projection { get; } = projection;
+
         public static EventStreamPattern Source { get; } = EventStreamPattern.ForPattern("manual", "events");
 
         public ValueTask<Result> HandleAsync(IReadOnlyList<IProjectorContext<Observed>> contexts, CancellationToken ct)

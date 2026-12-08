@@ -415,6 +415,13 @@ public sealed partial class PortiaBuilder
         Services.AddScoped(services =>
         {
             var store = services.GetRequiredKeyedService<IProjectionStore>(name);
+
+            if (!_catalog.ProjectorAcceptsStore[name](store.GetType()))
+            {
+                var port = _catalog.ProjectionStores.TryGetValue(name, out var declared) ? declared.Port : store.GetType();
+                throw new InvalidOperationException(StoreParameterProblem(name, typeof(TProjector), port));
+            }
+
             return ActivatorUtilities.CreateInstance<TProjector>(services, store);
         });
         Services.AddScoped<ScopedDispatch<TProjector>>(services =>
@@ -529,6 +536,9 @@ public sealed partial class PortiaBuilder
     // AddProjector is the only way a projector is built: it activates the projector with the store registered
     // under its name. A separate registration of the projector type would silently replace that, and a
     // projector that never takes its store could not be activated at all.
+    static string StoreParameterProblem(string name, Type projector, Type port) =>
+        $"Projector '{name}' ({projector.Name}) has no public constructor parameter for its projection store. Take the {port.Name} port in its constructor.";
+
     internal IEnumerable<string> ProjectorConstructionProblems()
     {
         foreach (var name in _catalog.ProjectorStoreNames)
@@ -543,8 +553,7 @@ public sealed partial class PortiaBuilder
 
             if (_catalog.ProjectionStores.TryGetValue(name, out var store) && !_catalog.ProjectorAcceptsStore[name](store.Store))
             {
-                yield return
-                    $"Projector '{name}' ({projector.Name}) has no public constructor parameter for its projection store. Take the {store.Port.Name} port in its constructor.";
+                yield return StoreParameterProblem(name, projector, store.Port);
             }
         }
     }
