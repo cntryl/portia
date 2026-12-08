@@ -143,8 +143,16 @@ sealed class ScaleObservations(Action<Guid>? report = null)
     }
 }
 
+/// <summary>The application port each scale projector slot stores through.</summary>
+interface IScaleProjection<TSlot>
+    where TSlot : IScaleSlot
+{
+    Task StoreAsync(Guid probe, CancellationToken ct);
+}
+
 sealed class ScaleProjection<TSlot>(IKvClient kv, ScaleCounters counters)
-    : FitzKvProjectionStore(kv, ScaleShape.Current.ProjectionRoute, $"scale-projector-{TSlot.Index}"), IProjectionStore
+    : FitzKvProjectionStore(kv, ScaleShape.Current.ProjectionRoute, $"scale-projector-{TSlot.Index}"),
+        IProjectionStore, IScaleProjection<TSlot>
     where TSlot : IScaleSlot
 {
     ValueTask<ProjectionCheckpoint> IProjectionStore.LoadCheckpointAsync(CheckpointIdentity identity, CancellationToken ct)
@@ -159,7 +167,7 @@ sealed class ScaleProjection<TSlot>(IKvClient kv, ScaleCounters counters)
         return new CountedBatch(await BeginAsync(context, ct), counters);
     }
 
-    internal Task StoreAsync(Guid probe, CancellationToken ct) =>
+    public Task StoreAsync(Guid probe, CancellationToken ct) =>
         Transaction.PutAsync(probe.ToByteArray(), "applied"u8.ToArray(), ct);
 
     sealed class CountedBatch(IProjectionBatch batch, ScaleCounters counters) : IProjectionBatch
@@ -174,45 +182,86 @@ sealed class ScaleProjection<TSlot>(IKvClient kv, ScaleCounters counters)
     }
 }
 
-sealed class ScaleProjector<TSlot>(ScaleProjection<TSlot> store, ScaleObservations observations, ScaleCounters counters)
-    : Projector(store, EventStreamPattern.ForTenant(ScaleShape.Current.Area(TSlot.Index)), $"scale-projector-{TSlot.Index}")
+// Slots are closed generic types, which the dispatch generator does not see, so each closed
+// type installs the same hand-written dispatch the generator emits for ordinary handlers.
+sealed class ScaleProjector<TSlot>(IScaleProjection<TSlot> store, ScaleObservations observations, ScaleCounters counters)
+    : IProjector
     where TSlot : IScaleSlot
 {
-    protected override async ValueTask<Result> ProjectEventAsync(
-        DomainEventRecord record,
-        IProjectorContext context,
-        CancellationToken ct
-    )
+    internal static void RegisterDispatch() => ProjectorDispatch<ScaleProjector<TSlot>>.Register(
+        static (projector, records, _, ct) => projector.ProjectAsync(records, ct), "ScaleBenchmarkEvent [single]");
+
+    async ValueTask<Result> ProjectAsync(IReadOnlyList<DomainEventRecord> records, CancellationToken ct)
     {
-        var probe = ((ScaleBenchmarkEvent)record.Event).Probe;
-        await store.StoreAsync(probe, ct);
-        counters.HandledOne();
-        observations.Handled(probe);
+        foreach (var record in records)
+        {
+            var probe = ((ScaleBenchmarkEvent)record.Event).Probe;
+            await store.StoreAsync(probe, ct);
+            counters.HandledOne();
+            observations.Handled(probe);
+        }
+
         return Result.Success;
     }
 }
 
-sealed class ScaleReactor<TSlot>(IProjectionCheckpointStore checkpoints, ScaleObservations observations, ScaleCounters counters)
-    : Reactor(checkpoints, EventStreamPattern.ForTenant(ScaleShape.Current.Area(TSlot.Index)), $"scale-reactor-{TSlot.Index}")
+sealed class ScaleReactor<TSlot>(ScaleObservations observations, ScaleCounters counters) : IReactor
     where TSlot : IScaleSlot
 {
-    protected override ValueTask<Result> ReactToEventAsync(
-        DomainEventRecord record,
-        IExecutionContext context,
-        CancellationToken ct
-    )
+    internal static void RegisterDispatch() => ReactorDispatch<ScaleReactor<TSlot>>.Register(
+        static (reactor, contexts, _) => reactor.React(contexts), false, "ScaleBenchmarkEvent [single]");
+
+    ValueTask<Result> React(IReadOnlyList<IReactorContext> contexts)
     {
-        counters.HandledOne();
-        observations.Handled(((ScaleBenchmarkEvent)record.Event).Probe);
+        foreach (var context in contexts)
+        {
+            counters.HandledOne();
+            observations.Handled(((ScaleBenchmarkEvent)context.Source.Event).Probe);
+        }
+
         return ValueTask.FromResult(Result.Success);
+    }
+}
+
+/// <summary>Registers one slot's closed projector or reactor, installing its dispatch once per process.</summary>
+static class ScaleRegistrar
+{
+    static readonly Lock Gate = new();
+    static readonly HashSet<Type> Installed = [];
+
+    internal static void Projector<TSlot>(PortiaBuilder portia, string name)
+        where TSlot : IScaleSlot
+    {
+        Install(typeof(ScaleProjector<TSlot>), ScaleProjector<TSlot>.RegisterDispatch);
+        _ = portia.AddProjectionStore<IScaleProjection<TSlot>, ScaleProjection<TSlot>>(name)
+            .AddProjector<ScaleProjector<TSlot>>(name, EventStreamPattern.ForTenant(ScaleShape.Current.Area(TSlot.Index)));
+    }
+
+    internal static void Reactor<TSlot>(PortiaBuilder portia, string name)
+        where TSlot : IScaleSlot
+    {
+        Install(typeof(ScaleReactor<TSlot>), ScaleReactor<TSlot>.RegisterDispatch);
+        _ = portia.AddReactor<ScaleReactor<TSlot>>(name,
+            EventStreamPattern.ForTenant(ScaleShape.Current.Area(TSlot.Index)));
+    }
+
+    static void Install(Type type, Action register)
+    {
+        lock (Gate)
+        {
+            if (Installed.Add(type))
+                register();
+        }
     }
 }
 
 /// <summary>One worker process hosting every per-tenant workload of a shape.</summary>
 sealed class ScaleHost : IAsyncDisposable
 {
-    static readonly MethodInfo AddProjector = Overload(nameof(PortiaBuilder.AddProjector));
-    static readonly MethodInfo AddReactor = Overload(nameof(PortiaBuilder.AddReactor));
+    static readonly MethodInfo AddProjector = typeof(ScaleRegistrar).GetMethod(nameof(ScaleRegistrar.Projector),
+        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+    static readonly MethodInfo AddReactor = typeof(ScaleRegistrar).GetMethod(nameof(ScaleRegistrar.Reactor),
+        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
     readonly IHost _host;
 
     internal ScaleHost(
@@ -250,16 +299,13 @@ sealed class ScaleHost : IAsyncDisposable
         for (var slot = 0; slot < shape.Projectors; slot++)
         {
             var type = ScaleSlot<D0, D0, D0>.For(slot);
-            services.AddScoped(typeof(ScaleProjection<>).MakeGenericType(type));
-            _ = AddProjector.MakeGenericMethod(typeof(ScaleProjector<>).MakeGenericType(type))
-                .Invoke(portia, [$"scale-projector-{slot}", WorkloadScope.PerTenant, null]);
+            _ = AddProjector.MakeGenericMethod(type).Invoke(null, [portia, $"scale-projector-{slot}"]);
         }
 
         for (var slot = 0; slot < shape.Reactors; slot++)
         {
             var type = ScaleSlot<D0, D0, D0>.For(slot);
-            _ = AddReactor.MakeGenericMethod(typeof(ScaleReactor<>).MakeGenericType(type))
-                .Invoke(portia, [$"scale-reactor-{slot}", WorkloadScope.PerTenant, null]);
+            _ = AddReactor.MakeGenericMethod(type).Invoke(null, [portia, $"scale-reactor-{slot}"]);
         }
 
         _ = portia.AddWorkers();
@@ -285,11 +331,6 @@ sealed class ScaleHost : IAsyncDisposable
         else
             _host.Dispose();
     }
-
-    static MethodInfo Overload(string name) => typeof(PortiaBuilder).GetMethods().Single(method =>
-        method.Name == name && method.IsGenericMethodDefinition
-                            && method.GetParameters().Select(parameter => parameter.ParameterType).SequenceEqual(
-                                [typeof(string), typeof(WorkloadScope), typeof(Action<WorkloadOptions>)]));
 }
 
 static class ScaleFitzBuilderExtensions

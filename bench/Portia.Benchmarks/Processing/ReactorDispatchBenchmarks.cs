@@ -10,9 +10,9 @@ public partial class ReactorDispatchBenchmarks
 {
     readonly BenchmarkCheckpointStore _checkpoints = new();
     readonly BenchmarkReader _reader = new();
-    BatchBenchmarkReactor _batch = null!;
+    Reactor _batch = null!;
     ReactorRunner _runner = null!;
-    SingleBenchmarkReactor _single = null!;
+    Reactor _single = null!;
 
     /// <summary>Gets or sets the number of events processed by each invocation.</summary>
     [Params(1, 32, 512)]
@@ -32,8 +32,9 @@ public partial class ReactorDispatchBenchmarks
                 new EventCursor((index + 1).ToString(CultureInfo.InvariantCulture)));
         }).ToArray();
         _runner = new ReactorRunner(_reader);
-        _single = new SingleBenchmarkReactor(_checkpoints);
-        _batch = new BatchBenchmarkReactor(_checkpoints);
+        var source = EventStreamPattern.ForPattern("bench");
+        _single = BenchmarkProcessors.Reactor(new SingleBenchmarkReactor(), _checkpoints, source, "single");
+        _batch = BenchmarkProcessors.Reactor(new BatchBenchmarkReactor(), _checkpoints, source, "batch");
     }
 
     /// <summary>Reacts to and checkpoints every event individually.</summary>
@@ -119,15 +120,13 @@ public partial class ReactorDispatchBenchmarks
         }
     }
 
-    internal sealed partial class SingleBenchmarkReactor(IProjectionCheckpointStore checkpoints)
-        : Reactor(checkpoints, EventStreamPattern.ForPattern("bench")), IReactorHandler<ProcessorBenchmarkEvent>
+    internal sealed class SingleBenchmarkReactor : IReactorHandler<ProcessorBenchmarkEvent>
     {
         public ValueTask<Result> HandleAsync(IReactorContext<ProcessorBenchmarkEvent> context, CancellationToken ct) =>
             ValueTask.FromResult(Result.Success);
     }
 
-    internal sealed partial class BatchBenchmarkReactor(IProjectionCheckpointStore checkpoints)
-        : BatchReactor(checkpoints, EventStreamPattern.ForPattern("bench")), IBatchReactorHandler<ProcessorBenchmarkEvent>
+    internal sealed class BatchBenchmarkReactor : IBatchReactorHandler<ProcessorBenchmarkEvent>
     {
         public ValueTask<Result> HandleAsync(
             IReadOnlyList<IReactorContext<ProcessorBenchmarkEvent>> contexts,

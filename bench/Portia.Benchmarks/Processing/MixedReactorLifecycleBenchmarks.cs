@@ -64,7 +64,10 @@ sealed class MixedReactorApplication
         }).ToArray());
         _store = new MixedReactionStore(boundary == "async-checkpoint", boundary == "awaited-effect");
         _runner = new ReactorRunner(_reader);
-        _reactor = batchSize == 1 ? new MixedSingleReactor(_store) : new MixedBatchReactor(_store);
+        var source = EventStreamPattern.ForPattern("bench");
+        _reactor = batchSize == 1
+            ? BenchmarkProcessors.Reactor(new MixedSingleReactor(_store), _store, source, "mixed")
+            : BenchmarkProcessors.Reactor(new MixedBatchReactor(_store), _store, source, "mixed");
         _options = new ProjectionRunOptions { MaxBatchSize = batchSize, MaxEventsPerPass = 4096 };
     }
 
@@ -259,9 +262,8 @@ sealed class MixedReactionStore(bool asyncCheckpoint, bool awaitedEffect) : IPro
     }
 }
 
-sealed partial class MixedSingleReactor(MixedReactionStore store)
-    : Reactor(store, EventStreamPattern.ForPattern("bench")), IReactorHandler<MixedMatched>,
-        IReactorHandler<MixedDerived>
+sealed class MixedSingleReactor(MixedReactionStore store)
+    : IReactorHandler<MixedMatched>, IReactorHandler<MixedDerived>
 {
     public async ValueTask<Result> HandleAsync(IReactorContext<MixedMatched> context, CancellationToken ct)
     {
@@ -278,9 +280,8 @@ sealed partial class MixedSingleReactor(MixedReactionStore store)
     }
 }
 
-sealed partial class MixedBatchReactor(MixedReactionStore store)
-    : BatchReactor(store, EventStreamPattern.ForPattern("bench")), IBatchReactorHandler<MixedMatched>,
-        IBatchReactorHandler<MixedDerived>
+sealed class MixedBatchReactor(MixedReactionStore store)
+    : IBatchReactorHandler<MixedMatched>, IBatchReactorHandler<MixedDerived>
 {
     public async ValueTask<Result> HandleAsync(
         IReadOnlyList<IReactorContext<MixedMatched>> contexts,

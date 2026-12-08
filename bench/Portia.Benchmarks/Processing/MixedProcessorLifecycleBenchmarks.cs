@@ -77,7 +77,10 @@ sealed class MixedProcessorApplication : IDisposable
         }).ToArray());
         _store = new MixedProjectionStore(asyncCommit);
         _runner = new ProjectorRunner(_reader);
-        _projector = batchSize == 1 ? new MixedSingleProjector(_store) : new MixedBatchProjector(_store);
+        var source = EventStreamPattern.ForPattern("bench");
+        _projector = batchSize == 1
+            ? BenchmarkProcessors.Projector(new MixedSingleProjector(_store), _store, source, "mixed")
+            : BenchmarkProcessors.Projector(new MixedBatchProjector(_store), _store, source, "mixed");
         _options = new ProjectionRunOptions { MaxBatchSize = batchSize, MaxEventsPerPass = 4096 };
     }
 
@@ -315,9 +318,8 @@ sealed record MixedDerived(int Value) : MixedMatched(Value);
 [Discriminator("benchmark.mixed.unmatched")]
 sealed record MixedUnmatched(int Value) : DomainEvent;
 
-sealed partial class MixedSingleProjector(MixedProjectionStore store)
-    : Projector(store, EventStreamPattern.ForPattern("bench")), IProjectorHandler<MixedMatched>,
-        IProjectorHandler<MixedDerived>
+sealed class MixedSingleProjector(MixedProjectionStore store)
+    : IProjectorHandler<MixedMatched>, IProjectorHandler<MixedDerived>
 {
     public ValueTask<Result> HandleAsync(IProjectorContext<MixedMatched> context, CancellationToken ct)
     {
@@ -332,9 +334,8 @@ sealed partial class MixedSingleProjector(MixedProjectionStore store)
     }
 }
 
-sealed partial class MixedBatchProjector(MixedProjectionStore store)
-    : BatchProjector(store, EventStreamPattern.ForPattern("bench")), IBatchProjectorHandler<MixedMatched>,
-        IBatchProjectorHandler<MixedDerived>
+sealed class MixedBatchProjector(MixedProjectionStore store)
+    : IBatchProjectorHandler<MixedMatched>, IBatchProjectorHandler<MixedDerived>
 {
     public ValueTask<Result> HandleAsync(IReadOnlyList<IProjectorContext<MixedMatched>> contexts, CancellationToken ct)
     {
