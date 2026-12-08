@@ -4,7 +4,7 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
-## 0.22.0
+## 0.23.0
 
 ### Added
 
