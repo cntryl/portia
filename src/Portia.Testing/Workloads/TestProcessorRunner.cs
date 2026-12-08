@@ -142,15 +142,15 @@ static class TestProcessorRunner
                     var provider = scope.ServiceProvider;
                     provider.GetRequiredService<WorkloadContext>().Initialize(identity, registration.Name);
                     registration.Descriptor.Bind(provider, identity, registration.Name);
-                    var pattern = registration.Descriptor.Pattern(provider);
                     var checkpoint = await registration.Descriptor.LoadCheckpoint(provider, target.Processing,
                         cancellation.Token).ConfigureAwait(false);
                     var remaining = options.MaxEvents - eventsProcessed;
                     lastCheckpoint = checkpoint;
                     passes++;
 
-                    if (remaining == 0)
+                    if (remaining == 0 && target.Processing.VersionOwner is null)
                     {
+                        var pattern = registration.Descriptor.Pattern(provider);
                         var reader = provider.GetRequiredService<IDomainEventReader>();
 
                         await foreach (var _ in reader.ReadAsync(pattern, checkpoint.Cursor, cancellation.Token).ConfigureAwait(false))
@@ -161,10 +161,15 @@ static class TestProcessorRunner
 
                     var processing = target.Processing with
                     {
-                        MaxEventsPerPass = Math.Min(target.Processing.MaxEventsPerPass, remaining)
+                        MaxEventsPerPass = Math.Min(target.Processing.MaxEventsPerPass, Math.Max(remaining, 1)),
+                        CheckIdle = remaining == 0
                     };
                     var pass = await registration.Descriptor.RunPass(provider, processing, checkpoint, cancellation.Token)
                         .ConfigureAwait(false);
+
+                    if (processing.CheckIdle && pass.ContinueImmediately)
+                        throw runnerError = new InvalidOperationException($"Processor '{current}' exceeded the event limit of {options.MaxEvents}.");
+
                     eventsProcessed += pass.EventsProcessed;
                     lastCheckpoint = pass.Checkpoint;
 

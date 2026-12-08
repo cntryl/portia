@@ -65,15 +65,15 @@ sealed class ProjectorRegistration(
     )
     {
         var component = resolve(services);
-        ValidateStore(component);
+        ValidateStore(component, requireWritable: false);
         return ProcessorCheckpoints.LoadAsync(component.Store, component.Identity, ct);
     }
 
-    void ValidateStore(Projector component)
+    void ValidateStore(Projector component, bool requireWritable = true)
     {
         try
         {
-            component.ValidateStore();
+            component.ValidateStore(requireWritable);
         }
         catch (InvalidOperationException error)
         {

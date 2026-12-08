@@ -24,10 +24,10 @@ var balance = CheckpointIdentity.ForVersion("AccountProjector",
 services.AddCassieAccountRepositories(balance);
 services.AddScoped<IAccountProjectionRepository>(scope => scope.GetRequiredService<CassieAccountRepository>());
 services.AddScoped<IAccountProjectionView>(scope => scope.GetRequiredService<CassieAccountRepository>());
-services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(tenant));
 
 services.AddPortia()
-    .AddAccountsFeature(balance) // Core calls AddProjector<AccountProjector, IAccountProjectionRepository>(balance).
+    .AddAccountsFeature(tenant, configuration)
+    .AddAccountProjection(balance) // The Core feature registers its typed projector.
     .AddCassie(connectionString)
     .AddFitz(configuration.GetSection("Fitz"));
 ```
@@ -42,7 +42,8 @@ For [versioned projections](projection-rebuild-design.md#register-the-model), cr
 with `CheckpointIdentity.ForVersion` and pass it to the adapter and readers. The adapter
 declares its schema version, owned tables, and preparation callback. For a query host using
 read-only credentials, set `readOnly: true` on `AddCassie` and grant `SELECT` on the
-pre-provisioned model and metadata.
+pre-provisioned model and metadata. A worker that uses this database for projections
+requires a writable configuration and rejects a read-only binding at startup.
 
 Queries take a separate read port and use the same identity. A single adapter can implement
 both ports and a host can substitute a different adapter for either capability. Exercise

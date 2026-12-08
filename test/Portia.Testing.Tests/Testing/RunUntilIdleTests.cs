@@ -415,6 +415,95 @@ public sealed class RunUntilIdleTests
         Assert.Equal(2, target.Projection.HandlerCount);
     }
 
+    /// <summary>Version preparation and activation can be required even when no event budget remains.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldCheckVersionedWorkloadGivenAnotherProcessorSpentTheBudget(bool versionHasWork)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var events = new InMemoryEventStore();
+        var account = Uuid.CreateVersion4();
+        await events.AppendAsync(new EventStreamAddress("test", "projectors", "one"), 0,
+            [Committed(new ValueChanged(1), account, 1)], ct);
+        var candidate = new EmptyVersionedStore();
+        var pattern = EventStreamPattern.ForPattern("versioned", "projectors");
+        var identity = CheckpointIdentity.ForVersion("candidate", pattern, 1);
+
+        if (versionHasWork)
+        {
+            var receipt = Uuid.CreateVersion4();
+            await events.AppendAsync(new EventStreamAddress("versioned", "projectors", "one"), 0,
+                [Committed(new ValueChanged(3), receipt, 1)], ct);
+        }
+
+        var services = new ServiceCollection();
+        var first = new RecordingProjectionTarget();
+        _ = services.AddSingleton<IDomainEventReader>(events);
+        _ = services.AddScoped<ITestProjectionRepository>(_ => first);
+        _ = services.AddScoped<IEmptyVersionedPort>(_ => candidate);
+        _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source)
+            .AddProjector<EmptyVersionedProjector, IEmptyVersionedPort>(identity);
+        await using var provider = services.BuildServiceProvider();
+
+        // Act
+        var error = await Record.ExceptionAsync(() => provider.RunUntilIdleAsync([], new TestProcessorRunOptions { MaxEvents = 1 }, ct).AsTask());
+
+        // Assert
+        if (versionHasWork)
+        {
+            Assert.Contains("exceeded the event limit", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+            Assert.False(candidate.Activated);
+        }
+        else
+        {
+            Assert.Null(error);
+            Assert.True(candidate.Activated);
+        }
+    }
+
+    internal sealed class EmptyVersionedProjector(IEmptyVersionedPort store) : IProjectorHandler<ValueChanged>
+    {
+        public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct) => store.ApplyAsync();
+    }
+
+    internal interface IEmptyVersionedPort
+    {
+        ValueTask<Result> ApplyAsync();
+    }
+
+    sealed class EmptyVersionedStore : IEmptyVersionedPort, IProjectionStore, IVersionedProjectionStore
+    {
+        public bool Activated { get; private set; }
+
+        public ValueTask<Result> ApplyAsync() => throw new InvalidOperationException("A source probe must not invoke the projector.");
+
+        public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(CheckpointIdentity identity, CancellationToken ct = default) =>
+            ValueTask.FromResult(ProjectionCheckpoint.Start);
+
+        public ValueTask<IProjectionBatch> BeginAsync(ProjectionBatchContext context, CancellationToken ct = default) =>
+            throw new InvalidOperationException("A source probe must not start a batch.");
+
+        public void ValidateVersion(long? version)
+        {
+        }
+
+        public ValueTask PrepareVersionAsync(
+            CheckpointIdentity identity,
+            long version,
+            ProjectionVersionOwner owner,
+            IDomainEventReader source,
+            CancellationToken ct
+        ) => ValueTask.CompletedTask;
+
+        public ValueTask ActivateVersionAsync(ProjectionCheckpoint checkpoint, bool sourceDrained, CancellationToken ct)
+        {
+            Activated = sourceDrained;
+            return ValueTask.CompletedTask;
+        }
+    }
+
     /// <summary>A runner limit is reported once, not as a processor failure that wraps itself.</summary>
     [Fact]
     public async Task ShouldReportLimitUnwrappedGivenEventLimit()

@@ -80,6 +80,9 @@ sealed class ProjectorRunner(IDomainEventReader reader)
         {
             while (await source.MoveNextAsync().ConfigureAwait(false))
             {
+                if (options.CheckIdle)
+                    return new ProjectionPassResult(checkpoint, ContinueImmediately: true);
+
                 var record = source.Current;
                 records.Add(record);
                 processed++;

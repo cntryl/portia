@@ -32,10 +32,15 @@ abstract class Projector
     internal IProjectionStore Store { get; }
     internal Type? ApplicationType { get; set; }
 
-    internal void ValidateStore()
+    internal void ValidateStore(bool requireWritable = true)
     {
         if (Store is IProjectorBoundStore bound)
+        {
             bound.EnsureServes(Identity);
+
+            if (requireWritable)
+                bound.EnsureWritable();
+        }
 
         if (Store is IVersionedProjectionStore versioned)
             versioned.ValidateVersion(Identity.Version);

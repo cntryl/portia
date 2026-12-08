@@ -70,6 +70,36 @@ public sealed partial class CassieProjectionMisuseTests
         Assert.NotSame(first.Store, second.Store);
     }
 
+    /// <summary>Read-only clients may serve queries, but an enabled worker needs a writable projection store.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldRejectWorkerStartupGivenReadOnlyCassieWritePort(bool versioned)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IDomainEventReader>(new InMemoryEventStore());
+        var identity = versioned ? DeclaredIdentity : Identity;
+        _ = services.AddScoped<CassieProjectionStore>(scope =>
+        {
+            var database = scope.GetRequiredService<CassieProjectionDatabase>();
+            return versioned ? new DeclaredRepository(database, identity) : new ProbeRepository(database, "Probe");
+        });
+        _ = services.AddPortia().AddCassie(UnreachableServer, readOnly: true)
+            .AddProjector<TypedProbeProjector, CassieProjectionStore>(identity)
+            .AddWorkers().UseSingleProcessWorkloads();
+        await using var provider = services.BuildServiceProvider();
+        var worker = provider.GetServices<IHostedService>().OfType<BackgroundService>().OfType<IHostedLifecycleService>().Single();
+
+        // Act
+        var error = await Record.ExceptionAsync(() => worker.StartingAsync(TestContext.Current.CancellationToken));
+
+        // Assert
+        var failure = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains(identity.ComponentName, failure.Message, StringComparison.Ordinal);
+        Assert.Contains("read-only", failure.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>Schema requirements validate the target builder.</summary>
     [Fact]
     public void ShouldRejectNullBuilderGivenRequiredCassieSchema()

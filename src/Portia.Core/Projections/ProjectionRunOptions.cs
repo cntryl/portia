@@ -20,6 +20,9 @@ public sealed record ProjectionRunOptions
 
     internal ProjectionVersionOwner? VersionOwner { get; init; }
 
+    // A bounded fixture can still complete version activation on an empty source after spending its event budget.
+    internal bool CheckIdle { get; init; }
+
     /// <summary>Rejects invalid batching settings before work starts.</summary>
     /// <exception cref="ArgumentOutOfRangeException">
     ///     <see cref="MaxBatchSize" /> or <see cref="MaxEventsPerPass" /> is not positive.

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Reflection;
+using System.Runtime.Loader;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -32,6 +33,7 @@ sealed class AccountsFixture
         _references = [.. _project.References.Select(reference => MetadataReference.CreateFromFile(Resolve(directory, reference.File),
             new MetadataReferenceProperties(MetadataImageKind.Assembly, [.. reference.Aliases], reference.EmbedInteropTypes)))];
         var generators = new List<ISourceGenerator>();
+        var loaders = new Dictionary<string, SnapshotAssemblyLoader>(StringComparer.Ordinal);
 
         foreach (var analyzer in _project.Analyzers)
         {
@@ -41,7 +43,12 @@ sealed class AccountsFixture
                 "Portia.AspNetCore.Generators" => typeof(RequestHttpBindingGenerator).Assembly.Location,
                 _ => Resolve(directory, analyzer.File)
             };
-            var reference = new AnalyzerFileReference(path, new SnapshotAssemblyLoader());
+            var folder = Path.GetDirectoryName(path)!;
+
+            if (!loaders.TryGetValue(folder, out var loader))
+                loaders.Add(folder, loader = new SnapshotAssemblyLoader(folder));
+
+            var reference = new AnalyzerFileReference(path, loader);
             reference.AnalyzerLoadFailed += (_, error) => throw new InvalidOperationException("Captured analyzer could not load: " + error.Message);
             generators.AddRange(reference.GetGenerators(LanguageNames.CSharp));
         }
@@ -87,11 +94,20 @@ sealed class AccountsFixture
         throw new InvalidOperationException("Accounts project has no method/statement block to edit.");
     }
 
-    sealed class SnapshotAssemblyLoader : IAnalyzerAssemblyLoader
+    sealed class SnapshotAssemblyLoader(string directory) : AssemblyLoadContext(isCollectible: true), IAnalyzerAssemblyLoader
     {
-        // Frozen dependencies are adjacent to their entry DLL; LoadFrom provides sibling resolution.
+        // Preserve Roslyn's shared generator interfaces while loading the snapshot's own SDK generator versions.
         public void AddDependencyLocation(string fullPath) => ArgumentException.ThrowIfNullOrWhiteSpace(fullPath);
-        public Assembly LoadFromPath(string fullPath) => Assembly.LoadFrom(fullPath);
+        public Assembly LoadFromPath(string fullPath) => LoadFromAssemblyPath(fullPath);
+
+        protected override Assembly? Load(AssemblyName assemblyName)
+        {
+            if (assemblyName.Name is not { } name || name.StartsWith("Microsoft.CodeAnalysis", StringComparison.Ordinal))
+                return null;
+
+            var sibling = Path.Combine(directory, name + ".dll");
+            return File.Exists(sibling) ? LoadFromAssemblyPath(sibling) : null;
+        }
     }
 
     sealed class CapturedAdditionalText(CapturedText file) : AdditionalText

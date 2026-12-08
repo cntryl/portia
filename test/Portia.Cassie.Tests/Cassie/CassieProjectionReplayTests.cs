@@ -6,6 +6,34 @@ namespace Cntryl.Portia;
 [Trait("Category", "CassieIntegration")]
 public sealed class CassieProjectionReplayTests
 {
+    /// <summary>Observers can load committed progress through the descriptor using a read-only database.</summary>
+    [Fact]
+    public async Task ShouldLoadCommittedCheckpointGivenReadOnlyProjectorRegistration()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CassieAccountFixtures.Database.OpenAsync();
+        using var reader = new CassieProjectionDatabase(database.Source, database.Checkpoints, readOnly: true);
+        var identity = new CheckpointIdentity("AccountProjector", EventStreamPattern.ForPattern("read-only", "accounts"));
+        var committed = new ProjectionCheckpoint(new EventCursor("previously-committed"));
+        await using var writer = new CassieAccountFixtures.AccountRepository(database);
+        await using (var batch = await writer.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), ct))
+            await batch.CommitAsync(committed, ct);
+
+        await using var app = new ApplicationFixture(builder =>
+        {
+            _ = builder.Services.AddScoped(_ => new CassieAccountFixtures.AccountRepository(reader, database.Accounts));
+            _ = builder.AddProjector<CassieAccountFixtures.AccountProjector, CassieAccountFixtures.AccountRepository>(identity);
+        });
+        var registration = app.Services.GetRequiredService<WorkloadRegistration>();
+
+        // Act
+        var checkpoint = await registration.Descriptor.LoadCheckpoint(app.Services, registration.Processing, ct);
+
+        // Assert
+        Assert.Equal(committed, checkpoint);
+    }
+
     /// <summary>The declared version binds a typed handler and supports projection reads in the same scope.</summary>
     [Fact]
     public async Task ShouldActivateGivenTypedVersionedRegistration()

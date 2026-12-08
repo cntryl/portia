@@ -278,6 +278,8 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
 
     void IProjectorBoundStore.EnsureServes(CheckpointIdentity identity) => EnsureBoundIdentity(identity);
 
+    void IProjectorBoundStore.EnsureWritable() => _database.RequireWritable();
+
     void EnsureBoundIdentity(CheckpointIdentity identity)
     {
         if (identity.ComponentName != _componentName)
