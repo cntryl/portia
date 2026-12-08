@@ -53,6 +53,32 @@ alerts are as breaking to change as an API.
   [Reactor authoring](docs/projectors-and-reactors.md#reactions)
 - Generated JSON binding parses through the configured HTTP body limit using the parser's
   pooled buffer. Optional UTF-8 preambles are accepted, and oversized chunked bodies return 413.
+- Write projectors and reactors only as typed handlers. `Projector`, `BatchProjector`, `Reactor`,
+  `BatchReactor`, the `WorkloadScope` overloads of `AddProjector` and `AddReactor`, and the public
+  `ProjectorRunner` and `ReactorRunner` are removed. Generated dispatch registers a static delegate.
+  Projectors always process batches. Run a processor directly with `ProjectorScenario.RunAsync<T>`
+  or `ReactorScenario.RunAsync<T>`. `IReactorPrincipalProvider.GetPrincipal` takes the reactor name.
+  PORTIA002, PORTIA005, and PORTIA017 are retired.
+  [Projectors and reactors](docs/projectors-and-reactors.md)
+- Put provider repositories in `{App}.Adapters.{Provider}` projects. PORTIA206 now treats every
+  provider and host package, including `Portia.Cassie`, `Portia.Mcp`, `Portia.Jwt`,
+  `Portia.OpenTelemetry`, and `Portia.Testing*`, as infrastructure for Common and Core. Adapters
+  hold only `Features/{Feature}/Repositories` and register nothing. PORTIA204 also reports
+  projectors, reactors, and bootstrap handlers declared in Host or Shared projects.
+  [Project structure](docs/project-structure.md)
+- PORTIA112 reports a projector, reactor, or handler that depends on a concrete projection store
+  instead of an application port. PORTIA100 exempts only projection-contract interfaces, and
+  PORTIA110 no longer allows `IProjectionCheckpointStore` by default.
+- Rename `CassieProjectionRepository` to `CassieProjectionStore` and
+  `ICassieVersionedProjectionRepository` to `ICassieVersionedProjectionStore`. Register versioned
+  stores with `AddCassieProjectionStore<TPort, TStore>()`; the single-schema overload is removed.
+  [Cassie composition](docs/cassie-projections.md#composition)
+- Compose providers through one naming rule. `UseFitzClient` becomes `AddFitz(FitzClient)`,
+  `AddAwsSecretsManager(client)` becomes `AddAwsSecrets(builder => builder.UseClient(client))`,
+  `AddTwilioSms` requires its configuration, and `IPortiaComponentRegistration` uses
+  `AddRequestAuthorizer` and `AddRequestGuard`. Builder extension classes are named
+  `{Provider}PortiaBuilderExtensions`. `AddPortiaEvent` and the manual `AddPortia*Runner`
+  registrations are internal.
 
 ## 0.21.2
 
