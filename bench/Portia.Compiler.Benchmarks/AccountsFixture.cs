@@ -18,6 +18,8 @@ sealed class AccountsFixture
     readonly CSharpCommandLineArguments _arguments;
     readonly ImmutableArray<MetadataReference> _references;
     readonly ImmutableArray<ISourceGenerator> _generators;
+    // Generators can resolve dependencies after this constructor, including after a benchmark forces a collection.
+    readonly Dictionary<string, SnapshotAssemblyLoader> _loaders = new(StringComparer.Ordinal);
     readonly AnalyzerConfigOptionsProvider _options;
     readonly ImmutableArray<AdditionalText> _additional;
     public string Identity { get; }
@@ -33,7 +35,6 @@ sealed class AccountsFixture
         _references = [.. _project.References.Select(reference => MetadataReference.CreateFromFile(Resolve(directory, reference.File),
             new MetadataReferenceProperties(MetadataImageKind.Assembly, [.. reference.Aliases], reference.EmbedInteropTypes)))];
         var generators = new List<ISourceGenerator>();
-        var loaders = new Dictionary<string, SnapshotAssemblyLoader>(StringComparer.Ordinal);
 
         foreach (var analyzer in _project.Analyzers)
         {
@@ -45,8 +46,8 @@ sealed class AccountsFixture
             };
             var folder = Path.GetDirectoryName(path)!;
 
-            if (!loaders.TryGetValue(folder, out var loader))
-                loaders.Add(folder, loader = new SnapshotAssemblyLoader(folder));
+            if (!_loaders.TryGetValue(folder, out var loader))
+                _loaders.Add(folder, loader = new SnapshotAssemblyLoader(folder));
 
             var reference = new AnalyzerFileReference(path, loader);
             reference.AnalyzerLoadFailed += (_, error) => throw new InvalidOperationException("Captured analyzer could not load: " + error.Message);

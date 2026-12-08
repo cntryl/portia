@@ -4,17 +4,10 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
-## 0.23.0
+## 0.24.0
 
 ### Added
 
-- Use `RequestPermissionCheck.ForRecord` to authorize a request at the scope stored on the
-  record. Portia evaluates all selected fixed checks first, reads the scope once, and validates
-  the kind against every selected record check before evaluating those checks. OpenAPI and the
-  request catalog publish the allowed kinds. [HTTP authorization](docs/http.md)
-- In-memory projection repositories can stage writes and read batch-local state. Committing
-  applies the staged writes with the checkpoint. A failed batch rolls back attempted writes and
-  leaves its checkpoint available for replay. [Projector tests](docs/testing.md#projectors)
 - Seed a projector or reactor scenario with committed records via `GivenRecords`. Scenarios
   preserve event metadata and stream addresses and reject records outside the bound source. Drain
   a single registered processor and tenant through its saved checkpoint with
@@ -29,15 +22,6 @@ alerts are as breaking to change as an API.
 
 ### Changed
 
-- Replace Portia-namespaced OpenAPI extensions with standard keywords or neutral metadata:
-  required non-whitespace strings use `pattern`, faithful numeric ranges use
-  `minimum`/`maximum`/`exclusiveMinimum`/`exclusiveMaximum`, string maximums use `maxLength`, and
-  typed PUT cases rely on the existing opt-in `x-authorization`. Only metadata that JSON Schema
-  cannot express remains as `x-range`, `x-dotnet-pattern`, or `x-utf16-minLength`.
-  [Contract attributes](docs/contract-attributes.md#portable-schemas)
-- Return `RequestPermissionScope` from `IRequestPermissionAuthorizer.ResolveScopeAsync`.
-  A null kind requests the stored scope. Implement `IScopedPermissionEvaluator` with the
-  permission name and the validated scope. [HTTP authorization](docs/http.md)
 - Select request handlers, authorizers, guards, and behaviors from feature extensions, generic helpers, and
   method groups. Enable the generator in the declaring assembly and rebuild component libraries
   with the new packages. Assemblies with no request components skip the request initializer.
@@ -63,6 +47,52 @@ alerts are as breaking to change as an API.
 - Remove MCP `.ReadOnly()` declarations. Implement `IReadOnlyRequest` on the query contract
   to derive its MCP hint. Host exposure and tool visibility remain explicit.
   [MCP tools](docs/mcp.md#declare-tools-with-the-application)
+
+### Fixed
+
+- Reject a worker's read-only Cassie write binding at startup while allowing read-only hosts
+  to observe committed checkpoints. [Cassie composition](docs/cassie-projections.md#composition)
+- Complete activation for an empty versioned projection during a fixture drain, even after
+  other processors have consumed the event budget. [Testing](docs/testing.md)
+
+## 0.23.0
+
+### Added
+
+- Use `RequestPermissionCheck.ForRecord` to authorize a request at the scope stored on the
+  record. Portia evaluates all selected fixed checks first, reads the scope once, and validates
+  the kind against every selected record check before evaluating those checks. OpenAPI and the
+  request catalog publish the allowed kinds. [HTTP authorization](docs/http.md)
+- In-memory projection repositories can stage writes and read batch-local state. Committing
+  applies the staged writes with the checkpoint. A failed batch rolls back attempted writes and
+  leaves its checkpoint available for replay. [Projector tests](docs/testing.md#projectors)
+
+### Changed
+
+- Replace Portia-namespaced OpenAPI extensions with standard keywords or neutral metadata:
+  required non-whitespace strings use `pattern`, faithful numeric ranges use
+  `minimum`/`maximum`/`exclusiveMinimum`/`exclusiveMaximum`, string maximums use `maxLength`, and
+  typed PUT cases rely on the existing opt-in `x-authorization`. Only metadata that JSON Schema
+  cannot express remains as `x-range`, `x-dotnet-pattern`, or `x-utf16-minLength`.
+  [Contract attributes](docs/contract-attributes.md#portable-schemas)
+- Return `RequestPermissionScope` from `IRequestPermissionAuthorizer.ResolveScopeAsync`.
+  A null kind requests the stored scope. Implement `IScopedPermissionEvaluator` with the
+  permission name and the validated scope. [HTTP authorization](docs/http.md)
+- Select request handlers, authorizers, and guards from feature extensions, generic helpers, and
+  method groups. Enable the generator in the declaring assembly and rebuild component libraries
+  with the new packages. Assemblies with no request components skip the request initializer.
+  In NativeAOT, the initializer retains the declaring assembly's request components and public
+  constructors. [Application composition](docs/application-setup.md#select-application-components)
+- Register typed projectors through provider-neutral `AddProjector<TProjector>(name, source)`.
+  Register the scoped application port and store separately with `AddProjectionStore` or
+  `AddCassieProjectionStore`. Cassie version declarations are applied from the store registration;
+  the same projector registration works with in-memory, relational, Fitz, and Cassie stores.
+  [Cassie composition](docs/cassie-projections.md#composition)
+- Fail host startup when a typed projector has no projection store registered under its name, and
+  reject a second projection store that claims an application port already bound to another projector.
+- Fail host startup when a typed projector is also registered as a service, which `AddProjector`
+  would otherwise replace, or when no constructor parameter accepts its projection store.
+  [Projectors and reactors](docs/projectors-and-reactors.md#projector-port-and-store-adapter)
 - Replace `IFreshness<TQuery, TModel>` and `CassieProjectionSnapshot<TRow>` with repository reads
   that return `Result<ProjectionSnapshot<TModel>>`. Pass the read result to
   `ProjectionFreshnessObserver.ObserveAsync`. Repository errors propagate, and inconclusive source
@@ -87,14 +117,16 @@ alerts are as breaking to change as an API.
 - Put provider repositories in `{App}.Adapters.{Provider}` projects. PORTIA206 now treats every
   provider and host package, including `Portia.Cassie`, `Portia.Mcp`, `Portia.Jwt`,
   `Portia.OpenTelemetry`, and `Portia.Testing*`, as infrastructure for Common and Core. Adapters
-  keep provider implementations, SQL helpers, and schema code in `Features/{Feature}/Repositories`.
-  Shared host setup owns registration. PORTIA204 also reports
+  hold only `Features/{Feature}/Repositories` and register nothing. PORTIA204 also reports
   projectors, reactors, and bootstrap handlers declared in Host or Shared projects.
   [Project structure](docs/project-structure.md)
 - PORTIA112 reports a projector, reactor, or handler that depends on a concrete projection store
   instead of an application port. PORTIA100 exempts only projection-contract interfaces, and
   PORTIA110 no longer allows `IProjectionCheckpointStore` by default.
-- Rename `CassieProjectionRepository` to `CassieProjectionStore`.
+- Rename `CassieProjectionRepository` to `CassieProjectionStore` and
+  `ICassieVersionedProjectionRepository` to `ICassieVersionedProjectionStore`. Register versioned
+  stores with `AddCassieProjectionStore<TPort, TStore>()`; the single-schema overload is removed.
+  [Cassie composition](docs/cassie-projections.md#composition)
 - Compose providers through one naming rule. `UseFitzClient` becomes `AddFitz(FitzClient)`,
   `AddAwsSecretsManager(client)` becomes `AddAwsSecrets(builder => builder.UseClient(client))`,
   `AddTwilioSms` requires its configuration, and `IPortiaComponentRegistration` uses
