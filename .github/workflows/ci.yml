@@ -292,27 +292,28 @@ jobs:
         shell: bash
         run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
+      # Integration tests are selected by trait across the solution, so they run wherever their project lives.
+      # Exit code 8 means a project had no tests in the category; it is expected for most projects.
       - name: Test S3 storage integration
         run: >-
-          dotnet test --project test/Portia.Tests/Portia.Tests.csproj
-          --configuration Release
-          --no-build
+          dotnet test --solution Portia.slnx --configuration Release --no-build --ignore-exit-code 8
           --filter-trait "Category=StorageIntegration"
 
       - name: Test full broker integration
-        run: |
-          dotnet test --project test/Portia.Tests/Portia.Tests.csproj \
-            --configuration Release --no-build --filter-trait "Category=BrokerIntegration"
-          dotnet test --project test/Portia.Consumer.Tests/Portia.Consumer.Tests.csproj \
-            --configuration Release --no-build --filter-trait "Category=BrokerIntegration"
+        run: >-
+          dotnet test --solution Portia.slnx --configuration Release --no-build --ignore-exit-code 8
+          --filter-trait "Category=BrokerIntegration"
 
       # These tests start and clean up their own isolated service containers.
       - name: Test isolated services and operational crash durability
         run: >-
-          dotnet test --project test/Portia.Tests/Portia.Tests.csproj
-          --configuration Release
-          --no-build
+          dotnet test --solution Portia.slnx --configuration Release --no-build --ignore-exit-code 8
           --filter-trait "Category=DurabilityIntegration"
+
+      - name: Test Fitz Portia Cassie integration
+        run: >-
+          dotnet test --solution Portia.slnx --configuration Release --no-build --ignore-exit-code 8
+          --filter-trait "Category=CassieIntegration"
 
       - name: Test Accounts projection storage on Fitz
         run: >-
@@ -323,13 +324,6 @@ jobs:
         run: >-
           dotnet test --project example/test/Acme.Accounts.Functional.Tests/Acme.Accounts.Functional.Tests.csproj
           --configuration Release
-
-      - name: Test Fitz Portia Cassie integration
-        run: >-
-          dotnet test --project test/Portia.Tests/Portia.Tests.csproj
-          --configuration Release
-          --no-build
-          --filter-trait "Category=CassieIntegration"
 
   packed_consumers:
     if: github.event_name != 'workflow_dispatch' || inputs.accounts_baseline == ''
