@@ -1,11 +1,11 @@
 using System.Collections.Generic;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
-using Npgsql;
 using Acme.Accounts.Common.Features.Accounts.Queries;
 using Acme.Accounts.Common.Features.Transactions.Commands;
 using Acme.Accounts.Core.Features.Transactions;
 using Acme.Accounts.Tests.Support;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace Acme.Accounts.Integration.Tests;
 

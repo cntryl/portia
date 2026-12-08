@@ -1,10 +1,10 @@
 using System;
 using System.Linq;
-using Microsoft.Extensions.Configuration;
 using Acme.Accounts.Common.Features.Transactions.Commands;
 using Acme.Accounts.Common.Features.Transactions.Events;
 using Acme.Accounts.Core.Features.Transactions;
 using Acme.Accounts.Core.Features.Transactions.Aggregates;
+using Microsoft.Extensions.Configuration;
 
 namespace Acme.Accounts.Core.Tests;
 

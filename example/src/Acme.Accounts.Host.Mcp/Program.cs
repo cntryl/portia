@@ -1,9 +1,9 @@
-using Cntryl.Portia;
-using Microsoft.AspNetCore.Builder;
 using Acme.Accounts.Common.Features.Accounts.Queries;
 using Acme.Accounts.Host;
 using Acme.Accounts.Host.Authentication;
 using Acme.Accounts.Host.Telemetry;
+using Cntryl.Portia;
+using Microsoft.AspNetCore.Builder;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddAccountsAuthentication(builder.Environment);

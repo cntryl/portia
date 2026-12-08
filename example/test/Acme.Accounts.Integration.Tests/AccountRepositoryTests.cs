@@ -1,14 +1,14 @@
 using System.Collections.Generic;
 using System.Text.Json;
-using Cntryl.Fitz;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Acme.Accounts.Common.Features.Accounts.Queries;
 using Acme.Accounts.Common.Features.Transactions.Commands;
 using Acme.Accounts.Common.Features.Transactions.Events;
 using Acme.Accounts.Core.Features.Accounts.Aggregates;
 using Acme.Accounts.Core.Features.Transactions;
 using Acme.Accounts.Core.Features.Transactions.Aggregates;
+using Cntryl.Fitz;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 
 [assembly: AssemblyFixture(typeof(FitzTestFixture))]
 

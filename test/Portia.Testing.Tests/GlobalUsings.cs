@@ -4,7 +4,7 @@ global using System.IO;
 global using System.Linq;
 global using System.Threading;
 global using System.Threading.Tasks;
+global using Cntryl.Fitz;
 global using Cntryl.Portia.Testing;
 global using Microsoft.Extensions.DependencyInjection;
 global using Xunit;
-global using Cntryl.Fitz;

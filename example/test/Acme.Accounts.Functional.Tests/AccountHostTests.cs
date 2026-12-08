@@ -7,16 +7,16 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
-using Cntryl.Fitz;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using ModelContextProtocol.Client;
-using Npgsql;
 using Acme.Accounts.Common.Features.Transactions.Commands;
 using Acme.Accounts.Common.Features.Transactions.Events;
 using Acme.Accounts.Core.Features.Transactions.Aggregates;
 using Acme.Accounts.Host.Mcp;
 using Acme.Accounts.Tests.Support;
+using Cntryl.Fitz;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using ModelContextProtocol.Client;
+using Npgsql;
 
 [assembly: AssemblyFixture(typeof(PortiaXunitFixture))]
 [assembly: AssemblyFixture(typeof(FitzTestFixture))]

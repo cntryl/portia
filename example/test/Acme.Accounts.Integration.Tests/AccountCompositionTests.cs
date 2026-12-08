@@ -1,11 +1,11 @@
 using System.Collections.Generic;
 using System.Linq;
+using Acme.Accounts.Core.Features.Accounts.Handlers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
-using Acme.Accounts.Core.Features.Accounts.Handlers;
 
 namespace Acme.Accounts.Integration.Tests;
 
