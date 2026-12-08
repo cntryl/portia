@@ -583,4 +583,44 @@ public sealed class LayeredCoreAnalyzerTests
 
         public Assembly LoadFromPath(string fullPath) => Assembly.LoadFrom(fullPath);
     }
+
+    [Theory]
+    [InlineData("Shop.Adapters.Cassie")]
+    [InlineData("Contoso.Core.Adapters.Fitz")]
+    public void ShouldKeepAdapterRoleGivenProviderProject(string project)
+    {
+        // Arrange
+        (string, string)[] files =
+        [
+            ("Misc/Helper.cs", $"namespace {project}.Misc; public static class Helper;")
+        ];
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze(project, new ApplicationStructureAnalyzer(), files);
+
+        // Assert
+        Assert.DoesNotContain(diagnostics, item => item.Id == "PORTIA213");
+        var misplaced = Assert.Single(diagnostics, item => item.Id == "PORTIA203");
+        Assert.Contains("Repositories", misplaced.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ShouldNotComposeOrSplitGivenAdapterProject()
+    {
+        // Arrange
+        (string, string)[] files =
+        [
+            ("Features/Invoices/Repositories/InvoiceStore.cs",
+                "namespace Shop.Adapters.Cassie.Features.Invoices.Repositories; public sealed class InvoiceStore;")
+        ];
+        var coreLayer = GeneratorCompilation.ReferenceNamed("Shop.Core",
+            "namespace Shop.Adapters.Cassie.Features.Invoices.Values { public sealed record Amount; }");
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Adapters.Cassie",
+            new ApplicationBoundaryAnalyzer(), files, references: [coreLayer]);
+
+        // Assert
+        Assert.DoesNotContain(diagnostics, item => item.Id is "PORTIA215" or "PORTIA216");
+    }
 }

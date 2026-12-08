@@ -15,7 +15,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 {
     static readonly DiagnosticDescriptor Dependency = new("PORTIA206",
         "Application dependency crosses its project boundary",
-        "Project '{0}' references '{1}'; Common depends on application *.Abstractions projects, Core depends on Common and application *.Abstractions projects, and Api/Worker/Mcp configure concrete infrastructure",
+        "Project '{0}' references '{1}'; Common owns contracts, Core depends on Common, Core layers, application *.Abstractions projects, and Portia APIs, Adapters reference provider packages behind Core's ports and never a Host, Shared, or another Adapter, and Host, Shared, Api, Worker, and Mcp compose Adapters and configure concrete infrastructure",
         "PortiaStructure", DiagnosticSeverity.Warning, true, customTags: [WellKnownDiagnosticTags.CompilationEnd]);
 
     static readonly DiagnosticDescriptor Registration = new("PORTIA207",
@@ -114,30 +114,24 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             }
 
 
-            if (project.Role is "Common" or "Core")
-            {
-                start.RegisterOperationAction(operation => AnalyzeConnectionConstruction(operation, project),
-                    OperationKind.ObjectCreation);
-            }
-
-
             start.RegisterSyntaxNodeAction(AnalyzeStub, SyntaxKind.MethodDeclaration);
         });
     }
 
     static void AnalyzeDependencies(CompilationAnalysisContext context, ApplicationProject project)
     {
-        if (project.Role is not ("Common" or "Core" or "Api" or "Worker" or "Mcp" or "Host" or "Shared"))
+        if (project.Role is not ("Common" or "Core" or "Adapter" or "Api" or "Worker" or "Mcp" or "Host" or "Shared"))
             return;
 
         var references = context.Compilation.ReferencedAssemblyNames;
         var applicationName = ApplicationName(context.Compilation, project);
-        var cassieApi = references.Any(reference => reference.Name is "Portia.Cassie" or "Cntryl.Portia.Cassie");
         var siblingRoles = project.Role switch
         {
             "Api" => new[] { "Worker", "Mcp" },
             "Worker" => new[] { "Api", "Mcp" },
             "Mcp" => new[] { "Api", "Worker" },
+            "Shared" => new[] { "Api", "Worker", "Mcp" },
+            "Adapter" => new[] { "Api", "Worker", "Mcp", "Host", "Shared" },
             _ => []
         };
 
@@ -162,10 +156,13 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                                      or "Portia.Storage.Gcp"
                                      or "Portia.Communications.Aws" or "Portia.Communications.Azure"
                                      or "Portia.Communications.Twilio" or "Portia.DataProtection"
-                                     or "Portia.DataProtection.Aws" or "Portia.Secrets.Aws"
-                                 || name is "Cntryl.Fitz.Core" or "Cntryl.Fitz.Extensions"
-                                 || name == "Cntryl.Cassie" && !(project.Role == "Core" && cassieApi));
-            var siblingHost = siblingRoles.Any(role => ApplicationProject.NameWithoutRole(name, role) == applicationName);
+                                     or "Portia.DataProtection.Aws" or "Portia.Secrets.Aws" or "Portia.Cassie"
+                                     or "Portia.Mcp" or "Portia.Jwt" or "Portia.OpenTelemetry"
+                                 || frameworkName.StartsWith("Portia.Testing", StringComparison.Ordinal)
+                                 || name is "Cntryl.Fitz.Core" or "Cntryl.Fitz.Extensions" or "Cntryl.Cassie"
+                                 || name.StartsWith("Cntryl.Cassie.", StringComparison.Ordinal));
+            var siblingHost = siblingRoles.Any(role => ApplicationProject.NameWithoutRole(name, role) == applicationName)
+                              || project.Role == "Adapter" && ApplicationProject.AdapterApplication(name) == applicationName;
 
             if (applicationDependency || commonBehavior || infrastructure || siblingHost)
                 context.ReportDiagnostic(Diagnostic.Create(Dependency, Location.None, project.Name, name));
@@ -272,6 +269,10 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
     static string ApplicationName(Compilation compilation, ApplicationProject project)
     {
         var assemblyName = compilation.AssemblyName ?? project.Name;
+
+        if (project.Role == "Adapter")
+            return ApplicationProject.AdapterApplication(assemblyName) ?? project.ApplicationName;
+
         return ApplicationProject.NameWithoutRole(assemblyName, project.Role)
                ?? (project.Role == "Core" ? ApplicationProject.CoreLayerApplication(assemblyName) : null)
                ?? project.ApplicationName;
@@ -298,7 +299,8 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             hydrationCalls.Add(caller.OriginalDefinition, method.OriginalDefinition, invocation.Syntax, hydrates);
         }
 
-        if (project.Role == "Core" && IsComponentRegistration(method))
+        // An adapter owns provider code behind Core's ports; it registers nothing, so every call is out of place.
+        if (project.Role is "Core" or "Adapter" && IsComponentRegistration(method))
         {
             if (method.Name == "AddRequestHandler" &&
                 method.TypeArguments.FirstOrDefault() is INamedTypeSymbol registeredHandler)
@@ -310,21 +312,12 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             var feature = FeatureOf(method.TypeArguments.FirstOrDefault())
                           ?? (path.Length >= 2 && path[0] == "Features" ? path[1] : "Feature");
 
-            if (path.Length != 3 || path[0] != "Features" || path[1] != feature ||
+            if (project.Role == "Adapter" || path.Length != 3 || path[0] != "Features" || path[1] != feature ||
                 path[2] != feature + "PortiaExtensions.cs")
             {
                 registrations.Add((invocation.Syntax.GetLocation(), feature));
             }
         }
-
-        if (project.Role is "Common" or "Core" && method.Name == "AddCassie"
-                                               && SymbolNames.Is(method.ContainingType,
-                                                   "Cntryl.Portia.CassiePortiaBuilderExtensions"))
-        {
-            context.ReportDiagnostic(Diagnostic.Create(Dependency, invocation.Syntax.GetLocation(), project.Name,
-                "CassiePortiaBuilderExtensions.AddCassie"));
-        }
-
 
         if (!hydrates || context.ContainingSymbol.ContainingType is not { } component)
             return;
@@ -499,19 +492,6 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
         return contract is not null && (SymbolNames.Is(method.ContainingType, contract)
                                         || method.ContainingType.AllInterfaces.Any(iface =>
                                             SymbolNames.Is(iface, contract)));
-    }
-
-    static void AnalyzeConnectionConstruction(OperationAnalysisContext context, ApplicationProject project)
-    {
-        var creation = (IObjectCreationOperation)context.Operation;
-
-        if (creation.Type is INamedTypeSymbol type && (SymbolNames.Is(type, "Cntryl.Portia.CassieProjectionDatabase")
-                                                       || SymbolNames.Is(type,
-                                                           "Cntryl.Cassie.Connection.CassieDataSource")))
-        {
-            context.ReportDiagnostic(Diagnostic.Create(Dependency, creation.Syntax.GetLocation(), project.Name,
-                type.Name));
-        }
     }
 
     static void AnalyzeStub(SyntaxNodeAnalysisContext context)

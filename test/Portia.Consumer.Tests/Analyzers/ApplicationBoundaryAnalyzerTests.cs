@@ -100,14 +100,43 @@ public sealed class ApplicationBoundaryAnalyzerTests
     [InlineData("Shop.Common", "Shop.Billing.Abstractions", false)]
     [InlineData("Shop.Api", "Shop.Core", false)]
     [InlineData("Shop.Worker", "Shop.Core", false)]
-    [InlineData("Shop.Core", "Cntryl.Portia.Cassie", false)]
+    [InlineData("Shop.Core", "Cntryl.Portia.Cassie", true)]
     [InlineData("Shop.Common", "Cntryl.Portia.Cassie", true)]
+    [InlineData("Shop.Core", "Cntryl.Cassie", true)]
+    [InlineData("Shop.Core", "Cntryl.Cassie.DependencyInjection", true)]
+    [InlineData("Shop.Core", "Portia.Mcp", true)]
+    [InlineData("Shop.Core", "Portia.Jwt", true)]
+    [InlineData("Shop.Core", "Cntryl.Portia.OpenTelemetry", true)]
+    [InlineData("Shop.Core", "Portia.Testing.Xunit", true)]
+    [InlineData("Shop.Common", "Portia.Testing", true)]
+    [InlineData("Shop.Adapters.Cassie", "Portia.Cassie", false)]
+    [InlineData("Shop.Adapters.Cassie", "Cntryl.Cassie.DependencyInjection", false)]
+    [InlineData("Shop.Adapters.Fitz", "Portia.Fitz", false)]
+    [InlineData("Shop.Adapters.Cassie", "Shop.Common", false)]
+    [InlineData("Shop.Adapters.Cassie", "Shop.Core", false)]
+    [InlineData("Shop.Adapters.Cassie", "Shop.Core.Billing", false)]
+    [InlineData("Shop.Adapters.Cassie", "Shop.Billing.Abstractions", false)]
+    [InlineData("Shop.Adapters.Cassie", "Shop.Host", true)]
+    [InlineData("Shop.Adapters.Cassie", "Shop.Host.Api", true)]
+    [InlineData("Shop.Adapters.Cassie", "Shop.Host.Worker", true)]
+    [InlineData("Shop.Adapters.Cassie", "Shop.Mcp", true)]
+    [InlineData("Shop.Adapters.Cassie", "Shop.Shared", true)]
+    [InlineData("Shop.Adapters.Cassie", "Shop.Adapters.Fitz", true)]
+    [InlineData("Shop.Adapters.Cassie", "Other.Adapters.Fitz", false)]
+    [InlineData("Shop.Host", "Shop.Adapters.Cassie", false)]
+    [InlineData("Shop.Api", "Shop.Adapters.Cassie", false)]
+    [InlineData("Shop.Shared", "Shop.Adapters.Cassie", false)]
+    [InlineData("Shop.Shared", "Shop.Api", true)]
+    [InlineData("Shop.Shared", "Shop.Host.Worker", true)]
+    [InlineData("Shop.Shared", "Shop.Host.Mcp", true)]
+    [InlineData("Shop.Core", "Shop.Adapters.Cassie", true)]
+    [InlineData("Shop.Common", "Shop.Adapters.Cassie", true)]
     [InlineData("Shop.Common", "Cntryl.Portia.Fitz", true)]
     [InlineData("Shop.Common", "Portia.DependencyInjection", true)]
     [InlineData("Shop.Core", "Portia.Fitz", true)]
     [InlineData("Shop.Core", "Portia.Operations.AspNetCore", true)]
     [InlineData("Shop.Api", "Portia.Operations.AspNetCore", false)]
-    [InlineData("Shop.Core", "Portia.Cassie", false)]
+    [InlineData("Shop.Core", "Portia.Cassie", true)]
     [InlineData("Shop.Core", "Portia.Communications.Abstractions", false)]
     [InlineData("Shop.Common", "Portia.Communications.Abstractions", false)]
     [InlineData("Shop.Common", "Portia.DataProtection.Abstractions", false)]
@@ -475,8 +504,10 @@ public sealed class ApplicationBoundaryAnalyzerTests
 
     [Theory]
     [InlineData("Shop.Core", true)]
+    [InlineData("Shop.Common", true)]
     [InlineData("Shop.Api", false)]
     [InlineData("Shop.Worker", false)]
+    [InlineData("Shop.Adapters.Cassie", false)]
     public void ShouldRestrictConnectionSetupGivenPortiaCassieApi(string project, bool forbidden)
     {
         // Arrange
@@ -496,20 +527,53 @@ public sealed class ApplicationBoundaryAnalyzerTests
         Assert.All(diagnostics, item => Assert.Equal("PORTIA206", item.Id));
     }
 
-    [Fact]
-    public void ShouldPreserveRepositoryApiGivenTransitiveCassieClient()
+    [Theory]
+    [InlineData("Shop.Core", 2)]
+    [InlineData("Shop.Adapters.Cassie", 0)]
+    public void ShouldRestrictCassieClientGivenCoreOrAdapterProject(string project, int expected)
     {
         // Arrange
         var repositoryApi = GeneratorCompilation.ReferenceNamed("Portia.Cassie", "public class RepositoryApi;");
         var client = GeneratorCompilation.ReferenceNamed("Cntryl.Cassie", "public class CassieClient;");
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze(project, new ApplicationBoundaryAnalyzer(),
             [("Repositories/OrderRepository.cs", "public class OrderRepository;")],
             references: [repositoryApi, client]);
 
         // Assert
-        Assert.Empty(diagnostics);
+        Assert.Equal(expected, diagnostics.Length);
+        Assert.All(diagnostics, item => Assert.Equal("PORTIA206", item.Id));
+    }
+
+    [Theory]
+    [InlineData("Shop.Adapters.Cassie", true)]
+    [InlineData("Shop.Core", false)]
+    public void ShouldReportRegistrationGivenAdapterProject(string project, bool forbidden)
+    {
+        // Arrange
+        const string source = """
+                              using Cntryl.Portia;
+                              using System.Threading;
+                              using System.Threading.Tasks;
+                              namespace Shop.Adapters.Cassie.Features.Orders.Repositories;
+                              public sealed class OrdersPortiaExtensions
+                              {
+                                  public static PortiaBuilder AddOrders(PortiaBuilder builder) => builder.AddRequestHandler<Handler>();
+                              }
+                              public class Handler : IRequestHandler<IRequest>
+                              {
+                                  public ValueTask<Result> HandleAsync(IRequestContext<IRequest> context, CancellationToken ct) => ValueTask.FromResult(Result.Success);
+                              }
+                              """;
+        const string path = "Features/Orders/OrdersPortiaExtensions.cs";
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze(project, new ApplicationBoundaryAnalyzer(),
+            [(path, source)]);
+
+        // Assert
+        Assert.Equal(forbidden ? 1 : 0, diagnostics.Count(item => item.Id == "PORTIA207"));
     }
 
     [Fact]
@@ -544,8 +608,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
 
     [Theory]
     [InlineData(false, "Setup.cs")]
-    [InlineData(true, "Setup.g.cs")]
-    public void ShouldSkipSourceBoundaryPolicyGivenDisabledOrGeneratedSource(bool enabled, string filename)
+    public void ShouldSkipSourceBoundaryPolicyGivenDisabledStructure(bool enabled, string filename)
     {
         // Arrange
         var reference = GeneratorCompilation.ReferenceNamed("Portia.Cassie", """
