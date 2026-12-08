@@ -123,9 +123,10 @@ public sealed class AvailableTenantSlugGuard(ITenantSlugDirectory directory)
             : RequestError.Conflict("That tenant slug appears to be occupied.");
 }
 
-public static class TenantSlugFeature
+// Features/Tenants/TenantsPortiaExtensions.cs
+public static class TenantsPortiaExtensions
 {
-    public static PortiaBuilder AddTenantSlugGuard(this PortiaBuilder builder) =>
+    public static PortiaBuilder AddTenantsFeature(this PortiaBuilder builder) =>
         builder.AddRequestGuard<AvailableTenantSlugGuard>();
 }
 ```
@@ -144,7 +145,7 @@ The aggregate records what happened. A failed sign-in changes no state, so it au
 ```csharp
 using Cntryl.Portia;
 
-[Discriminator("identity.sign-in.failed")]
+[Discriminator("identity.sign_in_failed", 1)]
 public sealed record SignInFailed(string Reason) : DomainEvent;
 
 public sealed record AuthenticatedIdentity(Uuid UserId);
@@ -171,6 +172,7 @@ public sealed class UserIdentity : Aggregate
 The handler commits either way, so the rejected attempt keeps its audit:
 
 ```csharp
+[Discriminator("identity.sign_in", 1)]
 public sealed record SignIn(Uuid UserId, string Secret) : IRequest<AuthenticatedIdentity>, ICallable;
 
 public sealed class SignInHandler(IAggregateExecutor aggregates)
@@ -250,9 +252,10 @@ public sealed class ReadTenantBillingAuthorizer(IApplicationAuthorizationStore a
             : RequestError.Forbidden("Billing access was denied.");
 }
 
-public static class BillingAuthorization
+// Features/Billing/BillingPortiaExtensions.cs
+public static class BillingPortiaExtensions
 {
-    public static PortiaBuilder AddBillingAuthorization(this PortiaBuilder builder) =>
+    public static PortiaBuilder AddBillingFeature(this PortiaBuilder builder) =>
         builder.AddRequestAuthorizer<ReadTenantBillingAuthorizer>();
 }
 ```
@@ -318,9 +321,10 @@ public sealed class TenantPermissionAuthorizer(ITenantAuthorizationStore authori
             : RequestError.Forbidden("The required tenant permission was denied.");
 }
 
-public static class TenantPermissionFeature
+// Features/Tenants/TenantsPortiaExtensions.cs
+public static class TenantsPortiaExtensions
 {
-    public static PortiaBuilder AddTenantPermissions(this PortiaBuilder builder) =>
+    public static PortiaBuilder AddTenantsFeature(this PortiaBuilder builder) =>
         builder.AddRequestAuthorizer<TenantPermissionAuthorizer>();
 }
 ```
@@ -368,7 +372,7 @@ public sealed class TenantSlugReadGuard(ITenantSlugRepository slugs)
             : Result.Success;
 }
 
-[Discriminator("tenants.slug-claimed")]
+[Discriminator("tenants.slug_claimed", 1)]
 public sealed record TenantSlugClaimed(Uuid TenantId, string Slug) : DomainEvent;
 
 public sealed class TenantSlug : Aggregate
@@ -458,10 +462,11 @@ public sealed class ApplicationGuard : IRequestGuard<IApplicationCommand>
         CancellationToken ct) => ValueTask.FromResult(Result.Success);
 }
 
-public static class ApplicationSetup
+// Features/Application/ApplicationPortiaExtensions.cs
+public static class ApplicationPortiaExtensions
 {
-    public static PortiaBuilder AddApplication(this IServiceCollection services) =>
-        services.AddPortia()
+    public static PortiaBuilder AddApplicationFeature(this PortiaBuilder builder) =>
+        builder
             .AddRequestHandler<RunApplicationCommandHandler>()
             .AddRequestAuthorizer<ApplicationAuthorizer>(AuthorizationStage.ResourceAccess)
             .AddRequestPipelineBehavior<ApplicationTransactionBehavior>(order: 0)
@@ -550,12 +555,19 @@ public interface IAccountRequest : ITenantRequest { Uuid AccountId { get; } }
 public sealed record DepositFunds(TenantId Tenant, Uuid AccountId, long AmountCents, Uuid RequestId)
     : IRequest, IAccountRequest;
 
-services.AddSingleton<IActorTenantResolver>(new ClaimTenantResolver("tenant_id"));
-services.AddPortia()
-    .RequireAuthorization()
-    .AddRequestHandler<DepositFundsHandler>()
-    .AddRequestAuthorizer<TenantRequestAuthorizer>(AuthorizationStage.Principal)
-    .AddRequestAuthorizer<AccountRequestAuthorizer>();
+// Features/Transactions/TransactionsPortiaExtensions.cs
+public static class TransactionsPortiaExtensions
+{
+    public static PortiaBuilder AddTransactionsFeature(this PortiaBuilder builder)
+    {
+        builder.Services.AddSingleton<IActorTenantResolver>(new ClaimTenantResolver("tenant_id"));
+
+        return builder.RequireAuthorization()
+            .AddRequestHandler<DepositFundsHandler>()
+            .AddRequestAuthorizer<TenantRequestAuthorizer>(AuthorizationStage.Principal)
+            .AddRequestAuthorizer<AccountRequestAuthorizer>();
+    }
+}
 ```
 
 `TenantRequestAuthorizer` decides tenant membership only. Object-level access within the tenant,

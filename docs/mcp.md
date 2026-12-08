@@ -214,7 +214,7 @@ single-user development convenience; production hosts use `UseActorProvider<TPro
 frames use standard output; `AddMcpStdio()` routes the built-in console logger to standard error so
 hosting diagnostics cannot corrupt the protocol stream.
 
-Use [Portia host probes](application-setup.md#host-probes) for MCP deployments. HTTP hosts can
+Use [Portia host probes](application-setup.md#host-startup-and-probes) for MCP deployments. HTTP hosts can
 map them alongside the MCP endpoint or on a management listener. Stdio hosts can evaluate the
 same probes in process with `PortiaProbes`.
 

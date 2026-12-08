@@ -390,10 +390,10 @@ application's projector registration and assert the resulting read model.
 
 ```csharp
 // Arrange
-var accounts = new InMemoryAccountRepository();
+var accounts = new InMemoryAccountRepository(tenant, null);
 var scenario = new ProjectorScenario(tenant)
     .Given(accountId, new AccountOpened(owner))
-    .Given(transactionId, new TransactionPosted(accountId, 125));
+    .Given(Uuid.CreateVersion4(), new TransactionPosted(accountId, 125));
 var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
     EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea));
 
@@ -401,7 +401,9 @@ var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
 await scenario.RunAsync<AccountProjector>(portia =>
 {
     portia.Services.AddSingleton(accounts);
-    portia.AddAccountProjection<InMemoryAccountRepository>();
+    portia.AddProjectionStore<IAccountProjectionRepository, InMemoryAccountRepository>(
+            AccountsPortiaExtensions.ProjectorName)
+        .AddAccountProjection(AccountsPortiaExtensions.BalanceProjection());
 }, ct);
 
 // Assert
@@ -427,16 +429,8 @@ semantics, or switching readers between generations. See the
 double. It keeps the registration's batch and pass settings and runs with a live checkpoint
 identity. Use this mode to check the projector's application logic.
 
-For a Cassie repository test, use an isolated Cassie database and pass a fresh
-`InMemoryEventStore` to `ProjectorRunner`. Append synthetic events to the projector's bound
-streams. Run with the actual version and start at `ProjectionCheckpoint.Start` for a fresh
-repository. The real runner prepares the tables, commits data with its checkpoint, and
-activates the version once it reaches the captured source position. Assert through the
-repository's normal queries.
-
-To process another round, append to the same in-memory store instance and resume from the
-checkpoint returned by the runner. A test can also reload it from the repository using
-`CheckpointIdentity.ForVersion(projector.Name, projector.Pattern, version)`. See the
+For a Cassie repository test, use an isolated Cassie database and the same
+`ProjectorScenario.RunAsync<T>` route with the actual store registration. See the
 [broker-free Cassie repository test](../test/Portia.Tests/Cassie/CassieProjectionReplayTests.cs).
 
 ## Reactors

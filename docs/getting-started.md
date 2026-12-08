@@ -28,8 +28,8 @@ amount above it. Keep the rule in `Transaction.Post`. Replay applies facts that 
 
 ## 2. Follow one deposit through the application
 
-The [API] maps the HTTP request. The [shared Accounts composition] registers the features,
-authorization, tenant guard, and projector. The tests dispatch the same [deposit handler] through
+The [API] maps the HTTP request. The [shared Accounts composition] selects the features and storage;
+Core's [Accounts feature registration] registers authorization, the tenant guard, and the projector. The tests dispatch the same [deposit handler] through
 `ApplicationFixture.SendAsync`.
 
 | Business question | Where the answer comes from |
@@ -169,6 +169,7 @@ the same version and rebuild the model and host projects together.
 [Transaction.Post]: ../example/src/Acme.Accounts.Core/Features/Transactions/Aggregates/Transaction.cs
 [API]: ../example/src/Acme.Accounts.Host.Api/Program.cs
 [shared Accounts composition]: ../example/src/Acme.Accounts.Host/AccountsApplication.cs
+[Accounts feature registration]: ../example/src/Acme.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs
 [deposit handler]: ../example/src/Acme.Accounts.Core/Features/Transactions/Handlers/DepositFundsHandler.cs
 [Projection preflight]: ../example/src/Acme.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs
 [Transaction posting]: ../example/src/Acme.Accounts.Core/Features/Transactions/Execution/TransactionPosting.cs

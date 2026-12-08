@@ -39,9 +39,11 @@ public static class ApplicationSetup
     public static PortiaBuilder AddAccountsApplication(
         this IServiceCollection services,
         IConfiguration configuration,
-        TenantId tenant,
+        IHostEnvironment environment,
         bool projectBalances)
     {
+        var tenant = new TenantId(configuration["Accounts:Tenant"] ?? "demo");
+
         return services.AddPortia()
             .AddAccountsFeature(tenant, configuration)
             .AddTransactionsFeature()
@@ -98,16 +100,21 @@ library can reference `Cntryl.Portia.Abstractions` and the analyzers without a h
 ```csharp
 var ledger = EventStreamPattern.ForTenant("ledger");
 
-services.AddScoped<AccountRepository>();
-services.AddPortia()
-    .AddRequestHandler<DepositFundsHandler>()
-    .AddRequestAuthorizer<TenantRequestAuthorizer>(AuthorizationStage.Principal)
-    .AddRequestAuthorizer<AccountRequestAuthorizer>()
-    .AddRequestGuard<AccountTenantGuard>()
-    .AddProjectionStore<IAccountProjectionRepository, AccountRepository>("AccountProjector")
-    .AddProjector<AccountProjector>("AccountProjector", ledger)
-    .AddReactor<DepositReceiptReactor>("deposit-receipts", ledger);
+// Features/Accounts/AccountsPortiaExtensions.cs in Core
+public static PortiaBuilder AddAccountsFeature(this PortiaBuilder builder) =>
+    builder.AddRequestHandler<DepositFundsHandler>()
+        .AddRequestAuthorizer<TenantRequestAuthorizer>(AuthorizationStage.Principal)
+        .AddRequestAuthorizer<AccountRequestAuthorizer>()
+        .AddRequestGuard<AccountTenantGuard>()
+        .AddProjector<AccountProjector>("AccountProjector", ledger)
+        .AddReactor<DepositReceiptReactor>("deposit-receipts", ledger);
+
+// Host composition supplies the store behind the projector's port
+application.AddProjectionStore<IAccountProjectionRepository, AccountRepository>("AccountProjector");
 ```
+
+The feature file registers components; host composition registers the store. The repository
+is registered by `AddProjectionStore`, so it needs no separate `AddScoped`.
 
 The three request role methods work in feature extensions, generic helpers, and method groups.
 Each call adds the selected role, even when one class implements several roles. Resource access
@@ -162,7 +169,7 @@ uses Portia's diagnostics and typed-dispatch generator.
 
 ```csharp
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment);
+builder.Services.AddAccountsApplication(builder.Configuration, builder.Environment, projectBalances: false);
 builder.Services.AddPortia().AddHttp();
 
 var app = builder.Build();
@@ -337,7 +344,7 @@ Use the standard .NET worker host, referencing the shared project:
 ```csharp
 var builder = Host.CreateApplicationBuilder(args);
 builder.Services
-    .AddAccountsApplication(builder.Configuration, builder.Environment)
+    .AddAccountsApplication(builder.Configuration, builder.Environment, projectBalances: true)
     .AddWorkers();
 
 await builder.Build().RunAsync();
@@ -453,26 +460,27 @@ Workload registration belongs in shared setup. Typed projectors and reactors tak
 from the source pattern:
 
 ```csharp
+// Core feature file: Features/Accounts/AccountsPortiaExtensions.cs
 var ledger = EventStreamPattern.ForTenant("ledger");
+builder.AddProjector<AccountProjector>("AccountProjector", ledger)
+    .AddReactor<DepositReceiptReactor>("deposit-receipts", ledger);
+
+// Host composition
 portia.AddProjectionStore<IAccountProjectionRepository, AccountRepository>("AccountProjector");
-portia.AddProjector<AccountProjector>("AccountProjector", ledger);
-portia.AddReactor<DepositReceiptReactor>("deposit-receipts", ledger);
 ```
 
-`WorkloadScope.PerTenant` creates an independently owned workload for each active `ITenantDirectory`
-entry. Its component must declare `EventStreamPattern.ForTenant(...)`; Portia binds that template
-to the tenant ID before constructing a checkpoint or reading, retaining its area and resource
-filters. `WorkloadScope.Global` requires `EventStreamPattern.ForPattern(...)` and retains that exact
-realm. Either mismatch fails startup, and an unbound template cannot be driven manually.
+A source pattern from `EventStreamPattern.ForTenant(...)` creates an independently owned workload
+for each active `ITenantDirectory` entry; Portia binds that template to the tenant ID before
+constructing a checkpoint or reading, retaining its area and resource filters.
+`EventStreamPattern.ForPattern(...)` creates one global workload and retains that exact realm.
 
-A missing ID, an invalid explicit scope, a conflicting registration, or a duplicate workload ID
+A missing ID, an invalid source pattern, a conflicting registration, or a duplicate workload ID
 fails during configuration. Repeating an identical registration is idempotent. A typed
 projector is bound to the `IProjectionStore` registered under its workload name. Store
 registration is a separate composition step, so the projector remains independent of the selected
 provider and concrete repository.
 The explicit ID is used both to coordinate ownership and as the hosted component's checkpoint identity;
-for reactors it is also the stable effect identity. Constructor-selected component names are used
-only when a component is driven manually outside hosting, so changing a hosted registration name is
+for reactors it is also the stable effect identity, so changing a registration name is
 a persistence migration. Projector options also accept `Processing`
 (`ProjectionRunOptions`, including a rebuild ID) and a positive `PollInterval`.
 
@@ -523,18 +531,18 @@ removal shares one `MultiTenantRunnerOptions.TenantStopTimeout` deadline between
 cancelled workload and its stop callback. Host shutdown retains its separate shared
 `ShutdownGrace` budget.
 
-Projectors derive from `Projector` or `BatchProjector` and pass their ordinary
-repository into the base constructor. That repository implements `IProjectionStore`:
-loading progress and opening an atomic unit of work. There is no separate target
-registration and no repository lookup through projector context. The repository owns queries and
-updates; a read model is the simple data contract those queries return. Typed projector handlers
-receive `IProjectorContext<TEvent>` and return `ValueTask<Result>`. The same result contract applies
-to reactors, with `IReactorContext<TEvent>`. Return failures to Portia so the hosted worker can
-classify them and apply its bounded retry policy.
+Projectors implement `IProjectorHandler<TEvent>` or `IBatchProjectorHandler<TEvent>` and depend on
+an application port. The store registered by `AddProjectionStore` implements that port and
+`IProjectionStore`: loading progress and opening an atomic unit of work. There is no repository
+lookup through projector context. The repository owns queries and updates; a read model is the
+simple data contract those queries return. Handlers receive `IProjectorContext<TEvent>` and
+return `ValueTask<Result>`. The same result contract applies to reactors, with
+`IReactorContext<TEvent>`. Return failures to Portia so the hosted worker can classify them and
+apply its bounded retry policy.
 
-Reactors derive from `Reactor` or `BatchReactor` and pass a constructor dependency
-implementing `IProjectionCheckpointStore`. This can be the same application repository
-they use for reactions; Portia does not require a separate global store registration.
+Reactors implement `IReactorHandler<TEvent>` and register with `AddReactor<T>(name, pattern)`.
+Their checkpoint store is host configuration; Portia does not require a separate registration in
+the reactor class.
 Cross-aggregate reads are allowed as advisory validation. Successful checks still require
 [authoritative outcome validation](validation-authority.md) through the owning participants;
 failed validation needs rejection, compensation, or explicit intervention.
@@ -554,7 +562,7 @@ services.AddPortia()
     .AddEventSourcedTenantDirectory<TenantRegistered, TenantDeregistered>(
         EventStreamPattern.ForPattern("global", "tenants", "registry"),
         ev => new TenantId(((ITenantLifecycleEvent)ev).TenantId))
-    .AddFitz(configuration, fitz => fitz.UseKvTenantSnapshots("kv://global/tenants/snapshots"));
+    .AddFitz(configuration.GetSection("Fitz"), fitz => fitz.UseKvTenantSnapshots("kv://global/tenants/snapshots"));
 ```
 
 A directory the application registers itself is kept. Without a snapshot store the event-sourced
@@ -598,8 +606,8 @@ component or listener through them. Duplicate component hosting is rejected befo
 connection. Arbitrary custom or low-level transport listeners remain explicitly
 application-owned and cannot be inferred or deduplicated by the shared builder.
 
-See [projectors and reactors](projectors-and-reactors.md) for the four bases,
-constructor contracts, and EF Core, ADO.NET, and DynamoDB implementation considerations.
+See [projectors and reactors](projectors-and-reactors.md) for handler contracts and
+EF Core, ADO.NET, and DynamoDB implementation considerations.
 
 See [OpenAPI descriptions](openapi-descriptions.md) for typed member/schema text, response
 descriptions, and optional document coverage validation.
