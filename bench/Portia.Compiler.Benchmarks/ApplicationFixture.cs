@@ -66,7 +66,7 @@ sealed class ApplicationFixture(Dictionary<string, CSharpCompilation> inputs)
                 $"[Discriminator(\"feature{i % features}.changed_{i}\", 1)] public sealed record Changed{i}(int Value) : DomainEvent;");
         }
 
-        Add("Core", "BenchStore.cs", """
+        Add("Core", "Features/Feature0/Repositories/BenchStore.cs", """
             public sealed class BenchStore : IProjectionStore
             {
                 public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(CheckpointIdentity identity, CancellationToken ct = default)
@@ -107,7 +107,7 @@ sealed class ApplicationFixture(Dictionary<string, CSharpCompilation> inputs)
             for (var j = i; j < size.Processors; j += features)
             {
                 registration.AppendLine(CultureInfo.InvariantCulture,
-                    $"builder.AddProjector<Projectors.Projection{j}, Bench.Core.BenchStore>(\"projection{j}\", EventStreamPattern.ForPattern(\"events\"));");
+                    $"builder.AddProjectionStore<IProjectionStore, Bench.Core.Features.Feature0.Repositories.BenchStore>(\"projection{j}\").AddProjector<Projectors.Projection{j}>(\"projection{j}\", EventStreamPattern.ForPattern(\"events\"));");
                 registration.AppendLine(CultureInfo.InvariantCulture,
                     $"builder.AddReactor<Reactors.Reaction{j}>(\"reaction{j}\", EventStreamPattern.ForPattern(\"events\"));");
             }

@@ -129,7 +129,7 @@ public sealed class CompilerBenchmarkHarnessTests
 
         // Assert
         Assert.Null(exception);
-        Assert.Equal(17, components.Length);
+        Assert.Equal(16, components.Length);
     }
 
     [Theory]

@@ -17,7 +17,22 @@ static class TestPortiaBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         _ = builder.AddProjector<TProjector>(name, source, configure);
         builder.Services.TryAddKeyedScoped<IProjectionStore>(name, static (services, _) =>
-            services.GetRequiredService<IAccountRepository>());
+            new AccountRepositoryView(services.GetRequiredService<IAccountRepository>()));
         return builder;
+    }
+
+    // The container disposes whatever a factory registration returns, which would dispose a repository the
+    // test host registered as a singleton when the first workload scope ends. The view is not disposable.
+    sealed class AccountRepositoryView(IAccountRepository inner) : IAccountRepository
+    {
+        public void Add(Uuid aggregateId, int amount, Guid scopeId) => inner.Add(aggregateId, amount, scopeId);
+
+        public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(
+            CheckpointIdentity identity,
+            CancellationToken ct = default
+        ) => inner.LoadCheckpointAsync(identity, ct);
+
+        public ValueTask<IProjectionBatch> BeginAsync(ProjectionBatchContext context, CancellationToken ct = default) =>
+            inner.BeginAsync(context, ct);
     }
 }

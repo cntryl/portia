@@ -77,7 +77,7 @@ public sealed class RunUntilIdleTests
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
         var projector = TestProcessors.CreateTestProjector(target);
-        _ = services.AddSingleton(projector);
+        _ = services.AddSingleton<ITestProjectionRepository>(target);
         _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source);
         await using var provider = services.BuildServiceProvider();
         var identity = new WorkloadIdentity("test-projector");

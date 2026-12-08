@@ -8,7 +8,7 @@ namespace Cntryl.Portia.Consumer;
 public sealed partial class ComponentHostingTests
 {
     [Fact]
-    public async Task ShouldOverrideConstructorIdentityGivenHostedRegistrationName()
+    public async Task ShouldCheckpointUnderRegistrationNameGivenHostedReactor()
     {
         // Arrange
         var services = ConsumerHost.CreateServices();
@@ -21,11 +21,24 @@ public sealed partial class ComponentHostingTests
 
         // Assert
         var worker = Assert.Single(provider.GetServices<IHostedService>().OfType<BackgroundService>());
+        var checkpoints = provider.GetRequiredService<IProjectionCheckpointStore>();
+        var identity = new CheckpointIdentity("upgraded-reactor", FirstReactor.Source);
+        var checkpoint = ProjectionCheckpoint.Start;
 
         try
         {
             await worker.StartAsync(TestContext.Current.CancellationToken);
-            await provider.GetRequiredService<ConsumerHost.Effects>().WaitForAsync("upgraded-reactor");
+            await provider.GetRequiredService<ConsumerHost.Effects>().WaitForAsync(FirstReactor.Name);
+
+            // The checkpoint is saved after the handler returns, so the effect alone does not prove it.
+            using var saved = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+            saved.CancelAfter(TimeSpan.FromSeconds(10));
+
+            while (checkpoint == ProjectionCheckpoint.Start)
+            {
+                await Task.Delay(10, saved.Token);
+                checkpoint = await checkpoints.LoadAsync(identity, saved.Token);
+            }
         }
         finally
         {
@@ -35,7 +48,8 @@ public sealed partial class ComponentHostingTests
 
 
         var effect = Assert.Single(provider.GetRequiredService<ConsumerHost.Effects>().Items);
-        Assert.Equal("upgraded-reactor", effect.Component);
+        Assert.Equal(FirstReactor.Name, effect.Component);
+        Assert.NotEqual(ProjectionCheckpoint.Start, checkpoint);
     }
 
     [Theory]
