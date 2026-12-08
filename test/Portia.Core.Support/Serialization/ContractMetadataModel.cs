@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace Cntryl.Portia;
 
-sealed record ContractMetadataModel(
+public sealed record ContractMetadataModel(
     [property: Required, StringLength(12, MinimumLength = 2)]
     string? Name,
     [property: Range(1D, 10D, MinimumIsExclusive = true)]
@@ -23,9 +23,9 @@ sealed record ContractMetadataModel(
     public string? Secret { get; init; }
 }
 
-sealed record ContractMetadataRequest : IRequest<ContractMetadataModel>, ICallable, IReadOnlyRequest;
+public sealed record ContractMetadataRequest : IRequest<ContractMetadataModel>, ICallable, IReadOnlyRequest;
 
-sealed class ContractMetadataHandler : IRequestHandler<ContractMetadataRequest, ContractMetadataModel>
+public sealed class ContractMetadataHandler : IRequestHandler<ContractMetadataRequest, ContractMetadataModel>
 {
     public ValueTask<Result<ContractMetadataModel>> HandleAsync(
         IRequestContext<ContractMetadataRequest> context,
@@ -35,9 +35,9 @@ sealed class ContractMetadataHandler : IRequestHandler<ContractMetadataRequest, 
             "https://example.com")));
 }
 
-sealed record ContractMetadataInputRequest(ContractMetadataModel Payload) : IRequest<ContractMetadataModel>, ICallable;
+public sealed record ContractMetadataInputRequest(ContractMetadataModel Payload) : IRequest<ContractMetadataModel>, ICallable;
 
-sealed class ContractMetadataInputHandler : IRequestHandler<ContractMetadataInputRequest, ContractMetadataModel>
+public sealed class ContractMetadataInputHandler : IRequestHandler<ContractMetadataInputRequest, ContractMetadataModel>
 {
     public ValueTask<Result<ContractMetadataModel>> HandleAsync(
         IRequestContext<ContractMetadataInputRequest> context,

@@ -1,6 +1,6 @@
 namespace Cntryl.Portia;
 
-sealed class ChangeValueHandler : IRequestHandler<ChangeValue>
+public sealed class ChangeValueHandler : IRequestHandler<ChangeValue>
 {
     public int? LastValue { get; private set; }
 

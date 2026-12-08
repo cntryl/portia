@@ -1,6 +1,6 @@
 namespace Cntryl.Portia;
 
-sealed class UniversalActionHandler : IRequestHandler<UniversalAction>
+public sealed class UniversalActionHandler : IRequestHandler<UniversalAction>
 {
     readonly List<int> _handledValues = [];
 

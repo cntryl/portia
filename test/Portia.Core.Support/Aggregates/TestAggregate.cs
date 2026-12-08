@@ -1,6 +1,6 @@
 namespace Cntryl.Portia;
 
-sealed class TestAggregate : Aggregate
+public sealed class TestAggregate : Aggregate
 {
     public TestAggregate(Uuid id, IDomainEventMetadataFactory? metadataFactory = null)
         : base(id, new EventStreamAddress("test", "aggregates", id.ToString()), metadataFactory)

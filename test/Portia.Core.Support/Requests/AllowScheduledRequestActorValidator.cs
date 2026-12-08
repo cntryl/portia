@@ -2,7 +2,7 @@ using System.Security.Claims;
 
 namespace Cntryl.Portia;
 
-sealed class AllowScheduledRequestActorValidator : IScheduledRequestActorValidator
+public sealed class AllowScheduledRequestActorValidator : IScheduledRequestActorValidator
 {
     public ValueTask<Result<ClaimsPrincipal>> ValidateAsync(
         string route,

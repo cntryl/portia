@@ -2,7 +2,7 @@ using System.Text.Json.Nodes;
 
 namespace Cntryl.Portia;
 
-sealed class WidgetNamedToRenamedUpcaster : IJsonDomainEventUpcaster
+public sealed class WidgetNamedToRenamedUpcaster : IJsonDomainEventUpcaster
 {
     public string EventName => "WidgetNamed";
 

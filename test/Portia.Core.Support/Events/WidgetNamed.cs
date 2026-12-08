@@ -1,4 +1,4 @@
 namespace Cntryl.Portia;
 
 [Discriminator("WidgetNamed")]
-sealed record WidgetNamed(string Name) : DomainEvent;
+public sealed record WidgetNamed(string Name) : DomainEvent;

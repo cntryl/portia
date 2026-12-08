@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 
 namespace Cntryl.Portia;
 
-sealed class GuardedSequenceHandler : IStreamRequestHandler<GuardedSequence, int>
+public sealed class GuardedSequenceHandler : IStreamRequestHandler<GuardedSequence, int>
 {
     public bool WasInvoked { get; private set; }
 

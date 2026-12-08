@@ -1,4 +1,4 @@
 namespace Cntryl.Portia;
 
 [RequiresPermission("guarded:stream")]
-sealed record GuardedSequence : IStreamRequest<int>;
+public sealed record GuardedSequence : IStreamRequest<int>;

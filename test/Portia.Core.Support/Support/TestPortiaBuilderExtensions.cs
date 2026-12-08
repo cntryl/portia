@@ -3,7 +3,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace Cntryl.Portia;
 
 /// <summary>Registers typed test projectors over whichever test projection store the test composed.</summary>
-static class TestPortiaBuilderExtensions
+public static class TestPortiaBuilderExtensions
 {
     /// <summary>
     ///     Registers a typed projector and resolves its projection store from the test's own

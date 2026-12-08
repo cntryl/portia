@@ -1,6 +1,6 @@
 namespace Cntryl.Portia;
 
-sealed class TelemetryFailureActionHandler(Exception? exception = null) : IRequestHandler<TelemetryFailureAction>
+public sealed class TelemetryFailureActionHandler(Exception? exception = null) : IRequestHandler<TelemetryFailureAction>
 {
     public ValueTask<Result> HandleAsync(IRequestContext<TelemetryFailureAction> context, CancellationToken ct) =>
         exception is not null

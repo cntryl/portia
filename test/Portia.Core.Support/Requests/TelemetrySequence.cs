@@ -1,3 +1,3 @@
 namespace Cntryl.Portia;
 
-sealed record TelemetrySequence : IStreamRequest<int>;
+public sealed record TelemetrySequence : IStreamRequest<int>;

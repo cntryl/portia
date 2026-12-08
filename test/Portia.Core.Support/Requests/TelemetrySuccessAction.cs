@@ -1,3 +1,3 @@
 namespace Cntryl.Portia;
 
-sealed record TelemetrySuccessAction : IRequest;
+public sealed record TelemetrySuccessAction : IRequest;

@@ -5,8 +5,28 @@
     <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
 
+  <!-- A few shared fixtures (TestProcessors, the workload lifecycle host, the bootstrap probes) drive Portia's
+       internal processors and workload service, so they stay internal here and are visible only to the test
+       assemblies that run them. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Portia.Tests"/>
+    <InternalsVisibleTo Include="Portia.Core.Tests"/>
+    <InternalsVisibleTo Include="Portia.Fitz.Tests"/>
+    <InternalsVisibleTo Include="Portia.OpenTelemetry.Tests"/>
+    <InternalsVisibleTo Include="Portia.Testing.Tests"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting"/>
+    <PackageReference Include="xunit.v3.extensibility.core"/>
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="../../src/Portia.Abstractions/Portia.Abstractions.csproj"/>
+    <ProjectReference Include="../../src/Portia.Core/Portia.Core.csproj"/>
+    <ProjectReference Include="../../src/Portia.DependencyInjection/Portia.DependencyInjection.csproj"/>
+    <ProjectReference Include="../../src/Portia.Fitz/Portia.Fitz.csproj"/>
+    <ProjectReference Include="../../src/Portia.Testing/Portia.Testing.csproj"/>
     <ProjectReference Include="../../src/Portia.Generators/Portia.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
   </ItemGroup>
 </Project>

@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 
 namespace Cntryl.Portia;
 
-sealed class TelemetrySequenceHandler : IStreamRequestHandler<TelemetrySequence, int>
+public sealed class TelemetrySequenceHandler : IStreamRequestHandler<TelemetrySequence, int>
 {
     public async IAsyncEnumerable<int> HandleAsync(
         IRequestContext<TelemetrySequence> context,

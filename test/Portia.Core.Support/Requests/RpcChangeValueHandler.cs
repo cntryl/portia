@@ -1,6 +1,6 @@
 namespace Cntryl.Portia;
 
-sealed class RpcChangeValueHandler : IRequestHandler<RpcChangeValue>
+public sealed class RpcChangeValueHandler : IRequestHandler<RpcChangeValue>
 {
     public int? LastValue { get; private set; }
 
