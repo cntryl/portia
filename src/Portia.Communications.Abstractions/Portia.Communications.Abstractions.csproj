@@ -11,6 +11,5 @@
     <InternalsVisibleTo Include="Portia.Communications.Aws"/>
     <InternalsVisibleTo Include="Portia.Communications.Azure"/>
     <InternalsVisibleTo Include="Portia.Communications.Twilio"/>
-    <InternalsVisibleTo Include="Portia.Tests"/>
   </ItemGroup>
 </Project>

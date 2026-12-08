@@ -17,5 +17,7 @@
     <InternalsVisibleTo Include="Portia.Cassie.Tests"/>
     <InternalsVisibleTo Include="Portia.OpenTelemetry.Tests"/>
     <InternalsVisibleTo Include="Portia.Benchmarks"/>
+    <InternalsVisibleTo Include="Portia.Core.Support"/>
+    <InternalsVisibleTo Include="Portia.Testing.Tests"/>
   </ItemGroup>
 </Project>

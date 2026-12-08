@@ -15,6 +15,7 @@
     <InternalsVisibleTo Include="Portia.Cassie.Tests"/>
     <InternalsVisibleTo Include="Portia.Testing.Tests"/>
     <InternalsVisibleTo Include="Portia.Consumer.Tests"/>
+    <InternalsVisibleTo Include="Portia.Core.Support"/>
   </ItemGroup>
 
   <ItemGroup>

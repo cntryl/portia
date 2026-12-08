@@ -10,7 +10,6 @@
     <ProjectReference Include="../Portia.Secrets.Aws/Portia.Secrets.Aws.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <InternalsVisibleTo Include="Portia.Tests" />
     <InternalsVisibleTo Include="Portia.DataProtection.Tests"/>
   </ItemGroup>
 </Project>
