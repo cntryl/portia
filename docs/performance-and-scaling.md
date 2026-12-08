@@ -71,13 +71,14 @@ Processor dispatch has an important semantic tradeoff:
 
 | Processor, 512 events | Before | After | Allocation before | Allocation after | Commit boundary |
 |---|---:|---:|---:|---:|---|
-| `Projector` | 90.46 us | 70.19 us | 102,600 B | 37,192 B | Once per event |
-| `BatchProjector` | 12.60 us | 12.65 us | 12,864 B | 12,864 B | Once per bounded batch |
+| Batch of one event | 90.46 us | 70.19 us | 102,600 B | 37,192 B | Once per event |
+| `IBatchProjectorHandler<T>` | 12.60 us | 12.65 us | 12,864 B | 12,864 B | Once per bounded batch |
 
-Use the single-event base when each event genuinely needs an independent atomic
-data-and-checkpoint commit. Prefer a batch base for high-volume processing when the repository can
-atomically commit the bounded batch. A batch reduces framework and persistence overhead but does
-not make external effects transactional.
+These rows were measured before projectors moved to the single batched path; they show how commit
+frequency drives cost. A projector always commits a bounded batch, so the batch size is the
+atomic data-and-checkpoint boundary. Choose `IBatchProjectorHandler<T>` for high-volume processing
+when the store can atomically commit the whole bounded batch. A batch reduces framework and
+persistence overhead but does not make external effects transactional.
 
 Projector identity and immutable handler context are now created once per pass. This removes
 per-commit reconstruction without changing the storage transaction or checkpoint boundary.
@@ -88,8 +89,8 @@ public `context.Actor` access still returns an isolated copy:
 
 | Reactor, 512 events | Before | After | Allocation before | Allocation after |
 |---|---:|---:|---:|---:|
-| `Reactor` | 423.38 us | 306.52 us | 420.82 KB | 69.34 KB |
-| `BatchReactor` | 392.75 us | 230.01 us | 352.95 KB | 53.36 KB |
+| `IReactorHandler<T>` | 423.38 us | 306.52 us | 420.82 KB | 69.34 KB |
+| `IBatchReactorHandler<T>` | 392.75 us | 230.01 us | 352.95 KB | 53.36 KB |
 
 The batch timing comparison is directional because its three-iteration ShortRun had a wide spread;
 the allocation reduction was deterministic. Real reactor effects normally dominate these framework

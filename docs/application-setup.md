@@ -593,18 +593,13 @@ Default serializers use `TryAdd`; normal DI registrations can supply overrides.
 Request envelope serializers used by transport consumers must support singleton
 use. Actor validation and request execution happen inside per-delivery scopes.
 `QueueRunner` and `RequestNotificationRunner` each accept one delivery-scope factory and create
-and asynchronously dispose exactly one scope per delivery. Directly constructed runners use
-`RequestDeliveryScopes.FixedQueue(...)` or `RequestDeliveryScopes.Fixed(...)`; DI hosting uses
-the scoped factories installed by `AddPortiaQueueRunner()` and
-`AddPortiaRequestNotificationRunner()`. A queue runner additionally creates and disposes one
+and asynchronously dispose exactly one scope per delivery. Hosting installs the scoped factories. A queue runner additionally creates and disposes one
 preflight scope before it enumerates its consumer; custom queue scope factories must provide an
 `IQueuedRequestTerminalHandler` in each delivery scope where terminal failure reporting is wanted;
 the observer is optional in both preflight and delivery scopes.
 
-Low-level hosting APIs are available for manually managed runners. Do not also start the same
-component or listener through them. Duplicate component hosting is rejected before
-connection. Arbitrary custom or low-level transport listeners remain explicitly
-application-owned and cannot be inferred or deduplicated by the shared builder.
+Duplicate component hosting is rejected before connection. Arbitrary custom transport listeners
+remain explicitly application-owned and cannot be inferred or deduplicated by the shared builder.
 
 See [projectors and reactors](projectors-and-reactors.md) for handler contracts and
 EF Core, ADO.NET, and DynamoDB implementation considerations.

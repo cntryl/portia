@@ -9,8 +9,8 @@ store remains the source of truth throughout the rebuild.
 
 Use the same projector name, bound Fitz area or realm pattern, database, and owned table
 names across versions. Declare the version on the repository and use that declaration in
-its base constructor. Register the workload with provider-neutral `AddProjector` and set the
-declared name and version explicitly. Its preparation callback creates the schema during replay.
+its base constructor. Register the workload with provider-neutral `AddProjector` using the declared component name; the
+store registration supplies the version. Its preparation callback creates the schema during replay.
 The initial version also builds the model from events. Stop any old code that accesses the
 tables outside this contract before adopting it for an existing model.
 
@@ -60,7 +60,8 @@ portia.AddProjector<AccountProjector>(
 
 Declare only tables this projector owns exclusively. One bound source owns the table set.
 Use a globally registered projector for a shared model, with tenant isolation enforced by
-application keys, predicates, and authorization. A per-tenant projector that shares a table
+application keys, predicates, and authorization. The store takes a bound read pattern and
+rejects a tenant template. A per-tenant projector that shares a table
 with other tenants cannot use this table-level rebuild. For simultaneous serving models,
 register a parallel projector with its own name, tables, and checkpoint. It can use the
 same database or a separate one. [Choose a Cassie database per read model](cassie-projections.md#choose-a-database-per-read-model)

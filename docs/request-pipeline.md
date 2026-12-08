@@ -103,8 +103,11 @@ public interface IClaimsTenantSlug : IRequestBase
     string TenantSlug { get; }
 }
 
+[Discriminator("tenants.create_tenant", 1)]
 public sealed record CreateTenant(string TenantSlug) : IRequest, IClaimsTenantSlug;
+[Discriminator("tenants.rename_tenant", 1)]
 public sealed record RenameTenant(Uuid TenantId, string TenantSlug) : IRequest, IClaimsTenantSlug;
+[Discriminator("tenants.preview_tenant_url", 1)]
 public sealed record PreviewTenantUrl(string TenantSlug) : IRequest<string>, IClaimsTenantSlug;
 
 public interface ITenantSlugDirectory
@@ -228,6 +231,7 @@ string permission:
 using System.Security.Claims;
 using Cntryl.Portia;
 
+[Discriminator("tenants.read_tenant_billing", 1)]
 public sealed record ReadTenantBilling(Uuid TenantId) : IRequest<BillingView>;
 public sealed record BillingView(string Plan);
 

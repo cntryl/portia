@@ -425,9 +425,10 @@ semantics, or switching readers between generations. See the
 
 ### Test a versioned Cassie repository
 
-`ProjectorScenario` accepts a versioned registration with an `InMemoryProjectionStore` test
-double. It keeps the registration's batch and pass settings and runs with a live checkpoint
-identity. Use this mode to check the projector's application logic.
+`ProjectorScenario.RunAsync<T>` accepts a versioned registration whose store is an
+`InMemoryProjectionStore` test double. It keeps the registration's batch and pass settings and
+generation identity but drops the version, so no schema or rebuild lifecycle runs. Use this mode
+to check the projector's application logic.
 
 For a Cassie repository test, use an isolated Cassie database and the same
 `ProjectorScenario.RunAsync<T>` route with the actual store registration. See the
