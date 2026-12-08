@@ -2,7 +2,9 @@
   <Folder Name="/src/">
     <Project Path="src/Acme.Accounts.Common/Acme.Accounts.Common.csproj" />
     <Project Path="src/Acme.Accounts.Core/Acme.Accounts.Core.csproj" />
-    <Project Path="src/Acme.Accounts.Core.Cassie/Acme.Accounts.Core.Cassie.csproj" />
+    <Project Path="src/Acme.Accounts.Adapters.Cassie/Acme.Accounts.Adapters.Cassie.csproj" />
+    <Project Path="src/Acme.Accounts.Adapters.Fitz/Acme.Accounts.Adapters.Fitz.csproj" />
+    <Project Path="src/Acme.Accounts.Adapters.Postgres/Acme.Accounts.Adapters.Postgres.csproj" />
     <Project Path="src/Acme.Accounts.Host/Acme.Accounts.Host.csproj" />
     <Project Path="src/Acme.Accounts.Host.Api/Acme.Accounts.Host.Api.csproj" />
     <Project Path="src/Acme.Accounts.Host.Mcp/Acme.Accounts.Host.Mcp.csproj" />
@@ -10,7 +12,7 @@
   </Folder>
   <Folder Name="/test/">
     <Project Path="test/Acme.Accounts.Core.Tests/Acme.Accounts.Core.Tests.csproj" />
-    <Project Path="test/Acme.Accounts.Core.Cassie.Tests/Acme.Accounts.Core.Cassie.Tests.csproj" />
+    <Project Path="test/Acme.Accounts.Adapters.Cassie.Tests/Acme.Accounts.Adapters.Cassie.Tests.csproj" />
     <Project Path="test/Acme.Accounts.Integration.Tests/Acme.Accounts.Integration.Tests.csproj" />
     <Project Path="test/Acme.Accounts.Functional.Tests/Acme.Accounts.Functional.Tests.csproj" />
   </Folder>

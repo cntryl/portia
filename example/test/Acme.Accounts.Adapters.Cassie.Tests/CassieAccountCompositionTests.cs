@@ -1,4 +1,4 @@
-namespace Acme.Accounts.Core.Cassie.Tests;
+namespace Acme.Accounts.Adapters.Cassie.Tests;
 
 /// <summary>Verifies Accounts composition at the Cassie adapter boundary.</summary>
 public sealed class CassieAccountCompositionTests

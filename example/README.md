@@ -16,7 +16,8 @@ The solution follows the [Portia application layout](../docs/project-structure.m
 | --- | --- |
 | `Acme.Accounts.Common` | Account and transaction contracts and the balance read model. |
 | `Acme.Accounts.Core` | Ownership and posting rules, handlers, authorization, and the balance projector. |
-| `Acme.Accounts.Host` | Shared provider selection, repositories, startup wiring, and telemetry. |
+| `Acme.Accounts.Adapters.Cassie`, `.Fitz`, `.Postgres` | Provider repositories behind Core's `IAccountProjectionView` and projection ports. |
+| `Acme.Accounts.Host` | Shared provider selection, startup wiring, and telemetry. |
 | `Acme.Accounts.Host.Api` | HTTP routes and authentication. |
 | `Acme.Accounts.Host.Mcp` | Authenticated MCP access to the existing balance query. |
 | `Acme.Accounts.Host.Worker` | Background projection and bootstrap execution. |

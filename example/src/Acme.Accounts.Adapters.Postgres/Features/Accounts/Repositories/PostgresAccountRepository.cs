@@ -4,7 +4,7 @@ using System.Data.Common;
 using System.Linq;
 using Npgsql;
 
-namespace Acme.Accounts.Host.Persistence;
+namespace Acme.Accounts.Adapters.Postgres.Features.Accounts.Repositories;
 
 /// <summary>Stores the Accounts balance and its checkpoint in one PostgreSQL transaction.</summary>
 public sealed class PostgresAccountRepository(DbDataSource source)

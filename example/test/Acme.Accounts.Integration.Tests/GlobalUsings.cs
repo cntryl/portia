@@ -14,3 +14,5 @@ global using Acme.Accounts.Core.Features.Accounts.Values;
 global using Acme.Accounts.Host;
 global using Acme.Accounts.Host.Persistence;
 global using Xunit;
+global using Acme.Accounts.Adapters.Fitz.Features.Accounts.Repositories;
+global using Acme.Accounts.Adapters.Postgres.Features.Accounts.Repositories;

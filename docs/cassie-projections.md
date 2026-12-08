@@ -298,7 +298,7 @@ evidence. Pass the returned `Result<ProjectionSnapshot<TRow?>>` directly to
 `ProjectionFreshnessObserver.ObserveAsync` to compare its captured checkpoint to the live source.
 The read can succeed with an absent row. A superseded or rebuilding version returns retryable
 unavailability. The application owns the business decision that uses the observation.
-[Accounts Cassie repository](../example/src/Acme.Accounts.Core.Cassie/Features/Accounts/Repositories/CassieAccountRepository.cs) ·
+[Accounts Cassie repository](../example/src/Acme.Accounts.Adapters.Cassie/Features/Accounts/Repositories/CassieAccountRepository.cs) ·
 [Validation authority](validation-authority.md)
 
 ## Page typed rows

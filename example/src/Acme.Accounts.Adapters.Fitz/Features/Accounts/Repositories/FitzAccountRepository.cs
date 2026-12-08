@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using System.Text.Json.Serialization.Metadata;
 
-namespace Acme.Accounts.Host.Persistence;
+namespace Acme.Accounts.Adapters.Fitz.Features.Accounts.Repositories;
 
 /// <summary>Fitz KV repository that commits account data and projector checkpoints in one transaction.</summary>
 public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProjectionView,

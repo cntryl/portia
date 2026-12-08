@@ -1,6 +1,8 @@
 using System.Data.Common;
 using System.Linq;
-using Acme.Accounts.Core.Cassie.Features.Accounts.Repositories;
+using Acme.Accounts.Adapters.Cassie.Features.Accounts.Repositories;
+using Acme.Accounts.Adapters.Fitz.Features.Accounts.Repositories;
+using Acme.Accounts.Adapters.Postgres.Features.Accounts.Repositories;
 using Npgsql;
 
 namespace Acme.Accounts.Host.Persistence;
@@ -107,21 +109,23 @@ public static class AccountsStorage
         if (services.Any(static service => service.ServiceType == typeof(IAccountReadRepository) && !service.IsKeyedService))
             throw new InvalidOperationException($"{AccountsPortiaExtensions.ProjectorName} already has a registered read repository.");
 
+        // The concrete repository is only the factory the store registrations resolve; readers use the port.
         services.TryAddScoped(create);
+        services.TryAddScoped<IAccountProjectionView>(static provider => provider.GetRequiredService<TRepository>());
         registerProjector?.Invoke(builder);
 
         if (shareBalanceReads)
         {
             _ = builder.AddLocalReadCache<AccountSnapshotKey, Result<AccountProjectionEntry?>>(BalanceSnapshots,
                 new LocalReadCacheOptions(sizeLimit: 1, pendingLimit: 4, maximumAge: TimeSpan.Zero),
-                static (scope, key, ct) => scope.GetRequiredService<TRepository>().ReadBalanceAsync(key.Identity, key.AccountId, ct));
+                static (scope, key, ct) => scope.GetRequiredService<IAccountProjectionView>().ReadBalanceAsync(key.Identity, key.AccountId, ct));
         }
 
         if (verificationLimit is { } slots)
             services.AddKeyedSingleton<SemaphoreSlim>(BalanceSnapshots, (_, _) => new SemaphoreSlim(slots, slots));
 
         services.AddScoped(provider => new AccountProjectionReader(provider.GetRequiredService<IDomainEventReader>(),
-            () => provider.GetRequiredService<TRepository>(), provider.GetRequiredService<ProjectionFreshnessObserver>(), identity,
+            () => provider.GetRequiredService<IAccountProjectionView>(), provider.GetRequiredService<ProjectionFreshnessObserver>(), identity,
             provider.GetKeyedService<LocalReadCache<AccountSnapshotKey, Result<AccountProjectionEntry?>>>(BalanceSnapshots),
             provider.GetKeyedService<SemaphoreSlim>(BalanceSnapshots)));
         services.AddScoped<IAccountReadRepository>(static provider => provider.GetRequiredService<AccountProjectionReader>());

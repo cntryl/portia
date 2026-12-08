@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 
-namespace Acme.Accounts.Core.Cassie.Features.Accounts.Repositories;
+namespace Acme.Accounts.Adapters.Cassie.Features.Accounts.Repositories;
 
 /// <summary>Stores the typed Accounts read model and evidence in a versioned Cassie projection.</summary>
 public sealed class CassieAccountRepository(CassieProjectionDatabase database, EventStreamPattern pattern)
