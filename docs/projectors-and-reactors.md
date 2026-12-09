@@ -41,13 +41,10 @@ Reactor contexts carry independent system execution authority for each triggerin
 A dependent reaction sequence has one checkpoint. If creation and cancellation of the same
 resource must occur in order, put both reactions in one reactor. Different reactors have
 independent checkpoints and may run concurrently, so Portia does not offer a cross-reactor
-ordering barrier. The opt-in `PORTIA109` rule recognizes direct, statically visible
-`SendAsync(command, context, ct)` calls that send complementary `CreateX` and `CancelX` commands from
-different reactors and recommends consolidation. Applications that opt into `PORTIA110` also
-receive a constructor-dependency check for known effect types, helping keep reaction handlers
-limited to deterministic command dispatch. The default allowed dependency is `IRequestBus`; replace that list per file with the comma-separated
-`portia_reactor_allowed_dependencies` `.editorconfig` option. Both rules are intentionally conservative; arbitrary
-application gateways and indirect command flow still require architectural review.
+ordering barrier. Determine ordering from the business lifecycle and the recorded outcomes.
+A reactor can issue commands or call a gateway directly. When the gateway owns delivery, use the
+effect identity and preserve the retry and failure semantics of that delivery.
+[Reactor replay contract](design-decisions.md#reactors-model-effects-not-only-commands)
 
 ## Projector, port, and store adapter
 

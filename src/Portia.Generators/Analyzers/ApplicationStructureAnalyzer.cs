@@ -41,7 +41,7 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
     static readonly string[] CoreFolders =
     [
         "Aggregates", "Handlers", "Capabilities", "Reactors", "Projectors", "Repositories", "Authorization", "Events",
-        "Ports", "Values", "Models", "Execution", "Actions", "Errors", "Serialization"
+        "Ports", "Values", "Models", "Execution", "Actions", "Errors", "Serialization", "Rules", "Settings"
     ];
 
     // An adapter holds provider implementations of Core's ports and nothing else.
@@ -148,8 +148,8 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
         var featureProject = !project.IsTest && project.Role is "Common" or "Core" or "Adapter";
         var entityFile = project.Role == "Core" && path.Length >= 5 && path[0] == "Features"
                          && path[2] == "Aggregates" && path[3] == "Entities";
-        var featureFile = path.Length >= 4 && path[0] == "Features"
-                          && (Array.IndexOf(folders, path[2]) >= 0 || entityFile);
+        var featureRole = ApplicationProject.FeatureRole(path);
+        var featureFile = featureRole is not null && Array.IndexOf(folders, featureRole) >= 0;
         var adapterHostingFile = project.IsAdapterHostingFile(path);
         var registrationFile = project.Role == "Core" && path.Length == 3 && path[0] == "Features"
                                && path[2] == path[1] + "PortiaExtensions.cs";
@@ -163,22 +163,21 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
                                                                             declaration,
                                                                             context.CancellationToken) is
                                                                         INamedTypeSymbol type &&
-                                                                        IsJsonContext(type));
+                                                                        ApplicationSerialization.IsContext(type));
         var sharedCoreFile = project.Role == "Core" && path.Length >= 2
                                                     && Array.IndexOf(CoreSharedFolders, path[0]) >= 0;
         var assemblyContextFile = path.Length == 1 && declarations.All(declaration =>
             context.SemanticModel.GetDeclaredSymbol(declaration, context.CancellationToken) is INamedTypeSymbol type
-            && IsJsonContext(type));
+            && ApplicationSerialization.IsContext(type));
 
         if (featureProject && path.Length != 0 && !featureFile && !registrationFile && !featureRegistrationFile
             && !featureJsonContextFile && !sharedCoreFile && !assemblyContextFile && !adapterHostingFile)
         {
-            var featureRole = path.Length >= 3 && path[0] == "Features" ? path[2] : null;
-            var detail = featureRole switch
+            var detail = (path.Length >= 3 && path[0] == "Features" ? path[2] : null) switch
             {
                 "Sources" => "move external dependency interfaces to Core Ports and their implementations to an Adapters project. " +
                              "Put projection reads in Core Repositories and keep private helpers with their owner",
-                not null => $"'{featureRole}' is not a supported role; allowed roles: {string.Join(", ", folders)}",
+                string unsupported => $"'{unsupported}' is not a supported role; allowed roles: {string.Join(", ", folders)}",
                 _ when project.Role == "Adapter" =>
                     "use Features/{Feature}/Repositories for provider code or Hosting/*HostingExtensions.cs for scoped adapter registration",
                 _ => $"use Features/{{Feature}}/{{Role}}; allowed roles: {string.Join(", ", folders)}"
@@ -237,6 +236,7 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
                             "keep repository implementations and provider helpers here, register concrete services in Hosting, and declare business components in Core",
                         ("Common", "Values") when symbol.TypeKind == TypeKind.Enum =>
                             "enums are data models; place this enum in the feature's Models folder",
+                        ("Common", "Serialization") => "JSON contexts, converters and shared serializer options belong here",
                         _ => FolderResponsibility(folder)
                     };
                 }
@@ -325,7 +325,9 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
             PortiaComponentRoles.Is(iface, PortiaComponentRoles.Guard)
             || PortiaComponentRoles.Is(iface, PortiaComponentRoles.Behavior));
         var component = PortiaComponentRoles.IsComponent(symbol);
-        var plain = !request && !domainEvent && !component && !reactor && !projector && !aggregate;
+        var bootstrap = PortiaComponentRoles.IsBootstrap(symbol);
+        var plain = !request && !domainEvent && !component && !reactor && !projector && !aggregate
+                    && !bootstrap;
         return folder switch
         {
             "Commands" or "Queries" => request && !component && !domainEvent,
@@ -333,7 +335,8 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
             "Handlers" or "Capabilities" => handler && !reactor && !projector,
             "Reactors" => reactor && !handler && !projector,
             "Projectors" => projector && !handler && !reactor,
-            "Authorization" => authorizer && !handler && !reactor && !projector,
+            "Authorization" => plain || authorizer && !handler && !reactor && !projector
+                && !executionComponent && !aggregate && !bootstrap && !request && !domainEvent,
             "Aggregates" => aggregate || plain && aggregateReferences.Contains(feature, symbol, cancellationToken),
             "Ports" => symbol.TypeKind == TypeKind.Interface && plain,
             "Models" => plain && IsDataOnly(symbol),
@@ -342,14 +345,15 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
                                   ? IsAdapterRepositoryType(symbol)
                                   : symbol.TypeKind == TypeKind.Interface || IsRepository(symbol, project, feature)),
             "Values" => plain && IsImmutableValue(symbol),
-            "Execution" => reactor && !handler && !projector
+            "Execution" => bootstrap || reactor && !handler && !projector
                            || executionComponent && !handler && !reactor && !projector && !authorizer
                            || plain && symbol.TypeKind == TypeKind.Class && !IsDataOnly(symbol)
-                           && !IsErrorType(symbol) && !IsActionType(symbol)
-                           && !aggregateReferences.Contains(feature, symbol, cancellationToken),
+                           && !IsErrorType(symbol) && !IsActionType(symbol),
             "Actions" => plain && IsActionType(symbol),
             "Errors" => plain && IsErrorType(symbol),
-            "Serialization" => IsJsonContext(symbol),
+            "Rules" => plain && symbol.TypeKind is TypeKind.Class or TypeKind.Struct or TypeKind.Enum or TypeKind.Delegate,
+            "Settings" => plain && symbol is { TypeKind: TypeKind.Class, IsStatic: false, IsAbstract: false, IsRecord: false },
+            "Serialization" => plain && (project.Role == "Core" || ApplicationSerialization.IsSerializationType(symbol)),
             _ => false
         };
     }
@@ -383,18 +387,6 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
         return symbol is { TypeKind: TypeKind.Class, IsStatic: false }
             ? null
             : "place only child entity instance classes or record classes in Entities";
-    }
-
-    // Portia generates contract metadata; an application keeps a System.Text.Json context only for its own options.
-    static bool IsJsonContext(INamedTypeSymbol symbol)
-    {
-        for (var current = symbol.BaseType; current is not null; current = current.BaseType)
-        {
-            if (current.Name == "JsonSerializerContext" && SymbolNames.Is(current, "System.Text.Json.Serialization.JsonSerializerContext"))
-                return true;
-        }
-
-        return false;
     }
 
     static bool IsActionType(INamedTypeSymbol symbol)
@@ -542,40 +534,69 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
         ImmutableDictionary<string, ImmutableHashSet<INamedTypeSymbol>> Build(CancellationToken cancellationToken)
         {
             var features = new Dictionary<string, HashSet<INamedTypeSymbol>>(StringComparer.Ordinal);
+            var aggregateTrees = new Dictionary<SyntaxTree, (string Feature, SemanticModel Model)>();
+            var pending = new Queue<(string Feature, INamedTypeSymbol Type)>();
 
             foreach (var tree in compilation.SyntaxTrees)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var path = project.RelativePath(tree);
 
-                if (path.Length != 4 || path[0] != "Features" || path[2] != "Aggregates")
+                if (ApplicationProject.FeatureRole(path) != "Aggregates")
                     continue;
-#pragma warning disable RS1030 // Ownership requires binding aggregate references in other source trees.
+
+#pragma warning disable RS1030 // The ownership walk binds references across source trees.
                 var model = compilation.GetSemanticModel(tree);
 #pragma warning restore RS1030
-                foreach (var declaration in tree.GetRoot(cancellationToken).DescendantNodes()
-                             .OfType<TypeDeclarationSyntax>())
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
+                aggregateTrees.Add(tree, (path[1], model));
 
-                    if (model.GetDeclaredSymbol(declaration, cancellationToken) is not INamedTypeSymbol aggregate
+                if (path.Length >= 5 && path[3] == "Entities")
+                    continue;
+
+                foreach (var declaration in tree.GetRoot(cancellationToken).DescendantNodes().OfType<TypeDeclarationSyntax>())
+                {
+                    if (declaration.Parent is not (CompilationUnitSyntax or BaseNamespaceDeclarationSyntax)
+                        || model.GetDeclaredSymbol(declaration, cancellationToken) is not INamedTypeSymbol aggregate
                         || !ApplicationProject.DerivesFrom(aggregate, "Aggregate"))
                     {
                         continue;
                     }
 
-                    if (!features.TryGetValue(path[1], out var types))
-                        features.Add(path[1], types = [with(SymbolEqualityComparer.Default)]);
+                    Visit(path[1], aggregate.OriginalDefinition);
+                }
+            }
 
-                    foreach (var node in declaration.DescendantNodes().OfType<SimpleNameSyntax>())
+            while (pending.Count != 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (feature, type) = pending.Dequeue();
+
+                foreach (var syntax in type.DeclaringSyntaxReferences)
+                {
+                    if (!aggregateTrees.TryGetValue(syntax.SyntaxTree, out var tree) || tree.Feature != feature)
+                        continue;
+
+                    foreach (var node in syntax.GetSyntax(cancellationToken).DescendantNodes().OfType<SimpleNameSyntax>())
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        var referenced = model.GetAliasInfo(node, cancellationToken)?.Target
-                                         ?? model.GetSymbolInfo(node, cancellationToken).Symbol;
-                        var type = referenced as INamedTypeSymbol ?? referenced?.ContainingType;
+                        var referenced = tree.Model.GetAliasInfo(node, cancellationToken)?.Target
+                                         ?? tree.Model.GetSymbolInfo(node, cancellationToken).Symbol;
+                        var target = referenced as INamedTypeSymbol ?? referenced?.ContainingType;
 
-                        if (type is not null)
-                            _ = types.Add(type.OriginalDefinition);
+                        while (target?.ContainingType is { } outer)
+                            target = outer;
+
+                        if (target is null || !target.DeclaringSyntaxReferences.Any(reference =>
+                                aggregateTrees.TryGetValue(reference.SyntaxTree, out var targetTree)
+                                && targetTree.Feature == feature)
+                            || ApplicationProject.IsRequest(target)
+                            || ApplicationProject.DerivesFrom(target, "DomainEvent")
+                            || PortiaComponentRoles.IsComponent(target) || PortiaComponentRoles.IsBootstrap(target))
+                        {
+                            continue;
+                        }
+
+                        Visit(feature, target.OriginalDefinition);
                     }
                 }
             }
@@ -583,6 +604,15 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
             return features.ToImmutableDictionary(pair => pair.Key,
                 pair => pair.Value.ToImmutableHashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default),
                 StringComparer.Ordinal);
+
+            void Visit(string feature, INamedTypeSymbol type)
+            {
+                if (!features.TryGetValue(feature, out var types))
+                    features.Add(feature, types = [with(SymbolEqualityComparer.Default)]);
+
+                if (types.Add(type))
+                    pending.Enqueue((feature, type));
+            }
         }
     }
 
@@ -594,16 +624,18 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
         "Capabilities" => "only request handlers for feature capabilities belong here",
         "Reactors" => "only reactors belong here",
         "Projectors" => "only projectors belong here",
-        "Authorization" => "only request authorizers belong here",
-        "Aggregates" => "aggregate roots and their directly owned rule or state collaborators belong here",
+        "Authorization" => "request authorizers and application authorization policies belong here. Move other Portia components to their role folders",
+        "Aggregates" => "keep aggregate roots and collaborators they reach inside Aggregates here; use the feature's Rules folder for shared business rules",
         "Ports" => "a port is an application interface to a production dependency",
         "Models" => "data-only models belong here",
         "Values" => "immutable record values belong here",
         "Execution" =>
-            "execution coordination and unowned behavior helpers belong here; directly owned aggregate helpers belong with their root",
+            "execution coordination and pipeline behavior belong here",
         "Actions" => "feature action types and operation catalogs belong here",
         "Errors" => "feature error factories belong here",
-        "Serialization" => "source-generated JSON contexts belong here",
+        "Serialization" => "application codecs and serialization helpers belong here. Move Portia components to their role folders",
+        "Settings" => "feature configuration classes belong here",
+        "Rules" => "shared business rules and their supporting types belong here",
         _ => "move framework component roles to the folder that owns them"
     };
 }

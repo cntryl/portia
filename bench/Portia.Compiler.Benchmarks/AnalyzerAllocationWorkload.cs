@@ -26,14 +26,8 @@ sealed partial class BenchmarkCase
         void Add(string name, string source) => trees.Add(CSharpSyntaxTree.ParseText(source, CompilerHost.ParseOptions,
             "/benchmark/Bench.Core/Features/Work/" + name + ".cs", cancellationToken: ct));
 
-        if (operation.StartsWith("reactors-", StringComparison.Ordinal))
+        if (operation == "reactors")
         {
-            if (operation == "reactors-enabled")
-            {
-                compilation = compilation.WithOptions(compilation.Options.WithSpecificDiagnosticOptions(
-                    compilation.Options.SpecificDiagnosticOptions.SetItem("PORTIA109", ReportDiagnostic.Warn)));
-            }
-
             Add("Messages", """
                             using Cntryl.Portia;
                             namespace Load;

@@ -39,6 +39,34 @@ public sealed class ApplicationContractAnalyzerTests
         Assert.Empty(diagnostics);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("/Pricing/Discounts")]
+    public void ShouldKeepValueConstructionExemptionGivenNestedFeatureRole(string subfolder)
+    {
+        // Arrange
+        const string source = """
+                              public sealed record Discount
+                              {
+                                  public Discount(decimal ratio) => Validate(ratio);
+                                  private static void Validate(decimal ratio)
+                                  {
+                                      if (ratio is < 0 or > 1) throw new System.ArgumentOutOfRangeException(nameof(ratio));
+                                  }
+                                  public bool CanApprove() => true;
+                              }
+                              """;
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", new ApplicationContractAnalyzer(),
+            [($"Features/Orders/Values{subfolder}/Discount.cs", source)]);
+
+        // Assert
+        var diagnostic = Assert.Single(diagnostics, item => item.Id == "PORTIA209");
+        Assert.Contains("CanApprove", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+    }
+
     [Fact]
     public void ShouldAllowValueConstructionGivenSealedRecordInValues()
     {
@@ -61,6 +89,46 @@ public sealed class ApplicationContractAnalyzerTests
         var behavior = Assert.Single(diagnostics, item => item.Id == "PORTIA209");
         Assert.Contains("Total", behavior.GetMessage(System.Globalization.CultureInfo.InvariantCulture),
             StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Converters")]
+    [InlineData("Values")]
+    public void ShouldAllowConverterBehaviorGivenSerializationRole(string role)
+    {
+        // Arrange
+        const string source = """
+                              using System;
+                              using System.Text.Json;
+                              using System.Text.Json.Serialization;
+                              public sealed class RatioConverter : JsonConverter<decimal>
+                              {
+                                  public override decimal Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+                                      => reader.GetDecimal();
+                                  public override void Write(Utf8JsonWriter writer, decimal value, JsonSerializerOptions options)
+                                      => writer.WriteNumberValue(value);
+                                  public bool Approves(decimal value) => value > 0;
+                              }
+                              """;
+        var folder = role == "Converters" ? "Serialization/Converters" : role;
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", new ApplicationContractAnalyzer(),
+            [($"Features/Orders/{folder}/RatioConverter.cs", source)]);
+
+        // Assert
+        var behavior = diagnostics.Where(item => item.Id == "PORTIA209").ToArray();
+
+        if (role == "Converters")
+        {
+            var diagnostic = Assert.Single(behavior);
+            Assert.Contains("Approves", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture),
+                StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Equal(3, behavior.Length);
+        }
     }
 
     [Fact]
@@ -106,7 +174,6 @@ public sealed class ApplicationContractAnalyzerTests
     [InlineData("[Discriminator(\"orders.place\", 0)]", "Commands", "IRequest")]
     [InlineData("[Discriminator(\"orders.PlaceOrder\", 1)]", "Commands", "IRequest")]
     [InlineData("[Discriminator(\"orders.place.order\", 1)]", "Commands", "IRequest")]
-    [InlineData("[Discriminator(\"other.place\", 1)]", "Commands", "IRequest")]
     [InlineData("[Discriminator(\"orders.place\\n\", 1)]", "Commands", "IRequest")]
     [InlineData("[Discriminator(\"orders.place__order\", 1)]", "Commands", "IRequest")]
     [InlineData("", "Queries", "IStreamRequest<int>")]
@@ -134,6 +201,7 @@ public sealed class ApplicationContractAnalyzerTests
     [InlineData("[Discriminator(name: \"orders.place_order\", version: 2)]", "Orders")]
     [InlineData("[Discriminator(version: 2, name: \"order_lines.place_order\")]", "OrderLines")]
     [InlineData("[Discriminator(\"vat_reports.request_report\", 1)]", "VATReports")]
+    [InlineData("[Discriminator(\"original_feature.place_order\", 1)]", "RenamedFeature")]
     public void ShouldAllowWireIdentityGivenExplicitFeatureAndVersion(string attribute, string feature)
     {
         // Arrange

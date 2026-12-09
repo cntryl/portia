@@ -337,8 +337,10 @@ public sealed class ApplicationBoundaryAnalyzerTests
         });
     }
 
-    [Fact]
-    public void ShouldReportHydrationGivenReactor()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShouldReportHydrationGivenReactor(bool throughHelper)
     {
         // Arrange
         const string source = """
@@ -356,24 +358,83 @@ public sealed class ApplicationBoundaryAnalyzerTests
                               }
                               """;
 
+        const string indirect = """
+                                using Cntryl.Portia;
+                                using System.Threading;
+                                using System.Threading.Tasks;
+                                namespace Shop.Core.Features.Orders.Reactors;
+                                public class OrderReactor(IAggregateReader reader) : IReactorHandler<DomainEvent>
+                                {
+                                    public ValueTask<Result> HandleAsync(IReactorContext<DomainEvent> context, CancellationToken ct)
+                                        => Lookup.ReadAsync(reader, ct);
+                                }
+                                public static class Lookup
+                                {
+                                    public static async ValueTask<Result> ReadAsync(IAggregateReader reader, CancellationToken ct)
+                                    {
+                                        await reader.HydrateAsync<Aggregate>(null, ct);
+                                        return Result.Success;
+                                    }
+                                }
+                                """;
+        var handler = throughHelper ? indirect : source;
+
         // Act
         var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationBoundaryAnalyzer(),
-            [("Features/Orders/Reactors/OrderReactor.cs", source)]);
+            [("Features/Orders/Reactors/OrderReactor.cs", handler)]);
 
         // Assert
         _ = Assert.Single(diagnostics, item => item.Id == "PORTIA212");
     }
 
     [Fact]
-    public void ShouldReportIndirectHydrationGivenQueryCallsSameCompilationRepository()
+    public void ShouldAllowAdvisoryHydrationGivenCombinedHandlerOnlyHydratesForCommand()
     {
         // Arrange
-        const string request = "namespace Shop.Common.Features.Orders.Queries; public record FindOrder : Cntryl.Portia.IRequest;";
-        const string source = """
+        const string request = """
+                               using Cntryl.Portia;
+                               namespace Shop.Common.Features.Orders.Queries { public record FindOrder : IRequest; }
+                               namespace Shop.Common.Features.Orders.Commands { public record PlaceOrder : IRequest; }
+                               """;
+        const string handler = """
+                               using Cntryl.Portia;
+                               using System.Threading;
+                               using System.Threading.Tasks;
+                               using Shop.Common.Features.Orders.Queries;
+                               using Shop.Common.Features.Orders.Commands;
+                               public class OrdersHandler(IAggregateReader reader) : IRequestHandler<FindOrder>, IRequestHandler<PlaceOrder>
+                               {
+                                   public ValueTask<Result> HandleAsync(IRequestContext<FindOrder> context, CancellationToken ct)
+                                       => ValueTask.FromResult(Result.Success);
+                                   public async ValueTask<Result> HandleAsync(IRequestContext<PlaceOrder> context, CancellationToken ct)
+                                   {
+                                       await reader.HydrateAsync<Aggregate>(null, ct);
+                                       return Result.Success;
+                                   }
+                               }
+                               """;
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationBoundaryAnalyzer(),
+            [("Features/Orders/Handlers/OrdersHandler.cs", handler)],
+            references: [GeneratorCompilation.ReferenceNamed("Shop.Common", request)]);
+
+        // Assert
+        Assert.DoesNotContain(diagnostics, item => item.Id == "PORTIA212");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(".Fulfillment")]
+    public void ShouldReportIndirectHydrationGivenQueryCallsSameCompilationRepository(string subnamespace)
+    {
+        // Arrange
+        var request = $"namespace Shop.Common.Features.Orders.Queries{subnamespace}; public record FindOrder : Cntryl.Portia.IRequest;";
+        var source = $$"""
                             using Cntryl.Portia;
                             using System.Threading;
                             using System.Threading.Tasks;
-                            using Shop.Common.Features.Orders.Queries;
+                            using Shop.Common.Features.Orders.Queries{{subnamespace}};
                             public class FindOrderHandler(OrderRepository repository) : IRequestHandler<FindOrder>
                             {
                                 public ValueTask<Result> HandleAsync(IRequestContext<FindOrder> context, CancellationToken ct)

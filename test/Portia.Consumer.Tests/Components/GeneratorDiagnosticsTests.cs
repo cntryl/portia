@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using System.Globalization;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -124,8 +123,10 @@ public sealed class GeneratorDiagnosticsTests
         Assert.Equal(["executor", "writer"], locations);
     }
 
-    [Fact]
-    public void ShouldReportOptInReactorPurityGivenKnownEffectDependency()
+    [Theory]
+    [InlineData("PORTIA110")]
+    [InlineData("PORTIA111")]
+    public void ShouldAcceptIntegrationGatewayGivenReactorOwnsDelivery(string retiredRule)
     {
         // Arrange
         const string source = """
@@ -133,218 +134,24 @@ public sealed class GeneratorDiagnosticsTests
                               using System.Threading;
                               using System.Threading.Tasks;
                               public sealed record Changed : DomainEvent;
-                              public sealed class Reaction(System.Net.Http.HttpClient client) : IReactorHandler<Changed>
+                              public interface IDeliveryGateway { ValueTask<Result> DeliverAsync(CancellationToken ct); }
+                              public sealed class Reaction(IDeliveryGateway gateway) : IReactorHandler<Changed>
                               {
                                   public ValueTask<Result> HandleAsync(
-                                      IReactorContext<Changed> context, CancellationToken ct) => default;
+                                      IReactorContext<Changed> context, CancellationToken ct) => gateway.DeliverAsync(ct);
                               }
                               """;
 
         // Act
-        var disabled = GeneratorCompilation.Diagnostics(source, new ComponentPracticeAnalyzer())
-            .Where(diagnostic => diagnostic.Id == "PORTIA110").ToArray();
-        var enabled = GeneratorCompilation.DiagnosticsWithSeverity(source, "PORTIA110", ReportDiagnostic.Warn,
-                new ComponentPracticeAnalyzer())
-            .Where(diagnostic => diagnostic.Id == "PORTIA110").ToArray();
-
-        // Assert
-        Assert.Empty(disabled);
-        var diagnostic = Assert.Single(enabled);
-        var message = diagnostic.GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains("Reactor", message, StringComparison.Ordinal);
-        Assert.Contains("IRequestBus", message, StringComparison.Ordinal);
-        Assert.Equal("client",
-            source.Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length));
-    }
-
-    [Fact]
-    public void ShouldAllowReactorDispatchGivenPurityEnabled()
-    {
-        // Arrange
-        const string source = """
-                              using Cntryl.Portia;
-                              using System.Threading;
-                              using System.Threading.Tasks;
-                              public sealed record Changed : DomainEvent;
-                              public sealed class Reaction(
-                                  IRequestBus bus) : IReactorHandler<Changed>
-                              {
-                                  public ValueTask<Result> HandleAsync(
-                                      IReactorContext<Changed> context, CancellationToken ct) => default;
-                              }
-                              """;
-
-        // Act
-        var diagnostics = GeneratorCompilation.DiagnosticsWithSeverity(source, "PORTIA110", ReportDiagnostic.Warn,
-                new ComponentPracticeAnalyzer())
-            .Where(diagnostic => diagnostic.Id == "PORTIA110");
-
-        // Assert
-        Assert.Empty(diagnostics);
-    }
-
-    [Fact]
-    public void ShouldHonorConfiguredReactorDependencyAllowListGivenPurityEnabled()
-    {
-        // Arrange
-        const string source = """
-                              using Cntryl.Portia;
-                              using System.Threading;
-                              using System.Threading.Tasks;
-                              public interface IApplicationGateway;
-                              public sealed record Changed : DomainEvent;
-                              public sealed class Reaction(IApplicationGateway gateway) : IReactorHandler<Changed>
-                              {
-                                  public ValueTask<Result> HandleAsync(
-                                      IReactorContext<Changed> context, CancellationToken ct) => default;
-                              }
-                              """;
-
-        // Act
-        var diagnostics = GeneratorCompilation.DiagnosticsWithOptions(
-                source,
-                new Dictionary<string, ReportDiagnostic>
-                {
-                    ["PORTIA110"] = ReportDiagnostic.Warn
-                },
-                ImmutableDictionary<string, string>.Empty.Add("portia_reactor_allowed_dependencies",
-                    "IApplicationGateway"),
-                new ComponentPracticeAnalyzer());
-        var defaultDiagnostics = GeneratorCompilation.DiagnosticsWithSeverity(
-                source, "PORTIA110", ReportDiagnostic.Warn, new ComponentPracticeAnalyzer())
-            .Where(diagnostic => diagnostic.Id == "PORTIA110");
-
-        // Assert
-        _ = Assert.Single(defaultDiagnostics);
-        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "PORTIA110");
-    }
-
-    [Fact]
-    public void ShouldReportOptInReactorBodyPurityGivenEnabledRule()
-    {
-        // Arrange
-        const string source = """
-                              using Cntryl.Portia;
-                              using System.Threading;
-                              using System.Threading.Tasks;
-                              public sealed record Changed : DomainEvent;
-                              public sealed class Reaction(IRequestBus bus) : IReactorHandler<Changed>
-                              {
-                                  public ValueTask<Result> HandleAsync(
-                                      IReactorContext<Changed> context, CancellationToken ct)
-                                  {
-                                      _ = System.Guid.NewGuid();
-                                      return default;
-                                  }
-                              }
-                              """;
-
-        // Act
-        var diagnostics = GeneratorCompilation.DiagnosticsWithSeverity(source, "PORTIA111", ReportDiagnostic.Warn,
-                new ComponentPracticeAnalyzer())
-            .Where(diagnostic => diagnostic.Id is "PORTIA110" or "PORTIA111").ToArray();
-
-        // Assert
-        var diagnostic = Assert.Single(diagnostics);
-        Assert.Equal("PORTIA111", diagnostic.Id);
-        Assert.Contains("NewGuid", diagnostic.GetMessage(CultureInfo.InvariantCulture),
-            StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void ShouldAcceptEffectIdAndCausalDispatchGivenReactorBodyPurityRule()
-    {
-        // Arrange
-        const string source = """
-            using Cntryl.Portia;
-            using System.Threading;
-            using System.Threading.Tasks;
-            public sealed record Changed : DomainEvent;
-            public sealed record RecordEffect(Uuid Id) : IRequest<int>;
-            public sealed class Reaction(IRequestBus bus) : IReactorHandler<Changed>
-            {
-                public async ValueTask<Result> HandleAsync(IReactorContext<Changed> context, CancellationToken ct)
-                {
-                    var outcome = await bus.SendAsync(new RecordEffect(context.CreateEffectId("receipt")), parent: context, ct);
-                    return outcome.IsSuccess ? Result.Success : outcome.Error;
-                }
-            }
-            """;
-
-        // Act
-        var diagnostics = GeneratorCompilation.DiagnosticsWithSeverity(source, "PORTIA111", ReportDiagnostic.Warn,
+        var diagnostics = GeneratorCompilation.DiagnosticsWithSeverity(source, retiredRule, ReportDiagnostic.Warn,
             new ComponentPracticeAnalyzer());
 
         // Assert
-        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id is "PORTIA111" or "AD0001");
+        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == retiredRule);
     }
 
     [Fact]
-    public void ShouldPreserveIndependentReactorsGivenUnrelatedEventReactions()
-    {
-        // Arrange
-        const string source = """
-                              using Cntryl.Portia;
-                              using System.Threading;
-                              using System.Threading.Tasks;
-                              public sealed record Placed : DomainEvent;
-                              public sealed record InventoryReserved : DomainEvent;
-                              public sealed class OrderPlacedReaction : IReactorHandler<Placed>
-                              {
-                                  public ValueTask<Result> HandleAsync(
-                                      IReactorContext<Placed> context, CancellationToken ct) => default;
-                              }
-                              public sealed class InventoryReaction : IReactorHandler<InventoryReserved>
-                              {
-                                  public ValueTask<Result> HandleAsync(
-                                      IReactorContext<InventoryReserved> context, CancellationToken ct) => default;
-                              }
-                              """;
-
-        // Act
-        var diagnostics = GeneratorCompilation.Diagnostics(source, new ComponentPracticeAnalyzer());
-
-        // Assert
-        Assert.DoesNotContain(diagnostics, item => item.Id == "PORTIA109");
-    }
-
-    [Fact]
-    public void ShouldPreserveApplicationSendReactionMethodGivenOptInSplitRule()
-    {
-        // Arrange
-        const string source = """
-                              using Cntryl.Portia;
-                              using System.Threading;
-                              using System.Threading.Tasks;
-                              public sealed record Changed : DomainEvent;
-                              public sealed record CreateFulfillment : IRequest;
-                              public sealed class Reaction : IReactorHandler<Changed>
-                              {
-                                  public ValueTask<Result> HandleAsync(
-                                      IReactorContext<Changed> context, CancellationToken ct) =>
-                                      SendAsync(new CreateFulfillment());
-                                  static ValueTask<Result> SendAsync(CreateFulfillment command) => default;
-                              }
-                              public sealed record CancelFulfillment : IRequest;
-                              public sealed class OtherReaction : IReactorHandler<Changed>
-                              {
-                                  public ValueTask<Result> HandleAsync(
-                                      IReactorContext<Changed> context, CancellationToken ct) =>
-                                      SendAsync(new CancelFulfillment());
-                                  static ValueTask<Result> SendAsync(CancelFulfillment command) => default;
-                              }
-                              """;
-
-        // Act
-        var diagnostics = GeneratorCompilation.DiagnosticsWithSeverity(source, "PORTIA109", ReportDiagnostic.Warn,
-            new ComponentPracticeAnalyzer());
-
-        // Assert
-        Assert.DoesNotContain(diagnostics, item => item.Id == "PORTIA109");
-    }
-
-    [Fact]
-    public void ShouldRecommendConsolidationGivenDependentReactionsSplitAcrossReactors()
+    public void ShouldAcceptSeparateReactorsGivenCommandsWithComplementaryNames()
     {
         // Arrange
         const string source = """
@@ -376,11 +183,7 @@ public sealed class GeneratorDiagnosticsTests
             new ComponentPracticeAnalyzer());
 
         // Assert
-        var diagnostic = Assert.Single(diagnostics, item => item.Id == "PORTIA109");
-        var message = diagnostic.GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains("Consolidate", message, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("checkpoint", message, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("Fulfillment", message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(diagnostics, item => item.Id == "PORTIA109");
     }
 
     [Fact]
@@ -1214,8 +1017,6 @@ public sealed class GeneratorDiagnosticsTests
 
         // Assert
         _ = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PORTIA101");
-        // One type may handle several requests, as a test double often does; that is a design choice, not a defect.
-        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "PORTIA110");
     }
 
     /// <summary>
@@ -1471,31 +1272,6 @@ public sealed class GeneratorDiagnosticsTests
 
         // Assert
         _ = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PORTIA100");
-    }
-
-    [Fact]
-    public void ShouldReportOptInReactorPurityGivenCheckpointStoreDependency()
-    {
-        // Arrange
-        const string source = """
-                              using Cntryl.Portia;
-                              using System.Threading;
-                              using System.Threading.Tasks;
-                              public sealed record Changed : DomainEvent;
-                              public sealed class Reaction(IRequestBus bus, IProjectionCheckpointStore checkpoints) : IReactorHandler<Changed>
-                              {
-                                  public ValueTask<Result> HandleAsync(
-                                      IReactorContext<Changed> context, CancellationToken ct) => default;
-                              }
-                              """;
-
-        // Act
-        var diagnostics = GeneratorCompilation.DiagnosticsWithSeverity(source, "PORTIA110", ReportDiagnostic.Warn,
-                new ComponentPracticeAnalyzer())
-            .Where(diagnostic => diagnostic.Id == "PORTIA110").ToArray();
-
-        // Assert
-        Assert.Equal(["checkpoints"], Locations(source, diagnostics));
     }
 
     [Theory]
