@@ -63,7 +63,9 @@ static partial class SdkBuildCampaign
             if (clean.CompilerCalls != fixture.Projects.Length || unchanged.CompilerCalls != 0 || edited.CompilerCalls < 1
                 || CompilerHost.FileHash(fixture.EditAssembly) == cleanAssembly)
             {
-                throw new InvalidOperationException("Expected Csc for all clean projects and for the handler edit, with no Csc calls for unchanged inputs.");
+                throw new InvalidOperationException(
+                    $"Expected {fixture.Projects.Length} clean Csc calls, zero unchanged calls, and a compiled handler edit. "
+                    + $"Observed {clean.CompilerCalls}, {unchanged.CompilerCalls}, and {edited.CompilerCalls} calls.");
             }
 
             if (clean.GeneratedFiles == 0 || clean.GeneratedHash != unchanged.GeneratedHash || clean.GeneratedHash != edited.GeneratedHash)
