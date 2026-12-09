@@ -158,40 +158,10 @@ public sealed class DomainEventCatalogGenerator : IIncrementalGenerator
 
         foreach (var assembly in compilation.SourceModule.ReferencedAssemblySymbols)
         {
-            // Only assemblies built against Portia can declare domain events.
-            if (!assembly.Modules.Any(module => module.ReferencedAssemblySymbols.Any(reference =>
-                    reference.Name == "Portia.Abstractions")))
+            foreach (var type in ReferencedEventNames.PublicEvents(assembly, ct))
             {
-                continue;
-            }
-
-            var pending = new Stack<INamespaceOrTypeSymbol>();
-            pending.Push(assembly.GlobalNamespace);
-
-            while (pending.Count > 0)
-            {
-                ct.ThrowIfCancellationRequested();
-
-                foreach (var member in pending.Pop().GetMembers())
-                {
-                    if (member is INamespaceSymbol space)
-                    {
-                        pending.Push(space);
-                    }
-                    else if (member is INamedTypeSymbol type)
-                    {
-                        pending.Push(type);
-
-                        if (type.DeclaredAccessibility == Accessibility.Public && !type.IsAbstract
-                                                                               && InheritsFrom(type,
-                                                                                   DomainEventMetadataName)
-                                                                               && GetSchemaIdentity(type).Name is
-                                                                               { } name)
-                        {
-                            _ = names.Add(name);
-                        }
-                    }
-                }
+                if (!type.IsAbstract && GetSchemaIdentity(type).Name is { } name)
+                    _ = names.Add(name);
             }
         }
 
