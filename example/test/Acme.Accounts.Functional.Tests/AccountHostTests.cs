@@ -82,12 +82,20 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         var account = Uuid.CreateVersion4();
         var pending = Uuid.CreateVersion4();
         var missing = Uuid.CreateVersion4();
+        var repositoryCalls = 0;
         var options = new PortiaHostOptions
         {
             Settings = new Dictionary<string, string>(Settings.Settings!, StringComparer.Ordinal)
             {
                 ["Accounts:BalanceConditionalRequests"] = "true",
                 ["Accounts:ShareBalanceReads"] = "true"
+            },
+            ConfigureServices = services =>
+            {
+                var original = services.Last(service => service.ServiceType == typeof(IAccountReadRepository));
+                services.Replace(ServiceDescriptor.Scoped<IAccountReadRepository>(provider =>
+                    new CountedAccountReads((IAccountReadRepository)original.ImplementationFactory!(provider),
+                        () => Interlocked.Increment(ref repositoryCalls))));
             }
         };
         await using var test = await fixture.CreateTestAsync(fitz.AddBrokerAsync, ct);
@@ -109,7 +117,9 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
 
         // Act
         using var unchanged = await ConditionalAsync(client, account, $"\"other\", {initialTag}", ct);
+        var readsBeforeDenial = Volatile.Read(ref repositoryCalls);
         using var forbidden = await ConditionalAsync(missingClient, account, "*", ct);
+        var readsAfterDenial = Volatile.Read(ref repositoryCalls);
         using var guarded = await outsideTenant.GetAsync($"/tenants/outside-scope/accounts/{account}", ct);
         using var notFound = await ConditionalAsync(missingClient, missing, "*", ct);
         using var deposit = await DepositAsync(client, account, 125, ct);
@@ -127,6 +137,8 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         Assert.True(unchanged.Headers.CacheControl?.Private);
         Assert.True(unchanged.Headers.CacheControl?.NoCache);
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Assert.True(readsBeforeDenial > 0);
+        Assert.Equal(readsBeforeDenial, readsAfterDenial);
         Assert.Equal(HttpStatusCode.BadRequest, guarded.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, notFound.StatusCode);
         Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
@@ -137,6 +149,25 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
             .GetProperty("get").GetProperty("responses");
         Assert.True(responses.GetProperty("200").GetProperty("content").TryGetProperty("application/json", out _));
         Assert.False(responses.GetProperty("304").TryGetProperty("content", out _));
+    }
+
+    sealed class CountedAccountReads(IAccountReadRepository inner, Action count) : IAccountReadRepository
+    {
+        public ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
+        {
+            count();
+            return inner.GetAsync(tenant, accountId, ct);
+        }
+
+        public ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ReadWithFreshnessAsync(
+            TenantId tenant,
+            Uuid accountId,
+            CancellationToken ct
+        )
+        {
+            count();
+            return inner.ReadWithFreshnessAsync(tenant, accountId, ct);
+        }
     }
 
     static async Task<HttpResponseMessage> ConditionalAsync(HttpClient client, Uuid account, string tags, CancellationToken ct)

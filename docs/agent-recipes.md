@@ -81,6 +81,29 @@ without recording another opening. [Aggregate decisions](aggregates.md) · [Acco
    Include the backend, event and tenant counts, batch settings, and projection freshness with
    the timing. [Performance and scaling](performance-and-scaling.md)
 
+### Move a query off aggregate hydration
+
+Start with what the caller needs to know. `GetAccount` reads a verified balance from its
+repository after the account access check. The repository validates the opening and the
+balance's source against committed facts. When the response needs a current fact or protected
+content, authorize that read and fetch the required evidence or content through its owning port.
+[GetAccount handler] · [Balance verification]
+
+The Accounts host tests exercise all four outcomes through the existing routes.
+
+| What the API knows | What the caller sees | Executable coverage |
+| --- | --- | --- |
+| A verified balance exists while a new deposit awaits projection. | `200` with the last verified balance. The worker restart makes the new balance visible. | [Deposit during worker restart] |
+| The caught-up projection and source establish that the account is absent. | `404`. | [Confirmed missing account] |
+| The account opened while the worker was stopped and the repository cannot verify its balance yet. | Retryable `503`. | [Account before the worker starts] |
+| The caller lacks access to the account. | `403` without a call to the read repository or a load of protected data. | [Conditional query authorization] |
+
+`WithdrawFunds` uses a caught-up balance to reject a likely shortfall early. It returns `503`
+when freshness is unconfirmed. The transaction stream owns the posting decision. If the business
+requires preventing overdrafts, the owner of the available funds must commit a reservation or
+refusal and the calling workflow must consume that outcome before completion.
+[Withdrawal handler] · [Withdrawal freshness test] · [Validation authority](validation-authority.md)
+
 ### Reuse a local read
 
 Choose the repository and document how long its caller can tolerate stale data. Register a cache
@@ -164,6 +187,25 @@ all have legitimate reasons to inspect event types.
    remains at its last committed checkpoint. [Validation authority] ·
    [Executable reservation race]
 
+### Record a receipt from committed evidence
+
+The [posting receipt tests] run a registered Accounts reactor through its saved checkpoint. The
+reactor captures `DomainEventPosition.FromRecord(context.Source)` from a committed `TransactionPosted`,
+then sends `RecordPostingReceipt` with the tenant, account, transaction, and source position. Use
+`context.CreateEffectId("record-posting-receipt")` as the request ID and pass the reaction context
+to `SendAsync` so the command inherits the system actor and causal event ID.
+
+Authorize the system request and validate the tenant, expected transaction stream, and causation
+before reading. Use `IDomainEventReader.ReadRecordAsync` at the physical offset. Verify the
+returned stream, offset, event ID, event type, and account, then take the amount from that record.
+The aggregate revision counts state changes. The physical offset addresses a stored record.
+
+The receipt aggregate commits once per tenant and transaction and confirms exact replays. Missing
+evidence returns retryable unavailable. A mismatch refuses the receipt and needs investigation.
+The reactor propagates both failures, so its checkpoint stays before the unresolved posting.
+When a receipt append commits but the acknowledgment is lost, replay finds the existing receipt
+and advances the checkpoint without another append. [Posting receipt tests]
+
 ## Run startup business logic
 
 Register an `IBootstrapHandler` with `AddBootstrap<THandler>(name)` alongside the worker's reactors.
@@ -196,6 +238,15 @@ and the conditions that produced it.
 [Accounts composition]: ../example/src/Acme.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs
 [Account read model]: ../example/src/Acme.Accounts.Common/Features/Accounts/Models/AccountReadModel.cs
 [Account projector]: ../example/src/Acme.Accounts.Core/Features/Accounts/Projectors/AccountProjector.cs
+[GetAccount handler]: ../example/src/Acme.Accounts.Core/Features/Accounts/Handlers/GetAccountHandler.cs
+[Balance verification]: ../example/src/Acme.Accounts.Host/Persistence/AccountProjectionReader.cs
+[Deposit during worker restart]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L644
+[Confirmed missing account]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L618
+[Account before the worker starts]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L52
+[Conditional query authorization]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L78
+[Withdrawal handler]: ../example/src/Acme.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs
+[Withdrawal freshness test]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L382
+[Posting receipt tests]: ../example/test/Acme.Accounts.Core.Tests/PostingReceiptTests.cs
 [Account feature tests]: ../example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs
 [Accounts host tests]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs
 [Validation authority]: validation-authority.md
