@@ -82,9 +82,9 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
     {
         var tree = context.SemanticModel.SyntaxTree;
         var root = tree.GetRoot(context.CancellationToken);
-        var declarations = root.DescendantNodes()
-            .Where(node => node is BaseTypeDeclarationSyntax or DelegateDeclarationSyntax)
-            .Where(node => node.Parent is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax).ToArray();
+        var declarations = TopLevelDeclarations(root).Select(declaration =>
+            (Syntax: declaration, Symbol: context.SemanticModel.GetDeclaredSymbol(declaration, context.CancellationToken)
+                as INamedTypeSymbol)).ToArray();
 
         if (!project.IsTest && project.Role is "Api" or "Worker" or "Mcp" or "Host" or "Shared")
         {
@@ -108,36 +108,12 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
         if (declarations.Length == 0)
             return;
 
-        var typeDeclarations = new List<SyntaxNode>(declarations.Length);
-        var declaredTypes = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-
-        foreach (var declaration in declarations)
-        {
-            if (context.SemanticModel.GetDeclaredSymbol(declaration, context.CancellationToken) is not INamedTypeSymbol
-                    type
-                || declaredTypes.Add(type))
-            {
-                typeDeclarations.Add(declaration);
-            }
-        }
-
-
         var path = project.RelativePath(tree);
-        var filename = tree.FilePath.Replace('\\', '/').Split('/').Last();
-        var keeper = typeDeclarations.FirstOrDefault(declaration => MatchesFilename(declaration, filename,
-                         context.SemanticModel.GetDeclaredSymbol(declaration, context.CancellationToken) as
-                             INamedTypeSymbol)) ??
-                     typeDeclarations[0];
+        var filename = path.Length > 0 ? path[path.Length - 1]
+            : tree.FilePath.Substring(Math.Max(tree.FilePath.LastIndexOf('/'), tree.FilePath.LastIndexOf('\\')) + 1);
 
-        foreach (var declaration in typeDeclarations.Where(declaration => declaration != keeper))
-        {
-            var type =
-                context.SemanticModel.GetDeclaredSymbol(declaration, context.CancellationToken) as INamedTypeSymbol;
-            var properties = ImmutableDictionary<string, string?>.Empty.Add("ExpectedFileName", Filename(type));
-            context.ReportDiagnostic(Diagnostic.Create(OneType, Identifier(declaration).GetLocation(), properties,
-                filename));
-        }
-
+        if (declarations.Length > 1)
+            ReportMultipleTypes(context, declarations, filename);
 
         var folders = project.Role switch
         {
@@ -154,21 +130,15 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
         var registrationFile = project.Role == "Core" && path.Length == 3 && path[0] == "Features"
                                && path[2] == path[1] + "PortiaExtensions.cs";
         var featureRegistrationFile = project.Role == "Core" && path.Length == 2 && path[0] == "Features"
-                                      && declarations.All(declaration => context.SemanticModel.GetDeclaredSymbol(
-                                              declaration,
-                                              context.CancellationToken) is INamedTypeSymbol type && type.IsStatic
+                                      && declarations.All(declaration => declaration.Symbol is { IsStatic: true } type
                                           && type.Name.EndsWith("PortiaExtensions", StringComparison.Ordinal));
         var featureJsonContextFile = project.Role == "Core" && path.Length == 3 && path[0] == "Features"
-                                     && declarations.All(declaration => context.SemanticModel.GetDeclaredSymbol(
-                                                                            declaration,
-                                                                            context.CancellationToken) is
-                                                                        INamedTypeSymbol type &&
-                                                                        ApplicationSerialization.IsContext(type));
+                                     && declarations.All(static declaration => declaration.Symbol is { } type
+                                         && ApplicationSerialization.IsContext(type));
         var sharedCoreFile = project.Role == "Core" && path.Length >= 2
                                                     && Array.IndexOf(CoreSharedFolders, path[0]) >= 0;
-        var assemblyContextFile = path.Length == 1 && declarations.All(declaration =>
-            context.SemanticModel.GetDeclaredSymbol(declaration, context.CancellationToken) is INamedTypeSymbol type
-            && ApplicationSerialization.IsContext(type));
+        var assemblyContextFile = path.Length == 1 && declarations.All(static declaration =>
+            declaration.Symbol is { } type && ApplicationSerialization.IsContext(type));
 
         if (featureProject && path.Length != 0 && !featureFile && !registrationFile && !featureRegistrationFile
             && !featureJsonContextFile && !sharedCoreFile && !assemblyContextFile && !adapterHostingFile)
@@ -182,45 +152,42 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
                     "use Features/{Feature}/Repositories for provider code or Hosting/*HostingExtensions.cs for scoped adapter registration",
                 _ => $"use Features/{{Feature}}/{{Role}}; allowed roles: {string.Join(", ", folders)}"
             };
-            context.ReportDiagnostic(Diagnostic.Create(FeaturePath, Identifier(declarations[0]).GetLocation(), filename,
+            context.ReportDiagnostic(Diagnostic.Create(FeaturePath, Identifier(declarations[0].Syntax).GetLocation(), filename,
                 detail));
         }
 
+        var expectedNamespace = path.Length switch
+        {
+            0 => null,
+            1 => project.RootNamespace,
+            _ => project.RootNamespace + "." + string.Join(".", path, 0, path.Length - 1)
+        };
 
-        foreach (var declaration in declarations)
+        foreach (var (declaration, symbol) in declarations)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
 
-            if (context.SemanticModel.GetDeclaredSymbol(declaration, context.CancellationToken) is not INamedTypeSymbol
-                symbol)
-            {
+            if (symbol is null)
                 continue;
-            }
 
             var identifier = Identifier(declaration);
-            var expectedFile = Filename(symbol);
 
             if (declarations.Length == 1 && !MatchesFilename(declaration, filename, symbol))
             {
+                var expectedFile = Filename(symbol);
                 context.ReportDiagnostic(Diagnostic.Create(FileName, identifier.GetLocation(),
                     ImmutableDictionary<string, string?>.Empty.Add("ExpectedFileName", expectedFile), symbol.Name,
                     expectedFile));
             }
 
 
-            if (path.Length > 0)
+            if (expectedNamespace is not null && symbol.ContainingNamespace.ToDisplayString() != expectedNamespace)
             {
-                var expectedNamespace =
-                    string.Join(".", new[] { project.RootNamespace }.Concat(path.Take(path.Length - 1)));
-
-                if (symbol.ContainingNamespace.ToDisplayString() != expectedNamespace)
-                {
-                    var properties = ImmutableDictionary<string, string?>.Empty
-                        .Add("ExpectedNamespace", expectedNamespace)
-                        .Add("Folders", string.Join("/", path.Take(path.Length - 1)));
-                    context.ReportDiagnostic(Diagnostic.Create(Namespace, identifier.GetLocation(), properties,
-                        symbol.Name, expectedNamespace));
-                }
+                var properties = ImmutableDictionary<string, string?>.Empty
+                    .Add("ExpectedNamespace", expectedNamespace)
+                    .Add("Folders", string.Join("/", path, 0, path.Length - 1));
+                context.ReportDiagnostic(Diagnostic.Create(Namespace, identifier.GetLocation(), properties,
+                    symbol.Name, expectedNamespace));
             }
 
             if (featureProject && featureFile)
@@ -262,6 +229,38 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
             {
                 context.ReportDiagnostic(Diagnostic.Create(HandlerRequests, identifier.GetLocation(), symbol.Name));
             }
+        }
+    }
+
+    static IEnumerable<SyntaxNode> TopLevelDeclarations(SyntaxNode root) =>
+        root.DescendantNodes(static node => node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax)
+            .Where(static node => node is BaseTypeDeclarationSyntax or DelegateDeclarationSyntax);
+
+    static void ReportMultipleTypes(
+        SemanticModelAnalysisContext context,
+        (SyntaxNode Syntax, INamedTypeSymbol? Symbol)[] declarations,
+        string filename
+    )
+    {
+        var distinct = new List<(SyntaxNode Syntax, INamedTypeSymbol? Symbol)>(declarations.Length);
+        var declaredTypes = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+
+        foreach (var declaration in declarations)
+        {
+            if (declaration.Symbol is null || declaredTypes.Add(declaration.Symbol))
+                distinct.Add(declaration);
+        }
+
+        var keeper = Math.Max(0, distinct.FindIndex(declaration => MatchesFilename(declaration.Syntax, filename, declaration.Symbol)));
+
+        for (var index = 0; index < distinct.Count; index++)
+        {
+            if (index == keeper)
+                continue;
+
+            var (syntax, symbol) = distinct[index];
+            var properties = ImmutableDictionary<string, string?>.Empty.Add("ExpectedFileName", Filename(symbol));
+            context.ReportDiagnostic(Diagnostic.Create(OneType, Identifier(syntax).GetLocation(), properties, filename));
         }
     }
 
@@ -511,19 +510,23 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
     sealed class AggregateReferenceIndex(Compilation compilation, ApplicationProject project)
     {
         readonly object _gate = new();
-        ImmutableDictionary<string, ImmutableHashSet<INamedTypeSymbol>>? _byFeature;
+        volatile ImmutableDictionary<string, ImmutableHashSet<INamedTypeSymbol>>? _byFeature;
 
         public bool Contains(string feature, INamedTypeSymbol target, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var byFeature = _byFeature ?? GetOrBuild(cancellationToken);
+            return byFeature.TryGetValue(feature, out var types) && types.Contains(target.OriginalDefinition);
+        }
 
+        ImmutableDictionary<string, ImmutableHashSet<INamedTypeSymbol>> GetOrBuild(CancellationToken cancellationToken)
+        {
             while (!Monitor.TryEnter(_gate, 50))
                 cancellationToken.ThrowIfCancellationRequested();
 
             try
             {
-                _byFeature ??= Build(cancellationToken);
-                return _byFeature.TryGetValue(feature, out var types) && types.Contains(target.OriginalDefinition);
+                return _byFeature ??= Build(cancellationToken);
             }
             finally
             {
@@ -553,9 +556,9 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
                 if (path.Length >= 5 && path[3] == "Entities")
                     continue;
 
-                foreach (var declaration in tree.GetRoot(cancellationToken).DescendantNodes().OfType<TypeDeclarationSyntax>())
+                foreach (var declaration in TopLevelDeclarations(tree.GetRoot(cancellationToken)).OfType<TypeDeclarationSyntax>())
                 {
-                    if (declaration.Parent is not (CompilationUnitSyntax or BaseNamespaceDeclarationSyntax)
+                    if (declaration.BaseList is null && !declaration.Modifiers.Any(SyntaxKind.PartialKeyword)
                         || model.GetDeclaredSymbol(declaration, cancellationToken) is not INamedTypeSymbol aggregate
                         || !ApplicationProject.DerivesFrom(aggregate, "Aggregate"))
                     {
