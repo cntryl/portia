@@ -18,11 +18,23 @@ static class Program
             if (args.Length == 0 || args[0] is "help" or "--help")
             {
                 Console.WriteLine(
-                    "list | host | references | capture-accounts | verify | run | compare | calibrate | first-load | retention | cancellation; options: --corpus core|accounts --case ID|all --size minimal|small|standard|large|captured --output PATH --pairs N --samples N --warmup N --seconds N --baseline DLL --candidate DLL --root PATH --edits N --delay-ms N");
+                    "list | host | references | capture-accounts | verify | run | compare | calibrate | first-load | retention | cancellation | sdk-build; options: --corpus core|accounts --case ID|all --size minimal|small|standard|large|captured --output PATH --pairs N --samples N --warmup N --seconds N --baseline DLL --candidate DLL --root PATH --edits N --delay-ms N --packages PATH --package-version VERSION --report-compiler-timings true|false");
                 return 0;
             }
 
             var options = Parse(args.Skip(1).ToArray());
+
+            if (args[0] == "sdk-build")
+            {
+                var profile = SdkFixtureProfile.Named(Get(options, "size", "small"));
+                var count = Number(options, "samples", profile.Name == "large" ? 5 : 1, 1, 100);
+                Console.WriteLine(await SdkBuildCampaign.RunAsync(Get(options, "root", "."),
+                    Get(options, "packages", "artifacts/packages"), Get(options, "package-version", ""),
+                    Get(options, "output", "artifacts/compiler/sdk-" + profile.Name), profile, count,
+                    bool.Parse(Get(options, "report-compiler-timings", "false")), cancellation.Token).ConfigureAwait(false));
+                return 0;
+            }
+
             var corpus = Get(options, "corpus", "core");
             var all = CaseSpec.All(corpus);
 
@@ -133,7 +145,7 @@ static class Program
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         var allowed =
             new HashSet<string>(
-                ["case", "size", "output", "pairs", "samples", "warmup", "seconds", "baseline", "candidate", "root", "corpus", "edits", "delay-ms", "completion-ack"],
+                ["case", "size", "output", "pairs", "samples", "warmup", "seconds", "baseline", "candidate", "root", "corpus", "edits", "delay-ms", "completion-ack", "packages", "package-version", "report-compiler-timings"],
                 StringComparer.Ordinal);
 
         for (var i = 0; i < args.Length; i += 2)

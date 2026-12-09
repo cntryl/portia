@@ -399,6 +399,13 @@ jobs:
       - name: Pack release packages for HTTP qualification
         run: dotnet pack Portia.slnx --configuration Release --no-build --output artifacts/packages
 
+      - name: Verify clean and incremental SDK builds with packed Portia
+        shell: bash
+        run: |
+          portia_version="$(dotnet msbuild src/Portia.Abstractions/Portia.Abstractions.csproj -getProperty:PackageVersion -nologo)"
+          dotnet bench/Portia.Compiler.Benchmarks/bin/Release/net11.0/Portia.Compiler.Benchmarks.dll sdk-build \
+            --size small --package-version "$portia_version" --output "$RUNNER_TEMP/compiler-sdk-small"
+
       - name: Build and run packed application structure consumer
         shell: bash
         run: |

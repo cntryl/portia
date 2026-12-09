@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.CodeAnalysis;
@@ -147,7 +146,7 @@ static class AccountsCapture
             Console.Error.WriteLine("Captured " + name + ": " + projects[^1].Sources.Length + " source files.");
         }
 
-        var revision = await CommandAsync("git", ["rev-parse", "HEAD"], repository, ct).ConfigureAwait(false);
+        var revision = await CompilerProcess.RunAsync("git", ["rev-parse", "HEAD"], repository, ct).ConfigureAwait(false);
         var sdk = await DotnetAsync(["--version"], repository, ct).ConfigureAwait(false);
         var manifest = new AccountsManifest(Format, revision.Trim(), sdk.Trim(), projects.ToArray(),
             System.IO.Directory.EnumerateFiles(directory, "*.dll", SearchOption.AllDirectories)
@@ -158,42 +157,5 @@ static class AccountsCapture
         return pathToManifest;
     }
 
-    static Task<string> DotnetAsync(string[] arguments, string directory, CancellationToken ct) => CommandAsync("dotnet", arguments, directory, ct);
-
-    static async Task<string> CommandAsync(string command, string[] arguments, string directory, CancellationToken ct)
-    {
-        var info = new ProcessStartInfo(command)
-        {
-            WorkingDirectory = directory,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-
-        foreach (var argument in arguments)
-            info.ArgumentList.Add(argument);
-
-        using var process = Process.Start(info) ?? throw new InvalidOperationException("Could not start " + command);
-        var stdout = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
-        var stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
-
-        try
-        { await process.WaitForExitAsync(ct).ConfigureAwait(false); }
-        catch (OperationCanceledException)
-        {
-            if (!process.HasExited)
-                process.Kill(entireProcessTree: true);
-
-            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-            throw;
-        }
-
-        var output = await stdout.ConfigureAwait(false);
-        var error = await stderr.ConfigureAwait(false);
-
-        if (process.ExitCode != 0)
-            throw new InvalidOperationException(command + " exited " + process.ExitCode + ":\n" + error + output);
-
-        return output;
-    }
+    static Task<string> DotnetAsync(string[] arguments, string directory, CancellationToken ct) => CompilerProcess.RunAsync("dotnet", arguments, directory, ct);
 }
