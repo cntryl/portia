@@ -277,19 +277,27 @@ sealed class ShardedWorkloadCoordinator(
 
         internal HashSet<WorkloadIdentity> Get(int shard)
         {
-            var current = workloads();
-
             lock (_gate)
             {
+                // Serialize reading and bucketing the snapshot so a slower caller cannot reinstall an older set.
+                var current = workloads();
+
                 if (!ReferenceEquals(current, _source))
                 {
                     var buckets = new HashSet<WorkloadIdentity>[shardCount];
+                    var tenants = new Dictionary<TenantId, int>();
 
                     for (var index = 0; index < shardCount; index++)
                         buckets[index] = [];
 
                     foreach (var identity in current)
-                        _ = buckets[FitzWorkloadShards.Shard(identity, shardCount)].Add(identity);
+                    {
+                        // Tenant-affine placement needs only one hash per tenant in this snapshot.
+                        var target = identity.Tenant is { } tenant
+                            ? TenantShard(tenant, identity, tenants)
+                            : FitzWorkloadShards.Shard(identity, shardCount);
+                        _ = buckets[target].Add(identity);
+                    }
 
                     _buckets = buckets;
                     _source = current;
@@ -297,6 +305,16 @@ sealed class ShardedWorkloadCoordinator(
 
                 return _buckets[shard];
             }
+        }
+
+        int TenantShard(TenantId tenant, WorkloadIdentity identity, Dictionary<TenantId, int> tenants)
+        {
+            if (tenants.TryGetValue(tenant, out var shard))
+                return shard;
+
+            shard = FitzWorkloadShards.Shard(identity, shardCount);
+            tenants.Add(tenant, shard);
+            return shard;
         }
     }
 }
