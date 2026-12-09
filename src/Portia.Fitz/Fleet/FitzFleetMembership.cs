@@ -20,15 +20,35 @@ public sealed class FitzFleetMembership(ILeaseClient client) : IFleetMembership
         var workerId = options.WorkerId ?? throw new ArgumentException(
             $"Fleet membership requires {nameof(FleetRunOptions)}.{nameof(FleetRunOptions.WorkerId)}; "
             + $"{nameof(FleetPartitionRunner)} supplies one when it is not configured.", nameof(options));
-        return _client.WithLeaseAsync(options.MembershipSelector[..^1] + workerId,
+        return RunLeaseAsync(options, workerId, callback, ct);
+    }
+
+    async Task RunLeaseAsync(
+        FleetRunOptions options,
+        string workerId,
+        Func<ILeaseInventoryObserver, CancellationToken, Task> callback,
+        CancellationToken ct
+    )
+    {
+        ct.ThrowIfCancellationRequested();
+        using var leaseDeadline = new CancellationTokenSource();
+        using var worker = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        // Start the bound before signaling work cancellation. The lease can renew while
+        // the worker drains its partitions and closes the observer.
+        await using var stop = ct.Register(() => leaseDeadline.CancelAfter(options.PartitionStopTimeout));
+        await _client.WithLeaseAsync(options.MembershipSelector[..^1] + workerId,
             TimeSpan.FromSeconds(options.TtlSeconds),
-            async (_, membershipCt) =>
+            async (_, leaseCt) =>
             {
+                using var work = CancellationTokenSource.CreateLinkedTokenSource(leaseCt, worker.Token);
+                work.Token.ThrowIfCancellationRequested();
                 await using var observer = await _client.ObserveAsync(options.MembershipSelector,
                         new LeaseObserveOptions { ReconciliationInterval = options.ReconciliationInterval },
-                        membershipCt)
+                        work.Token)
                     .ConfigureAwait(false);
-                await callback(observer, membershipCt).ConfigureAwait(false);
-            }, new LeaseExecutionOptions(), ct);
+                work.Token.ThrowIfCancellationRequested();
+                await callback(observer, work.Token).ConfigureAwait(false);
+            }, new LeaseExecutionOptions(), leaseDeadline.Token).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
     }
 }
