@@ -3,7 +3,6 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
-using Microsoft.CodeAnalysis.Operations;
 
 namespace Cntryl.Portia;
 
@@ -13,7 +12,7 @@ namespace Cntryl.Portia;
 ///     already asserts, and an application that means to cross one can suppress it deliberately.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
+public sealed class ComponentPracticeAnalyzer : DiagnosticAnalyzer
 {
     static readonly DiagnosticDescriptor ProjectorEffect = new("PORTIA100", "Projector has known effect dependency",
         "Projector '{0}' takes known effect dependency '{1}'. Effects can replay after commit failure or during rebuild; move the effect to a reactor.",
@@ -26,14 +25,6 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
     static readonly DiagnosticDescriptor AggregateService = new("PORTIA102", "Aggregate depends on a service",
         "Aggregate '{0}' takes '{1}'. An aggregate receives data and an optional IDomainEventMetadataFactory; loading and persisting are the repository's job, and a service dependency makes the aggregate impossible to replay in isolation.",
         "Portia", DiagnosticSeverity.Warning, true);
-
-    static readonly DiagnosticDescriptor ReactorPurity = new("PORTIA110", "Reactor dependency is outside its allow-list",
-        "Reactor '{0}' takes '{1}'. This opt-in rule permits only IRequestBus and IProjectionCheckpointStore so reactions pivot through commands instead of reading or writing directly.",
-        "Portia", DiagnosticSeverity.Warning, false);
-
-    static readonly DiagnosticDescriptor ReactorBodyPurity = new("PORTIA111", "Reactor performs work beyond command dispatch",
-        "Reactor '{0}' calls '{1}' in a handler. Read the trigger and send a command through IRequestBus; move every read, decision, and external effect into the command handler.",
-        "Portia", DiagnosticSeverity.Warning, false);
 
     static readonly DiagnosticDescriptor ConcreteProjectionStore = new("PORTIA112",
         "Component depends on a concrete projection store",
@@ -54,11 +45,6 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         "Request authorizer takes effect-capable dependency",
         "Request authorizer '{0}' takes effect-capable dependency '{1}'; {2}. Authorizers decide whether an actor may attempt a request and must not change state.",
         "Portia", DiagnosticSeverity.Warning, true);
-
-    static readonly DiagnosticDescriptor SplitDependentReactions = new("PORTIA109",
-        "Dependent reactions are split across reactors",
-        "Reactor '{0}' sends '{1}' and reactor '{2}' sends '{3}' for the same '{4}' lifecycle. Consolidate these dependent reactions in one reactor so their checkpoints cannot put cancellation before creation.",
-        "Portia", DiagnosticSeverity.Warning, false, customTags: [WellKnownDiagnosticTags.CompilationEnd]);
 
     // Anything that reaches outside the component's own unit of work.
     static readonly string[] EffectTypes =
@@ -131,16 +117,11 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         "Cntryl.Portia.RelationalProjectionStore"
     ];
 
-    static readonly string[] DefaultReactorDependencies =
-    [
-        "Cntryl.Portia.IRequestBus"
-    ];
-
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
     [
-        ProjectorEffect, ServiceLocation, AggregateService, ReactorPurity, CaughtExceptionAsResult, GuardEffect,
-        AuthorizerEffect, SplitDependentReactions, ReactorBodyPurity, ConcreteProjectionStore
+        ProjectorEffect, ServiceLocation, AggregateService, CaughtExceptionAsResult, GuardEffect,
+        AuthorizerEffect, ConcreteProjectionStore
     ];
 
     /// <inheritdoc />
@@ -151,7 +132,6 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.Analyze |
                                                GeneratedCodeAnalysisFlags.ReportDiagnostics);
         context.EnableConcurrentExecution();
-        context.RegisterCompilationStartAction(RegisterSplitReactions);
         context.RegisterSyntaxNodeAction(static syntaxContext =>
         {
             // Every rule concerns a type that derives from or implements something. A partial part without a
@@ -162,7 +142,6 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
                 return;
 
             foreach (var finding in Analyze(node, syntaxContext.SemanticModel,
-                         syntaxContext.Options.AnalyzerConfigOptionsProvider,
                          syntaxContext.CancellationToken))
             {
                 syntaxContext.ReportDiagnostic(Diagnostic.Create(Descriptor(finding.Kind), finding.Location,
@@ -174,7 +153,6 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
     static Finding[] Analyze(
         TypeDeclarationSyntax node,
         SemanticModel semanticModel,
-        AnalyzerConfigOptionsProvider options,
         CancellationToken ct
     )
     {
@@ -194,12 +172,6 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         if (projector)
             ReportProjectorEffects(findings, symbol, parameters);
 
-        if (reactor)
-        {
-            ReportReactorPurity(findings, symbol, parameters, ReactorDependencies(options, node.SyntaxTree));
-            ReportReactorBodyPurity(findings, symbol, node, semanticModel, ct);
-        }
-
         if (aggregate)
             ReportAggregateServices(findings, symbol, parameters);
 
@@ -209,113 +181,6 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         ReportServiceLocation(findings, symbol, node, semanticModel, parameters, aggregate);
         ReportCaughtExceptionAsResult(findings, symbol, node, semanticModel, ct);
         return [.. findings];
-    }
-
-    static void ReportReactorPurity(
-        List<Finding> findings,
-        INamedTypeSymbol symbol,
-        IParameterSymbol[] parameters,
-        string[] allowedReactorDependencies
-    )
-    {
-        foreach (var parameter in parameters.Where(parameter =>
-                     !Matches(parameter.Type, allowedReactorDependencies)))
-        {
-            findings.Add(Finding.Create(Kind.ReactorPurity, Location(parameter), symbol.Name,
-                Display(parameter)));
-        }
-    }
-
-    static void ReportReactorBodyPurity(
-        List<Finding> findings,
-        INamedTypeSymbol symbol,
-        TypeDeclarationSyntax node,
-        SemanticModel semanticModel,
-        CancellationToken ct
-    )
-    {
-        var handlerMethods = symbol.AllInterfaces
-            .Where(iface => SymbolNames.Is(iface, "Cntryl.Portia.IReactorHandler`1")
-                            || SymbolNames.Is(iface, "Cntryl.Portia.IBatchReactorHandler`1"))
-            .SelectMany(iface => iface.GetMembers("HandleAsync").OfType<IMethodSymbol>())
-            .Select(symbol.FindImplementationForInterfaceMember)
-            .OfType<IMethodSymbol>()
-            .Where(method => SymbolEqualityComparer.Default.Equals(method.ContainingType, symbol));
-
-        foreach (var implementation in handlerMethods)
-        {
-            foreach (var reference in implementation.DeclaringSyntaxReferences)
-            {
-                if (reference.SyntaxTree != node.SyntaxTree
-                    || reference.GetSyntax(ct) is not MethodDeclarationSyntax method
-                    || !method.Ancestors().Contains(node))
-                {
-                    continue;
-                }
-
-                foreach (var invocation in method.DescendantNodes().OfType<InvocationExpressionSyntax>())
-                {
-                    if (semanticModel.GetSymbolInfo(invocation, ct).Symbol is not IMethodSymbol target
-                        || IsReactionDispatch(target, invocation, semanticModel, ct)
-                        || (target.Name == "CreateEffectId" && SymbolNames.Is(target.ContainingType, "Cntryl.Portia.IReactorContext"))
-                        || target.IsImplicitlyDeclared)
-                    {
-                        continue;
-                    }
-
-                    findings.Add(Finding.Create(Kind.ReactorBodyPurity, invocation.GetLocation(), symbol.Name,
-                        target.Name));
-                }
-            }
-        }
-    }
-
-    static bool IsReactionDispatch(
-        IMethodSymbol method,
-        InvocationExpressionSyntax invocation,
-        SemanticModel model,
-        CancellationToken ct
-    )
-    {
-        method = method.ReducedFrom ?? method;
-
-        if (method.Name != "SendAsync" || !SymbolNames.Is(method.ContainingType, "Cntryl.Portia.RequestBusExtensions")
-            || model.GetOperation(invocation, ct) is not IInvocationOperation operation)
-        {
-            return false;
-        }
-
-        var parent = operation.Arguments.FirstOrDefault(argument => argument.Parameter?.Name == "parent")?.Value;
-        var type = parent is IConversionOperation { IsImplicit: true } conversion ? conversion.Operand.Type : parent?.Type;
-        return type is not null && (type is INamedTypeSymbol named && SymbolNames.Is(named, "Cntryl.Portia.IReactorContext")
-                                    || type.AllInterfaces.Any(iface => SymbolNames.Is(iface, "Cntryl.Portia.IReactorContext")));
-    }
-
-    static bool IsReactorHandlerImplementation(INamedTypeSymbol reactor, IMethodSymbol method) =>
-        reactor.AllInterfaces
-            .Where(iface => SymbolNames.Is(iface, "Cntryl.Portia.IReactorHandler`1")
-                            || SymbolNames.Is(iface, "Cntryl.Portia.IBatchReactorHandler`1"))
-            .SelectMany(iface => iface.GetMembers("HandleAsync").OfType<IMethodSymbol>())
-            .Select(reactor.FindImplementationForInterfaceMember)
-            .Any(implementation => SymbolEqualityComparer.Default.Equals(implementation, method));
-
-    static string[] ReactorDependencies(
-        AnalyzerConfigOptionsProvider options,
-        SyntaxTree tree
-    )
-    {
-        if (!options.GetOptions(tree).TryGetValue("portia_reactor_allowed_dependencies", out var configured)
-            || string.IsNullOrWhiteSpace(configured))
-        {
-            return DefaultReactorDependencies;
-        }
-
-        var configuredTypes = configured.Split(',')
-            .Select(type => type.Trim())
-            .Where(type => type.Length != 0)
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-        return configuredTypes.Length == 0 ? DefaultReactorDependencies : configuredTypes;
     }
 
     static void ReportConcreteProjectionStores(
@@ -628,11 +493,9 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         Kind.ProjectorEffect => ProjectorEffect,
         Kind.ServiceLocation => ServiceLocation,
         Kind.AggregateService => AggregateService,
-        Kind.ReactorPurity => ReactorPurity,
         Kind.CaughtExceptionAsResult => CaughtExceptionAsResult,
         Kind.GuardEffect => GuardEffect,
         Kind.AuthorizerEffect => AuthorizerEffect,
-        Kind.ReactorBodyPurity => ReactorBodyPurity,
         Kind.ConcreteProjectionStore => ConcreteProjectionStore,
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
@@ -642,11 +505,9 @@ public sealed partial class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         ProjectorEffect,
         ServiceLocation,
         AggregateService,
-        ReactorPurity,
         CaughtExceptionAsResult,
         GuardEffect,
         AuthorizerEffect,
-        ReactorBodyPurity,
         ConcreteProjectionStore
     }
 

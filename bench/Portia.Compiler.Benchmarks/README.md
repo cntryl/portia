@@ -29,15 +29,15 @@ map portable locations to workspace trees, apply real operations and compile all
 They must remove every targeted diagnostic. Small Fix All cases repair ten diagnostics; Standard
 and Large repair 100. The namespace fixture scales references to 1, 10 and 100 respectively.
 
-Four analyzer cases exercise allocation growth. Use the existing `compare` command with
-`analyzers/ComponentPracticeAnalyzer/reactors-disabled` or `reactors-enabled` to measure 50, 200,
-500, or 1,000 unrelated reactors plus one complementary pair.
+Three analyzer cases exercise allocation growth. Use the existing `compare` command with
+`analyzers/ComponentPracticeAnalyzer/reactors` to measure 50, 200,
+500, or 1,000 unrelated reactors plus two more reactors for the same event.
 `analyzers/ComponentPracticeAnalyzer/unrelated-types` checks the cost of analyzing declarations
 outside Portia components, with 3,200 such declarations at `--size large`. At that size,
 `analyzers/ApplicationBoundaryAnalyzer/repeated-calls` analyzes 25,600 assignments that call
 source helpers. The repeated-call fixture also makes 256 calls from one query handler to the same
 aggregate-hydrating helper. Verification checks the hydration warning at
-each query call site, and the reaction diagnostic count under both severity settings.
+each query call site.
 
 Run A/A calibration using the same immutable executable on the macOS reference host:
 

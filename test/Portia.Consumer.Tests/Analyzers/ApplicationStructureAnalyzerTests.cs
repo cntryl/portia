@@ -619,7 +619,7 @@ public sealed class ApplicationStructureAnalyzerTests
         // Arrange
         const string source = """
                               using Cntryl.Portia;
-                              namespace Shop.Common.Features.Orders.Events;
+                              namespace Shop.Common.Features.Orders.Events.Ordering;
                               public static class OrdersDomainEventCatalog
                               {
                                   public static DomainEventTypeCatalog AddTo(DomainEventTypeCatalog catalog) => catalog;
@@ -629,7 +629,7 @@ public sealed class ApplicationStructureAnalyzerTests
 
         // Act
         var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", analyzer,
-            [("Features/Orders/Events/OrdersDomainEventCatalog.cs", source)]);
+            [("Features/Orders/Events/Ordering/OrdersDomainEventCatalog.cs", source)]);
 
         // Assert
         Assert.DoesNotContain(diagnostics, item => item.Id is "PORTIA203" or "PORTIA204" or "PORTIA209");
@@ -648,6 +648,153 @@ public sealed class ApplicationStructureAnalyzerTests
 
         // Assert
         Assert.DoesNotContain(diagnostics, item => item.Id is "PORTIA200" or "PORTIA201");
+    }
+
+    [Theory]
+    [InlineData("Settings", "Shipping", "public sealed class Shipping { public int Days { get; set; } = 3; }")]
+    [InlineData("Rules", "ShippingWindow", "public static class ShippingWindow { public static bool Allows(int days) => days > 0; }")]
+    [InlineData("Serialization", "OrderJson", "public static class OrderJson { public static System.Text.Json.JsonSerializerOptions Options { get; } = new(); }")]
+    [InlineData("Serialization", "OrderConverter", "public abstract class OrderConverter : System.Text.Json.Serialization.JsonConverter<int>;")]
+    [InlineData("Serialization", "OrderFactory", "public abstract class OrderFactory : System.Text.Json.Serialization.JsonConverterFactory;")]
+    [InlineData("Authorization", "BrandAccessPolicy", "public sealed class BrandAccessPolicy { public bool Allows(System.Security.Claims.ClaimsPrincipal actor) => actor.HasClaim(\"brand\", \"read\"); }")]
+    [InlineData("Serialization", "PlanFilterWire", "public static class PlanFilterWire { public static System.Text.Json.Nodes.JsonObject ToWire(string filter) => new() { [\"filter\"] = filter }; }")]
+    public void ShouldAcceptFeatureTypeGivenItsDeclaredResponsibility(string role, string name, string declaration)
+    {
+        // Arrange
+        var source = $"namespace Shop.Core.Features.Orders.{role}.Fulfillment; {declaration}";
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationStructureAnalyzer(),
+            [($"Features/Orders/{role}/Fulfillment/{name}.cs", source)]);
+
+        // Assert
+        Assert.Empty(diagnostics);
+    }
+
+    [Theory]
+    [InlineData("Rules")]
+    [InlineData("Settings")]
+    [InlineData("Authorization")]
+    [InlineData("Serialization")]
+    public void ShouldRejectPortiaComponentGivenSupportFolder(string role)
+    {
+        // Arrange
+        var source = $"namespace Shop.Core.Features.Orders.{role}; public interface OrderHandler : Cntryl.Portia.IProjectorHandler<Cntryl.Portia.DomainEvent>;";
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationStructureAnalyzer(),
+            [($"Features/Orders/{role}/OrderHandler.cs", source)]);
+
+        // Assert
+        _ = Assert.Single(diagnostics, item => item.Id == "PORTIA204");
+    }
+
+    [Theory]
+    [InlineData("Authorization")]
+    [InlineData("Serialization")]
+    public void ShouldRejectRequestHandlerGivenPolicyOrCodecFolder(string role)
+    {
+        // Arrange
+        var source = $"namespace Shop.Core.Features.Orders.{role}; public interface ChangeHandler : Cntryl.Portia.IRequestHandler<Cntryl.Portia.IRequest>;";
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationStructureAnalyzer(),
+            [($"Features/Orders/{role}/ChangeHandler.cs", source)]);
+
+        // Assert
+        _ = Assert.Single(diagnostics, item => item.Id == "PORTIA204");
+    }
+
+    [Fact]
+    public void ShouldRejectValueRecordGivenSettingsFolder()
+    {
+        // Arrange
+        const string source = "namespace Shop.Core.Features.Orders.Settings; public sealed record Helper(int Days);";
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationStructureAnalyzer(),
+            [("Features/Orders/Settings/Helper.cs", source)]);
+
+        // Assert
+        _ = Assert.Single(diagnostics, item => item.Id == "PORTIA204");
+    }
+
+    [Fact]
+    public void ShouldRejectExecutableBusinessMethodGivenCommonSerializationFolder()
+    {
+        // Arrange
+        const string source = """
+                              namespace Shop.Common.Features.Orders.Serialization;
+                              public static class Helper
+                              {
+                                  public static System.Text.Json.JsonSerializerOptions Options { get; } = new();
+                                  public static bool Approves() => true;
+                              }
+                              """;
+        (string, string)[] files = [("Features/Orders/Serialization/Helper.cs", source)];
+
+        // Act
+        var placement = ApplicationAnalyzerCompilation.Analyze("Shop.Common", new ApplicationStructureAnalyzer(), files);
+        var contract = ApplicationAnalyzerCompilation.Analyze("Shop.Common", new ApplicationContractAnalyzer(), files);
+
+        // Assert
+        _ = Assert.Single(placement, item => item.Id == "PORTIA204");
+        _ = Assert.Single(contract, item => item.Id == "PORTIA209");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Ordering")]
+    public void ShouldFollowAggregateCollaboratorsGivenCyclesAndSharedFeatureRules(string area)
+    {
+        // Arrange
+        var rootFolder = area.Length == 0 ? "" : area + "/";
+        var rootNamespace = area.Length == 0 ? "" : "." + area;
+        var root = $$"""
+                            using Cntryl.Portia;
+                            using Shop.Core.Features.Orders.Aggregates.Entities;
+                            namespace Shop.Core.Features.Orders.Aggregates{{rootNamespace}};
+                            public sealed class Order(Uuid id, Line line) : Aggregate(id, new EventStreamAddress("shop", "orders", id.ToString()));
+                            """;
+        const string line = """
+                            using Shop.Core.Features.Orders.Aggregates.Rules;
+                            namespace Shop.Core.Features.Orders.Aggregates.Entities;
+                            public sealed class Line { public bool Allows() => Calendar.Allows(); }
+                            """;
+        const string calendar = """
+                                using Shop.Core.Features.Orders.Rules;
+                                namespace Shop.Core.Features.Orders.Aggregates.Rules;
+                                public static class Calendar { public static bool Allows() => Window.Allows() && Billing.Allows(); }
+                                """;
+        const string window = """
+                              namespace Shop.Core.Features.Orders.Aggregates.Rules;
+                              public static class Window { public static bool Allows() => true; public static bool Same() => Calendar.Allows(); }
+                              """;
+        const string shared = """
+                              using Shop.Core.Features.Orders.Aggregates.Rules;
+                              namespace Shop.Core.Features.Orders.Rules;
+                              public static class Billing { public static bool Allows() => Unowned.Allows(); }
+                              """;
+        const string unowned = """
+                               namespace Shop.Core.Features.Orders.Aggregates.Rules;
+                               public static class Unowned { public static bool Allows() => true; }
+                               """;
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationStructureAnalyzer(),
+        [
+            ($"Features/Orders/Aggregates/{rootFolder}Order.cs", root),
+            ("Features/Orders/Aggregates/Entities/Line.cs", line),
+            ("Features/Orders/Aggregates/Rules/Calendar.cs", calendar),
+            ("Features/Orders/Aggregates/Rules/Window.cs", window),
+            ("Features/Orders/Rules/Billing.cs", shared),
+            ("Features/Orders/Aggregates/Rules/Unowned.cs", unowned)
+        ]);
+
+        // Assert
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("PORTIA204", diagnostic.Id);
+        Assert.EndsWith("/Unowned.cs", diagnostic.Location.SourceTree!.FilePath, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -690,7 +837,7 @@ public sealed class ApplicationStructureAnalyzerTests
     }
 
     [Fact]
-    public void ShouldRequireDirectlyReferencedCollaboratorGivenAggregateFolder()
+    public void ShouldAllowExecutionHelperGivenAnAggregateAlsoReferencesIt()
     {
         // Arrange
         const string collaborator =
@@ -710,9 +857,7 @@ public sealed class ApplicationStructureAnalyzerTests
         ]);
 
         // Assert
-        var diagnostic = Assert.Single(diagnostics, item => item.Id == "PORTIA204");
-        Assert.Contains("directly owned aggregate helpers belong with their root",
-            diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Empty(diagnostics);
     }
 
     [Fact]

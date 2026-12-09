@@ -6,8 +6,14 @@
 ;
 ; Retired IDs, never to be reused: PORTIA001, PORTIA002, PORTIA003, PORTIA004, PORTIA005, PORTIA006,
 ; PORTIA007, PORTIA008, PORTIA009, PORTIA010, PORTIA014, PORTIA017, PORTIA025, PORTIA030, PORTIA032,
-; PORTIA103, PORTIA107, PORTIA208. Reusing one would make an old suppression in a consumer's code
+; PORTIA103, PORTIA107, PORTIA109, PORTIA110, PORTIA111, PORTIA208. Reusing one would make an old suppression in a consumer's code
 ; silently apply to an unrelated rule.
+;
+; 0.24.1 behavior changes preserve the category and severity of the existing rules.
+; PORTIA204 accepts Core policies and codecs in their role folders and follows aggregate helper chains.
+; PORTIA209 scopes exemptions to nested Common values, event catalogs, and designated JSON types.
+; PORTIA210 permits existing wire discriminators when a contract moves features.
+; PORTIA212 traces hydration from the actual query or reactor entry point.
 
 ### New Rules
 
@@ -23,3 +29,6 @@
  PORTIA002 | Portia | Error | Projectors are typed handlers and no longer subclass a Portia base, so they need not be partial.
  PORTIA005 | Portia | Error | Reactors are typed handlers and no longer subclass a Portia base, so they need not be partial.
  PORTIA017 | Portia | Error | Batch handlers no longer require a batch processor base; any projector or reactor may implement them.
+ PORTIA109 | Portia | Disabled | Command names cannot establish a shared lifecycle or ordering requirement.
+ PORTIA110 | Portia | Disabled | Reactors may use gateways to own external delivery.
+ PORTIA111 | Portia | Disabled | Reactors may invoke application code and own direct effects.

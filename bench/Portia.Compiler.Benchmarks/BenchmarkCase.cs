@@ -37,8 +37,7 @@ sealed record CaseSpec(string Kind, string Operation, string Component = "all")
         .. CompilerHost.Generators.Select(type => new CaseSpec("generators", "body", type.Name)),
         new("analyzers", "full"), new("analyzers", "document"),
         .. CompilerHost.Analyzers.Select(type => new CaseSpec("analyzers", "full", type.Name)),
-        new("analyzers", "reactors-disabled", nameof(ComponentPracticeAnalyzer)),
-        new("analyzers", "reactors-enabled", nameof(ComponentPracticeAnalyzer)),
+        new("analyzers", "reactors", nameof(ComponentPracticeAnalyzer)),
         new("analyzers", "unrelated-types", nameof(ComponentPracticeAnalyzer)),
         new("analyzers", "repeated-calls", nameof(ApplicationBoundaryAnalyzer)),
         .. FixFixture.Names.SelectMany(name => FixStages
@@ -321,12 +320,6 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
 
             if (!diagnostics.Any(item => item.Id == expected))
                 throw new InvalidOperationException(spec.Id + " did not activate " + expected);
-
-            if (spec.Operation.StartsWith("reactors-", StringComparison.Ordinal)
-                && diagnostics.Count(item => item.Id == "PORTIA109") != (spec.Operation == "reactors-enabled" ? 1 : 0))
-            {
-                throw new InvalidOperationException(spec.Id + " returned an unexpected split-reaction count.");
-            }
 
             if (spec.Operation == "repeated-calls" &&
                 diagnostics.Count(item => item.Id == "PORTIA212") != RepeatedQueryCalls)

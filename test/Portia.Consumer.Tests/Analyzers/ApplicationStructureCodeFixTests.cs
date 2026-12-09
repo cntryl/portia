@@ -445,7 +445,6 @@ public sealed class ApplicationStructureCodeFixTests
 
     [Theory]
     [InlineData("")]
-    [InlineData("[Discriminator(\"other.place_order\", 1)]")]
     [InlineData("[Discriminator(\"orders.place_order\", 0)]")]
     public async Task ShouldOfferNoIdentityRewriteGivenContractDecision(string attribute)
     {

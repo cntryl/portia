@@ -6,9 +6,8 @@ the right place for a change without inventing another convention. Keep rules ex
 resulting code easy for people to reason about.
 
 These are application conventions. Portia's framework packages have their own public namespace
-and package contracts. Enforce mechanically decidable application rules with analyzers, and
-review business meaning and ownership. Do not add repository structure tests or weaken existing
-diagnostics to accommodate a violation.
+and package contracts. Use analyzers for mechanically decidable application rules. Review business meaning and ownership
+using the decisions each type makes and the source of their authority.
 
 ## Projects and dependencies
 
@@ -78,21 +77,24 @@ Core/Features/{Feature}/
     Authorization/
     Ports/
     Values/
+    Rules/
+    Settings/
+    Serialization/
     {Feature}PortiaExtensions.cs
 
 Core/Execution/
     # shared request guards and pipeline behaviors
 ```
 
-Use the established nested role folders shown above and shared Core areas described below. Keep
-feature folders flat within each role and use the same feature names in Common and Core. If a concept
+Use the established nested role folders shown above and shared Core areas described below. Use business area subfolders within a role when they make a feature easier to navigate.
+Use the same feature names in Common and Core. If a concept
 fits nowhere, reconsider the concept or amend the rule explicitly. There is one registration file
 per Core feature, rather than one per component.
 
 Place child entity classes and record classes in `Core/Features/{Feature}/Aggregates/Entities/`.
 An entity represents a child with its own identity and lifecycle. Several aggregate types can reuse
 the same entity type. Each root enforces the rules for the state it commits on its own stream.
-The application chooses the representation of each child’s identity. Aggregate roots belong directly in `Aggregates/`.
+The application chooses the representation of each child’s identity. Aggregate roots belong in `Aggregates/` or a business area within it.
 
 Declare one top-level type per file, including enums and delegates. Nested types stay with their owner. Match the filename to the type; generic filenames use `OfT` for one parameter and `OfT2` for two, for example `Page<T>` in `PageOfT.cs`. A type already ending in the appropriate suffix does not repeat it. Partial declarations may use an aspect name such as `PageOfT.Serialization.cs`. Namespaces are the project's
 `RootNamespace` followed by its folders, including in test projects. Api and Worker can use the
@@ -100,15 +102,18 @@ ordinary top-level `Program.cs` composition root.
 
 | Core folder | Responsibility |
 | --- | --- |
-| Aggregates | Aggregate roots and directly owned rule or state collaborators. Keep together the decisions that must commit atomically. Child entities with their own identity and lifecycle live in `Aggregates/Entities/`. |
+| Aggregates | Aggregate roots and the rule or state collaborators they reach within this folder. Keep together the decisions that must commit atomically. Child entities with their own identity and lifecycle live in `Aggregates/Entities/`. |
 | Handlers | One handler per command or query; keep unrelated types elsewhere. |
-| Reactors | Map committed facts to commands and send them. Do not hydrate aggregates or re-verify the source fact. |
+| Reactors | React to committed facts through commands or gateways. Use commands when a reaction requires a new aggregate decision. |
 | Projectors | Write read models through repositories. |
 | Repositories | Own the feature's projection writes and queries; reads follow handler → repository → store. Queries never hydrate aggregates. |
-| Authorization | Authorizers that read state or apply a real rule. A check every command shares belongs in registration rather than another file. |
+| Authorization | Request authorizers and application policies that own access decisions. |
 | Ports | Interfaces to dependencies outside the feature, with a production implementation and a test that need them. |
 | Values | Feature-owned values that are part of Core behavior. |
-| Execution | Shared guards and pipeline behaviors used across features. Feature-specific components stay in their feature role folders. |
+| Rules | Business rules and their supporting types shared by multiple participants in the feature. |
+| Settings | Feature configuration classes, including defaults and local validation. Host may bind the settings without changing where their types are declared. |
+| Serialization | Application codecs, JSON contexts, converters, converter factories, and shared serializer options. |
+| Execution | Request guards, pipeline behaviors, and execution coordination. |
 
 ### Place dependencies by what they do
 
@@ -142,20 +147,28 @@ aggregate-wide invariants and emits them on the root stream. Replay handlers reb
 child state from those facts. Multiple aggregate types can raise the same event type. Each occurrence
 belongs to the stream on which its root raised it.
 
-Composition is the way to keep a large aggregate reviewable. Aggregate collaborators must be directly referenced by an aggregate in the feature. Models have data-only shapes, values have immutable value shapes, and repository implementations satisfy a persistence contract or an interface declared in the feature. Concept budgets and helper-chain quality remain review responsibilities.
+Keep private rule and state collaborators with the aggregate. The analyzer follows references from roots
+through collaborators and entities within the feature's `Aggregates/` tree. Put a business rule used by
+more than one participant in the feature's `Rules/` folder. A billing schedule calculation can live
+there when an aggregate uses it to price a bill and a handler uses it to quote a payment.
+The aggregate still owns the decision it commits. Referencing the calculation does not establish
+ownership of the other participant's decision.
 
-Static rules helpers and error factories belong inside the type that owns their business rule:
-use private methods or nested types in the aggregate for aggregate invariants, or in the handler
-for operation-specific orchestration. A separate aggregate collaborator is appropriate when the
-aggregate directly uses it. Core enums follow that ownership too; reusable contract enums belong
-in the Common feature's `Models/` folder. Common `Values/` holds immutable record values, not enums.
-There is no general-purpose static-helper or global error-catalog role folder.
+Keep configuration in `Settings/` with the feature that defines its meaning and defaults. Use ordinary
+options classes. The folder declares their purpose, including when a separate host binds them.
 
-Contracts need no JSON context: Portia generates their metadata. A `JsonSerializerContext` an application keeps
-for its own options belongs either at the project root with the project's root namespace, for example
-`Shop.Common/ContractsJsonContext.cs`, or in a feature's `Serialization/` folder, for example
-`Shop.Common/Features/Orders/Serialization/OrdersJsonContext.cs`. `Serialization/` holds only such contexts, and
-the root slot is not a general exception for root-level helpers.
+Portia generates contract metadata. Put an application-owned `JsonSerializerContext` at the project
+root with the project's root namespace or in its feature's `Serialization/` folder.
+Keep custom converters and shared options alongside the contracts or application data they serialize. An options
+holder exposes serializer options or contexts through static fields or properties and can use
+private helpers to construct them. Common allows serialization implementation in that role and checks
+contracts for executable business behavior.
+
+In Core, `Authorization/` and `Serialization/` declare the responsibility of an ordinary application
+type. For example, a policy shared by authorizers and readers belongs in `Authorization/`, and a
+codec shared by command and query handlers belongs in `Serialization/`. An ordinary policy or codec
+needs only the interfaces its callers use. Portia components such as request handlers still belong
+in their assigned role folders.
 
 A repository does not always need a feature-local interface: an implementation that satisfies an
 existing persistence contract, such as `IProjectionStore`, `IProjectionCheckpointStore`, or
@@ -169,7 +182,7 @@ do not add an empty interface merely to silence PORTIA204.
 Commands name business actions and queries name requested information. Avoid module prefixes,
 plural resource names, and numeric suffixes. Events name completed business facts in PascalCase.
 Requests and events declare two snake_case discriminator parts, `{feature}.{name}`, and an
-explicit positive schema version:
+explicit positive schema version. Preserve the wire identity when a feature changes its source folder:
 
 ```csharp
 [Discriminator("order_lines.place_order", 1)]
@@ -199,17 +212,8 @@ JSON, superseded designs, and other generated residue; Git retains history.
 
 ## Analyzer setup
 
-Set a role explicitly in `.editorconfig`:
-
-```ini
-[src/Shop.Mcp/**.cs]
-portia_project_role = Mcp
-
-[src/Shared.Hosting/**.cs]
-portia_project_role = Host
-```
-
-`PortiaProjectRole` in `Directory.Build.props` is a build-time override:
+Set `PortiaProjectRole` in a project file or a scoped `Directory.Build.props` when the project
+name does not identify its role.
 
 ```xml
 <PropertyGroup>
@@ -230,8 +234,8 @@ The package exports the project directory, project name, root namespace, and `Is
 Roslyn. It recognizes `.Common`, `.Core`, `.Host`, `.Shared`, and the entry-point suffixes
 `.Host.Api`, `.Host.Worker`, and `.Host.Mcp` (also `.Api`, `.Worker`, and `.Mcp`);
 a name containing `.Adapters.` followed by a provider, such as `Shop.Adapters.Cassie`, is an adapter;
-any other name containing `.Core.`, such as `Shop.Core.Billing`, is a Core layer. Use `portia_project_role` or
-`PortiaProjectRole` for other names. Test projects set `IsTestProject=true` or end in `.Tests` or
+any other name containing `.Core.`, such as `Shop.Core.Billing`, is a Core layer. The project can
+also supply `portia_project_role` in a global analyzer config. An MSBuild role takes precedence. Test projects set `IsTestProject=true` or end in `.Tests` or
 `.Testing`; filename and namespace checks still apply to them, while application role, dependency,
 and business-component checks do not. Generated source is excluded. Folder
 checks skip linked source outside the project because Roslyn does not expose its logical Link
@@ -259,11 +263,11 @@ retain their behavior regardless of this opt-in.
 | PORTIA205 | One handler implements contracts for multiple requests. | Separate the operations deliberately. |
 | PORTIA206 | Common references an application project other than a `*.Abstractions` project, or Core references one other than Common, another Core project, or a `*.Abstractions` project; either references a provider or host package (Fitz, Cassie, Mcp, Jwt, OpenTelemetry, ASP.NET Core, storage, communications, data protection, secrets, or Testing). An Adapter references a Host, Api, Worker, Mcp, Shared, or another Adapter of its application. Api, Worker, and Mcp reference each other, or Shared references one of them. | Move provider code into an `{App}.Adapters.{Provider}` project and composition into Host or an entry point. |
 | PORTIA207 | Core component registration occurs outside its feature registration file, or an Adapter registers a component. | Diagnostic names the destination file. |
-| PORTIA209 | Common declares executable members, except construction of sealed record values in Values. | Move other behavior into Core. |
-| PORTIA210 | A request/event lacks a valid feature discriminator or explicit positive version. | Make an omitted default version explicit; never guess or change a wire identity. |
+| PORTIA209 | Common declares executable members. Sealed value construction, private validation, event catalog adapters, and serialization implementation have scoped exemptions. | Move other behavior into Core. |
+| PORTIA210 | A request/event lacks two snake_case wire name parts or an explicit positive version. | Make an omitted default version explicit; never guess or change a wire identity. |
 | PORTIA211 | A command handler's implementation consists solely of throwing `NotImplementedException`. | Implement the operation or remove its surface. |
-| PORTIA212 | A query handler or reactor reaches Portia aggregate hydration/execution APIs through statically bound calls in the same compilation. | Use a read model in queries and dispatch commands from reactors. Command handlers may hydrate other aggregates for advisory checks. Choreography uses committed participant outcomes to resolve cross-aggregate requirements. |
-| PORTIA213 | A production application project has an unsupported role. | Use Common, Core, Adapter, Api, Worker, Mcp, Host, or Shared. Set `portia_project_role` in `.editorconfig` or `PortiaProjectRole` in MSBuild. |
+| PORTIA212 | A query handler or reactor reaches Portia aggregate hydration/execution APIs through statically bound calls in the same compilation. | Use a read model for query data. When a reactor needs an aggregate decision, send a command to its owner. Command handlers may hydrate other aggregates for advisory checks. Choreography uses committed participant outcomes to resolve cross-aggregate requirements. |
+| PORTIA213 | A production application project has an unsupported role. | Use Common, Core, Adapter, Api, Worker, Mcp, Host, or Shared. Set `PortiaProjectRole` in MSBuild or `portia_project_role` in a global analyzer config. |
 | PORTIA214 | A handler for an internal system request is never registered. | Register it in the owning feature with `AddRequestHandler`. |
 | PORTIA215 | A host (never an adapter) references a Core project with `Hosting/*HostingExtensions` but neither calls one nor calls a referenced Shared composition method that composes the layer. | Compose the layer directly or through the application root; otherwise remove the reference. |
 | PORTIA216 | A feature folder is declared in two Core projects with the same root namespace. | Keep each feature in one Core project. |
@@ -275,7 +279,7 @@ as `Shared`, would trip CA1716. Portia suppresses CA1716 for a feature segment, 
 
 Constructors for sealed Common value records may validate, normalize, and initialize state. An analyzer cannot prove that arbitrary constructor callees are pure; known infrastructure dependencies remain subject to dependency diagnostics.
 
-That construction exemption is limited to `Values/`. Executable constructors in `Commands/` or
+That construction exemption applies at any depth within `Values/`. Executable constructors in `Commands/` or
 `Models/` remain subject to PORTIA209. For contract input requiring normalization or validation,
 represent the validated datum as a sealed record value in `Values/` and compose it into the command
 or model, or perform operation-specific validation in Core. A total warning count alone does not

@@ -96,6 +96,9 @@ sealed class ApplicationProject(
             : [];
     }
 
+    public static string? FeatureRole(string[] path) =>
+        path.Length >= 4 && path[0] == "Features" ? path[2] : null;
+
     public bool IsAdapterHostingFile(string[] path) =>
         Role == "Adapter" && path.Length == 2 && path[0] == "Hosting"
         && path[1].EndsWith("HostingExtensions.cs", StringComparison.Ordinal);
@@ -150,8 +153,12 @@ sealed class ApplicationProject(
 
     public static bool IsContractIn(ITypeSymbol symbol, string folder)
     {
-        var space = symbol.ContainingNamespace;
-        return space is not null && space.Name == folder
-                                 && space.ContainingNamespace?.ContainingNamespace?.Name == "Features";
+        for (var space = symbol.ContainingNamespace; space is not null; space = space.ContainingNamespace)
+        {
+            if (space.Name == folder && space.ContainingNamespace?.ContainingNamespace?.Name == "Features")
+                return true;
+        }
+
+        return false;
     }
 }

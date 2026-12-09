@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -17,8 +16,8 @@ public sealed class ApplicationContractAnalyzer : DiagnosticAnalyzer
         DiagnosticSeverity.Warning, true);
 
     static readonly DiagnosticDescriptor Discriminator = new("PORTIA210",
-        "Contract requires an explicit feature discriminator",
-        "Contract '{0}' needs [Discriminator(\"{1}.name\", version)] with two snake_case parts and an explicit positive schema version",
+        "Contract requires an explicit wire discriminator",
+        "Contract '{0}' needs a discriminator with two snake_case parts and an explicit positive schema version",
         "PortiaStructure", DiagnosticSeverity.Warning, true);
 
     /// <inheritdoc />
@@ -69,7 +68,7 @@ public sealed class ApplicationContractAnalyzer : DiagnosticAnalyzer
             && privateValidation.Parent is RecordDeclarationSyntax valueRecord
             && context.SemanticModel.GetDeclaredSymbol(valueRecord, context.CancellationToken) is
             { IsSealed: true, IsRecord: true }
-            && path.Length == 4 && path[0] == "Features" && path[2] == "Values")
+            && ApplicationProject.FeatureRole(path) == "Values")
         {
             return;
         }
@@ -79,7 +78,7 @@ public sealed class ApplicationContractAnalyzer : DiagnosticAnalyzer
             && context.SemanticModel.GetDeclaredSymbol(catalogAdapter, context.CancellationToken) is
             { IsStatic: true } catalogMethod
             && catalogMethod.ContainingType is { } containingType
-            && path.Length == 4 && path[0] == "Features" && path[2] == "Events"
+            && ApplicationProject.FeatureRole(path) == "Events"
             && ApplicationProject.IsDomainEventCatalogAdapter(containingType))
         {
             return;
@@ -90,7 +89,7 @@ public sealed class ApplicationContractAnalyzer : DiagnosticAnalyzer
             && valueConstructor.Parent is RecordDeclarationSyntax record
             && context.SemanticModel.GetDeclaredSymbol(record, context.CancellationToken) is
             { IsSealed: true, IsRecord: true }
-            && path.Length == 4 && path[0] == "Features" && path[2] == "Values")
+            && ApplicationProject.FeatureRole(path) == "Values")
         {
             return;
         }
@@ -112,6 +111,14 @@ public sealed class ApplicationContractAnalyzer : DiagnosticAnalyzer
         if (!executable)
             return;
 
+        if ((ApplicationProject.FeatureRole(path) == "Serialization" || path.Length == 1)
+            && DeclaredMember() is { } member
+            && (path.Length > 1 || member.ContainingType is { } owner && ApplicationSerialization.IsContext(owner))
+            && ApplicationSerialization.SupportsBehavior(member))
+        {
+            return;
+        }
+
         var name = context.Node switch
         {
             MethodDeclarationSyntax method => method.Identifier,
@@ -126,6 +133,14 @@ public sealed class ApplicationContractAnalyzer : DiagnosticAnalyzer
             _ => default
         };
         context.ReportDiagnostic(Diagnostic.Create(Behavior, name.GetLocation(), name.ValueText));
+
+        ISymbol? DeclaredMember()
+        {
+            var syntax = context.Node is BaseFieldDeclarationSyntax field
+                ? (SyntaxNode)field.Declaration.Variables[0]
+                : context.Node;
+            return context.SemanticModel.GetDeclaredSymbol(syntax, context.CancellationToken);
+        }
 
         static bool HasAccessorBody(AccessorListSyntax? accessors) =>
             accessors?.Accessors.Any(accessor => accessor.Body is not null || accessor.ExpressionBody is not null) ==
@@ -155,7 +170,6 @@ public sealed class ApplicationContractAnalyzer : DiagnosticAnalyzer
         if (path.Length < 3 || path[0] != "Features")
             return;
 
-        var feature = SnakeCase(path[1]);
         var attribute = symbol.GetAttributes().FirstOrDefault(item => item.AttributeClass is { } type
                                                                       && SymbolNames.Is(type,
                                                                           "Cntryl.Portia.DiscriminatorAttribute"));
@@ -167,9 +181,7 @@ public sealed class ApplicationContractAnalyzer : DiagnosticAnalyzer
         var constructorArguments = attribute?.ConstructorArguments ?? [];
         var name = constructorArguments.Length > 0 ? constructorArguments[0].Value as string : null;
         var version = constructorArguments.Length > 1 && constructorArguments[1].Value is int value ? value : 0;
-        var identityValid = version > 0 && name is not null
-                                        && name.StartsWith(feature + ".", StringComparison.Ordinal) &&
-                                        IsWireName(name);
+        var identityValid = version > 0 && name is not null && IsWireName(name);
 
         if (!identityValid || !explicitVersion)
         {
@@ -178,7 +190,7 @@ public sealed class ApplicationContractAnalyzer : DiagnosticAnalyzer
                     version.ToString(CultureInfo.InvariantCulture))
                 : ImmutableDictionary<string, string?>.Empty;
             context.ReportDiagnostic(Diagnostic.Create(Discriminator, syntax?.GetLocation() ?? symbol.Locations[0],
-                properties, symbol.Name, feature));
+                properties, symbol.Name));
         }
     }
 
@@ -211,28 +223,5 @@ public sealed class ApplicationContractAnalyzer : DiagnosticAnalyzer
         }
 
         return true;
-    }
-
-    static string SnakeCase(string feature)
-    {
-        var result = new StringBuilder(feature.Length + 4);
-
-        for (var index = 0; index < feature.Length; index++)
-        {
-            var current = feature[index];
-
-            if (char.IsUpper(current) && index > 0 && feature[index - 1] != '_'
-                && (char.IsLower(feature[index - 1]) || char.IsDigit(feature[index - 1])
-                                                     || index + 1 < feature.Length && char.IsLower(feature[index + 1])))
-            {
-                _ = result.Append('_');
-            }
-
-
-            _ = result.Append(char.ToLowerInvariant(current));
-        }
-
-
-        return result.ToString();
     }
 }

@@ -29,7 +29,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
         "PortiaStructure", DiagnosticSeverity.Warning, true);
 
     static readonly DiagnosticDescriptor Hydration = new("PORTIA212", "Query or reactor hydrates an aggregate",
-        "'{0}' calls '{1}'. Use a read model in queries and dispatch commands from reactors. Command handlers can hydrate other aggregates for advisory validation. Completion still requires authoritative outcomes from the owning aggregates.",
+        "'{0}' calls '{1}'. Use a read model for query data. When a reactor needs an aggregate decision, send a command to its owner. Command handlers can hydrate other aggregates for advisory validation. Completion still requires authoritative outcomes from the owning aggregates.",
         "PortiaStructure", DiagnosticSeverity.Warning, true, customTags: [WellKnownDiagnosticTags.CompilationEnd]);
 
     static readonly DiagnosticDescriptor InternalRequestRegistration = new("PORTIA214",
@@ -366,11 +366,10 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
     {
         var invocation = (IInvocationOperation)context.Operation;
         var method = invocation.TargetMethod.ReducedFrom ?? invocation.TargetMethod;
-        var hydrates = Hydrates(method);
 
         if (hydrationCalls is not null && context.ContainingSymbol is IMethodSymbol caller)
         {
-            hydrationCalls.Add(caller.OriginalDefinition, method.OriginalDefinition, invocation.Syntax, hydrates);
+            hydrationCalls.Add(caller.OriginalDefinition, method.OriginalDefinition, invocation.Syntax, Hydrates(method));
         }
 
         // Adapters may register DI services. Portia business registrations belong in Core.
@@ -392,27 +391,15 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                 registrations.Add((invocation.Syntax.GetLocation(), feature));
             }
         }
-
-        if (!hydrates || context.ContainingSymbol.ContainingType is not { } component)
-            return;
-
-        var query = ApplicationProject.Requests(component)
-            .Any(request => ApplicationProject.IsContractIn(request.TypeArguments[0], "Queries"));
-
-        if (query || ApplicationProject.IsReactor(component))
-        {
-            context.ReportDiagnostic(Diagnostic.Create(Hydration, invocation.Syntax.GetLocation(), component.Name,
-                method.Name));
-        }
     }
 
     sealed class HydrationCallGraph
     {
         readonly IAssemblySymbol _assembly;
-        readonly Dictionary<ISymbol, string> _queryEntries = [with(SymbolEqualityComparer.Default)];
+        readonly Dictionary<ISymbol, string> _readEntries = [with(SymbolEqualityComparer.Default)];
         readonly Dictionary<ISymbol, HashSet<ISymbol>> _callersByTarget = [with(SymbolEqualityComparer.Default)];
         readonly HashSet<ISymbol> _reachesHydration = [with(SymbolEqualityComparer.Default)];
-        readonly List<(string Handler, IMethodSymbol Target, Location Site)> _queryCalls = [];
+        readonly List<(string Handler, IMethodSymbol Target, Location Site, bool Direct)> _readCalls = [];
 
         public HydrationCallGraph(Compilation compilation, CancellationToken ct)
         {
@@ -422,29 +409,37 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             {
                 ct.ThrowIfCancellationRequested();
 
-                foreach (var contract in ApplicationProject.Requests(type).Where(request =>
-                             ApplicationProject.IsContractIn(request.TypeArguments[0], "Queries")))
+                foreach (var contract in type.AllInterfaces.Where(IsReadEntryContract))
                 {
                     foreach (var member in contract.GetMembers("HandleAsync"))
                     {
                         if (type.FindImplementationForInterfaceMember(member) is IMethodSymbol handler
-                            && (!_queryEntries.TryGetValue(handler.OriginalDefinition, out var alias)
+                            && (!_readEntries.TryGetValue(handler.OriginalDefinition, out var alias)
                                 || string.CompareOrdinal(type.Name, alias) < 0))
                         {
-                            _queryEntries[handler.OriginalDefinition] = type.Name;
+                            _readEntries[handler.OriginalDefinition] = type.Name;
                         }
                     }
                 }
             }
         }
 
+        static bool IsReadEntryContract(INamedTypeSymbol contract) =>
+            SymbolNames.Is(contract, "Cntryl.Portia.IReactorHandler`1")
+            || SymbolNames.Is(contract, "Cntryl.Portia.IBatchReactorHandler`1")
+            || PortiaComponentRoles.Is(contract, PortiaComponentRoles.Handler)
+            && ApplicationProject.IsContractIn(contract.TypeArguments[0], "Queries");
+
         public void Add(IMethodSymbol caller, IMethodSymbol target, SyntaxNode syntax, bool hydrates)
         {
-            if (_queryEntries.Count == 0 || (!hydrates && !SymbolEqualityComparer.Default.Equals(target.ContainingAssembly, _assembly)))
+            if (_readEntries.Count == 0 || (!hydrates && !SymbolEqualityComparer.Default.Equals(target.ContainingAssembly, _assembly)))
                 return;
 
             lock (_callersByTarget)
             {
+                if (_readEntries.TryGetValue(caller, out var handler))
+                    _readCalls.Add((handler, target, syntax.GetLocation(), hydrates));
+
                 if (hydrates)
                 {
                     _reachesHydration.Add(caller);
@@ -455,15 +450,12 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                     _callersByTarget.Add(target, callers = [with(SymbolEqualityComparer.Default)]);
 
                 callers.Add(caller);
-
-                if (_queryEntries.TryGetValue(caller, out var handler))
-                    _queryCalls.Add((handler, target, syntax.GetLocation()));
             }
         }
 
         public void Report(CompilationAnalysisContext context)
         {
-            if (_queryCalls.Count == 0 || _reachesHydration.Count == 0)
+            if (_readCalls.Count == 0 || _reachesHydration.Count == 0)
                 return;
 
             var pending = new Queue<ISymbol>(_reachesHydration);
@@ -482,11 +474,11 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                 }
             }
 
-            foreach (var (handler, target, site) in _queryCalls)
+            foreach (var (handler, target, site, direct) in _readCalls)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
 
-                if (_reachesHydration.Contains(target))
+                if (direct || _reachesHydration.Contains(target))
                     context.ReportDiagnostic(Diagnostic.Create(Hydration, site, handler, target.Name));
             }
         }

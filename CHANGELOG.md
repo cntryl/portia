@@ -4,6 +4,20 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## Unreleased
+
+## 0.24.1
+
+- Apply Common value and event catalog exemptions and query and command checks in nested feature
+  folders. Trace hydration from the query or reactor entry point so command-only advisory reads stay
+  valid. Keep existing discriminator names when a feature moves.
+- Recognize aggregate collaborators through entities and helper chains. Use a feature's
+  `Rules/` for shared decisions, `Settings/` for configuration, and `Serialization/`
+  for application codecs, JSON converters and options. Put shared application authorization
+  policies with the feature's authorizers in `Authorization/`. [Project structure](docs/project-structure.md)
+- Retire PORTIA109, PORTIA110, and PORTIA111. Reactor ordering follows business dependencies.
+  Reactors can own explicitly replayable external effects. [Reactor replay](docs/design-decisions.md#reactors-model-effects-not-only-commands)
+
 ## 0.24.0
 
 ### Added
