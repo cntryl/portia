@@ -201,7 +201,8 @@ public sealed partial class FleetPartitionRunner(
 
                     ct.ThrowIfCancellationRequested();
                     active.Add(partition, new PartitionRun(
-                        token => CompeteAsync(partition, callback, options.TtlSeconds, acquisitions, token), CancelAsync, ct));
+                        (work, lease) => CompeteAsync(partition, callback, options.TtlSeconds, acquisitions, work, lease),
+                        CancelAsync, ct));
                     PortiaTelemetry.RecordFleetAssignment(options.WorkerId!, partition, true, _logger);
                 }
 
@@ -244,7 +245,8 @@ public sealed partial class FleetPartitionRunner(
         Func<string, CancellationToken, Task> callback,
         ulong ttl,
         PassGate acquisitions,
-        CancellationToken ct
+        CancellationToken ct,
+        CancellationToken leaseDeadline
     )
     {
         var attempt = 0;
@@ -262,14 +264,20 @@ public sealed partial class FleetPartitionRunner(
 
                 try
                 {
-                    await _leases.WithLeaseAsync(partition, ttl, leaseCt =>
+                    ct.ThrowIfCancellationRequested();
+                    // Keep the lease scope alive through revocation so it can release
+                    // a late grant or keep renewing while admitted work cleans up.
+                    await _leases.WithLeaseAsync(partition, ttl, async leaseCt =>
                     {
                         // Keep the coordination connection available for renewals. Only the request
                         // through grant or failure occupies a slot, independent of the lease lifetime.
                         acquired = true;
                         acquisitions.Exit();
-                        return new ValueTask(callback(partition, leaseCt));
-                    }, execution, ct).ConfigureAwait(false);
+                        using var work = CancellationTokenSource.CreateLinkedTokenSource(leaseCt, ct);
+
+                        if (!work.IsCancellationRequested)
+                            await callback(partition, work.Token).ConfigureAwait(false);
+                    }, execution, leaseDeadline).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -358,6 +366,9 @@ public sealed partial class FleetPartitionRunner(
         catch (TimeoutException)
         {
             timedOut = [.. runs.Where(item => !item.Run.StopAsync().IsCompleted)];
+
+            foreach (var (_, run) in timedOut)
+                run.AbortLease(CancelAsync);
         }
         catch (Exception)
         {
@@ -442,8 +453,10 @@ public sealed partial class FleetPartitionRunner(
         }
         finally
         {
+            await run.LeaseAbort.ConfigureAwait(false);
             run.Registration.Dispose();
             run.Cancellation.Dispose();
+            run.LeaseDeadline.Dispose();
         }
 
         return null;
@@ -469,7 +482,7 @@ public sealed partial class FleetPartitionRunner(
         int _observationClaimed;
 
         public PartitionRun(
-            Func<CancellationToken, Task> execute,
+            Func<CancellationToken, CancellationToken, Task> execute,
             Func<CancellationTokenSource, Task> cancel,
             CancellationToken membership
         )
@@ -478,13 +491,16 @@ public sealed partial class FleetPartitionRunner(
             // same cancellation, including callbacks that outlive the workload.
             _signal = new(() => cancel(Cancellation));
             Registration = membership.Register(() => _ = _signal.Value);
-            Execution = Task.Run(() => execute(Cancellation.Token), CancellationToken.None);
+            Execution = Task.Run(() => execute(Cancellation.Token, LeaseDeadline.Token), CancellationToken.None);
         }
 
         public CancellationTokenSource Cancellation { get; } = new();
+        public CancellationTokenSource LeaseDeadline { get; } = new();
+        public Task LeaseAbort { get; private set; } = Task.CompletedTask;
         public Task Execution { get; }
         public CancellationTokenRegistration Registration { get; }
         public Task StopAsync() => _stopping ??= Task.WhenAll(Execution, _signal.Value);
+        public void AbortLease(Func<CancellationTokenSource, Task> cancel) => LeaseAbort = cancel(LeaseDeadline);
         public bool ObservationClaimed => Volatile.Read(ref _observationClaimed) != 0;
         public bool TryClaimObservation() => Interlocked.Exchange(ref _observationClaimed, 1) == 0;
     }

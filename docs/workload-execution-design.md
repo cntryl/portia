@@ -57,6 +57,12 @@ subscription that completes during the join. Return from the ownership callback 
 resources are disposed. A provider that ignores cancellation can delay that join. The coordinator's
 existing shutdown policy still applies, and in-flight writes remain subject to durable fencing.
 Preserve the original processing failure when cleanup also fails.
+
+The Fitz fleet keeps the lease scope open while a revoked partition stops. A grant that arrives
+during revocation is released without starting work. Owned partitions keep renewing through
+cleanup until it completes or reaches `PartitionStopTimeout`. An actual loss of ownership cancels
+work immediately.
+
 Readiness records the first successful catch-up after the configured notification transport
 has attached, or after the first catch-up in polling mode. It lasts for the ownership callback.
 Status and readiness summarize observed progress and never authorize processing or durable completion.

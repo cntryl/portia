@@ -285,6 +285,7 @@ sealed class ScaleHost : IAsyncDisposable
         services.AddSingleton(counters);
         services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(
             Enumerable.Range(0, shape.Tenants).Select(index => new TenantId(shape.Tenant(index)))));
+        services.AddSingleton<IKvClient>(client.Kv);
         services.AddSingleton<IEventStore>(new FitzEventStore(client.Stream, new JsonDomainEventSerializer(
             new DomainEventTypeCatalog().Register<ScaleBenchmarkEvent>(1, "benchmark.scale_event"),
             null, ScaleBenchmarkJsonContext.Default.Options)));
