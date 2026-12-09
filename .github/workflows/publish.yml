@@ -1,10 +1,10 @@
-name: Publish
+name: Release · NuGet.org
 
 on:
   workflow_dispatch:
     inputs:
       packages-run-id:
-        description: Successful Packages run containing the validated internal release.
+        description: Successful GitHub Packages run with the validated release artifacts.
         required: true
         type: string
 
@@ -30,7 +30,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Verify internal Packages run
+      - name: Verify GitHub Packages run
         id: packages
         env:
           GH_TOKEN: ${{ github.token }}
