@@ -248,6 +248,69 @@ public sealed class GeneratorFalsePositiveTests
         Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "PORTIA012");
     }
 
+    [Fact]
+    public void ShouldSkipNonTypeMetadataGivenNestedReferencedEvents()
+    {
+        // Arrange
+        const int methods = 4000;
+        const string source = """
+                              using Cntryl.Portia;
+                              using Contracts;
+                              [Discriminator("catalog.used", 1)] public sealed record Local : DomainEvent;
+                              public sealed class References
+                              {
+                                  public Container.UsedEvent? Event { get; }
+                              }
+                              public sealed class Upcaster : IJsonDomainEventUpcaster
+                              {
+                                  public string EventName => "catalog.upcast";
+                                  public int FromVersion => 1;
+                                  public System.Text.Json.Nodes.JsonObject Upcast(System.Text.Json.Nodes.JsonObject json) => json;
+                              }
+                              """;
+        var ct = TestContext.Current.CancellationToken;
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            .Append(typeof(Aggregate).Assembly.Location).Distinct(StringComparer.Ordinal)
+            .Select(path => TestReferences.For(path)).ToArray();
+        var tree = CSharpSyntaxTree.ParseText(source, FileParseOptions, "References.cs", cancellationToken: ct);
+        var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
+            nullableContextOptions: NullableContextOptions.Enable);
+        var boundedReference = Reference(0);
+        var largeReference = Reference(methods);
+        var warmup = Compile(Reference(0));
+        var baseline = Compile(boundedReference);
+        var large = Compile(largeReference);
+        _ = GeneratorCompilation.Allocated(new DomainEventCatalogGenerator(), warmup, ct);
+        var baselineBytes = GeneratorCompilation.Allocated(new DomainEventCatalogGenerator(), baseline, ct);
+
+        // Act
+        var largeBytes = GeneratorCompilation.Allocated(new DomainEventCatalogGenerator(), large, ct);
+        var diagnostics = GeneratorCompilation.Diagnostics(source, [largeReference], new DomainEventCatalogGenerator());
+
+        // Assert
+        var perMethod = (largeBytes - baselineBytes) / methods;
+        Assert.True(perMethod < 100, $"Each unrelated referenced method cost {perMethod} bytes.");
+        _ = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PORTIA023");
+        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "PORTIA012");
+        GC.KeepAlive(warmup);
+        GC.KeepAlive(baseline);
+
+        CSharpCompilation Compile(MetadataReference reference) =>
+            CSharpCompilation.Create("EventMetadata", [tree], [.. references, reference], options);
+
+        static MetadataReference Reference(int count) => GeneratorCompilation.Reference("""
+            using Cntryl.Portia;
+            namespace Contracts;
+            public static class Container
+            {
+                [Discriminator("catalog.used", 1)] public sealed record UsedEvent : DomainEvent;
+                [Discriminator("catalog.upcast", 2)] public sealed record UpcastEvent : DomainEvent;
+            }
+            public static class Unrelated
+            {
+            """ + string.Concat(Enumerable.Range(0, count).Select(index => $"public static int Method{index}() => 0;\n")) + "}");
+    }
+
     [Theory]
     [InlineData("switch (value) { case UsedEvent: return 1; default: return 0; }")]
     [InlineData("return value switch { UsedEvent => 1, _ => 0 };")]

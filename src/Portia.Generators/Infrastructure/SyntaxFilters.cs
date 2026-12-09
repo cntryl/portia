@@ -184,37 +184,40 @@ static class ReferencedEventNames
         return new EventNameFilter(names);
     }
 
-    static HashSet<string> EventNames(IAssemblySymbol assembly)
-    {
-        var names = new HashSet<string>(StringComparer.Ordinal);
+    static HashSet<string> EventNames(IAssemblySymbol assembly) =>
+        new(PublicEvents(assembly, CancellationToken.None).Select(static type => type.Name), StringComparer.Ordinal);
 
+    public static IEnumerable<INamedTypeSymbol> PublicEvents(IAssemblySymbol assembly, CancellationToken ct)
+    {
         if (!assembly.Modules.Any(module => module.ReferencedAssemblySymbols.Any(reference =>
                 reference.Name == "Portia.Abstractions")))
         {
-            return names;
+            yield break;
         }
-
 
         var pending = new Stack<INamespaceOrTypeSymbol>();
         pending.Push(assembly.GlobalNamespace);
 
         while (pending.Count > 0)
         {
-            foreach (var member in pending.Pop().GetMembers())
-            {
-                if (member is INamespaceOrTypeSymbol container)
-                    pending.Push(container);
+            ct.ThrowIfCancellationRequested();
+            var container = pending.Pop();
 
-                if (member is INamedTypeSymbol { DeclaredAccessibility: Accessibility.Public } type
-                    && DerivesFromDomainEvent(type))
-                {
-                    _ = names.Add(type.Name);
-                }
+            if (container is INamespaceSymbol space)
+            {
+                foreach (var child in space.GetNamespaceMembers())
+                    pending.Push(child);
+            }
+
+            // Metadata exposes nested types without loading methods, properties, or fields.
+            foreach (var type in container.GetTypeMembers())
+            {
+                pending.Push(type);
+
+                if (type.DeclaredAccessibility == Accessibility.Public && DerivesFromDomainEvent(type))
+                    yield return type;
             }
         }
-
-
-        return names;
     }
 
     static bool DerivesFromDomainEvent(INamedTypeSymbol type)
