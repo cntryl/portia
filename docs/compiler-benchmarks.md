@@ -17,7 +17,7 @@ The initial executable and its current coverage are documented in
 the remaining host, workload and qualification requirements explicit.
 
 The implementation now includes a valid four-project application graph, captured Accounts SDK
-inputs, strict host monitoring and A/A calibration, process-first-request notification, retention
+inputs, a packed synthetic SDK workload, strict host monitoring and A/A calibration, process-first-request notification, retention
 and cancellation probes. These are implemented measurement paths;
 their existence does not satisfy the qualification criteria below. Reports reject prior protocols
 and incompatible harness bytes. Ordinary CI verifies correctness without accepting timings.
@@ -28,8 +28,13 @@ await an idle-host window; implementation and correctness checks can
 continue independently. The next evidence sequence is accepted-host A/A, representative warm and
 first-load comparisons, long retention and in-flight cancellation observations. Profile missed budgets, change only confirmed causes, and repeat matched
 measurements before publishing an acceptance matrix. More reference/metadata variants, code-fix
-cache retention, cancellation retry checks and SDK build timing remain explicit gaps in the
+cache retention and cancellation retry checks remain explicit gaps in the
 full design.
+
+The SDK workload records clean, unchanged, and handler body-edit builds across a 36-project
+synthetic solution. It verifies compiler calls and generated output and measures analyzer and
+generator timings in a separate diagnostic build. Packed CI exercises a smaller version of
+the same graph. [Run the SDK workload](../bench/Portia.Compiler.Benchmarks/README.md#measure-packed-sdk-builds)
 
 ## Measurement boundaries
 

@@ -29,6 +29,34 @@ map portable locations to workspace trees, apply real operations and compile all
 They must remove every targeted diagnostic. Small Fix All cases repair ten diagnostics; Standard
 and Large repair 100. The namespace fixture scales references to 1, 10 and 100 respectively.
 
+## Measure packed SDK builds
+
+Pack the solution, then run the synthetic SDK workload from the repository root. It creates
+an isolated solution and package cache under a new output directory. The small profile builds
+Common, two Core layers, an adapter, shared Host setup, API, and Worker in packed CI. The large
+profile builds 36 production projects with 37 features and 4,766 Core files. The source fixtures
+include request registration, event dispatch, and aggregate helper chains.
+
+```sh
+dotnet pack Portia.slnx -c Release -o artifacts/packages
+portia_version="$(dotnet msbuild src/Portia.Abstractions/Portia.Abstractions.csproj -getProperty:PackageVersion -nologo)"
+dotnet bench/Portia.Compiler.Benchmarks/bin/Release/net11.0/Portia.Compiler.Benchmarks.dll sdk-build \
+  --size large --samples 5 --package-version "$portia_version" --report-compiler-timings true \
+  --output artifacts/compiler/sdk-large
+```
+
+The workload restores once and verifies the installed Portia package hashes against the local
+feed. Each sample measures three Release builds with the same SDK settings. The clean build
+compiles every project. The unchanged build skips Csc across the graph. The body-only edit
+recompiles the edited handler and preserves the generated sources. The workload fails on
+warnings, compile errors, unexpected compiler calls, or a change in generated output.
+
+`sdk-build.json` records the dimensions, SDK and package identities, wall times, compiler calls,
+and generated source hashes. The output directory also holds each build's binlog and console
+log. `--report-compiler-timings true` runs a separate clean build with `ReportAnalyzer` enabled
+and saves analyzer and generator timings. Use the timed builds for the wall-time baseline and
+controlled comparisons before setting a performance gate.
+
 Three analyzer cases exercise allocation growth. Use the existing `compare` command with
 `analyzers/ComponentPracticeAnalyzer/reactors` to measure 50, 200,
 500, or 1,000 unrelated reactors plus two more reactors for the same event.
@@ -191,7 +219,7 @@ components/actions, stale/overbroad output changes and nonfinite comparisons, an
 made on asynchronous worker threads. Ordinary CI runs correctness verification, not timing gates.
 
 The remaining design work includes more reference and metadata variations,
-code-fix cache retention and callback-level cancellation, SDK build measurements,
+code-fix cache retention and callback-level cancellation,
 profiling orchestration, and controlled qualification of the new session/first-load/editor paths. Analyzer workloads currently include explicit
 diagnostic controls and generated/prebound input; their totals are not a clean application's IDE
 latency. Until those remaining paths are implemented, use these results to investigate
