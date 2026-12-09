@@ -61,7 +61,8 @@ Preserve the original processing failure when cleanup also fails.
 The Fitz fleet keeps the lease scope open while a revoked partition stops. A grant that arrives
 during revocation is released without starting work. Owned partitions keep renewing through
 cleanup until it completes or reaches `PartitionStopTimeout`. An actual loss of ownership cancels
-work immediately.
+work immediately. Worker shutdown also gives the membership lease the same bounded drain period,
+so it can stay renewable while partitions stop and the membership observer closes.
 
 Readiness records the first successful catch-up after the configured notification transport
 has attached, or after the first catch-up in polling mode. It lasts for the ownership callback.
