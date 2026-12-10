@@ -318,8 +318,41 @@ public abstract partial class CassieProjectionStore
         CancellationToken ct
     )
     {
-        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct)
-            .ConfigureAwait(false);
+        const int maxAttempts = 4;
+
+        for (var attempt = 1; ; attempt++)
+        {
+            await using (var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct)
+                             .ConfigureAwait(false))
+            {
+                await StageSchemaAsync(connection, transaction, key, row, ct).ConfigureAwait(false);
+
+                try
+                {
+                    await transaction.CommitAsync(ct).ConfigureAwait(false);
+                    return;
+                }
+                catch (CassieException error) when (attempt < maxAttempts && error.SqlState == "40001" &&
+                                                    transaction.Outcome == CassieTransactionOutcome.RolledBack)
+                {
+                    // Cassie rejected this catalog commit. Recheck the fence in a fresh transaction.
+                }
+            }
+
+            // Stagger retries across workers preparing other projections in this schema.
+            var delay = TimeSpan.FromMilliseconds(Random.Shared.Next(20, 41) * (1 << (attempt - 1)));
+            await Task.Delay(delay, ct).ConfigureAwait(false);
+        }
+    }
+
+    async ValueTask StageSchemaAsync(
+        CassieConnection connection,
+        CassieTransaction transaction,
+        string key,
+        VersionRow row,
+        CancellationToken ct
+    )
+    {
         var owner = _database.CheckpointTable + ":" + key;
 
         // The durable receipt changes in the same transaction as the DDL. A replacement owner either
@@ -370,8 +403,6 @@ public abstract partial class CassieProjectionStore
             await using var verify = Command(connection, transaction, $"SELECT 1 FROM {table} WHERE 1 = 0");
             _ = await verify.ExecuteScalarAsync(ct).ConfigureAwait(false);
         }
-
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
     }
 
     InvalidOperationException IncompleteHistory() =>
