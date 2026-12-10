@@ -7,7 +7,7 @@ For application changes, start with the business rule and follow the
 ## Build, test, and lint
 
 Portia targets .NET 11 and uses the `Microsoft.Testing.Platform` runner. `global.json` requires
-11.0.100 and rolls forward within the .NET 11 feature band. Run commands from the repository root.
+11.0.101 and rolls forward within the .NET 11 feature band. Run commands from the repository root.
 
 ```sh
 dotnet restore Portia.slnx

@@ -51,7 +51,7 @@ revision, fixture, and scenario. Do not load baseline and candidate into the sam
 caches and assembly identity would contaminate the comparison. Run both binaries through the same
 harness and fixture revision, with the same SDK, Roslyn, framework references, and options.
 
-The current repository pins SDK 11.0.100, Roslyn packages 5.12.0, and BenchmarkDotNet 0.15.8.
+The current repository pins SDK 11.0.101, Roslyn packages 5.12.0, and BenchmarkDotNet 0.15.8.
 Record the actual loaded DLL hashes as well as these declared versions. Package Roslyn and SDK
 compiler Roslyn are different hosts; report their results separately. Begin with a directly
 launched worker for Roslyn operations. BenchmarkDotNet can support later steady helper benchmarks

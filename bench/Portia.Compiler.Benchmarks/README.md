@@ -12,7 +12,7 @@ dotnet bench/Portia.Compiler.Benchmarks/bin/Release/net11.0/Portia.Compiler.Benc
 dotnet bench/Portia.Compiler.Benchmarks/bin/Release/net11.0/Portia.Compiler.Benchmarks.dll verify --size small
 ```
 
-Verification covers seven Portia generators, seven analyzers and two code-fix providers.
+Verification covers eight Portia generators, seven analyzers and one code-fix provider.
 The manifest includes representative application requests, generator edits and isolated generators, analyzer compilation
 and document requests, nine code-fix actions with six stages each, and eight project Fix All cases.
 The newer contract metadata path has a description edit and a `PORTIA031` activation control.
@@ -131,7 +131,7 @@ dotnet artifacts/compiler/candidate/Portia.Compiler.Benchmarks.dll compare \
   --output artifacts/compiler/comparison
 ```
 
-The default JSON generator comes from the explicitly pinned .NET 11.0.0 reference pack alongside
+The default JSON generator comes from the explicitly pinned .NET 11.0.1 reference pack alongside
 the runtime installation. Set `PORTIA_JSON_GENERATOR` to an explicit DLL path for another approved
 reference pack. Every worker records its actual hash, Roslyn/runtime/OS/architecture, component
 DLL hashes, a fingerprint of the harness IL, reference hash and fixture hash. Mismatched inputs, unequal outputs and
@@ -142,7 +142,7 @@ The current report protocol is `portia-compiler-benchmarks-4`; prior reports are
 
 Use the same size and worker settings for `generators/all/cold` and `generators/portia-only/cold`,
 or for the matching `body` cases, to inspect the effect of running the pinned System.Text.Json
-generator alongside Portia. The `portia-only` timer covers the seven Portia generators. Its
+generator alongside Portia. The `portia-only` timer covers all eight Portia generators. Its
 verification then enables System.Text.Json, emits the consumer and checks every Portia output
 for identical content. The two modes produce different output sets, so collect separate reports
 and compare only like modes across revisions.

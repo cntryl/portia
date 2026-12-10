@@ -9,9 +9,9 @@
     <ProjectReference Include="../../src/Acme.Accounts.Core/Acme.Accounts.Core.csproj" />
     <PackageReference Include="Cntryl.Portia.Testing" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
     <ProjectReference Include="../../../src/Portia.Testing/Portia.Testing.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
-    <PackageReference Include="Microsoft.Extensions.Configuration" Version="11.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Configuration" Version="11.0.1" />
     <PackageReference Include="Cntryl.Conventions.Testing.Analyzers" Version="$(ConventionsPackageVersion)" PrivateAssets="all" />
     <PackageReference Include="Cntryl.Conventions.Testing.CodeFixes" Version="$(ConventionsPackageVersion)" PrivateAssets="all" />
-    <PackageReference Include="xunit.v3" Version="4.0.3" />
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
   </ItemGroup>
 </Project>
