@@ -70,7 +70,9 @@ even if Cassie resolves the query against the replacement table during the overl
 2. Portia verifies retained source history through the recorded target. It drops just the
    owned tables and runs the schema callback. The table changes and preparation receipt
    commit in one Cassie transaction. If the transaction does not commit, its changes roll
-   back. A retry observes a committed receipt and resumes without resetting the tables again.
+   back. Portia makes up to four preparation attempts when Cassie confirms a serialization
+   rollback at commit. Each attempt runs the schema callback in a fresh fenced transaction.
+   A later pass observes a committed receipt and resumes without resetting the tables again.
 3. The projector replays from the beginning, committing rows, source evidence, and its versioned checkpoint
    in the same transaction. Queries remain unavailable during replay. Once the checkpoint
    reaches the recorded target, Portia opens the model to reads and continues applying new events.

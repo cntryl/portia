@@ -26,6 +26,7 @@
     <ProjectReference Include="../../src/Portia.Fitz/Portia.Fitz.csproj"/>
     <ProjectReference Include="../../src/Portia.OpenTelemetry/Portia.OpenTelemetry.csproj"/>
     <ProjectReference Include="../../src/Portia.Testing/Portia.Testing.csproj"/>
+    <ProjectReference Include="../../src/Portia.Testing.Cassie/Portia.Testing.Cassie.csproj"/>
     <ProjectReference Include="../../src/Portia.Generators/Portia.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
   </ItemGroup>
 </Project>
