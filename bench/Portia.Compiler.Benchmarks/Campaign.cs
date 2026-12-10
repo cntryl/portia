@@ -320,7 +320,7 @@ static partial class Campaign
         {
             try
             {
-                comparisons = Compare(results);
+                comparisons = Compare(results, calibration);
 
                 if (firstLoad)
                 {
@@ -368,7 +368,7 @@ static partial class Campaign
                     p95Milliseconds =
                         Quantile(group.SelectMany(result => result.Report!.Samples.Select(row => row.Milliseconds)),
                             .95),
-                    p95IsDiagnosticOnly = comparisons.Any(comparison => comparison.Metric == "p95-ms" && comparison.Result == "insufficient-processes-or-samples")
+                    p95IsDiagnosticOnly = P95IsDiagnosticOnly(group.Key.Case, complete, comparisons)
                 }).ToArray(),
             raw = Path.GetFileName(path + ".jsonl")
         };
@@ -423,14 +423,14 @@ static partial class Campaign
             && row.Lower >= -row.Allowance && row.Upper <= row.Allowance);
     }
 
-    public static Comparison[] Compare(IReadOnlyList<WorkerResult> results)
+    public static Comparison[] Compare(IReadOnlyList<WorkerResult> results, bool calibration = false)
     {
         var comparisons = new List<Comparison>();
 
         foreach (var group in results.GroupBy(result =>
                      result.Report?.Case ?? throw new InvalidOperationException("Cannot compare failed workers.")))
         {
-            ValidateManifests(group);
+            ValidateManifests(group, calibration);
             var blocks = group.GroupBy(result => result.Pair).Select(pair =>
             {
                 var baseline = pair.Single(item => item.Side == "baseline").Report!;

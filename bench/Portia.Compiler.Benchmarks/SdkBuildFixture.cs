@@ -15,7 +15,7 @@ sealed record SdkFixtureProfile(string Name, int CoreProjects, int Adapters, int
 }
 
 sealed record SdkBuildFixture(string Directory, string[] Projects, int Features, int CoreSources, string EditPath,
-    string EditAssembly, string OriginalSource, string EditedSource, bool ExpectGeneratedSources)
+    string EditProject, string EditAssembly, string OriginalSource, string EditedSource, bool ExpectGeneratedSources)
 {
     public const string OriginalBody = "context.Request.Quantity > 0";
     public const string EditedBody = "context.Request.Quantity > 1";
@@ -145,8 +145,8 @@ sealed record SdkBuildFixture(string Directory, string[] Projects, int Features,
                 .Save(Path.Combine(directory, SolutionFile));
             var firstAssembly = Path.Combine(directory, editedProject, "obj", "Release", "net11.0", editedProject + ".dll");
             var original = File.ReadAllText(path);
-            return new SdkBuildFixture(directory, [.. builder.Projects], profile.Features, sources, path, firstAssembly,
-                original, original.Replace(oldText, newText, StringComparison.Ordinal), expectGenerated);
+            return new SdkBuildFixture(directory, [.. builder.Projects], profile.Features, sources, path, editedProject,
+                firstAssembly, original, original.Replace(oldText, newText, StringComparison.Ordinal), expectGenerated);
         }
     }
 

@@ -50,7 +50,9 @@ dotnet bench/Portia.Compiler.Benchmarks/bin/Release/net11.0/Portia.Compiler.Benc
 ```
 
 The workload restores once and verifies the installed Portia package hashes against the local
-feed. Each sample measures three Release builds with the same SDK settings. The clean build
+feed. An untimed build checks that the packed structure analyzer reports PORTIA204 for an
+unattached aggregate helper. The probe source is removed before sampling. Each sample measures
+three Release builds with the same SDK settings. The clean build
 compiles every project. The unchanged build skips Csc across the graph. The body-only edit
 recompiles the edited handler and preserves the generated sources. The workload fails on
 warnings, compile errors, unexpected compiler calls, or a change in generated output.
@@ -99,7 +101,8 @@ dotnet bench/Portia.Compiler.Benchmarks/bin/Release/net11.0/Portia.Compiler.Benc
   --output artifacts/compiler/calibration
 ```
 
-Calibration requires at least ten process pairs and 100 operations per side. Both confidence bounds
+Calibration requires matching compiler tooling on both sides, at least ten process pairs and
+100 operations per side. Both confidence bounds
 must lie within the declared positive/negative margin for median, P95 and allocations. An apparent
 speedup from drift also fails A/A. Warmup uses independent compilations of the measured size. A
 calibration verdict applies to its case, dimensions and recorded host; it does not qualify the full

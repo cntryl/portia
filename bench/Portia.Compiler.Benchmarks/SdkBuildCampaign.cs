@@ -47,6 +47,7 @@ static partial class SdkBuildCampaign
             ["restore", fixture.Solution, "--configfile", config, "--packages", Path.Combine(directory, "packages"),
                 "--use-lock-file", "--disable-build-servers", "--nologo", "-warnaserror"], ct).ConfigureAwait(false);
         var packages = PackageIdentities(fixture, packageDirectory, version);
+        await VerifyOwnershipAsync(fixture, directory, ct).ConfigureAwait(false);
         var runs = new List<SdkBuildSample>();
 
         for (var sample = 1; sample <= samples; sample++)
@@ -95,9 +96,6 @@ static partial class SdkBuildCampaign
             Samples = runs,
             CompilerTimings = reportCompilerTimings ? "compiler-timings.txt" : null
         };
-        var path = Path.Combine(directory, "sdk-build.json");
-        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(report, ReportJson),
-            ct).ConfigureAwait(false);
 
         if (reportCompilerTimings)
         {
@@ -116,7 +114,35 @@ static partial class SdkBuildCampaign
             await File.WriteAllLinesAsync(Path.Combine(directory, "compiler-timings.txt"), lines, ct).ConfigureAwait(false);
         }
 
+        var path = Path.Combine(directory, "sdk-build.json");
+        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(report, ReportJson), ct).ConfigureAwait(false);
         return path;
+    }
+
+    static async Task VerifyOwnershipAsync(SdkBuildFixture fixture, string directory, CancellationToken ct)
+    {
+        // Compile an unattached helper on the same SDK path as the workload. A clean build can
+        // succeed when analyzer execution or project structure options are missing.
+        var feature = Path.GetDirectoryName(Path.GetDirectoryName(fixture.EditPath))!;
+        var file = Path.Combine(feature, "Aggregates", "PortiaOwnershipProbe.cs");
+        var project = Path.Combine(fixture.EditProject, fixture.EditProject + ".csproj");
+        var space = fixture.EditProject + ".Features." + Path.GetFileName(feature) + ".Aggregates";
+
+        try
+        {
+            await File.WriteAllTextAsync(file, $"namespace {space};\ninternal sealed class PortiaOwnershipProbe;\n", ct)
+                .ConfigureAwait(false);
+            var (_, log) = await RunLoggedAsync(directory, fixture.Directory, "ownership-probe",
+                ["build", project, .. BuildSettings, "--verbosity", "minimal", "-p:WarningsNotAsErrors=PORTIA204"], ct)
+                .ConfigureAwait(false);
+
+            if (!OwnershipProbeWarning().IsMatch(log))
+                throw new InvalidOperationException("The packed structure analyzer did not report PORTIA204 for the ownership probe.");
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 
     static string WriteNuGetConfig(string root, string packages, string directory)
@@ -233,6 +259,9 @@ static partial class SdkBuildCampaign
 
     [GeneratedRegex(@"^[ \t]+\d+\s+ms\s+Csc\s+(\d+)\s+calls?\s*$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex CscCalls();
+
+    [GeneratedRegex(@"PortiaOwnershipProbe\.cs\([^\r\n]*\): warning PORTIA204:", RegexOptions.CultureInvariant)]
+    private static partial Regex OwnershipProbeWarning();
 
     sealed record SdkPackage(string Identity, string Sha512);
     sealed record SdkBuildSample(int Sample, string Condition, double Milliseconds, int CompilerCalls, int GeneratedFiles,
