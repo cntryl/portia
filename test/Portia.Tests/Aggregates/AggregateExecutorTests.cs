@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Security.Claims;
+
 namespace Cntryl.Portia;
 
 /// <summary>
@@ -152,26 +155,81 @@ public sealed class AggregateExecutorTests
         Assert.Equal(11, result.Value);
     }
 
-    /// <summary>Saved events are attributed to the explicitly supplied execution context.</summary>
+    /// <summary>Apply, append and replay observe the same execution attribution and occurrence time.</summary>
     [Fact]
     public async Task ShouldAttributeSavedEventsGivenExplicitContext()
     {
         // Arrange
+        var ct = TestContext.Current.CancellationToken;
         var store = new RecordingEventStore();
-        var executor = Executor(store);
-        var context = Context();
+        var clock = new ManualTestClock();
+        await using var app = new ApplicationFixture(builder =>
+        {
+            builder.Services.AddSingleton<IEventStore>(store);
+            builder.Services.AddSingleton<TimeProvider>(clock);
+        });
+        var executor = app.Services.GetRequiredService<IAggregateExecutor>();
+        var reader = app.Services.GetRequiredService<IAggregateReader>();
+        var context = new RequestDispatchContext(new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, "reviewer", ClaimValueTypes.String, "accounts")], "test")));
+        var aggregate = new MetadataAggregate(Uuid.CreateVersion4());
+        using var trace = new Activity("request").SetIdFormat(ActivityIdFormat.W3C).Start();
+        trace.TraceStateString = "portia=test";
 
         // Act
-        _ = await executor.ExecuteAsync(new TestAggregate(Uuid.CreateVersion4()), aggregate =>
+        var result = await executor.ExecuteAsync(aggregate, current =>
         {
-            aggregate.ChangeValue(1);
+            using var child = new Activity("domain-operation").Start();
+            current.ChangeValue();
             return AggregateOutcome.Commit(Result.Success);
-        }, context, TestContext.Current.CancellationToken);
+        }, context, ct);
+        var restored = await reader.HydrateAsync(new MetadataAggregate(aggregate.Id), ct);
 
         // Assert
+        Assert.True(result.IsSuccess);
         var metadata = Assert.Single(store.Appended).Metadata;
+        Assert.Equal(metadata, aggregate.Applied);
+        Assert.Equal(metadata, restored.Applied);
+        Assert.Equal(ActorAttribution.FromPrincipal(context.Actor), metadata.Actor);
         Assert.Equal(context.ExecutionId, metadata.ExecutionId);
         Assert.Equal(context.CorrelationId, metadata.CorrelationId);
+        Assert.Equal(context.CauseId, metadata.CausationId);
+        Assert.Equal(DateTimeOffset.UnixEpoch, metadata.OccurredOn);
+        Assert.Equal(TimeSpan.Zero, metadata.OccurredOn.Offset);
+        Assert.Equal(trace.Id, metadata.TraceParent);
+        Assert.Equal(trace.TraceStateString, metadata.TraceState);
+    }
+
+    /// <summary>Independent aggregates retain their own context even when both operations are active.</summary>
+    [Fact]
+    public async Task ShouldIsolateAttributionGivenConcurrentExecutions()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var executor = Executor(new InMemoryEventStore());
+        var first = new MetadataAggregate(Uuid.CreateVersion4());
+        var second = new MetadataAggregate(Uuid.CreateVersion4());
+        var firstContext = Context();
+        var secondContext = Context();
+        using var rendezvous = new Barrier(2);
+
+        // Act
+        var outcomes = await Task.WhenAll(RunAsync(first, firstContext), RunAsync(second, secondContext));
+
+        // Assert
+        Assert.All(outcomes, result => Assert.True(result.IsSuccess));
+        Assert.Equal(firstContext.ExecutionId, first.Applied?.ExecutionId);
+        Assert.Equal(secondContext.ExecutionId, second.Applied?.ExecutionId);
+
+        Task<Result> RunAsync(MetadataAggregate aggregate, IExecutionContext context) => Task.Run(async () =>
+            await executor.ExecuteAsync(aggregate, current =>
+            {
+                if (!rendezvous.SignalAndWait(TimeSpan.FromSeconds(10), ct))
+                    throw new TimeoutException("Concurrent aggregate operation did not arrive.");
+
+                current.ChangeValue();
+                return AggregateOutcome.Commit(Result.Success);
+            }, context, ct), ct);
     }
 
     /// <summary>An exception from the operation propagates and nothing is saved.</summary>
@@ -204,19 +262,24 @@ public sealed class AggregateExecutorTests
     {
         // Arrange
         var store = new RecordingEventStore { Conflict = true };
+        var executor = Executor(store);
+        var aggregate = new MetadataAggregate(Uuid.CreateVersion4());
+        var context = Context();
 
         // Act
-        var executor = Executor(store);
+        var error = await Record.ExceptionAsync(() => executor.ExecuteAsync(
+            aggregate, current =>
+            {
+                current.ChangeValue();
+                return AggregateOutcome.Commit(Result.Success);
+            }, context, TestContext.Current.CancellationToken).AsTask());
 
         // Assert
-        _ = await Assert.ThrowsAsync<EventStreamConcurrencyException>(() => executor.ExecuteAsync(
-            new TestAggregate(Uuid.CreateVersion4()), aggregate =>
-            {
-                aggregate.ChangeValue(1);
-                return AggregateOutcome.Commit(Result.Success);
-            }, Context(), TestContext.Current.CancellationToken).AsTask());
-
+        Assert.IsType<EventStreamConcurrencyException>(error);
         Assert.Equal(1, store.Appends);
+        Assert.Equal(0UL, aggregate.CommittedStreamPosition);
+        Assert.Equal(context.ExecutionId, aggregate.Applied?.ExecutionId);
+        Assert.Equal(aggregate.Applied, Assert.Single(aggregate.UncommittedEvents).Metadata);
     }
 
     /// <summary>An operation returning an uninitialized outcome is rejected before anything is written.</summary>
@@ -565,6 +628,16 @@ public sealed class AggregateExecutorTests
             Appends = 0;
             Appended.Clear();
         }
+    }
+
+    sealed class MetadataAggregate : Aggregate
+    {
+        public MetadataAggregate(Uuid id) : base(id, new EventStreamAddress("test", "aggregates", id.ToString())) =>
+            On<ValueChanged>(ev => Applied = ev.Metadata);
+
+        public DomainEventMetadata? Applied { get; private set; }
+
+        public void ChangeValue() => RaiseEvent(new ValueChanged(1));
     }
 
     sealed class HalfApplyingAggregate : Aggregate

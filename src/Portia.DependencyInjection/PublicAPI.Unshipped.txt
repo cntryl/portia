@@ -12,3 +12,4 @@ Cntryl.Portia.PortiaBuilder.AddProjector<TProjector, TWritePort>(Cntryl.Portia.C
 *REMOVED*Cntryl.Portia.PortiaBuilder.AddProjectionStore<TPort, TStore>(string! name) -> Cntryl.Portia.PortiaBuilder!
 *REMOVED*Cntryl.Portia.PortiaBuilder.AddProjectionStore<TPort, TStore>(string! name, object! storeKey) -> Cntryl.Portia.PortiaBuilder!
 *REMOVED*Cntryl.Portia.PortiaBuilder.AddProjector<TProjector>(string! name, Cntryl.Portia.EventStreamPattern! source, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.AddRequestGroup<TGroup>() -> Cntryl.Portia.PortiaBuilder!

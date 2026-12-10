@@ -3,8 +3,12 @@ namespace Cntryl.Portia;
 /// <summary>Executes one operation against one hydrated aggregate and carries out its commit-or-discard decision.</summary>
 /// <param name="reader">Hydrates the aggregate.</param>
 /// <param name="writer">Commits what the operation produced.</param>
-public sealed class AggregateExecutor(IAggregateReader reader, IAggregateWriter writer) : IAggregateExecutor
+/// <param name="timeProvider">The clock for default event occurrence times.</param>
+public sealed class AggregateExecutor(IAggregateReader reader, IAggregateWriter writer, TimeProvider? timeProvider = null)
+    : IAggregateExecutor
 {
+    readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
+
     /// <inheritdoc />
     public async ValueTask<Result> ExecuteAsync<TAggregate>(
         TAggregate aggregate,
@@ -17,6 +21,8 @@ public sealed class AggregateExecutor(IAggregateReader reader, IAggregateWriter 
         ArgumentNullException.ThrowIfNull(aggregate);
         ArgumentNullException.ThrowIfNull(operation);
         ArgumentNullException.ThrowIfNull(context);
+        ct.ThrowIfCancellationRequested();
+        using var execution = aggregate.BeginExecution(context, _clock);
         var hydrated = await reader.HydrateAsync(aggregate, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         var outcome = Invoke(hydrated, operation);
@@ -36,6 +42,8 @@ public sealed class AggregateExecutor(IAggregateReader reader, IAggregateWriter 
         ArgumentNullException.ThrowIfNull(aggregate);
         ArgumentNullException.ThrowIfNull(operation);
         ArgumentNullException.ThrowIfNull(context);
+        ct.ThrowIfCancellationRequested();
+        using var execution = aggregate.BeginExecution(context, _clock);
         var hydrated = await reader.HydrateAsync(aggregate, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         var outcome = Invoke(hydrated, operation);

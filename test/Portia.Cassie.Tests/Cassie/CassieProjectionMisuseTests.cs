@@ -237,6 +237,30 @@ public sealed partial class CassieProjectionMisuseTests
         Assert.Contains("schema version 2", Assert.IsType<ArgumentException>(error).Message, StringComparison.Ordinal);
     }
 
+    /// <summary>Dependency declarations are validated before connecting to Cassie.</summary>
+    [Fact]
+    public async Task ShouldRejectJoinGivenIncompatibleDependencies()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var source = new CassieDataSource(UnreachableServer);
+        using var first = new CassieProjectionDatabase(source);
+        using var second = new CassieProjectionDatabase(source);
+        await using var primary = new DeclaredRepository(first, DeclaredIdentity);
+        await using var foreign = new DeclaredRepository(second, DeclaredIdentity);
+        await using var unversioned = new ProbeRepository(first, "Probe");
+
+        // Act
+        var wrongDatabase = await Record.ExceptionAsync(() => primary.JoinAsync([foreign], ct).AsTask());
+        var missingVersion = await Record.ExceptionAsync(() => primary.JoinAsync([unversioned], ct).AsTask());
+        var nullMember = await Record.ExceptionAsync(() => primary.JoinAsync([null!], ct).AsTask());
+
+        // Assert
+        Assert.Equal("dependsOn", Assert.IsType<ArgumentException>(wrongDatabase).ParamName);
+        Assert.Equal("dependsOn", Assert.IsType<ArgumentException>(missingVersion).ParamName);
+        Assert.Equal("dependsOn", Assert.IsType<ArgumentException>(nullMember).ParamName);
+    }
+
     /// <summary>Rejects competing authentication settings before any services are registered.</summary>
     [Fact]
     public void ShouldRejectFixedPasswordGivenProviderWhenRegisteringCassie()
@@ -309,7 +333,11 @@ public sealed partial class CassieProjectionMisuseTests
     static readonly CheckpointIdentity DeclaredIdentity = CheckpointIdentity.ForVersion("declared", Identity.Pattern, 2);
 
     internal sealed class DeclaredRepository(CassieProjectionDatabase database, CheckpointIdentity identity)
-        : CassieProjectionStore(database, identity, 2, ["declared"], static (_, _) => ValueTask.CompletedTask);
+        : CassieProjectionStore(database, identity, 2, ["declared"], static (_, _) => ValueTask.CompletedTask)
+    {
+        public ValueTask<Result<int>> JoinAsync(IReadOnlyCollection<CassieProjectionStore> dependsOn, CancellationToken ct) =>
+            ReadVersionedAsync(static (_, _) => ValueTask.FromResult(1), dependsOn, ct);
+    }
 
     internal sealed class TypedProbeProjector(CassieProjectionStore repository)
         : IProjectorHandler<ValueChanged>

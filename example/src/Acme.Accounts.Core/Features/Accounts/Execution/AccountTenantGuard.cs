@@ -1,6 +1,7 @@
 namespace Acme.Accounts.Core.Features.Accounts.Execution;
 
 /// <summary>Rejects requests for tenants the configured account projector does not serve.</summary>
+[RequestGroupMember<AccountsPortiaExtensions.AccountRequests>(RequestComponentRole.Guard)]
 public sealed class AccountTenantGuard(IAccountTenantScope tenants)
     : IRequestGuard<IAccountRequest>
 {

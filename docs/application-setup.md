@@ -103,14 +103,25 @@ membership that must run before permission and resource access checks. Applicabl
 guards must all succeed before the handler runs. Register behaviors with
 `AddRequestPipelineBehavior<TBehavior>(order)`; lower orders wrap higher orders.
 
+When a feature always enables a set of roles together, nest a marker class in its `PortiaExtensions` and
+annotate each member with `[RequestGroupMember<Marker>(RequestComponentRole.Handler)]` or its
+`Authorizer`, `Guard`, or `Behavior` role. Use `Stage` for an authorizer to override `ResourceAccess`
+and `Order` for a behavior to override zero. Activate the marker with `AddRequestGroup<Marker>()`
+in the feature's `PortiaExtensions` method. Adding a member then requires changing only the feature
+source. Accounts selects its balance directory separately because only hosts with its read port can
+serve it. Individual component registrations can be combined with group selection.
+[Accounts composition](../example/src/Acme.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs)
+
 The compiler reports invalid concrete role selections and permission tokens it can see.
-Registration rejects missing generated metadata, invalid permission declarations, and conflicting
-handlers or authorizer stages. Identical selections compose idempotently. The generated metadata
-supplies typed dispatch, scoped activation, and permission expressions.
+Portia validates the whole group before adding its services, including conflicting handlers,
+authorizer stages, and behavior orders. Identical selections compose once. The generated metadata
+supplies typed dispatch, scoped activation, and permission expressions. HTTP mappings, MCP tools,
+and Fitz listener configuration still belong in the host's transport setup.
 
 In a trimmed or NativeAOT host, an assembly's module initializer retains its generated request
 components and their public constructors. That lets the host select roles through generic helpers
-and method groups. The host still registers only the roles it selects.
+and method groups. A group marker resolves its generated members from the declaring assembly with
+no assembly scan, including in a NativeAOT consumer.
 
 Two Release `osx-arm64` publishes of `Portia.AspNetCore.NativeAotConsumer` with .NET SDK 11.0.100
 both passed the smoke. Adding 37 unregistered handlers of the existing `SmokeExternalRequest` to

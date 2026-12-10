@@ -1,3 +1,4 @@
+using System.Net.NetworkInformation;
 using Cntryl.Cassie.Connection;
 using AccountProjector = Cntryl.Portia.CassieAccountFixtures.AccountProjector;
 using AccountRepository = Cntryl.Portia.CassieAccountFixtures.AccountRepository;
@@ -17,6 +18,58 @@ public sealed class CassieTestFixtureIntegrationTests(CassieTestFixture cassie)
         "CREATE PROPERTY GRAPH people_graph VERTEX TABLES (people AS person KEY (id) LABEL person PROPERTIES (id)) " +
         "EDGE TABLES (links AS link KEY (id) SOURCE KEY (source_id) REFERENCES person (id) " +
         "DESTINATION KEY (target_id) REFERENCES person (id) LABEL knows PROPERTIES (id))";
+
+    /// <summary>Disposable databases release their sessions even in a suite larger than the server's session limit.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldRecoverSessionCapacityGivenRepeatedDatabaseDisposal(bool composeApplication)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = new TestResources();
+        await cassie.AddServerAsync(server, ct: ct);
+        var connectionString = server.Settings["ConnectionStrings:Cassie"];
+        var port = new CassieConnectionStringBuilder(connectionString).Port;
+        await using var attached = new CassieTestFixture(TimeSpan.FromSeconds(30), connectionString);
+        await using var sibling = await attached.CreateDatabaseAsync(ConfigureSchema, ct: ct);
+        await using var siblingSource = new CassieDataSource(sibling.ConnectionString);
+        await using var siblingConnection = await siblingSource.OpenConnectionAsync(ct);
+        await using var siblingCommand = siblingConnection.CreateCommand();
+        siblingCommand.CommandText = "SELECT COUNT(*) FROM orders";
+        await CreateAndDisposeAsync();
+        var baseline = EstablishedSessions(port);
+
+        // Act
+        for (var i = 0; i < 260; i++)
+            await CreateAndDisposeAsync();
+
+        // Assert
+        Assert.Equal(baseline, EstablishedSessions(port));
+        Assert.Equal(0L, await siblingCommand.ExecuteScalarAsync(ct));
+
+        async Task CreateAndDisposeAsync()
+        {
+            if (composeApplication)
+            {
+                await using var database = await attached.CreateDatabaseAsync(builder =>
+                {
+                    ConfigureSchema(builder);
+                    builder.Services.AddSingleton<TimeProvider>(new DatabaseClock());
+                }, ct: ct);
+                return;
+            }
+
+            await using var resources = new TestResources();
+            await attached.AddDatabaseAsync(resources, ct);
+            await ExecuteAsync(resources.Settings["ConnectionStrings:Cassie"], "SELECT 1", ct);
+        }
+    }
+
+    static int EstablishedSessions(int port) => IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections()
+        .Count(connection => connection.RemoteEndPoint.Port == port && connection.State == TcpState.Established);
+
+    sealed class DatabaseClock : TimeProvider;
 
     /// <summary>Rows written in one test database are not visible in another.</summary>
     [Fact]

@@ -55,23 +55,48 @@ public abstract partial class CassieProjectionStore
     /// <param name="query">A read-only operation that materializes its result before returning.</param>
     /// <param name="ct">Cancels the query or its readiness checks.</param>
     /// <returns>The query result, or a retryable unavailable result if a rebuild overlaps the read.</returns>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0027", Justification = "The join overload requires an explicit dependency collection and cancellation token.")]
     protected ValueTask<Result<T>> ReadVersionedAsync<T>(
         Func<CassieProjectionReadSession, CancellationToken, ValueTask<T>> query,
         CancellationToken ct = default
+    ) => ReadVersionedAsync(query, [], ct);
+
+    /// <summary>Reads a fully materialized value while all selected projection versions are available.</summary>
+    /// <typeparam name="T">The materialized query result.</typeparam>
+    /// <param name="query">A read-only operation that materializes its result before returning.</param>
+    /// <param name="dependsOn">Other bound versioned stores read by the query, sharing this store's database.</param>
+    /// <param name="ct">Cancels the query or its readiness checks.</param>
+    /// <returns>The query result, or retryable unavailability if any selected version is unavailable.</returns>
+    protected ValueTask<Result<T>> ReadVersionedAsync<T>(
+        Func<CassieProjectionReadSession, CancellationToken, ValueTask<T>> query,
+        IReadOnlyCollection<CassieProjectionStore> dependsOn,
+        CancellationToken ct
     )
     {
         ArgumentNullException.ThrowIfNull(query);
+        ArgumentNullException.ThrowIfNull(dependsOn);
         return ReadVersionedResultAsync<T>(async (read, token) =>
-            Result<T>.Success(await query(read, token).ConfigureAwait(false)), ct);
+            Result<T>.Success(await query(read, token).ConfigureAwait(false)), ct, dependsOn);
     }
 
     async ValueTask<Result<T>> ReadVersionedResultAsync<T>(
         Func<CassieProjectionReadSession, CancellationToken, ValueTask<Result<T>>> query,
-        CancellationToken ct
+        CancellationToken ct,
+        IReadOnlyCollection<CassieProjectionStore>? dependsOn = null
     )
     {
         var identity = VersionedIdentity;
-        var key = GetProjectionKey(new CheckpointIdentity(_componentName, identity.Pattern));
+        var expected = new Dictionary<string, (long Version, string Binding)>(StringComparer.Ordinal);
+        AddDependency(this);
+
+        if (dependsOn is not null)
+        {
+            foreach (var store in dependsOn)
+                AddDependency(store);
+        }
+
+        var keys = expected.Keys.ToArray();
+        var parameters = string.Join(", ", Enumerable.Range(0, keys.Length).Select(static index => $"@key{index}"));
         await _database.InitializeVersionsAsync(ct).ConfigureAwait(false);
         await using var read = await OpenReadCoreAsync(ct).ConfigureAwait(false);
 
@@ -100,11 +125,44 @@ public abstract partial class CassieProjectionStore
         async ValueTask<bool> IsReadyAsync()
         {
             await using var command = read.CreateCommand(
-                $"SELECT binding FROM {_database.VersionTable} WHERE identity = @identity "
-                + "AND requested = @version AND active = @version AND prepared = @version");
-            _ = command.Parameters.Add(new CassieParameter { ParameterName = "identity", Value = key });
-            _ = command.Parameters.Add(new CassieParameter { ParameterName = "version", Value = _version!.Value });
-            return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is string binding && binding == _binding;
+                $"SELECT identity, requested, prepared, active, binding FROM {_database.VersionTable} WHERE identity IN ({parameters})");
+
+            for (var index = 0; index < keys.Length; index++)
+                _ = command.Parameters.Add(new CassieParameter { ParameterName = $"key{index}", Value = keys[index] });
+
+            await using var rows = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            var ready = 0;
+
+            while (await rows.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var (version, binding) = expected[rows.GetString(0)];
+
+                if (rows.GetInt64(1) != version || rows.GetInt64(2) != version || rows.GetInt64(3) != version ||
+                    rows.GetString(4) != binding)
+                {
+                    return false;
+                }
+
+                ready++;
+            }
+
+            return ready == keys.Length;
+        }
+
+        void AddDependency(CassieProjectionStore store)
+        {
+            if (store is null || !ReferenceEquals(store._database, _database) ||
+                store._boundProjection is not { } bound || store._version is not { } version)
+            {
+                throw new ArgumentException("Dependencies must be bound versioned stores sharing this projection database.", nameof(dependsOn));
+            }
+
+            ObjectDisposedException.ThrowIf(store._disposed, store);
+            var key = store.GetProjectionKey(new CheckpointIdentity(bound.ComponentName, bound.Pattern));
+            var requirement = (version, store._binding);
+
+            if (!expected.TryAdd(key, requirement) && expected[key] != requirement)
+                throw new ArgumentException($"Conflicting version or binding for projection '{bound.ComponentName}'.", nameof(dependsOn));
         }
 
         Result<T> Unavailable() => Result<T>.Failure(RequestError.Unavailable(

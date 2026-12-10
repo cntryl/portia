@@ -13,7 +13,7 @@ public interface IAggregateExecutor
     /// <typeparam name="TAggregate">The concrete aggregate type.</typeparam>
     /// <param name="aggregate">The caller-constructed aggregate.</param>
     /// <param name="operation">Invokes aggregate methods and returns the result and disposition.</param>
-    /// <param name="context">The execution that attributes committed records.</param>
+    /// <param name="context">The execution that attributes newly raised and committed records.</param>
     /// <param name="ct">A token that can cancel hydration or the commit.</param>
     /// <returns>The operation's result.</returns>
     /// <exception cref="EventStreamConcurrencyException">
@@ -33,7 +33,7 @@ public interface IAggregateExecutor
     /// <typeparam name="TOut">The type of the value on success.</typeparam>
     /// <param name="aggregate">The caller-constructed aggregate.</param>
     /// <param name="operation">Invokes aggregate methods and returns the result and disposition.</param>
-    /// <param name="context">The execution that attributes committed records.</param>
+    /// <param name="context">The execution that attributes newly raised and committed records.</param>
     /// <param name="ct">A token that can cancel hydration or the commit.</param>
     /// <returns>The operation's result.</returns>
     /// <exception cref="EventStreamConcurrencyException">

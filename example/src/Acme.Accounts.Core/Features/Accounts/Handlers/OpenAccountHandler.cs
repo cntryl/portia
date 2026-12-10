@@ -1,6 +1,7 @@
 namespace Acme.Accounts.Core.Features.Accounts.Handlers;
 
 /// <summary>Opens an account and commits the aggregate's decision.</summary>
+[RequestGroupMember<AccountsPortiaExtensions.AccountRequests>(RequestComponentRole.Handler)]
 public sealed class OpenAccountHandler(IAggregateExecutor aggregates, IAccountOperations operations)
     : IRequestHandler<OpenAccount, PortiaCreateOutcome>
 {

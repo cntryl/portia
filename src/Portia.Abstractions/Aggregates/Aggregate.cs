@@ -9,7 +9,7 @@ namespace Cntryl.Portia;
 /// <param name="stream">The stream that stores the aggregate's event history.</param>
 /// <param name="metadataFactory">
 ///     Creates metadata for newly raised events, or
-///     <see langword="null" /> to use Portia's system clock and UUID source.
+///     <see langword="null" /> to use Portia's UUID source and the execution clock, or the system clock outside execution.
 /// </param>
 public abstract class Aggregate(
     Uuid id,
@@ -24,14 +24,12 @@ public abstract class Aggregate(
     // two questions are the same question at the only moment replay asks it.
     readonly HashSet<Uuid> _issuedEventIds = [];
 
-    readonly IDomainEventMetadataFactory
-        _metadataFactory = metadataFactory ?? SystemDomainEventMetadataFactory.Instance;
-
     readonly List<DomainEvent> _uncommittedAudits = [];
     readonly List<DomainEvent> _uncommittedEvents = [];
     EventStreamAddress? _auditSessionStream;
     bool _discarded;
     int _operation;
+    Execution? _execution;
     EventAttribution? _saveAttribution;
     bool _savePrepared;
 
@@ -61,6 +59,20 @@ public abstract class Aggregate(
     internal IReadOnlyList<DomainEvent> UncommittedEvents => _uncommittedEvents;
 
     internal IReadOnlyList<DomainEvent> UncommittedAudits => _uncommittedAudits;
+
+    internal IDisposable BeginExecution(IExecutionContext context, TimeProvider clock)
+    {
+        var execution = new Execution(this, context, EventAttribution.FromContext(context), clock);
+
+        if (Interlocked.CompareExchange(ref _execution, execution, null) is not null)
+            throw new InvalidOperationException("An execution is already in progress for this aggregate instance.");
+
+        return execution;
+    }
+
+    internal EventAttribution GetSaveAttribution(IExecutionContext context) =>
+        _execution is { } execution && ReferenceEquals(execution.Context, context)
+            ? execution.Attribution : EventAttribution.FromContext(context);
 
     internal void Load(IReadOnlyList<DomainEvent> committedEvents, ulong? streamPosition = null)
     {
@@ -336,8 +348,11 @@ public abstract class Aggregate(
     void AttachMetadata(DomainEvent ev, ulong aggregateVersion, bool isAudit)
     {
         ArgumentNullException.ThrowIfNull(ev);
-        var metadata = _metadataFactory.Create(Id, aggregateVersion)
-                       ?? throw new InvalidOperationException("The event metadata factory returned null.");
+        var execution = _execution;
+        var metadata = metadataFactory is null
+            ? SystemDomainEventMetadataFactory.Create(Id, aggregateVersion, execution?.Clock ?? TimeProvider.System)
+            : metadataFactory.Create(Id, aggregateVersion)
+              ?? throw new InvalidOperationException("The event metadata factory returned null.");
 
         if (metadata.EventId == Uuid.Empty)
         {
@@ -368,9 +383,17 @@ public abstract class Aggregate(
             throw new InvalidOperationException("The event metadata factory returned a non-UTC occurrence time.");
         }
 
-        // Attach first: an event that already carries metadata refuses it, and the ID it was offered
-        // must not be recorded as used.
-        ev.AttachAggregateMetadata(metadata with { IsAudit = isAudit });
+        if (metadata.IsAudit != isAudit)
+            metadata = metadata with { IsAudit = isAudit };
+
+        if (execution is not null)
+        {
+            execution.Attribution.Validate(metadata);
+            metadata = execution.Attribution.ApplyTo(metadata);
+        }
+
+        // An event that already carries metadata refuses it. Reserve the ID only after attachment.
+        ev.AttachAggregateMetadata(metadata);
         _ = _issuedEventIds.Add(metadata.EventId);
     }
 
@@ -406,6 +429,16 @@ public abstract class Aggregate(
         {
             throw new InvalidOperationException($"Event ID '{metadata.EventId}' has already been committed.");
         }
+    }
+
+    sealed class Execution(Aggregate aggregate, IExecutionContext context, EventAttribution attribution, TimeProvider clock)
+        : IDisposable
+    {
+        public IExecutionContext Context { get; } = context;
+        public EventAttribution Attribution { get; } = attribution;
+        public TimeProvider Clock { get; } = clock;
+
+        public void Dispose() => Interlocked.CompareExchange(ref aggregate._execution, null, this);
     }
 
     sealed class Operation(Aggregate aggregate) : IDisposable

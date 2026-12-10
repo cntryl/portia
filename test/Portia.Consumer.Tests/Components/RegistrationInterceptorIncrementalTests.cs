@@ -111,6 +111,68 @@ public sealed class RegistrationInterceptorIncrementalTests
     }
 
     [Fact]
+    public void ShouldPreserveOtherGroupOutputGivenNewMember()
+    {
+        // Arrange
+        const string features = """
+            using Cntryl.Portia;
+            using System.Threading;
+            using System.Threading.Tasks;
+            public sealed class FirstGroup;
+            public sealed class SecondGroup;
+            public sealed record First : IRequest;
+            public sealed record Second : IRequest;
+            [RequestGroupMember<FirstGroup>(RequestComponentRole.Handler)]
+            public sealed class FirstHandler : IRequestHandler<First>
+            {
+                public ValueTask<Result> HandleAsync(IRequestContext<First> context, CancellationToken ct) => default;
+            }
+            [RequestGroupMember<SecondGroup>(RequestComponentRole.Handler)]
+            public sealed class SecondHandler : IRequestHandler<Second>
+            {
+                public ValueTask<Result> HandleAsync(IRequestContext<Second> context, CancellationToken ct) => default;
+            }
+            """;
+        const string additional = """
+            using Cntryl.Portia;
+            using System.Threading;
+            using System.Threading.Tasks;
+            public sealed record Extra : IRequest;
+            [RequestGroupMember<FirstGroup>(RequestComponentRole.Handler)]
+            public sealed class ExtraHandler : IRequestHandler<Extra>
+            {
+                public ValueTask<Result> HandleAsync(IRequestContext<Extra> context, CancellationToken ct) => default;
+            }
+            """;
+        var ct = TestContext.Current.CancellationToken;
+        var options = new CSharpParseOptions(LanguageVersion.Preview);
+        var compilation = CSharpCompilation.Create("RequestGroupIncremental",
+            [CSharpSyntaxTree.ParseText(features, options, "Features.cs", cancellationToken: ct)],
+            References(), new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var driver = CSharpGeneratorDriver.Create([new RegistrationCallInterceptorGenerator().AsSourceGenerator()],
+            parseOptions: options, driverOptions: new GeneratorDriverOptions(default, true)).RunGenerators(compilation, ct);
+        var before = GroupFiles(driver);
+        var edit = CSharpSyntaxTree.ParseText(additional, options, "Extra.cs", cancellationToken: ct);
+
+        // Act
+        var updated = driver.RunGenerators(compilation.AddSyntaxTrees(edit), ct);
+
+        // Assert
+        var after = GroupFiles(updated);
+        Assert.Equal(2, before.Count);
+        Assert.Equal(2, after.Count);
+        var changed = Assert.Single(after, file => before[file.Key] != file.Value);
+        Assert.Contains("ExtraHandler", changed.Value, StringComparison.Ordinal);
+        var tracked = updated.GetRunResult().Results.Single().TrackedSteps["PortiaRequestGroupSources"];
+        Assert.Contains(tracked.SelectMany(step => step.Outputs), output =>
+            output.Reason is IncrementalStepRunReason.Unchanged or IncrementalStepRunReason.Cached);
+
+        static Dictionary<string, string> GroupFiles(GeneratorDriver driver) => driver.GetRunResult().Results.Single()
+            .GeneratedSources.Where(file => file.HintName.StartsWith("PortiaRequestGroup.", StringComparison.Ordinal))
+            .ToDictionary(file => file.HintName, file => file.SourceText.ToString(), StringComparer.Ordinal);
+    }
+
+    [Fact]
     public void ShouldRefreshGeneratedMcpDescriptionGivenDocumentationOnlyEdit()
     {
         // Arrange

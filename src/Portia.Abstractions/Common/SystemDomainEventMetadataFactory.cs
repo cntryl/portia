@@ -1,13 +1,7 @@
 namespace Cntryl.Portia;
 
-sealed class SystemDomainEventMetadataFactory : IDomainEventMetadataFactory
+static class SystemDomainEventMetadataFactory
 {
-    SystemDomainEventMetadataFactory()
-    {
-    }
-
-    public static SystemDomainEventMetadataFactory Instance { get; } = new();
-
-    public DomainEventMetadata Create(Uuid aggregateId, ulong aggregateVersion) =>
-        new(Uuid.CreateVersion4(), aggregateId, aggregateVersion, DateTimeOffset.UtcNow);
+    public static DomainEventMetadata Create(Uuid aggregateId, ulong aggregateVersion, TimeProvider clock) =>
+        new(Uuid.CreateVersion4(), aggregateId, aggregateVersion, clock.GetUtcNow().ToUniversalTime());
 }

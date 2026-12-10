@@ -12,7 +12,7 @@ namespace Cntryl.Portia.Compiler.Benchmarks;
 
 static class CompilerHost
 {
-    public const string ReferencePackVersion = "11.0.0";
+    public const string ReferencePackVersion = "11.0.1";
 
     public static readonly CSharpParseOptions ParseOptions = new CSharpParseOptions(LanguageVersion.Latest)
         .WithFeatures([new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);

@@ -34,7 +34,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 
     static readonly DiagnosticDescriptor InternalRequestRegistration = new("PORTIA214",
         "System request handler is not registered",
-        "System request handler '{0}' is not registered. Register it in the owning feature with AddRequestHandler<{0}> so every host that composes that feature receives the internal command.",
+        "System request handler '{0}' is not registered. Register it in the owning feature with AddRequestHandler<{0}> or activate a request group that declares its handler role.",
         "PortiaStructure", DiagnosticSeverity.Warning, true, customTags: [WellKnownDiagnosticTags.CompilationEnd]);
 
     static readonly DiagnosticDescriptor LayerHosting = new("PORTIA215",
@@ -67,6 +67,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 
             var registrations = new ConcurrentBag<(Location Location, string Feature)>();
             var registeredHandlers = new ConcurrentBag<INamedTypeSymbol>();
+            var registeredGroups = new ConcurrentBag<INamedTypeSymbol>();
             var host = project.Role is "Api" or "Worker" or "Mcp" or "Host";
             var calledTypes = host ? new ConcurrentDictionary<(string Assembly, string Type), byte>() : null;
             var hydrationCalls = project.Role == "Core"
@@ -76,7 +77,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             {
                 AnalyzeDependencies(end, project);
                 ReportRegistrations(end, registrations);
-                ReportInternalRequestRegistrations(end, registeredHandlers);
+                ReportInternalRequestRegistrations(end, registeredHandlers, registeredGroups);
 
                 if (calledTypes is not null)
                     ReportLayerHosting(end, project, calledTypes);
@@ -87,7 +88,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                 hydrationCalls?.Report(end);
             });
             start.RegisterOperationAction(operation =>
-                    AnalyzeInvocation(operation, project, registrations, registeredHandlers, hydrationCalls),
+                    AnalyzeInvocation(operation, project, registrations, registeredHandlers, registeredGroups, hydrationCalls),
                 OperationKind.Invocation);
 
             if (project.Role == "Adapter")
@@ -361,6 +362,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
         ApplicationProject project,
         ConcurrentBag<(Location Location, string Feature)> registrations,
         ConcurrentBag<INamedTypeSymbol> registeredHandlers,
+        ConcurrentBag<INamedTypeSymbol> registeredGroups,
         HydrationCallGraph? hydrationCalls
     )
     {
@@ -382,13 +384,18 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             }
 
             var path = project.RelativePath(invocation.Syntax.SyntaxTree);
-            var feature = FeatureOf(method.TypeArguments.FirstOrDefault())
+            var feature = FeatureNamespace(method.TypeArguments.FirstOrDefault())?.Name
                           ?? (path.Length >= 2 && path[0] == "Features" ? path[1] : "Feature");
 
             if (project.Role == "Adapter" || path.Length != 3 || path[0] != "Features" || path[1] != feature ||
                 path[2] != feature + "PortiaExtensions.cs")
             {
                 registrations.Add((invocation.Syntax.GetLocation(), feature));
+            }
+            else if (method.Name == "AddRequestGroup" && method.TypeArguments[0] is INamedTypeSymbol group &&
+                     SymbolEqualityComparer.Default.Equals(group.ContainingAssembly, context.Compilation.Assembly))
+            {
+                registeredGroups.Add(group);
             }
         }
     }
@@ -486,10 +493,12 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 
     static void ReportInternalRequestRegistrations(
         CompilationAnalysisContext context,
-        ConcurrentBag<INamedTypeSymbol> registeredHandlers
+        ConcurrentBag<INamedTypeSymbol> registeredHandlers,
+        ConcurrentBag<INamedTypeSymbol> registeredGroups
     )
     {
         var registered = new HashSet<ISymbol>(registeredHandlers, SymbolEqualityComparer.Default);
+        var groups = new HashSet<ISymbol>(registeredGroups, SymbolEqualityComparer.Default);
 
         foreach (var handler in context.Compilation.GetSymbolsWithName(_ => true, SymbolFilter.Type)
                      .OfType<INamedTypeSymbol>()
@@ -499,7 +508,8 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                                         && requestType.AllInterfaces.Any(iface =>
                                             SymbolNames.Is(iface, "Cntryl.Portia.ISystemRequest")))))
         {
-            if (!registered.Contains(handler))
+            if (!registered.Contains(handler) && !handler.GetAttributes().Any(attribute =>
+                    RegistrationCallInterceptorGenerator.IsActivatedGroupHandler(handler, attribute, groups, context.CancellationToken)))
             {
                 context.ReportDiagnostic(Diagnostic.Create(InternalRequestRegistration,
                     handler.Locations.FirstOrDefault(), handler.Name));
@@ -532,16 +542,16 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
     static bool IsComponentRegistration(IMethodSymbol method) =>
         SymbolNames.Is(method.ContainingType, "Cntryl.Portia.PortiaBuilder")
         && method.Name is "AddRequestHandler" or "AddProjector" or "AddReactor" or "AddRequestAuthorizer"
-            or "AddRequestGuard" or "AddRequestPipelineBehavior";
+            or "AddRequestGuard" or "AddRequestPipelineBehavior" or "AddRequestGroup";
 
-    static string? FeatureOf(ITypeSymbol? symbol)
+    internal static INamespaceSymbol? FeatureNamespace(ITypeSymbol? symbol)
     {
         for (var space = symbol?.ContainingNamespace;
              space is { IsGlobalNamespace: false };
              space = space.ContainingNamespace)
         {
             if (space.ContainingNamespace.Name == "Features")
-                return space.Name;
+                return space;
         }
 
         return null;

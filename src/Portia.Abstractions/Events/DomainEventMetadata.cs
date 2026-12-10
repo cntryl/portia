@@ -22,7 +22,7 @@ public sealed record DomainEventMetadata(
     Uuid? CausationId = null,
     bool IsAudit = false)
 {
-    /// <summary>Gets the execution that produced this event, when attribution was supplied at save.</summary>
+    /// <summary>Gets the execution that produced this event, when attribution was supplied.</summary>
     public Uuid? ExecutionId { get; init; }
 
     /// <summary>Gets the stable producing actor, without credentials or claims.</summary>

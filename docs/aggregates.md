@@ -50,13 +50,18 @@ aggregates.ExecuteAsync(transaction,
 `AggregateOutcome.Commit(result)` or `AggregateOutcome.Discard(result)` when the recorded
 outcome and the result returned to the caller require different policies.
 
+During `ExecuteAsync`, Portia captures actor, cause, correlation, execution ID, and trace once.
+Each raised fact sees that attribution in `Apply` and on replay. The default metadata factory takes
+the UTC occurrence time from the application's `TimeProvider` when each fact is raised. A constructor
+with only the aggregate's identity is enough for both handler execution and read-only hydration.
+
 The result and the disposition remain independent, so all four combinations are valid: commit a
 successful change, commit a denied operation's audit, discard an idempotent no-op, or discard a
 rejected input. Committing when nothing is pending writes nothing. A commit failure — including an
 optimistic-concurrency conflict — propagates instead of the proposed result, and is never retried.
-After a discard the instance's pending records are cleared; if it had recorded any, its in-memory
-state no longer matches its stream, so Portia refuses further use of that instance. Two durability
-boundaries are two executions. Guards and authorizers take `IAggregateReader`, which hydrates but
+Discard and callback exceptions clear pending records. If the instance had recorded any, Portia
+refuses further use of it. A failed append retains the attributed pending records for reconciliation.
+Two durability boundaries are two executions. Guards and authorizers take `IAggregateReader`, which hydrates but
 cannot persist.
 
 ## Read an aggregate directly

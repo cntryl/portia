@@ -179,7 +179,7 @@ public sealed partial class PortiaBuilder
     {
         ArgumentNullException.ThrowIfNull(registration);
 
-        ValidateHandler(registration);
+        ValidateHandler(registration, _catalog.HandlerRequests);
 
         if (_catalog.HandlerRequests.ContainsKey(registration.RequestType))
             return this;
@@ -191,9 +191,9 @@ public sealed partial class PortiaBuilder
         return this;
     }
 
-    void ValidateHandler(RequestHandlerRegistration registration)
+    static void ValidateHandler(RequestHandlerRegistration registration, Dictionary<Type, Type> handlers)
     {
-        if (_catalog.HandlerRequests.TryGetValue(registration.RequestType, out var owner) &&
+        if (handlers.TryGetValue(registration.RequestType, out var owner) &&
             owner != registration.HandlerType)
         {
             throw new InvalidOperationException($"Request '{registration.RequestType}' has conflicting handlers.");
@@ -212,7 +212,7 @@ public sealed partial class PortiaBuilder
     {
         ArgumentNullException.ThrowIfNull(registration);
 
-        ValidateAuthorizer(registration);
+        ValidateAuthorizer(registration, _catalog.Authorizers);
         var key = (registration.ScopeType, registration.AuthorizerType);
 
         if (_catalog.Authorizers.ContainsKey(key))
@@ -224,12 +224,12 @@ public sealed partial class PortiaBuilder
         return this;
     }
 
-    void ValidateAuthorizer(RequestAuthorizerRegistration registration)
+    static void ValidateAuthorizer(RequestAuthorizerRegistration registration, Dictionary<(Type, Type), AuthorizationStage> authorizers)
     {
         if (!Enum.IsDefined(registration.Stage))
             throw new ArgumentOutOfRangeException(nameof(registration), registration.Stage, "Choose a defined authorization stage.");
 
-        if (_catalog.Authorizers.TryGetValue((registration.ScopeType, registration.AuthorizerType), out var stage) &&
+        if (authorizers.TryGetValue((registration.ScopeType, registration.AuthorizerType), out var stage) &&
             stage != registration.Stage)
         {
             throw new InvalidOperationException($"Authorizer '{registration.AuthorizerType}' has conflicting stages.");
@@ -258,18 +258,18 @@ public sealed partial class PortiaBuilder
         return this;
     }
 
-    void ValidateBehavior(RequestPipelineBehaviorRegistration registration)
+    static void ValidateBehavior(RequestPipelineBehaviorRegistration registration, Dictionary<(Type, Type), int> behaviors)
     {
         var key = (registration.ScopeType, registration.BehaviorType);
 
-        if (_catalog.Behaviors.TryGetValue(key, out var order) && order != registration.Order)
+        if (behaviors.TryGetValue(key, out var order) && order != registration.Order)
             throw new InvalidOperationException($"Pipeline behavior '{registration.BehaviorType}' has conflicting orders.");
     }
 
     internal PortiaBuilder AddGeneratedBehavior(RequestPipelineBehaviorRegistration registration)
     {
         ArgumentNullException.ThrowIfNull(registration);
-        ValidateBehavior(registration);
+        ValidateBehavior(registration, _catalog.Behaviors);
 
         if (_catalog.Behaviors.TryAdd((registration.ScopeType, registration.BehaviorType), registration.Order))
         {
@@ -292,7 +292,7 @@ public sealed partial class PortiaBuilder
     {
         ArgumentNullException.ThrowIfNull(registration);
 
-        ValidateRequest(registration);
+        ValidateRequest(registration, _catalog.Requests);
 
         if (_catalog.Requests.ContainsKey(registration.RequestType))
             return this;
@@ -311,9 +311,9 @@ public sealed partial class PortiaBuilder
         return this;
     }
 
-    void ValidateRequest(RequestTransportRegistration registration)
+    static void ValidateRequest(RequestTransportRegistration registration, Dictionary<Type, RequestTransportRegistration> requests)
     {
-        if (_catalog.Requests.TryGetValue(registration.RequestType, out var existing) &&
+        if (requests.TryGetValue(registration.RequestType, out var existing) &&
             !existing.HasSameContractAs(registration))
         {
             throw registration.ConflictingContract();

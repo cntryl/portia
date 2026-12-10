@@ -59,6 +59,41 @@ public sealed class ApplicationBoundaryAnalyzerTests
         Assert.DoesNotContain(diagnostics, item => item.Id == "PORTIA214");
     }
 
+    [Theory]
+    [InlineData("Features/Orders/OrdersPortiaExtensions.cs", true, true)]
+    [InlineData("Features/Orders/OrdersPortiaExtensions.cs", false, false)]
+    [InlineData("Features/Shipping/ShippingPortiaExtensions.cs", true, false)]
+    public void ShouldRequireOwnedActivationGivenGroupedSystemHandler(string path, bool activate, bool registered)
+    {
+        // Arrange
+        var selection = activate ? "builder.AddRequestGroup<InternalOrders>();" : ";";
+        var source = $$"""
+            using Cntryl.Portia;
+            using System.Threading;
+            using System.Threading.Tasks;
+            namespace Shop.Core.Features.Orders;
+            public sealed class InternalOrders;
+            public sealed record Refresh : IRequest, ISystemRequest;
+            [RequestGroupMember<InternalOrders>(RequestComponentRole.Handler)]
+            public sealed class RefreshHandler : IRequestHandler<Refresh>
+            {
+                public ValueTask<Result> HandleAsync(IRequestContext<Refresh> context, CancellationToken ct) => default;
+            }
+            public static class OrdersPortiaExtensions
+            {
+                public static void Add(PortiaBuilder builder) { {{selection}} }
+            }
+            """;
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core",
+            new ApplicationBoundaryAnalyzer(), [(path, source)]);
+
+        // Assert
+        Assert.Equal(!registered, diagnostics.Any(item => item.Id == "PORTIA214"));
+        Assert.Equal(activate && !registered, diagnostics.Any(item => item.Id == "PORTIA207"));
+    }
+
     [Fact]
     public void ShouldRecognizeApplicationBoundaryGivenQualifiedAssemblyNames()
     {
