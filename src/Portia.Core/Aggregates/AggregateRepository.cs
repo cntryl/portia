@@ -75,8 +75,8 @@ sealed class AggregateRepository(IEventStore store) : IAggregateReader, IAggrega
     )
         where TAggregate : Aggregate
     {
-        var trace = System.Diagnostics.Activity.Current;
-        var attribution = EventAttribution.FromContext(context, trace?.Id, trace?.TraceStateString);
+        ArgumentNullException.ThrowIfNull(aggregate);
+        var attribution = aggregate.GetSaveAttribution(context);
         return SaveCoreAsync(aggregate, attribution, ct);
     }
 
@@ -93,7 +93,6 @@ sealed class AggregateRepository(IEventStore store) : IAggregateReader, IAggrega
 
         try
         {
-            ArgumentNullException.ThrowIfNull(aggregate);
             using var operation = aggregate.BeginOperation();
             ct.ThrowIfCancellationRequested();
 

@@ -57,35 +57,15 @@ public abstract record DomainEvent
 
     internal void ValidateAttribution(EventAttribution attribution)
     {
-        var metadata = Metadata;
-
         if (!_aggregateOwned)
         {
             throw new InvalidOperationException("Only pending aggregate emissions can receive save attribution.");
         }
 
-
-        if ((metadata.CorrelationId is { } correlation && correlation != attribution.CorrelationId)
-            || (metadata.CausationId is { } cause && cause != attribution.CausationId)
-            || (metadata.ExecutionId is { } execution && execution != attribution.ExecutionId)
-            || (metadata.Actor is { } actor && actor != attribution.Actor))
-        {
-            throw new InvalidOperationException("Event metadata conflicts with the save execution context.");
-        }
+        attribution.Validate(Metadata);
     }
 
-    internal void StampAttribution(EventAttribution attribution)
-    {
-        _metadata = Metadata with
-        {
-            CorrelationId = attribution.CorrelationId,
-            CausationId = attribution.CausationId,
-            ExecutionId = attribution.ExecutionId,
-            Actor = attribution.Actor,
-            TraceParent = attribution.TraceParent,
-            TraceState = attribution.TraceState
-        };
-    }
+    internal void StampAttribution(EventAttribution attribution) => _metadata = attribution.ApplyTo(Metadata);
 
     /// <summary>Attaches durable metadata once, for serializer adapters. Aggregate emissions assign their own metadata.</summary>
     /// <param name="metadata">The original event metadata.</param>

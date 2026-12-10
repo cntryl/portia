@@ -18,3 +18,5 @@
 *REMOVED*Cntryl.Portia.ProjectionRunOptions.RebuildId.init -> void
 *REMOVED*Cntryl.Portia.ProjectionRunOptions.Version.get -> long?
 *REMOVED*Cntryl.Portia.ProjectionRunOptions.Version.init -> void
+Cntryl.Portia.AggregateExecutor.AggregateExecutor(Cntryl.Portia.IAggregateReader! reader, Cntryl.Portia.IAggregateWriter! writer, System.TimeProvider? timeProvider = null) -> void
+*REMOVED*Cntryl.Portia.AggregateExecutor.AggregateExecutor(Cntryl.Portia.IAggregateReader! reader, Cntryl.Portia.IAggregateWriter! writer) -> void

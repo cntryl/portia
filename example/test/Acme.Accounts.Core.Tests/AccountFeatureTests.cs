@@ -16,6 +16,37 @@ public sealed class AccountFeatureTests
     static readonly TenantId Tenant = new("tenant-a");
     static readonly Uuid AccountId = Uuid.CreateVersion4();
 
+    /// <summary>A deposit posted through an already-hydrated transaction records the host's clock and actor.</summary>
+    [Fact]
+    public async Task ShouldRecordExecutionMetadataGivenNewDeposit()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var actor = AccountActor(AccountId);
+        var deposit = new DepositFunds(Tenant, AccountId, 125, Uuid.CreateVersion4());
+        await using var app = CreateFixture(configure: builder =>
+            builder.Services.AddSingleton<TimeProvider>(new PostingClock()));
+        var events = app.Services.GetRequiredService<IDomainEventReader>();
+        Assert.True((await app.SendAsync(new OpenAccount(Tenant, AccountId), actor, ct)).IsSuccess);
+
+        // Act
+        var result = await app.SendAsync(deposit, actor, ct);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        var record = await events.ReadRecordAsync(Transaction.StreamFor(Tenant, deposit.RequestId), 0, ct);
+        var metadata = Assert.IsType<TransactionPosted>(record?.Event).Metadata;
+        Assert.Equal(DateTimeOffset.UnixEpoch, metadata.OccurredOn);
+        Assert.Equal(new ActorAttribution("account-test-user", "https://accounts.example.test"), metadata.Actor);
+        Assert.Equal(deposit.RequestId, metadata.CausationId);
+        Assert.NotNull(metadata.ExecutionId);
+    }
+
+    sealed class PostingClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
+    }
+
     /// <summary>Posting activity leaves the account's ownership stream bounded.</summary>
     [Fact]
     public async Task ShouldKeepAccountHistoryBoundedGivenMultiplePostings()
