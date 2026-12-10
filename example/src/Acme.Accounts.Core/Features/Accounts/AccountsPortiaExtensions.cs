@@ -1,6 +1,4 @@
-using Acme.Accounts.Core.Features.Accounts.Authorization;
 using Acme.Accounts.Core.Features.Accounts.Execution;
-using Acme.Accounts.Core.Features.Accounts.Handlers;
 using Acme.Accounts.Core.Features.Accounts.Projectors;
 
 namespace Acme.Accounts.Core.Features.Accounts;
@@ -8,6 +6,10 @@ namespace Acme.Accounts.Core.Features.Accounts;
 /// <summary>One explicit feature composition shared by API, worker, and application tests.</summary>
 public static class AccountsPortiaExtensions
 {
+    internal sealed class AccountRequests;
+
+    internal sealed class BalanceDirectoryRequests;
+
     /// <summary>The stable workload and checkpoint identity for the balance projector.</summary>
     public const string ProjectorName = "AccountProjector";
 
@@ -29,16 +31,13 @@ public static class AccountsPortiaExtensions
         services.TryAddSingleton<ITenantDirectory>(_ => new FixedTenantDirectory(tenant));
 
         return builder.RequireAuthorization()
-            .AddRequestHandler<OpenAccountHandler>()
-            .AddRequestHandler<GetAccountHandler>()
             .AddRequestAuthorizer<TenantRequestAuthorizer>(AuthorizationStage.Principal)
-            .AddRequestAuthorizer<AccountRequestAuthorizer>()
-            .AddRequestGuard<AccountTenantGuard>();
+            .AddRequestGroup<AccountRequests>();
     }
 
     /// <summary>Registers the balance directory when the host supplies its read port.</summary>
     public static PortiaBuilder AddAccountBalanceDirectory(this PortiaBuilder builder) =>
-        builder.AddRequestHandler<ListAccountBalancesHandler>().AddRequestAuthorizer<AccountBalanceDirectoryAuthorizer>();
+        builder.AddRequestGroup<BalanceDirectoryRequests>();
 
     /// <summary>Registers the provider-neutral balance projector.</summary>
     public static PortiaBuilder AddAccountProjection(this PortiaBuilder builder, CheckpointIdentity identity) =>

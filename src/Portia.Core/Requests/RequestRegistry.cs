@@ -157,8 +157,7 @@ public sealed class RequestRegistry
                 .Intersect(_authorizers.Select(registration => registration.AuthorizerType))
                 .FirstOrDefault() is { } dualRole)
         {
-            throw new InvalidOperationException(
-                $"'{dualRole}' is registered as both a request authorizer and a request guard. Authorization and preflight run at different lifecycle phases; split it into two types.");
+            throw ConflictingAuthorizationRole(dualRole);
         }
 
 
@@ -208,6 +207,9 @@ public sealed class RequestRegistry
         UnprotectedRequestTypes = unprotected.Concat(InvalidActorClassificationTypes)
             .Concat(MissingActorAuthorizationTypes).ToFrozenSet();
     }
+
+    internal static InvalidOperationException ConflictingAuthorizationRole(Type type) => new(
+        $"'{type}' is registered as both a request authorizer and a request guard. Authorization and preflight run at different lifecycle phases; split it into two types.");
 
     // Fail-closed authorization is a composition decision, so the unprotected set is computed once
     // from the complete registration graph; dispatch only reads a cached flag per request type.

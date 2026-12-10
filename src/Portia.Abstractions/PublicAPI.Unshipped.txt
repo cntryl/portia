@@ -78,3 +78,19 @@ static Cntryl.Portia.Page<T>.operator ==(Cntryl.Portia.Page<T>? left, Cntryl.Por
 static Cntryl.Portia.PageRequest.operator !=(Cntryl.Portia.PageRequest? left, Cntryl.Portia.PageRequest? right) -> bool
 static Cntryl.Portia.PageRequest.operator ==(Cntryl.Portia.PageRequest? left, Cntryl.Portia.PageRequest? right) -> bool
 static Cntryl.Portia.SnapshotPaging.ReadPage<T>(string! snapshotId, System.Collections.Generic.IReadOnlyList<T>! items, Cntryl.Portia.PageRequest! request) -> Cntryl.Portia.Result<Cntryl.Portia.Page<T>!>
+Cntryl.Portia.GeneratedRequestGroup<TGroup>
+Cntryl.Portia.IPortiaRequestGroupRegistration
+Cntryl.Portia.IPortiaRequestGroupRegistration.Add<TComponent>(Cntryl.Portia.RequestComponentRole role, Cntryl.Portia.AuthorizationStage stage, int order) -> void
+Cntryl.Portia.RequestComponentRole
+Cntryl.Portia.RequestComponentRole.Authorizer = 1 -> Cntryl.Portia.RequestComponentRole
+Cntryl.Portia.RequestComponentRole.Behavior = 3 -> Cntryl.Portia.RequestComponentRole
+Cntryl.Portia.RequestComponentRole.Guard = 2 -> Cntryl.Portia.RequestComponentRole
+Cntryl.Portia.RequestComponentRole.Handler = 0 -> Cntryl.Portia.RequestComponentRole
+Cntryl.Portia.RequestGroupMemberAttribute<TGroup>
+Cntryl.Portia.RequestGroupMemberAttribute<TGroup>.Order.get -> int
+Cntryl.Portia.RequestGroupMemberAttribute<TGroup>.Order.set -> void
+Cntryl.Portia.RequestGroupMemberAttribute<TGroup>.RequestGroupMemberAttribute(Cntryl.Portia.RequestComponentRole role) -> void
+Cntryl.Portia.RequestGroupMemberAttribute<TGroup>.Role.get -> Cntryl.Portia.RequestComponentRole
+Cntryl.Portia.RequestGroupMemberAttribute<TGroup>.Stage.get -> Cntryl.Portia.AuthorizationStage
+Cntryl.Portia.RequestGroupMemberAttribute<TGroup>.Stage.set -> void
+static Cntryl.Portia.GeneratedRequestGroup<TGroup>.Register(System.Action<Cntryl.Portia.IPortiaRequestGroupRegistration!>! register) -> void

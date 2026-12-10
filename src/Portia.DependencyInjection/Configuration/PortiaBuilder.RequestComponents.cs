@@ -7,11 +7,8 @@ public sealed partial class PortiaBuilder
     /// <summary>Registers the request handlers declared by a component.</summary>
     /// <typeparam name="THandler">The component whose handler role to activate.</typeparam>
     /// <returns>This builder, for chaining.</returns>
-    public PortiaBuilder AddRequestHandler<THandler>() where THandler : class
-    {
-        var metadata = GeneratedRequestComponent<THandler>.Load();
-        return AddRequestComponent(typeof(THandler), metadata?.Handler, metadata?.Events, "request handler");
-    }
+    public PortiaBuilder AddRequestHandler<THandler>() where THandler : class =>
+        AddRequestComponent<THandler>(RequestComponentRole.Handler);
 
     /// <summary>Registers the authorizers declared by a component at the selected pipeline stage.</summary>
     /// <typeparam name="TAuthorizer">The component whose authorizer role to activate.</typeparam>
@@ -23,27 +20,43 @@ public sealed partial class PortiaBuilder
         if (!Enum.IsDefined(stage))
             throw new ArgumentOutOfRangeException(nameof(stage), stage, "Choose a defined authorization stage.");
 
-        var metadata = GeneratedRequestComponent<TAuthorizer>.Load();
-        return AddRequestComponent(typeof(TAuthorizer), metadata?.Authorizer, metadata?.Events, "request authorizer", stage);
+        return AddRequestComponent<TAuthorizer>(RequestComponentRole.Authorizer, stage);
     }
 
     /// <summary>Registers the declared pipeline behaviors at the given order. Lower orders execute outermost.</summary>
     /// <typeparam name="TBehavior">The component whose behavior role to activate.</typeparam>
     /// <param name="order">The position of the behavior in the pipeline.</param>
     /// <returns>This builder, for chaining.</returns>
-    public PortiaBuilder AddRequestPipelineBehavior<TBehavior>(int order = 0) where TBehavior : class
-    {
-        var metadata = GeneratedRequestComponent<TBehavior>.Load();
-        return AddRequestComponent(typeof(TBehavior), metadata?.Behavior, metadata?.Events, "request pipeline behavior", order: order);
-    }
+    public PortiaBuilder AddRequestPipelineBehavior<TBehavior>(int order = 0) where TBehavior : class =>
+        AddRequestComponent<TBehavior>(RequestComponentRole.Behavior, order: order);
 
     /// <summary>Registers the request guards declared by a component.</summary>
     /// <typeparam name="TGuard">The component whose guard role to activate.</typeparam>
     /// <returns>This builder, for chaining.</returns>
-    public PortiaBuilder AddRequestGuard<TGuard>() where TGuard : class
+    public PortiaBuilder AddRequestGuard<TGuard>() where TGuard : class =>
+        AddRequestComponent<TGuard>(RequestComponentRole.Guard);
+
+    /// <summary>Registers the request roles explicitly declared for the selected feature group.</summary>
+    /// <typeparam name="TGroup">The feature's request group marker.</typeparam>
+    /// <returns>This builder, for chaining.</returns>
+    public PortiaBuilder AddRequestGroup<TGroup>() where TGroup : class
     {
-        var metadata = GeneratedRequestComponent<TGuard>.Load();
-        return AddRequestComponent(typeof(TGuard), metadata?.Guard, metadata?.Events, "request guard");
+        var register = GeneratedRequestGroup<TGroup>.Load() ?? throw new InvalidOperationException(
+            $"No generated request group metadata exists for '{typeof(TGroup)}'. Declare group members and enable Portia.Generators in their assembly.");
+
+        lock (_generatedRegistrationGate)
+        {
+            if (_generatedRegistrations.Contains(register))
+                return this;
+
+            var registrations = new RequestComponentRegistration();
+            register(registrations);
+            ValidateGroupRoleSeparation(registrations);
+            ApplyRequestComponents(registrations);
+            _ = _generatedRegistrations.Add(register);
+        }
+
+        return this;
     }
 
     /// <summary>Applies the declaring assembly's generated event metadata once.</summary>
@@ -63,58 +76,116 @@ public sealed partial class PortiaBuilder
         });
     }
 
-    PortiaBuilder AddRequestComponent(
-        Type type,
-        Action<IPortiaComponentRegistration>? register,
-        Action<IPortiaComponentRegistration>? events,
-        string role,
+    PortiaBuilder AddRequestComponent<TComponent>(
+        RequestComponentRole role,
         AuthorizationStage stage = AuthorizationStage.ResourceAccess,
         int order = 0
-    )
+    ) where TComponent : class
     {
-        if (register is null)
-        {
-            throw new InvalidOperationException(
-                $"No generated {role} metadata exists for '{type}'. Enable Portia.Generators in the declaring assembly and implement the corresponding Portia interface.");
-        }
-
         lock (_generatedRegistrationGate)
         {
-            var registrations = new RequestComponentRegistration(stage, order);
-            register(registrations);
-
-            // Materialize the entire selected role and check it before changing the service collection.
-            foreach (var handler in registrations.Handlers)
-                ValidateHandler(handler);
-
-            foreach (var authorizer in registrations.Authorizers)
-                ValidateAuthorizer(authorizer);
-
-            foreach (var request in registrations.Requests)
-                ValidateRequest(request);
-
-            foreach (var behavior in registrations.Behaviors)
-                ValidateBehavior(behavior);
-
-            if (events is not null)
-                _ = AddGeneratedComponentEvents(events);
-
-            foreach (var handler in registrations.Handlers)
-                _ = AddGeneratedHandler(handler);
-
-            foreach (var authorizer in registrations.Authorizers)
-                _ = AddGeneratedAuthorizer(authorizer);
-
-            foreach (var guard in registrations.Guards)
-                _ = AddGeneratedGuard(guard);
-
-            foreach (var behavior in registrations.Behaviors)
-                _ = AddGeneratedBehavior(behavior);
-
-            foreach (var request in registrations.Requests)
-                _ = AddGeneratedRequest(request);
+            var registrations = new RequestComponentRegistration();
+            registrations.Add<TComponent>(role, stage, order);
+            ApplyRequestComponents(registrations);
         }
 
         return this;
+    }
+
+    void ApplyRequestComponents(RequestComponentRegistration registrations)
+    {
+        ValidateRequestComponents(registrations);
+
+        if (registrations.SharedEvents is { } events)
+            _ = AddGeneratedComponentEvents(events);
+
+        foreach (var handler in registrations.Handlers)
+            _ = AddGeneratedHandler(handler);
+
+        foreach (var authorizer in registrations.Authorizers)
+            _ = AddGeneratedAuthorizer(authorizer);
+
+        foreach (var guard in registrations.Guards)
+            _ = AddGeneratedGuard(guard);
+
+        foreach (var behavior in registrations.Behaviors)
+            _ = AddGeneratedBehavior(behavior);
+
+        foreach (var request in registrations.Requests)
+            _ = AddGeneratedRequest(request);
+    }
+
+    void ValidateGroupRoleSeparation(RequestComponentRegistration registrations)
+    {
+        if (registrations.Guards.Count != 0)
+        {
+            var guards = registrations.Guards.Select(guard => guard.GuardType).ToHashSet();
+            var authorizers = registrations.Authorizers.Select(authorizer => authorizer.AuthorizerType)
+                .Concat(_catalog.Authorizers.Keys.Select(key => key.AuthorizerType));
+
+            if (authorizers.FirstOrDefault(guards.Contains) is { } conflict)
+                throw RequestRegistry.ConflictingAuthorizationRole(conflict);
+        }
+
+        if (registrations.Authorizers.Count != 0 && _catalog.Guards.Count != 0)
+        {
+            var authorizers = registrations.Authorizers.Select(authorizer => authorizer.AuthorizerType).ToHashSet();
+
+            if (_catalog.Guards.Select(key => key.GuardType).FirstOrDefault(authorizers.Contains) is { } conflict)
+                throw RequestRegistry.ConflictingAuthorizationRole(conflict);
+        }
+    }
+
+    void ValidateRequestComponents(RequestComponentRegistration registrations)
+    {
+        // Check the host catalog and conflicts within this selection before registering services or events.
+        var handlers = registrations.Handlers.Count > 1 ? new Dictionary<Type, Type>() : null;
+        var authorizers = registrations.Authorizers.Count > 1 ? new Dictionary<(Type, Type), AuthorizationStage>() : null;
+        var behaviors = registrations.Behaviors.Count > 1 ? new Dictionary<(Type, Type), int>() : null;
+        var requests = registrations.Requests.Count > 1 ? new Dictionary<Type, RequestTransportRegistration>() : null;
+
+        foreach (var handler in registrations.Handlers)
+        {
+            ValidateHandler(handler, _catalog.HandlerRequests);
+
+            if (handlers is not null)
+            {
+                ValidateHandler(handler, handlers);
+                handlers[handler.RequestType] = handler.HandlerType;
+            }
+        }
+
+        foreach (var authorizer in registrations.Authorizers)
+        {
+            ValidateAuthorizer(authorizer, _catalog.Authorizers);
+
+            if (authorizers is not null)
+            {
+                ValidateAuthorizer(authorizer, authorizers);
+                authorizers[(authorizer.ScopeType, authorizer.AuthorizerType)] = authorizer.Stage;
+            }
+        }
+
+        foreach (var behavior in registrations.Behaviors)
+        {
+            ValidateBehavior(behavior, _catalog.Behaviors);
+
+            if (behaviors is not null)
+            {
+                ValidateBehavior(behavior, behaviors);
+                behaviors[(behavior.ScopeType, behavior.BehaviorType)] = behavior.Order;
+            }
+        }
+
+        foreach (var request in registrations.Requests)
+        {
+            ValidateRequest(request, _catalog.Requests);
+
+            if (requests is not null)
+            {
+                ValidateRequest(request, requests);
+                requests[request.RequestType] = request;
+            }
+        }
     }
 }

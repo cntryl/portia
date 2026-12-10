@@ -4,6 +4,7 @@ namespace Acme.Accounts.Core.Features.Accounts.Authorization;
 ///     Authorizes access to one account within the actor's tenant. Tenant membership itself is decided
 ///     before this runs by Portia's <see cref="TenantRequestAuthorizer" />.
 /// </summary>
+[RequestGroupMember<AccountsPortiaExtensions.AccountRequests>(RequestComponentRole.Authorizer)]
 public sealed class AccountRequestAuthorizer(IAccountAccess access)
     : IRequestAuthorizer<IAccountRequest>
 {

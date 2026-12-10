@@ -10,6 +10,7 @@
     <InterceptorsNamespaces Condition="'$(PortiaSmokePackageVersion)' == ''">$(InterceptorsNamespaces);Cntryl.Portia.Generated</InterceptorsNamespaces>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../example/src/Acme.Accounts.Core/Acme.Accounts.Core.csproj"/>
     <ProjectReference Include="../Portia.Json.Contracts/Portia.Json.Contracts.csproj"/>
     <ProjectReference Include="../Portia.Json.ExternalContracts/Portia.Json.ExternalContracts.csproj"/>
     <PackageReference Include="Cntryl.Portia.Testing" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />

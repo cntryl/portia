@@ -14,6 +14,7 @@
 ; PORTIA209 scopes exemptions to nested Common values, event catalogs, and designated JSON types.
 ; PORTIA210 permits existing wire discriminators when a contract moves features.
 ; PORTIA212 traces hydration from the actual query or reactor entry point.
+; PORTIA018 checks request group membership. PORTIA207 and PORTIA214 recognize feature-owned group activation.
 
 ### New Rules
 

@@ -45,6 +45,7 @@ public sealed partial class RegistrationCallInterceptorGenerator : IIncrementalG
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
+        GenerateRequestGroups(context);
         var calls = context.SyntaxProvider.CreateSyntaxProvider(
                 static (node, _) => IsRegistrationSyntax(node),
                 static (ctx, ct) => Analyze(ctx, ct))

@@ -3,11 +3,33 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using Acme.Accounts.Common.Features.Accounts.Commands;
+using Acme.Accounts.Common.Features.Accounts.Models;
+using Acme.Accounts.Common.Features.Transactions.Commands;
+using Acme.Accounts.Core.Features.Accounts;
+using Acme.Accounts.Core.Features.Accounts.Repositories;
+using Acme.Accounts.Core.Features.Transactions;
 using Cntryl.Portia;
 using Cntryl.Portia.Testing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using PortiaSmoke.Contracts;
 using PortiaSmoke.ExternalContracts;
+
+var accountsTenant = new TenantId("native-accounts");
+var accountId = Uuid.CreateVersion4();
+await using (var accounts = new ApplicationFixture(portia =>
+             {
+                 _ = portia.Services.AddScoped<IAccountReadRepository, SmokeAccountReads>();
+                 _ = portia.AddAccountsFeature(accountsTenant, new ConfigurationBuilder().Build()).AddTransactionsFeature();
+             }))
+{
+    var opened = await accounts.SendAsync(new OpenAccount(accountsTenant, accountId), RequestActor.System);
+    var posted = await accounts.SendAsync(new DepositFunds(accountsTenant, accountId, 125, Uuid.CreateVersion4()), RequestActor.System);
+
+    if (!opened.IsSuccess || !posted.IsSuccess)
+        throw new InvalidOperationException("The packed native consumer could not dispatch the grouped Accounts commands.");
+}
 
 var generatedCatalog = new DomainEventTypeCatalog().AddPortiaGeneratedDomainEvents();
 if (!generatedCatalog.TryResolve("smoke.catalog.changed", 1, out var catalogEvent)
@@ -57,7 +79,7 @@ _ = portia.ConfigureJson(options =>
             ? typeof(string[])
             : type == typeof(SmokeCount) ? typeof(int) : null;
     })
-    .AddRequestHandler<SmokeRequestHandler>()
+    .AddRequestGroup<SmokeRequests>()
     .AddRequestHandler<SmokeUploadHandler>()
     .AddRequestHandler<SmokeBindingHandler>()
     .AddRequestHandler<SmokeQuoteHandler>()
@@ -188,6 +210,12 @@ using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
     await starting;
     using var readiness = await client.GetAsync("/readyz");
     _ = readiness.EnsureSuccessStatusCode();
+    await using var scope = app.Services.CreateAsyncScope();
+    var local = await scope.ServiceProvider.GetRequiredService<IRequestBus>().SendAsync(new SmokeUnmapped(), RequestActor.System);
+    using var unmapped = await client.GetAsync("/smoke-unmapped");
+
+    if (!local.IsSuccess || unmapped.StatusCode != HttpStatusCode.NotFound)
+        throw new InvalidOperationException("Selecting a request group exposed a request without an HTTP mapping.");
 
     if (!string.Equals(exportedYaml, await client.GetStringAsync("/openapi/v1.yml"), StringComparison.Ordinal))
         throw new InvalidOperationException("Exported native OpenAPI YAML differs from the served document.");
@@ -560,6 +588,30 @@ sealed class SmokeReadiness : IHealthCheck
 [RequestRoute("portia-smoke", "requests", "native-aot", "get")]
 sealed record SmokeRequest([System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.StringLength(64, MinimumLength = 1)] string Name) : IRequest<SmokePayload>, ICallable, IReadOnlyRequest, ISmokeRequest;
 
+sealed class SmokeAccountReads : IAccountReadRepository
+{
+    public ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ReadWithFreshnessAsync(
+        TenantId tenant,
+        Uuid accountId,
+        CancellationToken ct
+    ) => ValueTask.FromResult<Result<ProjectionObservation<AccountReadModel?>>>(RequestError.Unavailable("No projection configured."));
+
+    public ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct) =>
+        ValueTask.FromResult<Result<AccountReadModel>>(RequestError.Unavailable("No projection configured."));
+}
+
+sealed class SmokeRequests;
+
+sealed record SmokeUnmapped : IRequest;
+
+[RequestGroupMember<SmokeRequests>(RequestComponentRole.Handler)]
+sealed class SmokeUnmappedHandler : IRequestHandler<SmokeUnmapped>
+{
+    public ValueTask<Result> HandleAsync(IRequestContext<SmokeUnmapped> context, CancellationToken ct) =>
+        ValueTask.FromResult(Result.Success);
+}
+
+[RequestGroupMember<SmokeRequests>(RequestComponentRole.Handler)]
 sealed class SmokeRequestHandler : IRequestHandler<SmokeRequest, SmokePayload>
 {
     public ValueTask<Result<SmokePayload>> HandleAsync(IRequestContext<SmokeRequest> context, CancellationToken ct) =>

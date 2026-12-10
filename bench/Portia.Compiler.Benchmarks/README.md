@@ -35,7 +35,8 @@ Pack the solution, then run the synthetic SDK workload from the repository root.
 an isolated solution and package cache under a new output directory. The small profile builds
 Common, two Core layers, an adapter, shared Host setup, API, and Worker in packed CI. The large
 profile builds 36 production projects with 37 features and 4,766 Core files. The source fixtures
-include request registration, event dispatch, and aggregate helper chains.
+include both grouped and individual request registration, event dispatch, and aggregate helper chains.
+The body-only edit targets a handler in a group.
 
 ```sh
 dotnet pack Portia.slnx -c Release -o artifacts/packages
