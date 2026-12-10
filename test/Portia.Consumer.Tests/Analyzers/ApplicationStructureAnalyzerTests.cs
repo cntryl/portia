@@ -1,3 +1,7 @@
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Text;
+
 namespace Cntryl.Portia.Consumer;
 
 public sealed class ApplicationStructureAnalyzerTests
@@ -834,6 +838,82 @@ public sealed class ApplicationStructureAnalyzerTests
 
         // Assert
         Assert.DoesNotContain(diagnostics, item => item.Id is "PORTIA203" or "PORTIA204");
+    }
+
+    [Fact]
+    public async Task ShouldRefreshOwnershipGivenAnEditedPartialHelper()
+    {
+        // Arrange
+        var (compilation, directory) = PartialOwnershipFixture();
+        var options = ApplicationAnalyzerCompilation.Options("Shop.Core", directory);
+        var analyzer = new ApplicationStructureAnalyzer();
+        var helper = compilation.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("/Rule.cs", StringComparison.Ordinal));
+        var part = compilation.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("/Order.Rules.cs", StringComparison.Ordinal));
+        var token = TestContext.Current.CancellationToken;
+        var baseline = await compilation.WithAnalyzers([analyzer], options)
+            .GetAnalyzerSemanticDiagnosticsAsync(compilation.GetSemanticModel(helper), null, token);
+        Assert.Empty(baseline);
+        var edited = compilation.ReplaceSyntaxTree(part, part.WithChangedText(SourceText.From(
+            part.GetText(token).ToString().Replace("Alias.Allows()", "true", StringComparison.Ordinal))));
+
+        // Act
+        var diagnostics = await edited.WithAnalyzers([analyzer], options)
+            .GetAnalyzerSemanticDiagnosticsAsync(edited.GetSemanticModel(helper), null, token);
+
+        // Assert
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("PORTIA204", diagnostic.Id);
+        Assert.Same(helper, diagnostic.Location.SourceTree);
+        Assert.Equal("Rule", helper.GetText(token).ToString(diagnostic.Location.SourceSpan));
+    }
+
+    [Fact]
+    public async Task ShouldFindMisplacedHelperGivenCanceledRequestAndRetry()
+    {
+        // Arrange
+        var (compilation, directory) = PartialOwnershipFixture();
+        var helper = compilation.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("/Unused.cs", StringComparison.Ordinal));
+        var driver = compilation.WithAnalyzers([new ApplicationStructureAnalyzer()],
+            ApplicationAnalyzerCompilation.Options("Shop.Core", directory));
+        var model = compilation.GetSemanticModel(helper);
+        using var canceled = new CancellationTokenSource();
+        await canceled.CancelAsync();
+        var cancellation = await Record.ExceptionAsync(() => driver.GetAnalyzerSemanticDiagnosticsAsync(model, null, canceled.Token));
+        Assert.IsAssignableFrom<OperationCanceledException>(cancellation);
+
+        // Act
+        var diagnostics = await driver.GetAnalyzerSemanticDiagnosticsAsync(model, null, TestContext.Current.CancellationToken);
+
+        // Assert
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("PORTIA204", diagnostic.Id);
+        Assert.Same(helper, diagnostic.Location.SourceTree);
+    }
+
+    static (CSharpCompilation Compilation, string Directory) PartialOwnershipFixture()
+    {
+        const string directory = "/workspace/Shop.Core";
+        return (ApplicationAnalyzerCompilation.Create("Shop.Core",
+        [
+            ("Features/Orders/Aggregates/Order.cs", """
+                using Cntryl.Portia;
+                namespace Shop.Core.Features.Orders.Aggregates;
+                public sealed partial class Order(Uuid id) : Aggregate(id, new EventStreamAddress("shop", "orders", id.ToString()));
+                """),
+            ("Features/Orders/Aggregates/Order.Rules.cs", """
+                using Alias = Shop.Core.Features.Orders.Aggregates.Rule;
+                namespace Shop.Core.Features.Orders.Aggregates;
+                public sealed partial class Order { public bool CanPost() => Alias.Allows(); }
+                """),
+            ("Features/Orders/Aggregates/Rule.cs", """
+                namespace Shop.Core.Features.Orders.Aggregates;
+                internal static class Rule { internal static bool Allows() => true; }
+                """),
+            ("Features/Orders/Aggregates/Unused.cs", """
+                namespace Shop.Core.Features.Orders.Aggregates;
+                internal static class Unused;
+                """)
+        ], directory), directory);
     }
 
     [Fact]

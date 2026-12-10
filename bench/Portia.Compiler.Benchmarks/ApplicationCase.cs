@@ -10,14 +10,15 @@ sealed partial class BenchmarkCase
         var fixture = ApplicationFixture.Create(size);
         var before = spec.Operation == "full" ? null : fixture.Build(ct: ct);
         var edited = spec.Operation is "full" or "analyze" ? fixture : fixture.Edit(spec.Operation);
-        ApplicationBuild? current = null;
+        var prepared = spec.Component == "analyzer" ? edited.Build(before, ct) : null;
+        var current = prepared;
         Diagnostic[] diagnostics = [];
         return new BenchmarkCase(async () =>
         {
-            current = spec.Operation == "analyze" ? before! : edited.Build(before, ct);
+            current = prepared ?? (spec.Operation == "analyze" ? before! : edited.Build(before, ct));
             diagnostics = spec.Operation is "full" or "analyze"
                 ? await ApplicationFixture.AnalyzeAsync(current, ct).ConfigureAwait(false)
-                : await AnalyzeDocumentAsync(current, spec.Operation, ct).ConfigureAwait(false);
+                : await AnalyzeDocumentAsync(current, spec.Operation, spec.Component, ct).ConfigureAwait(false);
         }, async () =>
         {
             var run = current ?? throw new InvalidOperationException("Application request did not complete.");
@@ -40,7 +41,7 @@ sealed partial class BenchmarkCase
             var clean = edited.Build(ct: ct).Sources();
             Verification.Changes(clean, sources, []);
 
-            if (before is not null && spec.Operation is "unchanged" or "body" or "irrelevant-reference" or "incomplete")
+            if (before is not null && spec.Operation is "unchanged" or "body" or "helper" or "irrelevant-reference" or "incomplete")
                 Verification.Changes(before.Sources(), sources, []);
 
 
@@ -54,23 +55,34 @@ sealed partial class BenchmarkCase
             return Snapshot(sources, diagnostics.Length,
                 "valid Common/Core/Api/Worker graph; compilation references; STJ enabled; "
                 + (spec.Operation is "full" or "analyze" ? "whole-graph diagnostics" : "changed-document syntax/semantic diagnostics")
-                + "; full diagnostics and consumer emit verified outside timer; " + spec.Operation);
+                + "; full diagnostics and consumer emit verified outside timer; " + spec.Component + "/" + spec.Operation);
         });
     }
 
-    internal static async Task<Diagnostic[]> AnalyzeDocumentAsync(ApplicationBuild build, string edit, CancellationToken ct)
+    internal static async Task<Diagnostic[]> AnalyzeDocumentAsync(
+        ApplicationBuild build,
+        string edit,
+        string component,
+        CancellationToken ct
+    )
     {
         var role = edit is "metadata" or "reference" ? "Common" : "Core";
         var project = build.Projects.Single(project => project.Role == role);
-        var file = role == "Common" ? "Change0.cs" : "Change0Handler.cs";
+        var file = role == "Common" ? "Change0.cs" : edit == "helper" ? AggregateFixture.HelperPath : "Change0Handler.cs";
         var tree = project.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("/" + file, StringComparison.Ordinal));
+        var model = project.Output.GetSemanticModel(tree);
+        var compiler = component == "analyzer" ? [] : model.GetDiagnostics(cancellationToken: ct)
+            .Where(diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning).ToArray();
+
+        if (component == "compiler")
+            return compiler;
+
         var options = new CompilationWithAnalyzersOptions(new AnalyzerOptions([], new FixtureOptions(role)), null,
             concurrentAnalysis: true, logAnalyzerExecutionTime: false, reportSuppressedDiagnostics: false);
         var driver = project.Output.WithAnalyzers([.. CompilerHost.CreateAnalyzers()], options);
         var syntax = await driver.GetAnalyzerSyntaxDiagnosticsAsync(tree, ct).ConfigureAwait(false);
-        var semantic = await driver.GetAnalyzerSemanticDiagnosticsAsync(project.Output.GetSemanticModel(tree), null, ct)
+        var semantic = await driver.GetAnalyzerSemanticDiagnosticsAsync(model, null, ct)
             .ConfigureAwait(false);
-        return [.. syntax, .. semantic, .. project.Output.GetSemanticModel(tree).GetDiagnostics(cancellationToken: ct)
-            .Where(diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning)];
+        return [.. syntax, .. semantic, .. compiler];
     }
 }

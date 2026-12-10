@@ -51,13 +51,12 @@ static partial class SdkBuildCampaign
 
         for (var sample = 1; sample <= samples; sample++)
         {
-            File.WriteAllText(fixture.EditPath, fixture.OriginalHandler);
+            File.WriteAllText(fixture.EditPath, fixture.OriginalSource);
             CleanOutputs(fixture);
             var clean = await BuildAsync(fixture, directory, sample, "clean", ct).ConfigureAwait(false);
             var cleanAssembly = CompilerHost.FileHash(fixture.EditAssembly);
             var unchanged = await BuildAsync(fixture, directory, sample, "unchanged", ct).ConfigureAwait(false);
-            File.WriteAllText(fixture.EditPath, fixture.OriginalHandler.Replace(SdkBuildFixture.OriginalBody,
-                SdkBuildFixture.EditedBody, StringComparison.Ordinal));
+            File.WriteAllText(fixture.EditPath, fixture.EditedSource);
             var edited = await BuildAsync(fixture, directory, sample, "body-edit", ct).ConfigureAwait(false);
 
             if (clean.CompilerCalls != fixture.Projects.Length || unchanged.CompilerCalls != 0 || edited.CompilerCalls < 1
@@ -68,15 +67,18 @@ static partial class SdkBuildCampaign
                     + $"Observed {clean.CompilerCalls}, {unchanged.CompilerCalls}, and {edited.CompilerCalls} calls.");
             }
 
-            if (clean.GeneratedFiles == 0 || clean.GeneratedHash != unchanged.GeneratedHash || clean.GeneratedHash != edited.GeneratedHash)
+            if (fixture.ExpectGeneratedSources && clean.GeneratedFiles == 0
+                || clean.GeneratedHash != unchanged.GeneratedHash || clean.GeneratedHash != edited.GeneratedHash)
+            {
                 throw new InvalidOperationException("The SDK generated sources changed after an unchanged or body-only build.");
+            }
 
             runs.AddRange([clean, unchanged, edited]);
             Console.WriteLine(FormattableString.Invariant(
                 $"SDK sample {sample}: clean {clean.Milliseconds:F0} ms, unchanged {unchanged.Milliseconds:F0} ms, body edit {edited.Milliseconds:F0} ms"));
         }
 
-        File.WriteAllText(fixture.EditPath, fixture.OriginalHandler);
+        File.WriteAllText(fixture.EditPath, fixture.OriginalSource);
         var report = new
         {
             Profile = profile.Name,
@@ -85,7 +87,7 @@ static partial class SdkBuildCampaign
             fixture.CoreSources,
             SourceFiles = Directory.EnumerateFiles(fixture.Directory, "*.cs", SearchOption.AllDirectories)
                 .Count(path => !Path.GetRelativePath(fixture.Directory, path).Split(Path.DirectorySeparatorChar).Contains("obj")),
-            HandlerEdit = Path.GetRelativePath(fixture.Directory, fixture.EditPath),
+            EditedFile = Path.GetRelativePath(fixture.Directory, fixture.EditPath),
             Sdk = sdk,
             PortiaVersion = version,
             Packages = packages,

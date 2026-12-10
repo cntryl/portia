@@ -11,7 +11,7 @@ public sealed class CompilerRetentionProbeTests
         using var cancellation = new CancellationTokenSource();
 
         // Act
-        var report = await RetentionProbe.RunAsync("minimal", 4, _ => cancellation.Cancel(), cancellation.Token);
+        var report = await RetentionProbe.RunAsync("minimal", 4, _ => cancellation.Cancel(), ct: cancellation.Token);
 
         // Assert
         Assert.Equal("canceled", report.Status);

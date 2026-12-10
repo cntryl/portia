@@ -121,7 +121,7 @@ public sealed class CompilerBenchmarkHarnessTests
     public void ShouldCoverShippedComponentsGivenBenchmarkManifest()
     {
         // Arrange
-        var components = CompilerHost.Generators.Concat(CompilerHost.Analyzers).Concat(CompilerHost.CodeFixes)
+        var components = CompilerHost.Generators.Concat(CompilerHost.Analyzers).Concat(CompilerHost.Suppressors).Concat(CompilerHost.CodeFixes)
             .ToArray();
 
         // Act
@@ -129,7 +129,22 @@ public sealed class CompilerBenchmarkHarnessTests
 
         // Assert
         Assert.Null(exception);
-        Assert.Equal(16, components.Length);
+        Assert.Equal(18, components.Length);
+    }
+
+    [Theory]
+    [InlineData("FeatureNamespaceKeywordSuppressor", 1)]
+    [InlineData("JsonCallSuppressor", 2)]
+    public async Task ShouldVerifySuppressionGivenMatchingAndNonmatchingDiagnostics(string component, int suppressed)
+    {
+        // Arrange
+        var spec = new CaseSpec("analyzers", "active", component);
+
+        // Act
+        var sample = await BenchmarkCase.MeasureAsync(spec, "minimal", 0, ct: TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(suppressed * 2, sample.Evidence.Diagnostics);
     }
 
     [Theory]

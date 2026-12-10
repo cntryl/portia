@@ -155,7 +155,7 @@ public sealed class ApplicationContractAnalyzer : DiagnosticAnalyzer
         var symbol = (INamedTypeSymbol)context.Symbol;
 
         if (symbol.TypeKind != TypeKind.Class
-            || !ApplicationProject.IsRequest(symbol) && !ApplicationProject.DerivesFrom(symbol, "DomainEvent"))
+            || !ApplicationProject.IsRequest(symbol) && !ApplicationProject.DerivesFrom(symbol, "Cntryl.Portia.DomainEvent"))
         {
             return;
         }

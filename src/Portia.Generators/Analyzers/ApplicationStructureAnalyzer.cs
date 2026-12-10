@@ -8,7 +8,7 @@ namespace Cntryl.Portia;
 
 /// <summary>Checks the explicit Common/Core/Api/Worker application layout.</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
+public sealed partial class ApplicationStructureAnalyzer : DiagnosticAnalyzer
 {
     static readonly DiagnosticDescriptor OneType = new("PORTIA200", "File declares multiple types",
         "File '{0}' declares more than one type; put each type in its own file", "PortiaStructure",
@@ -91,8 +91,8 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
             foreach (var declaration in root.DescendantNodes().Where(node => node is BaseTypeDeclarationSyntax))
             {
                 if (context.SemanticModel.GetDeclaredSymbol(declaration, context.CancellationToken) is not INamedTypeSymbol type
-                    || !(ApplicationProject.IsRequest(type) || ApplicationProject.DerivesFrom(type, "DomainEvent")
-                         || ApplicationProject.DerivesFrom(type, "Aggregate") || PortiaComponentRoles.IsComponent(type)
+                    || !(ApplicationProject.IsRequest(type) || ApplicationProject.DerivesFrom(type, "Cntryl.Portia.DomainEvent")
+                         || ApplicationProject.DerivesFrom(type, "Cntryl.Portia.Aggregate") || PortiaComponentRoles.IsComponent(type)
                          || ApplicationProject.IsProjector(type) || ApplicationProject.IsReactor(type)
                          || PortiaComponentRoles.IsBootstrap(type)))
                 {
@@ -195,7 +195,8 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
                 var folder = entityFile ? path[3] : path[2];
                 var guidance = entityFile ? EntityPlacementError(symbol) : null;
 
-                if (!entityFile && !BelongsIn(symbol, folder, project, path[1], aggregateReferences, context.CancellationToken))
+                if (!entityFile && !BelongsIn(symbol, folder, project, path[1], aggregateReferences, context.SemanticModel,
+                        context.CancellationToken))
                 {
                     guidance = (project.Role, folder) switch
                     {
@@ -309,15 +310,16 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
         ApplicationProject project,
         string feature,
         AggregateReferenceIndex aggregateReferences,
+        SemanticModel model,
         CancellationToken cancellationToken
     )
     {
         var request = ApplicationProject.IsRequest(symbol);
-        var domainEvent = ApplicationProject.DerivesFrom(symbol, "DomainEvent");
+        var domainEvent = ApplicationProject.DerivesFrom(symbol, "Cntryl.Portia.DomainEvent");
         var handler = ApplicationProject.Requests(symbol).Length != 0;
         var reactor = ApplicationProject.IsReactor(symbol);
         var projector = ApplicationProject.IsProjector(symbol);
-        var aggregate = ApplicationProject.DerivesFrom(symbol, "Aggregate");
+        var aggregate = ApplicationProject.DerivesFrom(symbol, "Cntryl.Portia.Aggregate");
         var authorizer =
             symbol.AllInterfaces.Any(iface => PortiaComponentRoles.Is(iface, PortiaComponentRoles.Authorizer));
         var executionComponent = symbol.AllInterfaces.Any(iface =>
@@ -336,7 +338,7 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
             "Projectors" => projector && !handler && !reactor,
             "Authorization" => plain || authorizer && !handler && !reactor && !projector
                 && !executionComponent && !aggregate && !bootstrap && !request && !domainEvent,
-            "Aggregates" => aggregate || plain && aggregateReferences.Contains(feature, symbol, cancellationToken),
+            "Aggregates" => aggregate || plain && aggregateReferences.Contains(feature, symbol, model, cancellationToken),
             "Ports" => symbol.TypeKind == TypeKind.Interface && plain,
             "Models" => plain && IsDataOnly(symbol),
             "Repositories" => plain &&
@@ -359,10 +361,10 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
 
     static string? EntityPlacementError(INamedTypeSymbol symbol)
     {
-        if (ApplicationProject.DerivesFrom(symbol, "Aggregate"))
+        if (ApplicationProject.DerivesFrom(symbol, "Cntryl.Portia.Aggregate"))
             return "move the aggregate root directly into the feature's Aggregates folder";
 
-        if (ApplicationProject.DerivesFrom(symbol, "DomainEvent"))
+        if (ApplicationProject.DerivesFrom(symbol, "Cntryl.Portia.DomainEvent"))
             return "move the event contract to the feature's Events folder";
 
         if (ApplicationProject.IsRequest(symbol))
@@ -497,7 +499,7 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
     static bool IsNamedType(ITypeSymbol type, string name) => type is INamedTypeSymbol named && SymbolNames.Is(named, name);
 
     static bool IsRepository(INamedTypeSymbol symbol, ApplicationProject project, string feature) =>
-        ApplicationProject.DerivesFrom(symbol, "CassieProjectionStore")
+        ApplicationProject.DerivesFrom(symbol, "Cntryl.Portia.CassieProjectionStore")
         || symbol.AllInterfaces.Any(iface => SymbolNames.Is(iface, "Cntryl.Portia.IProjectionStore")
                                              || SymbolNames.Is(iface, "Cntryl.Portia.IProjectionCheckpointStore"))
         || symbol.AllInterfaces.Any(iface => ApplicationProject.IsContractIn(iface, "Repositories"))
@@ -506,118 +508,6 @@ public sealed class ApplicationStructureAnalyzer : DiagnosticAnalyzer
             var path = project.RelativePath(reference.SyntaxTree);
             return path.Length >= 4 && path[0] == "Features" && path[1] == feature;
         }));
-
-    sealed class AggregateReferenceIndex(Compilation compilation, ApplicationProject project)
-    {
-        readonly object _gate = new();
-        volatile ImmutableDictionary<string, ImmutableHashSet<INamedTypeSymbol>>? _byFeature;
-
-        public bool Contains(string feature, INamedTypeSymbol target, CancellationToken cancellationToken)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var byFeature = _byFeature ?? GetOrBuild(cancellationToken);
-            return byFeature.TryGetValue(feature, out var types) && types.Contains(target.OriginalDefinition);
-        }
-
-        ImmutableDictionary<string, ImmutableHashSet<INamedTypeSymbol>> GetOrBuild(CancellationToken cancellationToken)
-        {
-            while (!Monitor.TryEnter(_gate, 50))
-                cancellationToken.ThrowIfCancellationRequested();
-
-            try
-            {
-                return _byFeature ??= Build(cancellationToken);
-            }
-            finally
-            {
-                Monitor.Exit(_gate);
-            }
-        }
-
-        ImmutableDictionary<string, ImmutableHashSet<INamedTypeSymbol>> Build(CancellationToken cancellationToken)
-        {
-            var features = new Dictionary<string, HashSet<INamedTypeSymbol>>(StringComparer.Ordinal);
-            var aggregateTrees = new Dictionary<SyntaxTree, (string Feature, SemanticModel Model)>();
-            var pending = new Queue<(string Feature, INamedTypeSymbol Type)>();
-
-            foreach (var tree in compilation.SyntaxTrees)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var path = project.RelativePath(tree);
-
-                if (ApplicationProject.FeatureRole(path) != "Aggregates")
-                    continue;
-
-#pragma warning disable RS1030 // The ownership walk binds references across source trees.
-                var model = compilation.GetSemanticModel(tree);
-#pragma warning restore RS1030
-                aggregateTrees.Add(tree, (path[1], model));
-
-                if (path.Length >= 5 && path[3] == "Entities")
-                    continue;
-
-                foreach (var declaration in TopLevelDeclarations(tree.GetRoot(cancellationToken)).OfType<TypeDeclarationSyntax>())
-                {
-                    if (declaration.BaseList is null && !declaration.Modifiers.Any(SyntaxKind.PartialKeyword)
-                        || model.GetDeclaredSymbol(declaration, cancellationToken) is not INamedTypeSymbol aggregate
-                        || !ApplicationProject.DerivesFrom(aggregate, "Aggregate"))
-                    {
-                        continue;
-                    }
-
-                    Visit(path[1], aggregate.OriginalDefinition);
-                }
-            }
-
-            while (pending.Count != 0)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var (feature, type) = pending.Dequeue();
-
-                foreach (var syntax in type.DeclaringSyntaxReferences)
-                {
-                    if (!aggregateTrees.TryGetValue(syntax.SyntaxTree, out var tree) || tree.Feature != feature)
-                        continue;
-
-                    foreach (var node in syntax.GetSyntax(cancellationToken).DescendantNodes().OfType<SimpleNameSyntax>())
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        var referenced = tree.Model.GetAliasInfo(node, cancellationToken)?.Target
-                                         ?? tree.Model.GetSymbolInfo(node, cancellationToken).Symbol;
-                        var target = referenced as INamedTypeSymbol ?? referenced?.ContainingType;
-
-                        while (target?.ContainingType is { } outer)
-                            target = outer;
-
-                        if (target is null || !target.DeclaringSyntaxReferences.Any(reference =>
-                                aggregateTrees.TryGetValue(reference.SyntaxTree, out var targetTree)
-                                && targetTree.Feature == feature)
-                            || ApplicationProject.IsRequest(target)
-                            || ApplicationProject.DerivesFrom(target, "DomainEvent")
-                            || PortiaComponentRoles.IsComponent(target) || PortiaComponentRoles.IsBootstrap(target))
-                        {
-                            continue;
-                        }
-
-                        Visit(feature, target.OriginalDefinition);
-                    }
-                }
-            }
-
-            return features.ToImmutableDictionary(pair => pair.Key,
-                pair => pair.Value.ToImmutableHashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default),
-                StringComparer.Ordinal);
-
-            void Visit(string feature, INamedTypeSymbol type)
-            {
-                if (!features.TryGetValue(feature, out var types))
-                    features.Add(feature, types = [with(SymbolEqualityComparer.Default)]);
-
-                if (types.Add(type))
-                    pending.Enqueue((feature, type));
-            }
-        }
-    }
 
     static string FolderResponsibility(string folder) => folder switch
     {

@@ -17,6 +17,7 @@ static class RetentionProbe
         string size,
         int edits,
         Action<RetentionCheckpoint>? checkpoint = null,
+        string component = "all",
         CancellationToken ct = default
     )
     {
@@ -40,7 +41,7 @@ static class RetentionProbe
                 ct.ThrowIfCancellationRequested();
                 var start = Stopwatch.GetTimestamp();
                 state = Advance(state, i, retired, ct);
-                var diagnostics = await BenchmarkCase.AnalyzeDocumentAsync(state.Graph, "body", ct).ConfigureAwait(false);
+                var diagnostics = await BenchmarkCase.AnalyzeDocumentAsync(state.Graph, "body", component, ct).ConfigureAwait(false);
                 requests.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
 
                 if (diagnostics.Length != 0)
@@ -70,12 +71,11 @@ static class RetentionProbe
 
         var warm = memory.First(row => row.Edits == Math.Min(100, edits));
         var allowance = Math.Max((long)(warm.ManagedBytes * .10), 8L * 1024 * 1024);
-        var last = memory[^1];
-        var within = last.ManagedBytes - warm.ManagedBytes <= allowance
+        var within = memory.Where(row => row.Edits >= warm.Edits).All(row => row.ManagedBytes - warm.ManagedBytes <= allowance)
             && memory.All(row => row.RetiredCompilationsAlive <= 2);
         return new RetentionReport(within ? (edits == 1000 ? "within-budget" : "smoke-passed") : "retention-failed", size, completed, memory.ToArray(),
             requests.ToArray(), allowance, before, HostCounters.Capture(),
-            "instrumented generation + changed-document analysis session; only current graph retained; weak references to retired Core outputs; full GC outside per-request timers; post-warm managed growth <= max(10%, 8 MiB); at most two retired outputs alive; fewer than 1000 edits is a smoke check; request latencies diagnostic only",
+            $"{component} changed-document session with generators; weak references to retired Core outputs; full GC outside request timers; post-warm growth <= max(10%, 8 MiB); at most two retired outputs alive",
             Campaign.Identity(), state.Fixture.Identity);
     }
 

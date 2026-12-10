@@ -215,13 +215,20 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
         }
 
         var applicationName = ApplicationName(context.Compilation, project);
+        var layers = context.Compilation.SourceModule.ReferencedAssemblySymbols
+            .Where(assembly => IsCoreLayer(assembly.Name, applicationName)).ToArray();
+
+        if (layers.Length == 0)
+            return;
+
+        var featureNamespace = project.RootNamespace + ".Features.";
 
         foreach (var feature in features.GetNamespaceMembers().OrderBy(space => space.Name, StringComparer.Ordinal))
         {
             context.CancellationToken.ThrowIfCancellationRequested();
-            var owner = context.Compilation.SourceModule.ReferencedAssemblySymbols.FirstOrDefault(assembly =>
-                IsCoreLayer(assembly.Name, applicationName)
-                && Namespace(assembly.GlobalNamespace, project.RootNamespace + ".Features." + feature.Name) is { } other
+            var name = featureNamespace + feature.Name;
+            var owner = layers.FirstOrDefault(assembly =>
+                Namespace(assembly.GlobalNamespace, name) is { } other
                 && CoreLayers.HasTypes(other));
 
             if (owner is null || FirstSourceType(feature) is not { } first)

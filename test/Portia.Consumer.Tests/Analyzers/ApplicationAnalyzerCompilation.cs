@@ -21,6 +21,26 @@ static class ApplicationAnalyzerCompilation
         string? editorConfigProjectRole = null
     )
     {
+        var directory = projectDirectory ?? "/workspace/" + projectName;
+        var compilation = Create(projectName, files, directory, references, assemblyName);
+        Assert.DoesNotContain(compilation.GetDiagnostics(),
+            diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var diagnostics = compilation
+            .WithAnalyzers([analyzer], Options(projectName, directory, rootNamespace, enabled, isTest, projectRole,
+                editorConfigProjectRole))
+            .GetAnalyzerDiagnosticsAsync().GetAwaiter().GetResult();
+        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "AD0001");
+        return diagnostics;
+    }
+
+    public static CSharpCompilation Create(
+        string projectName,
+        (string Path, string Source)[] files,
+        string directory,
+        MetadataReference[]? references = null,
+        string? assemblyName = null
+    )
+    {
         var platformReferences = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Where(path => !Path.GetFileName(path).StartsWith("Portia.", StringComparison.Ordinal)
                            && !Path.GetFileName(path).StartsWith("Cntryl.", StringComparison.Ordinal))
@@ -30,22 +50,13 @@ static class ApplicationAnalyzerCompilation
                 : new[] { typeof(PortiaBuilder).Assembly.Location })
             .Distinct(StringComparer.Ordinal)
             .Select(path => TestReferences.For(path));
-        var directory = projectDirectory ?? "/workspace/" + projectName;
-        var compilation = CSharpCompilation.Create(assemblyName ?? projectName,
+        return CSharpCompilation.Create(assemblyName ?? projectName,
             files.Select(file => CSharpSyntaxTree.ParseText(file.Source,
                 new CSharpParseOptions(LanguageVersion.Preview), file.Path.StartsWith('/')
                     ? file.Path
                     : directory + "/" + file.Path)),
             platformReferences.Concat(references ?? []),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        Assert.DoesNotContain(compilation.GetDiagnostics(),
-            diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
-        var diagnostics = compilation
-            .WithAnalyzers([analyzer], Options(projectName, directory, rootNamespace, enabled, isTest, projectRole,
-                editorConfigProjectRole))
-            .GetAnalyzerDiagnosticsAsync().GetAwaiter().GetResult();
-        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "AD0001");
-        return diagnostics;
     }
 
     public static AnalyzerOptions Options(

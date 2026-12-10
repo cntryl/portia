@@ -43,7 +43,7 @@ sealed record Comparison(
 
 static partial class Campaign
 {
-    public const string Format = "portia-compiler-benchmarks-4";
+    public const string Format = "portia-compiler-benchmarks-5";
     public static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
     static readonly JsonSerializerOptions PrettyJson = new() { WriteIndented = true };
 
@@ -89,7 +89,9 @@ static partial class Campaign
 
     public static string FixtureHash(CaseSpec spec, string size) => spec.Kind == "accounts" ? AccountsFixture.Load(spec.Component).Identity :
         spec.Kind == "applications" ? ApplicationFixture.Create(size).Identity :
-        CompilerHost.Hash(string.Join("\n", CompilerFixture.Create(size).Compilation.SyntaxTrees
+        spec.Kind == "analyzers" && spec.Operation is "active" or "irrelevant" ? BenchmarkCase.AnalyzerInputHash(size, spec.Operation == "active") :
+        CompilerHost.Hash(string.Join("\n", (spec.Operation is "ownership-wide" or "ownership-hot"
+                ? BenchmarkCase.OwnershipInput(spec, size) : CompilerFixture.Create(size).Compilation).SyntaxTrees
             .Select(tree => tree.FilePath + "|" + tree.GetText())));
 
     public static ToolingIdentity Identity()
