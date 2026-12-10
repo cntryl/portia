@@ -71,7 +71,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             var host = project.Role is "Api" or "Worker" or "Mcp" or "Host";
             var calledTypes = host ? new ConcurrentDictionary<(string Assembly, string Type), byte>() : null;
             var hydrationCalls = project.Role == "Core"
-                ? new HydrationCallGraph(start.Compilation, start.CancellationToken)
+                ? new HydrationCallGraph(start.Compilation.Assembly)
                 : null;
             start.RegisterCompilationEndAction(end =>
             {
@@ -407,17 +407,15 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    sealed class HydrationCallGraph
+    sealed class HydrationCallGraph(IAssemblySymbol assembly)
     {
-        readonly IAssemblySymbol _assembly;
-        readonly Dictionary<ISymbol, string> _readEntries = [with(SymbolEqualityComparer.Default)];
         readonly Dictionary<ISymbol, HashSet<ISymbol>> _callersByTarget = [with(SymbolEqualityComparer.Default)];
         readonly HashSet<ISymbol> _reachesHydration = [with(SymbolEqualityComparer.Default)];
-        readonly List<(string Handler, IMethodSymbol Target, Location Site, bool Direct)> _readCalls = [];
+        readonly List<(IMethodSymbol Caller, IMethodSymbol Target, SyntaxNode Site, bool Direct)> _readCalls = [];
 
-        public HydrationCallGraph(Compilation compilation, CancellationToken ct)
+        static Dictionary<ISymbol, string> FindReadEntries(Compilation compilation, CancellationToken ct)
         {
-            _assembly = compilation.Assembly;
+            var entries = new Dictionary<ISymbol, string>(SymbolEqualityComparer.Default);
 
             foreach (var type in compilation.GetSymbolsWithName(_ => true, SymbolFilter.Type, ct).OfType<INamedTypeSymbol>())
             {
@@ -428,14 +426,16 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                     foreach (var member in contract.GetMembers("HandleAsync"))
                     {
                         if (type.FindImplementationForInterfaceMember(member) is IMethodSymbol handler
-                            && (!_readEntries.TryGetValue(handler.OriginalDefinition, out var alias)
+                            && (!entries.TryGetValue(handler.OriginalDefinition, out var alias)
                                 || string.CompareOrdinal(type.Name, alias) < 0))
                         {
-                            _readEntries[handler.OriginalDefinition] = type.Name;
+                            entries[handler.OriginalDefinition] = type.Name;
                         }
                     }
                 }
             }
+
+            return entries;
         }
 
         static bool IsReadEntryContract(INamedTypeSymbol contract) =>
@@ -446,13 +446,19 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 
         public void Add(IMethodSymbol caller, IMethodSymbol target, SyntaxNode syntax, bool hydrates)
         {
-            if (_readEntries.Count == 0 || (!hydrates && !SymbolEqualityComparer.Default.Equals(target.ContainingAssembly, _assembly)))
+            if (!hydrates && !SymbolEqualityComparer.Default.Equals(target.ContainingAssembly, assembly))
                 return;
 
             lock (_callersByTarget)
             {
-                if (_readEntries.TryGetValue(caller, out var handler))
-                    _readCalls.Add((handler, target, syntax.GetLocation(), hydrates));
+                // Portia's entry methods are named HandleAsync, including explicit implementations.
+                // A derived type can assign the role to an inherited method, so defer deciding which
+                // candidates are actual read entries until the whole compilation can report.
+                if (caller.Name == "HandleAsync" || caller.MethodKind == MethodKind.ExplicitInterfaceImplementation
+                    && caller.ExplicitInterfaceImplementations.Any(method => method.Name == "HandleAsync"))
+                {
+                    _readCalls.Add((caller, target, syntax, hydrates));
+                }
 
                 if (hydrates)
                 {
@@ -472,6 +478,11 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
             if (_readCalls.Count == 0 || _reachesHydration.Count == 0)
                 return;
 
+            var entries = FindReadEntries(context.Compilation, context.CancellationToken);
+
+            if (entries.Count == 0)
+                return;
+
             var pending = new Queue<ISymbol>(_reachesHydration);
 
             while (pending.Count > 0)
@@ -488,12 +499,12 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                 }
             }
 
-            foreach (var (handler, target, site, direct) in _readCalls)
+            foreach (var (caller, target, site, direct) in _readCalls)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
 
-                if (direct || _reachesHydration.Contains(target))
-                    context.ReportDiagnostic(Diagnostic.Create(Hydration, site, handler, target.Name));
+                if ((direct || _reachesHydration.Contains(target)) && entries.TryGetValue(caller, out var handler))
+                    context.ReportDiagnostic(Diagnostic.Create(Hydration, site.GetLocation(), handler, target.Name));
             }
         }
     }

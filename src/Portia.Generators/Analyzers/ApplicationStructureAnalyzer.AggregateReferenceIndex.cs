@@ -110,24 +110,86 @@ public sealed partial class ApplicationStructureAnalyzer
                     var declaration = pending.Dequeue();
                     var model = Model(declaration.SyntaxTree);
 
-                    foreach (var node in declaration.GetSyntax(ct).DescendantNodes().OfType<SimpleNameSyntax>())
+                    foreach (var node in declaration.GetSyntax(ct).DescendantNodes(static node => node is not BinaryExpressionSyntax))
                     {
                         ct.ThrowIfCancellationRequested();
-                        // Symbol info resolves an alias to its target. Alias info also handles uses in incomplete code.
-                        var referenced = model.GetSymbolInfo(node, ct).Symbol ?? model.GetAliasInfo(node, ct)?.Target;
-                        var target = referenced as INamedTypeSymbol ?? referenced?.ContainingType;
 
-                        while (target?.ContainingType is { } outer)
-                            target = outer;
+                        if (node is SimpleNameSyntax name)
+                            Bind(name, model);
+                        else if (node is BinaryExpressionSyntax expression)
+                            VisitBinary(expression, model);
+                    }
+                }
 
-                        if (target is null)
+                return owned.ToImmutable();
+
+                void VisitBinary(BinaryExpressionSyntax expression, SemanticModel model)
+                {
+                    // A binary expression made only of literals and qualified values has one lookup
+                    // scope. Cache ownership only after binding proves the access is a static
+                    // field or property on its qualifying type.
+                    var operands = expression.DescendantNodes(
+                        static node => node is BinaryExpressionSyntax or ParenthesizedExpressionSyntax);
+
+                    foreach (var operand in operands)
+                    {
+                        ct.ThrowIfCancellationRequested();
+
+                        if (operand is BinaryExpressionSyntax or ParenthesizedExpressionSyntax or LiteralExpressionSyntax
+                            || operand is MemberAccessExpressionSyntax
+                            { Expression: IdentifierNameSyntax, Name: IdentifierNameSyntax } access
+                            && access.IsKind(SyntaxKind.SimpleMemberAccessExpression))
+                        {
+                            continue;
+                        }
+
+                        foreach (var name in expression.DescendantNodes().OfType<SimpleNameSyntax>())
+                            Bind(name, model);
+
+                        return;
+                    }
+
+                    (string Qualifier, string Member)? firstStaticValue = null;
+                    HashSet<(string Qualifier, string Member)>? otherStaticValues = null;
+
+                    foreach (var access in operands.OfType<MemberAccessExpressionSyntax>())
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var qualifier = (IdentifierNameSyntax)access.Expression;
+                        var name = (qualifier.Identifier.Text, access.Name.Identifier.Text);
+
+                        if (name == firstStaticValue || otherStaticValues?.Contains(name) == true)
                             continue;
 
-                        target = target.OriginalDefinition;
+                        var receiver = Bind(qualifier, model);
+                        var member = Bind(access.Name, model);
 
-                        if (!seen.Add(target))
-                            continue;
+                        if (receiver is INamedTypeSymbol { IsStatic: true }
+                            && member is IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true }
+                            && SymbolEqualityComparer.Default.Equals(receiver, member.ContainingType))
+                        {
+                            if (firstStaticValue is null)
+                                firstStaticValue = name;
+                            else
+                                (otherStaticValues ??= []).Add(name);
+                        }
+                    }
+                }
 
+                ISymbol? Bind(SimpleNameSyntax node, SemanticModel model)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    // Symbol info resolves an alias to its target. Alias info also handles uses in incomplete code.
+                    var referenced = model.GetSymbolInfo(node, ct).Symbol ?? model.GetAliasInfo(node, ct)?.Target;
+                    var target = referenced as INamedTypeSymbol ?? referenced?.ContainingType;
+
+                    while (target?.ContainingType is { } outer)
+                        target = outer;
+
+                    target = target?.OriginalDefinition;
+
+                    if (target is not null && seen.Add(target))
+                    {
                         var declarations = target.DeclaringSyntaxReferences;
 
                         if (declarations.Any(reference => Files.ContainsKey(reference.SyntaxTree))
@@ -138,9 +200,9 @@ public sealed partial class ApplicationStructureAnalyzer
                             Visit(target, declarations);
                         }
                     }
-                }
 
-                return owned.ToImmutable();
+                    return referenced;
+                }
 
                 void Visit(INamedTypeSymbol type, ImmutableArray<SyntaxReference> declarations)
                 {

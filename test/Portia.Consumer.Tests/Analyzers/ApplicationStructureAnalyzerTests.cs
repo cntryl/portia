@@ -841,6 +841,37 @@ public sealed class ApplicationStructureAnalyzerTests
     }
 
     [Fact]
+    public void ShouldFollowRepeatedStaticValuesAndCallsGivenAggregateFormulas()
+    {
+        // Arrange
+        const string scope = "namespace Shop.Core.Features.Orders.Aggregates;";
+        const string aggregate = """
+            using Cntryl.Portia;
+            using Rule = Shop.Core.Features.Orders.Aggregates.Price;
+            namespace Shop.Core.Features.Orders.Aggregates;
+            public sealed class Order(Uuid id) : Aggregate(id, new EventStreamAddress("shop", "orders", id.ToString()))
+            {
+                public int Total => (Rule.Value + Rule.Value) + Price.Value;
+                public int Adjusted => Rule.Value + Adjustment.Compute();
+            }
+            """;
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationStructureAnalyzer(),
+        [
+            ("Features/Orders/Aggregates/Order.cs", aggregate),
+            ("Features/Orders/Aggregates/Price.cs", scope + " internal static class Price { internal static int Value => 2; }"),
+            ("Features/Orders/Aggregates/Adjustment.cs", scope + " internal static class Adjustment { internal static int Compute() => 3; }"),
+            ("Features/Orders/Aggregates/Unused.cs", scope + " internal static class Unused { internal static int Value => 4; }")
+        ]);
+
+        // Assert
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("PORTIA204", diagnostic.Id);
+        Assert.EndsWith("/Unused.cs", diagnostic.Location.SourceTree!.FilePath, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ShouldRefreshOwnershipGivenAnEditedPartialHelper()
     {
         // Arrange

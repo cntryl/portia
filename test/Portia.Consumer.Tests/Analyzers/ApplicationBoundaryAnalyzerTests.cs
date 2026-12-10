@@ -1,3 +1,5 @@
+using Microsoft.CodeAnalysis.Diagnostics;
+
 namespace Cntryl.Portia.Consumer;
 
 public sealed class ApplicationBoundaryAnalyzerTests
@@ -493,6 +495,69 @@ public sealed class ApplicationBoundaryAnalyzerTests
         // Assert
         var diagnostic = Assert.Single(diagnostics, item => item.Id == "PORTIA212");
         Assert.StartsWith("repository.FindAsync", source.Substring(diagnostic.Location.SourceSpan.Start),
+            StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("public", "HandleAsync", false)]
+    [InlineData("", "IRequestHandler<FindOrder>.HandleAsync", false)]
+    [InlineData("public", "HandleAsync", true)]
+    public async Task ShouldReportIndirectHydrationGivenDocumentAnalysisBeforeWholeCompilation(
+        string visibility,
+        string method,
+        bool inherited
+    )
+    {
+        // Arrange
+        const string directory = "/workspace/Shop.Core";
+        var request = GeneratorCompilation.ReferenceNamed("Shop.Common",
+            "namespace Shop.Common.Features.Orders.Queries; public record FindOrder : Cntryl.Portia.IRequest;");
+        var declaration = inherited ? "OrderReader(OrderRepository repository)"
+            : "FindOrderHandler(OrderRepository repository) : IRequestHandler<FindOrder>";
+        var derived = inherited
+            ? "public sealed class FindOrderHandler(OrderRepository repository) : OrderReader(repository), IRequestHandler<FindOrder>;"
+            : "";
+        var compilation = ApplicationAnalyzerCompilation.Create("Shop.Core",
+        [
+            ("Features/Orders/Handlers/FindOrderHandler.cs", $$"""
+                using Cntryl.Portia;
+                using Shop.Common.Features.Orders.Queries;
+                using System.Threading;
+                using System.Threading.Tasks;
+                public class {{declaration}}
+                {
+                    {{visibility}} ValueTask<Result> {{method}}(IRequestContext<FindOrder> context, CancellationToken ct)
+                        => repository.FindAsync(ct);
+                }
+                {{derived}}
+                """),
+            ("Features/Orders/Repositories/OrderRepository.cs", """
+                using Cntryl.Portia;
+                using System.Threading;
+                using System.Threading.Tasks;
+                public class OrderRepository(IAggregateReader reader)
+                {
+                    public async ValueTask<Result> FindAsync(CancellationToken ct)
+                    {
+                        await reader.\u0048ydrateAsync<Aggregate>(null, ct);
+                        return Result.Success;
+                    }
+                }
+                """)
+        ], directory, [request]);
+        var driver = compilation.WithAnalyzers([new ApplicationBoundaryAnalyzer()],
+            ApplicationAnalyzerCompilation.Options("Shop.Core", directory));
+        var handler = compilation.SyntaxTrees.First();
+        var ct = TestContext.Current.CancellationToken;
+        _ = await driver.GetAnalyzerSemanticDiagnosticsAsync(compilation.GetSemanticModel(handler), null, ct);
+
+        // Act
+        var diagnostics = await driver.GetAnalyzerDiagnosticsAsync(ct);
+
+        // Assert
+        var diagnostic = Assert.Single(diagnostics, item => item.Id == "PORTIA212");
+        Assert.Same(handler, diagnostic.Location.SourceTree);
+        Assert.StartsWith("repository.FindAsync", handler.GetText(ct).ToString(diagnostic.Location.SourceSpan),
             StringComparison.Ordinal);
     }
 

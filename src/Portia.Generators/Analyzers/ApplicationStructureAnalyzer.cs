@@ -225,7 +225,8 @@ public sealed partial class ApplicationStructureAnalyzer : DiagnosticAnalyzer
                     "Hosting", "declare a static extension for adapter service registration"));
             }
 
-            if (!project.IsTest && ApplicationProject.Requests(symbol).Select(request => request.TypeArguments[0])
+            if (!project.IsTest && !symbol.AllInterfaces.IsEmpty
+                && ApplicationProject.Requests(symbol).Select(request => request.TypeArguments[0])
                     .Distinct(SymbolEqualityComparer.Default).Skip(1).Any())
             {
                 context.ReportDiagnostic(Diagnostic.Create(HandlerRequests, identifier.GetLocation(), symbol.Name));
@@ -272,13 +273,14 @@ public sealed partial class ApplicationStructureAnalyzer : DiagnosticAnalyzer
         _ => throw new ArgumentException("Expected a type declaration", nameof(declaration))
     };
 
-    static string Filename(string name, int arity)
+    static string FilenameStem(string name, int arity)
     {
         var suffix = arity == 1 ? "OfT" : arity > 1 ? $"OfT{arity}" : "";
-        return name + (suffix.Length != 0 && !name.EndsWith(suffix, StringComparison.Ordinal) ? suffix : "") + ".cs";
+        return suffix.Length != 0 && !name.EndsWith(suffix, StringComparison.Ordinal) ? name + suffix : name;
     }
 
-    static string Filename(INamedTypeSymbol? symbol) => symbol is null ? ".cs" : Filename(symbol.Name, symbol.Arity);
+    static string Filename(INamedTypeSymbol? symbol) =>
+        symbol is null ? ".cs" : FilenameStem(symbol.Name, symbol.Arity) + ".cs";
 
     static bool MatchesFilename(SyntaxNode declaration, string filename, INamedTypeSymbol? symbol)
     {
@@ -288,20 +290,18 @@ public sealed partial class ApplicationStructureAnalyzer : DiagnosticAnalyzer
             DelegateDeclarationSyntax type => type.TypeParameterList?.Parameters.Count ?? 0,
             _ => 0
         };
-        var expected = Filename(Identifier(declaration).ValueText, arity);
+        var stem = FilenameStem(Identifier(declaration).ValueText, arity);
 
-        if (filename == expected)
+        if (!filename.EndsWith(".cs", StringComparison.Ordinal) || !filename.StartsWith(stem, StringComparison.Ordinal))
+            return false;
+
+        if (filename.Length == stem.Length + 3)
             return true;
 
-        return declaration is TypeDeclarationSyntax typeDeclaration && symbol?.DeclaringSyntaxReferences.Length > 1
-                                                                    && typeDeclaration.Modifiers.Any(SyntaxKind
-                                                                        .PartialKeyword)
-                                                                    && filename.StartsWith(
-                                                                        expected.Substring(0, expected.Length - 3) +
-                                                                        ".", StringComparison.Ordinal)
-                                                                    && filename.EndsWith(".cs",
-                                                                        StringComparison.Ordinal)
-                                                                    && filename.Length > expected.Length + 1;
+        return filename.Length > stem.Length + 4 && filename[stem.Length] == '.'
+            && declaration is TypeDeclarationSyntax typeDeclaration
+            && typeDeclaration.Modifiers.Any(SyntaxKind.PartialKeyword)
+            && symbol?.DeclaringSyntaxReferences.Length > 1;
     }
 
     static bool BelongsIn(
@@ -314,6 +314,13 @@ public sealed partial class ApplicationStructureAnalyzer : DiagnosticAnalyzer
         CancellationToken cancellationToken
     )
     {
+        if (folder == "Aggregates" && symbol.AllInterfaces.IsEmpty)
+        {
+            return ApplicationProject.DerivesFrom(symbol, "Cntryl.Portia.Aggregate")
+                || !ApplicationProject.DerivesFrom(symbol, "Cntryl.Portia.DomainEvent")
+                && aggregateReferences.Contains(feature, symbol, model, cancellationToken);
+        }
+
         var request = ApplicationProject.IsRequest(symbol);
         var domainEvent = ApplicationProject.DerivesFrom(symbol, "Cntryl.Portia.DomainEvent");
         var handler = ApplicationProject.Requests(symbol).Length != 0;
