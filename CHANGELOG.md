@@ -6,6 +6,13 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+## 0.24.3
+
+- Recover versioned Cassie projections when independent workers prepare tables in the same
+  schema. Retry confirmed serialization rollbacks within a bounded budget and preserve each
+  projection's ownership, preparation receipt, and checkpoint.
+  [Versioned rebuilds](docs/projection-rebuild-design.md#what-commits-and-what-callers-see)
+
 ## 0.24.2
 
 - Compose a feature's declared request roles with `AddRequestGroup<TGroup>()`. Hosts select each

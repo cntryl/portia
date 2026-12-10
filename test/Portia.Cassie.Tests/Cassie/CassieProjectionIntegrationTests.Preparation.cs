@@ -37,20 +37,7 @@ public sealed partial class CassieProjectionIntegrationTests
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var remaining = tables.Length;
         var conflicts = 0;
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = static source => source == CassieDiagnostics.ActivitySource,
-            Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-            ActivityStopped = activity =>
-            {
-                if (activity.OperationName == "cassie.transaction.commit" &&
-                    Equals(activity.GetTagItem("db.namespace"), databaseName) &&
-                    activity.GetTagItem("db.response.status_code") is "40001")
-                {
-                    Interlocked.Increment(ref conflicts);
-                }
-            }
-        };
+        using var listener = ObserveCatalogConflicts(databaseName, () => Interlocked.Increment(ref conflicts));
         ActivitySource.AddActivityListener(listener);
         await using var first = CreateWorker(0);
         await using var second = CreateWorker(1);
@@ -191,16 +178,21 @@ public sealed partial class CassieProjectionIntegrationTests
         }
     }
 
-    /// <summary>A persistent catalog conflict leaves preparation uncommitted after the retry budget.</summary>
-    [Fact]
-    public async Task ShouldRemainUnavailableGivenSchemaPreparationExhaustsRetryBudget()
+    /// <summary>Cancellation and retry exhaustion both leave schema preparation uncommitted.</summary>
+    /// <param name="cancelAfterConflict">Whether to cancel preparation as Cassie reports the first rollback.</param>
+    /// <param name="expectedAttempts">The number of schema attempts allowed before preparation stops.</param>
+    [Theory]
+    [InlineData(false, 4)]
+    [InlineData(true, 1)]
+    public async Task ShouldRemainUnavailableGivenSchemaPreparationStopsAfterCatalogConflict(bool cancelAfterConflict, int expectedAttempts)
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         await using var cassie = new CassieTestFixture();
         await using var database = new TestResources();
         await cassie.AddDatabaseAsync(database, ct);
-        await using var source = new CassieDataSource(database.Settings["ConnectionStrings:Cassie"]);
+        var connectionString = database.Settings["ConnectionStrings:Cassie"];
+        await using var source = new CassieDataSource(connectionString);
         using var persistence = new CassieProjectionDatabase(source);
         await using var client = await broker.CreateClientAsync();
         var events = new FitzEventStore(client.Stream, TestJson.DomainSerializer(new DomainEventTypeCatalog()
@@ -209,6 +201,18 @@ public sealed partial class CassieProjectionIntegrationTests
         var identity = CheckpointIdentity.ForVersion("AccountBalance", pattern, 1);
         var owner = new ProjectionVersionOwner();
         var attempts = 0;
+        var conflicts = 0;
+        using var preparation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        preparation.CancelAfter(TimeSpan.FromSeconds(15));
+        var databaseName = new CassieConnectionStringBuilder(connectionString).Database;
+        using var listener = ObserveCatalogConflicts(databaseName, () =>
+        {
+            Interlocked.Increment(ref conflicts);
+
+            if (cancelAfterConflict)
+                preparation.Cancel();
+        });
+        ActivitySource.AddActivityListener(listener);
         await using var competing = await source.OpenConnectionAsync(ct);
         await using var command = competing.CreateCommand();
         await using var repository = new ConcurrentPreparationRepository(persistence, identity, "balance", async token =>
@@ -219,18 +223,41 @@ public sealed partial class CassieProjectionIntegrationTests
         IVersionedProjectionStore versioned = repository;
 
         // Act
-        var failure = await Record.ExceptionAsync(() => versioned.PrepareVersionAsync(identity, 1, owner, events, ct).AsTask());
+        var failure = await Record.ExceptionAsync(() =>
+            versioned.PrepareVersionAsync(identity, 1, owner, events, preparation.Token).AsTask());
 
         // Assert
-        Assert.Equal("40001", Assert.IsType<CassieException>(failure).SqlState);
-        Assert.Equal(4, attempts);
+        if (cancelAfterConflict)
+            Assert.IsAssignableFrom<OperationCanceledException>(failure);
+        else
+            Assert.Equal("40001", Assert.IsType<CassieException>(failure).SqlState);
+
+        Assert.Equal(expectedAttempts, attempts);
+        Assert.Equal(expectedAttempts, conflicts);
         Assert.Equal(ProjectionCheckpoint.Start, await repository.LoadCheckpointAsync(identity, ct));
         Assert.Equal(RequestErrorKind.Unavailable, Assert.IsType<RequestError>((await repository.ReadAsync(ct)).Error).Kind);
         command.CommandText = $"SELECT prepared FROM {persistence.VersionTable}";
         Assert.Equal(0L, await command.ExecuteScalarAsync(ct));
         command.CommandText = $"SELECT COUNT(*) FROM {CassieProjectionDatabase.OwnedTables}";
         Assert.Equal(0L, await command.ExecuteScalarAsync(ct));
+        command.CommandText = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'balance'";
+        Assert.Equal(0L, await command.ExecuteScalarAsync(ct));
     }
+
+    static ActivityListener ObserveCatalogConflicts(string databaseName, Action conflict) => new()
+    {
+        ShouldListenTo = static source => source == CassieDiagnostics.ActivitySource,
+        Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+        ActivityStopped = activity =>
+        {
+            if (activity.OperationName == "cassie.transaction.commit" &&
+                Equals(activity.GetTagItem("db.namespace"), databaseName) &&
+                activity.GetTagItem("db.response.status_code") is "40001")
+            {
+                conflict();
+            }
+        }
+    };
 
     internal sealed class ConcurrentPreparationProjector(ConcurrentPreparationRepository repository) : IProjectorHandler<ValueIncremented>
     {
