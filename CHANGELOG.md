@@ -6,6 +6,29 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+## 0.24.2
+
+- Compose a feature's declared request roles with `AddRequestGroup<TGroup>()`. Hosts select each
+  group and its transport exposure. Portia checks the full selection for registration conflicts
+  before adding services. Accounts selects its balance directory separately.
+  [Application composition](docs/application-setup.md#select-application-components)
+- Stamp execution attribution before `Apply` when an aggregate raises a fact through
+  `IAggregateExecutor`. The default metadata factory uses the configured clock. The writer persists
+  the same metadata for replay. Recompile applications that construct `AggregateExecutor` directly
+  to bind its updated constructor.
+  [Aggregate execution](docs/aggregates.md#execute-a-decision)
+- Return retryable `Unavailable` when a Cassie SQL join depends on a projection version that is
+  rebuilding or superseded. Declare the other stores with `dependsOn` on `ReadVersionedAsync`.
+  [Cassie projections](docs/cassie-projections.md)
+- Release Cassie sessions when disposable test databases are cleaned up. The fixture supplies
+  unpooled connections for both database creation paths.
+  [Provider fixtures](docs/parallel-integration-testing.md#repository-tests)
+- Renew Fitz fleet leases through bounded partition cleanup and worker shutdown. If a lease is
+  lost, cancel its work immediately.
+  [Workload execution](docs/workload-execution-design.md)
+- Refresh NuGet dependencies and require .NET SDK 11.0.101. `Portia.Jwt` requires the patched
+  `Microsoft.Bcl.Cryptography` 11.0.1. [Security advisory](https://github.com/advisories/GHSA-jhxf-6qff-p2jg)
+
 ## 0.24.1
 
 - Apply Common value and event catalog exemptions and query and command checks in nested feature
