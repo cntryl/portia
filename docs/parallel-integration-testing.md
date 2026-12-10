@@ -53,8 +53,11 @@ For a projector journey, seed the source events and run
 its checkpoint. The fixture composes in-memory events with the real Cassie repository by default.
 
 The Cassie fixture starts one shared in-memory Cassie server on the first database request. Each
-test gets a unique database. Disposal closes its scoped services, removes graphs and tables, and
-verifies the database was dropped. The default write policy uses Cassie's configured policy. Specify
+test gets a unique database. Both `CreateDatabaseAsync` and `AddDatabaseAsync` supply an unpooled
+connection string so disposing application connections releases the server sessions. Fixture disposal
+closes its scoped services, removes graphs and tables through one connection, then closes it and
+verifies the database was dropped. Use `AddServerAsync` with a dedicated server to test connection
+pooling. The default write policy uses Cassie's configured policy. Specify
 `CassieProjectionWritePolicy.Replayable` when the application intentionally uses replayable writes.
 
 Set `CASSIE_TEST_CONNECTION_STRING` to use an existing server with its configured storage mode. The

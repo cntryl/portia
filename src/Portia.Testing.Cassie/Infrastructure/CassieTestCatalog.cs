@@ -12,7 +12,7 @@ sealed class CassieTestCatalog(string connectionString, TimeSpan timeout) : IAsy
     internal async ValueTask<CassieDatabaseLease> CreateAsync(CancellationToken ct)
     {
         var name = "test_" + Guid.NewGuid().ToString("N");
-        var database = new CassieConnectionStringBuilder(connectionString) { Database = name }.ConnectionString;
+        var database = new CassieConnectionStringBuilder(connectionString) { Database = name, Pooling = false }.ConnectionString;
         await Catalog.WaitAsync(ct).ConfigureAwait(false);
 
         try
@@ -78,20 +78,21 @@ sealed class CassieTestCatalog(string connectionString, TimeSpan timeout) : IAsy
             if (await ExistsAsync(name, ct).ConfigureAwait(false))
             {
                 await using (var source = new CassieDataSource(database))
+                await using (var connection = await source.OpenConnectionAsync(ct).ConfigureAwait(false))
                 {
-                    foreach (var graph in await ListAsync(source,
+                    foreach (var graph in await ListAsync(connection,
                                  "SELECT property_graph_schema, property_graph_name FROM information_schema.property_graphs", ct)
                                  .ConfigureAwait(false))
                     {
-                        await ExecuteAsync(source, "DROP PROPERTY GRAPH " + graph, ct).ConfigureAwait(false);
+                        await ExecuteAsync(connection, "DROP PROPERTY GRAPH " + graph, ct).ConfigureAwait(false);
                     }
 
-                    foreach (var table in await ListAsync(source,
+                    foreach (var table in await ListAsync(connection,
                                  "SELECT table_schema, table_name FROM information_schema.tables " +
                                  "WHERE table_schema NOT IN ('pg_catalog', 'information_schema') AND table_type = 'BASE TABLE'", ct)
                                  .ConfigureAwait(false))
                     {
-                        await ExecuteAsync(source, "DROP TABLE IF EXISTS " + table + " CASCADE", ct).ConfigureAwait(false);
+                        await ExecuteAsync(connection, "DROP TABLE IF EXISTS " + table + " CASCADE", ct).ConfigureAwait(false);
                     }
                 }
 
@@ -132,9 +133,8 @@ sealed class CassieTestCatalog(string connectionString, TimeSpan timeout) : IAsy
         return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is string;
     }
 
-    static async ValueTask<List<string>> ListAsync(CassieDataSource source, string sql, CancellationToken ct)
+    static async ValueTask<List<string>> ListAsync(CassieConnection connection, string sql, CancellationToken ct)
     {
-        await using var connection = await source.OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -151,6 +151,11 @@ sealed class CassieTestCatalog(string connectionString, TimeSpan timeout) : IAsy
     static async ValueTask ExecuteAsync(CassieDataSource source, string sql, CancellationToken ct)
     {
         await using var connection = await source.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await ExecuteAsync(connection, sql, ct).ConfigureAwait(false);
+    }
+
+    static async ValueTask ExecuteAsync(CassieConnection connection, string sql, CancellationToken ct)
+    {
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
         _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);

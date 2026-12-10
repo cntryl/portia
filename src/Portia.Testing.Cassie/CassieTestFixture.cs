@@ -35,7 +35,7 @@ public sealed class CassieTestFixture : IAsyncDisposable
     internal int Starts => Volatile.Read(ref _starts);
 
     /// <summary>Adds an empty Cassie database and its <c>ConnectionStrings:Cassie</c> setting to a test.</summary>
-    /// <remarks>The application host initializes its own schemas.</remarks>
+    /// <remarks>The application host initializes its own schemas. The disposable database uses unpooled connections.</remarks>
     public async ValueTask AddDatabaseAsync(TestResources resources, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(resources);
@@ -63,6 +63,7 @@ public sealed class CassieTestFixture : IAsyncDisposable
     }
 
     /// <summary>Creates a fresh Cassie database, composes the application, and initializes its registered schemas.</summary>
+    /// <remarks>The disposable database uses unpooled connections.</remarks>
     /// <param name="configure">Registers application services and <c>AddCassieSchema</c> callbacks.</param>
     /// <param name="writePolicy">The projection transaction policy. The default uses the server's configured policy.</param>
     /// <param name="ct">Cancels setup.</param>
