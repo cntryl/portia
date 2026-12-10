@@ -20,7 +20,7 @@ sealed record ApplicationBuild(ApplicationProjectResult[] Projects)
 
 sealed class ApplicationFixture(Dictionary<string, CSharpCompilation> inputs)
 {
-    public static readonly string[] Edits = ["unchanged", "body", "metadata", "reference", "irrelevant-reference", "incomplete"];
+    public static readonly string[] Edits = ["unchanged", "body", "helper", "metadata", "reference", "irrelevant-reference", "incomplete"];
     static readonly string[] Roles = ["Common", "Core", "Api", "Worker"];
 
     public string Identity => CompilerHost.Hash(string.Join("\n", Roles.SelectMany(role => inputs[role].SyntaxTrees
@@ -96,6 +96,9 @@ sealed class ApplicationFixture(Dictionary<string, CSharpCompilation> inputs)
                 $"public sealed record Unrelated{i}(int Value);");
         }
 
+        foreach (var (folder, name, body) in AggregateFixture.Files(features, 16, 24))
+            Add("Core", folder + "/" + name + ".cs", body);
+
         for (var i = 0; i < features; i++)
         {
             var registration = new StringBuilder($"public static class Feature{i}PortiaExtensions {{ public static PortiaBuilder AddFeature{i}(this PortiaBuilder builder) {{\n");
@@ -136,7 +139,7 @@ sealed class ApplicationFixture(Dictionary<string, CSharpCompilation> inputs)
             StringComparer.Ordinal));
     }
 
-    static IEnumerable<MetadataReference> References(string role) => CompilerHost.References.Where(reference =>
+    internal static IEnumerable<MetadataReference> References(string role) => CompilerHost.References.Where(reference =>
     {
         var name = Path.GetFileNameWithoutExtension(reference.Display!);
 
@@ -178,6 +181,7 @@ sealed class ApplicationFixture(Dictionary<string, CSharpCompilation> inputs)
         {
             "body" => ("Core", "Change0Handler.cs", "=> 1;", "=> 2;"),
             "body-restore" => ("Core", "Change0Handler.cs", "=> 2;", "=> 1;"),
+            "helper" => ("Core", AggregateFixture.HelperPath, AggregateFixture.OriginalValue, AggregateFixture.EditedValue),
             "incomplete" => ("Core", "Change0Handler.cs", "=> 1;", "=> ;"),
             "metadata" => ("Common", "Change0.cs", "\"quantity\"", "\"units\""),
             "reference" => ("Common", "Change0.cs", ": IRequest, ICallable;", ": IRequest, ICallable { public int Revision { get; init; } }"),

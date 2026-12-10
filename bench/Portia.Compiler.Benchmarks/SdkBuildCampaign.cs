@@ -47,17 +47,17 @@ static partial class SdkBuildCampaign
             ["restore", fixture.Solution, "--configfile", config, "--packages", Path.Combine(directory, "packages"),
                 "--use-lock-file", "--disable-build-servers", "--nologo", "-warnaserror"], ct).ConfigureAwait(false);
         var packages = PackageIdentities(fixture, packageDirectory, version);
+        await VerifyOwnershipAsync(fixture, directory, ct).ConfigureAwait(false);
         var runs = new List<SdkBuildSample>();
 
         for (var sample = 1; sample <= samples; sample++)
         {
-            File.WriteAllText(fixture.EditPath, fixture.OriginalHandler);
+            File.WriteAllText(fixture.EditPath, fixture.OriginalSource);
             CleanOutputs(fixture);
             var clean = await BuildAsync(fixture, directory, sample, "clean", ct).ConfigureAwait(false);
             var cleanAssembly = CompilerHost.FileHash(fixture.EditAssembly);
             var unchanged = await BuildAsync(fixture, directory, sample, "unchanged", ct).ConfigureAwait(false);
-            File.WriteAllText(fixture.EditPath, fixture.OriginalHandler.Replace(SdkBuildFixture.OriginalBody,
-                SdkBuildFixture.EditedBody, StringComparison.Ordinal));
+            File.WriteAllText(fixture.EditPath, fixture.EditedSource);
             var edited = await BuildAsync(fixture, directory, sample, "body-edit", ct).ConfigureAwait(false);
 
             if (clean.CompilerCalls != fixture.Projects.Length || unchanged.CompilerCalls != 0 || edited.CompilerCalls < 1
@@ -68,15 +68,18 @@ static partial class SdkBuildCampaign
                     + $"Observed {clean.CompilerCalls}, {unchanged.CompilerCalls}, and {edited.CompilerCalls} calls.");
             }
 
-            if (clean.GeneratedFiles == 0 || clean.GeneratedHash != unchanged.GeneratedHash || clean.GeneratedHash != edited.GeneratedHash)
+            if (fixture.ExpectGeneratedSources && clean.GeneratedFiles == 0
+                || clean.GeneratedHash != unchanged.GeneratedHash || clean.GeneratedHash != edited.GeneratedHash)
+            {
                 throw new InvalidOperationException("The SDK generated sources changed after an unchanged or body-only build.");
+            }
 
             runs.AddRange([clean, unchanged, edited]);
             Console.WriteLine(FormattableString.Invariant(
                 $"SDK sample {sample}: clean {clean.Milliseconds:F0} ms, unchanged {unchanged.Milliseconds:F0} ms, body edit {edited.Milliseconds:F0} ms"));
         }
 
-        File.WriteAllText(fixture.EditPath, fixture.OriginalHandler);
+        File.WriteAllText(fixture.EditPath, fixture.OriginalSource);
         var report = new
         {
             Profile = profile.Name,
@@ -85,7 +88,7 @@ static partial class SdkBuildCampaign
             fixture.CoreSources,
             SourceFiles = Directory.EnumerateFiles(fixture.Directory, "*.cs", SearchOption.AllDirectories)
                 .Count(path => !Path.GetRelativePath(fixture.Directory, path).Split(Path.DirectorySeparatorChar).Contains("obj")),
-            HandlerEdit = Path.GetRelativePath(fixture.Directory, fixture.EditPath),
+            EditedFile = Path.GetRelativePath(fixture.Directory, fixture.EditPath),
             Sdk = sdk,
             PortiaVersion = version,
             Packages = packages,
@@ -93,9 +96,6 @@ static partial class SdkBuildCampaign
             Samples = runs,
             CompilerTimings = reportCompilerTimings ? "compiler-timings.txt" : null
         };
-        var path = Path.Combine(directory, "sdk-build.json");
-        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(report, ReportJson),
-            ct).ConfigureAwait(false);
 
         if (reportCompilerTimings)
         {
@@ -114,7 +114,35 @@ static partial class SdkBuildCampaign
             await File.WriteAllLinesAsync(Path.Combine(directory, "compiler-timings.txt"), lines, ct).ConfigureAwait(false);
         }
 
+        var path = Path.Combine(directory, "sdk-build.json");
+        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(report, ReportJson), ct).ConfigureAwait(false);
         return path;
+    }
+
+    static async Task VerifyOwnershipAsync(SdkBuildFixture fixture, string directory, CancellationToken ct)
+    {
+        // Compile an unattached helper on the same SDK path as the workload. A clean build can
+        // succeed when analyzer execution or project structure options are missing.
+        var feature = Path.GetDirectoryName(Path.GetDirectoryName(fixture.EditPath))!;
+        var file = Path.Combine(feature, "Aggregates", "PortiaOwnershipProbe.cs");
+        var project = Path.Combine(fixture.EditProject, fixture.EditProject + ".csproj");
+        var space = fixture.EditProject + ".Features." + Path.GetFileName(feature) + ".Aggregates";
+
+        try
+        {
+            await File.WriteAllTextAsync(file, $"namespace {space};\ninternal sealed class PortiaOwnershipProbe;\n", ct)
+                .ConfigureAwait(false);
+            var (_, log) = await RunLoggedAsync(directory, fixture.Directory, "ownership-probe",
+                ["build", project, .. BuildSettings, "--verbosity", "minimal", "-p:WarningsNotAsErrors=PORTIA204"], ct)
+                .ConfigureAwait(false);
+
+            if (!OwnershipProbeWarning().IsMatch(log))
+                throw new InvalidOperationException("The packed structure analyzer did not report PORTIA204 for the ownership probe.");
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 
     static string WriteNuGetConfig(string root, string packages, string directory)
@@ -231,6 +259,9 @@ static partial class SdkBuildCampaign
 
     [GeneratedRegex(@"^[ \t]+\d+\s+ms\s+Csc\s+(\d+)\s+calls?\s*$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
     private static partial Regex CscCalls();
+
+    [GeneratedRegex(@"PortiaOwnershipProbe\.cs\([^\r\n]*\): warning PORTIA204:", RegexOptions.CultureInvariant)]
+    private static partial Regex OwnershipProbeWarning();
 
     sealed record SdkPackage(string Identity, string Sha512);
     sealed record SdkBuildSample(int Sample, string Condition, double Milliseconds, int CompilerCalls, int GeneratedFiles,

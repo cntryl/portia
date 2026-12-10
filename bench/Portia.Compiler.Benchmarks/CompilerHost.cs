@@ -41,6 +41,8 @@ static class CompilerHost
         typeof(ApplicationStructureCodeFixProvider)
     ];
 
+    public static readonly Type[] Suppressors = [typeof(FeatureNamespaceKeywordSuppressor), typeof(JsonCallSuppressor)];
+
     public static readonly ImmutableArray<MetadataReference> References =
     [
         .. (Environment.GetEnvironmentVariable("PORTIA_COMPILER_REFERENCES") is { } manifest
@@ -91,16 +93,13 @@ static class CompilerHost
             typeof(DomainEventCatalogGenerator).Assembly, typeof(RequestHttpBindingGenerator).Assembly,
             typeof(ApplicationStructureCodeFixProvider).Assembly
         };
-        // A suppressor only acts on another analyzer's diagnostics, such as the SDK's CA1716, which these
-        // fixtures do not load; measured alone it would time an empty pass.
         var actual = assemblies.Distinct().SelectMany(assembly => assembly.GetTypes()).Where(type => !type.IsAbstract &&
-                !typeof(DiagnosticSuppressor).IsAssignableFrom(type) &&
                 (typeof(IIncrementalGenerator).IsAssignableFrom(type) || typeof(DiagnosticAnalyzer).IsAssignableFrom(
                                                                           type)
                                                                       || typeof(CodeFixProvider)
                                                                           .IsAssignableFrom(type)))
             .Select(type => type.FullName!);
-        Verification.Coverage(Generators.Concat(Analyzers).Concat(CodeFixes).Select(type => type.FullName!), actual);
+        Verification.Coverage(Generators.Concat(Analyzers).Concat(Suppressors).Concat(CodeFixes).Select(type => type.FullName!), actual);
     }
 
     public static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));

@@ -18,7 +18,7 @@ static class Program
             if (args.Length == 0 || args[0] is "help" or "--help")
             {
                 Console.WriteLine(
-                    "list | host | references | capture-accounts | verify | run | compare | calibrate | first-load | retention | cancellation | sdk-build; options: --corpus core|accounts --case ID|all --size minimal|small|standard|large|captured --output PATH --pairs N --samples N --warmup N --seconds N --baseline DLL --candidate DLL --root PATH --edits N --delay-ms N --packages PATH --package-version VERSION --report-compiler-timings true|false");
+                    "list | host | references | capture-accounts | verify | run | compare | calibrate | first-load | retention | cancellation | sdk-build; options: --corpus core|accounts --case ID[,ID]|all --size minimal|small|standard|large|captured (SDK builds also support sparse|dense) --output PATH --pairs N --samples N --warmup N --seconds N --baseline DLL --candidate DLL --root PATH --edits N --component all|compiler --delay-ms N --packages PATH --package-version VERSION --report-compiler-timings true|false");
                 return 0;
             }
 
@@ -48,7 +48,8 @@ static class Program
 
 
             var selected = Get(options, "case", args[0] == "verify" ? "all" : args[0] == "first-load" ? (corpus == "accounts" ? "accounts/api/cold" : "applications/all/full") : corpus == "accounts" ? "accounts/api/body" : "generators/all/body");
-            var cases = selected == "all" ? all : [all.Single(spec => spec.Id == selected)];
+            var cases = selected == "all" ? all : selected.Split(',').Distinct(StringComparer.Ordinal)
+                .Select(id => all.Single(spec => spec.Id == id)).ToArray();
             var size = Get(options, "size", corpus == "accounts" ? "captured" : "minimal");
 
             if (corpus == "accounts")
@@ -75,8 +76,13 @@ static class Program
                     Console.WriteLine(cancellationPath);
                     return cancellationReport.Observations.Any(row => row.Error is not null) ? 2 : 0;
                 case "retention":
+                    var retentionComponent = Get(options, "component", "all");
+                    if (retentionComponent is not ("all" or "compiler"))
+                        throw new ArgumentException("Retention component must be all or compiler.");
+
                     var retention = await RetentionProbe.RunAsync(size, Number(options, "edits", 1000, 2, 1000),
-                        row => Console.Error.WriteLine(JsonSerializer.Serialize(row, Campaign.Json)), cancellation.Token).ConfigureAwait(false);
+                        row => Console.Error.WriteLine(JsonSerializer.Serialize(row, Campaign.Json)), retentionComponent,
+                        cancellation.Token).ConfigureAwait(false);
                     var retentionPath = Path.GetFullPath(Get(options, "output", "artifacts/compiler/retention.json"));
                     Directory.CreateDirectory(Path.GetDirectoryName(retentionPath)!);
                     await File.WriteAllTextAsync(retentionPath, JsonSerializer.Serialize(retention, Campaign.Json), CancellationToken.None).ConfigureAwait(false);
@@ -145,7 +151,7 @@ static class Program
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         var allowed =
             new HashSet<string>(
-                ["case", "size", "output", "pairs", "samples", "warmup", "seconds", "baseline", "candidate", "root", "corpus", "edits", "delay-ms", "completion-ack", "packages", "package-version", "report-compiler-timings"],
+                ["case", "size", "output", "pairs", "samples", "warmup", "seconds", "baseline", "candidate", "root", "corpus", "edits", "delay-ms", "completion-ack", "packages", "package-version", "report-compiler-timings", "component"],
                 StringComparer.Ordinal);
 
         for (var i = 0; i < args.Length; i += 2)

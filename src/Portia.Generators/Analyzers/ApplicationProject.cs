@@ -103,11 +103,11 @@ sealed class ApplicationProject(
         Role == "Adapter" && path.Length == 2 && path[0] == "Hosting"
         && path[1].EndsWith("HostingExtensions.cs", StringComparison.Ordinal);
 
-    public static bool DerivesFrom(INamedTypeSymbol symbol, string name)
+    public static bool DerivesFrom(INamedTypeSymbol symbol, string metadataName)
     {
         for (var current = symbol.BaseType; current is not null; current = current.BaseType)
         {
-            if (SymbolNames.Is(current, "Cntryl.Portia." + name))
+            if (SymbolNames.Is(current, metadataName))
                 return true;
         }
 
@@ -140,16 +140,12 @@ sealed class ApplicationProject(
                                                                                            "Cntryl.Portia.DomainEventTypeCatalog"));
 
     public static bool IsReactor(INamedTypeSymbol symbol) => symbol.AllInterfaces.Any(iface =>
-                                                                 SymbolNames.Is(iface,
-                                                                     "Cntryl.Portia.IReactorHandler`1")
-                                                                 || SymbolNames.Is(iface,
-                                                                     "Cntryl.Portia.IBatchReactorHandler`1"));
+        iface.ContainingType is null && SymbolNames.IsInNamespace(iface, PortiaComponentRoles.Namespace)
+        && iface.OriginalDefinition.MetadataName is "IReactorHandler`1" or "IBatchReactorHandler`1");
 
     public static bool IsProjector(INamedTypeSymbol symbol) => symbol.AllInterfaces.Any(iface =>
-                                                                   SymbolNames.Is(iface,
-                                                                       "Cntryl.Portia.IProjectorHandler`1")
-                                                                   || SymbolNames.Is(iface,
-                                                                       "Cntryl.Portia.IBatchProjectorHandler`1"));
+        iface.ContainingType is null && SymbolNames.IsInNamespace(iface, PortiaComponentRoles.Namespace)
+        && iface.OriginalDefinition.MetadataName is "IProjectorHandler`1" or "IBatchProjectorHandler`1");
 
     public static bool IsContractIn(ITypeSymbol symbol, string folder)
     {

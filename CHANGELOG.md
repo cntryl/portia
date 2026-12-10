@@ -6,6 +6,12 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+## 0.24.4
+
+- Resolve aggregate collaborator ownership per feature during builds and document edits.
+  Reuse repeated static member bindings and defer hydration entry discovery until
+  whole-compilation diagnostics need it. [Project structure](docs/project-structure.md)
+
 ## 0.24.3
 
 - Recover versioned Cassie projections when independent workers prepare tables in the same

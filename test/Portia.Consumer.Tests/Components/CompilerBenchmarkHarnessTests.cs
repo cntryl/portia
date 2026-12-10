@@ -5,6 +5,59 @@ namespace Cntryl.Portia.Consumer;
 public sealed class CompilerBenchmarkHarnessTests
 {
     [Fact]
+    public void ShouldRejectDifferentAnalyzerAssemblyGivenCalibrationWithIdenticalHarness()
+    {
+        // Arrange
+        var sample = new Sample("analyzers/all/active", "minimal", 0, 1, 1, 0, 0, 0, 0,
+            new Evidence("same", 0, 0, 1, "same finding"));
+        var baseline = new WorkerReport(Campaign.Format, sample.Case, sample.Size, 0, "none", 1, "fixture", "harness",
+            "runtime", "roslyn", "os", "arch", new Dictionary<string, string>
+            {
+                ["harness-il"] = "same",
+                ["fixture-references"] = "same",
+                ["System.Text.Json.SourceGeneration"] = "same",
+                ["Portia.Generators"] = "original"
+            }, [sample]);
+        var candidate = baseline with
+        {
+            ProcessId = 2,
+            Assemblies = new Dictionary<string, string>(baseline.Assemblies) { ["Portia.Generators"] = "changed" }
+        };
+        var pair = new[]
+        {
+            new WorkerResult(0, "baseline", "base.dll", 1, baseline, null),
+            new WorkerResult(0, "candidate", "candidate.dll", 1, candidate, null)
+        };
+
+        // Act
+        var exception = Record.Exception(() => Campaign.Compare(pair, calibration: true));
+
+        // Assert
+        Assert.Contains("A/A calibration", Assert.IsType<InvalidOperationException>(exception).Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    public void ShouldFlagP95AsDiagnosticGivenCampaignWithoutSufficientCaseComparison(
+        bool complete,
+        bool hasCaseComparison,
+        bool expected
+    )
+    {
+        // Arrange
+        const string scenario = "analyzers/all/active";
+        Comparison[] comparisons = [new(hasCaseComparison ? scenario : "another case", "p95-ms", 0, 0, 0, 1, "within-margin")];
+
+        // Act
+        var diagnosticOnly = Campaign.P95IsDiagnosticOnly(scenario, complete, comparisons);
+
+        // Assert
+        Assert.Equal(expected, diagnosticOnly);
+    }
+
+    [Fact]
     public void ShouldRejectDifferentWarmupGivenPairedWorkerReports()
     {
         // Arrange
@@ -121,7 +174,7 @@ public sealed class CompilerBenchmarkHarnessTests
     public void ShouldCoverShippedComponentsGivenBenchmarkManifest()
     {
         // Arrange
-        var components = CompilerHost.Generators.Concat(CompilerHost.Analyzers).Concat(CompilerHost.CodeFixes)
+        var components = CompilerHost.Generators.Concat(CompilerHost.Analyzers).Concat(CompilerHost.Suppressors).Concat(CompilerHost.CodeFixes)
             .ToArray();
 
         // Act
@@ -129,7 +182,22 @@ public sealed class CompilerBenchmarkHarnessTests
 
         // Assert
         Assert.Null(exception);
-        Assert.Equal(16, components.Length);
+        Assert.Equal(18, components.Length);
+    }
+
+    [Theory]
+    [InlineData("FeatureNamespaceKeywordSuppressor", 1)]
+    [InlineData("JsonCallSuppressor", 2)]
+    public async Task ShouldVerifySuppressionGivenMatchingAndNonmatchingDiagnostics(string component, int suppressed)
+    {
+        // Arrange
+        var spec = new CaseSpec("analyzers", "active", component);
+
+        // Act
+        var sample = await BenchmarkCase.MeasureAsync(spec, "minimal", 0, ct: TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(suppressed * 2, sample.Evidence.Diagnostics);
     }
 
     [Theory]

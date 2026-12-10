@@ -34,9 +34,13 @@ static partial class Campaign
             }).ToArray();
     }
 
-    static void ValidateManifests(IEnumerable<WorkerResult> results)
+    internal static bool P95IsDiagnosticOnly(string scenario, bool complete, IEnumerable<Comparison> comparisons) =>
+        !complete || !comparisons.Any(comparison => comparison.Case == scenario && comparison.Metric == "p95-ms"
+            && comparison.Result != "insufficient-processes-or-samples");
+
+    static void ValidateManifests(IEnumerable<WorkerResult> results, bool calibration)
     {
-        foreach (var side in results.GroupBy(result => result.Side))
+        foreach (var side in results.GroupBy(result => calibration ? "A/A" : result.Side, StringComparer.Ordinal))
         {
             var first = side.First().Report ?? throw new InvalidOperationException("Missing worker report.");
 
@@ -52,7 +56,9 @@ static partial class Campaign
                     || !report.Assemblies.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                         .SequenceEqual(first.Assemblies.OrderBy(pair => pair.Key, StringComparer.Ordinal)))
                 {
-                    throw new InvalidOperationException("Campaign changed its fixture, warmup, host, or revision between process pairs.");
+                    throw new InvalidOperationException(calibration
+                        ? "A/A calibration requires identical worker manifests and compiler tooling."
+                        : "Campaign changed its fixture, warmup, host, or revision between process pairs.");
                 }
             }
         }

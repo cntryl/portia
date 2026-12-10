@@ -31,15 +31,22 @@ sealed record CaseSpec(string Kind, string Operation, string Component = "all")
     [
         .. ApplicationFixture.Edits.Select(edit => new CaseSpec("applications", edit)),
         new("applications", "full"), new("applications", "analyze"),
+        new("applications", "body", "compiler"), new("applications", "helper", "compiler"),
+        new("applications", "body", "analyzer"), new("applications", "helper", "analyzer"),
         .. CompilerFixture.Edits.Select(edit => new CaseSpec("generators", edit)), new("generators", "cold"),
         new("generators", "negative"),
         new("generators", "cold", PortiaOnly), new("generators", "body", PortiaOnly),
         .. CompilerHost.Generators.Select(type => new CaseSpec("generators", "body", type.Name)),
         new("analyzers", "full"), new("analyzers", "document"),
         .. CompilerHost.Analyzers.Select(type => new CaseSpec("analyzers", "full", type.Name)),
+        .. CompilerHost.Analyzers.Concat(CompilerHost.Suppressors).Select(type => type.Name)
+            .Concat(["all", "compiler", "keyword-producer", "trim-producer"])
+            .SelectMany(component => new CaseSpec[] { new("analyzers", "active", component), new("analyzers", "irrelevant", component) }),
         new("analyzers", "reactors", nameof(ComponentPracticeAnalyzer)),
         new("analyzers", "unrelated-types", nameof(ComponentPracticeAnalyzer)),
         new("analyzers", "repeated-calls", nameof(ApplicationBoundaryAnalyzer)),
+        new("analyzers", "ownership-wide", nameof(ApplicationStructureAnalyzer)),
+        new("analyzers", "ownership-hot", nameof(ApplicationStructureAnalyzer)),
         .. FixFixture.Names.SelectMany(name => FixStages
             .Select(stage => new CaseSpec("fixes", stage, name))),
         .. FixFixture.Names.Where(name => name != "version").Select(name => new CaseSpec("fixes", "fix-all", name))
@@ -103,6 +110,8 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
             "accounts" => PrepareAccounts(spec, ct),
             "applications" => PrepareApplication(spec, size, ct),
             "generators" => PrepareGenerators(spec, size, ct),
+            "analyzers" when spec.Operation is "active" or "irrelevant" => PrepareAnalyzerScenario(spec, size, ct),
+            "analyzers" when spec.Operation is "ownership-wide" or "ownership-hot" => PrepareOwnershipPublication(spec, size, ct),
             "analyzers" => PrepareAnalyzers(spec, size, ct),
             "fixes" => await PrepareFixAsync(spec, size, ct).ConfigureAwait(false),
             _ => throw new ArgumentException("Unknown case kind: " + spec.Kind, nameof(spec))
@@ -461,8 +470,14 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
     }
 
     static string[] DiagnosticKeys(IEnumerable<Diagnostic> diagnostics) => diagnostics.Select(item =>
-            $"{item.Id}|{item.Severity}|{item.Location.SourceTree?.FilePath}|{item.Location.SourceSpan}|{item.GetMessage(System.Globalization.CultureInfo.InvariantCulture)}")
+            $"{item.Id}|{item.Severity}|{item.IsSuppressed}|{LocationKey(item.Location)}|"
+            + string.Join(";", item.AdditionalLocations.Select(LocationKey))
+            + "|" + string.Join(";", item.Properties.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                .Select(pair => $"{pair.Key}={pair.Value}"))
+            + "|" + item.GetMessage(System.Globalization.CultureInfo.InvariantCulture))
         .Order(StringComparer.Ordinal).ToArray();
+
+    static string LocationKey(Location location) => $"{location.SourceTree?.FilePath}|{location.SourceSpan}";
 
     static Evidence Snapshot(IReadOnlyDictionary<string, string> texts, int diagnostics, string detail) => new(
         CompilerHost.Hash(string.Join("\n", texts.OrderBy(pair => pair.Key, StringComparer.Ordinal)

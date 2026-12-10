@@ -12,7 +12,7 @@ dotnet bench/Portia.Compiler.Benchmarks/bin/Release/net11.0/Portia.Compiler.Benc
 dotnet bench/Portia.Compiler.Benchmarks/bin/Release/net11.0/Portia.Compiler.Benchmarks.dll verify --size small
 ```
 
-Verification covers eight Portia generators, seven analyzers and one code-fix provider.
+Verification covers eight Portia generators, seven diagnostic analyzers, two suppressors and one code-fix provider.
 The manifest includes representative application requests, generator edits and isolated generators, analyzer compilation
 and document requests, nine code-fix actions with six stages each, and eight project Fix All cases.
 The newer contract metadata path has a description edit and a `PORTIA031` activation control.
@@ -37,6 +37,9 @@ Common, two Core layers, an adapter, shared Host setup, API, and Worker in packe
 profile builds 36 production projects with 37 features and 4,766 Core files. The source fixtures
 include both grouped and individual request registration, event dispatch, and aggregate helper chains.
 The body-only edit targets a handler in a group.
+The `sparse` and `dense` profiles reproduce [#504](https://github.com/cntryl/portia/issues/504)
+with one packed Core project, 240 features, and 16 helpers per feature. Each helper references its
+predecessor once in `sparse` and 24 times in `dense`. The edit changes the body of the first helper.
 
 ```sh
 dotnet pack Portia.slnx -c Release -o artifacts/packages
@@ -47,7 +50,9 @@ dotnet bench/Portia.Compiler.Benchmarks/bin/Release/net11.0/Portia.Compiler.Benc
 ```
 
 The workload restores once and verifies the installed Portia package hashes against the local
-feed. Each sample measures three Release builds with the same SDK settings. The clean build
+feed. An untimed build checks that the packed structure analyzer reports PORTIA204 for an
+unattached aggregate helper. The probe source is removed before sampling. Each sample measures
+three Release builds with the same SDK settings. The clean build
 compiles every project. The unchanged build skips Csc across the graph. The body-only edit
 recompiles the edited handler and preserves the generated sources. The workload fails on
 warnings, compile errors, unexpected compiler calls, or a change in generated output.
@@ -55,8 +60,8 @@ warnings, compile errors, unexpected compiler calls, or a change in generated ou
 `sdk-build.json` records the dimensions, SDK and package identities, wall times, compiler calls,
 and generated source hashes. The output directory also holds each build's binlog and console
 log. `--report-compiler-timings true` runs a separate clean build with `ReportAnalyzer` enabled
-and saves analyzer and generator timings. Use the timed builds for the wall-time baseline and
-controlled comparisons before setting a performance gate.
+and saves analyzer and generator elapsed times. Roslyn sums concurrent callback time, which can
+include waits. Use sampled threads and the managed worker CPU counter when attributing analyzer work.
 
 Three analyzer cases exercise allocation growth. Use the existing `compare` command with
 `analyzers/ComponentPracticeAnalyzer/reactors` to measure 50, 200,
@@ -68,6 +73,25 @@ source helpers. The repeated-call fixture also makes 256 calls from one query ha
 aggregate-hydrating helper. Verification checks the hydration warning at
 each query call site.
 
+The `analyzers/<component>/active` and `analyzers/<component>/irrelevant` cases share Common and Core
+inputs. `all` runs the suite concurrently and `compiler` collects compiler diagnostics on the same
+inputs. The suppression cases use deterministic CA1716, IL2026 and IL3050 producers with positive
+and negative controls. `keyword-producer` and `trim-producer` measure the producers alone. The
+evidence hash includes diagnostic locations, properties and suppression state.
+
+Compare ownership publication with
+`analyzers/ApplicationStructureAnalyzer/ownership-wide` and
+`analyzers/ApplicationStructureAnalyzer/ownership-hot`. These cases run the same helper chains
+with different feature layouts. The first gives each chain its own feature. The second puts
+all chains in one feature and exercises concurrent requests for its ownership snapshot.
+Use a comma-separated `--case` list to collect both under the same host preflight.
+
+Measure routine edits with `applications/all/body` and `applications/all/helper`. Both start
+from a populated driver and include generation and changed-document diagnostics. The matching
+`compiler` cases keep the generators and compiler diagnostics. The `analyzer` cases prepare the
+edited generated compilation before timing changed-document analyzer diagnostics. Compare the same
+case between revisions. The phase and complete request have different timed boundaries.
+
 Run A/A calibration using the same immutable executable on the macOS reference host:
 
 ```sh
@@ -77,7 +101,8 @@ dotnet bench/Portia.Compiler.Benchmarks/bin/Release/net11.0/Portia.Compiler.Benc
   --output artifacts/compiler/calibration
 ```
 
-Calibration requires at least ten process pairs and 100 operations per side. Both confidence bounds
+Calibration requires matching compiler tooling on both sides, at least ten process pairs and
+100 operations per side. Both confidence bounds
 must lie within the declared positive/negative margin for median, P95 and allocations. An apparent
 speedup from drift also fails A/A. Warmup uses independent compilations of the measured size. A
 calibration verdict applies to its case, dimensions and recorded host; it does not qualify the full
@@ -138,7 +163,7 @@ DLL hashes, a fingerprint of the harness IL, reference hash and fixture hash. Mi
 incomplete
 pairs cannot produce a compatible comparison. Intentionally changed generated output needs review
 and a new comparison contract; the current protocol requires identical output hashes across revisions.
-The current report protocol is `portia-compiler-benchmarks-4`; prior reports are rejected.
+The current report protocol is `portia-compiler-benchmarks-5`; prior reports are rejected.
 
 Use the same size and worker settings for `generators/all/cold` and `generators/portia-only/cold`,
 or for the matching `body` cases, to inspect the effect of running the pinned System.Text.Json
@@ -188,14 +213,17 @@ dotnet bench/Portia.Compiler.Benchmarks/bin/Release/net11.0/Portia.Compiler.Benc
   --case applications/all/full --size small --pairs 5 --seconds 300 \
   --output artifacts/compiler/first-load
 dotnet bench/Portia.Compiler.Benchmarks/bin/Release/net11.0/Portia.Compiler.Benchmarks.dll retention \
-  --size small --edits 1000 --output artifacts/compiler/retention.json
+  --size standard --edits 1000 --output artifacts/compiler/retention.json
+dotnet bench/Portia.Compiler.Benchmarks/bin/Release/net11.0/Portia.Compiler.Benchmarks.dll retention \
+  --size standard --edits 1000 --component compiler --output artifacts/compiler/retention-compiler.json
 dotnet bench/Portia.Compiler.Benchmarks/bin/Release/net11.0/Portia.Compiler.Benchmarks.dll cancellation \
   --case applications/all/full --size small --samples 10 --delay-ms 1 \
   --output artifacts/compiler/cancellation.json
 ```
 
 Retention keeps one evolving four-project graph and weak references to retired Core compilations,
-with full collections outside request timers at 0/100/500/1000 edits. The provisional memory check
+with full collections outside request timers at 0/100/500/1000 edits. The compiler control uses the
+same inputs and generators with compiler diagnostics only. The memory check
 allows post-100 managed growth of max(10%, 8 MiB) and at most two retired outputs alive. Shorter runs
 are smoke checks, never retention qualification. Interrupted sessions preserve their checkpoints.
 This probe does not yet cover workspace/code-fix cache retention.

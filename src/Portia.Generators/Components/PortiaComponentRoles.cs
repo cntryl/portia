@@ -35,10 +35,9 @@ static class PortiaComponentRoles
     /// <summary>Reports whether an implemented interface is one of the supplied Portia roles.</summary>
     public static bool Is(INamedTypeSymbol iface, string[] roles)
     {
-        var definition = iface.OriginalDefinition;
-        // The cheap name check runs first; the namespace is compared in place, without building a string.
-        return Array.IndexOf(roles, definition.MetadataName) >= 0
-               && SymbolNames.IsInNamespace(definition, Namespace);
+        // MetadataName formats generic arity. Check the namespace before asking for it.
+        return SymbolNames.IsInNamespace(iface, Namespace)
+               && Array.IndexOf(roles, iface.OriginalDefinition.MetadataName) >= 0;
     }
 
     /// <summary>Reports whether a type implements any Portia component role.</summary>

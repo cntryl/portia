@@ -9,12 +9,13 @@ sealed record SdkFixtureProfile(string Name, int CoreProjects, int Adapters, int
     {
         "small" => new("small", 2, 1, 2, 2, 3, 2),
         "large" => new("large", 30, 2, 37, 24, 60, 40),
-        _ => throw new ArgumentException("SDK build size must be small or large.", nameof(size))
+        "sparse" or "dense" => new(size, 1, 0, 240, 0, 16, 0),
+        _ => throw new ArgumentException("SDK build size must be small, large, sparse, or dense.", nameof(size))
     };
 }
 
 sealed record SdkBuildFixture(string Directory, string[] Projects, int Features, int CoreSources, string EditPath,
-    string EditAssembly, string OriginalHandler)
+    string EditProject, string EditAssembly, string OriginalSource, string EditedSource, bool ExpectGeneratedSources)
 {
     public const string OriginalBody = "context.Request.Quantity > 0";
     public const string EditedBody = "context.Request.Quantity > 1";
@@ -29,6 +30,23 @@ sealed record SdkBuildFixture(string Directory, string[] Projects, int Features,
 
         File.WriteAllText(Path.Combine(directory, ".editorconfig"), "root = true\n");
         var builder = new Sources(directory, version);
+
+        if (profile.Name is "sparse" or "dense")
+        {
+            const string single = "Synthetic.Core";
+            builder.Project(single, [], "Abstractions", singleCore: true);
+
+            foreach (var (folder, name, body) in AggregateFixture.Files(profile.Features, profile.Helpers,
+                         profile.Name == "dense" ? 24 : 1))
+            {
+                builder.Code(single, folder, name, body, importPortia: name == "SampleAggregate");
+            }
+
+            return Finish(single, Path.Combine(directory, single, AggregateFixture.HelperPath),
+                profile.Features * (profile.Helpers + 1), AggregateFixture.OriginalValue, AggregateFixture.EditedValue,
+                expectGenerated: false);
+        }
+
         var common = builder.Project("Synthetic.Common", [], "Abstractions");
         var cores = Enumerable.Range(0, profile.CoreProjects)
             .Select(index => builder.Project($"Synthetic.Core.Layer{index:D2}", [common], "DependencyInjection")).ToArray();
@@ -116,15 +134,20 @@ sealed record SdkBuildFixture(string Directory, string[] Projects, int Features,
             }
             """);
 
-        new XDocument(new XElement("Solution", builder.Projects.Select(project =>
-            new XElement("Project", new XAttribute("Path", project + "/" + project + ".csproj")))))
-            .Save(Path.Combine(directory, SolutionFile));
-
         var coreSources = cores.Sum(core => System.IO.Directory.EnumerateFiles(Path.Combine(directory, core),
             "*.cs", SearchOption.AllDirectories).Count());
-        var firstAssembly = Path.Combine(directory, cores[0], "obj", "Release", "net11.0", cores[0] + ".dll");
-        return new SdkBuildFixture(directory, [.. builder.Projects], features.Length, coreSources, editPath, firstAssembly,
-            File.ReadAllText(editPath));
+        return Finish(cores[0], editPath, coreSources, OriginalBody, EditedBody, expectGenerated: true);
+
+        SdkBuildFixture Finish(string editedProject, string path, int sources, string oldText, string newText, bool expectGenerated)
+        {
+            new XDocument(new XElement("Solution", builder.Projects.Select(project =>
+                new XElement("Project", new XAttribute("Path", project + "/" + project + ".csproj")))))
+                .Save(Path.Combine(directory, SolutionFile));
+            var firstAssembly = Path.Combine(directory, editedProject, "obj", "Release", "net11.0", editedProject + ".dll");
+            var original = File.ReadAllText(path);
+            return new SdkBuildFixture(directory, [.. builder.Projects], profile.Features, sources, path, editedProject,
+                firstAssembly, original, original.Replace(oldText, newText, StringComparison.Ordinal), expectGenerated);
+        }
     }
 
     public string Solution => Path.Combine(Directory, SolutionFile);
@@ -133,7 +156,7 @@ sealed record SdkBuildFixture(string Directory, string[] Projects, int Features,
     {
         public List<string> Projects { get; } = [];
 
-        public string Project(string name, string[] references, string portia)
+        public string Project(string name, string[] references, string portia, bool singleCore = false)
         {
             Projects.Add(name);
             var project = new XElement("Project", new XAttribute("Sdk", "Microsoft.NET.Sdk"),
@@ -144,7 +167,7 @@ sealed record SdkBuildFixture(string Directory, string[] Projects, int Features,
                     new XElement("ImplicitUsings", "enable"),
                     new XElement("TreatWarningsAsErrors", "true"),
                     new XElement("PortiaProjectStructure", "true"),
-                    new XElement("EnableNETAnalyzers", "false"),
+                    singleCore ? new XElement("PortiaProjectRole", "Core") : new XElement("EnableNETAnalyzers", "false"),
                     new XElement("EnableSourceControlManagerQueries", "false"),
                     new XElement("EnableSourceLink", "false"),
                     new XElement("EmitCompilerGeneratedFiles", "true")),
@@ -162,13 +185,14 @@ sealed record SdkBuildFixture(string Directory, string[] Projects, int Features,
         XElement Package(string name) => new("PackageReference", new XAttribute("Include", "Cntryl.Portia." + name),
             new XAttribute("Version", "[" + version + "]"));
 
-        public string Code(string project, string folder, string name, string body)
+        public string Code(string project, string folder, string name, string body, bool importPortia = true)
         {
             var space = folder.Length == 0 ? project : project + "." + folder.Replace('/', '.');
             var directory = Path.Combine(root, project, folder);
             System.IO.Directory.CreateDirectory(directory);
             var path = Path.Combine(directory, name + ".cs");
-            File.WriteAllText(path, $"using Cntryl.Portia;\nnamespace {space};\n\n" + body + "\n");
+            var header = (importPortia ? "using Cntryl.Portia;\n" : "") + $"namespace {space};\n\n";
+            File.WriteAllText(path, header + body + "\n");
             return path;
         }
 
