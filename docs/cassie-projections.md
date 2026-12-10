@@ -289,6 +289,14 @@ preserving an unavailable or validation result.
 keys without preserving input order. Large lookups may span several committed reads. Use the
 same adapter's native SQL commands for custom queries or operations.
 
+For a SQL join across versioned projections, pass the other stores as `dependsOn` to
+`ReadVersionedAsync(query, dependsOn, ct)`. Inject stores that share the same `CassieProjectionDatabase`
+and bind each to the version the query expects. Cassie checks all selected stores together before
+running the query and again before accepting the materialized result. A missing, rebuilding, or
+superseded dependency returns retryable `Unavailable`, even if the new version is already active.
+The application query adapter owns the join. Workflows that depend on the result for a business
+decision still obtain authoritative outcomes from the participating aggregates.
+
 Use `ReadVersionedSnapshotAsync` for an advisory check that needs both a typed model and freshness
 evidence. Pass the returned `Result<ProjectionSnapshot<TRow?>>` directly to
 `ProjectionFreshnessObserver.ObserveAsync` to compare its captured checkpoint to the live source.
