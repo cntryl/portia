@@ -1,0 +1,67 @@
+---
+name: portia-command-design
+description: Design or review what a caller asks a Portia owner to decide. Use for command names, payloads, authorization, expected revisions, operation identity, and caller-visible outcomes.
+license: Apache-2.0
+---
+
+# Design Portia commands
+
+Trace the existing command, authorization, handler, aggregate, and tests. Identify the business
+action, the invariant checked in one write, the owning stream, and the fact that proves the outcome.
+When fixing a retry, inspect both the event payload and its metadata for recorded terms and actor.
+Reuse that evidence and keep the existing request and persisted event contracts for the repair
+when they already record what the decision needs.
+
+## Define the request contract
+
+1. Use one command when one owner can accept or refuse the terms together. Give independently
+   committed actions their own commands and identities. When another owner controls a required
+   condition, commit a pending state and require its committed outcome before completion.
+2. Put the target identity and caller-chosen terms in the request. Take the actor from the
+   authenticated execution context and current state from the owning stream. Include an expected
+   revision when the action depends on the version the caller saw.
+3. Use `IIdentifiedRequest` when a retry must identify the same business operation. For a repeatable
+   operation on one target, give each new operation a distinct identity. Use `IRequest<TOutcome>`
+   when the caller needs the recorded decision to continue, including a committed business refusal.
+
+## Evaluate the request in this order
+
+| Check | Result |
+| --- | --- |
+| Authorize the actor for the requested action, tenant, and resource. | Deny access before revealing any recorded outcome. Authorize retries too. |
+| Look for the operation ID in the owner's committed facts. | If the original actor and intent match, return the recorded outcome with no new append. If they differ, return conflict. Compare an expected revision that formed part of the original intent with the recorded terms. |
+| For a new operation, gather advisory preflight and evaluate on the hydrated owner through `IAggregateExecutor`. | Recheck whether that ID committed while preflight ran before applying a pause, shortfall, or current-revision check. If the ID is still new, check the expected revision and the owning invariant before committing. |
+| If the append outcome is unknown, reconcile the same operation ID. | Return a confirmed outcome from committed evidence or leave it unresolved. |
+
+Put the final identity check in the same `IAggregateExecutor` decision that decides whether to
+append. A preflight refusal applies only if that hydrated owner still has no outcome for this ID.
+
+## Good example — post one deposit
+
+`DepositFunds(Tenant, AccountId, AmountCents, DepositId)` asks the transaction identified by the
+deposit ID to post a credit. It commits one `TransactionPosted`. The account stream owns opening
+and ownership. The balance projector derives the balance from postings. An exact retry with the
+same deposit ID, account, amount, and actor confirms the original posting. A different amount
+under that ID conflicts. A pause can block a new deposit while an authorized exact retry confirms
+its recorded posting. If the posting commits during a denied preflight, the hydrated decision
+still confirms that exact retry. `TransactionPosted.Metadata.Actor` supplies the original actor
+during replay. The `TransactionPosted` payload stays the account ID and amount.
+
+## Bad example — replace account state
+
+`UpdateAccount(AccountId, NewBalance, Status, SkipValidation)` makes a caller-computed balance
+authoritative and combines posting with a status transition. Two callers can read the same balance
+and overwrite each other's deposits. Give posting and the named status transition their own contracts
+when their lifecycles and rules are independent.
+
+## Evidence to produce
+
+- Use the request bus to exercise the accepted request, refusal, exact retry, and conflicting reuse
+  of the operation ID. Assert the caller's result and the facts that committed. Exercise denied
+  access when the request changes which tenant, resource, or actor can act. If admission can change
+  or race with a commit, test the same ID committing during a denied preflight.
+- For a retry repair on an existing operation, verify that a fact written before the change still
+  supplies the evidence needed to confirm the retry.
+- Report the owner, the committed evidence, and the caller's result after a refusal or lost reply.
+  [Accounts command tests](https://github.com/cntryl/portia/blob/main/example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs) ·
+  [Posting admission race](https://github.com/cntryl/portia/blob/main/example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs)

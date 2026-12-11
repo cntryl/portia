@@ -10,7 +10,7 @@ and committed outcomes. HTTP, MCP, RPC, queues, and local dispatch share the typ
 
 Run the [Accounts tests and deposit demo](example/README.md). The [developer journey](docs/getting-started.md)
 follows the same deposit from the caller's authorization to the ledger commit and the worker's
-recovery. Use [agent recipes](docs/agent-recipes.md) to extend the feature.
+recovery. Use [agent recipes and installable skills](docs/agent-recipes.md) to extend the feature.
 
 ## Install
 

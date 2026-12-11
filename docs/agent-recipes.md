@@ -5,6 +5,36 @@ zero deposit while preserving the existing balance and recording no posting. Ask
 to show where the rule is enforced and which test proves it. Use the [developer journey](getting-started.md)
 to see the existing Accounts feature run.
 
+## Install Portia skills
+
+| Skill | When to use it |
+| --- | --- |
+| [Aggregate design](../skills/portia-aggregate-design/SKILL.md) | Choose an invariant owner and stream identity, define a lifecycle, or bound a growing history. |
+| [Command design](../skills/portia-command-design/SKILL.md) | Define a caller's action, inputs, authorization, and retry result. |
+| [Query design](../skills/portia-query-design/SKILL.md) | Choose a read model, interpret its freshness, or define query authorization, absence, and pagination. |
+| [Reactor design](../skills/portia-reactor-design/SKILL.md) | React to a committed event, obtain another owner's decision, or deliver an external effect. |
+| [Projector design](../skills/portia-projector-design/SKILL.md) | Choose a repository, build or rebuild a read model, or prove model and checkpoint consistency. |
+| [Code review](../skills/portia-code-review/SKILL.md) | Trace a change through its entry point, commit boundaries, and failure paths. |
+
+From the consuming repository, set `PORTIA_REF` to a Portia release tag that contains the skills
+and matches the app's packages. For an unreleased package build, pin its source commit. The
+GitHub CLI installs the skill files into the selected agent's project directory.
+[GitHub CLI skill installation](https://cli.github.com/manual/gh_skill_install)
+
+```sh
+gh skill install cntryl/portia --all --agent codex --scope project --pin "$PORTIA_REF"
+```
+
+Commit the installed skills so agents use the same guidance across checkouts. When upgrading
+Portia, install from the new ref and review the skill changes with the package changes. For manual
+installation, copy the skill directories into your agent's project skills directory,
+such as `.agents/skills/` for Codex.
+
+Add a short rule in the application's agent instructions to load the matching skill before
+designing or reviewing a Portia component. If a command needs a new owner or changes the owner's
+invariant or replay bound, use both the aggregate and command skills. Use the application's analyzer
+and test settings to enforce the behavior the skills call for.
+
 ## Give the agent a feature brief
 
 Use the [Portia testing prompt](testing.md#prompt-for-a-coding-agent) when the task is to add or
@@ -38,7 +68,8 @@ freshness requirements. [Place dependencies by what they do](project-structure.m
 
 ## Model a new lifecycle
 
-Use this prompt when a feature adds or extends an aggregate.
+Use the [aggregate design skill](../skills/portia-aggregate-design/SKILL.md) or give the agent this
+prompt when a feature adds or extends an aggregate.
 
 > Name the rule that must commit atomically and the stable identity that owns it. List the facts
 > one stream can record and the business lifecycle that bounds replay. Show what appends after
@@ -87,6 +118,10 @@ assert what the operation records. Use the existing idempotent open tests for a 
 without recording another opening. [Aggregate decisions](aggregates.md) · [Account feature tests]
 
 ## Add a query or a projection
+
+Use [query design](../skills/portia-query-design/SKILL.md) for what the caller can read and how
+the response represents lag or absence. Use [projector design](../skills/portia-projector-design/SKILL.md)
+when the feature needs a read model derived from committed events.
 
 1. Name the information the caller needs and how stale it may be. Shape a read model and place its
    query behind a read-only repository interface. [Account read model]
