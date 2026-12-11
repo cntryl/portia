@@ -16,14 +16,17 @@ Portia rehydrates from the aggregate's event stream and deliberately excludes ag
 1. Keep decisions together when they must consult and change the same state in one commit.
    Keep a child inside the root when it participates in that invariant. Give an independently
    committed lifecycle its own owner. When a required condition has a different owner, record
-   a pending workflow state and resolve it from that participant's committed outcome.
+   a pending workflow state and resolve it from that participant's committed outcome. For a
+   reservation that can be renewed or reassigned, match release to the committed grant it affects.
 2. List the allowed transitions by starting state, action, committed fact, and next state. For
    each identity, list which actions, refusals, and retries can append. Identify the business
    limit, terminal state, or explicit rollover that bounds event count, event size, and the state
    replayed from them. If independent operations have their own lifecycles, give each operation a
    stream. If a shared invariant continues across bounded business periods, close the current owner
    and transfer authority through an explicit business rollover. Specify which owner may accept a
-   write during the transition and how recovery preserves that rule after an interruption.
+   write during the transition and how recovery preserves that rule after an interruption. Include
+   every command still allowed after a terminal decision, even administrative actions. For each
+   repeatable transition or cycle, show what limits further appends.
 3. Keep the decision's state private. Rebuild it deterministically in `On<TEvent>` handlers and
    apply the business rules in the command methods that decide what to record. Treat a projection
    or a read from another stream as advisory. On a stale append, report the conflict. Reload
@@ -52,6 +55,10 @@ deposit now rehydrates the history of the other 999 deposits and their effects. 
 independent posting to its own identity, let the receipt workflow own its delivery, and derive the
 account-wide view in a projection. Keep changes that enforce a shared invariant under its owner.
 
+A completed shipment can still alternate between hidden and visible. If those actions append to
+the fulfillment stream, old shipments keep accumulating history after dispatch ends. Identify
+who owns visibility, how long that duty lasts, and what bounds the facts its owner replays.
+
 ## Evidence to produce
 
 - Use `AggregateScenario<T>` to seed committed facts and exercise the permitted transition,
@@ -65,3 +72,6 @@ account-wide view in a projection. Keep changes that enforce a shared invariant 
   committed outcome preserves it. For a cross-owner rule, prove an advisory check can pass before
   a participant refuses. Assert the parent stays pending while the outcome is unknown, then
   records the required resolution once on replay. [Reservation tests](https://github.com/cntryl/portia/blob/main/test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs)
+- Exercise any actions still available after the terminal decision and verify the append bound.
+  When reservations can be reassigned, replay a release for the old grant after the new grant
+  commits. Assert the new grant still holds.

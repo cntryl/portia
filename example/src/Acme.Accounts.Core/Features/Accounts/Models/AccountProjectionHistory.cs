@@ -1,4 +1,4 @@
-namespace Acme.Accounts.Core.Features.Accounts.Values;
+namespace Acme.Accounts.Core.Features.Accounts.Models;
 
 /// <summary>Identifies the ends of the append-only history represented by an account balance.</summary>
 /// <param name="Opening">The source record that opened this account.</param>

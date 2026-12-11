@@ -76,8 +76,10 @@ Core/Features/{Feature}/
     Repositories/
     Authorization/
     Ports/
+    Models/
     Values/
     Rules/
+    Execution/
     Settings/
     Serialization/
     {Feature}PortiaExtensions.cs
@@ -109,11 +111,33 @@ ordinary top-level `Program.cs` composition root.
 | Repositories | Own the feature's projection writes and queries; reads follow handler → repository → store. Queries never hydrate aggregates. |
 | Authorization | Request authorizers and application policies that own access decisions. |
 | Ports | Interfaces to dependencies outside the feature, with a production implementation and a test that need them. |
-| Values | Feature-owned values that are part of Core behavior. |
+| Models | Data-only models owned by the feature, including projected rows shared by repositories and processors. |
+| Values | Immutable domain values whose meaning and equality come from their contents, such as a date range or monetary amount. |
 | Rules | Business rules and their supporting types shared by multiple participants in the feature. |
 | Settings | Feature configuration classes, including defaults and local validation. Host may bind the settings without changing where their types are declared. |
 | Serialization | Application codecs, JSON contexts, converters, converter factories, and shared serializer options. |
 | Execution | Request guards, pipeline behaviors, and execution coordination. |
+
+### Choose a home for records and helpers
+
+Trace the production callers. Name what the type represents, what decision it makes, and which
+change would make it evolve. A record's immutability and a helper's method count give the reviewer
+less evidence than its role in that path.
+
+| What changes with this type? | Where it belongs |
+| --- | --- |
+| The meaning, equality, or validity of a domain datum, such as a billing period. | `Values/` in the feature that owns the meaning. Compose the value into requests, events, or models that use it. |
+| The fields a query returns or a projection stores. | `Common/Features/{Feature}/Models/` for caller-facing data, or Core `Models/` for provider-neutral projection rows. Keep storage shapes private to one provider in that adapter's repositories. |
+| The rule one aggregate enforces or a business policy several participants use. | Keep the first with its aggregate. Put the shared pure policy in the feature's `Rules/` and let each participant enforce its own decision. |
+| How an authorized operation sequences work, preflights surrounding state, or handles a request pipeline step. | Use the command's handler for its own execution. Use `Execution/` for a named coordination responsibility, guard, or pipeline behavior. Use a reactor when a committed fact initiates the workflow step. |
+
+A projected balance row and its source positions belong in Models because they change with the
+projection. An authorized availability check can be a guard. A formula that would give the same
+answer without a request context or surrounding I/O is a candidate for the rule's owner. For a
+helper that mixes responsibilities, trace the policy, reads, and committed outcome before moving
+it. Preserve authorization and decision ownership when separating them.
+[Accounts projection row](../example/src/Acme.Accounts.Core/Features/Accounts/Models/AccountProjectionEntry.cs) ·
+[Account tenant guard](../example/src/Acme.Accounts.Core/Features/Accounts/Execution/AccountTenantGuard.cs)
 
 ### Place dependencies by what they do
 

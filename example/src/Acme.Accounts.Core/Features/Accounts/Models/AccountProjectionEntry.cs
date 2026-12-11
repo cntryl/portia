@@ -1,4 +1,4 @@
-namespace Acme.Accounts.Core.Features.Accounts.Values;
+namespace Acme.Accounts.Core.Features.Accounts.Models;
 
 /// <summary>A balance and the source evidence for the committed facts it represents.</summary>
 /// <param name="Balance">The projected balance.</param>

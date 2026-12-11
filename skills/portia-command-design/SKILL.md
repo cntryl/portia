@@ -14,7 +14,7 @@ when they already record what the decision needs.
 
 ## Define the request contract
 
-1. Use one command when one owner can accept or refuse the terms together. Give independently
+1. Name the action the caller asks the owner to take, such as `CancelShipment`. Give independently
    committed actions their own commands and identities. When another owner controls a required
    condition, commit a pending state and require its committed outcome before completion.
 2. Put the target identity and caller-chosen terms in the request. Take the actor from the
@@ -27,6 +27,19 @@ when they already record what the decision needs.
    and decides what a replay returns. Use `IRequest<TOutcome>` when the caller needs the recorded
    decision to continue, including a committed business refusal.
    [Operation identity contract](https://github.com/cntryl/portia/blob/main/src/Portia.Abstractions/Requests/RequestMetadata.cs)
+4. Return what the command established, such as a committed decision or a pending workflow ID.
+   Use a query for evolving state. Report workflow completion only after the required committed
+   outcomes are known.
+
+Choose who may invoke the request and which entry points expose it. With `RequireRequestActors()`,
+declare one actor marker. Use `IAuthenticatedRequest` for an attributable actor, `ISystemRequest`
+for an attributable system actor only, and `IPublicRequest` for an intentionally public intent.
+Apply the application's resource permissions and any required signed-link checks separately.
+Use `RequireAuthorization()` when the application needs a fail-closed default, with explicit
+`AllowAnonymous` exceptions where intended. Register internal owner operations with the request bus
+and expose only the entry points the application intends callers to use.
+[Actor classification](https://github.com/cntryl/portia/blob/main/docs/application-setup.md#classifying-request-actors) ·
+[Authorization by default](https://github.com/cntryl/portia/blob/main/docs/request-pipeline.md#require-authorization-by-default)
 
 ## Put each check in its owner
 
@@ -71,6 +84,11 @@ during replay. The `TransactionPosted` payload stays the account ID and amount.
 authoritative and combines posting with a status transition. Two callers can read the same balance
 and overwrite each other's deposits. Give posting and the named status transition their own contracts
 when their lifecycles and rules are independent.
+
+`ChangeShipmentStatus(ShipmentId, Status, Reason)` with only `Canceled` accepted obscures the
+caller intent and its rules. Use `CancelShipment(ShipmentId, Reason, CancellationId)` when the
+operation calls for a stable cancellation identity. Check the existing wire contract before
+replacing a published request.
 
 ## Evidence to produce
 
