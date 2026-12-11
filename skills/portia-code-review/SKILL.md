@@ -6,28 +6,34 @@ license: Apache-2.0
 
 # Review Portia application code
 
-Read the diff, applicable repository instructions, and affected tests. Find the normal entry point
-and trace the actor, business decision, committed facts, and caller-visible outcome. Follow the
-registered handler, ports, and provider bindings for the changed path.
+Read the diff, applicable repository instructions, and affected tests. Identify the Portia versions
+and provider bindings the application uses. Check examples and APIs against those versions before
+applying a rule. Follow the repository's review and verification workflow.
 
-## Follow the guarantees the change relies on
+## Architectural review — trace ownership and commits
+
+Find the normal entry point and follow the actor, registered handler, ports, and concrete provider
+to the business decision, committed facts, and caller-visible outcome.
 
 | Change | What to trace and verify |
 | --- | --- |
-| Command or aggregate | Follow authorization to the owning write. Identify the invariant, stream, exact-retry behavior, and what bounds replay. Exercise stale or competing writes when they can break the rule. |
+| Command or aggregate | Follow authorization to the owning write. Identify the invariant, stream, exact-retry behavior, and what bounds replay. |
 | Query | Check tenant and resource authorization before protected reads. Trace the evidence for successful, absent, and unconfirmed results. Verify the selected read model and freshness match what the caller needs. |
 | Reactor | Follow the committed trigger through each effect and any parent transition. Find the stable effect identity and the receiver's replay behavior. Verify required work finishes before checkpoint advancement. |
-| Projector | Follow the model writes and checkpoint to the scoped adapter and transaction. Verify rollback, source order, and replay from committed progress. Trace read and write isolation when a rebuild can overlap serving traffic. |
+| Projector | Follow the model writes and checkpoint to the scoped adapter and transaction. Trace source order and read and write isolation when a rebuild can overlap serving traffic. |
 
+## Adversarial review — trace a failure against each changed guarantee
+
+For a rule threatened by a stale or competing write, trace both decisions to the owning append.
 When a workflow crosses owners, trace a case in which preflight succeeds and the participant later
 refuses. The parent must resolve from the committed refusal. An unresolved participant result must
 leave the workflow pending. When an effect or commit can succeed before a reply is lost, trace a
 retry under the original identity and verify it can recover the committed result.
 
 If projection rows and progress commit separately, report the split commit even when overwriting a
-row on replay is idempotent. Use one transaction for a projector. Test a fault at the commit
-boundary and assert that both the row and checkpoint still have their prior values before replay.
-If the target can only commit independently, use a reactor with replay-safe delivery.
+row on replay is idempotent. For a projector, trace a fault at the commit boundary and identify
+what proves the row and checkpoint keep their prior values before replay. If the target can only
+commit independently, use a reactor with replay-safe delivery.
 
 ## Report findings the author can act on
 
@@ -37,15 +43,17 @@ errors. Apply concrete business impact within each group. Check the order before
 
 For each finding, give its severity, file and line, triggering sequence, caller-visible or committed
 consequence, and a fix or regression test. Use the stated business rules and mark any unknown policy
-that could change the result. Distinguish a defect demonstrated by the code from a test gap. State
-which checks ran and which contract remains unverified.
+that could change the result. Identify any existing test that exercises the configured path and
+asserts the required outcome. Run the relevant check when the review workflow authorizes it.
+Distinguish defects shown by the configured path from missing test coverage. Report which relevant
+checks ran and which still need execution.
 
 ## Good example — show how a concurrent reservation breaks the order
 
-“The reactor confirms the order after reading available stock. A competing order can reserve the
-unit immediately after that read, leaving this order confirmed without a reservation. Keep it
-pending until `ReserveInventory` returns its matching committed decision. Test the race and verify
-that a refusal records `OrderRejected` before the checkpoint advances.”
+“The `OrderPlaced` reactor confirms the order after reading available stock. A competing order
+can reserve the unit immediately after that read, leaving this order confirmed without a
+reservation. Keep it pending until `ReserveInventory` returns its matching committed decision.
+Test the race and verify that a refusal records `OrderRejected` before the checkpoint advances.”
 [Executable reservation race](https://github.com/cntryl/portia/blob/main/test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs)
 
 ## Bad example — infer replay safety from an ID helper
