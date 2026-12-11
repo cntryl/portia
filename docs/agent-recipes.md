@@ -14,6 +14,7 @@ to see the existing Accounts feature run.
 | [Query design](../skills/portia-query-design/SKILL.md) | Choose a read model, interpret its freshness, or define query authorization, absence, and pagination. |
 | [Reactor design](../skills/portia-reactor-design/SKILL.md) | React to a committed event, obtain another owner's decision, or deliver an external effect. |
 | [Projector design](../skills/portia-projector-design/SKILL.md) | Choose a repository, build or rebuild a read model, or prove model and checkpoint consistency. |
+| [Testing](../skills/portia-testing/SKILL.md) | Organize test projects and choose the unit, component, provider, or functional test that can prove a guarantee. |
 | [Code review](../skills/portia-code-review/SKILL.md) | Trace a change through its entry point, commit boundaries, and failure paths. |
 
 From the consuming repository, set `PORTIA_REF` to a Portia release tag that contains the skills
@@ -37,9 +38,8 @@ and test settings to enforce the behavior the skills call for.
 
 ## Give the agent a feature brief
 
-Use the [Portia testing prompt](testing.md#prompt-for-a-coding-agent) when the task is to add or
-review tests. It includes the packages, test project boundaries, and evidence the agent should
-produce.
+Use the [testing skill](../skills/portia-testing/SKILL.md) to add or review tests. The
+[copy-ready testing prompt](testing.md#prompt-for-a-coding-agent) includes package and fixture setup.
 
 | Decision | What the human specifies |
 | --- | --- |

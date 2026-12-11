@@ -22,6 +22,34 @@ to the business decision, committed facts, and caller-visible outcome.
 | Reactor | Follow the committed trigger through each effect and any parent transition. Find the stable effect identity and the receiver's replay behavior. Verify required work finishes before checkpoint advancement. |
 | Projector | Follow the model writes and checkpoint to the scoped adapter and transaction. Trace source order and read and write isolation when a rebuild can overlap serving traffic. |
 
+### Check placement by ownership
+
+For a new helper or record in `Values/` or `Execution/`, inspect its production callers.
+Ask what changes when the type changes. An immutable business value with its own meaning belongs
+in Values. A projected row or response shape belongs in Models. A guard, pipeline step, or
+named workflow coordinator belongs in Execution. A pure business rule belongs with its owning
+aggregate or in the feature's Rules when several participants use it.
+
+For example, a projected balance with source positions changes when the projection changes, so
+put it in Models. A retry schedule that the owner and a query both calculate belongs in shared
+feature Rules, while the command or reactor still coordinates the action. If a type mixes policy,
+data access, and coordination, propose the smallest split that gives each part a clear owner.
+[Placement guidance](https://github.com/cntryl/portia/blob/main/docs/project-structure.md#choose-a-home-for-records-and-helpers)
+
+### Check composition and what the analyzers prove
+
+When multiple hosts run the same feature, follow the shared composition for actor policy,
+provider bindings, and checkpoint identities. Verify which entry points expose each request
+and which host actually starts its workload. If the host offers test or development providers,
+check that production startup rejects that configuration.
+
+Use enabled analyzers for known boundaries. `PORTIA033` checks actor marker declarations in
+opted-in projects. `PORTIA035` checks that GET mappings use a read-only request or an explicit
+side-effect allowance. `PORTIA212` checks statically bound aggregate calls from queries and
+reactors in the same compilation. Check the application's actual rules and registrations, then
+use code and tests to verify business ownership, history bounds, replayed intent, and I/O cost.
+[Analyzer contracts](https://github.com/cntryl/portia/blob/main/src/Portia.Generators/AnalyzerReleases.Shipped.md)
+
 ## Adversarial review — trace a failure against each changed guarantee
 
 For a rule threatened by a stale or competing write, trace both decisions to the owning append.
@@ -29,6 +57,11 @@ When a workflow crosses owners, trace a case in which preflight succeeds and the
 refuses. The parent must resolve from the committed refusal. An unresolved participant result must
 leave the workflow pending. When an effect or commit can succeed before a reply is lost, trace a
 retry under the original identity and verify it can recover the committed result.
+
+For a lifecycle change, trace any cycle that still appends after the business process ends.
+For a change-feed read, trace catch-up through unrelated events and access revocation during a
+resync. For a projection write change, trace how the largest supported fact stages rows and
+commits progress. Use the cases relevant to the change and state the observable failure.
 
 If projection rows and progress commit separately, report the split commit even when overwriting a
 row on replay is idempotent. For a projector, trace a fault at the commit boundary and identify

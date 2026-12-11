@@ -42,9 +42,13 @@ Portia's analyzer generates and registers the JSON metadata from those contracts
    distinct stable name for each effect that has one triggering fact. When multiple delivery or
    reconciliation paths describe the same operation, give those paths the same business operation
    ID. Give the participant command and the parent completion command separate stable IDs. The
-   receiver confirms a replay from its durable outcome or delivery record.
+   receiver confirms a replay from its durable outcome or delivery record. Reconstruct each
+   previously dispatched command's type, target, terms, and identity from the committed trigger
+   or a recorded outcome, so an interrupted sequence resumes with the same intent. Put mutable
+   inputs that form part of that intent in a durable decision before dispatch.
 3. Treat preflight reads as advisory. Match the participant's committed result to the pending
-   operation and use the following completion rules.
+   operation. Branch on a typed business outcome for acceptance, refusal, or an obsolete operation.
+   Propagate an incomplete processing attempt as a failure and apply the following completion rules.
 
 | Outcome | Reaction result |
 | --- | --- |
@@ -135,7 +139,9 @@ and allows the checkpoint to advance while the order still needs a decision.
 - Interrupt after the participant commits and before the parent resolves. Assert the checkpoint
   stays before the trigger. Replay with the same identity and assert one durable outcome and one
   parent transition. Include the case where the receiver returns a recorded refusal and the parent
-  write still fails. Exercise the real receiving command to prove its replay behavior.
+  write still fails. For multiple effects, interrupt between steps and compare the replayed command
+  sequence, including type, target, terms, and operation ID. Exercise the real receiving command
+  to prove its replay behavior.
   [Reservation race and lost-reply tests](https://github.com/cntryl/portia/blob/main/test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs)
 - For an external effect, lose the reply after receiver acceptance. Verify recovery under the
   original identity and completion only after the required outcome is durable. If the receiver

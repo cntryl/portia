@@ -1,6 +1,6 @@
 ---
 name: portia-projector-design
-description: Design or review a Portia projector and its read model. Use to choose Fitz, Cassie, or a custom adapter and to design writes, checkpoints, replay, and rebuilds.
+description: Design or review a Portia projector and its read model. Use to choose Fitz, Cassie, or a custom adapter and to design bounded writes, checkpoints, replay, and rebuilds.
 license: Apache-2.0
 ---
 
@@ -32,6 +32,19 @@ caller can tolerate. Treat the read model as advisory when a command needs a bus
 4. Apply committed facts in source order. Scope the model and progress by the tenant, source, and
    generation. When a query needs to verify the source of a value, commit its `DomainEventPosition`
    alongside the model and checkpoint.
+
+## Bound the work inside a batch
+
+Identify which keys one fact can add, update, or remove. Write only the changes the model needs.
+When the stored row and its required source evidence are unchanged, skip that row's write and
+advance the checkpoint through the same batch. Preserve evidence that a particular fact was applied
+where a caller relies on it, even if the visible value stays the same.
+
+`MaxBatchSize` caps source events. Check the adapter's limits on affected rows, bytes, and staged
+mutations separately. Test representative batches and the largest supported single-event fan-out
+on the real backend. When a single event exceeds the supported write budget, revisit the shape of
+the model or how work is bounded while preserving the row and checkpoint transaction.
+[Batch bounds and atomicity](https://github.com/cntryl/portia/blob/main/docs/projectors-and-reactors.md#bulk-handling)
 
 ## Choose a rebuild path
 
@@ -80,6 +93,9 @@ Fetching every Fitz balance and sorting it in the handler to serve a filtered di
 with the whole directory. Use a queryable Cassie model for that directory, or maintain a bounded KV
 access path when the query and its ordering are fixed.
 
+Rewriting a full directory on each profile edit can hit the write budget even at batch size one.
+Update the affected entries and verify the largest expected edit against the actual provider.
+
 ## Evidence to produce
 
 - Use `ProjectorScenario` or the registered application fixture to assert the derived rows for
@@ -93,3 +109,6 @@ access path when the query and its ordering are fixed.
 - For a versioned rebuild, prove the old writer is fenced and reads resume at the recorded target.
   For a separate candidate, prove the serving model stays readable during replay and check the
   candidate before switching reads.
+- When optimizing a write path, assert which rows change, which stay the same, and what proves
+  progress. Measure the actual staged work and verify rollback and replay at a representative
+  workload boundary.

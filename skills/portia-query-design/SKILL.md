@@ -1,6 +1,6 @@
 ---
 name: portia-query-design
-description: Design or review a Portia read-only request. Use for query handlers, authorizers, guards, choosing a read model, interpreting projection freshness, confirming absence, and paged reads.
+description: Design or review a Portia read-only request. Use for query handlers, authorizers, guards, read models, projection freshness, confirmed absence, pagination, and streamed change hints.
 license: Apache-2.0
 ---
 
@@ -60,6 +60,29 @@ resource can coexist with a verified row for this request.
 A command that depends on a business invariant needs the owner's committed decision even after a
 successful advisory read.
 
+## Stream change hints to prompt an authorized read
+
+Use a typed streamed request when the caller needs to know when to refresh. Send the authorized
+resource ID, change kind, and continuation. The caller fetches the model through the normal
+query. Treat notifications as wakeups and recover from the scoped source position after a missed
+notification. The hint itself carries no claim about read-model freshness.
+
+1. Scope subscriptions and catch-up to the narrowest source that can answer the request. If the
+   relevant changes span broad source streams, build a scoped change model the client can query.
+   Bound work per catch-up pass, including records inspected, hints held in memory, and elapsed time.
+2. Check authorization at open and before every emitted hint, including a resync hint. While
+   idle, recheck within the application's revocation window and close when access cannot be
+   confirmed. Validate the continuation against the authorized scope and source.
+3. Define how to refresh and resume when retention or replacement invalidates an authorized
+   cursor. With an event reader, use its typed `InvalidEventCursorException` for that case.
+   Surface other reader failures through the stream's failure contract and preserve cancellation.
+
+For example, a shipment dashboard receives a shipment-changed hint and reloads the shipment
+through its query. A bounded feed for shipments in the caller's scope avoids making a slow or
+unavailable lookup for an unrelated shipment part of that subscriber's catch-up path.
+[Cursor and resynchronization contract](https://github.com/cntryl/portia/blob/main/docs/projectors-and-reactors.md#operator-inspection-of-a-projector-or-reactor) ·
+[Notification wakeups](https://github.com/cntryl/portia/blob/main/docs/design-decisions.md#fitz-notifications-are-wakeups)
+
 ## Good examples — an eventual directory and a verified balance
 
 `ListAccountBalances` checks the directory role and tenant first. Its Cassie read returns a scoped
@@ -96,6 +119,10 @@ return the result for an unconfirmed model until projection catches up.
 Two withdrawals can both observe a `CaughtUp` balance and sufficient funds before either posts.
 When the business forbids overdrafts, require a committed reservation from the owner of the funds.
 
+A change stream inspects the entire application's log for every subscriber and filters only when
+it emits. Catch-up work grows with unrelated activity. Read from a scoped feed and bound each
+catch-up pass.
+
 ## Evidence to produce
 
 - Send the query through the real request pipeline as an allowed caller and as a denied caller.
@@ -110,3 +137,6 @@ When the business forbids overdrafts, require a committed reservation from the o
   the worker and verify the updated result. Exercise missing source evidence and assert `Unknown`.
   If the caller asks about one write, test the returned row before and after that write is applied.
   [Accounts query and worker tests](https://github.com/cntryl/portia/blob/main/example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs)
+- For a stream, test resume, unavailable source history, and revoked access during catch-up and
+  while idle. Include a backlog of unrelated changes and prove the pass stays bounded and yields
+  only authorized hints.
