@@ -1,0 +1,54 @@
+name: Skills
+
+on:
+  push:
+    paths:
+      - 'skills/**'
+      - 'docs/agent-recipes.md'
+      - 'test/Portia.Tests/Documentation/**'
+      - '.github/workflows/skills.yml'
+  pull_request:
+    paths:
+      - 'skills/**'
+      - 'docs/agent-recipes.md'
+      - 'test/Portia.Tests/Documentation/**'
+      - '.github/workflows/skills.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+concurrency:
+  group: skills-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    name: Validate installable skills
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Restore test project
+        run: dotnet restore test/Portia.Tests/Portia.Tests.csproj
+
+      - name: Build skill contracts
+        run: dotnet build test/Portia.Tests/Portia.Tests.csproj --configuration Release --no-restore
+
+      - name: Run skill contracts
+        run: >-
+          dotnet test --project test/Portia.Tests/Portia.Tests.csproj
+          --configuration Release
+          --no-build
+          --filter-class Cntryl.Portia.SkillContractTests

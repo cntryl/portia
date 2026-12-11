@@ -12,6 +12,32 @@ When fixing a retry, inspect both the event payload and its metadata for recorde
 Reuse that evidence and keep the existing request and persisted event contracts for the repair
 when they already record what the decision needs.
 
+Use the [aggregate-design skill](../portia-aggregate-design/SKILL.md) for the invariant and
+stream, the [event-design skill](../portia-event-design/SKILL.md) for committed facts, and the
+[request-authorization skill](../portia-request-authorization/SKILL.md) for actor and resource access,
+and the [test-authoring skill](../portia-test-authoring/SKILL.md) for replay and public-dispatch cases.
+
+## Completion criteria
+
+The command contract is complete when the caller action, authoritative owner, operation identity,
+authorization rule, and exact-retry, conflict, refusal, and unknown-commit outcomes are explicit.
+Leave aggregate boundary, event schema, and access implementation to their owning skills.
+
+## Name the command
+
+| Do | Do not |
+| --- | --- |
+| Use an imperative PascalCase action that names the business decision: `CancelShipment`, `PostFunds`, `OpenAccount`. | Use CRUD or infrastructure names: `UpdateShipment`, `SaveAccount`, `ProcessRequest`. |
+| Give independently committed actions distinct names and identities: `CancelShipment`, `SubmitShipment`, `ReturnShipment`. | Use one `UpdateShipmentStatus` command for unrelated lifecycle transitions. |
+| Name the resource only when it disambiguates the action or matches established domain language: `ApproveLoanApplication`. | Add module prefixes, implementation terms, or caller-specific suffixes: `ShippingCancelShipmentRequest`, `CancelShipmentApiV2`. |
+| Keep the established request name, discriminator, and operation semantics when repairing retry behavior. | Rename a published contract merely to improve wording or add compatibility aliases. |
+
+Use two snake_case discriminator parts, `{feature}.{action}`, and an explicit positive schema
+version, such as `[Discriminator("shipping.cancel_shipment", 1)]`. Avoid module prefixes,
+plural resource names, numeric contract suffixes, and names that expose an HTTP route or
+database operation. An exact retry keeps the command's stable operation identity; changing the
+action or its persisted intent requires a new command or a new operation identity.
+
 ## Define the request contract
 
 1. Name the action the caller asks the owner to take, such as `CancelShipment`. Give independently
@@ -26,10 +52,18 @@ when they already record what the decision needs.
    identity. The owning application decision matches the authorized intent to committed facts
    and decides what a replay returns. Use `IRequest<TOutcome>` when the caller needs the recorded
    decision to continue, including a committed business refusal.
-   [Operation identity contract](https://github.com/cntryl/portia/blob/main/src/Portia.Abstractions/Requests/RequestMetadata.cs)
 4. Return what the command established, such as a committed decision or a pending workflow ID.
    Use a query for evolving state. Report workflow completion only after the required committed
    outcomes are known.
+
+```csharp
+[Discriminator("accounts.deposit_funds", 1)]
+public sealed record DepositFunds(Uuid DepositId, Uuid AccountId, long AmountCents)
+    : IRequest<DepositOutcome>, IIdentifiedRequest, IAuthenticatedRequest
+{
+    public Uuid RequestId => DepositId;
+}
+```
 
 Choose who may invoke the request and which entry points expose it. With `RequireRequestActors()`,
 declare one actor marker. Use `IAuthenticatedRequest` for an attributable actor, `ISystemRequest`
@@ -38,8 +72,6 @@ Apply the application's resource permissions and any required signed-link checks
 Use `RequireAuthorization()` when the application needs a fail-closed default, with explicit
 `AllowAnonymous` exceptions where intended. Register internal owner operations with the request bus
 and expose only the entry points the application intends callers to use.
-[Actor classification](https://github.com/cntryl/portia/blob/main/docs/application-setup.md#classifying-request-actors) ·
-[Authorization by default](https://github.com/cntryl/portia/blob/main/docs/request-pipeline.md#require-authorization-by-default)
 
 ## Put each check in its owner
 
@@ -52,7 +84,6 @@ and expose only the entry points the application intends callers to use.
 Authorization runs before guards. A guard is advisory for business invariants and can return
 before the handler checks for replay. Keep mutable business preflight in the handler when a
 committed retry must still recover its result after surrounding state changes.
-[Authorization and guard ordering](https://github.com/cntryl/portia/blob/main/docs/design-decisions.md#guards-are-preflight-aggregates-remain-authoritative)
 
 ## Evaluate the request in this order
 
@@ -100,5 +131,3 @@ replacing a published request.
 - For a retry repair on an existing operation, verify that a fact written before the change still
   supplies the evidence needed to confirm the retry.
 - Report the owner, the committed evidence, and the caller's result after a refusal or lost reply.
-  [Accounts command tests](https://github.com/cntryl/portia/blob/main/example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs) ·
-  [Posting admission race](https://github.com/cntryl/portia/blob/main/example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs#L48)
