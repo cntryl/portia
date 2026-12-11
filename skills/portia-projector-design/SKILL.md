@@ -18,24 +18,32 @@ caller can tolerate. Treat the read model as advisory when a command needs a bus
 | The app needs another database or access pattern and the backend can atomically commit rows and checkpoint. | Use a custom adapter implementing `IProjectionStore`, or `RelationalProjectionStore` for supported ADO.NET transactions. Use a feature-owned write port and run `ProjectionStoreConformance` on the actual backend. |
 | The target commits independently of the checkpoint, such as an HTTP search index. | Use a reactor. Give the delivery a stable identity and verify receiver-side deduplication or reconciliation. |
 
-Keep the feature's read and write ports in Core. Choose the concrete repository in shared Host
-setup. For a provider change, rebuild a candidate from the event source with separate progress.
-Verify representative queries and its checkpoint before routing reads to that candidate.
-
 ## Choose the atomic write path
 
 1. Use a projector when the adapter can commit model changes and checkpoint progress in one
    transaction. Use a reactor with a stable effect identity when a target commits independently.
-2. Register the projector in its feature via `AddProjector<TProjector, TWritePort>(identity)`.
-   Inject the feature's write-port interface. Bind it once in shared host setup as an unkeyed scoped
-   adapter implementing `IProjectionStore`. Portia uses that same instance for the model mutation
-   and checkpoint batch. Have the port's write methods join the active batch transaction. Keep the
-   query-side binding read-only.
-3. Apply committed facts in source order. Use the same `CheckpointIdentity` in reader and worker
-   setup. Scope the model and progress by the configured tenant, source pattern, and rebuild
+2. Keep the projector and its read and write ports in Core. In shared host setup, choose the
+   repository and create one `CheckpointIdentity` for the projector, read side, and adapter. A
+   feature registration helper can accept that identity and call
+   `AddProjector<TProjector, TWritePort>(identity)`.
+3. Bind the injected write port once as an unkeyed scoped adapter implementing `IProjectionStore`.
+   Portia uses that same instance for model mutation and checkpoint progress. Join the active batch
+   transaction in each write method. Give queries a separate read-only port.
+4. Apply committed facts in source order. Scope the model and progress by the tenant, source, and
    generation. When a query needs to verify the source of a value, commit its `DomainEventPosition`
    alongside the model and checkpoint.
-4. Keep a candidate rebuild isolated until its data and progress are verified.
+
+## Choose a rebuild path
+
+| Requirement | Rebuild and read behavior |
+| --- | --- |
+| Change the shape of a supported versioned Cassie model and allow downtime. | Keep the projector name, bound source, database, and exclusively owned tables stable. Increase the adapter's schema version and create the identity with `CheckpointIdentity.ForVersion`. Portia fences the old writer, recreates the owned tables, and replays retained events. Versioned reads return retryable unavailability until replay reaches the captured target. |
+| Change provider or keep serving during a rebuild. | Run a separate candidate from the retained source with isolated data and progress. Keep the current model serving. Verify the candidate's checkpoint against the cutover target and check representative authorized queries, then route reads through application composition. |
+
+Keep row and checkpoint commits atomic in both paths. Use explicit candidate progress for manual
+rebuilds on stores without automatic version activation.
+[Versioned Cassie rebuild](https://github.com/cntryl/portia/blob/main/docs/projection-rebuild-design.md) ·
+[Provider and candidate guidance](https://github.com/cntryl/portia/blob/main/docs/projectors-and-reactors.md#storage-implementations)
 
 ## Recover from the durable checkpoint
 
@@ -53,10 +61,13 @@ Verify representative queries and its checkpoint before routing reads to that ca
 checkpoint together. After a failed batch, the worker resumes from stored progress and each
 posting contributes to the balance once.
 
-```csharp
-portia.AddProjector<AccountProjector, IAccountProjectionRepository>(balanceIdentity);
-services.AddScoped<IAccountProjectionRepository, FitzAccountRepository>();
-```
+The versioned Cassie host creates the identity with `CheckpointIdentity.ForVersion` using the
+projector name, the fixed source pattern, and `CassieAccountRepository.SchemaVersion`. It passes
+the same identity to the feature's `AddAccountProjection` helper and the Cassie repository
+registration. The host binds `IAccountProjectionRepository` once as an unkeyed scoped alias for
+`CassieAccountRepository`. The read side uses the same identity and versioned readiness checks.
+[Accounts host composition](https://github.com/cntryl/portia/blob/main/example/src/Acme.Accounts.Host/Persistence/AccountsStorage.cs#L59-L75) ·
+[Provider-neutral projector registration](https://github.com/cntryl/portia/blob/main/example/src/Acme.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs#L42-L48)
 
 ## Bad example — update and notify independently
 
@@ -79,3 +90,6 @@ access path when the query and its ordering are fixed.
   commit and verify the same batch is not applied again. Run `ProjectionStoreConformance` against
   a custom adapter's real backend.
   [PostgreSQL rollback and lost-commit tests](https://github.com/cntryl/portia/blob/main/example/test/Acme.Accounts.Integration.Tests/PostgresProjectionTests.cs)
+- For a versioned rebuild, prove the old writer is fenced and reads resume at the recorded target.
+  For a separate candidate, prove the serving model stays readable during replay and check the
+  candidate before switching reads.

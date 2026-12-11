@@ -20,9 +20,13 @@ when they already record what the decision needs.
 2. Put the target identity and caller-chosen terms in the request. Take the actor from the
    authenticated execution context and current state from the owning stream. Include an expected
    revision when the action depends on the version the caller saw.
-3. Use `IIdentifiedRequest` when a retry must identify the same business operation. For a repeatable
-   operation on one target, give each new operation a distinct identity. Use `IRequest<TOutcome>`
-   when the caller needs the recorded decision to continue, including a committed business refusal.
+3. Use `IIdentifiedRequest.RequestId` to carry a stable, nonempty business operation ID through
+   Portia's request metadata. Reuse an existing domain ID if it identifies that one operation.
+   Give each new action on a reusable target its own ID. Portia validates and propagates the
+   identity. The owning application decision matches the authorized intent to committed facts
+   and decides what a replay returns. Use `IRequest<TOutcome>` when the caller needs the recorded
+   decision to continue, including a committed business refusal.
+   [Operation identity contract](https://github.com/cntryl/portia/blob/main/src/Portia.Abstractions/Requests/RequestMetadata.cs)
 
 ## Evaluate the request in this order
 
@@ -35,13 +39,16 @@ when they already record what the decision needs.
 
 Put the final identity check in the same `IAggregateExecutor` decision that decides whether to
 append. A preflight refusal applies only if that hydrated owner still has no outcome for this ID.
+When a mutable preflight must let an exact retry recover its result, put that preflight in this
+handler flow. A pipeline guard can return before the handler checks the recorded outcome.
 
 ## Good example — post one deposit
 
-`DepositFunds(Tenant, AccountId, AmountCents, DepositId)` asks the transaction identified by the
-deposit ID to post a credit. It commits one `TransactionPosted`. The account stream owns opening
-and ownership. The balance projector derives the balance from postings. An exact retry with the
-same deposit ID, account, amount, and actor confirms the original posting. A different amount
+`DepositFunds` carries the domain deposit ID in `RequestId`, serialized as `deposit_id`. The handler
+uses it to select the transaction stream within the tenant and commit one `TransactionPosted`.
+The account stream owns opening and ownership. The balance projector derives the balance from
+postings. An exact retry with the same deposit ID, account, amount, and actor confirms the original
+posting. A different amount
 under that ID conflicts. A pause can block a new deposit while an authorized exact retry confirms
 its recorded posting. If the posting commits during a denied preflight, the hydrated decision
 still confirms that exact retry. `TransactionPosted.Metadata.Actor` supplies the original actor
@@ -64,4 +71,4 @@ when their lifecycles and rules are independent.
   supplies the evidence needed to confirm the retry.
 - Report the owner, the committed evidence, and the caller's result after a refusal or lost reply.
   [Accounts command tests](https://github.com/cntryl/portia/blob/main/example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs) ·
-  [Posting admission race](https://github.com/cntryl/portia/blob/main/example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs)
+  [Posting admission race](https://github.com/cntryl/portia/blob/main/example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs#L48)

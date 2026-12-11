@@ -2,7 +2,19 @@ name: CI
 
 on:
   push:
+    # The package README and analyzer release records are build inputs.
+    paths-ignore: &documentation_paths
+      - 'docs/**'
+      - 'skills/**'
+      - 'AGENTS.md'
+      - 'CHANGELOG.md'
+      - 'CONTRIBUTING.md'
+      - '.github/copilot-instructions.md'
+      - 'bench/Portia.Compiler.Benchmarks/README.md'
+      - 'example/README.md'
+      - 'smoke/Portia.Testing.Xunit.PackageConsumer/README.md'
   pull_request:
+    paths-ignore: *documentation_paths
   workflow_dispatch:
     inputs:
       accounts_baseline:
