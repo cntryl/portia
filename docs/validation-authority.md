@@ -47,31 +47,45 @@ A timeout or missing response is an unknown outcome, rather than proof that the 
 Reconcile the recorded participant outcome using the stable business operation identity. Replayed
 commands and events must preserve the same reservation/effect identity and tolerate duplicates.
 
-## Implementing the Order and Inventory workflow
+## Run the Order and Inventory workflow
 
-Give each step a durable trigger and a single owner. The Order owns the business operation ID and
-its lifecycle. Inventory uses a stable reservation ID to recognize repeated requests for the same
-reservation and return its recorded outcome.
+Give each step a durable trigger and one owner. The Order owns the placement and its lifecycle.
+Each stock unit owns one reservation. In the runnable example, the `OrderPlaced` event ID
+identifies the reservation across replays. Once a unit has a committed winner, that fact answers
+every subsequent request for the unit. Replenishment adds a new unit with its own identity.
 
-| Trigger | Application step | Committed evidence |
+| Starting state | Action and owner | Committed fact and resulting state |
 | --- | --- | --- |
-| `PlaceOrder` | Run advisory preflight if it helps. Accept the order as pending. | `OrderPlaced` with the inventory and operation IDs. |
-| `OrderPlaced` | A reactor sends `ReserveInventory` with the same reservation ID on each replay. The Inventory handler rechecks stock inside the aggregate. | `InventoryReserved` or `InventoryReservationRejected`, both tied to the reservation ID. |
-| Either Inventory outcome | A reactor sends an Order command carrying the reservation ID. Order matches it to its pending reservation before transitioning. | `OrderConfirmed`, `OrderRejected`, or an explicit request for compensation or intervention. |
-| Compensation requested | A reactor asks the owning participant to reverse the effect and the Order consumes its recorded outcome. | Compensation completed or intervention required. |
+| New order | The Order accepts placement after optional preflight. | `OrderPlaced` identifies the stock unit. The order is pending reservation. |
+| Pending reservation | A reactor sends `ReserveInventory`. The unit selects a winner if it is still available. | `ReservationAccepted` records the winning reservation. The same committed fact proves refusal for a different reservation. |
+| Pending reservation | The reactor passes the returned decision to `CompleteOrderReservation`. The Order matches the unit and reservation IDs. | `OrderConfirmed` for acceptance or `OrderRejected` for refusal. Each records the matching outcome. |
+| Pending reservation after a lost reply | The reactor replays `ReserveInventory` with the same ID. The unit returns the committed winner. | The order stays pending until its own transition commits. |
+| Confirmed or rejected order | The Order compares a repeated placement or completion with its recorded terms. | An exact replay succeeds with no new event. Conflicting terms return a conflict. |
 
 Use `IIdentifiedRequest` to carry the stable command ID in a typed request and `SendAsync`
 to inherit the system actor and event causation. A step's ID can be derived from the business
 operation, participant, and action, or from `context.CreateEffectId` when a single source event defines the
 step. Keep one identity across alternate delivery and reconciliation paths. Each owner recognizes
-already committed outcomes from its own state. Return `Result.Success` after a participant has
-durably recorded an expected refusal so the next reactor can consume it. If a required write is
-unresolved, leave processing incomplete and reconcile or retry with the same identity.
+committed outcomes from its own state. Return a successful typed result carrying the participant's
+committed decision, including an expected refusal. Record that refusal in the Order before advancing
+processing. If a required write is unresolved, reconcile or retry with the same identity.
 
-Project the Order's state for a status query. The query can show pending, rejection, and intervention
-using recorded facts while the owning aggregates remain authoritative. Start with the
-[reservation race and replay test](../test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs)
-and the [reaction dispatch example](projectors-and-reactors.md#reactions).
+One unit records at most `StockOffered` and `ReservationAccepted`, even when many orders ask for
+it. Each Order records at most its placement and terminal decision. The example's history test
+sends distinct losing reservation requests and checks that the unit still has two events.
+
+Run the example from the repository root with the [.NET SDK and package access](getting-started.md#configure-package-access).
+The tests use in-memory persistence and the registered reactor and request handlers.
+
+```sh
+dotnet test --project test/Portia.Tests -c Release --filter-class '*OperationalValidationAuthorityTests'
+```
+
+Trace the confirm path, a competing reservation that wins after preflight, a mismatched outcome,
+and recovery when a commit reply is lost. Build a status query by projecting the Order's committed
+facts so the caller can see pending, confirmation, or rejection.
+[Reservation workflow tests](../test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs) ·
+[Reaction dispatch example](projectors-and-reactors.md#reactions)
 
 ## Explicit resolution
 

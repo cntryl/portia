@@ -6,6 +6,11 @@ after a worker outage. The [Accounts example](../example/README.md) makes those 
 
 ## 1. Make the rule executable
 
+Start by naming the action, which identity owns it, and the fact that proves it happened.
+`Account` owns opening and records `AccountOpened`. `Transaction` owns posting and records
+`TransactionPosted`. Each ID has its own stream so competing attempts at the same decision
+meet at the same commit boundary. [Model a decision in your application](aggregates.md#model-the-decision)
+
 Install the .NET 11 SDK and [configure package access](#configure-package-access). From the
 repository root, run the Accounts rule tests.
 
@@ -32,6 +37,11 @@ ownership once. Each `Transaction` records at most one posting and has its own s
 Two attempts at one transaction ID contend for that stream. If a response is lost, repeat
 the original deposit ID, account, amount, and actor. Replay confirms the recorded posting
 without recording it twice. [Aggregate decisions](aggregates.md) · [Posting implementation]
+
+Run `ShouldKeepAccountHistoryBoundedGivenMultiplePostings` in the [feature tests]. Distinct
+deposits leave one opening on the account stream and one posting on each transaction stream.
+Posting volume increases the ledger and read model's work while the history each decision
+rehydrates stays bounded.
 
 ## 3. See the read side catch up
 
@@ -64,10 +74,10 @@ A new withdrawal needs a caught-up balance. An unconfirmed projection returns re
 same sufficient balance and each commit to its own transaction stream. The balance then goes
 negative, a permitted ledger outcome. [Withdrawal handler] · [Withdrawal race]
 
-For a rule that forbids a shortfall, the participant that owns the resource must commit its
-acceptance or refusal before the calling workflow can resolve. The [reservation race] shows
-an advisory read passing, inventory refusing, and replay recording the same refusal once.
-[Validation authority](validation-authority.md)
+For a rule that forbids a shortfall, the owner of the resource must commit its acceptance or
+refusal before the calling workflow can resolve. Run the order example to see the same
+workflow confirm after a committed reservation, reject after a stock race, and stay pending
+after a lost reply until replay recovers the decision. [Run the reservation workflow](validation-authority.md#run-the-order-and-inventory-workflow)
 
 ## 5. Prepare the feature for real traffic and failure
 
@@ -103,6 +113,5 @@ restoring. In CI, use the workflow token if the repository has package read acce
 [Host tests]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs
 [Withdrawal handler]: ../example/src/Acme.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs
 [Withdrawal race]: ../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs
-[Reservation race]: ../test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs
 [Shared Accounts setup]: ../example/src/Acme.Accounts.Host/Persistence/AccountsStorage.cs
 [MCP entry point]: ../example/src/Acme.Accounts.Host.Mcp/Program.cs

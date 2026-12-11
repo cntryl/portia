@@ -5,6 +5,18 @@ Use the [developer journey](docs/getting-started.md) to trace the runnable Accou
 and the [agent recipes](docs/agent-recipes.md) to add a rule, query, or cross-aggregate workflow.
 Explain what commits, what can be replayed, and what the caller sees on failure.
 
+# Aggregate boundaries
+
+When adding an aggregate or extending its history, name the invariant that needs one atomic write,
+the stable identity that owns it, and the business lifecycle or rollover that bounds replay. Account
+for exact retries, distinct refusals, and child activity. Independently committed actions get their
+own identities. Keep a shared invariant with its atomic owner and use authoritative choreography when
+other participants are required.
+
+Prove the bound through the command path. Exercise independent operations and replay, then assert
+the facts and stream length for each owner. Use [Accounts posting history](example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs)
+as a starting point. An open-ended history calls for a boundary review. [Snapshot decision](docs/design-decisions.md#aggregates-stay-bounded-snapshots-are-not-supported)
+
 # Validation authority
 
 Apply the user's validation model in design, implementation, review, tests, and examples. The

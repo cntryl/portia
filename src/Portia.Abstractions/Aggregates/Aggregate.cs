@@ -3,8 +3,13 @@ using System.Runtime.InteropServices;
 namespace Cntryl.Portia;
 
 /// <summary>
-///     Base type for an event-sourced aggregate.
+///     Base type for decisions that enforce business rules and commit state transitions to one stream.
 /// </summary>
+/// <remarks>
+///     Expose methods that name business actions. Raise events to record their outcomes and apply
+///     those events to reconstruct the state needed for future decisions. Give each stream identity
+///     a business lifecycle that bounds replay.
+/// </remarks>
 /// <param name="id">The stable identity of the aggregate.</param>
 /// <param name="stream">The stream that stores the aggregate's event history.</param>
 /// <param name="metadataFactory">
