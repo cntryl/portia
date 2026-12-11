@@ -3,7 +3,7 @@ global using System.Text.Json;
 global using System.Threading;
 global using System.Threading.Tasks;
 global using Acme.Accounts.Common.Features.Accounts.Models;
+global using Acme.Accounts.Core.Features.Accounts.Models;
 global using Acme.Accounts.Core.Features.Accounts.Repositories;
 global using Acme.Accounts.Core.Features.Accounts.Serialization;
-global using Acme.Accounts.Core.Features.Accounts.Values;
 global using Cntryl.Portia;
