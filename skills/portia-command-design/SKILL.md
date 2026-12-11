@@ -48,10 +48,10 @@ handler flow. A pipeline guard can return before the handler checks the recorded
 uses it to select the transaction stream within the tenant and commit one `TransactionPosted`.
 The account stream owns opening and ownership. The balance projector derives the balance from
 postings. An exact retry with the same deposit ID, account, amount, and actor confirms the original
-posting. A different amount
-under that ID conflicts. A pause can block a new deposit while an authorized exact retry confirms
-its recorded posting. If the posting commits during a denied preflight, the hydrated decision
-still confirms that exact retry. `TransactionPosted.Metadata.Actor` supplies the original actor
+posting. A different amount under that ID conflicts. A pause can block a new deposit while an
+authorized exact retry confirms its recorded posting. If the posting commits during a denied
+preflight, the hydrated decision still confirms that exact retry.
+`TransactionPosted.Metadata.Actor` supplies the original actor
 during replay. The `TransactionPosted` payload stays the account ID and amount.
 
 ## Bad example — replace account state

@@ -54,10 +54,11 @@ reservation and records confirmation or rejection. Replay can recover either out
 ## Good example — recover a carrier submission after a lost reply
 
 The shipment can be submitted by a reactor or an authorized operator. Both dispatch
-`SubmitShipmentToCarrier` with the persisted submission ID so the same handler owns authorization,
-submission rules, and recovery. When the carrier accepts but its reply is lost, the submission stays
-pending and the reactor leaves its checkpoint at the last commit. The handler reuses the same
-operation ID to recover the carrier's acceptance receipt or to make a receiver-deduplicated retry.
+`SubmitShipmentToCarrier` with the persisted submission ID and use the same request authorization
+pipeline and handler. The handler owns the submission rules and recovery. When the carrier accepts
+but its reply is lost, the submission stays pending and the reactor leaves its checkpoint at the
+last commit. The handler reuses the same operation ID to recover the carrier's acceptance receipt
+or to make a receiver-deduplicated retry.
 The shipment records the matching acceptance before the reactor reports success. If the carrier
 can neither confirm nor safely deduplicate, keep the submission unresolved and flag intervention.
 
