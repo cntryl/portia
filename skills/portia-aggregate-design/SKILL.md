@@ -8,8 +8,78 @@ license: Apache-2.0
 
 Start with a business promise that two competing writes could break. Name the decision, the state
 it needs, and the stable stream identity that can commit the decision atomically.
-Portia rehydrates from the aggregate's event stream and deliberately excludes aggregate snapshots.
-[Snapshot design decision](https://github.com/cntryl/portia/blob/main/docs/design-decisions.md#aggregates-stay-bounded-snapshots-are-not-supported)
+Portia rehydrates from the aggregate's event stream and deliberately excludes snapshots, so every
+aggregate stream must have a bounded history.
+
+## Completion criteria
+
+The design is complete when the invariant, atomic owner, identity, lifecycle bound, replay state,
+and retry behavior are all explicit and independent lifecycles have separate owners.
+
+## Use entities to organize an aggregate, not to widen its boundary
+
+An entity is a stable, meaningful child inside one aggregate. Use it to give a dense invariant
+its own state and behavior, not to create an independently persisted aggregate or stream.
+The aggregate root owns the entity's identity, replay, validation, and commit. Give an entity
+a stable domain ID only when that identity matters in commands or events; do not add IDs merely
+to mirror a database row or collection position.
+
+| Use an entity | Do not use an entity |
+| --- | --- |
+| A child participates in the root's atomic invariant and its transitions depend on root state. | A child has an independent lifecycle or can commit its own fact without the root. |
+| It can hide a separate rule, state machine, or collection of methods that would make the root unreadable. | It is only a field grouping or data bag with no identity or behavior. |
+| It resolves a stable business identity inside the stream, such as a line, reservation, license, or participant. | It maps one command to one database row and crosses aggregate boundaries independently. |
+
+Keep entity methods behind aggregate operations. Rehydrate entity state only from the aggregate's
+owned events in `On<TEvent>` handlers. An entity must not load a repository, receive a service,
+query another stream, or append events of its own. The root decides whether an operation is
+allowed, hydrates the relevant entities, applies the entity rule, and raises a committed fact.
+Two entities that participate in one invariant can coordinate inside the same aggregate decision;
+entities with independent invariants get separate aggregates or streams.
+
+Use an entity where the rule has a real lifecycle, but keep the root as the consistency boundary:
+
+```csharp
+public sealed class Fulfillment : Aggregate
+{
+    readonly Dictionary<Uuid, FulfillmentLine> _lines = [];
+
+    public Fulfillment(Uuid id, EventStreamAddress stream) : base(id, stream)
+    {
+        On<FulfillmentLineAdded>(line => _lines.Add(line.LineId,
+            FulfillmentLine.Restore(line.LineId, line.ItemId, line.Quantity)));
+    }
+
+    public Result AddLine(Uuid lineId, Uuid itemId, int quantity)
+    {
+        if (_lines.TryGetValue(lineId, out var line))
+            return line.Confirm(itemId, quantity);
+
+        var result = FulfillmentLine.Accept(lineId, itemId, quantity);
+        if (!result.IsSuccess)
+            return result;
+
+        RaiseEvent(new FulfillmentLineAdded(lineId, itemId, quantity));
+        return Result.Success;
+    }
+}
+```
+
+The lines are entities only because line IDs, replayed state, and line-level transitions matter.
+The whole fulfillment stream is the atomic owner. If a line can be added, priced, refunded, or
+closed independently, give that lifecycle its own aggregate unless it must share the fulfillment
+root's invariant in every commit.
+
+Split a dense root into entities when the split reduces rule complexity and preserves one atomic
+invariant. Split an aggregate into separate owners when independent operations create independent
+commit histories, the state is not needed for the shared invariant, or stale cross-owner state
+would be mistaken for a consistency guarantee.
+
+An entity is not a replay or ownership escape hatch. Do not create entity streams, entity
+aggregate classes, or entity-level optimistic concurrency inside a parent aggregate. Assert the
+entity's operations through the root's public command path and scenario, including exact retries,
+conflicting IDs, terminal states, and replay. The entity's private state must be recoverable
+from facts already committed in the root stream.
 
 ## Choose the owner and bound its history
 
@@ -40,12 +110,12 @@ Two independent deposits use separate transaction streams. Each can confirm its 
 The balance projector sums the committed postings for the account. If a feature must prohibit
 overdrafts, give available funds an authoritative owner and require its committed decision.
 
-For single-use capacity, a stock unit records its offer and winning reservation. A contender
-that arrives after the win can read the committed winner to establish its refusal. The losing
-order records its own rejection after matching it to the pending reservation. A lost reply leaves
-that order pending until replay under the same operation ID recovers the decision. Distinct losers
-and exact retries leave the stock unit at two facts. Competing attempts both write against the stock
-unit's expected stream position, so only one can commit the winning fact.
+For single-use capacity, a stock unit records its offer and winning reservation. A contender that
+arrives after the win reads the committed winner to establish its refusal, leaving the stock unit
+at two facts regardless of distinct losers or exact retries. Competing attempts write against the
+stock unit's expected stream position so only one commits. Use
+[validation-authority](../portia-validation-authority/SKILL.md) for how the parent workflow
+resolves that committed outcome.
 
 ## Bad example — one account stream owns all activity
 
@@ -66,12 +136,10 @@ who owns visibility, how long that duty lasts, and what bounds the facts its own
 - Through the command path, send independent operations and repeat one under the same identity.
   Include distinct refused attempts when refusal can grow history. Assert each owner's facts and an
   empty next stream offset. Explain how the business lifecycle also bounds the size of replayed data.
-  [Accounts posting history test](https://github.com/cntryl/portia/blob/main/example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs#L52) ·
-  [Inventory retry and refusal history test](https://github.com/cntryl/portia/blob/main/test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs#L8)
 - If concurrent writes can violate the invariant, exercise the competing operations and verify the
   committed outcome preserves it. For a cross-owner rule, prove an advisory check can pass before
-  a participant refuses. Assert the parent stays pending while the outcome is unknown, then
-  records the required resolution once on replay. [Reservation tests](https://github.com/cntryl/portia/blob/main/test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs)
+  a participant refuses, and that the parent stays pending until it records the committed resolution
+  once on replay.
 - Exercise any actions still available after the terminal decision and verify the append bound.
   When reservations can be reassigned, replay a release for the old grant after the new grant
   commits. Assert the new grant still holds.

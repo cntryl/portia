@@ -10,10 +10,20 @@ Read the diff, applicable repository instructions, and affected tests. Identify 
 and provider bindings the application uses. Check examples and APIs against those versions before
 applying a rule. Follow the repository's review and verification workflow.
 
+## Completion criteria
+
+Review only claims supported by a traced configured path. For each changed guarantee, report either
+an actionable defect or the focused evidence that proves the guarantee and the checks not run.
+
 ## Architectural review — trace ownership and commits
 
 Find the normal entry point and follow the actor, registered handler, ports, and concrete provider
 to the business decision, committed facts, and caller-visible outcome.
+
+Apply the matching design and test skill before assessing a finding: aggregate, command,
+project structure, event, request authorization, validation authority, query, projector,
+reactor, test-design, or test-authoring. Do not report style or naming
+as a defect unless it violates a documented contract or obscures ownership and replay.
 
 | Change | What to trace and verify |
 | --- | --- |
@@ -34,7 +44,6 @@ For example, a projected balance with source positions changes when the projecti
 put it in Models. A retry schedule that the owner and a query both calculate belongs in shared
 feature Rules, while the command or reactor still coordinates the action. If a type mixes policy,
 data access, and coordination, propose the smallest split that gives each part a clear owner.
-[Placement guidance](https://github.com/cntryl/portia/blob/main/docs/project-structure.md#choose-a-home-for-records-and-helpers)
 
 ### Check composition and what the analyzers prove
 
@@ -48,7 +57,6 @@ opted-in projects. `PORTIA035` checks that GET mappings use a read-only request 
 side-effect allowance. `PORTIA212` checks statically bound aggregate calls from queries and
 reactors in the same compilation. Check the application's actual rules and registrations, then
 use code and tests to verify business ownership, history bounds, replayed intent, and I/O cost.
-[Analyzer contracts](https://github.com/cntryl/portia/blob/main/src/Portia.Generators/AnalyzerReleases.Shipped.md)
 
 ## Adversarial review — trace a failure against each changed guarantee
 
@@ -70,27 +78,39 @@ commit independently, use a reactor with replay-safe delivery.
 
 ## Report findings the author can act on
 
-Group the findings before writing the review. Start with direct exposure of protected data or
-cross-tenant writes. Follow with incorrect authoritative decisions, then recoverable read-model
-errors. Apply concrete business impact within each group. Check the order before sending the review.
+Order findings by concrete business impact using this severity rubric:
 
-For each finding, give its severity, file and line, triggering sequence, caller-visible or committed
-consequence, and a fix or regression test. Use the stated business rules and mark any unknown policy
-that could change the result. Identify any existing test that exercises the configured path and
-asserts the required outcome. Run the relevant check when the review workflow authorizes it.
-Distinguish defects shown by the configured path from missing test coverage. Report which relevant
-checks ran and which still need execution.
+| Severity | Criteria |
+| --- | --- |
+| `Blocker` | Direct exposure of protected data, cross-tenant read/write, authorization bypass, or broken authoritative decision / split-commit corruption. |
+| `Major` | Lost-reply/replay hazard, unbounded stream growth, missing refusal/compensation/intervention resolution, or silent read-model absence/freshness lie. |
+| `Minor` | Missing regression coverage on a changed guarantee, misplaced ownership that obscures maintenance, or unverified provider boundary. |
+
+For each finding, report: **severity**, **file:line**, **triggering sequence**, **caller-visible
+or committed consequence**, and **concrete fix or regression test**. Use the stated business rules
+and mark any unknown policy that could change the result. Identify any existing test that exercises
+the configured path and asserts the required outcome. Run the relevant check when the review
+workflow authorizes it. Distinguish defects shown by the configured path from missing test
+coverage, and report which checks ran and which still need execution.
 
 ## Good example — show how a concurrent reservation breaks the order
 
-“The `OrderPlaced` reactor confirms the order after reading available stock. A competing order
-can reserve the unit immediately after that read, leaving this order confirmed without a
-reservation. Keep it pending until `ReserveInventory` returns its matching committed decision.
-Test the race and verify that a refusal records `OrderRejected` before the checkpoint advances.”
-[Executable reservation race](https://github.com/cntryl/portia/blob/main/test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs)
+> **Blocker** — `OrderReactor.cs:42`: `OrderPlaced` confirms the order after reading available
+> stock. A competing order can reserve the unit immediately after that read, leaving this order
+> confirmed without a reservation. Keep the order pending until `ReserveInventory` returns its
+> matching committed decision, and add a race test verifying refusal records `OrderRejected`
+> before the checkpoint advances.
 
 ## Bad example — infer replay safety from an ID helper
 
 “The reactor calls `CreateEffectId`, so delivery is idempotent.” The helper yields a stable ID. The
 review still needs to trace how the receiver looks up the committed outcome and how the reactor
 recovers it after a lost reply.
+
+## Evidence to produce
+
+For each finding, report the triggering sequence, the caller-visible or committed consequence,
+the configured path that exposes it, and the regression test that proves the fix. For each
+changed guarantee without a finding, identify the existing or missing test and the check that ran.
+Distinguish a demonstrated defect from absent coverage and list any provider or host check that
+could not run.

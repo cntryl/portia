@@ -10,6 +10,32 @@ Identify the caller's question, the tenant and resource they may read, and what 
 when the answer is delayed. Define an acceptable freshness window or the source evidence the query
 requires before choosing its read port.
 
+Use the [projector-design skill](../portia-projector-design/SKILL.md) for derived read models,
+the [aggregate-design skill](../portia-aggregate-design/SKILL.md) to avoid treating hydration as
+the read path, the [request-authorization skill](../portia-request-authorization/SKILL.md) for
+tenant and resource access, and the [test-authoring skill](../portia-test-authoring/SKILL.md) for authorization,
+absence, paging, and freshness cases.
+
+## Completion criteria
+
+The query contract is complete when success, confirmed absence, unconfirmed or lagged evidence,
+denial, read failure, pagination, and any resume behavior have distinct caller-visible outcomes.
+
+## Name the query
+
+| Do | Do not |
+| --- | --- |
+| Use a PascalCase question that names the requested information: `GetAccount`, `ListAccountBalances`, `SearchOpenShipments`. | Describe execution or storage: `LoadAccount`, `FetchAccountRows`, `QueryAccountTable`, `AccountRepositoryCall`. |
+| Use `Get` for one identified resource and `List` or `Search` for a scoped collection. Name the result noun clearly: `GetShipmentStatus`, `ListShipmentReceipts`. | Use `Retrieve`, `Read`, `Find`, or broad `GetData` unless those names are already established domain language. |
+| Include the tenant or resource scope only when it is part of the public request contract or disambiguates separate views. | Add module prefixes, layer names, implementation suffixes, or numeric versions to request names. |
+| Use two snake_case discriminator parts, `{feature}.{question}`, and an explicit positive schema version, such as `[Discriminator("accounts.get_account", 1)]`. | Generate names from routes, table names, projection generations, or method overloads. |
+
+Name the information rather than its derivation or freshness mechanism. Keep a projected
+directory view and a verified lookup distinct when callers need different promises, for example
+`ListAccountBalances` versus `GetAccount`. Do not rename a query to hide a staleness, absence,
+authorization, or read-model rebuild change. Preserve established wire names when repairing a
+query; change the contract when the caller-visible meaning changes.
+
 ## Choose what the query reads
 
 1. Declare the typed response with `IRequest<TResponse>` and mark the query with `IReadOnlyRequest`.
@@ -25,12 +51,9 @@ requires before choosing its read port.
    paging contract. Return the next cursor with the items so the caller can resume that query.
 
 Use `IRequestGuard<TRequest>` only for a surrounding condition that can safely stop an authorized
-query before the handler runs. Accounts uses a request-family authorizer for access to the account
-and a separate guard to check that this feature serves the requested tenant. Assess the freshness,
-visibility, and absence of the requested row in the query and its repository using the evidence
-from that read.
-[Account access authorizer](https://github.com/cntryl/portia/blob/main/example/src/Acme.Accounts.Core/Features/Accounts/Authorization/AccountRequestAuthorizer.cs) ·
-[Account feature tenant guard](https://github.com/cntryl/portia/blob/main/example/src/Acme.Accounts.Core/Features/Accounts/Execution/AccountTenantGuard.cs)
+query before the handler runs, such as verifying that this feature serves the requested tenant.
+Keep resource access in a request or request-family authorizer, and assess freshness, visibility,
+and absence of the requested row in the query and its repository using evidence from that read.
 
 ## Choose the response contract
 
@@ -80,17 +103,13 @@ notification. The hint itself carries no claim about read-model freshness.
 For example, a shipment dashboard receives a shipment-changed hint and reloads the shipment
 through its query. A bounded feed for shipments in the caller's scope avoids making a slow or
 unavailable lookup for an unrelated shipment part of that subscriber's catch-up path.
-[Cursor and resynchronization contract](https://github.com/cntryl/portia/blob/main/docs/projectors-and-reactors.md#operator-inspection-of-a-projector-or-reactor) ·
-[Notification wakeups](https://github.com/cntryl/portia/blob/main/docs/design-decisions.md#fitz-notifications-are-wakeups)
 
 ## Good examples — an eventual directory and a verified balance
 
-`ListAccountBalances` checks the directory role and tenant first. Its Cassie read returns a scoped
-page from the active model. An account whose opening has yet to project is absent from that page,
+`ListAccountBalances` checks the directory role and tenant first, then reads a scoped page from
+the active read model. An account whose opening has yet to project is absent from that page,
 and a filter with no matches returns an empty page. An unavailable model still returns the store's
 readiness error, such as during a versioned rebuild.
-[Directory authorizer](https://github.com/cntryl/portia/blob/main/example/src/Acme.Accounts.Core/Features/Accounts/Authorization/AccountBalanceDirectoryAuthorizer.cs) ·
-[Directory read](https://github.com/cntryl/portia/blob/main/example/src/Acme.Accounts.Adapters.Cassie/Features/Accounts/Repositories/CassieAccountRepository.cs#L68)
 
 `GetAccount(Tenant, AccountId)` reads through `IAccountReadRepository` after the access check. The
 repository verifies the projection's opening and latest applied posting against committed facts.
@@ -136,7 +155,6 @@ catch-up pass.
   Assert the observation is `Behind` and the verified row still follows the query's policy. Resume
   the worker and verify the updated result. Exercise missing source evidence and assert `Unknown`.
   If the caller asks about one write, test the returned row before and after that write is applied.
-  [Accounts query and worker tests](https://github.com/cntryl/portia/blob/main/example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs)
 - For a stream, test resume, unavailable source history, and revoked access during catch-up and
   while idle. Include a backlog of unrelated changes and prove the pass stays bounded and yields
   only authorized hints.

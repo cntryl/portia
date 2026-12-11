@@ -9,6 +9,16 @@ license: Apache-2.0
 Identify the query the model serves, the committed facts it derives from, and how much staleness the
 caller can tolerate. Treat the read model as advisory when a command needs a business decision.
 
+Use the [query-design skill](../portia-query-design/SKILL.md) to define freshness and absence,
+the [event-design skill](../portia-event-design/SKILL.md) for fact shape and ordering, and the
+[test-authoring skill](../portia-test-authoring/SKILL.md) for atomic rollback and replay evidence.
+Use a reactor instead when the target has its own commit boundary.
+
+## Completion criteria
+
+The projector design is complete when the served query, source ordering, model scope, adapter,
+bounded batch work, checkpoint transaction, recovery path, and rebuild strategy are explicit.
+
 ## Choose the repository by its reads and commit boundary
 
 | Requirement | Adapter choice |
@@ -44,7 +54,6 @@ where a caller relies on it, even if the visible value stays the same.
 mutations separately. Test representative batches and the largest supported single-event fan-out
 on the real backend. When a single event exceeds the supported write budget, revisit the shape of
 the model or how work is bounded while preserving the row and checkpoint transaction.
-[Batch bounds and atomicity](https://github.com/cntryl/portia/blob/main/docs/projectors-and-reactors.md#bulk-handling)
 
 ## Choose a rebuild path
 
@@ -55,8 +64,6 @@ the model or how work is bounded while preserving the row and checkpoint transac
 
 Keep row and checkpoint commits atomic in both paths. Use explicit candidate progress for manual
 rebuilds on stores without automatic version activation.
-[Versioned Cassie rebuild](https://github.com/cntryl/portia/blob/main/docs/projection-rebuild-design.md) ·
-[Provider and candidate guidance](https://github.com/cntryl/portia/blob/main/docs/projectors-and-reactors.md#storage-implementations)
 
 ## Recover from the durable checkpoint
 
@@ -68,19 +75,32 @@ rebuilds on stores without automatic version activation.
 
 ## Good example — project the account balance
 
-`AccountProjector` handles an opening with a zero balance and adds each committed
-`TransactionPosted.AmountCents` to the affected balance. The projector writes through
-`IAccountProjectionRepository`. The scoped store commits the changed balances and the next
-checkpoint together. After a failed batch, the worker resumes from stored progress and each
-posting contributes to the balance once.
+```csharp
+public sealed class AccountProjector(IAccountProjectionRepository repository)
+    : IProjectorHandler<AccountOpened>, IProjectorHandler<TransactionPosted>
+{
+    public async ValueTask<Result> HandleAsync(IProjectorContext<AccountOpened> context, CancellationToken ct)
+    {
+        var opening = DomainEventPosition.FromRecord(context.Source);
+        await repository.InitializeAsync(context.Trigger.Metadata.AggregateId, opening, ct);
+        return Result.Success;
+    }
 
-The versioned Cassie host creates the identity with `CheckpointIdentity.ForVersion` using the
-projector name, the fixed source pattern, and `CassieAccountRepository.SchemaVersion`. It passes
-the same identity to the feature's `AddAccountProjection` helper and the Cassie repository
-registration. The host binds `IAccountProjectionRepository` once as an unkeyed scoped alias for
-`CassieAccountRepository`. The read side uses the same identity and versioned readiness checks.
-[Accounts host composition](https://github.com/cntryl/portia/blob/main/example/src/Acme.Accounts.Host/Persistence/AccountsStorage.cs#L59-L75) ·
-[Provider-neutral projector registration](https://github.com/cntryl/portia/blob/main/example/src/Acme.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs#L42-L48)
+    public async ValueTask<Result> HandleAsync(IProjectorContext<TransactionPosted> context, CancellationToken ct)
+    {
+        var position = DomainEventPosition.FromRecord(context.Source);
+        await repository.ApplyPostingAsync(context.Trigger.AccountId, context.Trigger.AmountCents, position, ct);
+        return Result.Success;
+    }
+}
+```
+
+The scoped repository joins the active batch transaction so changed balances and the next
+checkpoint commit together. After a failed batch, the worker resumes from stored progress and each
+posting contributes once. In shared host setup, create one `CheckpointIdentity` (using
+`CheckpointIdentity.ForVersion` for a versioned Cassie schema), pass it to the feature's
+registration helper and the adapter, and bind `IAccountProjectionRepository` once as an unkeyed
+scoped alias for the concrete store.
 
 ## Bad example — update and notify independently
 
@@ -100,12 +120,10 @@ Update the affected entries and verify the largest expected edit against the act
 
 - Use `ProjectorScenario` or the registered application fixture to assert the derived rows for
   the affected facts. For ordered updates, include an interleaved fact that separates event groups.
-  [Accounts posting batch test](https://github.com/cntryl/portia/blob/main/example/test/Acme.Accounts.Core.Tests/AccountProjectionBatchTests.cs)
 - Force a checkpoint commit failure and assert the model and checkpoint roll back together. Resume
   from committed progress and assert each posting contributes once. Lose a reply after a successful
   commit and verify the same batch is not applied again. Run `ProjectionStoreConformance` against
   a custom adapter's real backend.
-  [PostgreSQL rollback and lost-commit tests](https://github.com/cntryl/portia/blob/main/example/test/Acme.Accounts.Integration.Tests/PostgresProjectionTests.cs)
 - For a versioned rebuild, prove the old writer is fenced and reads resume at the recorded target.
   For a separate candidate, prove the serving model stays readable during replay and check the
   candidate before switching reads.

@@ -9,12 +9,18 @@ to see the existing Accounts feature run.
 
 | Skill | When to use it |
 | --- | --- |
+| [Application design](../skills/portia-application-design/SKILL.md) | Route a Portia feature, repair, review, or test to the smallest necessary set of component skills. |
 | [Aggregate design](../skills/portia-aggregate-design/SKILL.md) | Choose an invariant owner and stream identity, define a lifecycle, or bound a growing history. |
+| [Project structure](../skills/portia-project-structure/SKILL.md) | Place types and projects by ownership across Common, Core, adapters, hosts, features, roles, and tests. |
 | [Command design](../skills/portia-command-design/SKILL.md) | Define a caller's action, inputs, authorization, and retry result. |
+| [Event design](../skills/portia-event-design/SKILL.md) | Define a committed business fact, its stable payload and discriminator, metadata, replay use, or schema evolution. |
+| [Request authorization](../skills/portia-request-authorization/SKILL.md) | Classify actors and authorize commands, queries, retries, and entry points by tenant and resource. |
+| [Validation authority](../skills/portia-validation-authority/SKILL.md) | Distinguish advisory checks from authoritative participant outcomes and explicit resolution. |
 | [Query design](../skills/portia-query-design/SKILL.md) | Choose a read model, interpret its freshness, or define query authorization, absence, and pagination. |
 | [Reactor design](../skills/portia-reactor-design/SKILL.md) | React to a committed event, obtain another owner's decision, or deliver an external effect. |
 | [Projector design](../skills/portia-projector-design/SKILL.md) | Choose a repository, build or rebuild a read model, or prove model and checkpoint consistency. |
-| [Testing](../skills/portia-testing/SKILL.md) | Organize test projects and choose the unit, component, provider, or functional test that can prove a guarantee. |
+| [Test design](../skills/portia-test-design/SKILL.md) | Choose the unit, component, provider, or functional test boundary and organize test projects by feature or dependency. |
+| [Test authoring](../skills/portia-test-authoring/SKILL.md) | Structure tests, use substitutes and scenario fixtures, assert replay and failure outcomes, and run the appropriate suite. |
 | [Code review](../skills/portia-code-review/SKILL.md) | Trace a change through its entry point, commit boundaries, and failure paths. |
 
 From the consuming repository, set `PORTIA_REF` to a Portia release tag that contains the skills
@@ -31,6 +37,12 @@ Portia, install from the new ref and review the skill changes with the package c
 installation, copy the skill directories into your agent's project skills directory,
 such as `.agents/skills/` for Codex.
 
+Start broad work with the application router, then load only the component skills it selects.
+The repository's `SkillContractTests` validate installation metadata, local skill links, moving
+branch references, router coverage, and representative routes. When replacing an earlier install
+that contains `portia-testing`, remove that obsolete directory so only the split design and
+authoring skills remain.
+
 Add a short rule in the application's agent instructions to load the matching skill before
 designing or reviewing a Portia component. If a command needs a new owner or changes the owner's
 invariant or replay bound, use both the aggregate and command skills. Use the application's analyzer
@@ -38,7 +50,8 @@ and test settings to enforce the behavior the skills call for.
 
 ## Give the agent a feature brief
 
-Use the [testing skill](../skills/portia-testing/SKILL.md) to add or review tests. The
+Use the [test-design skill](../skills/portia-test-design/SKILL.md) to choose the test boundary and
+the [test-authoring skill](../skills/portia-test-authoring/SKILL.md) to implement and run it. The
 [copy-ready testing prompt](testing.md#prompt-for-a-coding-agent) includes package and fixture setup.
 
 | Decision | What the human specifies |

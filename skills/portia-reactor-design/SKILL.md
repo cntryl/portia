@@ -10,6 +10,17 @@ Identify the committed trigger, each required effect, the owner of that effect, 
 required before advancing the checkpoint. Register the workload in its owning feature with
 `AddReactor<TReactor>(name, pattern)`. Give it a stable name and scope the pattern to its source streams.
 
+Use the [event-design skill](../portia-event-design/SKILL.md) for the trigger,
+[command-design skill](../portia-command-design/SKILL.md) for typed owner decisions,
+[validation-authority skill](../portia-validation-authority/SKILL.md) for cross-owner outcomes, and
+[test-authoring skill](../portia-test-authoring/SKILL.md) for lost replies and replay.
+
+## Completion criteria
+
+The reactor design is complete when every selected event and required effect has one owner, one
+stable identity, a durable completion rule, a checkpoint boundary, and a recoverable unknown or
+intervention path.
+
 ## Choose which events share progress
 
 Use one reactor when the effects belong to the same workflow, their committed events match one
@@ -27,9 +38,7 @@ If earlier events of that type also need handling, plan a replay with stable bus
 IDs for effects that may already have occurred.
 
 Keep each event as a `DomainEvent` type with its own stable `[Discriminator(name, version)]`.
-Portia's analyzer generates and registers the JSON metadata from those contracts.
-[Multi-event dispatch and batching](https://github.com/cntryl/portia/blob/main/docs/projectors-and-reactors.md#reactions) ·
-[Generated JSON metadata](https://github.com/cntryl/portia/blob/main/docs/native-aot.md)
+Portia's source generator produces and registers the AOT-safe JSON metadata from those contracts.
 
 ## Choose the effect and its completion rule
 
@@ -118,9 +127,7 @@ keep its own checkpoint and continue if a carrier submission fails.
 
 A delivery effect owned solely by the reaction can call its gateway directly when the receiver
 offers the same replay and confirmation contract. For work that must survive a crash, Fitz queue
-acceptance alone provides insufficient evidence of delivery.
-[Reactor effect ownership](https://github.com/cntryl/portia/blob/main/docs/design-decisions.md#reactors-model-effects-not-only-commands) ·
-[Fitz queue acceptance](https://github.com/cntryl/portia/blob/main/docs/design-decisions.md#fitz-queues-provide-best-effort-delivery-across-crashes)
+acceptance alone provides best-effort delivery and is insufficient evidence that the effect ran.
 
 ## Bad example — send and advance
 
@@ -142,7 +149,6 @@ and allows the checkpoint to advance while the order still needs a decision.
   write still fails. For multiple effects, interrupt between steps and compare the replayed command
   sequence, including type, target, terms, and operation ID. Exercise the real receiving command
   to prove its replay behavior.
-  [Reservation race and lost-reply tests](https://github.com/cntryl/portia/blob/main/test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs)
 - For an external effect, lose the reply after receiver acceptance. Verify recovery under the
   original identity and completion only after the required outcome is durable. If the receiver
   cannot reconcile or deduplicate, verify that the effect stays unknown and is flagged for
@@ -150,4 +156,3 @@ and allows the checkpoint to advance while the order still needs a decision.
 - For a shared reactor, commit both event types in source order. Verify each handler gets its
   own event and causation. Fail the first handler once and assert that the second waits, then
   resume from the checkpoint and verify both dispatch in order.
-  [Mixed event dispatch test](https://github.com/cntryl/portia/blob/main/test/Portia.Tests/Reactions/ReactorRunnerTests.cs#L15)
