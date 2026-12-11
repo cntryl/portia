@@ -1,6 +1,6 @@
 ---
 name: portia-command-design
-description: Design or review what a caller asks a Portia owner to decide. Use for command names, payloads, authorization, expected revisions, operation identity, and caller-visible outcomes.
+description: Design or review what a caller asks a Portia owner to decide. Use for command names, payloads, authorizers, guards, expected revisions, operation identity, and caller-visible outcomes.
 license: Apache-2.0
 ---
 
@@ -28,6 +28,19 @@ when they already record what the decision needs.
    decision to continue, including a committed business refusal.
    [Operation identity contract](https://github.com/cntryl/portia/blob/main/src/Portia.Abstractions/Requests/RequestMetadata.cs)
 
+## Put each check in its owner
+
+| Question | Portia component |
+| --- | --- |
+| May this actor attempt this action on this tenant and resource? | Use `IRequestAuthorizer<TRequest>` and the authenticated actor from the context. That decision must also run for retries. |
+| Can this authorized request proceed given surrounding state? | Use `IRequestGuard<TRequest>` for a preflight that can safely short-circuit the handler. For example, reject requests to a tenant this feature does not serve. |
+| Does this request match a committed operation, or can the owner commit a new decision? | Use the handler and the owning aggregate. The aggregate checks the invariant against its committed state. |
+
+Authorization runs before guards. A guard is advisory for business invariants and can return
+before the handler checks for replay. Keep mutable business preflight in the handler when a
+committed retry must still recover its result after surrounding state changes.
+[Authorization and guard ordering](https://github.com/cntryl/portia/blob/main/docs/design-decisions.md#guards-are-preflight-aggregates-remain-authoritative)
+
 ## Evaluate the request in this order
 
 | Check | Result |
@@ -39,8 +52,6 @@ when they already record what the decision needs.
 
 Put the final identity check in the same `IAggregateExecutor` decision that decides whether to
 append. A preflight refusal applies only if that hydrated owner still has no outcome for this ID.
-When a mutable preflight must let an exact retry recover its result, put that preflight in this
-handler flow. A pipeline guard can return before the handler checks the recorded outcome.
 
 ## Good example — post one deposit
 
@@ -65,7 +76,8 @@ when their lifecycles and rules are independent.
 
 - Use the request bus to exercise the accepted request, refusal, exact retry, and conflicting reuse
   of the operation ID. Assert the caller's result and the facts that committed. Exercise denied
-  access when the request changes which tenant, resource, or actor can act. If admission can change
+  access when the request changes which tenant, resource, or actor can act. If adding a guard,
+  prove a denied actor never reaches it and a guard failure skips the handler. If admission can change
   or race with a commit, test the same ID committing during a denied preflight.
 - For a retry repair on an existing operation, verify that a fact written before the change still
   supplies the evidence needed to confirm the retry.
