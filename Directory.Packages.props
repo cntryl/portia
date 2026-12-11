@@ -1,13 +1,13 @@
 <Project>
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
-    <ConventionsPackageVersion>1.0.5</ConventionsPackageVersion>
+    <ConventionsPackageVersion>1.0.6</ConventionsPackageVersion>
     <CassiePackageVersion>0.5.1</CassiePackageVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="Cntryl.Cassie" Version="$(CassiePackageVersion)" />
     <PackageVersion Include="Cntryl.Cassie.DependencyInjection" Version="$(CassiePackageVersion)" />
-    <PackageVersion Include="JsonSchema.Net" Version="9.7.1" />
+    <PackageVersion Include="JsonSchema.Net" Version="9.7.2" />
     <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
     <PackageVersion Include="AWSSDK.KeyManagementService" Version="4.1.1.5" />
     <PackageVersion Include="AWSSDK.S3" Version="4.1.4.3" />
