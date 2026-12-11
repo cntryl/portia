@@ -1,6 +1,6 @@
 ---
 name: portia-reactor-design
-description: Design or review a Portia reactor that calls an owning command or an external gateway. Use for committed-event triggers, cross-aggregate outcomes, idempotency, and lost-reply recovery.
+description: Design or review a Portia reactor that calls an owning command or an external gateway. Use for event selection, shared checkpoints, cross-aggregate outcomes, idempotency, and lost-reply recovery.
 license: Apache-2.0
 ---
 
@@ -9,6 +9,27 @@ license: Apache-2.0
 Identify the committed trigger, each required effect, the owner of that effect, and the evidence
 required before advancing the checkpoint. Register the workload in its owning feature with
 `AddReactor<TReactor>(name, pattern)`. Give it a stable name and scope the pattern to its source streams.
+
+## Choose which events share progress
+
+Use one reactor when the effects belong to the same workflow, their committed events match one
+source pattern, and they should stop and resume at the same checkpoint. Implement one
+`IReactorHandler<TEvent>` per event type on the same class and register the class once. Use separate
+reactor names and checkpoints when effects must progress or recover independently.
+
+With single-event handlers, Portia awaits each matched handler in source order before advancing
+the checkpoint for that event. Use each event's own context. A failed handler blocks later
+events for this workload. If a later event must resolve a pending workflow, finish the current
+event's required work, including recording pending state when that is the correct result, so
+processing can reach the later event. Keep pending state in its durable owner.
+When adding an event type to a deployed reactor, dispatch starts at the stored checkpoint.
+If earlier events of that type also need handling, plan a replay with stable business operation
+IDs for effects that may already have occurred.
+
+Keep each event as a `DomainEvent` type with its own stable `[Discriminator(name, version)]`.
+Portia's analyzer generates and registers the JSON metadata from those contracts.
+[Multi-event dispatch and batching](https://github.com/cntryl/portia/blob/main/docs/projectors-and-reactors.md#reactions) ·
+[Generated JSON metadata](https://github.com/cntryl/portia/blob/main/docs/native-aot.md)
 
 ## Choose the effect and its completion rule
 
@@ -62,6 +83,35 @@ or to make a receiver-deduplicated retry.
 The shipment records the matching acceptance before the reactor reports success. If the carrier
 can neither confirm nor safely deduplicate, keep the submission unresolved and flag intervention.
 
+A carrier workflow that handles submission before cancellation can share one tenant checkpoint
+for `ShipmentReady` and `ShipmentCancellationRequested`. Each event carries the durable submission
+ID. The cancellation event also carries its own operation ID. Both handlers await the owning
+command using their own event context.
+
+```csharp
+[Discriminator("shipping.shipment_ready", 1)]
+public sealed record ShipmentReady(Uuid SubmissionId) : DomainEvent;
+
+[Discriminator("shipping.shipment_cancellation_requested", 1)]
+public sealed record ShipmentCancellationRequested(Uuid SubmissionId, Uuid CancellationId) : DomainEvent;
+
+public sealed class CarrierReactor(IRequestBus requests)
+    : IReactorHandler<ShipmentReady>, IReactorHandler<ShipmentCancellationRequested>
+{
+    public ValueTask<Result> HandleAsync(IReactorContext<ShipmentReady> context, CancellationToken ct) =>
+        requests.SendAsync(new SubmitShipmentToCarrier(context.Trigger.SubmissionId), context, ct);
+
+    public ValueTask<Result> HandleAsync(
+        IReactorContext<ShipmentCancellationRequested> context, CancellationToken ct) =>
+        requests.SendAsync(new CancelCarrierSubmission(context.Trigger.SubmissionId,
+            context.Trigger.CancellationId), context, ct);
+}
+```
+
+Register it once with `AddReactor<CarrierReactor>("shipping.carrier", EventStreamPattern.ForTenant("shipments"))`.
+Put both types of events in streams matched by that pattern. An unrelated receipt reactor can
+keep its own checkpoint and continue if a carrier submission fails.
+
 A delivery effect owned solely by the reaction can call its gateway directly when the receiver
 offers the same replay and confirmation contract. For work that must survive a crash, Fitz queue
 acceptance alone provides insufficient evidence of delivery.
@@ -91,3 +141,7 @@ and allows the checkpoint to advance while the order still needs a decision.
   original identity and completion only after the required outcome is durable. If the receiver
   cannot reconcile or deduplicate, verify that the effect stays unknown and is flagged for
   intervention without another delivery attempt.
+- For a shared reactor, commit both event types in source order. Verify each handler gets its
+  own event and causation. Fail the first handler once and assert that the second waits, then
+  resume from the checkpoint and verify both dispatch in order.
+  [Mixed event dispatch test](https://github.com/cntryl/portia/blob/main/test/Portia.Tests/Reactions/ReactorRunnerTests.cs#L15)
