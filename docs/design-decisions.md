@@ -190,9 +190,10 @@ removal, redistribution, and retained ownership.
 ## Aggregates stay bounded; snapshots are not supported
 
 Portia intentionally has no aggregate snapshot contract and none is planned. Aggregates should
-model bounded consistency boundaries that can rehydrate directly from their event streams.
-Projection rebuild generations are separate from aggregate hydration and do not introduce
-aggregate snapshots.
+model bounded consistency boundaries that can rehydrate directly from their event streams. A
+growing stream is a signal to inspect what that identity owns. Snapshots can reduce replay work,
+while the shared stream and its write contention still couple the same decisions. Review which
+rules truly need one commit and how the owning lifecycle bounds the facts and state. [Model the decision](aggregates.md#model-the-decision)
 
 Event-store appends are atomic for one aggregate stream. Cross-aggregate workflows use events and
 reactors with at-least-once replay safety; Portia does not add a multi-stream transaction or a

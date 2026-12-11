@@ -14,7 +14,9 @@ produce.
 | Decision | What the human specifies |
 | --- | --- |
 | Business rule | What must always be true. Include a valid example and a refusal. |
-| Decision owner | The account, order, or other business record that can enforce the rule in one write. |
+| Decision owner | The stable identity under which the rule and the state it needs can commit together. |
+| Lifecycle | The action, allowed starting states, resulting facts, and disposition for a duplicate or conflicting request. |
+| Replay bound | What caps the facts and state under one identity, including repeated work and distinct refusals. |
 | Access | Who may ask for the decision and which tenant and resource they may affect. |
 | Evidence | What committed fact proves success, rejection, or completion. |
 | Recovery | What the caller sees after a timeout, how a retry keeps its identity, and when an operator is needed. |
@@ -33,6 +35,29 @@ For example, a projected balance lookup belongs with the projection repository. 
 service belongs behind a feature port and a host adapter. A helper used for one rule belongs
 with the handler or aggregate that owns the rule. Review each move against authorization and
 freshness requirements. [Place dependencies by what they do](project-structure.md#place-dependencies-by-what-they-do)
+
+## Model a new lifecycle
+
+Use this prompt when a feature adds or extends an aggregate.
+
+> Name the rule that must commit atomically and the stable identity that owns it. List the facts
+> one stream can record and the business lifecycle that bounds replay. Show what appends after
+> two independent operations and after repeating the first. If the stream grows with unrelated
+> activity, find the identity that owns that activity and show how the original invariant holds.
+
+1. Ask for a transition table with the starting state, command, owning stream, fact to commit,
+   and caller-visible result. Include refusal, exact replay, and a conflicting request using the
+   same identity. Use the business's language for actions and facts. [Model the decision](aggregates.md#model-the-decision)
+2. Write the smallest failing `AggregateScenario<T>` test. Seed the prior facts with `Given`,
+   call the aggregate's decision, and assert the result and pending events. Use the same
+   decision from the command handler through `IAggregateExecutor`. [Execute a decision](aggregates.md#execute-a-decision)
+3. When completion needs another owner's decision, give the workflow an explicit waiting state
+   and require a matching committed outcome. Exercise both branches through the reactor and
+   request bus, including a lost reply and replay with the same identity. [Run the reservation workflow](validation-authority.md#run-the-order-and-inventory-workflow)
+4. Prove bounded history through the public command path. Send independent operations and an exact
+   retry. Assert which stream gets each fact, the last expected offset, and that a read of the next
+   offset returns no record. If refusal is repeatable, include distinct refused requests in the test.
+   [Accounts history test](../example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs)
 
 ## Add or change an account rule
 

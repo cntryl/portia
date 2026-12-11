@@ -1,10 +1,10 @@
 # Portia
 
 Portia is a .NET 11 framework for business applications that need to enforce rules, explain
-decisions, and recover interrupted work. Aggregates record authoritative decisions. Projectors
-turn committed events into queryable state. Reactors coordinate follow-up work using stable
-identities and committed outcomes. HTTP, MCP, RPC, queues, and local dispatch share the typed
-request pipeline.
+decisions, and recover interrupted work. Start with the decision the business needs to make.
+An aggregate owns the rules and state transitions that must commit together. Projectors turn
+committed events into queryable state. Reactors coordinate follow-up work using stable identities
+and committed outcomes. HTTP, MCP, RPC, queues, and local dispatch share the typed request pipeline.
 
 ## Start with Accounts
 
@@ -29,7 +29,7 @@ Keep Portia packages on the same version.
 
 | Task | Guide |
 | --- | --- |
-| Enforce a rule or coordinate a decision across aggregates | [Aggregates](docs/aggregates.md) · [Validation authority](docs/validation-authority.md) |
+| Model a decision, choose its owner, or coordinate multiple owners | [Aggregate modeling](docs/aggregates.md#model-the-decision) · [Validation authority](docs/validation-authority.md) |
 | Compose application features, hosts, and adapters | [Application setup](docs/application-setup.md) · [Project structure](docs/project-structure.md) |
 | Define and authorize requests | [Contracts](docs/contract-attributes.md) · [Request pipeline](docs/request-pipeline.md) · [Request identities](docs/request-identities.md) |
 | Expose requests over HTTP, MCP, or Fitz | [HTTP](docs/http.md) · [MCP](docs/mcp.md) · [Fitz](docs/fitz.md) |

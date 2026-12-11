@@ -1,5 +1,29 @@
 # Aggregate decisions and persistence
 
+## Model the decision
+
+Start with a business promise and a case that could break it. For example, one transaction ID
+can post at most once. Two concurrent requests using that ID must contend for the same decision.
+
+1. **Name the action and the fact.** A command asks to do something, such as `DepositFunds`.
+   A committed event states what happened, such as `TransactionPosted`.
+2. **Choose the atomic owner.** Put the decision and the state it needs under one stable identity
+   and stream. In Accounts, the account ID owns opening and the transaction ID owns posting.
+   The balance is a read model derived from committed postings.
+3. **Describe the lifecycle.** For each action, write down its starting state, the rule, the fact
+   it records, and what the caller sees on refusal or retry. Name the business limit, terminal
+   state, or rollover that bounds what one identity can record.
+4. **Test the decision and its evidence.** Use `AggregateScenario<T>` to seed prior facts, invoke
+   one action, and assert its result and any new events. Exercise retries and conflicting requests
+   using the same identity. [Accounts rule tests](../example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs)
+
+When another owner controls a required decision, record the workflow as pending and use a reactor
+to obtain that participant's committed outcome. The workflow aggregate owns its own transitions,
+including how to resolve refusal or an unknown outcome. Use a projector to expose that lifecycle
+to callers. [Run the reservation workflow](validation-authority.md#run-the-order-and-inventory-workflow)
+
+## Give the decision a stream identity
+
 Use `Uuid.CreateVersion4()` for a new random identity, or `Uuid.CreateVersion5(namespaceId, name)`
 when the same name must produce the same identity. `Uuid` supplies consistent UUID semantics and
 deterministic version-5 generation that the target BCL API does not provide. It implements `ISpanParsable<Uuid>`,
@@ -21,17 +45,27 @@ on success and the error on failure.
 
 ## Bound the aggregate's work
 
-Portia hydrates aggregates by replaying their streams. Keep that work bounded through the business
-identity and lifecycle. In Accounts, `Account` records ownership once. `Transaction` records one
-debit or credit under its own ID. As postings accumulate, the account stream still contains its
-single opening and each transaction stream contains at most one posting. That bound keeps replay
-cheap with Portia's full-stream hydration. [Snapshot design decision](design-decisions.md#aggregates-stay-bounded-snapshots-are-not-supported)
+Portia hydrates aggregates by replaying their streams. For each identity, list the facts that can
+append and ask what happens after the hundredth independent operation, retry, or refusal. Check
+the size of the facts and replay state too. A single event carrying every past transaction still
+grows with transaction volume.
+
+In Accounts, `Account` records ownership once. `Transaction` records one debit or credit under its
+own ID. The [history test](../example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs) sends
+distinct deposits and checks that the account still contains one opening and each transaction
+contains one posting. Use this test shape when adding a new decision to an existing aggregate.
 [Account aggregate](../example/src/Acme.Accounts.Core/Features/Accounts/Aggregates/Account.cs) ·
 [Transaction aggregate](../example/src/Acme.Accounts.Core/Features/Transactions/Aggregates/Transaction.cs)
 
 The balance projector adds signed posting amounts and commits the balance with its checkpoint.
 The projection serves reads and provides advisory evidence. The transaction aggregate owns posting
 identity, amount validation, and replay of the same posting. [Account projector](../example/src/Acme.Accounts.Core/Features/Accounts/Projectors/AccountProjector.cs)
+
+When a real business limit requires shared authority, keep the invariant and the committing state
+together. Look for a bounded unit the business already recognizes, such as a reserved stock unit
+or a settlement period. If you introduce a successor, specify how the current owner closes and how
+the successor acquires authority when operations overlap or restart. Prove that the split preserves
+the invariant. [Snapshot design decision](design-decisions.md#aggregates-stay-bounded-snapshots-are-not-supported)
 
 ## Execute a decision
 
