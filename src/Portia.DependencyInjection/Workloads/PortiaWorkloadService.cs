@@ -413,7 +413,7 @@ sealed class PortiaWorkloadService(
         var ready = false;
         (OperationalTarget Target, OperationalSession Session)? pendingJournal = null;
         // Whether the next pass was woken by events (or continues a full pass) rather than polling. The
-        // first pass catches up from the checkpoint, so it queues behind wakeups that carry new events.
+        // initial poll can also be promoted while queued by its own notification.
         var woken = false;
 
         try

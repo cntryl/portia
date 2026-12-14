@@ -16,13 +16,14 @@ sealed class WorkloadPass(
 {
     readonly string[] _dependencies = journal is null ? registration.Dependencies
         : registration.Dependencies.Append(WorkerAdmission.Operations).Distinct(StringComparer.Ordinal).ToArray();
+    bool _initial = true;
     EventStreamPattern? _boundPattern;
     readonly ProjectionVersionOwner? _versionOwner = registration.ProjectionIdentity?.Version is null
         ? null : new ProjectionVersionOwner();
 
     internal async ValueTask<Result> RunAsync(OperationalSession? session, bool woken, CancellationToken ct)
     {
-        var permit = await gate.EnterAsync(_dependencies, woken, ct).ConfigureAwait(false);
+        var permit = await AdmitAsync(woken, ct).ConfigureAwait(false);
         var result = default(Result);
         AsyncServiceScope? scope = null;
         Exception? disposalFailure = null;
@@ -119,6 +120,26 @@ sealed class WorkloadPass(
         }
 
         return result;
+    }
+
+    async Task<WorkerAdmission.Permit> AdmitAsync(bool woken, CancellationToken ct)
+    {
+        if (!_initial || notifications is null || registration.Descriptor.DeclaredPattern is not { } pattern)
+            return await gate.EnterAsync(_dependencies, woken, ct).ConfigureAwait(false);
+
+        _initial = false;
+        _boundPattern = identity.Tenant is { } tenant ? pattern.BindTenant(tenant) : pattern;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var watch = notifications.WatchAsync(_boundPattern, lifetime.Token);
+
+        try
+        {
+            return await gate.EnterAsync(_dependencies, woken, ct, watch).ConfigureAwait(false);
+        }
+        finally
+        {
+            await notifications.EndWatchAsync(watch, lifetime).ConfigureAwait(false);
+        }
     }
 
     async ValueTask<Result> RunScopedAsync(IServiceProvider provider, OperationalSession? session, CancellationToken ct)

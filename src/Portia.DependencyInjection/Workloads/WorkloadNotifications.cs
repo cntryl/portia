@@ -16,6 +16,42 @@ sealed class WorkloadNotifications(
 
     internal IDomainEventSubscription? Subscription { get; private set; }
 
+    // The initial consumer stops before processing begins. The subscription itself belongs to
+    // ownership, so a pending attachment survives admission and is observed by RefreshAsync.
+    internal async Task WatchAsync(EventStreamPattern pattern, CancellationToken ct)
+    {
+        await RefreshAsync(pattern).ConfigureAwait(false);
+        var attached = Subscription;
+
+        if (_pending is { } pending)
+            attached = await pending.Task.WaitAsync(ct).ConfigureAwait(false);
+
+        if (attached is null)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+            return;
+        }
+
+        await attached.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    internal async ValueTask EndWatchAsync(Task watch, CancellationTokenSource lifetime)
+    {
+        try
+        {
+            await lifetime.CancelAsync().ConfigureAwait(false);
+            await watch.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception error)
+        {
+            PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Notification, error, logger);
+            await ReleaseAsync().ConfigureAwait(false);
+        }
+    }
+
     // Observe an attached subscription before the next checkpointed pass. The pass can still run
     // while attachment is pending, and can wait for wakeups only after catching up with it attached.
     internal async ValueTask RefreshAsync(EventStreamPattern pattern)

@@ -14,6 +14,8 @@ interface IWorkloadDescriptor
     /// <summary>Checks registration-specific settings for an already selected component type.</summary>
     bool Matches(IWorkloadDescriptor other) => Kind == other.Kind;
 
+    EventStreamPattern? DeclaredPattern => ProjectionIdentity?.Pattern;
+
     CheckpointIdentity? ProjectionIdentity => null;
 
     /// <summary>Gets the component's <see cref="ProcessorKinds" /> value, as operators and the journal name it.</summary>

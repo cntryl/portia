@@ -21,6 +21,7 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
     readonly LinkedList<Waiter> _priority = [];
     readonly LinkedList<Waiter> _ordinary = [];
     int _active;
+    int _streak;
 
     internal void Register(IEnumerable<string> dependencies)
     {
@@ -65,7 +66,7 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
         }
     }
 
-    internal Task<Permit> EnterAsync(string[] dependencies, bool priority, CancellationToken ct)
+    internal Task<Permit> EnterAsync(string[] dependencies, bool priority, CancellationToken ct, Task? wake = null)
     {
         ct.ThrowIfCancellationRequested();
         LinkedListNode<Waiter> node;
@@ -73,7 +74,7 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
         lock (_sync)
         {
             var budgets = Array.ConvertAll(dependencies, GetBudget);
-            node = (priority ? _priority : _ordinary).AddLast(new Waiter(budgets));
+            node = (priority ? _priority : _ordinary).AddLast(new Waiter(budgets, wake));
 
             foreach (var budget in budgets)
             {
@@ -134,8 +135,30 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
 
     void Dispatch()
     {
-        while (_active < maximum && (Eligible(_priority) ?? Eligible(_ordinary)) is { } node)
+        if (_active >= maximum)
+            return;
+
+        for (var candidate = _ordinary.First; candidate is not null;)
         {
+            var current = candidate;
+            candidate = current.Next;
+
+            if (current.Value.Promoted)
+            {
+                _ordinary.Remove(current);
+                _priority.AddLast(current);
+            }
+        }
+
+        while (_active < maximum)
+        {
+            var node = _streak == 8 ? Eligible(_ordinary) : null;
+            node ??= Eligible(_priority) ?? Eligible(_ordinary);
+
+            if (node is null)
+                break;
+
+            _streak = node.List == _priority ? Math.Min(8, _streak + 1) : 0;
             Remove(node);
             _active++;
 
@@ -197,8 +220,9 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
         }
     }
 
-    sealed class Waiter(Budget[] budgets)
+    sealed class Waiter(Budget[] budgets, Task? wake)
     {
+        internal bool Promoted => wake is { IsCompletedSuccessfully: true };
         internal Budget[] Budgets { get; } = budgets;
         internal TaskCompletionSource<Permit> Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }

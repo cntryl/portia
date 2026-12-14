@@ -60,4 +60,29 @@ public sealed class WorkerAdmissionTests
         foreach (var permit in await Task.WhenAll(queue))
             permit.Dispose();
     }
+
+    /// <summary>Continuous wakeups cannot starve ordinary catch-up.</summary>
+    [Fact]
+    public async Task ShouldServePollGivenEightConsecutiveWakeups()
+    {
+        // Arrange
+        var gate = new WorkerAdmission(1, new ManualTestClock());
+        var ct = TestContext.Current.CancellationToken;
+        var initial = await gate.EnterAsync([], false, ct);
+        var ordinary = gate.EnterAsync([], false, ct);
+        var urgent = Enumerable.Range(0, 9).Select(_ => gate.EnterAsync([], true, ct)).ToArray();
+
+        // Act
+        initial.Dispose();
+
+        foreach (var pass in urgent.Take(8))
+            (await pass.WaitAsync(TimeSpan.FromSeconds(2), ct)).Dispose();
+
+        var next = await Task.WhenAny(ordinary, urgent[8]);
+
+        // Assert
+        Assert.Same(ordinary, next);
+        (await ordinary).Dispose();
+        (await urgent[8]).Dispose();
+    }
 }

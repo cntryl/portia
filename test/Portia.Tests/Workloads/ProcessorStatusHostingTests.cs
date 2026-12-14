@@ -6,6 +6,65 @@ namespace Cntryl.Portia;
 /// <summary>Status endpoint availability must not gate healthy event processing.</summary>
 public sealed class ProcessorStatusHostingTests
 {
+    /// <summary>A commit during startup promotes the matching reactor ahead of an earlier idle poll.</summary>
+    [Fact]
+    public async Task ShouldReactBeforeIdlePollGivenCommitDuringColdStart()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var source = new InMemoryEventStore();
+        var control = new StatusHostingControl();
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IDomainEventReader>(source);
+        _ = services.AddSingleton(control);
+        _ = services.AddSingleton<IProjectionCheckpointStore>(new StatusHostingStore());
+        _ = services.AddPortia().AddReactor<StatusHostingReactor>("reactor", StatusHostingReactor.Source);
+        await using var provider = services.BuildServiceProvider();
+        var registration = provider.GetRequiredService<WorkloadRegistration>();
+        var gate = new WorkerAdmission(1, TimeProvider.System);
+        var held = await gate.EnterAsync([], false, ct);
+        var idle = gate.EnterAsync([], false, ct);
+        var notifier = new ColdNotifier();
+        var notifications = new WorkloadNotifications(notifier, registration, TimeProvider.System, null, ct);
+        var pass = new WorkloadPass(provider.GetRequiredService<IServiceScopeFactory>(), gate, registration,
+            new WorkloadIdentity("reactor"), null, notifications, null, null);
+        var processing = pass.RunAsync(null, false, ct).AsTask();
+        var aggregate = Uuid.CreateVersion4();
+        var changed = new ValueChanged(1);
+        changed.AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), aggregate, 1, DateTimeOffset.UtcNow));
+
+        // Act
+        await source.AppendAsync(new EventStreamAddress("status-hosting", "source", aggregate.ToString()), 0, [changed], ct);
+        notifier.Signal.SetResult();
+        held.Dispose();
+        var first = await Task.WhenAny(control.Reacted.Task, idle).WaitAsync(TimeSpan.FromSeconds(3), ct);
+        (await idle).Dispose();
+        var result = await processing;
+        await notifications.StopAsync(null);
+
+        // Assert
+        Assert.Null(result.Failure);
+        Assert.Same(control.Reacted.Task, first);
+        Assert.Equal(1, notifier.Disposals);
+    }
+
+    sealed class ColdNotifier : IDomainEventNotifier, IDomainEventSubscription
+    {
+        internal TaskCompletionSource Signal { get; } = new();
+        internal int Disposals;
+
+        public ValueTask<IDomainEventSubscription> SubscribeAsync(EventStreamPattern pattern, CancellationToken ct = default)
+            => ValueTask.FromResult<IDomainEventSubscription>(this);
+
+        public ValueTask WaitAsync(CancellationToken ct = default) => new(Signal.Task.WaitAsync(ct));
+
+        public ValueTask DisposeAsync()
+        {
+            Disposals++;
+            return ValueTask.CompletedTask;
+        }
+    }
+
     /// <summary>Projectors and reactors keep processing while an initially unavailable status endpoint retries.</summary>
     [Fact]
     public async Task ShouldProcessAndEventuallyRegisterBothEndpointsGivenStatusRegistrationFailure()
