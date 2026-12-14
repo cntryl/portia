@@ -11,6 +11,46 @@ namespace Cntryl.Portia;
 [Collection(TelemetryTestGroup.Name)]
 public sealed class FleetPartitionRunnerTests
 {
+    /// <summary>Only competition before a grant is expected.</summary>
+    [Theory]
+    [InlineData(false, LogLevel.Debug)]
+    [InlineData(true, LogLevel.Error)]
+    public async Task ShouldDistinguishContentionGivenLeaseHeld(bool acquired, LogLevel expected)
+    {
+        // Arrange
+        var log = new CapturingLogger<FleetPartitionRunner>();
+        var clock = new ManualTestClock();
+        var runner = new FleetPartitionRunner(new ContestedLease(acquired), new SingleWorkerMembership(), log, clock);
+        using var stop = new CancellationTokenSource();
+        var options = SingleWorkerMembership.Options(TimeSpan.FromSeconds(30));
+
+        // Act
+        var execution = runner.RunAsync(["lease://portia/fleet/held"], (_, _) => throw Held(), options, stop.Token);
+
+        while (await clock.WaitForDelayAsync(TestContext.Current.CancellationToken) == options.ReconciliationInterval)
+            continue;
+
+        await stop.CancelAsync();
+        await AwaitCancelled(execution);
+
+        // Assert
+        Assert.Contains(log.Entries, entry => entry.Level == expected);
+        Assert.Equal(acquired, log.Entries.Any(entry => entry.Level == LogLevel.Error));
+    }
+
+    static LeaseException Held() => new("Held", "HeldByOther", null, FitzErrorCodes.LeaseHeld);
+
+    sealed class ContestedLease(bool acquired) : IPartitionLeaseCompetitor
+    {
+        public Task WithLeaseAsync(
+            string route,
+            ulong ttlSecs,
+            Func<CancellationToken, ValueTask> callback,
+            LeaseExecutionOptions? options = null,
+            CancellationToken ct = default
+        ) => acquired ? callback(ct).AsTask() : throw Held();
+    }
+
     /// <summary>
     ///     A flat retry delay makes every worker in a fleet retry in lockstep, so a broker that just
     ///     failed is hit by the whole fleet again one second later. Successive acquisition failures
