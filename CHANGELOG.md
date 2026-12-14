@@ -6,6 +6,12 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+- Start worker dependency budgets at four passes and adapt to confirmed provider pressure.
+  Fitz shares advisory starting targets by default. Cassie prepares one schema at a time per
+  database instance. Wakeups can promote initial polls, and expected Fitz lease competition
+  logs at Debug without incrementing runner failures. Inspect `Execution.Admission` in
+  [processor status](docs/workload-execution-design.md#dependency-admission).
+
 ## 0.24.4
 
 - Resolve aggregate collaborator ownership per feature during builds and document edits.

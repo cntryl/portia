@@ -6,7 +6,7 @@ interface IAdmissionCoordinator
 }
 
 readonly record struct PeerTarget(int Target, DateTimeOffset Observed);
-sealed record CapacityClassifier(Func<Exception, string?> Classify);
+sealed record CapacityClassifier(Func<Exception, string?> Classify, int? PoolSize = null);
 
 // All queues and counters belong to one worker. No waiter holds a subset of its dependencies.
 sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<CapacityClassifier>? classifiers = null)
@@ -22,6 +22,22 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
     readonly LinkedList<Waiter> _ordinary = [];
     int _active;
     int _streak;
+
+    internal int Maximum => maximum;
+    internal int? PoolLimit => _classifiers.Select(item => item.PoolSize).Where(size => size < maximum).Min();
+
+    internal ProcessorAdmissionStatus[] Observe(string[] dependencies)
+    {
+        lock (_sync)
+        {
+            return Array.ConvertAll(dependencies, name =>
+            {
+                var b = GetBudget(name);
+                return new ProcessorAdmissionStatus(name, b.Target, maximum, b.Active, b.Waiting, b.Adjusted,
+                    b.Reason, b.Start, b.Observed, b.Fallback);
+            });
+        }
+    }
 
     internal void Register(IEnumerable<string> dependencies)
     {
@@ -66,9 +82,10 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
         }
     }
 
-    internal Task<Permit> EnterAsync(string[] dependencies, bool priority, CancellationToken ct, Task? wake = null)
+    internal Task<Permit> EnterAsync(string[] dependencies, bool priority, CancellationToken ct, Func<bool>? wake = null)
     {
         ct.ThrowIfCancellationRequested();
+        var started = clock.GetTimestamp();
         LinkedListNode<Waiter> node;
 
         lock (_sync)
@@ -87,7 +104,11 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
             Dispatch();
         }
 
-        return node.Value.Ready.Task.IsCompleted ? node.Value.Ready.Task : WaitAsync(node, ct);
+        if (node.Value.Ready.Task.IsCompleted)
+            return node.Value.Ready.Task;
+
+        AdmissionMetrics.Record("saturation");
+        return WaitAsync(node, started, ct);
     }
 
     Budget GetBudget(string name)
@@ -98,7 +119,7 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
         return budget;
     }
 
-    async Task<Permit> WaitAsync(LinkedListNode<Waiter> node, CancellationToken ct)
+    async Task<Permit> WaitAsync(LinkedListNode<Waiter> node, long started, CancellationToken ct)
     {
         await using var cancellation = ct.Register(() =>
         {
@@ -111,7 +132,9 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
                 _ = node.Value.Ready.TrySetCanceled(ct);
             }
         }).ConfigureAwait(false);
-        return await node.Value.Ready.Task.ConfigureAwait(false);
+        var permit = await node.Value.Ready.Task.ConfigureAwait(false);
+        AdmissionMetrics.Record("delay", clock.GetElapsedTime(started).TotalSeconds);
+        return permit;
     }
 
     static void Remove(LinkedListNode<Waiter> node)
@@ -218,11 +241,13 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
             budget.Adjusted = now;
             budget.Saturated = now;
         }
+
+        AdmissionMetrics.Record(pressure ? "reduction" : "recovery");
     }
 
-    sealed class Waiter(Budget[] budgets, Task? wake)
+    sealed class Waiter(Budget[] budgets, Func<bool>? wake)
     {
-        internal bool Promoted => wake is { IsCompletedSuccessfully: true };
+        internal bool Promoted => wake?.Invoke() == true;
         internal Budget[] Budgets { get; } = budgets;
         internal TaskCompletionSource<Permit> Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }

@@ -449,6 +449,28 @@ When the MCP host exposes that request, Portia derives the read-only hint from t
 
 ## Projectors and reactors across worker replicas
 
+### Budget connections
+
+Subtract reserved connections and peak use by APIs, administration, and other clients from
+the database limit. Divide the remainder by the maximum simultaneous worker count, including
+rolling deployments. Allow for one separate preparation connection per shared Cassie database
+and any other connections held outside passes. For example, 64 connections less 16 reserved
+or used elsewhere leaves 16 per replica across three workers. With one connection per pass
+and one for preparation, start with a ceiling of 15. Set application pools separately. Portia
+warns when the configured worker ceiling exceeds a known Cassie pool maximum and leaves it unchanged.
+
+```csharp
+portia.AddReactor<SendReceipt>("receipts", EventStreamPattern.ForTenant("orders"),
+    options => options.Dependencies.Add("receipt-sms"));
+portia.AddWorkers(options => options.MaxConcurrentPasses = 15);
+```
+
+Use one stable name per shared provider across replicas. Keep tenant IDs and secrets out of
+names. The built-in names are `events`, `projections`, and `operations`. Fitz uses the application
+client to read and write `kv://realm/area/portia-admission` for `lease://realm/area/*`. Grant KV
+access to that dedicated resource or set `ShareAdmissionHints = false` on `FleetRunOptions`
+for local control. [Worker admission](workload-execution-design.md#dependency-admission)
+
 Workload registration belongs in shared setup. Typed projectors and reactors take their scope
 from the source pattern:
 

@@ -27,6 +27,8 @@ sealed class ProcessorRuntimeStatusRegistry
 
 sealed class ProcessorRuntimeStatus(int attemptLimit, TimeProvider clock, CancellationToken ownership)
 {
+    internal Func<ProcessorAdmissionStatus[]>? Admission { get; set; }
+
     ProcessorExecutionStatus _status = new("starting", clock.GetUtcNow(), null, null, "start", null, null, attemptLimit);
     ProcessorExecutionStatus? _journal;
 
@@ -47,5 +49,11 @@ sealed class ProcessorRuntimeStatus(int attemptLimit, TimeProvider clock, Cancel
                 "retry_journal", wait.NextRetryAt, wait.Failures, attemptLimit));
 
     internal ProcessorExecutionStatus? Observe()
-        => ownership.IsCancellationRequested ? null : Volatile.Read(ref _journal) ?? Volatile.Read(ref _status);
+    {
+        if (ownership.IsCancellationRequested)
+            return null;
+
+        var status = Volatile.Read(ref _journal) ?? Volatile.Read(ref _status);
+        return Admission is null ? status : status with { Admission = Admission() };
+    }
 }

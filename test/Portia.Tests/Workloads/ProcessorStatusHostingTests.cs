@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using Microsoft.Extensions.Hosting;
 
 namespace Cntryl.Portia;
@@ -6,6 +7,48 @@ namespace Cntryl.Portia;
 /// <summary>Status endpoint availability must not gate healthy event processing.</summary>
 public sealed class ProcessorStatusHostingTests
 {
+    /// <summary>The status contract exposes the active worker budget through the RPC serializer.</summary>
+    [Fact]
+    public async Task ShouldReportDependencyAdmissionGivenInFlightPass()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var provider = WorkloadLifecycleTestHost.Create();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var descriptor = new WorkloadLifecycleDescriptor(async token =>
+        {
+            entered.SetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return default;
+        });
+        var registration = new WorkloadRegistration(descriptor, "active", WorkloadScope.Global,
+            options => options.Dependencies.Add("sms"));
+        var runtime = new ProcessorRuntimeStatusRegistry();
+        using var worker = new PortiaWorkloadService(provider.GetRequiredService<IServiceScopeFactory>(), [registration],
+            provider.GetRequiredService<IServiceProviderIsService>(), [new WorkloadLifecycleCoordinator()], processorRuntime: runtime);
+        await worker.StartAsync(ct);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(3), ct);
+
+        // Act
+        var status = new ProcessorStatus("active", "projector", null, "test", null, null, null)
+        {
+            Execution = runtime.Observe(new WorkloadIdentity("active"))
+        };
+        var json = JsonSerializer.SerializeToElement(status, ProcessorStatusJsonContext.Default.ProcessorStatus);
+        await worker.StopAsync(ct);
+
+        // Assert
+        var budgets = json.GetProperty("execution").GetProperty("admission").EnumerateArray().ToArray();
+        Assert.Equal(3, budgets.Length);
+        Assert.Contains(budgets, item => item.GetProperty("dependency").GetString() == "sms");
+        Assert.All(budgets, item =>
+        {
+            Assert.Equal(4, item.GetProperty("target").GetInt32());
+            Assert.Equal(64, item.GetProperty("maximum").GetInt32());
+            Assert.Equal(1, item.GetProperty("in_flight").GetInt32());
+        });
+    }
+
     /// <summary>A commit during startup promotes the matching reactor ahead of an earlier idle poll.</summary>
     [Fact]
     public async Task ShouldReactBeforeIdlePollGivenCommitDuringColdStart()
@@ -24,6 +67,8 @@ public sealed class ProcessorStatusHostingTests
         var gate = new WorkerAdmission(1, TimeProvider.System);
         var held = await gate.EnterAsync([], false, ct);
         var idle = gate.EnterAsync([], false, ct);
+        var promoted = false;
+        control.OnReact = () => promoted = !idle.IsCompleted;
         var notifier = new ColdNotifier();
         var notifications = new WorkloadNotifications(notifier, registration, TimeProvider.System, null, ct);
         var pass = new WorkloadPass(provider.GetRequiredService<IServiceScopeFactory>(), gate, registration,
@@ -37,14 +82,13 @@ public sealed class ProcessorStatusHostingTests
         await source.AppendAsync(new EventStreamAddress("status-hosting", "source", aggregate.ToString()), 0, [changed], ct);
         notifier.Signal.SetResult();
         held.Dispose();
-        var first = await Task.WhenAny(control.Reacted.Task, idle).WaitAsync(TimeSpan.FromSeconds(3), ct);
-        (await idle).Dispose();
+        (await idle.WaitAsync(TimeSpan.FromSeconds(3), ct)).Dispose();
         var result = await processing;
         await notifications.StopAsync(null);
 
         // Assert
         Assert.Null(result.Failure);
-        Assert.Same(control.Reacted.Task, first);
+        Assert.True(promoted);
         Assert.Equal(1, notifier.Disposals);
     }
 
@@ -155,6 +199,7 @@ public sealed class ProcessorStatusHostingTests
 
     internal sealed class StatusHostingControl
     {
+        internal Action? OnReact { get; set; }
         internal TaskCompletionSource Projected { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Reacted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -178,6 +223,7 @@ public sealed class ProcessorStatusHostingTests
 
         public ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
         {
+            control.OnReact?.Invoke();
             control.Reacted.TrySetResult();
             return ValueTask.FromResult(Result.Success);
         }

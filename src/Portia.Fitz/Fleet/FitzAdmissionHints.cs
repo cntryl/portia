@@ -99,6 +99,7 @@ sealed class FitzAdmissionHints(IKvClient client, WorkerAdmission admission, Tim
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
+            AdmissionMetrics.Record("hint_failure");
             // KV is optional. A lost publication expires without affecting the membership lease.
         }
         finally

@@ -66,8 +66,10 @@ public static class CassiePortiaBuilderExtensions
             throw new InvalidOperationException("Cassie projection services are already configured.");
         }
 
+        CassieConnectionStringBuilder pool = [with(connectionString)];
         builder.Services.AddSingleton(new CapacityClassifier(static error =>
-            error is Cntryl.Cassie.CassieException { SqlState: "53300" } ? WorkerAdmission.Projections : null));
+            error is Cntryl.Cassie.CassieException { SqlState: "53300" } ? WorkerAdmission.Projections : null,
+            pool.Pooling ? pool.MaxPoolSize : null));
         builder.Services.AddSingleton(provider =>
         {
             var clock = provider.GetService<TimeProvider>() ?? TimeProvider.System;

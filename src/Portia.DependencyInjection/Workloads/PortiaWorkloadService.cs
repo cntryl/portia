@@ -38,6 +38,9 @@ sealed class PortiaWorkloadService(
     static readonly Action<ILogger, string, string?, int, string, Exception?> LogBootstrapFailure =
         LoggerMessage.Define<string, string?, int, string>(LogLevel.Error, new EventId(2004, "BootstrapFailed"),
             "Bootstrap {Component} (tenant {Tenant}) failed after {Attempts} attempts with {FailureKind}");
+    static readonly Action<ILogger, int, int, Exception?> LogPoolLimit =
+        LoggerMessage.Define<int, int>(LogLevel.Warning, new EventId(2005),
+            "Worker ceiling {Maximum} exceeds the projection connection pool limit {PoolLimit}");
     static readonly PortiaRetryOptions BootstrapRetry = new();
 
     readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
@@ -96,6 +99,10 @@ sealed class PortiaWorkloadService(
 
 
         _coordinator = coordinators[0];
+
+        if (_logger is not null && _passes.PoolLimit is { } limit)
+            LogPoolLimit(_logger, _passes.Maximum, limit, null);
+
         _passes.Register(_registrations.SelectMany(item => item.Dependencies));
 
         if (operationalStore is not null)
@@ -409,6 +416,9 @@ sealed class PortiaWorkloadService(
         var statusTask = Task.CompletedTask;
         var pass = new WorkloadPass(scopes, _passes, registration, identity, operationalStore, notifications,
             observation, _logger);
+
+        observation?.Admission = pass.ObserveAdmission;
+
         Exception? failure = null;
         var ready = false;
         (OperationalTarget Target, OperationalSession Session)? pendingJournal = null;

@@ -141,8 +141,9 @@ that product:
   only when woken, after a reconnect or overflow gap, or on its jittered `BackstopInterval` sweep
   (10 minutes by default); `PollInterval` applies only without a subscription.
 - A worker shares `PortiaWorkerOptions.MaxConcurrentPasses` (64 by default) across processor passes,
-  journal acquisition, and bootstrap attempts. Woken passes are admitted before bootstrap,
-  first passes, backstop sweeps, and retries.
+  journal acquisition, and bootstrap attempts. [Dependency targets](workload-execution-design.md#dependency-admission)
+  adapt below the ceiling. Woken passes get priority for up to eight consecutive admissions
+  when ordinary work is eligible.
 - Status RPC endpoints are registered per shard, not per workload.
 - With the operational journal, an idle healthy workload does not acquire its journal document;
   it acquires before its first batch, or at once when the journal records failures, a block, an

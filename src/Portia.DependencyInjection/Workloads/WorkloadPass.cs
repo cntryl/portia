@@ -21,6 +21,8 @@ sealed class WorkloadPass(
     readonly ProjectionVersionOwner? _versionOwner = registration.ProjectionIdentity?.Version is null
         ? null : new ProjectionVersionOwner();
 
+    internal ProcessorAdmissionStatus[] ObserveAdmission() => gate.Observe(_dependencies);
+
     internal async ValueTask<Result> RunAsync(OperationalSession? session, bool woken, CancellationToken ct)
     {
         var permit = await AdmitAsync(woken, ct).ConfigureAwait(false);
@@ -129,12 +131,19 @@ sealed class WorkloadPass(
 
         _initial = false;
         _boundPattern = identity.Tenant is { } tenant ? pattern.BindTenant(tenant) : pattern;
+        Task? signal = null;
+        var admission = gate.EnterAsync(_dependencies, woken, ct, () => Volatile.Read(ref signal)?.IsCompletedSuccessfully == true);
+
+        if (admission.IsCompleted)
+            return await admission.ConfigureAwait(false);
+
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var watch = notifications.WatchAsync(_boundPattern, lifetime.Token);
+        Volatile.Write(ref signal, watch);
 
         try
         {
-            return await gate.EnterAsync(_dependencies, woken, ct, watch).ConfigureAwait(false);
+            return await admission.ConfigureAwait(false);
         }
         finally
         {
