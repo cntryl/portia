@@ -6,11 +6,18 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+## 0.24.5
+
 - Start worker dependency budgets at four passes and adapt to confirmed provider pressure.
   Fitz shares advisory starting targets by default. Cassie prepares one schema at a time per
   database instance. Wakeups can promote initial polls, and expected Fitz lease competition
   logs at Debug without incrementing runner failures. Inspect `Execution.Admission` in
   [processor status](docs/workload-execution-design.md#dependency-admission).
+- Declare additional shared providers through `WorkloadOptions.Dependencies`. Set
+  `FleetRunOptions.ShareAdmissionHints` to `false` to keep admission local. See
+  [connection budgeting](docs/application-setup.md#budget-connections).
+- Update the AWS SDK packages for KMS, S3, Secrets Manager and SES, and update JsonSchema.Net
+  to 9.7.2.
 
 ## 0.24.4
 

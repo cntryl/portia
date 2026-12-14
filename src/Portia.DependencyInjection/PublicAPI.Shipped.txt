@@ -127,3 +127,4 @@ Cntryl.Portia.PortiaBuilder.AddProjectionStore<TPort, TStore>(string! name) -> C
 Cntryl.Portia.PortiaBuilder.AddProjectionStore<TPort, TStore>(string! name, object! storeKey) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddProjector<TProjector>(string! name, Cntryl.Portia.EventStreamPattern! source, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddGeneratedComponentEvents(System.Action<Cntryl.Portia.IPortiaComponentRegistration!>! events) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.WorkloadOptions.Dependencies.get -> System.Collections.Generic.ICollection<string!>!

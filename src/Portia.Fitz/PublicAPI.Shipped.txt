@@ -170,3 +170,5 @@ Cntryl.Portia.FitzKvProjectionStore.ReadBatchValueAsync(System.ReadOnlyMemory<by
 Cntryl.Portia.FitzKvProjectionStore.WriteBatchValueAsync(System.ReadOnlyMemory<byte> key, System.ReadOnlyMemory<byte> value, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.IFitzClientAccessor
 Cntryl.Portia.IFitzClientAccessor.Client.get -> Cntryl.Fitz.IFitzClient!
+Cntryl.Portia.FleetRunOptions.ShareAdmissionHints.get -> bool
+Cntryl.Portia.FleetRunOptions.ShareAdmissionHints.init -> void

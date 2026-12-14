@@ -20,35 +20,3 @@
 *REMOVED*Cntryl.Portia.ProjectionRunOptions.Version.init -> void
 Cntryl.Portia.AggregateExecutor.AggregateExecutor(Cntryl.Portia.IAggregateReader! reader, Cntryl.Portia.IAggregateWriter! writer, System.TimeProvider? timeProvider = null) -> void
 *REMOVED*Cntryl.Portia.AggregateExecutor.AggregateExecutor(Cntryl.Portia.IAggregateReader! reader, Cntryl.Portia.IAggregateWriter! writer) -> void
-Cntryl.Portia.ProcessorAdmissionStatus
-Cntryl.Portia.ProcessorAdmissionStatus.<Clone>$() -> Cntryl.Portia.ProcessorAdmissionStatus!
-Cntryl.Portia.ProcessorAdmissionStatus.Equals(Cntryl.Portia.ProcessorAdmissionStatus? other) -> bool
-override Cntryl.Portia.ProcessorAdmissionStatus.Equals(object? obj) -> bool
-override Cntryl.Portia.ProcessorAdmissionStatus.GetHashCode() -> int
-override Cntryl.Portia.ProcessorAdmissionStatus.ToString() -> string!
-static Cntryl.Portia.ProcessorAdmissionStatus.operator !=(Cntryl.Portia.ProcessorAdmissionStatus? left, Cntryl.Portia.ProcessorAdmissionStatus? right) -> bool
-static Cntryl.Portia.ProcessorAdmissionStatus.operator ==(Cntryl.Portia.ProcessorAdmissionStatus? left, Cntryl.Portia.ProcessorAdmissionStatus? right) -> bool
-Cntryl.Portia.ProcessorAdmissionStatus.ProcessorAdmissionStatus(string! Dependency, int Target, int Maximum, int InFlight, int Queued, System.DateTimeOffset AdjustedAt, string! Reason, int? FleetStart, System.DateTimeOffset? HintObservedAt, bool Fallback) -> void
-Cntryl.Portia.ProcessorAdmissionStatus.Deconstruct(out string! Dependency, out int Target, out int Maximum, out int InFlight, out int Queued, out System.DateTimeOffset AdjustedAt, out string! Reason, out int? FleetStart, out System.DateTimeOffset? HintObservedAt, out bool Fallback) -> void
-Cntryl.Portia.ProcessorAdmissionStatus.Dependency.get -> string!
-Cntryl.Portia.ProcessorAdmissionStatus.Dependency.init -> void
-Cntryl.Portia.ProcessorAdmissionStatus.Target.get -> int
-Cntryl.Portia.ProcessorAdmissionStatus.Target.init -> void
-Cntryl.Portia.ProcessorAdmissionStatus.Maximum.get -> int
-Cntryl.Portia.ProcessorAdmissionStatus.Maximum.init -> void
-Cntryl.Portia.ProcessorAdmissionStatus.InFlight.get -> int
-Cntryl.Portia.ProcessorAdmissionStatus.InFlight.init -> void
-Cntryl.Portia.ProcessorAdmissionStatus.Queued.get -> int
-Cntryl.Portia.ProcessorAdmissionStatus.Queued.init -> void
-Cntryl.Portia.ProcessorAdmissionStatus.AdjustedAt.get -> System.DateTimeOffset
-Cntryl.Portia.ProcessorAdmissionStatus.AdjustedAt.init -> void
-Cntryl.Portia.ProcessorAdmissionStatus.Reason.get -> string!
-Cntryl.Portia.ProcessorAdmissionStatus.Reason.init -> void
-Cntryl.Portia.ProcessorAdmissionStatus.FleetStart.get -> int?
-Cntryl.Portia.ProcessorAdmissionStatus.FleetStart.init -> void
-Cntryl.Portia.ProcessorAdmissionStatus.HintObservedAt.get -> System.DateTimeOffset?
-Cntryl.Portia.ProcessorAdmissionStatus.HintObservedAt.init -> void
-Cntryl.Portia.ProcessorAdmissionStatus.Fallback.get -> bool
-Cntryl.Portia.ProcessorAdmissionStatus.Fallback.init -> void
-Cntryl.Portia.ProcessorExecutionStatus.Admission.get -> System.Collections.Generic.IReadOnlyList<Cntryl.Portia.ProcessorAdmissionStatus!>!
-Cntryl.Portia.ProcessorExecutionStatus.Admission.init -> void
