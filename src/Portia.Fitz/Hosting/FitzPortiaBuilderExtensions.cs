@@ -137,6 +137,12 @@ public static class FitzPortiaBuilderExtensions
             }
 
             var builder = new PortiaFitzBuilder(application);
+            _ = services.AddSingleton(new CapacityClassifier(static error => error switch
+            {
+                StreamException { DomainCode: FitzErrorCodes.StreamBusy } => WorkerAdmission.Events,
+                KvException { DomainCode: FitzErrorCodes.KvBusy } => WorkerAdmission.Operations,
+                _ => null
+            }));
             _ = services.AddSingleton(provider => connection(provider, builder));
 
             if (identity is FitzClient borrowed)

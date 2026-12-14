@@ -1,12 +1,15 @@
 namespace Cntryl.Portia;
 
 // All queues and counters belong to one worker. No waiter holds a subset of its dependencies.
-sealed class WorkerAdmission(int maximum, TimeProvider clock)
+sealed record CapacityClassifier(Func<Exception, string?> Classify);
+
+sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<CapacityClassifier>? classifiers = null)
 {
     internal const string Events = "events";
     internal const string Projections = "projections";
     internal const string Operations = "operations";
 
+    readonly CapacityClassifier[] _classifiers = [.. classifiers ?? []];
     readonly Lock _sync = new();
     readonly Dictionary<string, Budget> _budgets = [];
     readonly LinkedList<Waiter> _priority = [];
@@ -24,7 +27,12 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock)
             node = (priority ? _priority : _ordinary).AddLast(new Waiter(budgets));
 
             foreach (var budget in budgets)
+            {
                 budget.Waiting++;
+
+                if (budget.Active >= budget.Target)
+                    budget.Saturated ??= clock.GetUtcNow();
+            }
 
             Dispatch();
         }
@@ -98,6 +106,45 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock)
 
             _active--;
             Dispatch();
+
+            foreach (var budget in budgets)
+            {
+                if (budget.Active < budget.Target || budget.Waiting == 0)
+                    budget.Saturated = null;
+            }
+        }
+    }
+
+    void Feedback(Budget budget, long generation, bool pressure)
+    {
+        lock (_sync)
+        {
+            if (budget.Generation != generation)
+                return;
+
+            var now = clock.GetUtcNow();
+
+            if (pressure)
+            {
+                budget.Generation++;
+                budget.Target = Math.Max(1, budget.Target / 2);
+                budget.Reason = "capacity";
+                budget.Resume = now.AddSeconds(2);
+            }
+            else if (budget.Target < maximum && budget.Active >= budget.Target && budget.Waiting > 0 &&
+                     budget.Saturated is { } since && now - since >= TimeSpan.FromSeconds(1) && now >= budget.Resume)
+            {
+                budget.Target++;
+                budget.Reason = "recovery";
+                budget.Resume = now.AddSeconds(1);
+            }
+            else
+            {
+                return;
+            }
+
+            budget.Adjusted = now;
+            budget.Saturated = now;
         }
     }
 
@@ -113,11 +160,54 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock)
         internal int Target = target;
         internal int Active;
         internal int Waiting;
+        internal long Generation;
+        internal string Reason = "cold_start";
+        internal DateTimeOffset? Saturated;
+        internal DateTimeOffset Resume;
         internal DateTimeOffset Adjusted = now;
     }
 
     internal sealed class Permit(WorkerAdmission owner, Budget[] budgets) : IDisposable
     {
+        readonly long[] _generations = Array.ConvertAll(budgets, static b => b.Generation);
+
+        internal void Pressure(string name)
+        {
+            for (var i = 0; i < budgets.Length; i++)
+            {
+                if (budgets[i].Name == name)
+                    owner.Feedback(budgets[i], _generations[i], true);
+            }
+        }
+
+        internal void Fail(Exception error)
+        {
+            for (var cause = error; cause is not null; cause = cause.InnerException)
+            {
+                if (cause is OperationCanceledException or TimeoutException or
+                    ProcessorFailureException { CommitOutcomeUnknown: true } or
+                    ProcessorFailureException { Stage: ProcessorFailureStage.Handling })
+                {
+                    return;
+                }
+
+                foreach (var classifier in owner._classifiers)
+                {
+                    if (classifier.Classify(cause) is { } name)
+                    {
+                        Pressure(name);
+                        return;
+                    }
+                }
+            }
+        }
+
+        internal void Succeed()
+        {
+            for (var i = 0; i < budgets.Length; i++)
+                owner.Feedback(budgets[i], _generations[i], false);
+        }
+
         int _disposed;
 
         public void Dispose()

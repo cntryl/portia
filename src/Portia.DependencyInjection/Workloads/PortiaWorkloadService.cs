@@ -23,7 +23,8 @@ sealed class PortiaWorkloadService(
     IProcessorStatusRpcRegistrar? statusRpc = null,
     ProcessorRuntimeStatusRegistry? processorRuntime = null,
     PortiaWorkerOptions? workerOptions = null,
-    IEnumerable<BootstrapRegistration>? bootstrapRegistrations = null) : BackgroundService, IHostedLifecycleService
+    IEnumerable<BootstrapRegistration>? bootstrapRegistrations = null,
+    IEnumerable<CapacityClassifier>? classifiers = null) : BackgroundService, IHostedLifecycleService
 {
     static readonly Action<ILogger, string, string, int, string, TimeSpan, string, Exception?> LogFailureDecision =
         LoggerMessage.Define<string, string, int, string, TimeSpan, string>(LogLevel.Error, new EventId(2001),
@@ -47,7 +48,7 @@ sealed class PortiaWorkloadService(
 
     // Bounds concurrent passes, journal acquisition, and bootstrap attempts; waits hold no permit.
     readonly WorkerAdmission _passes = new((workerOptions ?? new PortiaWorkerOptions()).MaxConcurrentPasses,
-        timeProvider ?? TimeProvider.System);
+        timeProvider ?? TimeProvider.System, classifiers);
     IWorkloadCoordinator? _coordinator;
     Task? _starting;
 
@@ -751,6 +752,20 @@ sealed class PortiaWorkloadService(
     {
         using var permit = await _passes.EnterAsync([WorkerAdmission.Operations], false, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        return await attempt().ConfigureAwait(false);
+
+        try
+        {
+            var acquired = await attempt().ConfigureAwait(false);
+
+            if (acquired)
+                permit.Succeed();
+
+            return acquired;
+        }
+        catch (Exception failure)
+        {
+            permit.Fail(failure);
+            throw;
+        }
     }
 }

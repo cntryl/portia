@@ -51,7 +51,13 @@ sealed class WorkloadPass(
             }
             finally
             {
-                permit.Dispose();
+                using (permit)
+                {
+                    if (result.Failure is { } error)
+                        permit.Fail(error);
+                    else if (disposalFailure is null && result.Next is Disposition.Continue or Disposition.WaitForEvents)
+                        permit.Succeed();
+                }
             }
         }
 
