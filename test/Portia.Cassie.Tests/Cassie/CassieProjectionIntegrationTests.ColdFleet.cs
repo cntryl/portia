@@ -1,6 +1,7 @@
 // The fixture binds native stores to exercise the actual preparation and checkpoint path.
 #pragma warning disable PORTIA112
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Hosting;
 
 namespace Cntryl.Portia;
@@ -33,9 +34,32 @@ public sealed partial class CassieProjectionIntegrationTests
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromMinutes(2));
         var token = deadline.Token;
+        long ready = 0;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, owner) =>
+        {
+            if (instrument.Meter.Name == PortiaTelemetry.SourceName && instrument.Name == "portia.workload.ready")
+                owner.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((_, value, tags, _) =>
+        {
+            foreach (var tag in tags)
+            {
+                if (tag.Key == "portia.component.name" && tag.Value is string name &&
+                    identities.Any(item => item.Name == name))
+                {
+                    _ = Interlocked.Add(ref ready, value);
+                }
+            }
+        });
+        listener.Start();
         var timer = Stopwatch.StartNew();
         var idle = 0;
         var latency = TimeSpan.Zero;
+        var cold = TimeSpan.Zero;
+        var restart = TimeSpan.Zero;
+        var readyBeforeStop = 0L;
+        ServiceProvider? replacement = null;
 
         // Act
         try
@@ -52,7 +76,36 @@ public sealed partial class CassieProjectionIntegrationTests
             await received.Task.WaitAsync(token);
             latency = timer.Elapsed - sent;
 
-            while (idle < identities.Length)
+            await WaitForReadyAsync();
+            cold = timer.Elapsed;
+            var replacing = timer.Elapsed;
+            await workers[2].StopAsync(token);
+            replacement = await CreateAsync("three");
+            workers[2] = replacement.GetServices<IHostedService>().OfType<PortiaWorkloadService>().Single();
+            registries[2] = replacement.GetRequiredService<ProcessorRuntimeStatusRegistry>();
+            await workers[2].StartAsync(token);
+            await WaitForReadyAsync();
+            restart = timer.Elapsed - replacing;
+            readyBeforeStop = Volatile.Read(ref ready);
+        }
+        finally
+        {
+            TestContext.Current.TestOutputHelper!.WriteLine(
+                $"Ready {ready}, idle {idle}, cold {cold}, first event {latency}, restart {restart}");
+            await Task.WhenAll(workers.Select(worker => worker.StopAsync(ct)));
+
+            if (replacement is not null)
+                await replacement.DisposeAsync();
+        }
+
+        // Assert
+        Assert.Equal(720, idle);
+        Assert.Equal(720, readyBeforeStop);
+        Assert.All(workers, worker => Assert.False(worker.ExecuteTask!.IsFaulted));
+
+        async Task WaitForReadyAsync()
+        {
+            do
             {
                 foreach (var worker in workers)
                 {
@@ -63,16 +116,8 @@ public sealed partial class CassieProjectionIntegrationTests
                 idle = identities.Count(id => registries.Any(registry => registry.Observe(id)?.Phase == "idle"));
                 await Task.Delay(50, token);
             }
+            while (idle < identities.Length || Volatile.Read(ref ready) != identities.Length);
         }
-        finally
-        {
-            TestContext.Current.TestOutputHelper!.WriteLine($"Idle {idle}, elapsed {timer.Elapsed}, first event {latency}");
-            await Task.WhenAll(workers.Select(worker => worker.StopAsync(ct)));
-        }
-
-        // Assert
-        Assert.Equal(720, idle);
-        Assert.All(workers, worker => Assert.False(worker.ExecuteTask!.IsFaulted));
 
         async Task<ServiceProvider> CreateAsync(string workerId)
         {

@@ -106,4 +106,36 @@ public sealed class WorkerAdmissionTests
         // Assert
         Assert.Contains(gate.Observe(registration.Dependencies), b => b.Target == 2);
     }
+
+    /// <summary>A revoked waiter cannot sustain demand while the queue is empty.</summary>
+    [Fact]
+    public async Task ShouldResetUtilizationGivenRevocationWhileQueued()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var gate = new WorkerAdmission(8, clock);
+        var ct = TestContext.Current.CancellationToken;
+        var held = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => gate.EnterAsync(["sms"], false, ct)));
+        using var stop = new CancellationTokenSource();
+        var queued = gate.EnterAsync(["sms"], false, stop.Token);
+
+        // Act
+        await stop.CancelAsync();
+        var failure = await Record.ExceptionAsync(() => queued);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var next = gate.EnterAsync(["sms"], false, ct);
+        held[0].Succeed();
+        var observed = gate.Observe(["sms"]).Single();
+
+        foreach (var permit in held)
+            permit.Dispose();
+
+        (await next).Dispose();
+
+        // Assert
+        Assert.Equal(stop.Token, Assert.IsAssignableFrom<OperationCanceledException>(failure).CancellationToken);
+        Assert.Equal(4, observed.Target);
+        Assert.Equal(1, observed.Queued);
+        Assert.Equal(0, gate.Observe(["sms"]).Single().InFlight);
+    }
 }

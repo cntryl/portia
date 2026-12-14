@@ -66,7 +66,8 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
 
                 if (joining || lower && budget.LowerPeer)
                 {
-                    budget.Target = joining ? budget.Generation == 0 ? target : Math.Min(budget.Target, target) : budget.Target - 1;
+                    var initial = budget.Generation == 0 ? target : Math.Min(budget.Target, target);
+                    budget.Target = joining ? initial : budget.Target - 1;
                     budget.Adjusted = clock.GetUtcNow();
                     budget.Reason = found ? "fleet" : "cold_start";
                     budget.Resume = budget.Adjusted.AddSeconds(2);
@@ -142,7 +143,10 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
         node.List!.Remove(node);
 
         foreach (var budget in node.Value.Budgets)
-            budget.Waiting--;
+        {
+            if (--budget.Waiting == 0)
+                budget.Saturated = null;
+        }
     }
 
     static LinkedListNode<Waiter>? Eligible(LinkedList<Waiter> queue)
@@ -284,6 +288,8 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
 
         internal void Fail(Exception error)
         {
+            var dependencies = Array.ConvertAll(budgets, static b => b.Name);
+
             for (var cause = error; cause is not null; cause = cause.InnerException)
             {
                 if (cause is OperationCanceledException or TimeoutException or
@@ -295,7 +301,7 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
 
                 foreach (var classifier in owner._classifiers)
                 {
-                    if (classifier.Classify(cause, Array.ConvertAll(budgets, static b => b.Name)) is { } name)
+                    if (classifier.Classify(cause, dependencies) is { } name)
                     {
                         Pressure(name);
                         return;
