@@ -24,6 +24,10 @@ public sealed record WorkloadRegistration
         _ = IdentityText.Require(name, nameof(name));
         Name = name;
 
+        Dependencies = options.Dependencies.Select(name => IdentityText.Require(name, nameof(options.Dependencies)))
+            .Append(WorkerAdmission.Events)
+            .Append(descriptor.Kind == ProcessorKinds.Projector ? WorkerAdmission.Projections : WorkerAdmission.Operations)
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         Descriptor = descriptor;
         ComponentType = descriptor.ComponentType;
         PollInterval = options.PollInterval;
@@ -35,6 +39,8 @@ public sealed record WorkloadRegistration
 
     /// <summary>Gets the explicitly selected component type.</summary>
     public Type ComponentType { get; }
+
+    internal string[] Dependencies { get; }
 
     internal IWorkloadDescriptor Descriptor { get; }
 

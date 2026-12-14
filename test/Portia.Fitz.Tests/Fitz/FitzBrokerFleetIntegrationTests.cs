@@ -10,6 +10,50 @@ public sealed class FitzBrokerFleetIntegrationTests(FitzBrokerFixture broker)
 {
     readonly FitzBrokerFixture _broker = broker;
 
+    /// <summary>A joining member inherits pressure before starting its first callback.</summary>
+    [Fact]
+    public async Task ShouldRespectPeerCapacityGivenRestartUnderLoad()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var first = await _broker.CreateClientAsync();
+        await using var second = await _broker.CreateClientAsync();
+        await using var firstCoordination = await _broker.CreateClientAsync();
+        await using var secondCoordination = await _broker.CreateClientAsync();
+        var clock = TimeProvider.System;
+        var live = new WorkerAdmission(64, clock);
+        var joining = new WorkerAdmission(64, clock);
+        using var active = await live.EnterAsync(["events"], false, ct);
+        active.Pressure("events");
+        var options = new FleetRunOptions
+        {
+            MembershipSelector = $"lease://portia-integration/hints-{Uuid.CreateVersion4()}/*",
+            WorkerId = "first"
+        };
+        joining.Register(["events"]);
+        var a = new FitzFleetMembership(firstCoordination.Lease) { Hints = new(first.Kv, live, clock) };
+        var b = new FitzFleetMembership(secondCoordination.Lease) { Hints = new(second.Kv, joining, clock) };
+        var admitted = 0;
+        var refused = 0;
+        const int capacity = 3;
+
+        // Act
+        await a.RunAsync(options, (_, token) => b.RunAsync(options with { WorkerId = "second" }, async (_, work) =>
+        {
+            var attempts = Enumerable.Range(0, 4).Select(_ => joining.EnterAsync(["events"], false, work)).ToArray();
+            admitted = attempts.Count(attempt => attempt.IsCompletedSuccessfully);
+            var existing = live.Observe(["events"]).Single().InFlight;
+            refused = Math.Max(0, existing + admitted - capacity);
+
+            foreach (var attempt in attempts)
+                (await attempt).Dispose();
+        }, token), ct);
+
+        // Assert
+        Assert.Equal(2, admitted);
+        Assert.Equal(0, refused);
+    }
+
     /// <summary>
     ///     Verifies that a lease held by <see cref="FleetPartitionRunner" /> survives well past its
     ///     own TTL, as long as the callback holding it keeps running — proving Fitz really does

@@ -18,6 +18,32 @@ the worker to continue, wait for events, defer for retry or repair, acquire the 
 a failure. Idle waits, retry delays between passes, and optional transport setup are outside the
 admission budget. Event wakeups and immediate continuations use the gate's priority lane.
 
+## Dependency admission
+
+Each worker reserves a worker slot and all required dependency slots together. The worker
+ceiling defaults to 64. Each dependency starts at four or the lower ceiling. A queued pass
+can be bypassed when any required resource is full. A matching wakeup can promote an initial
+poll. After eight priority admissions the next eligible ordinary waiter goes first.
+
+Cassie connection exhaustion and confirmed schema serialization rollbacks, and Fitz stream
+or KV busy responses, signal pressure. An explicit busy or full response during a reaction
+affects the declared Fitz send dependency only. The worker halves that dependency's target, rounding
+down to at least one, once per in-flight generation. Active work drains. Successful saturated
+work with queued demand can add one slot per second after a two-second cooldown. Retry budgets
+still apply. Cancellation, handler failures, unknown commits and generic timeouts cannot
+independently trigger reductions.
+
+Cassie releases the ordinary processing connection and admission slots before waiting for
+the database's single schema lane. It opens a separate connection, checks the claim and
+retained history again and commits DDL with its fenced preparation receipt. Processing
+reacquires its permits before continuing. Prepared versions skip this lane.
+
+Inspect `Execution.Admission` locally or via Fitz for target, maximum, in-flight and waiting
+counts, adjustment time and reason, fleet starting value, peer observation time and fallback.
+The meter records `portia.admission.decision` with `portia.reason` values `reduction`, `recovery`,
+`saturation` and `hint_failure`, plus `portia.admission.queue.duration` in seconds.
+[Connection budgeting](application-setup.md#budget-connections)
+
 ## Durable progress
 
 A healthy idle workload can inspect its native checkpoint and journal without acquiring journal

@@ -6,6 +6,8 @@ public sealed class FitzFleetMembership(ILeaseClient client) : IFleetMembership
 {
     readonly ILeaseClient _client = client ?? throw new ArgumentNullException(nameof(client));
 
+    internal FitzAdmissionHints? Hints { get; init; }
+
     /// <inheritdoc />
     public Task RunAsync(
         FleetRunOptions options,
@@ -47,7 +49,14 @@ public sealed class FitzFleetMembership(ILeaseClient client) : IFleetMembership
                         work.Token)
                     .ConfigureAwait(false);
                 work.Token.ThrowIfCancellationRequested();
-                await callback(observer, work.Token).ConfigureAwait(false);
+
+                if (Hints is null)
+                {
+                    await callback(observer, work.Token).ConfigureAwait(false);
+                    return;
+                }
+
+                await Hints.RunAsync(options, observer, callback, work.Token).ConfigureAwait(false);
             }, new LeaseExecutionOptions(), leaseDeadline.Token).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
     }

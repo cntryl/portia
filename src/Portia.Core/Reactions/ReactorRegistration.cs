@@ -24,6 +24,8 @@ sealed class ReactorRegistration : IWorkloadDescriptor
 
     internal Type ReactorType { get; }
 
+    EventStreamPattern IWorkloadDescriptor.DeclaredPattern => _source;
+
     Type IWorkloadDescriptor.ComponentType => ReactorType;
 
     internal IReadOnlyList<string>? Subscriptions { get; private init; }

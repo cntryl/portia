@@ -21,6 +21,8 @@ interface IVersionedProjectionStore
 sealed class ProjectionVersionOwner
 {
     public string Id { get; } = Guid.NewGuid().ToString("N");
+    internal Func<Func<ValueTask>, ValueTask>? PrepareSeparately { get; set; }
+    internal Action? ReportSchemaConflict { get; set; }
     public long? Fence { get; set; }
 }
 

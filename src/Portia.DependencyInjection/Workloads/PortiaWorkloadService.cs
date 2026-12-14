@@ -23,7 +23,8 @@ sealed class PortiaWorkloadService(
     IProcessorStatusRpcRegistrar? statusRpc = null,
     ProcessorRuntimeStatusRegistry? processorRuntime = null,
     PortiaWorkerOptions? workerOptions = null,
-    IEnumerable<BootstrapRegistration>? bootstrapRegistrations = null) : BackgroundService, IHostedLifecycleService
+    IEnumerable<BootstrapRegistration>? bootstrapRegistrations = null,
+    IEnumerable<CapacityClassifier>? classifiers = null) : BackgroundService, IHostedLifecycleService
 {
     static readonly Action<ILogger, string, string, int, string, TimeSpan, string, Exception?> LogFailureDecision =
         LoggerMessage.Define<string, string, int, string, TimeSpan, string>(LogLevel.Error, new EventId(2001),
@@ -37,6 +38,9 @@ sealed class PortiaWorkloadService(
     static readonly Action<ILogger, string, string?, int, string, Exception?> LogBootstrapFailure =
         LoggerMessage.Define<string, string?, int, string>(LogLevel.Error, new EventId(2004, "BootstrapFailed"),
             "Bootstrap {Component} (tenant {Tenant}) failed after {Attempts} attempts with {FailureKind}");
+    static readonly Action<ILogger, int, int, Exception?> LogPoolLimit =
+        LoggerMessage.Define<int, int>(LogLevel.Warning, new EventId(2005),
+            "Worker ceiling {Maximum} exceeds the projection connection pool limit {PoolLimit}");
     static readonly PortiaRetryOptions BootstrapRetry = new();
 
     readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
@@ -46,7 +50,8 @@ sealed class PortiaWorkloadService(
     readonly Lock _startingGate = new();
 
     // Bounds concurrent passes, journal acquisition, and bootstrap attempts; waits hold no permit.
-    readonly PassGate _passes = new((workerOptions ?? new PortiaWorkerOptions()).MaxConcurrentPasses);
+    readonly WorkerAdmission _passes = new((workerOptions ?? new PortiaWorkerOptions()).MaxConcurrentPasses,
+        timeProvider ?? TimeProvider.System, classifiers);
     IWorkloadCoordinator? _coordinator;
     Task? _starting;
 
@@ -94,6 +99,17 @@ sealed class PortiaWorkloadService(
 
 
         _coordinator = coordinators[0];
+
+        if (_logger is not null && _passes.PoolLimit is { } limit)
+            LogPoolLimit(_logger, _passes.Maximum, limit, null);
+
+        _passes.Register(_registrations.SelectMany(item => item.Dependencies));
+
+        if (operationalStore is not null)
+            _passes.Register([WorkerAdmission.Operations]);
+
+        if (_coordinator is IAdmissionCoordinator fleet)
+            fleet.Admission = _passes;
 
         if (_registrations.Length != 0 && operationalStore is not null)
         {
@@ -349,7 +365,7 @@ sealed class PortiaWorkloadService(
         CancellationToken ct
     )
     {
-        await _passes.EnterAsync(priority: false, ct).ConfigureAwait(false);
+        using var permit = await _passes.EnterAsync([], false, ct).ConfigureAwait(false);
         RequestError? error = null;
         Exception? failure = null;
 
@@ -378,10 +394,6 @@ sealed class PortiaWorkloadService(
             return new BootstrapOutcome(error, failure is null ? scopeFailure : new AggregateException(failure, scopeFailure),
                 Retryable: false);
         }
-        finally
-        {
-            _passes.Exit();
-        }
 
         return new BootstrapOutcome(error, failure,
             failure is null ? PortiaRetry.CanRetry(error) : PortiaRetry.RetryReason(failure) is not null);
@@ -404,11 +416,14 @@ sealed class PortiaWorkloadService(
         var statusTask = Task.CompletedTask;
         var pass = new WorkloadPass(scopes, _passes, registration, identity, operationalStore, notifications,
             observation, _logger);
+
+        observation?.Admission = pass.ObserveAdmission;
+
         Exception? failure = null;
         var ready = false;
         (OperationalTarget Target, OperationalSession Session)? pendingJournal = null;
         // Whether the next pass was woken by events (or continues a full pass) rather than polling. The
-        // first pass catches up from the checkpoint, so it queues behind wakeups that carry new events.
+        // initial poll can also be promoted while queued by its own notification.
         var woken = false;
 
         try
@@ -752,15 +767,22 @@ sealed class PortiaWorkloadService(
 
     async ValueTask<bool> RunAcquisitionAttemptAsync(Func<ValueTask<bool>> attempt, CancellationToken ct)
     {
-        await _passes.EnterAsync(priority: false, ct).ConfigureAwait(false);
+        using var permit = await _passes.EnterAsync([WorkerAdmission.Operations], false, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
 
         try
         {
-            return await attempt().ConfigureAwait(false);
+            var acquired = await attempt().ConfigureAwait(false);
+
+            if (acquired)
+                permit.Succeed();
+
+            return acquired;
         }
-        finally
+        catch (Exception failure)
         {
-            _passes.Exit();
+            permit.Fail(failure);
+            throw;
         }
     }
 }

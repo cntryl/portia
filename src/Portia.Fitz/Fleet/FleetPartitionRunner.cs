@@ -293,6 +293,11 @@ public sealed partial class FleetPartitionRunner(
             {
                 throw;
             }
+            catch (LeaseException ex) when (!acquired && ex.DomainCode == FitzErrorCodes.LeaseHeld)
+            {
+                if (_logger is not null)
+                    LogContention(_logger);
+            }
             catch (Exception ex)
             {
                 Fault(acquired ? RunnerFaultStage.Workload : RunnerFaultStage.Acquisition, ex);
@@ -464,6 +469,9 @@ public sealed partial class FleetPartitionRunner(
 
     void Fault(RunnerFaultStage stage, Exception? exception = null) =>
         PortiaTelemetry.RecordRunnerFault(nameof(FleetPartitionRunner), stage, exception, _logger);
+
+    [LoggerMessage(EventId = 1102, Level = LogLevel.Debug, Message = "Another worker holds the partition lease")]
+    static partial void LogContention(ILogger logger);
 
     [LoggerMessage(EventId = 1101, Level = LogLevel.Error,
         Message = "Portia FleetPartitionRunner partition termination timed out")]

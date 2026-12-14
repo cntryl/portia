@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using Microsoft.Extensions.Hosting;
 
 namespace Cntryl.Portia;
@@ -6,6 +7,126 @@ namespace Cntryl.Portia;
 /// <summary>Status endpoint availability must not gate healthy event processing.</summary>
 public sealed class ProcessorStatusHostingTests
 {
+    /// <summary>Repeated registrations must agree about the external providers they call.</summary>
+    [Fact]
+    public void ShouldRejectConflictingDependenciesGivenDuplicateReactor()
+    {
+        // Arrange
+        var builder = new ServiceCollection().AddPortia()
+            .AddReactor<StatusHostingReactor>("reactor", StatusHostingReactor.Source,
+                options => options.Dependencies.Add("sms"));
+
+        // Act
+        var failure = Record.Exception(() => builder.AddReactor<StatusHostingReactor>("reactor",
+            StatusHostingReactor.Source, options => options.Dependencies.Add("mail")));
+
+        // Assert
+        Assert.Contains("Conflicting workload registration", Assert.IsType<InvalidOperationException>(failure).Message,
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>The status contract exposes the active worker budget through the RPC serializer.</summary>
+    [Fact]
+    public async Task ShouldReportDependencyAdmissionGivenInFlightPass()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var provider = WorkloadLifecycleTestHost.Create();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var descriptor = new WorkloadLifecycleDescriptor(async token =>
+        {
+            entered.SetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return default;
+        });
+        var registration = new WorkloadRegistration(descriptor, "active", WorkloadScope.Global,
+            options => options.Dependencies.Add("sms"));
+        var runtime = new ProcessorRuntimeStatusRegistry();
+        using var worker = new PortiaWorkloadService(provider.GetRequiredService<IServiceScopeFactory>(), [registration],
+            provider.GetRequiredService<IServiceProviderIsService>(), [new WorkloadLifecycleCoordinator()], processorRuntime: runtime);
+        await worker.StartAsync(ct);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(3), ct);
+
+        // Act
+        var status = new ProcessorStatus("active", "projector", null, "test", null, null, null)
+        {
+            Execution = runtime.Observe(new WorkloadIdentity("active"))
+        };
+        var json = JsonSerializer.SerializeToElement(status, ProcessorStatusJsonContext.Default.ProcessorStatus);
+        await worker.StopAsync(ct);
+
+        // Assert
+        var budgets = json.GetProperty("execution").GetProperty("admission").EnumerateArray().ToArray();
+        Assert.Equal(3, budgets.Length);
+        Assert.Contains(budgets, item => item.GetProperty("dependency").GetString() == "sms");
+        Assert.All(budgets, item =>
+        {
+            Assert.Equal(4, item.GetProperty("target").GetInt32());
+            Assert.Equal(64, item.GetProperty("maximum").GetInt32());
+            Assert.Equal(1, item.GetProperty("in_flight").GetInt32());
+        });
+    }
+
+    /// <summary>A commit during startup promotes the matching reactor ahead of an earlier idle poll.</summary>
+    [Fact]
+    public async Task ShouldReactBeforeIdlePollGivenCommitDuringColdStart()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var source = new InMemoryEventStore();
+        var control = new StatusHostingControl();
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IDomainEventReader>(source);
+        _ = services.AddSingleton(control);
+        _ = services.AddSingleton<IProjectionCheckpointStore>(new StatusHostingStore());
+        _ = services.AddPortia().AddReactor<StatusHostingReactor>("reactor", StatusHostingReactor.Source);
+        await using var provider = services.BuildServiceProvider();
+        var registration = provider.GetRequiredService<WorkloadRegistration>();
+        var gate = new WorkerAdmission(1, TimeProvider.System);
+        var held = await gate.EnterAsync([], false, ct);
+        var idle = gate.EnterAsync([], false, ct);
+        var promoted = false;
+        control.OnReact = () => promoted = !idle.IsCompleted;
+        var notifier = new ColdNotifier();
+        var notifications = new WorkloadNotifications(notifier, registration, TimeProvider.System, null, ct);
+        var pass = new WorkloadPass(provider.GetRequiredService<IServiceScopeFactory>(), gate, registration,
+            new WorkloadIdentity("reactor"), null, notifications, null, null);
+        var processing = pass.RunAsync(null, false, ct).AsTask();
+        var aggregate = Uuid.CreateVersion4();
+        var changed = new ValueChanged(1);
+        changed.AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), aggregate, 1, DateTimeOffset.UtcNow));
+
+        // Act
+        await source.AppendAsync(new EventStreamAddress("status-hosting", "source", aggregate.ToString()), 0, [changed], ct);
+        notifier.Signal.SetResult();
+        held.Dispose();
+        (await idle.WaitAsync(TimeSpan.FromSeconds(3), ct)).Dispose();
+        var result = await processing;
+        await notifications.StopAsync(null);
+
+        // Assert
+        Assert.Null(result.Failure);
+        Assert.True(promoted);
+        Assert.Equal(1, notifier.Disposals);
+    }
+
+    sealed class ColdNotifier : IDomainEventNotifier, IDomainEventSubscription
+    {
+        internal TaskCompletionSource Signal { get; } = new();
+        internal int Disposals;
+
+        public ValueTask<IDomainEventSubscription> SubscribeAsync(EventStreamPattern pattern, CancellationToken ct = default)
+            => ValueTask.FromResult<IDomainEventSubscription>(this);
+
+        public ValueTask WaitAsync(CancellationToken ct = default) => new(Signal.Task.WaitAsync(ct));
+
+        public ValueTask DisposeAsync()
+        {
+            Disposals++;
+            return ValueTask.CompletedTask;
+        }
+    }
+
     /// <summary>Projectors and reactors keep processing while an initially unavailable status endpoint retries.</summary>
     [Fact]
     public async Task ShouldProcessAndEventuallyRegisterBothEndpointsGivenStatusRegistrationFailure()
@@ -96,6 +217,7 @@ public sealed class ProcessorStatusHostingTests
 
     internal sealed class StatusHostingControl
     {
+        internal Action? OnReact { get; set; }
         internal TaskCompletionSource Projected { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Reacted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -119,6 +241,7 @@ public sealed class ProcessorStatusHostingTests
 
         public ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
         {
+            control.OnReact?.Invoke();
             control.Reacted.TrySetResult();
             return ValueTask.FromResult(Result.Success);
         }

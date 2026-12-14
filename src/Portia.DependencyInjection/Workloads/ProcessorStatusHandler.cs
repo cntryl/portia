@@ -134,7 +134,7 @@ sealed class ProcessorStatusHandler(
             Attempt = attempt is null ? null : new ProcessorAttemptStatus(attempt.Id, attempt.OwnerSession,
                 attempt.Outcome, attempt.StartedAt, attempt.CompletedAt, attempt.ExpectedCheckpoint, attempt.NextCheckpoint),
             Owner = owner,
-            Execution = execution,
+            Execution = live is null ? execution : execution with { Admission = live.Admission },
             Repair = repair
         };
     }

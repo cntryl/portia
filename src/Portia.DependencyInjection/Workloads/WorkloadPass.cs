@@ -6,7 +6,7 @@ namespace Cntryl.Portia;
 // One executor per ownership callback, with a fresh scope for each admitted pass.
 sealed class WorkloadPass(
     IServiceScopeFactory scopes,
-    PassGate gate,
+    WorkerAdmission gate,
     WorkloadRegistration registration,
     WorkloadIdentity identity,
     IOperationalStore? journal,
@@ -14,13 +14,18 @@ sealed class WorkloadPass(
     ProcessorRuntimeStatus? observation,
     ILogger? logger)
 {
+    readonly string[] _dependencies = journal is null ? registration.Dependencies
+        : registration.Dependencies.Append(WorkerAdmission.Operations).Distinct(StringComparer.Ordinal).ToArray();
+    bool _initial = true;
     EventStreamPattern? _boundPattern;
     readonly ProjectionVersionOwner? _versionOwner = registration.ProjectionIdentity?.Version is null
         ? null : new ProjectionVersionOwner();
 
+    internal ProcessorAdmissionStatus[] ObserveAdmission() => gate.Observe(_dependencies);
+
     internal async ValueTask<Result> RunAsync(OperationalSession? session, bool woken, CancellationToken ct)
     {
-        await gate.EnterAsync(woken, ct).ConfigureAwait(false);
+        var permit = await AdmitAsync(woken, ct).ConfigureAwait(false);
         var result = default(Result);
         AsyncServiceScope? scope = null;
         Exception? disposalFailure = null;
@@ -28,6 +33,19 @@ sealed class WorkloadPass(
         try
         {
             ct.ThrowIfCancellationRequested();
+
+            if (_versionOwner is not null)
+            {
+                _versionOwner.ReportSchemaConflict = () => permit.Pressure(WorkerAdmission.Projections);
+                _versionOwner.PrepareSeparately = async prepare =>
+                {
+                    permit.Dispose();
+                    await prepare().ConfigureAwait(false);
+                    permit = await gate.EnterAsync(_dependencies, true, ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                };
+            }
+
             observation?.Set("loading", "checkpoint", next: "load_progress");
             scope = scopes.CreateAsyncScope();
             result = await RunScopedAsync(scope.Value.ServiceProvider, session, ct).ConfigureAwait(false);
@@ -49,7 +67,19 @@ sealed class WorkloadPass(
             }
             finally
             {
-                gate.Exit();
+                if (_versionOwner is not null)
+                {
+                    _versionOwner.PrepareSeparately = null;
+                    _versionOwner.ReportSchemaConflict = null;
+                }
+
+                using (permit)
+                {
+                    if (result.Failure is { } error)
+                        permit.Fail(error);
+                    else if (disposalFailure is null && result.Next is Disposition.Continue or Disposition.WaitForEvents)
+                        permit.Succeed();
+                }
             }
         }
 
@@ -92,6 +122,33 @@ sealed class WorkloadPass(
         }
 
         return result;
+    }
+
+    async Task<WorkerAdmission.Permit> AdmitAsync(bool woken, CancellationToken ct)
+    {
+        if (!_initial || notifications is null || registration.Descriptor.DeclaredPattern is not { } pattern)
+            return await gate.EnterAsync(_dependencies, woken, ct).ConfigureAwait(false);
+
+        _initial = false;
+        _boundPattern = identity.Tenant is { } tenant ? pattern.BindTenant(tenant) : pattern;
+        Task? signal = null;
+        var admission = gate.EnterAsync(_dependencies, woken, ct, () => Volatile.Read(ref signal)?.IsCompletedSuccessfully == true);
+
+        if (admission.IsCompleted)
+            return await admission.ConfigureAwait(false);
+
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var watch = notifications.WatchAsync(_boundPattern, lifetime.Token);
+        Volatile.Write(ref signal, watch);
+
+        try
+        {
+            return await admission.ConfigureAwait(false);
+        }
+        finally
+        {
+            await notifications.EndWatchAsync(watch, lifetime).ConfigureAwait(false);
+        }
     }
 
     async ValueTask<Result> RunScopedAsync(IServiceProvider provider, OperationalSession? session, CancellationToken ct)

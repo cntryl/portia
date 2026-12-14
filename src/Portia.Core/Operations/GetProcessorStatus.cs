@@ -75,7 +75,26 @@ public sealed record ProcessorOwnerStatus(bool? HasOwner, DateTimeOffset Observe
 /// <param name="AttemptLimit">Configured processor failure attempt limit.</param>
 public sealed record ProcessorExecutionStatus(
     string Phase, DateTimeOffset? Since, string? Stage, string? Reason, string? NextAction,
-    DateTimeOffset? RetryAt, int? Failures, int AttemptLimit);
+    DateTimeOffset? RetryAt, int? Failures, int AttemptLimit)
+{
+    /// <summary>Admission observations on the owning worker, empty when unavailable.</summary>
+    public IReadOnlyList<ProcessorAdmissionStatus> Admission { get; init; } = [];
+}
+
+/// <summary>One dependency budget on the worker handling this processor.</summary>
+/// <param name="Dependency">Stable shared dependency name.</param>
+/// <param name="Target">Current admission target.</param>
+/// <param name="Maximum">Worker concurrency ceiling.</param>
+/// <param name="InFlight">Active passes, including work draining after a reduction.</param>
+/// <param name="Queued">Waiting passes requiring the dependency.</param>
+/// <param name="AdjustedAt">Most recent target decision.</param>
+/// <param name="Reason">Safe classification of that decision.</param>
+/// <param name="FleetStart">Initial target supplied by live peers, if available.</param>
+/// <param name="HintObservedAt">Observation time of the lowest valid peer target.</param>
+/// <param name="Fallback">Whether fleet exchange is enabled but no valid hint is available.</param>
+public sealed record ProcessorAdmissionStatus(
+    string Dependency, int Target, int Maximum, int InFlight, int Queued, DateTimeOffset AdjustedAt,
+    string Reason, int? FleetStart, DateTimeOffset? HintObservedAt, bool Fallback);
 
 /// <summary>Historical journal evidence for one attempt, independent of current ownership.</summary>
 /// <param name="Id">Durable attempt identity.</param>

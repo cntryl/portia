@@ -6,10 +6,10 @@ sealed class WorkloadLifecycleDescriptor(
     Func<CancellationToken, ValueTask<ProjectionPassResult>> pass,
     Func<EventStreamPattern>? pattern = null,
     Action? validate = null,
-    Func<CancellationToken, ValueTask<ProjectionCheckpoint>>? loadCheckpoint = null) : IWorkloadDescriptor
+    Func<CancellationToken, ValueTask<ProjectionCheckpoint>>? loadCheckpoint = null, string kind = "projector") : IWorkloadDescriptor
 {
     public Type ComponentType => typeof(WorkloadLifecycleDescriptor);
-    public string Kind => "projector";
+    public string Kind => kind;
 
     public void Bind(IServiceProvider services, WorkloadIdentity identity, string? componentName)
     {
