@@ -13,5 +13,3 @@ static Cntryl.Portia.FitzPortiaBuilderExtensions.AddFitz(this Cntryl.Portia.Port
 static Cntryl.Portia.FitzPortiaBuilderExtensions.AddFitz(this Cntryl.Portia.PortiaBuilder! application, Cntryl.Fitz.FitzClient! client, System.Action<Cntryl.Portia.PortiaFitzBuilder!>! configure) -> Cntryl.Portia.PortiaBuilder!
 static Cntryl.Portia.FitzPortiaBuilderExtensions.AddFitz(this Cntryl.Portia.PortiaBuilder! application, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Cntryl.Portia.PortiaBuilder!
 static Cntryl.Portia.FitzPortiaBuilderExtensions.AddFitz(this Cntryl.Portia.PortiaBuilder! application, Microsoft.Extensions.Configuration.IConfiguration! configuration, System.Action<Cntryl.Portia.PortiaFitzBuilder!>! configure) -> Cntryl.Portia.PortiaBuilder!
-Cntryl.Portia.FleetRunOptions.ShareAdmissionHints.get -> bool
-Cntryl.Portia.FleetRunOptions.ShareAdmissionHints.init -> void
