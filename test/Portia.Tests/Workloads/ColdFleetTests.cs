@@ -24,8 +24,7 @@ public sealed class ColdFleetTests
                     options => options.PollInterval = TimeSpan.FromMinutes(1));
             });
             return new PortiaWorkloadService(provider.GetRequiredService<IServiceScopeFactory>(), registrations,
-                provider.GetRequiredService<IServiceProviderIsService>(), [store],
-                workerOptions: new PortiaWorkerOptions { MaxConcurrentPasses = 4 });
+                provider.GetRequiredService<IServiceProviderIsService>(), [store]);
         }).ToArray();
         var timer = Stopwatch.StartNew();
 

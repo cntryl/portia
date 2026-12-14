@@ -1,0 +1,129 @@
+namespace Cntryl.Portia;
+
+// All queues and counters belong to one worker. No waiter holds a subset of its dependencies.
+sealed class WorkerAdmission(int maximum, TimeProvider clock)
+{
+    internal const string Events = "events";
+    internal const string Projections = "projections";
+    internal const string Operations = "operations";
+
+    readonly Lock _sync = new();
+    readonly Dictionary<string, Budget> _budgets = [];
+    readonly LinkedList<Waiter> _priority = [];
+    readonly LinkedList<Waiter> _ordinary = [];
+    int _active;
+
+    internal Task<Permit> EnterAsync(string[] dependencies, bool priority, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        LinkedListNode<Waiter> node;
+
+        lock (_sync)
+        {
+            var budgets = Array.ConvertAll(dependencies, GetBudget);
+            node = (priority ? _priority : _ordinary).AddLast(new Waiter(budgets));
+
+            foreach (var budget in budgets)
+                budget.Waiting++;
+
+            Dispatch();
+        }
+
+        return node.Value.Ready.Task.IsCompleted ? node.Value.Ready.Task : WaitAsync(node, ct);
+    }
+
+    Budget GetBudget(string name)
+    {
+        if (!_budgets.TryGetValue(name, out var budget))
+            _budgets.Add(name, budget = new Budget(name, Math.Min(4, maximum), clock.GetUtcNow()));
+
+        return budget;
+    }
+
+    async Task<Permit> WaitAsync(LinkedListNode<Waiter> node, CancellationToken ct)
+    {
+        await using var cancellation = ct.Register(() =>
+        {
+            lock (_sync)
+            {
+                if (node.List is null)
+                    return;
+
+                Remove(node);
+                _ = node.Value.Ready.TrySetCanceled(ct);
+            }
+        }).ConfigureAwait(false);
+        return await node.Value.Ready.Task.ConfigureAwait(false);
+    }
+
+    static void Remove(LinkedListNode<Waiter> node)
+    {
+        node.List!.Remove(node);
+
+        foreach (var budget in node.Value.Budgets)
+            budget.Waiting--;
+    }
+
+    static LinkedListNode<Waiter>? Eligible(LinkedList<Waiter> queue)
+    {
+        for (var node = queue.First; node is not null; node = node.Next)
+        {
+            if (Array.TrueForAll(node.Value.Budgets, static b => b.Active < b.Target))
+                return node;
+        }
+
+        return null;
+    }
+
+    void Dispatch()
+    {
+        while (_active < maximum && (Eligible(_priority) ?? Eligible(_ordinary)) is { } node)
+        {
+            Remove(node);
+            _active++;
+
+            foreach (var budget in node.Value.Budgets)
+                budget.Active++;
+
+            node.Value.Ready.SetResult(new Permit(this, node.Value.Budgets));
+        }
+    }
+
+    void Release(Budget[] budgets)
+    {
+        lock (_sync)
+        {
+            foreach (var budget in budgets)
+                budget.Active--;
+
+            _active--;
+            Dispatch();
+        }
+    }
+
+    sealed class Waiter(Budget[] budgets)
+    {
+        internal Budget[] Budgets { get; } = budgets;
+        internal TaskCompletionSource<Permit> Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    internal sealed class Budget(string name, int target, DateTimeOffset now)
+    {
+        internal string Name { get; } = name;
+        internal int Target = target;
+        internal int Active;
+        internal int Waiting;
+        internal DateTimeOffset Adjusted = now;
+    }
+
+    internal sealed class Permit(WorkerAdmission owner, Budget[] budgets) : IDisposable
+    {
+        int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                owner.Release(budgets);
+        }
+    }
+}

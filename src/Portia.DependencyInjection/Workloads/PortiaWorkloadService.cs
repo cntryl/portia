@@ -46,7 +46,8 @@ sealed class PortiaWorkloadService(
     readonly Lock _startingGate = new();
 
     // Bounds concurrent passes, journal acquisition, and bootstrap attempts; waits hold no permit.
-    readonly PassGate _passes = new((workerOptions ?? new PortiaWorkerOptions()).MaxConcurrentPasses);
+    readonly WorkerAdmission _passes = new((workerOptions ?? new PortiaWorkerOptions()).MaxConcurrentPasses,
+        timeProvider ?? TimeProvider.System);
     IWorkloadCoordinator? _coordinator;
     Task? _starting;
 
@@ -349,7 +350,7 @@ sealed class PortiaWorkloadService(
         CancellationToken ct
     )
     {
-        await _passes.EnterAsync(priority: false, ct).ConfigureAwait(false);
+        using var permit = await _passes.EnterAsync([], false, ct).ConfigureAwait(false);
         RequestError? error = null;
         Exception? failure = null;
 
@@ -377,10 +378,6 @@ sealed class PortiaWorkloadService(
             // Scope failures cannot establish whether repeating the handler would be safe.
             return new BootstrapOutcome(error, failure is null ? scopeFailure : new AggregateException(failure, scopeFailure),
                 Retryable: false);
-        }
-        finally
-        {
-            _passes.Exit();
         }
 
         return new BootstrapOutcome(error, failure,
@@ -752,15 +749,8 @@ sealed class PortiaWorkloadService(
 
     async ValueTask<bool> RunAcquisitionAttemptAsync(Func<ValueTask<bool>> attempt, CancellationToken ct)
     {
-        await _passes.EnterAsync(priority: false, ct).ConfigureAwait(false);
-
-        try
-        {
-            return await attempt().ConfigureAwait(false);
-        }
-        finally
-        {
-            _passes.Exit();
-        }
+        using var permit = await _passes.EnterAsync([WorkerAdmission.Operations], false, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return await attempt().ConfigureAwait(false);
     }
 }

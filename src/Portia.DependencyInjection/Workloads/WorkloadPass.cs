@@ -6,7 +6,7 @@ namespace Cntryl.Portia;
 // One executor per ownership callback, with a fresh scope for each admitted pass.
 sealed class WorkloadPass(
     IServiceScopeFactory scopes,
-    PassGate gate,
+    WorkerAdmission gate,
     WorkloadRegistration registration,
     WorkloadIdentity identity,
     IOperationalStore? journal,
@@ -14,13 +14,15 @@ sealed class WorkloadPass(
     ProcessorRuntimeStatus? observation,
     ILogger? logger)
 {
+    readonly string[] _dependencies = journal is null ? registration.Dependencies
+        : registration.Dependencies.Append(WorkerAdmission.Operations).Distinct(StringComparer.Ordinal).ToArray();
     EventStreamPattern? _boundPattern;
     readonly ProjectionVersionOwner? _versionOwner = registration.ProjectionIdentity?.Version is null
         ? null : new ProjectionVersionOwner();
 
     internal async ValueTask<Result> RunAsync(OperationalSession? session, bool woken, CancellationToken ct)
     {
-        await gate.EnterAsync(woken, ct).ConfigureAwait(false);
+        var permit = await gate.EnterAsync(_dependencies, woken, ct).ConfigureAwait(false);
         var result = default(Result);
         AsyncServiceScope? scope = null;
         Exception? disposalFailure = null;
@@ -49,7 +51,7 @@ sealed class WorkloadPass(
             }
             finally
             {
-                gate.Exit();
+                permit.Dispose();
             }
         }
 

@@ -3,6 +3,9 @@ namespace Cntryl.Portia;
 /// <summary>Configures one explicit component registration.</summary>
 public sealed class WorkloadOptions
 {
+    /// <summary>Stable names of additional shared dependencies such as a communications provider.</summary>
+    public ICollection<string> Dependencies { get; } = new HashSet<string>(StringComparer.Ordinal);
+
     /// <summary>
     ///     Gets or sets the delay between completed passes when no event notification is available. With a
     ///     notification subscription, passes run when woken instead; see <see cref="BackstopInterval" />.
