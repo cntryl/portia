@@ -1,8 +1,14 @@
 namespace Cntryl.Portia;
 
-// All queues and counters belong to one worker. No waiter holds a subset of its dependencies.
+interface IAdmissionCoordinator
+{
+    WorkerAdmission Admission { set; }
+}
+
+readonly record struct PeerTarget(int Target, DateTimeOffset Observed);
 sealed record CapacityClassifier(Func<Exception, string?> Classify);
 
+// All queues and counters belong to one worker. No waiter holds a subset of its dependencies.
 sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<CapacityClassifier>? classifiers = null)
 {
     internal const string Events = "events";
@@ -15,6 +21,49 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
     readonly LinkedList<Waiter> _priority = [];
     readonly LinkedList<Waiter> _ordinary = [];
     int _active;
+
+    internal void Register(IEnumerable<string> dependencies)
+    {
+        lock (_sync)
+        {
+            foreach (var name in dependencies)
+                _ = GetBudget(name);
+        }
+    }
+
+    internal Dictionary<string, int> Targets()
+    {
+        lock (_sync)
+            return _budgets.ToDictionary(pair => pair.Key, pair => pair.Value.Target, StringComparer.Ordinal);
+    }
+
+    internal void Align(Dictionary<string, PeerTarget> peers, bool joining)
+    {
+        lock (_sync)
+        {
+            foreach (var budget in _budgets.Values)
+            {
+                var found = peers.TryGetValue(budget.Name, out var peer);
+                var target = Math.Min(maximum, found ? peer.Target : 4);
+                var lower = found && target < budget.Target;
+
+                if (joining || lower && budget.LowerPeer)
+                {
+                    budget.Target = joining ? budget.Generation == 0 ? target : Math.Min(budget.Target, target) : budget.Target - 1;
+                    budget.Adjusted = clock.GetUtcNow();
+                    budget.Reason = found ? "fleet" : "cold_start";
+                    budget.Resume = budget.Adjusted.AddSeconds(2);
+                }
+
+                if (joining)
+                    budget.Start = found ? target : null;
+
+                budget.Observed = found ? peer.Observed : null;
+                budget.LowerPeer = lower;
+                budget.Fallback = !found;
+            }
+        }
+    }
 
     internal Task<Permit> EnterAsync(string[] dependencies, bool priority, CancellationToken ct)
     {
@@ -160,6 +209,10 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
         internal int Target = target;
         internal int Active;
         internal int Waiting;
+        internal bool LowerPeer;
+        internal bool Fallback;
+        internal int? Start;
+        internal DateTimeOffset? Observed;
         internal long Generation;
         internal string Reason = "cold_start";
         internal DateTimeOffset? Saturated;

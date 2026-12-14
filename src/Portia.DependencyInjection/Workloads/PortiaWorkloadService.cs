@@ -96,6 +96,13 @@ sealed class PortiaWorkloadService(
 
 
         _coordinator = coordinators[0];
+        _passes.Register(_registrations.SelectMany(item => item.Dependencies));
+
+        if (operationalStore is not null)
+            _passes.Register([WorkerAdmission.Operations]);
+
+        if (_coordinator is IAdmissionCoordinator fleet)
+            fleet.Admission = _passes;
 
         if (_registrations.Length != 0 && operationalStore is not null)
         {
