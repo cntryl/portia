@@ -11,6 +11,53 @@ namespace Cntryl.Portia;
 
 public sealed partial class CassieProjectionIntegrationTests
 {
+    /// <summary>One database serializes local schema work and reuses each durable receipt.</summary>
+    [Fact]
+    public async Task ShouldPrepareOnlyOnceGivenSharedDatabase()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var cassie = new CassieTestFixture();
+        await using var database = new TestResources();
+        await cassie.AddDatabaseAsync(database, ct);
+        await using var source = new CassieDataSource(database.Settings["ConnectionStrings:Cassie"]);
+        using var persistence = new CassieProjectionDatabase(source);
+        await using var client = await broker.CreateClientAsync();
+        var events = new FitzEventStore(client.Stream, TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueIncremented>(1, "test.value.incremented")));
+        var pattern = EventStreamPattern.ForPattern("shared-" + Uuid.CreateVersion4(), "accounts");
+        var calls = 0;
+        var active = 0;
+        var overlap = 0;
+
+        async Task PrepareAsync(int index)
+        {
+            var table = $"balance_{index}";
+            var identity = CheckpointIdentity.ForVersion(table, pattern, 1);
+            await using var repository = new ConcurrentPreparationRepository(persistence, identity, table, async token =>
+            {
+                _ = Interlocked.Increment(ref calls);
+
+                if (Interlocked.Increment(ref active) > 1)
+                    _ = Interlocked.Increment(ref overlap);
+
+                await Task.Delay(30, token);
+                _ = Interlocked.Decrement(ref active);
+            });
+            var versioned = (IVersionedProjectionStore)repository;
+            var owner = new ProjectionVersionOwner();
+            await versioned.PrepareVersionAsync(identity, 1, owner, events, ct);
+            await versioned.PrepareVersionAsync(identity, 1, owner, events, ct);
+        }
+
+        // Act
+        await Task.WhenAll(Enumerable.Range(0, 3).Select(PrepareAsync));
+
+        // Assert
+        Assert.Equal(0, overlap);
+        Assert.Equal(3, calls);
+    }
+
     /// <summary>Independent workers recover overlapping DDL and preserve their committed progress.</summary>
     [Fact]
     public async Task ShouldActivateAndResumeGivenThreeConcurrentSchemaPreparations()

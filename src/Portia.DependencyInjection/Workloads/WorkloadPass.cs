@@ -30,6 +30,19 @@ sealed class WorkloadPass(
         try
         {
             ct.ThrowIfCancellationRequested();
+
+            if (_versionOwner is not null)
+            {
+                _versionOwner.ReportSchemaConflict = () => permit.Pressure(WorkerAdmission.Projections);
+                _versionOwner.PrepareSeparately = async prepare =>
+                {
+                    permit.Dispose();
+                    await prepare().ConfigureAwait(false);
+                    permit = await gate.EnterAsync(_dependencies, true, ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                };
+            }
+
             observation?.Set("loading", "checkpoint", next: "load_progress");
             scope = scopes.CreateAsyncScope();
             result = await RunScopedAsync(scope.Value.ServiceProvider, session, ct).ConfigureAwait(false);
@@ -51,6 +64,12 @@ sealed class WorkloadPass(
             }
             finally
             {
+                if (_versionOwner is not null)
+                {
+                    _versionOwner.PrepareSeparately = null;
+                    _versionOwner.ReportSchemaConflict = null;
+                }
+
                 using (permit)
                 {
                     if (result.Failure is { } error)

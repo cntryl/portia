@@ -202,64 +202,94 @@ public abstract partial class CassieProjectionStore
 
         var key = GetProjectionKey(new CheckpointIdentity(identity.ComponentName, identity.Pattern));
         await _database.InitializeVersionsAsync(ct).ConfigureAwait(false);
-        await using var connection = await _database.DataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        var row = await ReadVersionAsync(connection, key, ct).ConfigureAwait(false);
-
-        if (row is { } observed && (observed.Requested > version ||
-                observed.Binding != _binding ||
-                observed.Owner == owner.Id && observed.Requested != version))
-        {
-            throw VersionChanged();
-        }
-
-        var target = row?.Requested == version
-            ? row.Target : await source.CaptureRebuildTargetAsync(identity.Pattern, ct).ConfigureAwait(false);
-
-
-        if (row is { } previous && source.Compare(identity.Pattern, target, previous.Target) < 0)
-            throw IncompleteHistory();
-
-        if (row?.Owner != owner.Id)
-        {
-            var fence = checked((row?.Fence ?? 0) + 1);
-
-            if (owner.Fence is { } attempted && attempted != fence)
-                throw VersionChanged();
-
-            ct.ThrowIfCancellationRequested();
-            owner.Fence = fence;
-            await using var claim = row is null
-                ? Command(connection, null,
-                    $"INSERT INTO {_database.VersionTable} (identity, requested, binding, active, prepared, target, owner, fence, write_count, reached) "
-                    + "VALUES (@identity, @version, @binding, 0, 0, @target, @owner, @fence, 0, FALSE) ON CONFLICT (identity) DO NOTHING",
-                    ("identity", key), ("version", version), ("binding", _binding),
-                    ("target", target.Value ?? ""), ("owner", owner.Id), ("fence", fence))
-                : row.Requested == version
-                    ? Command(connection, null,
-                        $"UPDATE {_database.VersionTable} SET owner = @owner, fence = @fence "
-                        + "WHERE identity = @identity AND fence = @expected",
-                        ("owner", owner.Id), ("fence", fence), ("identity", key), ("expected", row.Fence))
-                    : Command(connection, null,
-                        $"UPDATE {_database.VersionTable} SET requested = @version, target = @target, "
-                        + "owner = @owner, fence = @fence, reached = FALSE WHERE identity = @identity AND fence = @expected",
-                        ("version", version), ("target", target.Value ?? ""),
-                        ("owner", owner.Id), ("fence", fence), ("identity", key), ("expected", row.Fence));
-
-            if (await claim.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1)
-                throw VersionChanged();
-
-            row = new VersionRow(version, _binding, row?.Active ?? 0, row?.Prepared ?? 0, target, owner.Id, fence);
-        }
-
-        owner.Fence = row.Fence;
+        var row = await ClaimAsync().ConfigureAwait(false);
 
         if (row.Prepared != version)
         {
-            await VerifyRetainedHistoryAsync(connection, identity, row, reader, source, ct).ConfigureAwait(false);
-            await PrepareSchemaAsync(connection, key, row, ct).ConfigureAwait(false);
+            if (owner.PrepareSeparately is { } separate)
+                await separate(PrepareAsync).ConfigureAwait(false);
+            else
+                await PrepareAsync().ConfigureAwait(false);
         }
 
         _versionState = new VersionState(identity, key, row, source);
+
+        async ValueTask PrepareAsync()
+        {
+            await _database.Preparation.WaitAsync(ct).ConfigureAwait(false);
+
+            try
+            {
+                await using var connection = await _database.DataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+                var current = await ReadVersionAsync(connection, key, ct).ConfigureAwait(false);
+
+                if (current != row)
+                    throw VersionChanged();
+
+                await VerifyRetainedHistoryAsync(connection, identity, row, reader, source, ct).ConfigureAwait(false);
+                await PrepareSchemaAsync(connection, key, row, owner, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                _ = _database.Preparation.Release();
+            }
+        }
+
+        async ValueTask<VersionRow> ClaimAsync()
+        {
+            await using var connection = await _database.DataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+            var row = await ReadVersionAsync(connection, key, ct).ConfigureAwait(false);
+
+            if (row is { } observed && (observed.Requested > version ||
+                    observed.Binding != _binding ||
+                    observed.Owner == owner.Id && observed.Requested != version))
+            {
+                throw VersionChanged();
+            }
+
+            var target = row?.Requested == version
+                ? row.Target : await source.CaptureRebuildTargetAsync(identity.Pattern, ct).ConfigureAwait(false);
+
+
+            if (row is { } previous && source.Compare(identity.Pattern, target, previous.Target) < 0)
+                throw IncompleteHistory();
+
+            if (row?.Owner != owner.Id)
+            {
+                var fence = checked((row?.Fence ?? 0) + 1);
+
+                if (owner.Fence is { } attempted && attempted != fence)
+                    throw VersionChanged();
+
+                ct.ThrowIfCancellationRequested();
+                owner.Fence = fence;
+                await using var claim = row is null
+                    ? Command(connection, null,
+                        $"INSERT INTO {_database.VersionTable} (identity, requested, binding, active, prepared, target, owner, fence, write_count, reached) "
+                        + "VALUES (@identity, @version, @binding, 0, 0, @target, @owner, @fence, 0, FALSE) ON CONFLICT (identity) DO NOTHING",
+                        ("identity", key), ("version", version), ("binding", _binding),
+                        ("target", target.Value ?? ""), ("owner", owner.Id), ("fence", fence))
+                    : row.Requested == version
+                        ? Command(connection, null,
+                            $"UPDATE {_database.VersionTable} SET owner = @owner, fence = @fence "
+                            + "WHERE identity = @identity AND fence = @expected",
+                            ("owner", owner.Id), ("fence", fence), ("identity", key), ("expected", row.Fence))
+                        : Command(connection, null,
+                            $"UPDATE {_database.VersionTable} SET requested = @version, target = @target, "
+                            + "owner = @owner, fence = @fence, reached = FALSE WHERE identity = @identity AND fence = @expected",
+                            ("version", version), ("target", target.Value ?? ""),
+                            ("owner", owner.Id), ("fence", fence), ("identity", key), ("expected", row.Fence));
+
+                if (await claim.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1)
+                    throw VersionChanged();
+
+                row = new VersionRow(version, _binding, row?.Active ?? 0, row?.Prepared ?? 0, target, owner.Id, fence);
+            }
+
+            owner.Fence = row.Fence;
+
+            return row;
+        }
     }
 
     async ValueTask<VersionRow?> ReadVersionAsync(CassieConnection connection, string key, CancellationToken ct)
@@ -315,6 +345,7 @@ public abstract partial class CassieProjectionStore
         CassieConnection connection,
         string key,
         VersionRow row,
+        ProjectionVersionOwner owner,
         CancellationToken ct
     )
     {
@@ -332,9 +363,14 @@ public abstract partial class CassieProjectionStore
                     await transaction.CommitAsync(ct).ConfigureAwait(false);
                     return;
                 }
-                catch (CassieException error) when (attempt < maxAttempts && error.SqlState == "40001" &&
+                catch (CassieException error) when (error.SqlState == "40001" &&
                                                     transaction.Outcome == CassieTransactionOutcome.RolledBack)
                 {
+                    owner.ReportSchemaConflict?.Invoke();
+
+                    if (attempt >= maxAttempts)
+                        throw;
+
                     // Cassie rejected this catalog commit. Recheck the fence in a fresh transaction.
                 }
             }

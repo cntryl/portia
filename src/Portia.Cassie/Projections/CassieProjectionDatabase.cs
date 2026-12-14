@@ -11,6 +11,7 @@ namespace Cntryl.Portia;
 /// <remarks>The data source is borrowed and retains its own lifetime. Application schemas remain application-owned.</remarks>
 public sealed class CassieProjectionDatabase : IDisposable
 {
+    internal SemaphoreSlim Preparation { get; } = new(1, 1);
     readonly SemaphoreSlim _initialization = new(1, 1);
     readonly string _legacyVersionTable;
     bool _initialized;
@@ -292,6 +293,7 @@ public sealed class CassieProjectionDatabase : IDisposable
             return;
 
         _disposed = true;
+        Preparation.Dispose();
         _initialization.Dispose();
         GC.SuppressFinalize(this);
     }
