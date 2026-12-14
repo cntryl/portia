@@ -466,7 +466,9 @@ portia.AddWorkers(options => options.MaxConcurrentPasses = 15);
 ```
 
 Use one stable name per shared provider across replicas. Keep tenant IDs and secrets out of
-names. The built-in names are `events`, `projections`, and `operations`. Fitz uses the application
+names. The built-in names are `events`, `projections`, and `operations`. For Fitz sends, declare
+`fitz.queue`, `fitz.notice`, or `fitz.schedule` to apply explicit full or busy responses to the
+corresponding dependency. Fitz uses the application
 client to read and write `kv://realm/area/portia-admission` for `lease://realm/area/*`. Grant KV
 access to that dedicated resource or set `ShareAdmissionHints = false` on `FleetRunOptions`
 for local control. [Worker admission](workload-execution-design.md#dependency-admission)

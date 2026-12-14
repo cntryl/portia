@@ -6,7 +6,8 @@ interface IAdmissionCoordinator
 }
 
 readonly record struct PeerTarget(int Target, DateTimeOffset Observed);
-sealed record CapacityClassifier(Func<Exception, IReadOnlyList<string>, string?> Classify, int? PoolSize = null);
+sealed record CapacityClassifier(
+    Func<Exception, IReadOnlyList<string>, string?> Classify, int? PoolSize = null, bool DuringHandling = false);
 
 // All queues and counters belong to one worker. No waiter holds a subset of its dependencies.
 sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<CapacityClassifier>? classifiers = null)
@@ -64,7 +65,7 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
                 var target = Math.Min(maximum, found ? peer.Target : 4);
                 var lower = found && target < budget.Target;
 
-                if (joining || lower && budget.LowerPeer)
+                if (joining || lower && budget.LowerPeer && peer.Observed > budget.Observed)
                 {
                     var initial = budget.Generation == 0 ? target : Math.Min(budget.Target, target);
                     budget.Target = joining ? initial : budget.Target - 1;
@@ -75,6 +76,9 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
 
                 if (joining)
                     budget.Start = found ? target : null;
+
+                if (found && !joining && peer.Observed < budget.Observed)
+                    continue;
 
                 budget.Observed = found ? peer.Observed : null;
                 budget.LowerPeer = lower;
@@ -289,18 +293,24 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
         internal void Fail(Exception error)
         {
             var dependencies = Array.ConvertAll(budgets, static b => b.Name);
+            var handling = false;
 
             for (var cause = error; cause is not null; cause = cause.InnerException)
             {
                 if (cause is OperationCanceledException or TimeoutException or
                     ProcessorFailureException { CommitOutcomeUnknown: true } or
-                    ProcessorFailureException { Stage: ProcessorFailureStage.Handling })
+                    ProcessorFailureException { Error: not null })
                 {
                     return;
                 }
 
+                handling |= cause is ProcessorFailureException { Stage: ProcessorFailureStage.Handling };
+
                 foreach (var classifier in owner._classifiers)
                 {
+                    if (handling && !classifier.DuringHandling)
+                        continue;
+
                     if (classifier.Classify(cause, dependencies) is { } name)
                     {
                         Pressure(name);

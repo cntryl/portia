@@ -18,6 +18,8 @@ public sealed class FitzBrokerFleetIntegrationTests(FitzBrokerFixture broker)
         var ct = TestContext.Current.CancellationToken;
         await using var first = await _broker.CreateClientAsync();
         await using var second = await _broker.CreateClientAsync();
+        await using var firstCoordination = await _broker.CreateClientAsync();
+        await using var secondCoordination = await _broker.CreateClientAsync();
         var clock = TimeProvider.System;
         var live = new WorkerAdmission(64, clock);
         var joining = new WorkerAdmission(64, clock);
@@ -29,15 +31,19 @@ public sealed class FitzBrokerFleetIntegrationTests(FitzBrokerFixture broker)
             WorkerId = "first"
         };
         joining.Register(["events"]);
-        var a = new FitzFleetMembership(first.Lease) { Hints = new(first.Kv, live, clock) };
-        var b = new FitzFleetMembership(second.Lease) { Hints = new(second.Kv, joining, clock) };
+        var a = new FitzFleetMembership(firstCoordination.Lease) { Hints = new(first.Kv, live, clock) };
+        var b = new FitzFleetMembership(secondCoordination.Lease) { Hints = new(second.Kv, joining, clock) };
         var admitted = 0;
+        var refused = 0;
+        const int capacity = 3;
 
         // Act
         await a.RunAsync(options, (_, token) => b.RunAsync(options with { WorkerId = "second" }, async (_, work) =>
         {
             var attempts = Enumerable.Range(0, 4).Select(_ => joining.EnterAsync(["events"], false, work)).ToArray();
             admitted = attempts.Count(attempt => attempt.IsCompletedSuccessfully);
+            var existing = live.Observe(["events"]).Single().InFlight;
+            refused = Math.Max(0, existing + admitted - capacity);
 
             foreach (var attempt in attempts)
                 (await attempt).Dispose();
@@ -45,6 +51,7 @@ public sealed class FitzBrokerFleetIntegrationTests(FitzBrokerFixture broker)
 
         // Assert
         Assert.Equal(2, admitted);
+        Assert.Equal(0, refused);
     }
 
     /// <summary>

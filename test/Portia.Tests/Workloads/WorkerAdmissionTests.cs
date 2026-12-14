@@ -138,4 +138,77 @@ public sealed class WorkerAdmissionTests
         Assert.Equal(1, observed.Queued);
         Assert.Equal(0, gate.Observe(["sms"]).Single().InFlight);
     }
+
+    /// <summary>An explicit response from a declared provider affects only that provider.</summary>
+    [Fact]
+    public async Task ShouldIsolateProviderPressureGivenExplicitQueueFullDuringReaction()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        await using var client = new FitzClient(new ClientConfig(new Uri("ws://localhost:4090/ws")));
+        _ = services.AddPortia().AddFitz(client);
+        await using var provider = services.BuildServiceProvider();
+        var gate = new WorkerAdmission(64, TimeProvider.System, provider.GetServices<CapacityClassifier>());
+        var identity = new CheckpointIdentity("receipts", EventStreamPattern.ForPattern("test", "orders"));
+        var busy = new QueueException("busy", "full", null, FitzErrorCodes.QueueFull);
+        var failure = new ProcessorFailureException(identity, ProjectionCheckpoint.Start,
+            ProcessorFailureStage.Handling, innerException: busy);
+        string[] dependencies = ["events", "operations", "fitz.queue"];
+        using var permit = await gate.EnterAsync(dependencies, false, TestContext.Current.CancellationToken);
+
+        // Act
+        permit.Fail(failure);
+
+        // Assert
+        Assert.Equal([4, 4, 2], gate.Observe(dependencies).Select(budget => budget.Target));
+    }
+
+    /// <summary>Re-reading the same peer sample cannot establish sustained pressure.</summary>
+    [Fact]
+    public void ShouldRequireNewerEvidenceGivenRepeatedLowHint()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var gate = new WorkerAdmission(64, clock);
+        gate.Register(["events"]);
+        var hint = new Dictionary<string, PeerTarget> { ["events"] = new(1, clock.GetUtcNow()) };
+
+        // Act
+        gate.Align(hint, false);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        gate.Align(hint, false);
+        var repeated = gate.Targets()["events"];
+        hint["events"] = new PeerTarget(1, clock.GetUtcNow());
+        gate.Align(hint, false);
+
+        // Assert
+        Assert.Equal(4, repeated);
+        Assert.Equal(3, gate.Targets()["events"]);
+    }
+
+    /// <summary>Unknown outcomes and generic handler failures do not signal capacity pressure.</summary>
+    [Fact]
+    public async Task ShouldKeepBudgetGivenInconclusiveFailures()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var gate = new WorkerAdmission(8, new ManualTestClock(),
+            [new CapacityClassifier(static (error, _) => error is IOException ? "events" : null)]);
+        var identity = new CheckpointIdentity("test", EventStreamPattern.ForPattern("test", "events"));
+        var inner = new IOException();
+        var unknown = new ProcessorFailureException(identity, ProjectionCheckpoint.Start,
+            ProcessorFailureStage.Committing, innerException: inner)
+        { CommitOutcomeUnknown = true };
+        using var permit = await gate.EnterAsync(["events"], false, ct);
+
+        // Act
+        permit.Fail(unknown);
+        permit.Fail(new TimeoutException("timeout", inner));
+        permit.Fail(new OperationCanceledException("cancelled", inner));
+        permit.Fail(new ProcessorFailureException(identity, ProjectionCheckpoint.Start,
+            ProcessorFailureStage.Handling, innerException: inner));
+
+        // Assert
+        Assert.Equal(4, gate.Targets()["events"]);
+    }
 }

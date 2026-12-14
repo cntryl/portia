@@ -26,7 +26,8 @@ can be bypassed when any required resource is full. A matching wakeup can promot
 poll. After eight priority admissions the next eligible ordinary waiter goes first.
 
 Cassie connection exhaustion and confirmed schema serialization rollbacks, and Fitz stream
-or KV busy responses, signal pressure. The worker halves that dependency's target, rounding
+or KV busy responses, signal pressure. An explicit busy or full response during a reaction
+affects the declared Fitz send dependency only. The worker halves that dependency's target, rounding
 down to at least one, once per in-flight generation. Active work drains. Successful saturated
 work with queued demand can add one slot per second after a two-second cooldown. Retry budgets
 still apply. Cancellation, handler failures, unknown commits and generic timeouts cannot

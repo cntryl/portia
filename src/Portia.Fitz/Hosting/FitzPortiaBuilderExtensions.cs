@@ -142,11 +142,15 @@ public static class FitzPortiaBuilderExtensions
                 StreamException { DomainCode: FitzErrorCodes.StreamBusy } => WorkerAdmission.Events,
                 KvException { DomainCode: FitzErrorCodes.KvBusy } =>
                     dependencies.Contains(WorkerAdmission.Operations) ? WorkerAdmission.Operations : WorkerAdmission.Projections,
+                _ => null
+            }));
+            _ = services.AddSingleton(new CapacityClassifier(static (error, _) => error switch
+            {
                 NoticeException { DomainCode: FitzErrorCodes.NoticeBusy } => "fitz.notice",
                 QueueException { DomainCode: FitzErrorCodes.QueueFull } => "fitz.queue",
                 ScheduleException { DomainCode: FitzErrorCodes.ScheduleBusy } => "fitz.schedule",
                 _ => null
-            }));
+            }, DuringHandling: true));
             _ = services.AddSingleton(provider => connection(provider, builder));
 
             if (identity is FitzClient borrowed)
