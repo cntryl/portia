@@ -18,13 +18,19 @@ public sealed class ColdFleetTests
             var registrations = Enumerable.Range(0, 240).Select(index =>
             {
                 var projector = index < 90;
-                var descriptor = new WorkloadLifecycleDescriptor(token => store.ReadAsync(projector, token),
+                var descriptor = new WorkloadLifecycleDescriptor(token => store.ReadAsync(index == 0, token),
                     kind: projector ? "projector" : "reactor");
                 return new WorkloadRegistration(descriptor, $"cold-{replica}-{index}", WorkloadScope.Global,
-                    options => options.PollInterval = TimeSpan.FromMinutes(1));
+                    options =>
+                    {
+                        options.PollInterval = TimeSpan.FromMinutes(1);
+                        options.MaximumFailureDelay = TimeSpan.FromMilliseconds(10);
+                    });
             });
             return new PortiaWorkloadService(provider.GetRequiredService<IServiceScopeFactory>(), registrations,
-                provider.GetRequiredService<IServiceProviderIsService>(), [store]);
+                provider.GetRequiredService<IServiceProviderIsService>(), [store],
+                classifiers: [new CapacityClassifier(static (error, _) =>
+                    error is CatalogRollback ? WorkerAdmission.Projections : null)]);
         }).ToArray();
         var timer = Stopwatch.StartNew();
 
@@ -46,14 +52,21 @@ public sealed class ColdFleetTests
         TestContext.Current.TestOutputHelper!.WriteLine($"Elapsed {timer.Elapsed}, peak {store.Peak}, refused {store.Refused}");
         Assert.Equal(720, store.Completed);
         Assert.Equal(0, store.Refused);
+        Assert.Equal(2, store.Conflicts);
+        Assert.Equal(722, store.Attempts);
+        Assert.All(workers, worker => Assert.False(worker.ExecuteTask!.IsFaulted));
     }
+
+    sealed class CatalogRollback : Exception;
 
     sealed class ColdStore(int limit, TimeSpan latency) : IWorkloadCoordinator
     {
         readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         int _replicas;
         int _active;
-        int _finished;
+        int _revision;
+        internal int Conflicts;
+        internal int Attempts;
         internal readonly TaskCompletionSource Drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal int Peak;
         internal int Refused;
@@ -65,7 +78,7 @@ public sealed class ColdFleetTests
             CancellationToken ct = default
         )
         {
-            var tasks = Task.WhenAll(workloads().Select(id => run(id, ct)));
+            var tasks = Task.WhenAll(workloads().OrderBy(id => id.Name, StringComparer.Ordinal).Select(id => run(id, ct)));
 
             if (Interlocked.Increment(ref _replicas) == 3)
                 _ = _started.TrySetResult();
@@ -73,8 +86,11 @@ public sealed class ColdFleetTests
             return tasks;
         }
 
-        internal async ValueTask<ProjectionPassResult> ReadAsync(bool projector, CancellationToken ct)
+        internal async ValueTask<ProjectionPassResult> ReadAsync(bool prepare, CancellationToken ct)
         {
+            // The first projector on each replica stages against the same catalog revision.
+            var revision = Volatile.Read(ref _revision);
+            _ = Interlocked.Increment(ref Attempts);
             var active = Interlocked.Increment(ref _active);
             lock (_started)
                 Peak = Math.Max(Peak, active);
@@ -89,16 +105,22 @@ public sealed class ColdFleetTests
                     throw new InvalidOperationException("Connection capacity exhausted");
                 }
 
+                if (prepare && revision == 0 && Interlocked.CompareExchange(ref _revision, 1, 0) != 0)
+                {
+                    _ = Interlocked.Increment(ref Conflicts);
+                    throw new CatalogRollback();
+                }
+
                 await Task.Delay(latency, ct);
-                _ = Interlocked.Increment(ref Completed);
+
+                if (Interlocked.Increment(ref Completed) == 720)
+                    _ = Drained.TrySetResult();
+
                 return default;
             }
             finally
             {
                 _ = Interlocked.Decrement(ref _active);
-
-                if (Interlocked.Increment(ref _finished) == 720)
-                    _ = Drained.TrySetResult();
             }
         }
     }

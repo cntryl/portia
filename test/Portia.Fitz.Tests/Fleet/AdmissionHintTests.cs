@@ -34,4 +34,32 @@ public sealed class AdmissionHintTests
         // Assert
         Assert.Empty(peers);
     }
+
+    /// <summary>Failure to publish cannot prevent the membership callback from processing.</summary>
+    [Fact]
+    public async Task ShouldContinueLocallyGivenUnavailableHintStore()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var gate = new WorkerAdmission(64, clock);
+        gate.Register(["events"]);
+        var kv = new FakeKvClient { PutFailure = new IOException("unavailable") };
+        var hints = new FitzAdmissionHints(kv, gate, clock);
+        var options = SingleWorkerMembership.Options(TimeSpan.FromSeconds(30)) with { WorkerId = "worker" };
+        ProcessorAdmissionStatus? sample = null;
+
+        // Act
+        await new SingleWorkerMembership().RunAsync(options, (observer, token) =>
+            hints.RunAsync(options, observer, async (_, ct) =>
+            {
+                using var permit = await gate.EnterAsync(["events"], false, ct);
+                sample = gate.Observe(["events"]).Single();
+            }, token), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.NotNull(sample);
+        Assert.Equal(4, sample.Target);
+        Assert.True(sample.Fallback);
+        Assert.Empty(kv.WriteLocks);
+    }
 }
