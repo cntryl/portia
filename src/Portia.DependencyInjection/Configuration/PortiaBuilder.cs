@@ -460,6 +460,7 @@ public sealed partial class PortiaBuilder
         {
             return left.ComponentType == right.ComponentType && left.Scope == right.Scope && left.Name == right.Name
                    && left.Descriptor.Matches(right.Descriptor)
+                   && left.Dependencies.SequenceEqual(right.Dependencies, StringComparer.Ordinal)
                    && left.PollInterval == right.PollInterval
                    && left.BackstopInterval == right.BackstopInterval
                    && left.FailureAttemptLimit == right.FailureAttemptLimit

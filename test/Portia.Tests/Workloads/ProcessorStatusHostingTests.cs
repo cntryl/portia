@@ -7,6 +7,24 @@ namespace Cntryl.Portia;
 /// <summary>Status endpoint availability must not gate healthy event processing.</summary>
 public sealed class ProcessorStatusHostingTests
 {
+    /// <summary>Repeated registrations must agree about the external providers they call.</summary>
+    [Fact]
+    public void ShouldRejectConflictingDependenciesGivenDuplicateReactor()
+    {
+        // Arrange
+        var builder = new ServiceCollection().AddPortia()
+            .AddReactor<StatusHostingReactor>("reactor", StatusHostingReactor.Source,
+                options => options.Dependencies.Add("sms"));
+
+        // Act
+        var failure = Record.Exception(() => builder.AddReactor<StatusHostingReactor>("reactor",
+            StatusHostingReactor.Source, options => options.Dependencies.Add("mail")));
+
+        // Assert
+        Assert.Contains("Conflicting workload registration", Assert.IsType<InvalidOperationException>(failure).Message,
+            StringComparison.Ordinal);
+    }
+
     /// <summary>The status contract exposes the active worker budget through the RPC serializer.</summary>
     [Fact]
     public async Task ShouldReportDependencyAdmissionGivenInFlightPass()

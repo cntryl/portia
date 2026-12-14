@@ -6,7 +6,7 @@ interface IAdmissionCoordinator
 }
 
 readonly record struct PeerTarget(int Target, DateTimeOffset Observed);
-sealed record CapacityClassifier(Func<Exception, string?> Classify, int? PoolSize = null);
+sealed record CapacityClassifier(Func<Exception, IReadOnlyList<string>, string?> Classify, int? PoolSize = null);
 
 // All queues and counters belong to one worker. No waiter holds a subset of its dependencies.
 sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<CapacityClassifier>? classifiers = null)
@@ -295,7 +295,7 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
 
                 foreach (var classifier in owner._classifiers)
                 {
-                    if (classifier.Classify(cause) is { } name)
+                    if (classifier.Classify(cause, Array.ConvertAll(budgets, static b => b.Name)) is { } name)
                     {
                         Pressure(name);
                         return;

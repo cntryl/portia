@@ -85,4 +85,25 @@ public sealed class WorkerAdmissionTests
         (await ordinary).Dispose();
         (await urgent[8]).Dispose();
     }
+
+    /// <summary>Reactor work using a shared checkpoint provider must respond to a busy response.</summary>
+    [Fact]
+    public async Task ShouldReduceCheckpointTargetGivenFitzBusy()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        await using var client = new FitzClient(new ClientConfig(new Uri("ws://localhost:4090/ws")));
+        _ = services.AddPortia().AddFitz(client, fitz => fitz.UseKvCheckpoints("kv://test/checkpoints/worker"));
+        await using var provider = services.BuildServiceProvider();
+        var descriptor = new WorkloadLifecycleDescriptor(_ => ValueTask.FromResult(default(ProjectionPassResult)), kind: "reactor");
+        var registration = new WorkloadRegistration(descriptor, "test", WorkloadScope.Global, null);
+        var gate = new WorkerAdmission(64, TimeProvider.System, provider.GetServices<CapacityClassifier>());
+        using var pass = await gate.EnterAsync(registration.Dependencies, false, TestContext.Current.CancellationToken);
+
+        // Act
+        pass.Fail(new KvException("busy", "busy", null, FitzErrorCodes.KvBusy));
+
+        // Assert
+        Assert.Contains(gate.Observe(registration.Dependencies), b => b.Target == 2);
+    }
 }

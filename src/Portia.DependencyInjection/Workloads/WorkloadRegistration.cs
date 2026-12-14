@@ -26,8 +26,8 @@ public sealed record WorkloadRegistration
 
         Dependencies = options.Dependencies.Select(name => IdentityText.Require(name, nameof(options.Dependencies)))
             .Append(WorkerAdmission.Events)
-            .Concat(descriptor.Kind == ProcessorKinds.Projector ? [WorkerAdmission.Projections] : Array.Empty<string>())
-            .Distinct(StringComparer.Ordinal).ToArray();
+            .Append(descriptor.Kind == ProcessorKinds.Projector ? WorkerAdmission.Projections : WorkerAdmission.Operations)
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         Descriptor = descriptor;
         ComponentType = descriptor.ComponentType;
         PollInterval = options.PollInterval;

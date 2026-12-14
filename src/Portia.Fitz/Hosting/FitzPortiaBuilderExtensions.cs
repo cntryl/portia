@@ -137,10 +137,14 @@ public static class FitzPortiaBuilderExtensions
             }
 
             var builder = new PortiaFitzBuilder(application);
-            _ = services.AddSingleton(new CapacityClassifier(static error => error switch
+            _ = services.AddSingleton(new CapacityClassifier(static (error, dependencies) => error switch
             {
                 StreamException { DomainCode: FitzErrorCodes.StreamBusy } => WorkerAdmission.Events,
-                KvException { DomainCode: FitzErrorCodes.KvBusy } => WorkerAdmission.Operations,
+                KvException { DomainCode: FitzErrorCodes.KvBusy } =>
+                    dependencies.Contains(WorkerAdmission.Operations) ? WorkerAdmission.Operations : WorkerAdmission.Projections,
+                NoticeException { DomainCode: FitzErrorCodes.NoticeBusy } => "fitz.notice",
+                QueueException { DomainCode: FitzErrorCodes.QueueFull } => "fitz.queue",
+                ScheduleException { DomainCode: FitzErrorCodes.ScheduleBusy } => "fitz.schedule",
                 _ => null
             }));
             _ = services.AddSingleton(provider => connection(provider, builder));
