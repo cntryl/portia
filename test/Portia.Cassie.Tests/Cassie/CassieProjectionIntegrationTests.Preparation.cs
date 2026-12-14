@@ -306,7 +306,7 @@ public sealed partial class CassieProjectionIntegrationTests
         }
     };
 
-    internal sealed class ConcurrentPreparationProjector(ConcurrentPreparationRepository repository) : IProjectorHandler<ValueIncremented>
+    internal class ConcurrentPreparationProjector(ConcurrentPreparationRepository repository) : IProjectorHandler<ValueIncremented>
     {
         public async ValueTask<Result> HandleAsync(IProjectorContext<ValueIncremented> context, CancellationToken ct)
         {
