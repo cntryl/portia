@@ -89,7 +89,12 @@ public sealed class PortiaOperations : IPortiaOperations
         var states = await _store.ListAsync(scope, ct).ConfigureAwait(false);
         return new OperationalHealth(states.Count, states.Count(s => s.Block is not null),
             states.Count(s => s.Attempts.Any(a => a.Outcome == OperationalAttemptOutcomes.Running)),
-            states.Count == 0 ? null : states.Min(s => s.RetainedSince));
+            states.Count == 0 ? null : states.Min(s => s.RetainedSince))
+        {
+            Notifications = _store is IOperationalNotificationHealthStore notifications
+                ? await notifications.ReadNotificationHealthAsync(scope, ct).ConfigureAwait(false)
+                : null
+        };
     }
 
     /// <inheritdoc />

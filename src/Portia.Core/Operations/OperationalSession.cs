@@ -7,7 +7,8 @@ sealed class OperationalSession(
     OperationalOptions options,
     IApplicationTopology topology,
     TimeProvider clock,
-    Action<OperationalJournalWait?>? observeWait = null)
+    Action<OperationalJournalWait?>? observeWait = null,
+    IOperationalFailureRedactor? redactor = null)
 {
     readonly Guid _owner = Guid.NewGuid();
     OperationalTraceBuffer _trace = new(options.MaxTraceEntries);
@@ -18,7 +19,13 @@ sealed class OperationalSession(
     bool _failureRecorded;
 
     internal OperationalProcessorState State => _state;
-    internal void BeginPass() => _failureRecorded = false;
+    internal OperationalFailureDetail? LatestFailureDetail { get; private set; }
+
+    internal void BeginPass()
+    {
+        _failureRecorded = false;
+        LatestFailureDetail = null;
+    }
 
     internal async ValueTask PassSucceededAsync(CancellationToken ct)
     {
@@ -42,7 +49,12 @@ sealed class OperationalSession(
                 }
 
 
-                return CompleteRepair(state with { Block = null, ConsecutiveFailures = 0 },
+                return CompleteRepair(state with
+                {
+                    Block = null,
+                    ConsecutiveFailures = 0,
+                    BlockClearance = new OperationalBlockClearance(OperationalBlockClearanceReason.ApprovedResume, _repairPlan)
+                },
                     OperationalRepairStatuses.Resumed, null, state.Checkpoint);
             }, ct).ConfigureAwait(false);
             _repairPlan = null;
@@ -156,6 +168,10 @@ sealed class OperationalSession(
                                     : OperationalRepairStatuses.Invalidated
                             }
                             : r).ToArray(),
+                    BlockClearance = replayInterruptedRepair
+                        ? new OperationalBlockClearance(OperationalBlockClearanceReason.InterruptedRepairScheduledForReplay,
+                            prior.Repairs.First(r => r.Status == OperationalRepairStatuses.Running).PlanId)
+                        : null,
                     Block = replayInterruptedRepair ? null : prior.Block
                 };
 
@@ -271,7 +287,12 @@ sealed class OperationalSession(
         if (claimed!.Action == RepairActions.Resume && failedAttempt.Outcome is
             OperationalAttemptOutcomes.CommittedCleanupFailed or OperationalAttemptOutcomes.Indeterminate)
         {
-            await ChangeAsync(state => CompleteRepair(state with { Block = null, ConsecutiveFailures = 0 },
+            await ChangeAsync(state => CompleteRepair(state with
+            {
+                Block = null,
+                ConsecutiveFailures = 0,
+                BlockClearance = new OperationalBlockClearance(OperationalBlockClearanceReason.ApprovedResume, _repairPlan)
+            },
                 failedAttempt.Outcome == OperationalAttemptOutcomes.Indeterminate
                     ? OperationalRepairStatuses.Indeterminate
                     : OperationalRepairStatuses.Committed,
@@ -393,7 +414,19 @@ sealed class OperationalSession(
     internal async ValueTask ConfirmProjectionAsync(ProjectionCheckpoint next, CancellationToken ct)
     {
         var id = _attempt ?? throw new InvalidOperationException("A durable attempt start is required.");
-        await ChangeAsync(state => Succeed(state, id, next.Cursor.Value), ct, "projector-confirmation").ConfigureAwait(false);
+        await ChangeAsync(state =>
+        {
+            // The confirmation and its clearance may already have committed before the response was lost.
+            var attempt = state.Attempts.Single(a => a.Id == id);
+
+            if (attempt.Outcome != OperationalAttemptOutcomes.Committed)
+                return Succeed(state, id, next.Cursor.Value);
+
+            if (attempt.NextCheckpoint != next.Cursor.Value)
+                throw new InvalidDataException("The persisted projector confirmation has a different checkpoint.");
+
+            return state;
+        }, ct, "projector-confirmation").ConfigureAwait(false);
         _attempt = null;
         _repairPlan = null;
         InterruptedSources = null;
@@ -409,6 +442,8 @@ sealed class OperationalSession(
         if (_failureRecorded)
             return;
 
+        var detail = OperationalFailureDetail.Capture(exception, redactor);
+        LatestFailureDetail = detail;
         var diagnostic = exception as ProcessorFailureException;
         var id = _attempt ?? Guid.NewGuid();
         await ChangeAsync(state =>
@@ -439,6 +474,7 @@ sealed class OperationalSession(
                 FailureStage = diagnostic?.Stage.ToString() ?? "Pass",
                 FailureKind = outcomeUnknown ? "commit_outcome_unknown" : diagnostic?.Error?.Kind.ToString() ?? exception.GetType().Name,
                 IsTransient = transient,
+                FailureDetail = detail,
                 NextCheckpoint = committed?.Cursor.Value ?? prior.NextCheckpoint
             };
             var next = state with
@@ -446,7 +482,10 @@ sealed class OperationalSession(
                 Checkpoint = committed?.Cursor.Value ?? state.Checkpoint,
                 ConsecutiveFailures = failures,
                 Attempts = [.. state.Attempts.Where(a => a.Id != id), attempt],
-                Block = terminal ? new OperationalBlock(id, checked(state.Revision + 1)) : state.Block
+                Block = terminal ? new OperationalBlock(id, checked(state.Revision + 1)) : state.Block,
+                BlockClearance = terminal && state.Block is not null
+                    ? new OperationalBlockClearance(OperationalBlockClearanceReason.Superseded, _repairPlan)
+                    : null
             };
             return terminal
                 ? CompleteRepair(next,
@@ -465,6 +504,10 @@ sealed class OperationalSession(
             Checkpoint = checkpoint,
             ConsecutiveFailures = _repairPlan is null ? state.ConsecutiveFailures : 0,
             Block = null,
+            BlockClearance = state.Block is null ? null : new OperationalBlockClearance(
+                ActivePlan?.Action == RepairActions.Resume
+                    ? OperationalBlockClearanceReason.ApprovedResume
+                    : OperationalBlockClearanceReason.ConfirmedRepair, _repairPlan),
             Attempts = state.Attempts.Select(a => a.Id == id
                 ? a with
                 {

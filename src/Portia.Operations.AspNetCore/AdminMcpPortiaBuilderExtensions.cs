@@ -371,6 +371,8 @@ sealed record AdminArguments(
 [JsonSerializable(typeof(OperationalHealth))]
 [JsonSerializable(typeof(IReadOnlyList<OperationalProcessorState>))]
 [JsonSerializable(typeof(OperationalAttempt))]
+[JsonSerializable(typeof(OperationalFailureDetail))]
+[JsonSerializable(typeof(OperationalNotificationHealth))]
 [JsonSerializable(typeof(RepairPlan))]
 [JsonSerializable(typeof(OperationalRepair))]
 sealed partial class AdminJsonContext : JsonSerializerContext;

@@ -7,14 +7,29 @@ namespace Cntryl.Portia;
 /// Persists operational evidence alongside the existing Fitz checkpoint keys. Every mutation uses
 /// a short synchronous resource transaction; no application handler runs in these transactions.
 /// </summary>
-public sealed class FitzOperationalStore : IOperationalStore, IOperationalReactionCheckpointStore
+public sealed partial class FitzOperationalStore : IOperationalStore, IOperationalReactionCheckpointStore,
+    IOperationalNotificationHealthStore
 {
     readonly IKvClient _client;
     readonly string _route;
+    readonly TimeProvider _clock;
+    readonly HashSet<OperationalScope> _notificationScopes;
 
     /// <summary>Creates a journal using the application-configured checkpoint base route.</summary>
     public FitzOperationalStore(IKvClient client, string checkpointBaseRoute)
+        : this(client, checkpointBaseRoute, [])
     {
+    }
+
+    internal FitzOperationalStore(
+        IKvClient client,
+        string checkpointBaseRoute,
+        IReadOnlyCollection<OperationalScope> notificationScopes,
+        TimeProvider? clock = null
+    )
+    {
+        _clock = clock ?? TimeProvider.System;
+        _notificationScopes = [.. notificationScopes];
         _client = client ?? throw new ArgumentNullException(nameof(client));
         _route = FitzKvCheckpoints.Route(checkpointBaseRoute, nameof(checkpointBaseRoute));
     }
@@ -36,17 +51,7 @@ public sealed class FitzOperationalStore : IOperationalStore, IOperationalReacti
         CancellationToken ct = default
     )
     {
-        ArgumentNullException.ThrowIfNull(scope);
-        scope.Validate();
-        OperationalTarget[] targets;
-        var indexResult = await FitzKvCheckpoints.GetAsync(_client, IndexRoute(scope), IndexKey(scope), ct)
-            .ConfigureAwait(false);
-        targets = indexResult is KvFound { Value: var valueBytes }
-            ? JsonSerializer.Deserialize(valueBytes.Span,
-                FitzJsonContext.Default.OperationalTargetArray)!
-            : [];
-
-        var matching = targets.Where(t => t.Scope == scope).ToArray();
+        var matching = await ListTargetsAsync(scope, ct).ConfigureAwait(false);
         var results = await _client.GetBatchAsync(matching.Select(target =>
                 new KvGetBatchRequest(FitzKvCheckpoints.WorkloadRoute(_route, target.Identity), Key(target))).ToArray(), ct)
             .ConfigureAwait(false);
@@ -90,6 +95,7 @@ public sealed class FitzOperationalStore : IOperationalStore, IOperationalReacti
             if (!Matches(actual, expectedRevision, expectedOwner))
                 return false;
 
+            await PutBlockTransitionAsync(tx, actual, replacement, ct).ConfigureAwait(false);
             await PutStateAsync(tx, replacement, ct).ConfigureAwait(false);
             return true;
         }, ct).ConfigureAwait(false);
@@ -161,6 +167,7 @@ public sealed class FitzOperationalStore : IOperationalStore, IOperationalReacti
             await tx.PutAsync(FitzKvCheckpoints.Key(identity), FitzKvCheckpoints.Encode(
                     nextCheckpoint is null ? EventCursor.Start : new EventCursor(nextCheckpoint)), ct)
                 .ConfigureAwait(false);
+            await PutBlockTransitionAsync(tx, actual, replacement, ct).ConfigureAwait(false);
             await PutStateAsync(tx, replacement, ct).ConfigureAwait(false);
             return true;
         }, ct).ConfigureAwait(false);
@@ -210,6 +217,18 @@ public sealed class FitzOperationalStore : IOperationalStore, IOperationalReacti
 
     string IndexRoute(OperationalScope scope) => FitzKvCheckpoints.WorkloadRoute(_route,
         "portia-operations-index", scope.Tenant is null ? "global" : "tenant:" + scope.Tenant);
+
+    internal async ValueTask<OperationalTarget[]> ListTargetsAsync(OperationalScope scope, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        scope.Validate();
+        var index = await FitzKvCheckpoints.GetAsync(_client, IndexRoute(scope), IndexKey(scope), ct)
+            .ConfigureAwait(false);
+        return index is KvFound found
+            ? JsonSerializer.Deserialize(found.Value.Span, FitzJsonContext.Default.OperationalTargetArray)!
+                .Where(target => target.Scope == scope).ToArray()
+            : [];
+    }
 
     static ReadOnlyMemory<byte> IndexKey(OperationalScope scope)
         => Encoding.UTF8.GetBytes(

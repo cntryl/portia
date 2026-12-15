@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Cntryl.Portia;
 
-sealed class PortiaWorkloadService(
+sealed partial class PortiaWorkloadService(
     IServiceScopeFactory scopes,
     IEnumerable<WorkloadRegistration> registrations,
     IServiceProviderIsService available,
@@ -24,11 +24,14 @@ sealed class PortiaWorkloadService(
     ProcessorRuntimeStatusRegistry? processorRuntime = null,
     PortiaWorkerOptions? workerOptions = null,
     IEnumerable<BootstrapRegistration>? bootstrapRegistrations = null,
-    IEnumerable<CapacityClassifier>? classifiers = null) : BackgroundService, IHostedLifecycleService
+    IEnumerable<CapacityClassifier>? classifiers = null,
+    IOperationalFailureRedactor? failureRedactor = null) : BackgroundService, IHostedLifecycleService
 {
-    static readonly Action<ILogger, string, string, int, string, TimeSpan, string, Exception?> LogFailureDecision =
-        LoggerMessage.Define<string, string, int, string, TimeSpan, string>(LogLevel.Error, new EventId(2001),
-            "Workload {Component} failed during {Stage} on attempt {Attempt}; decision {Decision}, retry delay {Delay}, failure kind {FailureKind}");
+    [LoggerMessage(EventId = 2001, Level = LogLevel.Error,
+        Message = "Workload {Component} failed during {Stage} on attempt {Attempt}; decision {Decision}, retry delay {Delay}, failure kind {FailureKind}, exception type {ExceptionType}, provider code {ProviderCode}")]
+    static partial void LogFailureDecision(ILogger logger, string component, string stage, int attempt,
+        string decision, TimeSpan delay, string failureKind, string exceptionType, string? providerCode);
+
     static readonly Action<ILogger, string, string, string, string, DateTimeOffset, Exception?> LogJournalWait =
         LoggerMessage.Define<string, string, string, string, DateTimeOffset>(LogLevel.Warning, new EventId(2002),
             "Workload {Component} ({Scope}) is waiting for journal transition {Transition}; reason {Reason}, next retry {NextRetry}");
@@ -473,7 +476,7 @@ sealed class PortiaWorkloadService(
                     {
                         // Demand survives probe cleanup failures, and retries keep the same owner ID.
                         pendingJournal = (target, new OperationalSession(operationalStore!, operationalOptions!,
-                            topology!, _clock, ObserveJournalWait));
+                            topology!, _clock, ObserveJournalWait, failureRedactor));
                     }
 
                     if (result.Next == WorkloadPass.Disposition.AcquireJournal)
@@ -530,8 +533,7 @@ sealed class PortiaWorkloadService(
                         consecutiveFailures++;
                     }
 
-                    PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Workload, passFailure,
-                        _logger);
+                    PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Workload);
 
                     if (IsTerminal(passFailure, consecutiveFailures, registration, operationalSession))
                     {
@@ -563,6 +565,7 @@ sealed class PortiaWorkloadService(
 
                     if (_logger is not null)
                     {
+                        var detail = operationalSession?.LatestFailureDetail ?? OperationalFailureDetail.Capture(passFailure);
                         LogFailureDecision(_logger, registration.Name,
                             passFailure is ProcessorFailureException diagnostic ? diagnostic.Stage.ToString() : "Pass",
                             consecutiveFailures, terminalFailure is null ? "retry" : "stop",
@@ -572,7 +575,7 @@ sealed class PortiaWorkloadService(
                             passFailure is ProcessorFailureException { Error: { } error }
                                 ? error.Kind.ToString()
                                 : passFailure.GetType().Name,
-                            null);
+                            detail.ExceptionType, detail.ProviderCode);
                     }
                 }
 
