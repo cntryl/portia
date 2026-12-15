@@ -37,19 +37,10 @@ public sealed class AggregateOnHandlerAnalyzer : DiagnosticAnalyzer
             var resultType = startContext.Compilation.GetTypeByMetadataName("Cntryl.Portia.Result");
             var genericResultType = startContext.Compilation.GetTypeByMetadataName("Cntryl.Portia.Result`1");
             var registeredHandlers = new ConcurrentDictionary<IMethodSymbol, byte>(SymbolEqualityComparer.Default);
-            var findings = new ConcurrentDictionary<IMethodSymbol, Location>(SymbolEqualityComparer.Default);
             startContext.RegisterSyntaxNodeAction(syntaxContext => AnalyzeRegistration(syntaxContext, expectedMethod,
                     resultType, genericResultType, registeredHandlers), SyntaxKind.InvocationExpression);
-            startContext.RegisterSyntaxNodeAction(syntaxContext => AnalyzeMethod(syntaxContext, resultType,
-                genericResultType, findings), SyntaxKind.MethodDeclaration);
-            startContext.RegisterCompilationEndAction(endContext =>
-            {
-                foreach (var handler in registeredHandlers.Keys)
-                {
-                    if (findings.TryGetValue(handler, out var location))
-                        endContext.ReportDiagnostic(Diagnostic.Create(BusinessLogic, location));
-                }
-            });
+            startContext.RegisterCompilationEndAction(endContext => AnalyzeRegisteredHandlers(endContext,
+                resultType, genericResultType, registeredHandlers));
         });
     }
 
@@ -94,7 +85,8 @@ public sealed class AggregateOnHandlerAnalyzer : DiagnosticAnalyzer
             handlerBody = anonymousMethod.Block;
         }
         else if (context.SemanticModel.GetSymbolInfo(argument, context.CancellationToken).Symbol is IMethodSymbol
-                 handler && handler.DeclaringSyntaxReferences.Length > 0
+                 handler && SymbolEqualityComparer.Default.Equals(handler.ContainingAssembly, context.Compilation.Assembly)
+                 && handler.DeclaringSyntaxReferences.Length > 0
                  && handler.DeclaringSyntaxReferences[0].GetSyntax(context.CancellationToken) is
                      MethodDeclarationSyntax)
         {
@@ -117,37 +109,50 @@ public sealed class AggregateOnHandlerAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    static void AnalyzeMethod(
-        SyntaxNodeAnalysisContext context,
+    static void AnalyzeRegisteredHandlers(
+        CompilationAnalysisContext context,
         INamedTypeSymbol? resultType,
         INamedTypeSymbol? genericResultType,
-        ConcurrentDictionary<IMethodSymbol, Location> findings
+        ConcurrentDictionary<IMethodSymbol, byte> registeredHandlers
     )
     {
-        var syntax = (MethodDeclarationSyntax)context.Node;
-
-        if (syntax.ReturnType is not PredefinedTypeSyntax
-            { Keyword.RawKind: (int)SyntaxKind.VoidKeyword }
-            || syntax.ParameterList.Parameters.Count != 1
-            || syntax.ParameterList.Parameters[0].Modifiers.Any(static modifier =>
-                modifier.IsKind(SyntaxKind.RefKeyword) || modifier.IsKind(SyntaxKind.OutKeyword)
-                || modifier.IsKind(SyntaxKind.InKeyword)))
-        {
+        if (registeredHandlers.IsEmpty)
             return;
-        }
 
-        if (context.SemanticModel.GetDeclaredSymbol(syntax, context.CancellationToken) is not IMethodSymbol method
-            || syntax.Body is null && syntax.ExpressionBody is null)
+        var models = new Dictionary<SyntaxTree, SemanticModel>();
+
+        foreach (var handler in registeredHandlers.Keys)
         {
-            return;
-        }
+            foreach (var reference in handler.DeclaringSyntaxReferences)
+            {
+                context.CancellationToken.ThrowIfCancellationRequested();
 
-        var handlerBody = (SyntaxNode?)syntax.Body ?? syntax.ExpressionBody!.Expression;
+                if (reference.GetSyntax(context.CancellationToken) is not MethodDeclarationSyntax syntax
+                    || syntax.ReturnType is not PredefinedTypeSyntax { Keyword.RawKind: (int)SyntaxKind.VoidKeyword }
+                    || syntax.ParameterList.Parameters.Count != 1
+                    || syntax.ParameterList.Parameters[0].Modifiers.Any(static modifier =>
+                        modifier.IsKind(SyntaxKind.RefKeyword) || modifier.IsKind(SyntaxKind.OutKeyword)
+                        || modifier.IsKind(SyntaxKind.InKeyword))
+                    || syntax.Body is null && syntax.ExpressionBody is null)
+                {
+                    continue;
+                }
 
-        if (FindDecision(handlerBody, context.SemanticModel, resultType, genericResultType,
-                context.CancellationToken) is { } decision)
-        {
-            findings.TryAdd(method.OriginalDefinition, decision.GetLocation());
+                if (!models.TryGetValue(reference.SyntaxTree, out var model))
+                {
+#pragma warning disable RS1030 // The registration may name a replay handler in another file.
+                    models.Add(reference.SyntaxTree, model = context.Compilation.GetSemanticModel(reference.SyntaxTree));
+#pragma warning restore RS1030
+                }
+
+                var handlerBody = (SyntaxNode?)syntax.Body ?? syntax.ExpressionBody!.Expression;
+
+                if (FindDecision(handlerBody, model, resultType, genericResultType, context.CancellationToken) is { } decision)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(BusinessLogic, decision.GetLocation()));
+                    break;
+                }
+            }
         }
     }
 
@@ -163,6 +168,8 @@ public sealed class AggregateOnHandlerAnalyzer : DiagnosticAnalyzer
                      child == body || child is not AnonymousFunctionExpressionSyntax
                          and not LocalFunctionStatementSyntax))
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             var hasDecision = node is ThrowStatementSyntax or ThrowExpressionSyntax
                               || node is InvocationExpressionSyntax call
                               && semanticModel.GetSymbolInfo(call, cancellationToken).Symbol is

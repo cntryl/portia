@@ -208,6 +208,39 @@ public sealed class AggregateOnHandlerAnalyzerTests
         Assert.Single(diagnostics, static item => item.Id == "PORTIA108");
     }
 
+    [Fact]
+    public void ShouldSkipHandlerBodyGivenMethodGroupFromReferencedCompilation()
+    {
+        // Arrange
+        var referenced = ApplicationAnalyzerCompilation.Create("Other.Core",
+        [
+            ("Writer.cs", """
+                using Cntryl.Portia;
+                namespace Other.Core;
+                public static class Writer
+                {
+                    public static void Apply(DomainEvent _) => throw new System.InvalidOperationException();
+                }
+                """)
+        ], "/workspace/Other.Core");
+        const string source = Prefix + """
+            public sealed class Order : Aggregate
+            {
+                public Order(Uuid id) : base(id, new EventStreamAddress("shop", "orders", id.ToString()))
+                {
+                    On<Changed>(Other.Core.Writer.Apply);
+                }
+            }
+            """;
+
+        // Act
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new AggregateOnHandlerAnalyzer(),
+            [("Order.cs", source)], references: [referenced.ToMetadataReference()]);
+
+        // Assert
+        Assert.Empty(diagnostics);
+    }
+
     /// <summary>Conditional projections and unregistered or nested throw code are left unreported.</summary>
     [Fact]
     public void ShouldNotWarnAboutPureProjectionOrUnregisteredCodeGivenAggregate()

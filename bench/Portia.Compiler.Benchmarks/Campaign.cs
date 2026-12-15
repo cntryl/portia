@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Cntryl.Portia.Compiler.Benchmarks;
 
@@ -44,8 +45,12 @@ sealed record Comparison(
 static partial class Campaign
 {
     public const string Format = "portia-compiler-benchmarks-5";
-    public static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
-    static readonly JsonSerializerOptions PrettyJson = new() { WriteIndented = true };
+    public static readonly JsonSerializerOptions Json = new()
+    {
+        // Missing host telemetry is represented by non-finite counters and must survive in rejected reports.
+        NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals
+    };
+    static readonly JsonSerializerOptions PrettyJson = new(Json) { WriteIndented = true };
 
     public static async Task<WorkerReport> WorkerAsync(
         CaseSpec spec,
@@ -218,9 +223,15 @@ static partial class Campaign
             { /* Completed progress records have already been flushed to the raw log. */ }
 
             _ = await stderr.ConfigureAwait(false);
-            return new WorkerResult(pair, side, assembly, watch.Elapsed.TotalMilliseconds, null,
-                error is OperationCanceledException ? (ct.IsCancellationRequested ? "campaign canceled" : "worker timed out") : error.Message,
-                monitor.Complete());
+            var host = monitor.Complete();
+            var failure = error is OperationCanceledException
+                ? ct.IsCancellationRequested ? "campaign canceled" : "worker timed out"
+                : error.Message;
+
+            if (!host.Accepted && error is not OperationCanceledException)
+                failure += " (host rejected: " + string.Join("; ", host.Reasons) + ")";
+
+            return new WorkerResult(pair, side, assembly, watch.Elapsed.TotalMilliseconds, null, failure, host);
         }
     }
 
@@ -353,6 +364,8 @@ static partial class Campaign
             warmup,
             size,
             comparisons,
+            analyzerTargetRatios = complete && size == "standard" && !calibration && !firstLoad
+                ? CompareAnalyzerTargets(results) : [],
             comparisonError,
             observations = results.Where(result => result.Report is not null)
                 .GroupBy(result => (result.Report!.Case, result.Side))

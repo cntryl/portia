@@ -14,14 +14,17 @@ sealed class HostMonitor : IDisposable
     public static string Policy => LinuxArm64Vm ? "linux-arm64-vm-1" : "macos-reference-host-1";
     readonly Process _controller = Process.GetCurrentProcess();
     readonly Process? _worker;
+    readonly Func<(double CpuMilliseconds, long ThrottledMicroseconds)>? _workload;
     readonly List<HostObservation> _observations = [];
     HostCounters _before = HostCounters.Capture();
     double _controllerCpu;
     double _workerCpu;
 
-    public HostMonitor(Process? worker = null)
+    public HostMonitor(Process? worker = null, Func<(double CpuMilliseconds, long ThrottledMicroseconds)>? workload = null)
     {
         _worker = worker;
+        _workload = workload;
+        _workerCpu = workload?.Invoke().CpuMilliseconds ?? 0;
         _controllerCpu = _controller.TotalProcessorTime.TotalMilliseconds;
     }
 
@@ -35,16 +38,23 @@ sealed class HostMonitor : IDisposable
 
     public bool Observe()
     {
+        if (_workload is not null)
+        {
+            var reading = _workload();
+            return Observe(reading.CpuMilliseconds, reading.ThrottledMicroseconds);
+        }
+
         var cpu = _worker is null ? 0 : Cpu(_worker);
         // The process may have exited between the exit check and counter read. Its report supplies the final CPU count.
         return cpu is null ? true : Observe(cpu.Value);
     }
 
-    bool Observe(double workerCpu)
+    bool Observe(double workerCpu, long workloadThrottling = 0)
     {
         var after = HostCounters.Capture();
         var controller = _controller.TotalProcessorTime.TotalMilliseconds;
         var interval = HostCounters.Interval(_before, after, workerCpu - _workerCpu, controller - _controllerCpu);
+        interval = interval with { ThrottledMicroseconds = Math.Max(interval.ThrottledMicroseconds, workloadThrottling) };
         var verdict = HostPolicy.Evaluate(interval, LinuxArm64Vm);
         _observations.Add(new HostObservation(_before, after, interval, verdict));
         _before = after;
@@ -55,14 +65,23 @@ sealed class HostMonitor : IDisposable
 
     public HostRun Complete(double? reportedCpu = null)
     {
-        var observed = _worker is null ? 0 : Cpu(_worker);
-        var finalCpu = _worker is null ? 0 : Math.Max(_workerCpu, Math.Max(observed ?? 0, reportedCpu ?? 0));
-        MergeShortFinalInterval(finalCpu);
+        if (_workload is not null)
+        {
+            var reading = _workload();
+            MergeShortFinalInterval(reading.CpuMilliseconds, reading.ThrottledMicroseconds);
+        }
+        else
+        {
+            var observed = _worker is null ? 0 : Cpu(_worker);
+            var finalCpu = _worker is null ? 0 : Math.Max(_workerCpu, Math.Max(observed ?? 0, reportedCpu ?? 0));
+            MergeShortFinalInterval(finalCpu);
+        }
+
         var reasons = _observations.SelectMany(row => row.Verdict.Reasons).Distinct(StringComparer.Ordinal).ToArray();
         return new HostRun(Policy, reasons.Length == 0, _observations.ToArray(), reasons);
     }
 
-    void MergeShortFinalInterval(double workerCpu)
+    void MergeShortFinalInterval(double workerCpu, long workloadThrottling = 0)
     {
         // Linux CPU accounting is quantized. Fold a sub-sample exit tail into the preceding
         // accepted interval so the same 10% budget is evaluated over a measurable window.
@@ -75,7 +94,7 @@ sealed class HostMonitor : IDisposable
             _controllerCpu -= previous.Interval.ControllerCpuMilliseconds;
         }
 
-        _ = Observe(workerCpu);
+        _ = Observe(workerCpu, workloadThrottling);
     }
 
     public static async Task<HostRun> IdleAsync(int seconds, CancellationToken ct)
