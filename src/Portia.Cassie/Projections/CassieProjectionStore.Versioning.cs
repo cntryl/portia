@@ -353,29 +353,45 @@ public abstract partial class CassieProjectionStore
 
         for (var attempt = 1; ; attempt++)
         {
-            await using (var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct)
-                             .ConfigureAwait(false))
+            var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct).ConfigureAwait(false);
+            CassieTransactionOutcome? commitOutcome = null;
+
+            try
             {
-                await StageSchemaAsync(connection, transaction, key, row, ct).ConfigureAwait(false);
-
-                try
+                await using (transaction.ConfigureAwait(false))
                 {
-                    await transaction.CommitAsync(ct).ConfigureAwait(false);
-                    return;
+                    await StageSchemaAsync(connection, transaction, key, row, ct).ConfigureAwait(false);
+
+                    try
+                    {
+                        await transaction.CommitAsync(ct).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        // Preserve the driver's observed commit outcome before transaction cleanup.
+                        commitOutcome = transaction.Outcome;
+                    }
                 }
-                catch (CassieException error) when (error.SqlState == "40001" &&
-                                                    transaction.Outcome == CassieTransactionOutcome.RolledBack)
+
+                return;
+            }
+            catch (CassieException error) when (error.SqlState == "40001")
+            {
+                // Check rollback after disposal. A failed commit also needs confirmation before cleanup.
+                if (commitOutcome is not (null or CassieTransactionOutcome.RolledBack) ||
+                    transaction.Outcome != CassieTransactionOutcome.RolledBack || connection.State != ConnectionState.Open)
                 {
-                    owner.ReportSchemaConflict?.Invoke();
-
-                    if (attempt >= maxAttempts)
-                        throw;
-
-                    // Cassie rejected this catalog commit. Recheck the fence in a fresh transaction.
+                    throw;
                 }
+
+                owner.ReportSchemaConflict?.Invoke();
+                ct.ThrowIfCancellationRequested();
+
+                if (attempt >= maxAttempts)
+                    throw;
             }
 
-            // Stagger retries across workers preparing other projections in this schema.
+            // Stagger retries and recheck the fence in a fresh transaction.
             var delay = TimeSpan.FromMilliseconds(Random.Shared.Next(20, 41) * (1 << (attempt - 1)));
             await Task.Delay(delay, ct).ConfigureAwait(false);
         }

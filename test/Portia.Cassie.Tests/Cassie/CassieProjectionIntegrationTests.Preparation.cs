@@ -4,6 +4,7 @@ using System.Diagnostics;
 using Cntryl.Cassie;
 using Cntryl.Cassie.Commands;
 using Cntryl.Cassie.Connection;
+using Cntryl.Cassie.Data;
 using Cntryl.Cassie.Diagnostics;
 using Microsoft.Extensions.Hosting;
 
@@ -34,7 +35,7 @@ public sealed partial class CassieProjectionIntegrationTests
         {
             var table = $"balance_{index}";
             var identity = CheckpointIdentity.ForVersion(table, pattern, 1);
-            await using var repository = new ConcurrentPreparationRepository(persistence, identity, table, async token =>
+            await using var repository = new ConcurrentPreparationRepository(persistence, identity, table, async (schema, token) =>
             {
                 _ = Interlocked.Increment(ref calls);
 
@@ -160,7 +161,7 @@ public sealed partial class CassieProjectionIntegrationTests
             var services = new ServiceCollection();
             services.AddSingleton<IDomainEventReader>(events);
             services.AddScoped(provider => new ConcurrentPreparationRepository(
-                provider.GetRequiredService<CassieProjectionDatabase>(), identities[index], tables[index], async cancellation =>
+                provider.GetRequiredService<CassieProjectionDatabase>(), identities[index], tables[index], async (_, cancellation) =>
                 {
                     if (Interlocked.Increment(ref preparations[index]) != 1)
                         return;
@@ -226,12 +227,21 @@ public sealed partial class CassieProjectionIntegrationTests
     }
 
     /// <summary>Cancellation and retry exhaustion both leave schema preparation uncommitted.</summary>
-    /// <param name="cancelAfterConflict">Whether to cancel preparation as Cassie reports the first rollback.</param>
+    /// <param name="duringStatement">Whether Cassie rejects staging instead of commit.</param>
+    /// <param name="cancelAfterConflict">The rollback that cancels preparation, or zero to exhaust retries.</param>
     /// <param name="expectedAttempts">The number of schema attempts allowed before preparation stops.</param>
     [Theory]
-    [InlineData(false, 4)]
-    [InlineData(true, 1)]
-    public async Task ShouldRemainUnavailableGivenSchemaPreparationStopsAfterCatalogConflict(bool cancelAfterConflict, int expectedAttempts)
+    [InlineData(false, 0, 4)]
+    [InlineData(false, 1, 1)]
+    [InlineData(false, 4, 4)]
+    [InlineData(true, 0, 4)]
+    [InlineData(true, 1, 1)]
+    [InlineData(true, 4, 4)]
+    public async Task ShouldRemainUnavailableGivenSchemaPreparationStopsAfterConflict(
+        bool duringStatement,
+        int cancelAfterConflict,
+        int expectedAttempts
+    )
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -246,26 +256,40 @@ public sealed partial class CassieProjectionIntegrationTests
             .Register<ValueIncremented>(1, "test.value.incremented")));
         var pattern = EventStreamPattern.ForPattern("contention-" + Uuid.CreateVersion4(), "accounts");
         var identity = CheckpointIdentity.ForVersion("AccountBalance", pattern, 1);
-        var owner = new ProjectionVersionOwner();
         var attempts = 0;
         var conflicts = 0;
+        var commitConflicts = 0;
+        var databaseName = new CassieConnectionStringBuilder(connectionString).Database;
+        using var listener = ObserveCatalogConflicts(databaseName, () => Interlocked.Increment(ref commitConflicts));
+        ActivitySource.AddActivityListener(listener);
         using var preparation = CancellationTokenSource.CreateLinkedTokenSource(ct);
         preparation.CancelAfter(TimeSpan.FromSeconds(15));
-        var databaseName = new CassieConnectionStringBuilder(connectionString).Database;
-        using var listener = ObserveCatalogConflicts(databaseName, () =>
+        var owner = new ProjectionVersionOwner
         {
-            Interlocked.Increment(ref conflicts);
+            ReportSchemaConflict = () =>
+            {
+                conflicts++;
 
-            if (cancelAfterConflict)
-                preparation.Cancel();
-        });
-        ActivitySource.AddActivityListener(listener);
+                if (conflicts == cancelAfterConflict)
+                    preparation.Cancel();
+            },
+        };
         await using var competing = await source.OpenConnectionAsync(ct);
+        await using var blocker = duringStatement ? await BlockSchemaStatementAsync(competing, ct) : null;
         await using var command = competing.CreateCommand();
-        await using var repository = new ConcurrentPreparationRepository(persistence, identity, "balance", async token =>
+        await using var repository = new ConcurrentPreparationRepository(persistence, identity, "balance", async (schema, token) =>
         {
-            command.CommandText = $"CREATE TABLE competitor_{++attempts} (id INT PRIMARY KEY)";
-            _ = await command.ExecuteNonQueryAsync(token);
+            attempts++;
+
+            if (duringStatement)
+            {
+                await StageContestedStatementAsync(schema, token);
+            }
+            else
+            {
+                command.CommandText = $"CREATE TABLE competitor_{attempts} (id INT PRIMARY KEY)";
+                _ = await command.ExecuteNonQueryAsync(token);
+            }
         });
         IVersionedProjectionStore versioned = repository;
 
@@ -274,13 +298,14 @@ public sealed partial class CassieProjectionIntegrationTests
             versioned.PrepareVersionAsync(identity, 1, owner, events, preparation.Token).AsTask());
 
         // Assert
-        if (cancelAfterConflict)
-            Assert.IsAssignableFrom<OperationCanceledException>(failure);
+        if (cancelAfterConflict > 0)
+            Assert.Equal(preparation.Token, Assert.IsAssignableFrom<OperationCanceledException>(failure).CancellationToken);
         else
             Assert.Equal("40001", Assert.IsType<CassieException>(failure).SqlState);
 
         Assert.Equal(expectedAttempts, attempts);
         Assert.Equal(expectedAttempts, conflicts);
+        Assert.Equal(duringStatement ? 0 : expectedAttempts, commitConflicts);
         Assert.Equal(ProjectionCheckpoint.Start, await repository.LoadCheckpointAsync(identity, ct));
         Assert.Equal(RequestErrorKind.Unavailable, Assert.IsType<RequestError>((await repository.ReadAsync(ct)).Error).Kind);
         command.CommandText = $"SELECT prepared FROM {persistence.VersionTable}";
@@ -289,6 +314,143 @@ public sealed partial class CassieProjectionIntegrationTests
         Assert.Equal(0L, await command.ExecuteScalarAsync(ct));
         command.CommandText = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'balance'";
         Assert.Equal(0L, await command.ExecuteScalarAsync(ct));
+    }
+
+    /// <summary>A statement conflict retries the entire schema transaction before replay can begin.</summary>
+    [Fact]
+    public async Task ShouldPrepareAndReuseReceiptGivenStatementConflict()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var cassie = new CassieTestFixture();
+        await using var database = new TestResources();
+        await cassie.AddDatabaseAsync(database, ct);
+        await using var source = new CassieDataSource(database.Settings["ConnectionStrings:Cassie"]);
+        using var persistence = new CassieProjectionDatabase(source);
+        var events = new InMemoryEventStore();
+        var identity = CheckpointIdentity.ForVersion("AccountBalance",
+            EventStreamPattern.ForPattern("statement-conflict", "accounts"), 1);
+
+        await using var competing = await source.OpenConnectionAsync(ct);
+        await using var blocker = await BlockSchemaStatementAsync(competing, ct);
+
+        var attempts = 0;
+        var conflicts = 0;
+        var owner = new ProjectionVersionOwner
+        {
+            ReportSchemaConflict = () =>
+            {
+                conflicts++;
+                blocker.Rollback();
+            },
+        };
+        await using var repository = new ConcurrentPreparationRepository(persistence, identity, "balance", async (schema, token) =>
+        {
+            attempts++;
+            await StageContestedStatementAsync(schema, token);
+        });
+        IVersionedProjectionStore versioned = repository;
+
+        // Act
+        await versioned.PrepareVersionAsync(identity, 1, owner, events, ct);
+        await versioned.PrepareVersionAsync(identity, 1, owner, events, ct);
+
+        // Assert
+        Assert.Equal(2, attempts);
+        Assert.Equal(1, conflicts);
+        Assert.Equal(ProjectionCheckpoint.Start, await repository.LoadCheckpointAsync(identity, ct));
+        Assert.Equal(RequestErrorKind.Unavailable, Assert.IsType<RequestError>((await repository.ReadAsync(ct)).Error).Kind);
+        await using var command = competing.CreateCommand();
+        command.CommandText = $"SELECT prepared FROM {persistence.VersionTable}";
+        Assert.Equal(1L, await command.ExecuteScalarAsync(ct));
+        command.CommandText = $"SELECT COUNT(*) FROM {CassieProjectionDatabase.OwnedTables}";
+        Assert.Equal(1L, await command.ExecuteScalarAsync(ct));
+        command.CommandText = "SELECT COUNT(*) FROM balance WHERE id = 1 AND balance = 0";
+        Assert.Equal(1L, await command.ExecuteScalarAsync(ct));
+    }
+
+    /// <summary>A retry starts by verifying that the original owner still holds the preparation fence.</summary>
+    [Fact]
+    public async Task ShouldRejectStaleOwnerGivenFenceMovesAfterStatementConflict()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var cassie = new CassieTestFixture();
+        await using var database = new TestResources();
+        await cassie.AddDatabaseAsync(database, ct);
+        await using var source = new CassieDataSource(database.Settings["ConnectionStrings:Cassie"]);
+        using var persistence = new CassieProjectionDatabase(source);
+        var events = new InMemoryEventStore();
+        var identity = CheckpointIdentity.ForVersion("AccountBalance",
+            EventStreamPattern.ForPattern("statement-fence", "accounts"), 1);
+        await using var competing = await source.OpenConnectionAsync(ct);
+        await using var blocker = await BlockSchemaStatementAsync(competing, ct);
+        var owner = new ProjectionVersionOwner();
+        var replacement = new ProjectionVersionOwner();
+        var attempts = 0;
+        var claims = 0;
+        owner.ReportSchemaConflict = () =>
+        {
+            blocker.Rollback();
+            using var claim = competing.CreateCommand();
+            claim.CommandText = $"UPDATE {persistence.VersionTable} SET owner = @replacement, fence = fence + 1 "
+                + "WHERE owner = @previous AND fence = 1 AND prepared = 0";
+            _ = claim.Parameters.Add(new CassieParameter { ParameterName = "replacement", Value = replacement.Id });
+            _ = claim.Parameters.Add(new CassieParameter { ParameterName = "previous", Value = owner.Id });
+            claims = claim.ExecuteNonQuery();
+        };
+        await using var repository = new ConcurrentPreparationRepository(persistence, identity, "balance", async (schema, token) =>
+        {
+            attempts++;
+            await StageContestedStatementAsync(schema, token);
+        });
+        IVersionedProjectionStore versioned = repository;
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => versioned.PrepareVersionAsync(identity, 1, owner, events, ct).AsTask());
+
+        // Assert
+        Assert.IsType<ProjectionConcurrencyException>(failure);
+        Assert.Equal(1, attempts);
+        Assert.Equal(1, claims);
+        Assert.Equal(ProjectionCheckpoint.Start, await repository.LoadCheckpointAsync(identity, ct));
+        await using var command = competing.CreateCommand();
+        command.CommandText = $"SELECT prepared FROM {persistence.VersionTable} WHERE fence = 2";
+        Assert.Equal(0L, await command.ExecuteScalarAsync(ct));
+        command.CommandText = $"SELECT COUNT(*) FROM {CassieProjectionDatabase.OwnedTables}";
+        Assert.Equal(0L, await command.ExecuteScalarAsync(ct));
+        command.CommandText = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'balance'";
+        Assert.Equal(0L, await command.ExecuteScalarAsync(ct));
+    }
+
+    static async ValueTask<CassieTransaction> BlockSchemaStatementAsync(CassieConnection competing, CancellationToken ct)
+    {
+        await using var command = competing.CreateCommand();
+        // Distinct rows contending for one unique value fail at UPDATE without waiting for COMMIT.
+        command.CommandText = "CREATE TABLE contested (id INT PRIMARY KEY, value INT UNIQUE)";
+        _ = await command.ExecuteNonQueryAsync(ct);
+        command.CommandText = "INSERT INTO contested VALUES (1, 1), (2, 2)";
+        _ = await command.ExecuteNonQueryAsync(ct);
+        var blocker = await competing.BeginTransactionAsync(ct);
+
+        try
+        {
+            command.Transaction = blocker;
+            command.CommandText = "UPDATE contested SET value = 99 WHERE id = 1";
+            _ = await command.ExecuteNonQueryAsync(ct);
+            return blocker;
+        }
+        catch
+        {
+            await blocker.DisposeAsync();
+            throw;
+        }
+    }
+
+    static async ValueTask StageContestedStatementAsync(CassieProjectionSchema schema, CancellationToken ct)
+    {
+        await using var command = schema.CreateCommand("UPDATE contested SET value = 99 WHERE id = 2");
+        _ = await command.ExecuteNonQueryAsync(ct);
     }
 
     static ActivityListener ObserveCatalogConflicts(string databaseName, Action conflict) => new()
@@ -319,7 +481,7 @@ public sealed partial class CassieProjectionIntegrationTests
         CassieProjectionDatabase database,
         CheckpointIdentity identity,
         string table,
-        Func<CancellationToken, ValueTask> staged
+        Func<CassieProjectionSchema, CancellationToken, ValueTask> staged
     ) : CassieProjectionStore(database, identity, 1, [table], (schema, ct) => PrepareAsync(schema, table, staged, ct))
     {
         public async ValueTask AddAsync(int amount, CancellationToken ct)
@@ -338,7 +500,7 @@ public sealed partial class CassieProjectionIntegrationTests
         static async ValueTask PrepareAsync(
             CassieProjectionSchema schema,
             string table,
-            Func<CancellationToken, ValueTask> staged,
+            Func<CassieProjectionSchema, CancellationToken, ValueTask> staged,
             CancellationToken ct
         )
         {
@@ -346,7 +508,7 @@ public sealed partial class CassieProjectionIntegrationTests
             _ = await create.ExecuteNonQueryAsync(ct);
             await using var seed = schema.CreateCommand($"INSERT INTO {table} (id, balance) VALUES (1, 0)");
             _ = await seed.ExecuteNonQueryAsync(ct);
-            await staged(ct);
+            await staged(schema, ct);
         }
     }
 }

@@ -136,7 +136,7 @@ public sealed partial class CassieProjectionIntegrationTests
                 var model = models.Single(item => item.ComponentName == identity.Name);
                 var table = $"{identity.Name}_{identity.Tenant!.Value.Value.Replace('-', '_')}";
                 return new ConcurrentPreparationRepository(provider.GetRequiredService<CassieProjectionDatabase>(),
-                    model.BindTenant(identity.Tenant.Value), table, _ => ValueTask.CompletedTask);
+                    model.BindTenant(identity.Tenant.Value), table, static (_, _) => ValueTask.CompletedTask);
             });
             services.AddPortia().AddCassie(database.Settings["ConnectionStrings:Cassie"])
                 .AddFitz(client, fitz => fitz.UseCoordinationClient(coordination).UseFleet(new FleetRunOptions
