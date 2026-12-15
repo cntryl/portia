@@ -63,6 +63,20 @@ worker restart, and Cassie balance queries. [Test suite responsibilities](../doc
 dotnet test --solution example/Account.slnx -c Release
 ```
 
+### Iterate on an Accounts Core method body
+
+After a full Release build and restore, build Core directly to compile a body-only edit in
+`Acme.Accounts.Core` from the repository root.
+
+```sh
+dotnet build example/src/Acme.Accounts.Core/Acme.Accounts.Core.csproj -c Release --no-restore
+```
+
+For packed builds, pass the same `-p:PortiaSmokePackageVersion=<version>` on every build. Build
+the solution again before running a host or test project with `--no-build`, or when an edit
+changes a public contract, project references, or package dependencies. Restart any running
+host to load the rebuilt assemblies.
+
 ## Find the code
 
 | Responsibility | Project |
