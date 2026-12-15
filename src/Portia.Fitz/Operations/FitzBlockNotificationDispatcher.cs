@@ -13,6 +13,7 @@ sealed partial class FitzBlockNotificationDispatcher(
     PortiaDependencyStartup? startup = null,
     ILogger<FitzBlockNotificationDispatcher>? logger = null) : BackgroundService
 {
+    const int MaxConcurrentTargets = 32;
     static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
     static readonly TimeSpan LeaseTtl = TimeSpan.FromSeconds(30);
     static readonly LeaseExecutionOptions LeaseOptions = new() { WaitForAvailability = false };
@@ -23,6 +24,7 @@ sealed partial class FitzBlockNotificationDispatcher(
             return;
 
         var running = new Dictionary<OperationalTarget, Task>();
+        var nextTarget = 0;
 
         try
         {
@@ -37,13 +39,24 @@ sealed partial class FitzBlockNotificationDispatcher(
                     await task.ConfigureAwait(false);
                 }
 
+                var targets = new List<OperationalTarget>();
+
                 foreach (var scope in notificationScopes)
+                    targets.AddRange(await DiscoverAsync(scope, stoppingToken).ConfigureAwait(false));
+
+                // Keep the discovery budget bounded even when a scope contains thousands of idle workloads.
+                var startsRemaining = MaxConcurrentTargets - running.Count;
+
+                for (var visited = 0; visited < targets.Count && startsRemaining > 0; visited++)
                 {
-                    foreach (var target in await DiscoverAsync(scope, stoppingToken).ConfigureAwait(false))
-                    {
-                        if (!running.ContainsKey(target))
-                            running.Add(target, DispatchAsync(target, stoppingToken));
-                    }
+                    nextTarget %= targets.Count;
+                    var target = targets[nextTarget++];
+
+                    if (running.ContainsKey(target))
+                        continue;
+
+                    running.Add(target, DispatchAsync(target, stoppingToken));
+                    startsRemaining--;
                 }
 
                 await Task.Delay(PollInterval, clock, stoppingToken).ConfigureAwait(false);
@@ -111,7 +124,7 @@ sealed partial class FitzBlockNotificationDispatcher(
                 }
 
                 leaseCt.ThrowIfCancellationRequested();
-                _ = await store.SettleAsync(target, claim, failedAt, leaseCt).ConfigureAwait(false);
+                await SettleAsync(target, claim, failedAt, leaseCt).ConfigureAwait(false);
             }, LeaseOptions, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -125,6 +138,33 @@ sealed partial class FitzBlockNotificationDispatcher(
         {
             if (logger is not null)
                 LogDispatchFailure(logger, ex.GetType().Name);
+        }
+    }
+
+    async Task SettleAsync(
+        OperationalTarget target,
+        FitzBlockClaim claim,
+        DateTimeOffset? failedAt,
+        CancellationToken ct
+    )
+    {
+        while (true)
+        {
+            try
+            {
+                _ = await store.SettleAsync(target, claim, failedAt, ct).ConfigureAwait(false);
+                return;
+            }
+            catch (ProjectionConcurrencyException) when (!ct.IsCancellationRequested)
+            {
+                // Workload writes share this resource. Retry the receipt while holding delivery ownership.
+            }
+            catch (KvException ex) when (!ct.IsCancellationRequested && ex.DomainCode == FitzErrorCodes.KvIsolationConflict)
+            {
+                // A conflict can also be reported during commit.
+            }
+
+            await Task.Delay(PollInterval, clock, ct).ConfigureAwait(false);
         }
     }
 

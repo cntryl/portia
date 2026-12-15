@@ -70,7 +70,10 @@ public sealed class PortiaFitzBuilder
 
         if (notificationScopes.Length > 0)
         {
-            _ = services.AddHostedService(provider =>
+            _ = _application.ConfigureWorker("Portia.Fitz.BlockNotifications", workers =>
+                workers.AddHostedService(CreateBlockDispatcher));
+
+            FitzBlockNotificationDispatcher CreateBlockDispatcher(IServiceProvider provider)
             {
                 var observers = services.Where(static s =>
                     s.ServiceType == typeof(IOperationalBlockObserver) && !s.IsKeyedService).ToArray();
@@ -87,7 +90,7 @@ public sealed class PortiaFitzBuilder
                     provider.GetService<TimeProvider>() ?? TimeProvider.System,
                     provider.GetRequiredService<PortiaDependencyStartup>(),
                     provider.GetService<ILogger<FitzBlockNotificationDispatcher>>());
-            });
+            }
         }
 
         return this;

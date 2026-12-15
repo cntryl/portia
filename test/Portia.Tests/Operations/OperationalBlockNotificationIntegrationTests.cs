@@ -8,6 +8,29 @@ namespace Cntryl.Portia;
 [Trait("Category", "BrokerIntegration")]
 public sealed class OperationalBlockNotificationIntegrationTests(FitzBrokerFixture broker)
 {
+    /// <summary>Shared Fitz setup keeps notification dispatch on worker hosts.</summary>
+    [Fact]
+    public async Task ShouldKeepDispatchWorkerOnlyGivenSharedOperationsConfiguration()
+    {
+        // Arrange
+        await using var client = new FitzClient(new ClientConfig(new Uri("ws://127.0.0.1:4090/ws")));
+        var services = new ServiceCollection();
+        var application = services.AddPortia().AddFitz(client, fitz => fitz.DisableRequestWorkers()
+            .UseOperations("kv://test/state/progress", options =>
+                options.BlockNotificationScopes = [OperationalScope.Global]));
+        services.AddScoped<IOperationalBlockObserver>(_ => new Observer((_, _) => ValueTask.CompletedTask));
+        await using var api = services.BuildServiceProvider();
+        var clientDispatchers = api.GetServices<IHostedService>().OfType<FitzBlockNotificationDispatcher>().Count();
+
+        // Act
+        application.AddWorkers();
+
+        // Assert
+        Assert.Equal(0, clientDispatchers);
+        await using var provider = services.BuildServiceProvider();
+        Assert.Single(provider.GetServices<IHostedService>().OfType<FitzBlockNotificationDispatcher>());
+    }
+
     /// <summary>A standby waits for ownership and replays a callback interrupted before acknowledgement.</summary>
     [Fact]
     public async Task ShouldReplayUnacknowledgedDeliveryGivenCompetingDispatchers()
@@ -65,8 +88,60 @@ public sealed class OperationalBlockNotificationIntegrationTests(FitzBrokerFixtu
                     await Task.Delay(Timeout.InfiniteTimeSpan, token);
             }));
             services.AddPortia().AddFitz(client, fitz => fitz.DisableRequestWorkers()
-                .UseOperations(route, configuration => configuration.BlockNotificationScopes = options.BlockNotificationScopes));
+                .UseOperations(route, configuration => configuration.BlockNotificationScopes = options.BlockNotificationScopes))
+                .AddWorkers();
             return services.BuildServiceProvider();
+        }
+    }
+
+    /// <summary>Contention on the journal resource retries the receipt without repeating the observer.</summary>
+    [Fact]
+    public async Task ShouldRetryAcknowledgementGivenContendingWorkloadWrite()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await broker.CreateClientAsync();
+        await using var writer = await broker.CreateClientAsync();
+        var (route, state) = BlockedWorkload();
+        var clock = new ManualTestClock();
+        var store = new FitzOperationalStore(client.Kv, route, [state.Target.Scope], clock);
+        var calls = 0;
+        IKvTransaction? competing = null;
+        await using var services = new ServiceCollection().AddScoped<IOperationalBlockObserver>(_ =>
+            new Observer(async (_, token) =>
+            {
+                calls++;
+                competing = await writer.Kv.BeginAsync(FitzKvCheckpoints.WorkloadRoute(route, state.Target.Identity),
+                    KvMode.ReadWrite, token);
+            })).BuildServiceProvider();
+        using var dispatcher = new FitzBlockNotificationDispatcher(store, client.Lease,
+            services.GetRequiredService<IServiceScopeFactory>(), [state.Target.Scope], clock);
+        Assert.True(await store.CompareExchangeAsync(state, 0, Guid.Empty, ct));
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var delivery = dispatcher.DispatchAsync(state.Target, stop.Token);
+
+        try
+        {
+            _ = await clock.WaitForDelayAsync(ct);
+
+            // Act
+            await competing!.DisposeAsync();
+            competing = null;
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await delivery;
+
+            // Assert
+            Assert.Equal(1, calls);
+            Assert.Equal(0, (await HealthAsync(store, state.Target.Scope, ct))!.Pending);
+            Assert.Equal(state.Revision, (await store.ReadAsync(state.Target, ct))!.Revision);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await delivery;
+
+            if (competing is not null)
+                await competing.DisposeAsync();
         }
     }
 

@@ -136,6 +136,9 @@ services.AddPortia()
             ]));
 ```
 
+Call `AddWorkers()` on the hosts that deliver notifications. Shared operations setup on API hosts
+supports scoped reads and journal writes, with dispatch hosted by workers.
+
 Upgrade all writers for a journal before enabling notifications. Configure the same scopes on all
 replicas writing that journal and keep each scope enabled until its pending deliveries have drained.
 When a scope is enabled, Portia backfills active blocks. A record or clearance commits synchronously
@@ -146,7 +149,8 @@ unacknowledged deliveries, deliveries retrying after callback failure, and the o
 lifecycle timestamp for the exact scope.
 
 Portia creates a fresh dependency-injection scope for each callback. Deliveries are ordered within a
-target and can lag the workload. A callback failure delays that target's head with bounded backoff
+target and can lag the workload. The worker limits concurrent target deliveries and rotates
+through the discovered targets. A callback failure delays that target's head with bounded backoff
 while other targets keep dispatching. The unacknowledged delivery survives process restart and
 attempt-history pruning. A callback may run again if an external effect succeeded before Portia
 acknowledged it. Honor the callback cancellation token and make external effects idempotent using
