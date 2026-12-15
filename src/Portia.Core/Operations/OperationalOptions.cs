@@ -15,8 +15,19 @@ public sealed class OperationalOptions
     /// <summary>Gets or sets the delay while required operational persistence is unavailable.</summary>
     public TimeSpan JournalRetryDelay { get; set; } = TimeSpan.FromSeconds(1);
 
+    /// <summary>Gets or sets the exact journal scopes that produce and dispatch block notifications.</summary>
+    public IReadOnlyCollection<OperationalScope> BlockNotificationScopes { get; set; } = [];
+
     internal void Validate()
     {
+        ArgumentNullException.ThrowIfNull(BlockNotificationScopes);
+
+        foreach (var scope in BlockNotificationScopes)
+        {
+            ArgumentNullException.ThrowIfNull(scope);
+            scope.Validate();
+        }
+
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(RepairPlanLifetime, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(CompletedRecordRetention, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxTraceEntries);

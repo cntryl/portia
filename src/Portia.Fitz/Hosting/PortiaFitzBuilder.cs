@@ -47,13 +47,16 @@ public sealed class PortiaFitzBuilder
         var options = new OperationalOptions();
         configure?.Invoke(options);
         options.Validate();
+        var notificationScopes = options.BlockNotificationScopes.Distinct().ToArray();
+        options.BlockNotificationScopes = Array.AsReadOnly(notificationScopes);
         _operations = true;
         _checkpointRoute = route;
         _checkpointDurability = KvDurability.Sync;
         var services = _application.Services;
         _ = services.AddSingleton(options);
         _ = services.AddSingleton(provider =>
-            new FitzOperationalStore(provider.GetRequiredService<IFitzClientAccessor>().Client.Kv, route));
+            new FitzOperationalStore(provider.GetRequiredService<IFitzClientAccessor>().Client.Kv, route,
+                notificationScopes, provider.GetService<TimeProvider>()));
         _ = services.AddSingleton<IOperationalStore>(p => p.GetRequiredService<FitzOperationalStore>());
         _ = services.AddSingleton<IOperationalReactionCheckpointStore>(p =>
             p.GetRequiredService<FitzOperationalStore>());
@@ -64,6 +67,29 @@ public sealed class PortiaFitzBuilder
             provider.GetRequiredService<OperationalOptions>(), provider.GetRequiredService<IApplicationTopology>(),
             provider.GetService<IOperationalAuthorizer>(), provider.GetService<TimeProvider>()));
         services.TryAddScoped<OperationalExecution>();
+
+        if (notificationScopes.Length > 0)
+        {
+            _ = services.AddHostedService(provider =>
+            {
+                var observers = services.Where(static s =>
+                    s.ServiceType == typeof(IOperationalBlockObserver) && !s.IsKeyedService).ToArray();
+
+                if (observers is not [{ Lifetime: ServiceLifetime.Scoped }])
+                {
+                    throw new InvalidOperationException(
+                        "Operational block notifications require exactly one scoped IOperationalBlockObserver.");
+                }
+
+                return new FitzBlockNotificationDispatcher(provider.GetRequiredService<FitzOperationalStore>(),
+                    provider.GetRequiredService<IFitzClientAccessor>().Client.Lease,
+                    provider.GetRequiredService<IServiceScopeFactory>(), notificationScopes,
+                    provider.GetService<TimeProvider>() ?? TimeProvider.System,
+                    provider.GetRequiredService<PortiaDependencyStartup>(),
+                    provider.GetService<ILogger<FitzBlockNotificationDispatcher>>());
+            });
+        }
+
         return this;
     }
 

@@ -223,7 +223,11 @@ public sealed record ProcessorTopology(
     string Coverage);
 
 /// <summary>Scoped health counts and the earliest retained evidence.</summary>
-public sealed record OperationalHealth(int Processors, int Blocked, int Running, DateTimeOffset? RetainedSince);
+public sealed record OperationalHealth(int Processors, int Blocked, int Running, DateTimeOffset? RetainedSince)
+{
+    /// <summary>Gets delivery health when the exact scope has notifications enabled.</summary>
+    public OperationalNotificationHealth? Notifications { get; init; }
+}
 
 /// <summary>Source identities and opaque reader positions, with no event payload.</summary>
 public sealed record OperationalSource(string Stream, string EventId, ulong ResourceOffset, string? NextCursor)
@@ -263,7 +267,11 @@ public sealed record OperationalAttempt(
     ApplicationTopology Topology,
     string? FailureStage = null,
     string? FailureKind = null,
-    bool? IsTransient = null);
+    bool? IsTransient = null)
+{
+    /// <summary>Gets the safe diagnostic fields retained for the failed attempt.</summary>
+    public OperationalFailureDetail? FailureDetail { get; init; }
+}
 
 /// <summary>A terminal processing failure, preserved until explicit recovery.</summary>
 public sealed record OperationalBlock(Guid AttemptId, long FailureRevision);
@@ -313,4 +321,7 @@ public sealed record OperationalProcessorState(
     IReadOnlyList<RepairApproval> Approvals,
     IReadOnlyList<OperationalRepair> Repairs,
     int ConsecutiveFailures,
-    DateTimeOffset RetainedSince);
+    DateTimeOffset RetainedSince)
+{
+    internal OperationalBlockClearance? BlockClearance { get; init; }
+}

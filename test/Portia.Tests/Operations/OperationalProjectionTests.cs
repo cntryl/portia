@@ -12,6 +12,94 @@ public sealed partial class OperationalProjectionTests
     static readonly OperationalProcessingSettings Settings = new(512, 4096, 1, TimeSpan.TicksPerMillisecond,
         TimeSpan.TicksPerSecond);
 
+    /// <summary>Projector confirmation evidence produces a block and its approved resume clearance.</summary>
+    [Fact]
+    public async Task ShouldQueueBlockAndApprovedResumeGivenProjectionCleanupFailure()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var options = new OperationalOptions { BlockNotificationScopes = [Target.Scope] };
+        var journal = new FitzOperationalStore(new FakeKvClient(), "kv://test/state/progress", options.BlockNotificationScopes);
+        var native = new NativeStore { FailDispose = true };
+        var session = new OperationalSession(journal, options, new EmptyApplicationTopology(), TimeProvider.System);
+        await session.AcquireAsync(Target, ProcessorKinds.Projector, Settings, ProjectionCheckpoint.Start, ct);
+        var events = await OperationalExecutionTests.EventsAsync();
+        var api = new PortiaOperations(TestOperationalAuthorizer.Configuration(), journal, options,
+            new EmptyApplicationTopology(), new TestOperationalAuthorizer(), null);
+        var actor = TestOperationalAuthorizer.AdministratorActor(true);
+        _ = await Record.ExceptionAsync(() => new ProjectorRunner(events)
+            .RunAsync(session, Probe(native), ProjectionCheckpoint.Start, ct: ct).AsTask());
+        var recorded = await journal.ClaimAsync(Target, TimeProvider.System.GetUtcNow(), ct);
+        await journal.SettleAsync(Target, recorded!, null, ct);
+        var plan = await api.PreviewRepairAsync(actor, Target, ct);
+        _ = await api.ApproveRepairAsync(actor, Target, plan.Id, ct);
+        _ = await api.ExecuteRepairAsync(actor, Target, plan.Id, ct);
+
+        // Act
+        var prepared = await session.PrepareAsync(native.Checkpoint, ct);
+
+        // Assert
+        Assert.True(prepared);
+        Assert.Null(session.State.Block);
+        Assert.Null(recorded!.Delivery.Clearance);
+        Assert.Equal(typeof(IOException).FullName, recorded.Delivery.Notice.FailureDetail?.ExceptionType);
+        Assert.Null(recorded.Delivery.Notice.FailureDetail?.Message);
+        var cleared = await journal.ClaimAsync(Target, TimeProvider.System.GetUtcNow(), ct);
+        Assert.Equal(recorded.Delivery.Notice, cleared!.Delivery.Notice);
+        Assert.Equal(new OperationalBlockClearance(OperationalBlockClearanceReason.ApprovedResume, plan.Id),
+            cleared.Delivery.Clearance);
+    }
+
+    /// <summary>A lost projector confirmation response leaves exactly one clearance for a confirmed repair.</summary>
+    [Fact]
+    public async Task ShouldQueueOneConfirmedRepairClearanceGivenLostProjectionConfirmationResponse()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var options = new OperationalOptions
+        {
+            BlockNotificationScopes = [Target.Scope],
+            JournalRetryDelay = TimeSpan.FromMilliseconds(1)
+        };
+        var journal = new FitzOperationalStore(client, "kv://test/state/progress", options.BlockNotificationScopes);
+        var native = new NativeStore { FailHandling = true };
+        var session = new OperationalSession(journal, options, new EmptyApplicationTopology(), TimeProvider.System);
+        await session.AcquireAsync(Target, ProcessorKinds.Projector, Settings, ProjectionCheckpoint.Start, ct);
+        var events = await OperationalExecutionTests.EventsAsync();
+        var runner = new ProjectorRunner(events);
+        _ = await Record.ExceptionAsync(() => runner.RunAsync(session, Probe(native), ProjectionCheckpoint.Start, ct: ct)
+            .AsTask());
+        var recorded = await journal.ClaimAsync(Target, DateTimeOffset.UtcNow, ct);
+        Assert.True(await journal.SettleAsync(Target, recorded!, null, ct));
+        var api = new PortiaOperations(TestOperationalAuthorizer.Configuration(), journal, options,
+            new EmptyApplicationTopology(), new TestOperationalAuthorizer(), null);
+        var actor = TestOperationalAuthorizer.AdministratorActor(true);
+        var plan = await api.PreviewRepairAsync(actor, Target, ct);
+        _ = await api.ApproveRepairAsync(actor, Target, plan.Id, ct);
+        _ = await api.ExecuteRepairAsync(actor, Target, plan.Id, ct);
+        Assert.True(await session.PrepareAsync(ProjectionCheckpoint.Start, ct));
+        native.FailHandling = false;
+        native.AfterCommit = () => client.CommitAcknowledgementFailure = new IOException("confirmation response lost");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(3));
+
+        // Act
+        var checkpoint = await runner.RunAsync(session, Probe(native), ProjectionCheckpoint.Start, ct: deadline.Token);
+
+        // Assert
+        client.CommitAcknowledgementFailure = null;
+        Assert.Equal(checkpoint.Cursor.Value, session.State.Checkpoint);
+        Assert.Equal(2, native.Changes);
+        Assert.Null(session.State.Block);
+        var cleared = await journal.ClaimAsync(Target, DateTimeOffset.UtcNow, ct);
+        Assert.Equal(recorded!.Delivery.Notice, cleared!.Delivery.Notice);
+        Assert.Equal(new OperationalBlockClearance(OperationalBlockClearanceReason.ConfirmedRepair, plan.Id),
+            cleared.Delivery.Clearance);
+        Assert.True(await journal.SettleAsync(Target, cleared, null, ct));
+        Assert.Null(await journal.ClaimAsync(Target, DateTimeOffset.UtcNow, ct));
+    }
+
     /// <summary>A confirmed commit followed by cleanup failure resumes without reapplying any event.</summary>
     [Fact]
     public async Task ShouldResumeWithoutReplayGivenConfirmedProjectionAndCleanupFailure()
@@ -205,6 +293,9 @@ public sealed partial class OperationalProjectionTests
     {
         public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)
         {
+            if (store.FailHandling)
+                return ValueTask.FromResult(Result.Failure(RequestError.Validation("projection test refusal")));
+
             store.Staged++;
             return ValueTask.FromResult(Result.Success);
         }
@@ -213,6 +304,7 @@ public sealed partial class OperationalProjectionTests
     internal sealed class NativeStore : IProjectionStore
     {
         internal bool FailDispose { get; init; }
+        internal bool FailHandling { get; set; }
         internal ProjectionCommitOutcome? ReportedOutcome { get; init; }
         internal Action? AfterCommit { get; set; }
         internal ProjectionCheckpoint Checkpoint { get; private set; }

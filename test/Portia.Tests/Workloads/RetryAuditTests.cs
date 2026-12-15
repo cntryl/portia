@@ -3,6 +3,39 @@ namespace Cntryl.Portia;
 /// <summary>Exercises the hosted retry boundary when pass-scope cleanup throws.</summary>
 public sealed class RetryAuditTests
 {
+    /// <summary>Runtime failure decisions log safe provider metadata without the original exception.</summary>
+    [Fact]
+    public async Task ShouldLogSafeMetadataGivenHostedOperationalFailure()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var cause = new Cntryl.Cassie.CassieException("private-provider-message", "42P01");
+        var wrapped = new ProcessorFailureException(Target.Identity, ProjectionCheckpoint.Start,
+            ProcessorFailureStage.Handling, innerException: cause);
+        var descriptor = new AuditDescriptor(kind: ProcessorKinds.Projector,
+            run: (_, _) => ValueTask.FromException<ProjectionPassResult>(wrapped));
+        var journal = new MemoryOperationalStore();
+        var logger = new CapturingLogger<PortiaWorkloadService>();
+        await using var provider = Provider(new DisposalProbe { Fail = false }, journal);
+        using var worker = Worker(provider, descriptor, attempts: 1, logger: logger);
+
+        // Act
+        await worker.StartAsync(ct);
+        var error = await WaitForBlockedAsync(worker, journal, ct);
+        await worker.StopAsync(ct);
+
+        // Assert
+        Assert.Null(error);
+        var entry = Assert.Single(logger.Entries, e => e.EventId.Id == 2001);
+        Assert.Contains(cause.GetType().FullName!, entry.Message, StringComparison.Ordinal);
+        Assert.Contains("42P01", entry.Message, StringComparison.Ordinal);
+        Assert.All(logger.Entries, e =>
+        {
+            Assert.Null(e.Exception);
+            Assert.DoesNotContain("private-provider-message", e.Message, StringComparison.Ordinal);
+        });
+    }
+
     /// <summary>Permanent failures stop immediately without operations and durably block with operations.</summary>
     /// <param name="reactor">Whether the hosted processor is a reactor instead of a projector.</param>
     /// <param name="operations">Whether durable operations are enabled.</param>
@@ -282,7 +315,12 @@ public sealed class RetryAuditTests
         return services.BuildServiceProvider();
     }
 
-    static PortiaWorkloadService Worker(ServiceProvider provider, AuditDescriptor descriptor, int attempts)
+    static PortiaWorkloadService Worker(
+        ServiceProvider provider,
+        AuditDescriptor descriptor,
+        int attempts,
+        CapturingLogger<PortiaWorkloadService>? logger = null
+    )
     {
         var registration = new WorkloadRegistration(descriptor, "audit", WorkloadScope.Global, options =>
         {
@@ -292,6 +330,7 @@ public sealed class RetryAuditTests
         });
         return new PortiaWorkloadService(provider.GetRequiredService<IServiceScopeFactory>(), [registration],
             provider.GetRequiredService<IServiceProviderIsService>(), [new WorkloadLifecycleCoordinator()],
+            logger: logger,
             operationalStore: provider.GetService<IOperationalStore>(),
             operationalOptions: provider.GetService<OperationalOptions>(),
             topology: provider.GetService<IApplicationTopology>());

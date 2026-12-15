@@ -1,3 +1,5 @@
+using System.Linq;
+
 using System.Text;
 
 namespace Cntryl.Portia;
@@ -22,6 +24,8 @@ public sealed class FakeKvClient : IKvClient
     public CancellationTokenSource? CancelDuringGet { get; set; }
 
     public Exception? CommitFailure { get; set; }
+
+    public Exception? CommitAcknowledgementFailure { get; set; }
 
     public Exception? RollbackFailure { get; set; }
 
@@ -88,7 +92,7 @@ public sealed class FakeKvClient : IKvClient
 public sealed class FakeKvTransaction(FakeKvClient client, string route, KvMode mode)
     : IKvTransaction
 {
-    readonly Dictionary<string, byte[]> _staged = [with(StringComparer.Ordinal)];
+    readonly Dictionary<string, byte[]?> _staged = [with(StringComparer.Ordinal)];
 
     public string Route => route;
 
@@ -111,7 +115,7 @@ public sealed class FakeKvTransaction(FakeKvClient client, string route, KvMode 
         ct.ThrowIfCancellationRequested();
         var name = Encoding.UTF8.GetString(key.Span);
         return Task.FromResult<KvGetResult>(_staged.TryGetValue(name, out var staged)
-            ? new KvFound(staged)
+            ? staged is null ? KvNotFound.Instance : new KvFound(staged)
             : client.Committed.TryGetValue(name, out var committed)
                 ? new KvFound(committed)
                 : KvNotFound.Instance);
@@ -133,7 +137,7 @@ public sealed class FakeKvTransaction(FakeKvClient client, string route, KvMode 
 
     public Task DeleteAsync(ReadOnlyMemory<byte> key, CancellationToken ct = default)
     {
-        _ = _staged.Remove(Encoding.UTF8.GetString(key.Span));
+        _staged[Encoding.UTF8.GetString(key.Span)] = null;
         return Task.CompletedTask;
     }
 
@@ -143,8 +147,24 @@ public sealed class FakeKvTransaction(FakeKvClient client, string route, KvMode 
         CancellationToken ct = default
     ) => throw new NotSupportedException();
 
-    public Task<KvScanResult> ScanAsync(KvScanQuery query, CancellationToken ct = default) =>
-        throw new NotSupportedException();
+    public Task<KvScanResult> ScanAsync(KvScanQuery query, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var start = query.StartKey is { } first ? Encoding.UTF8.GetString(first.Span) : null;
+        var end = query.EndKey is { } last ? Encoding.UTF8.GetString(last.Span) : null;
+        var keys = client.Committed.Keys.Union(_staged.Keys, StringComparer.Ordinal)
+            .Where(key => (start is null || StringComparer.Ordinal.Compare(key, start) >= (query.StartExclusive ? 1 : 0))
+                          && (end is null || StringComparer.Ordinal.Compare(key, end) < 0))
+            .Order(StringComparer.Ordinal);
+
+        var pairs = (query.Reverse ? keys.Reverse() : keys).Select(key =>
+            (Key: key, Value: _staged.GetValueOrDefault(key, client.Committed.GetValueOrDefault(key))))
+            .Where(pair => pair.Value is not null)
+            .Select(pair => new KvPair(Encoding.UTF8.GetBytes(pair.Key), pair.Value!))
+            .ToArray();
+        var limit = query.Limit is { } size ? (int)Math.Min(size, int.MaxValue) : pairs.Length;
+        return Task.FromResult(new KvScanResult(pairs.Take(limit).ToArray(), pairs.Length > limit));
+    }
 
     public Task CommitAsync(KvDurability durability, CancellationToken ct = default)
     {
@@ -159,10 +179,15 @@ public sealed class FakeKvTransaction(FakeKvClient client, string route, KvMode 
 
 
         foreach (var (key, value) in _staged)
-            client.Committed[key] = value;
+        {
+            if (value is null)
+                _ = client.Committed.Remove(key);
+            else
+                client.Committed[key] = value;
+        }
 
         _staged.Clear();
-        return Task.CompletedTask;
+        return client.CommitAcknowledgementFailure is { } lost ? Task.FromException(lost) : Task.CompletedTask;
     }
 
     public Task RollbackAsync(CancellationToken ct = default)

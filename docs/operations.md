@@ -65,8 +65,9 @@ Opaque checkpoints must be supplied and compared unchanged.
    Manual dispatch, overrides, and opaque application dependencies have unknown coverage.
 2. Trace a recorded attempt. Its source references, actual generated invocations, local request
    identities, execution IDs, result classifications, and available committed event references are
-   processing evidence. Traces exclude business payloads, claims, credentials, exception messages,
-   and stack traces. Additional trace detail is bounded and reports truncation. Remote effects and
+   processing evidence. Trace entries contain metadata only. The attempt's optional failure detail
+   carries the underlying exception type and a validated provider code such as a five-character SQLSTATE.
+   Additional trace detail is bounded and reports truncation. Remote effects and
    dependencies outside the observed execution remain unknown.
 3. Preview an immutable repair plan. Preview invokes no application handler. The plan binds the
    failed attempt and failure revision, ordered source set, exact checkpoint, processing settings,
@@ -108,8 +109,8 @@ atomically. A lost acknowledgement is resolved from that receipt before any repl
 transaction remains open during application handlers.
 
 Projectors commit data and checkpoints in their repository's native transaction. Operational
-confirmation follows disposal of that transaction. After confirmation loss the worker reloads native
-progress; it never rewinds progress to satisfy an old repair plan. Unresolved historical evidence is
+confirmation follows disposal of that transaction. A retry can settle a lost acknowledgement from
+the matching confirmation receipt. After confirmation loss the worker reloads native progress; it never rewinds progress to satisfy an old repair plan. Unresolved historical evidence is
 indeterminate. A confirmed commit followed by cleanup failure permits resume without reapplying the
 committed unit.
 
@@ -117,6 +118,55 @@ Completed records default to thirty-day retention, configurable through `Operati
 Unresolved failures and active repairs remain retained. Inspection exposes the retained-history
 boundary. Running counts describe durable attempt records; they do not independently prove that an
 owner process is still alive. Source payloads remain in the application event store.
+
+## Block notifications and safe failure detail
+
+Register one scoped `IOperationalBlockObserver` and opt in to each exact scope. The following
+configuration enables delivery for global workloads and the tenant named `north`.
+
+```csharp
+services.AddScoped<IOperationalBlockObserver, IncidentObserver>();
+services.AddPortia()
+    .AddFitz(configuration.GetSection("Fitz"), fitz =>
+        fitz.UseOperations("kv://application/portia/checkpoints", options =>
+            options.BlockNotificationScopes =
+            [
+                OperationalScope.Global,
+                OperationalScope.ForTenant(new TenantId("north"))
+            ]));
+```
+
+Upgrade all writers for a journal before enabling notifications. Configure the same scopes on all
+replicas writing that journal and keep each scope enabled until its pending deliveries have drained.
+When a scope is enabled, Portia backfills active blocks. A record or clearance commits synchronously
+with its journal transition. A reactor's confirmed clearance shares its checkpoint transaction.
+For projectors the operational confirmation follows the native repository commit. The caller can
+inspect the committed journal and authorized health while the observer is offline. Health reports
+unacknowledged deliveries, deliveries retrying after callback failure, and the oldest pending
+lifecycle timestamp for the exact scope.
+
+Portia creates a fresh dependency-injection scope for each callback. Deliveries are ordered within a
+target and can lag the workload. A callback failure delays that target's head with bounded backoff
+while other targets keep dispatching. The unacknowledged delivery survives process restart and
+attempt-history pruning. A callback may run again if an external effect succeeded before Portia
+acknowledged it. Honor the callback cancellation token and make external effects idempotent using
+`notice.DeliveryId(OperationalBlockEvent.Recorded)` or
+`notice.DeliveryId(OperationalBlockEvent.Cleared)`, respectively.
+
+For incident tickets, correlate both events by target, attempt ID, and failure revision. Reuse that
+correlation when opening or updating the ticket after replay, and use the clearance reason and repair
+plan ID to record the operational resolution. A replacement first clears the old ticket's block and
+then records the new block with its own identity. A clearance also occurs for an approved resume or
+interrupted repair scheduled for replay. Reconcile business completion using authoritative application
+outcomes.
+
+Authorized inspection and causality traces expose safe failure detail when the attempt recorded it.
+By default the diagnostic contains the exception type and validated provider code, with an empty
+message field. Workload failure decision logs carry the same type and code. Hosts may register a
+thread-safe singleton `IOperationalFailureRedactor` to supply an approved message. Portia truncates
+it to 1 KiB UTF-8 without splitting a Unicode code point. If the redactor throws, the original failure is recorded
+with an empty message. The diagnostic stores no stack trace or raw exception, and the structured
+workload failure log excludes the diagnostic message.
 
 ## Administrative MCP isolation
 

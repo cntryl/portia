@@ -92,7 +92,7 @@ sealed class WorkloadPass(
                 if (failure is OperationCanceledException && ct.IsCancellationRequested)
                 {
                     PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Cleanup,
-                        disposalFailure, logger);
+                        logger: logger);
                 }
 
                 return result;
