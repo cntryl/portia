@@ -31,23 +31,8 @@ static partial class SdkBuildCampaign
         packageDirectory = Path.GetFullPath(packageDirectory);
         directory = Path.GetFullPath(directory);
 
-        if (string.IsNullOrWhiteSpace(version))
-            throw new ArgumentException("Specify the exact packed Portia version with --package-version.", nameof(version));
-
-        if (File.Exists(directory) || Directory.Exists(directory))
-            throw new ArgumentException("The SDK build campaign requires a new output directory.", nameof(directory));
-
-        var fixture = SdkBuildFixture.Create(Path.Combine(directory, "solution"), profile, version);
-        File.Copy(Path.Combine(root, "global.json"), Path.Combine(fixture.Directory, "global.json"));
-        var config = WriteNuGetConfig(root, packageDirectory, fixture.Directory);
-        var sdk = (await CompilerProcess.RunAsync("dotnet", ["--version"], fixture.Directory, ct).ConfigureAwait(false)).Trim();
-        var sdkInfo = await CompilerProcess.RunAsync("dotnet", ["--info"], fixture.Directory, ct).ConfigureAwait(false);
-        await File.WriteAllTextAsync(Path.Combine(directory, "sdk.txt"), sdkInfo, ct).ConfigureAwait(false);
-        _ = await RunLoggedAsync(directory, fixture.Directory, "restore",
-            ["restore", fixture.Solution, "--configfile", config, "--packages", Path.Combine(directory, "packages"),
-                "--use-lock-file", "--disable-build-servers", "--nologo", "-warnaserror"], ct).ConfigureAwait(false);
-        var packages = PackageIdentities(fixture, packageDirectory, version);
-        await VerifyOwnershipAsync(fixture, directory, ct).ConfigureAwait(false);
+        var prepared = await PrepareAsync(root, packageDirectory, version, directory, profile, ct).ConfigureAwait(false);
+        var fixture = prepared.Fixture;
         var runs = new List<SdkBuildSample>();
 
         for (var sample = 1; sample <= samples; sample++)
@@ -55,25 +40,7 @@ static partial class SdkBuildCampaign
             File.WriteAllText(fixture.EditPath, fixture.OriginalSource);
             CleanOutputs(fixture);
             var clean = await BuildAsync(fixture, directory, sample, "clean", ct).ConfigureAwait(false);
-            var cleanAssembly = CompilerHost.FileHash(fixture.EditAssembly);
-            var unchanged = await BuildAsync(fixture, directory, sample, "unchanged", ct).ConfigureAwait(false);
-            File.WriteAllText(fixture.EditPath, fixture.EditedSource);
-            var edited = await BuildAsync(fixture, directory, sample, "body-edit", ct).ConfigureAwait(false);
-
-            if (clean.CompilerCalls != fixture.Projects.Length || unchanged.CompilerCalls != 0 || edited.CompilerCalls < 1
-                || CompilerHost.FileHash(fixture.EditAssembly) == cleanAssembly)
-            {
-                throw new InvalidOperationException(
-                    $"Expected {fixture.Projects.Length} clean Csc calls, zero unchanged calls, and a compiled handler edit. "
-                    + $"Observed {clean.CompilerCalls}, {unchanged.CompilerCalls}, and {edited.CompilerCalls} calls.");
-            }
-
-            if (fixture.ExpectGeneratedSources && clean.GeneratedFiles == 0
-                || clean.GeneratedHash != unchanged.GeneratedHash || clean.GeneratedHash != edited.GeneratedHash)
-            {
-                throw new InvalidOperationException("The SDK generated sources changed after an unchanged or body-only build.");
-            }
-
+            var (unchanged, edited) = await VerifyIncrementalBuildsAsync(prepared, clean, ct).ConfigureAwait(false);
             runs.AddRange([clean, unchanged, edited]);
             Console.WriteLine(FormattableString.Invariant(
                 $"SDK sample {sample}: clean {clean.Milliseconds:F0} ms, unchanged {unchanged.Milliseconds:F0} ms, body edit {edited.Milliseconds:F0} ms"));
@@ -89,9 +56,9 @@ static partial class SdkBuildCampaign
             SourceFiles = Directory.EnumerateFiles(fixture.Directory, "*.cs", SearchOption.AllDirectories)
                 .Count(path => !Path.GetRelativePath(fixture.Directory, path).Split(Path.DirectorySeparatorChar).Contains("obj")),
             EditedFile = Path.GetRelativePath(fixture.Directory, fixture.EditPath),
-            Sdk = sdk,
+            prepared.Sdk,
             PortiaVersion = version,
-            Packages = packages,
+            prepared.Packages,
             Settings = BuildSettings,
             Samples = runs,
             CompilerTimings = reportCompilerTimings ? "compiler-timings.txt" : null
@@ -117,6 +84,68 @@ static partial class SdkBuildCampaign
         var path = Path.Combine(directory, "sdk-build.json");
         await File.WriteAllTextAsync(path, JsonSerializer.Serialize(report, ReportJson), ct).ConfigureAwait(false);
         return path;
+    }
+
+    static async Task<PreparedSdkBuild> PrepareAsync(
+        string root,
+        string packageDirectory,
+        string version,
+        string directory,
+        SdkFixtureProfile profile,
+        CancellationToken ct
+    )
+    {
+        if (string.IsNullOrWhiteSpace(version))
+            throw new ArgumentException("Specify an exact packed Portia version.", nameof(version));
+
+        CheckNewDirectory(directory);
+        var fixture = SdkBuildFixture.Create(Path.Combine(directory, "solution"), profile, version);
+        File.Copy(Path.Combine(root, "global.json"), Path.Combine(fixture.Directory, "global.json"));
+        var config = WriteNuGetConfig(root, packageDirectory, fixture.Directory);
+        var sdk = (await CompilerProcess.RunAsync("dotnet", ["--version"], fixture.Directory, ct).ConfigureAwait(false)).Trim();
+        var sdkInfo = await CompilerProcess.RunAsync("dotnet", ["--info"], fixture.Directory, ct).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(directory, "sdk.txt"), sdkInfo, ct).ConfigureAwait(false);
+        _ = await RunLoggedAsync(directory, fixture.Directory, "restore",
+            ["restore", fixture.Solution, "--configfile", config, "--packages", Path.Combine(directory, "packages"),
+                "--use-lock-file", "--disable-build-servers", "--nologo", "-warnaserror"], ct).ConfigureAwait(false);
+        var packages = PackageIdentities(fixture, packageDirectory, version);
+        await VerifyOwnershipAsync(fixture, directory, ct).ConfigureAwait(false);
+        return new PreparedSdkBuild(fixture, directory, sdk, packages);
+    }
+
+    static void CheckNewDirectory(string directory)
+    {
+        if (File.Exists(directory) || Directory.Exists(directory))
+            throw new ArgumentException("The SDK build campaign requires a new output directory.", nameof(directory));
+    }
+
+    static async Task<(SdkBuildSample Unchanged, SdkBuildSample Edited)> VerifyIncrementalBuildsAsync(
+        PreparedSdkBuild prepared,
+        SdkBuildSample clean,
+        CancellationToken ct
+    )
+    {
+        var fixture = prepared.Fixture;
+        var cleanAssembly = CompilerHost.FileHash(fixture.EditAssembly);
+        var unchanged = await BuildAsync(fixture, prepared.Directory, clean.Sample, "unchanged", ct).ConfigureAwait(false);
+        File.WriteAllText(fixture.EditPath, fixture.EditedSource);
+        var edited = await BuildAsync(fixture, prepared.Directory, clean.Sample, "body-edit", ct).ConfigureAwait(false);
+
+        if (clean.CompilerCalls != fixture.Projects.Length || unchanged.CompilerCalls != 0 || edited.CompilerCalls < 1
+            || CompilerHost.FileHash(fixture.EditAssembly) == cleanAssembly)
+        {
+            throw new InvalidOperationException(
+                $"Expected {fixture.Projects.Length} clean Csc calls, zero unchanged calls, and a compiled handler edit. "
+                + $"Observed {clean.CompilerCalls}, {unchanged.CompilerCalls}, and {edited.CompilerCalls} calls.");
+        }
+
+        if (fixture.ExpectGeneratedSources && clean.GeneratedFiles == 0
+            || clean.GeneratedHash != unchanged.GeneratedHash || clean.GeneratedHash != edited.GeneratedHash)
+        {
+            throw new InvalidOperationException("The SDK generated sources changed after an unchanged or body-only build.");
+        }
+
+        return (unchanged, edited);
     }
 
     static async Task VerifyOwnershipAsync(SdkBuildFixture fixture, string directory, CancellationToken ct)
@@ -209,9 +238,16 @@ static partial class SdkBuildCampaign
     {
         var name = FormattableString.Invariant($"{sample:D2}-{condition}");
         var binlog = name + ".binlog";
-        var (milliseconds, log) = await RunLoggedAsync(directory, fixture.Directory, name,
-            ["build", fixture.Solution, .. BuildSettings, "--verbosity", "minimal", "-bl:" + Path.Combine(directory, binlog)],
+        var (milliseconds, log) = await RunLoggedAsync(directory, fixture.Directory, name, BuildArguments(fixture, directory, binlog),
             ct).ConfigureAwait(false);
+        return ReadSample(fixture, sample, condition, binlog, milliseconds, log);
+    }
+
+    static string[] BuildArguments(SdkBuildFixture fixture, string directory, string binlog) =>
+        ["build", fixture.Solution, .. BuildSettings, "--verbosity", "minimal", "-bl:" + Path.Combine(directory, binlog)];
+
+    static SdkBuildSample ReadSample(SdkBuildFixture fixture, int sample, string condition, string binlog, double milliseconds, string log)
+    {
         var compiler = CscCalls().Match(log);
         var calls = compiler.Success ? int.Parse(compiler.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
         var generated = fixture.Projects.SelectMany(project =>
@@ -263,6 +299,7 @@ static partial class SdkBuildCampaign
     [GeneratedRegex(@"PortiaOwnershipProbe\.cs\([^\r\n]*\): warning PORTIA204:", RegexOptions.CultureInvariant)]
     private static partial Regex OwnershipProbeWarning();
 
+    sealed record PreparedSdkBuild(SdkBuildFixture Fixture, string Directory, string Sdk, SdkPackage[] Packages);
     sealed record SdkPackage(string Identity, string Sha512);
     sealed record SdkBuildSample(int Sample, string Condition, double Milliseconds, int CompilerCalls, int GeneratedFiles,
         string GeneratedHash, string Binlog);

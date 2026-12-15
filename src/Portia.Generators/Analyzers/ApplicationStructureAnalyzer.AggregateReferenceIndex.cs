@@ -7,8 +7,11 @@ namespace Cntryl.Portia;
 
 public sealed partial class ApplicationStructureAnalyzer
 {
+#pragma warning disable CA1001 // Uses only synchronous Wait and Release, which do not allocate a wait handle.
     sealed class AggregateReferenceIndex(Compilation compilation, ApplicationProject project)
+#pragma warning restore CA1001
     {
+        readonly SemaphoreSlim _catalogBuilder = new(1, 1);
         Dictionary<string, Feature>? _catalog;
 
         public bool Contains(string feature, INamedTypeSymbol target, SemanticModel model, CancellationToken ct)
@@ -21,24 +24,37 @@ public sealed partial class ApplicationStructureAnalyzer
 
         Dictionary<string, Feature> PublishCatalog(CancellationToken ct)
         {
-            var catalog = new Dictionary<string, Feature>(StringComparer.Ordinal);
+            _catalogBuilder.Wait(ct);
 
-            foreach (var tree in compilation.SyntaxTrees)
+            try
             {
+                if (_catalog is { } completed)
+                    return completed;
+
+                var catalog = new Dictionary<string, Feature>(StringComparer.Ordinal);
+
+                foreach (var tree in compilation.SyntaxTrees)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var path = project.RelativePath(tree);
+
+                    if (ApplicationProject.FeatureRole(path) != "Aggregates")
+                        continue;
+
+                    if (!catalog.TryGetValue(path[1], out var feature))
+                        catalog.Add(path[1], feature = new Feature());
+
+                    feature.Files.Add(tree, path.Length >= 5 && path[3] == "Entities");
+                }
+
                 ct.ThrowIfCancellationRequested();
-                var path = project.RelativePath(tree);
-
-                if (ApplicationProject.FeatureRole(path) != "Aggregates")
-                    continue;
-
-                if (!catalog.TryGetValue(path[1], out var feature))
-                    catalog.Add(path[1], feature = new Feature());
-
-                feature.Files.Add(tree, path.Length >= 5 && path[3] == "Entities");
+                Volatile.Write(ref _catalog, catalog);
+                return catalog;
             }
-
-            ct.ThrowIfCancellationRequested();
-            return Interlocked.CompareExchange(ref _catalog, catalog, null) ?? catalog;
+            finally
+            {
+                _catalogBuilder.Release();
+            }
         }
 
 #pragma warning disable CA1001 // Uses only synchronous Wait and Release, which do not allocate a wait handle.
@@ -161,12 +177,7 @@ public sealed partial class ApplicationStructureAnalyzer
                         if (name == firstStaticValue || otherStaticValues?.Contains(name) == true)
                             continue;
 
-                        var receiver = Bind(qualifier, model);
-                        var member = Bind(access.Name, model);
-
-                        if (receiver is INamedTypeSymbol { IsStatic: true }
-                            && member is IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true }
-                            && SymbolEqualityComparer.Default.Equals(receiver, member.ContainingType))
+                        if (BindStaticValue(qualifier, access.Name, model))
                         {
                             if (firstStaticValue is null)
                                 firstStaticValue = name;
@@ -176,11 +187,45 @@ public sealed partial class ApplicationStructureAnalyzer
                     }
                 }
 
+                bool BindStaticValue(IdentifierNameSyntax qualifier, SimpleNameSyntax memberName, SemanticModel model)
+                {
+                    // Lookup can prove that both names reach the same type without binding the entire expression.
+                    // Aliases, shadowed names and values without a public declaration use ordinary symbol binding.
+                    var qualifiers = model.LookupSymbols(qualifier.SpanStart, name: qualifier.Identifier.ValueText);
+
+                    if (qualifiers.Length == 1 && qualifiers[0] is INamedTypeSymbol
+                        { TypeKind: TypeKind.Class, IsStatic: true, IsGenericType: false } type
+                        && type.Name == qualifier.Identifier.ValueText)
+                    {
+                        var members = type.GetMembers(memberName.Identifier.ValueText);
+
+                        if (members.Length == 1 && members[0] is { DeclaredAccessibility: Accessibility.Public } value
+                            && value is IFieldSymbol { IsStatic: true }
+                                or IPropertySymbol { IsStatic: true, GetMethod.DeclaredAccessibility: Accessibility.Public })
+                        {
+                            Track(type);
+                            return true;
+                        }
+                    }
+
+                    var receiver = Bind(qualifier, model);
+                    var member = Bind(memberName, model);
+                    return receiver is INamedTypeSymbol { IsStatic: true }
+                           && member is IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true }
+                           && SymbolEqualityComparer.Default.Equals(receiver, member.ContainingType);
+                }
+
                 ISymbol? Bind(SimpleNameSyntax node, SemanticModel model)
                 {
                     ct.ThrowIfCancellationRequested();
                     // Symbol info resolves an alias to its target. Alias info also handles uses in incomplete code.
                     var referenced = model.GetSymbolInfo(node, ct).Symbol ?? model.GetAliasInfo(node, ct)?.Target;
+                    Track(referenced);
+                    return referenced;
+                }
+
+                void Track(ISymbol? referenced)
+                {
                     var target = referenced as INamedTypeSymbol ?? referenced?.ContainingType;
 
                     while (target?.ContainingType is { } outer)
@@ -200,8 +245,6 @@ public sealed partial class ApplicationStructureAnalyzer
                             Visit(target, declarations);
                         }
                     }
-
-                    return referenced;
                 }
 
                 void Visit(INamedTypeSymbol type, ImmutableArray<SyntaxReference> declarations)

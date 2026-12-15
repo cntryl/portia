@@ -63,6 +63,31 @@ log. `--report-compiler-timings true` runs a separate clean build with `ReportAn
 and saves analyzer and generator elapsed times. Roslyn sums concurrent callback time, which can
 include waits. Use sampled threads and the managed worker CPU counter when attributing analyzer work.
 
+Use `sdk-qualify` to reproduce the original #504 dense clean-build target on a dedicated Linux Arm64
+VM. Supply a writable, delegated cgroup v2 parent from the VM hierarchy with the CPU
+controller enabled, no CPU quota on its ancestors, and `cgroup.kill` available. Each
+clean build gets its own child cgroup so CPU accounting includes compiler subprocesses
+after they exit. Run the benchmark controller in a sibling child of the delegated
+parent and give it permission to migrate workers between the children.
+
+```sh
+PORTIA_COMPILER_HOST_POLICY=linux-arm64-vm \
+  dotnet bench/Portia.Compiler.Benchmarks/bin/Release/net11.0/Portia.Compiler.Benchmarks.dll sdk-qualify \
+  --baseline-packages artifacts/compiler/original-pack \
+  --candidate-packages artifacts/compiler/candidate-pack --package-version 0.24.3 \
+  --cgroup /sys/fs/cgroup/portia-benchmark --pairs 10 --seconds 1800 \
+  --output artifacts/compiler/sdk-qualification
+```
+
+The candidate feed uses the same package versions as the original feed and substitutes only
+`analyzers/dotnet/cs/Portia.Generators.dll` inside the analyzer archive. The command verifies
+package identity, the ownership probe, and incremental output on both sides before timing.
+It measures A/A first, then alternates A/B order across clean builds on the same host.
+Exit 0 means the paired confidence interval establishes at least 15% lower median clean-build
+wall time. Exit 2 means the timing gate was inconclusive or missed its target. Exit 1
+means collection, host acceptance, or verification failed. Retain the JSON summary,
+JSONL observations, build logs and binlogs together.
+
 Three analyzer cases exercise allocation growth. Use the existing `compare` command with
 `analyzers/ComponentPracticeAnalyzer/reactors` to measure 50, 200,
 500, or 1,000 unrelated reactors plus two more reactors for the same event.
@@ -182,6 +207,29 @@ pairs are explicitly insufficient. Process lifetime includes verification and se
 operation latency. Per-sample latency, CPU, process allocation and GC counts have their own fields.
 A complete diagnostic comparison exits 0 even when a metric reports regression or inconclusive;
 that exit code confirms collection and verification, not performance acceptance.
+
+To reproduce the original controlled measurements for [#504](https://github.com/cntryl/portia/issues/504),
+compare with `e115b041` (0.24.3) and use `c7cf997c` (0.24.5) for component regression checks. Use the same harness,
+reference manifest and SDK for both. Calibrate each Standard case on the measurement host first.
+Run ten A/B process pairs with twenty operations per worker. Use `ownership-wide` for dense
+structure CPU and `ownership-hot` to check contention when the helpers share one feature. Run
+`applications/{all,analyzer,compiler}/{body,helper}` and the active and irrelevant cases for all
+seven diagnostic analyzers and both suppressors. Use the per-component intervals and margins
+for regression decisions. Run the 1,000-edit retention probe for the candidate and compiler control.
+
+The managed summary's `analyzerTargetRatios` use a candidate-to-baseline ratio and a 95% interval
+resampled by process pair. The dense median CPU and helper analyzer P95 targets are 0.50 and 0.75.
+Check the complete Standard body-edit P95 against 100 ms. If the matched compiler and generator
+control exceeds 100 ms, check the analyzer-phase P95 against 20 ms and use the complete body-edit
+ratio to confirm improvement. These measurements require a matching accepted calibration.
+
+The accepted local #504 release check uses the packed Accounts solution. It requires at least 5%
+lower clean-build wall time and 10% lower wall time after a Core body edit, measured as the median
+of paired changes. The median paired build-tree CPU increase may be at most 5% for either workload. Keep the Accounts
+sources, SDK, runtime packages, and build settings fixed. Swap only `Portia.Generators.dll` between
+the original 0.24.3 analyzer and the candidate, and require the same diagnostics and generated
+sources. The local decision accepts five balanced pairs without mandatory host calibration or
+confidence intervals. The dense and Standard cases remain available for performance diagnosis.
 
 Capture the real Accounts compiler inputs once, then reuse that immutable snapshot for both revisions:
 

@@ -872,6 +872,54 @@ public sealed class ApplicationStructureAnalyzerTests
     }
 
     [Fact]
+    public async Task ShouldResolveActualQualifiersGivenRepeatedValuesWithShadowingAndIncompleteCode()
+    {
+        // Arrange
+        const string directory = "/workspace/Shop.Core";
+        const string scope = "namespace Shop.Core.Features.Orders.Aggregates;";
+        const string aggregate = """
+            using Cntryl.Portia;
+            using Alias = Shop.Core.Features.Orders.Aggregates.AliasedRule;
+            namespace Shop.Core.Features.Orders.Aggregates;
+            public sealed class Order(Uuid id) : Aggregate(id, new EventStreamAddress("shop", "orders", id.ToString()))
+            {
+                public int Direct => DirectRule.Value + DirectRule.Value;
+                public int Total()
+                {
+                    var Price = new ValueHolder();
+                    return Price.Value + Price.Value + Alias.Value + Incomplete.Missing;
+                }
+                public int BeforeDeclaration()
+                {
+                    int total = FuturePrice.Value + FuturePrice.Value;
+                    var FuturePrice = new ValueHolder();
+                    return total;
+                }
+                sealed class ValueHolder { public int Value => 1; }
+            }
+            """;
+        var compilation = ApplicationAnalyzerCompilation.Create("Shop.Core",
+        [
+            ("Features/Orders/Aggregates/Order.cs", aggregate),
+            ("Features/Orders/Aggregates/Price.cs", scope + " internal static class Price { public static int Value => 2; }"),
+            ("Features/Orders/Aggregates/FuturePrice.cs", scope + " internal static class FuturePrice { public static int Value => 2; }"),
+            ("Features/Orders/Aggregates/DirectRule.cs", scope + " internal static class DirectRule { public static int Value => 3; }"),
+            ("Features/Orders/Aggregates/AliasedRule.cs", scope + " internal static class AliasedRule { public static int Value => 4; }"),
+            ("Features/Orders/Aggregates/Incomplete.cs", scope + " internal static class Incomplete;")
+        ], directory);
+        var driver = compilation.WithAnalyzers([new ApplicationStructureAnalyzer()],
+            ApplicationAnalyzerCompilation.Options("Shop.Core", directory));
+
+        // Act
+        var diagnostics = await driver.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.All(diagnostics, diagnostic => Assert.Equal("PORTIA204", diagnostic.Id));
+        Assert.Equal(["FuturePrice.cs", "Price.cs"], diagnostics.Select(diagnostic =>
+            Path.GetFileName(diagnostic.Location.SourceTree!.FilePath)).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public async Task ShouldRefreshOwnershipGivenAnEditedPartialHelper()
     {
         // Arrange

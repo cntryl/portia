@@ -52,11 +52,24 @@ sealed partial class BenchmarkCase
                 throw new InvalidOperationException("Cross-project edit did not invalidate generated output.");
             }
 
-            return Snapshot(sources, diagnostics.Length,
+            return ApplicationSnapshot(sources, diagnostics, allDiagnostics,
                 "valid Common/Core/Api/Worker graph; compilation references; STJ enabled; "
                 + (spec.Operation is "full" or "analyze" ? "whole-graph diagnostics" : "changed-document syntax/semantic diagnostics")
                 + "; full diagnostics and consumer emit verified outside timer; " + spec.Component + "/" + spec.Operation);
         });
+    }
+
+    internal static Evidence ApplicationSnapshot(
+        IReadOnlyDictionary<string, string> sources,
+        Diagnostic[] diagnostics,
+        Diagnostic[] allDiagnostics,
+        string detail
+    )
+    {
+        var evidence = Snapshot(sources, diagnostics.Length, detail);
+        var requestDiagnostics = CompilerHost.Hash(string.Join("\n", DiagnosticKeys(diagnostics)));
+        var graphDiagnostics = CompilerHost.Hash(string.Join("\n", DiagnosticKeys(allDiagnostics)));
+        return evidence with { OutputHash = CompilerHost.Hash(evidence.OutputHash + requestDiagnostics + graphDiagnostics) };
     }
 
     internal static async Task<Diagnostic[]> AnalyzeDocumentAsync(

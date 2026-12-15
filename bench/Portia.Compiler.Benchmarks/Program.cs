@@ -18,11 +18,31 @@ static class Program
             if (args.Length == 0 || args[0] is "help" or "--help")
             {
                 Console.WriteLine(
-                    "list | host | references | capture-accounts | verify | run | compare | calibrate | first-load | retention | cancellation | sdk-build; options: --corpus core|accounts --case ID[,ID]|all --size minimal|small|standard|large|captured (SDK builds also support sparse|dense) --output PATH --pairs N --samples N --warmup N --seconds N --baseline DLL --candidate DLL --root PATH --edits N --component all|compiler --delay-ms N --packages PATH --package-version VERSION --report-compiler-timings true|false");
+                    "list | host | references | capture-accounts | verify | run | compare | calibrate | first-load | retention | cancellation | sdk-build | sdk-qualify; options: --corpus core|accounts --case ID[,ID]|all --size minimal|small|standard|large|captured (SDK builds also support sparse|dense) --output PATH --pairs N --samples N --warmup N --seconds N --baseline DLL --candidate DLL --root PATH --edits N --component all|compiler --delay-ms N --packages PATH --package-version VERSION --report-compiler-timings true|false; sdk-qualify also requires --baseline-packages PATH --candidate-packages PATH --cgroup PATH");
+                return 0;
+            }
+
+            if (args[0] == SdkBuildCgroup.WorkerOption)
+            {
+                if (args.Length < 3)
+                    throw new ArgumentException("The SDK build worker requires its cgroup and build command.", nameof(args));
+
+                await SdkBuildCgroup.RunWorkerAsync(args[1], args[2..], cancellation.Token).ConfigureAwait(false);
                 return 0;
             }
 
             var options = Parse(args.Skip(1).ToArray());
+
+            if (args[0] == "sdk-qualify")
+            {
+                var result = await SdkBuildCampaign.QualifyAsync(Get(options, "root", "."), Required(options, "baseline-packages"),
+                    Required(options, "candidate-packages"), Required(options, "package-version"),
+                    Required(options, "cgroup"), Get(options, "output", "artifacts/compiler/sdk-qualification"),
+                    Number(options, "pairs", 10, 10, 100), TimeSpan.FromSeconds(Number(options, "seconds", 1800, 1, 86400)),
+                    cancellation.Token).ConfigureAwait(false);
+                Console.WriteLine(result.Path);
+                return result.Code;
+            }
 
             if (args[0] == "sdk-build")
             {
@@ -151,7 +171,8 @@ static class Program
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         var allowed =
             new HashSet<string>(
-                ["case", "size", "output", "pairs", "samples", "warmup", "seconds", "baseline", "candidate", "root", "corpus", "edits", "delay-ms", "completion-ack", "packages", "package-version", "report-compiler-timings", "component"],
+                ["case", "size", "output", "pairs", "samples", "warmup", "seconds", "baseline", "candidate", "root", "corpus", "edits", "delay-ms", "completion-ack", "packages", "package-version", "report-compiler-timings", "component",
+                    "baseline-packages", "candidate-packages", "cgroup"],
                 StringComparer.Ordinal);
 
         for (var i = 0; i < args.Length; i += 2)
@@ -170,6 +191,11 @@ static class Program
 
     static string Get(IReadOnlyDictionary<string, string> options, string key, string fallback) =>
         options.TryGetValue(key, out var value) ? value : fallback;
+
+    static string Required(Dictionary<string, string> options, string key) =>
+        options.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
+            ? value
+            : throw new ArgumentException("Specify --" + key + ".", nameof(key));
 
     static int Number(IReadOnlyDictionary<string, string> options, string key, int fallback, int min, int max)
     {
