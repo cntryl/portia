@@ -6,6 +6,17 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+## 0.24.6
+
+- Opt in to durable operational block and clearance notifications for exact scopes.
+  Fitz commits notices with the journal and retries unacknowledged callbacks in target order.
+  Authorized inspection exposes notification health and safe failure details.
+  [Processor operations](docs/operations.md#block-notifications-and-safe-failure-detail)
+- Retry confirmed Cassie schema statement conflicts after rollback while preparing projections.
+  [Versioned rebuilds](docs/projection-rebuild-design.md)
+- Reduce repeated compiler analyzer work and qualify packed Accounts builds.
+  [Accounts Core edit build loop](example/README.md)
+
 ## 0.24.5
 
 - Start worker dependency budgets at four passes and adapt to confirmed provider pressure.
