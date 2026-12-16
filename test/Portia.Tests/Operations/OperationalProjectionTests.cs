@@ -12,6 +12,60 @@ public sealed partial class OperationalProjectionTests
     static readonly OperationalProcessingSettings Settings = new(512, 4096, 1, TimeSpan.TicksPerMillisecond,
         TimeSpan.TicksPerSecond);
 
+    /// <summary>A rejected journal confirmation still records the progress committed by the projector.</summary>
+    [Fact]
+    public async Task ShouldBlockAtNativeProgressGivenProjectorJournalSizeRefusal()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(3));
+        var kv = new FakeKvClient();
+        var journal = new FitzOperationalStore(kv, "kv://test/state/progress");
+        var session = new OperationalSession(journal, new OperationalOptions
+        {
+            JournalRetryDelay = TimeSpan.FromMilliseconds(1)
+        }, new EmptyApplicationTopology(), TimeProvider.System);
+        await session.AcquireAsync(Target, ProcessorKinds.Projector, Settings, ProjectionCheckpoint.Start, ct);
+        var native = new NativeStore();
+        var events = await OperationalExecutionTests.EventsAsync();
+        var runner = new ProjectorRunner(events);
+        kv.RefuseWrite = (_, _, bytes) =>
+            System.Text.Encoding.UTF8.GetString(bytes.Span).Contains("\"outcome\":\"committed\"", StringComparison.Ordinal)
+                ? OperationalExecutionTests.FitzFrameRefusal()
+                : null;
+
+        // Act
+        var error = await Record.ExceptionAsync(() => runner.RunAsync(session, Probe(native),
+            ProjectionCheckpoint.Start, ct: deadline.Token).AsTask());
+
+        // Assert
+        Assert.False(Assert.IsType<ProcessorFailureException>(error).IsTransient);
+        kv.RefuseWrite = null;
+        var stored = (await journal.ReadAsync(Target, ct))!;
+        var attempt = Assert.Single(stored.Attempts);
+        Assert.Equal("journal_size_limit", attempt.FailureKind);
+        Assert.Equal(OperationalAttemptOutcomes.CommittedCleanupFailed, attempt.Outcome);
+        Assert.Equal(2, attempt.Sources.Count);
+        Assert.Empty(attempt.Trace);
+        Assert.Equal(attempt.Id, stored.Block!.AttemptId);
+        Assert.Equal(await OperationalExecutionTests.TailAsync(events), stored.Checkpoint);
+        Assert.Equal(native.Checkpoint.Cursor.Value, stored.Checkpoint);
+        var replacement = new OperationalSession(journal, new OperationalOptions(), new EmptyApplicationTopology(),
+            TimeProvider.System);
+        await replacement.AcquireAsync(Target, ProcessorKinds.Projector, Settings, native.Checkpoint, ct);
+        var api = new PortiaOperations(TestOperationalAuthorizer.Configuration(), journal, new OperationalOptions(),
+            new EmptyApplicationTopology(), new TestOperationalAuthorizer(), null);
+        var actor = TestOperationalAuthorizer.AdministratorActor(true);
+        var plan = await api.PreviewRepairAsync(actor, Target, ct);
+        Assert.Equal(RepairActions.Resume, plan.Action);
+        _ = await api.ApproveRepairAsync(actor, Target, plan.Id, ct);
+        _ = await api.ExecuteRepairAsync(actor, Target, plan.Id, ct);
+        Assert.True(await replacement.PrepareAsync(native.Checkpoint, ct));
+        _ = await runner.RunAsync(replacement, Probe(native), native.Checkpoint, ct: ct);
+        Assert.Equal(2, native.Changes);
+    }
+
     /// <summary>Projector confirmation evidence produces a block and its approved resume clearance.</summary>
     [Fact]
     public async Task ShouldQueueBlockAndApprovedResumeGivenProjectionCleanupFailure()

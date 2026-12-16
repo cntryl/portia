@@ -125,6 +125,11 @@ sealed class ProjectorRunner(IDomainEventReader reader)
             source.Failure = ex;
             throw;
         }
+        catch (OperationalJournalConfigurationException ex)
+        {
+            source.Failure = ex;
+            throw;
+        }
         catch (Exception ex)
         {
             var failure = new ProcessorFailureException(identity, checkpoint, ProcessorFailureStage.Reading,
@@ -281,6 +286,13 @@ sealed class ProjectorRunner(IDomainEventReader reader)
             try
             {
                 await confirmation.ConfirmProjectionAsync(confirmed, ct).ConfigureAwait(false);
+            }
+            catch (OperationalJournalSizeException ex)
+            {
+                var diagnostic = new ProcessorFailureException(identity, confirmed, ProcessorFailureStage.Committing,
+                    first, last, ex);
+                await confirmation.RecordFailureAsync(diagnostic, confirmed, ct).ConfigureAwait(false);
+                throw diagnostic;
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {

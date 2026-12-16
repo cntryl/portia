@@ -55,8 +55,11 @@ public sealed class PortiaFitzBuilder
         var services = _application.Services;
         _ = services.AddSingleton(options);
         _ = services.AddSingleton(provider =>
-            new FitzOperationalStore(provider.GetRequiredService<IFitzClientAccessor>().Client.Kv, route,
-                notificationScopes, provider.GetService<TimeProvider>()));
+        {
+            var client = provider.GetRequiredService<IFitzClientAccessor>().Client;
+            return new FitzOperationalStore(client.Kv, route, notificationScopes, provider.GetService<TimeProvider>(),
+                client is FitzClient fitz ? fitz.Config.MaxFrameSize : FitzLimits.MaxFrameSize);
+        });
         _ = services.AddSingleton<IOperationalStore>(p => p.GetRequiredService<FitzOperationalStore>());
         _ = services.AddSingleton<IOperationalReactionCheckpointStore>(p =>
             p.GetRequiredService<FitzOperationalStore>());

@@ -12,7 +12,8 @@ sealed class WorkloadPass(
     IOperationalStore? journal,
     WorkloadNotifications? notifications,
     ProcessorRuntimeStatus? observation,
-    ILogger? logger)
+    ILogger? logger,
+    Func<OperationalProcessorState, bool>? retentionDue = null)
 {
     readonly string[] _dependencies = journal is null ? registration.Dependencies
         : registration.Dependencies.Append(WorkerAdmission.Operations).Distinct(StringComparer.Ordinal).ToArray();
@@ -181,7 +182,8 @@ sealed class WorkloadPass(
                 new OperationalScope(identity.Tenant?.Value), registration.ProjectionIdentity?.RebuildId);
             var recorded = await journal.ReadAsync(target, ct).ConfigureAwait(false);
             var probe = await descriptor.LoadCheckpoint(provider, processing, ct).ConfigureAwait(false);
-            var needsJournal = _versionOwner is not null || recorded is not null && !IsQuiet(recorded, probe)
+            var needsJournal = _versionOwner is not null
+                               || recorded is not null && (!IsQuiet(recorded, probe) || retentionDue?.Invoke(recorded) == true)
                                || await HasEventsAsync(provider, pattern, probe, ct).ConfigureAwait(false);
             return needsJournal ? new Result(Disposition.AcquireJournal, target) : new Result(Disposition.WaitForEvents);
         }

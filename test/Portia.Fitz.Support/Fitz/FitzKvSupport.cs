@@ -19,6 +19,8 @@ public sealed class FakeKvClient : IKvClient
 
     public Exception? PutFailure { get; set; }
 
+    public Func<string, ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, Exception?>? RefuseWrite { get; set; }
+
     public Exception? GetFailure { get; set; }
 
     public CancellationTokenSource? CancelDuringGet { get; set; }
@@ -123,7 +125,9 @@ public sealed class FakeKvTransaction(FakeKvClient client, string route, KvMode 
 
     public Task PutAsync(ReadOnlyMemory<byte> key, ReadOnlyMemory<byte> value, CancellationToken ct = default)
     {
-        if (client.PutFailure is { } failure)
+        ct.ThrowIfCancellationRequested();
+
+        if ((client.PutFailure ?? client.RefuseWrite?.Invoke(Route, key, value)) is { } failure)
         {
             return Task.FromException(failure);
         }
@@ -145,7 +149,20 @@ public sealed class FakeKvTransaction(FakeKvClient client, string route, KvMode 
         ReadOnlyMemory<byte> startKey,
         ReadOnlyMemory<byte> endKey,
         CancellationToken ct = default
-    ) => throw new NotSupportedException();
+    )
+    {
+        ct.ThrowIfCancellationRequested();
+        var start = Encoding.UTF8.GetString(startKey.Span);
+        var end = Encoding.UTF8.GetString(endKey.Span);
+        var keys = client.Committed.Keys.Union(_staged.Keys, StringComparer.Ordinal)
+            .Where(key => StringComparer.Ordinal.Compare(key, start) >= 0
+                          && StringComparer.Ordinal.Compare(key, end) < 0).ToArray();
+
+        foreach (var key in keys)
+            _staged[key] = null;
+
+        return Task.CompletedTask;
+    }
 
     public Task<KvScanResult> ScanAsync(KvScanQuery query, CancellationToken ct = default)
     {
