@@ -16,7 +16,9 @@ public sealed class InMemoryOperationalStore : IOperationalStore, IOperationalRe
     {
         ct.ThrowIfCancellationRequested();
         lock (_gate)
+        {
             return ValueTask.FromResult(_documents.TryGetValue(target, out var bytes) ? Decode(bytes) : null);
+        }
     }
 
     /// <inheritdoc />
@@ -42,22 +44,17 @@ public sealed class InMemoryOperationalStore : IOperationalStore, IOperationalRe
     )
     {
         ct.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(replacement);
+        ValidateRevision(replacement, expectedRevision);
+
         lock (_gate)
         {
             var current = _documents.TryGetValue(replacement.Target, out var bytes) ? Decode(bytes) : null;
             var exchanged = Exchange(replacement, expectedRevision, expectedOwner);
 
-            if (exchanged && current?.Block != replacement.Block)
+            if (exchanged)
             {
-                if (replacement.Block is { } newBlock)
-                {
-                    _notifications.Enqueue((Notice(replacement, newBlock), null));
-                }
-                else if (current?.Block is { } oldBlock)
-                {
-                    _notifications.Enqueue((Notice(current, oldBlock),
-                        replacement.BlockClearance ?? new OperationalBlockClearance(OperationalBlockClearanceReason.Superseded)));
-                }
+                EnqueueBlockTransition(current, replacement);
             }
 
             return ValueTask.FromResult(exchanged);
@@ -76,7 +73,6 @@ public sealed class InMemoryOperationalStore : IOperationalStore, IOperationalRe
 
             lock (_gate)
             {
-
                 if (_notifications.Count == 0)
                 {
                     return;
@@ -97,7 +93,9 @@ public sealed class InMemoryOperationalStore : IOperationalStore, IOperationalRe
             lock (_gate)
             {
                 if (_notifications.Count != 0 && _notifications.Peek() == item)
+                {
                     _notifications.Dequeue();
+                }
             }
         }
     }
@@ -107,7 +105,9 @@ public sealed class InMemoryOperationalStore : IOperationalStore, IOperationalRe
     {
         ct.ThrowIfCancellationRequested();
         lock (_gate)
+        {
             return ValueTask.FromResult(_checkpoints.GetValueOrDefault(identity));
+        }
     }
 
     /// <inheritdoc />
@@ -119,7 +119,9 @@ public sealed class InMemoryOperationalStore : IOperationalStore, IOperationalRe
     {
         ct.ThrowIfCancellationRequested();
         lock (_gate)
+        {
             _checkpoints[identity] = checkpoint;
+        }
         return ValueTask.CompletedTask;
     }
 
@@ -135,21 +137,47 @@ public sealed class InMemoryOperationalStore : IOperationalStore, IOperationalRe
     )
     {
         ct.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(replacement);
+        ValidateRevision(replacement, expectedRevision);
+
         lock (_gate)
         {
             var identity = replacement.Target.Identity;
             var checkpoint = _checkpoints.GetValueOrDefault(identity);
             var state = _documents.TryGetValue(replacement.Target, out var bytes) ? Decode(bytes) : null;
+            var attempt = state?.Attempts.SingleOrDefault(a => a.Id == attemptId);
 
-            if (checkpoint.Cursor.Value != expectedCheckpoint ||
-                state?.Attempts.SingleOrDefault(a => a.Id == attemptId)?.Outcome != OperationalAttemptOutcomes.Running ||
-                !Exchange(replacement, expectedRevision, ownerSession))
+            if ((state?.Revision ?? 0) != expectedRevision || (state?.OwnerSession ?? Guid.Empty) != ownerSession ||
+                attempt is not { Outcome: OperationalAttemptOutcomes.Running } ||
+                attempt.OwnerSession != ownerSession || attempt.ExpectedCheckpoint != expectedCheckpoint)
+            {
+                return ValueTask.FromResult(false);
+            }
+
+            if (checkpoint.Cursor.Value != expectedCheckpoint)
+            {
+                throw new OperationalCheckpointConflictException();
+            }
+
+            var receipt = replacement.Attempts.Single(a => a.Id == attemptId);
+
+            if (replacement.OwnerSession != ownerSession || replacement.Checkpoint != nextCheckpoint ||
+                receipt.Outcome != OperationalAttemptOutcomes.Committed || receipt.NextCheckpoint != nextCheckpoint ||
+                receipt.OwnerSession != ownerSession || receipt.StartedAt != attempt.StartedAt ||
+                attempt.NextCheckpoint != nextCheckpoint || receipt.ExpectedCheckpoint != expectedCheckpoint ||
+                !receipt.Sources.SequenceEqual(attempt.Sources) || replacement.Settings != state!.Settings)
+            {
+                throw new ArgumentException("A reactor commit requires its matching completion receipt.", nameof(replacement));
+            }
+
+            if (!Exchange(replacement, expectedRevision, ownerSession))
             {
                 return ValueTask.FromResult(false);
             }
 
             _checkpoints[identity] = new ProjectionCheckpoint(nextCheckpoint is null
                 ? EventCursor.Start : new EventCursor(nextCheckpoint));
+            EnqueueBlockTransition(state, replacement);
             return ValueTask.FromResult(true);
         }
     }
@@ -163,14 +191,18 @@ public sealed class InMemoryOperationalStore : IOperationalStore, IOperationalRe
             return false;
         }
 
-        if (replacement.Revision != expectedRevision + 1)
-        {
-            throw new ArgumentException("The replacement revision must be exactly one greater than expectedRevision.", nameof(replacement));
-        }
-
         _documents[replacement.Target] = JsonSerializer.SerializeToUtf8Bytes(replacement,
             InMemoryOperationalJsonContext.Default.OperationalProcessorState);
         return true;
+    }
+
+    static void ValidateRevision(OperationalProcessorState replacement, long expectedRevision)
+    {
+        if (replacement.Revision != checked(expectedRevision + 1))
+        {
+            throw new ArgumentException("An operational transition must advance the revision exactly once.",
+                nameof(replacement));
+        }
     }
 
     static OperationalProcessorState? Decode(byte[] bytes) => JsonSerializer.Deserialize(bytes,
@@ -182,6 +214,23 @@ public sealed class InMemoryOperationalStore : IOperationalStore, IOperationalRe
         return new OperationalBlockNotice(state.Target, state.Kind, block.AttemptId, block.FailureRevision,
             attempt?.CompletedAt ?? state.RetainedSince, attempt?.FailureStage, attempt?.FailureKind,
             attempt?.FailureDetail);
+    }
+
+    void EnqueueBlockTransition(OperationalProcessorState? before, OperationalProcessorState after)
+    {
+        if (before?.Block == after.Block)
+            return;
+
+        if (after.Block is { } newBlock)
+        {
+            _notifications.Enqueue((Notice(after, newBlock), null));
+        }
+        else if (before?.Block is { } oldBlock)
+        {
+            var clearance = after.BlockClearance ??
+                            new OperationalBlockClearance(OperationalBlockClearanceReason.Superseded);
+            _notifications.Enqueue((Notice(before, oldBlock), clearance));
+        }
     }
 }
 

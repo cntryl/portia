@@ -141,6 +141,34 @@ public sealed class OperationalRecoveryTests
         Assert.NotEqual(plan.PreviewedBy, otherActor.Actor);
     }
 
+    /// <summary>Missing durable preview attribution cannot bypass an enabled separation policy.</summary>
+    [Fact]
+    public async Task ShouldFailClosedGivenPlanWithoutPreviewAttribution()
+    {
+        // Arrange
+        var store = new MemoryOperationalStore();
+        _ = await BlockAsync(store);
+        var options = new OperationalOptions { RequireDifferentRepairApprover = true };
+        var operations = PortiaOperations.Create(TestOperationalAuthorizer.Configuration(), store, options,
+            new EmptyApplicationTopology(), new TestOperationalAuthorizer());
+        var actor = TestOperationalAuthorizer.AdministratorActor(true);
+        var plan = await operations.PreviewRepairAsync(actor, Target, TestContext.Current.CancellationToken);
+        var state = (await store.ReadAsync(Target, TestContext.Current.CancellationToken))!;
+        Assert.True(await store.CompareExchangeAsync(state with
+        {
+            Revision = state.Revision + 1,
+            Plans = [.. state.Plans.Select(saved => saved.Id == plan.Id ? saved with { PreviewedBy = null } : saved)]
+        }, state.Revision, state.OwnerSession, TestContext.Current.CancellationToken));
+
+        // Act
+        var error = await Record.ExceptionAsync(async () => await operations.ApproveRepairAsync(actor, Target,
+            plan.Id, TestContext.Current.CancellationToken));
+
+        // Assert
+        _ = Assert.IsType<UnauthorizedAccessException>(error);
+        Assert.Equal("The actor is not authorized for this scoped operational action.", error.Message);
+    }
+
     /// <summary>A resume without committed source evidence stays open until the new pass proves recovery or fails.</summary>
     [Theory]
     [InlineData(true, "resumed")]

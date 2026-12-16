@@ -290,7 +290,7 @@ public sealed record RepairPlan(
     DateTimeOffset ExpiresAt)
 {
     /// <summary>Gets the durable identity of the actor who previewed this plan.</summary>
-    public ActorAttribution PreviewedBy { get; init; } = new("unknown", "Portia");
+    public ActorAttribution? PreviewedBy { get; init; }
 }
 
 /// <summary>An operator's approval of the exact persisted plan.</summary>

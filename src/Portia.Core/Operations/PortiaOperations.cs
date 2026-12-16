@@ -182,8 +182,11 @@ public sealed class PortiaOperations : IPortiaOperations
         {
             var plan = RequireCurrentPlan(state, planId, _clock.GetUtcNow());
 
-            if (_options.RequireDifferentRepairApprover && plan.PreviewedBy == actorReference)
+            if (_options.RequireDifferentRepairApprover &&
+                (plan.PreviewedBy is not { } previewedBy || previewedBy == actorReference))
+            {
                 throw new UnauthorizedAccessException("The actor is not authorized for this scoped operational action.");
+            }
 
             if (state.Repairs.Any(r => r.PlanId == planId))
                 throw new InvalidOperationException("An execution has already been requested for this plan.");

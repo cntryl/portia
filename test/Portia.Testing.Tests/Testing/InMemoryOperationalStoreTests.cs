@@ -23,11 +23,32 @@ public sealed class InMemoryOperationalStoreTests
             TestContext.Current.CancellationToken);
         var blockedState = Assert.Single(await store.ListAsync(OperationalScope.Global,
             TestContext.Current.CancellationToken));
-        Assert.True(await store.CompareExchangeAsync(blockedState with
+        var attemptId = Assert.Single(blockedState.Attempts).Id;
+        var running = blockedState with
         {
             Revision = blockedState.Revision + 1,
-            Block = null
-        }, blockedState.Revision, blockedState.OwnerSession, TestContext.Current.CancellationToken));
+            Attempts = [.. blockedState.Attempts.Select(attempt => attempt with
+            {
+                Outcome = OperationalAttemptOutcomes.Running,
+                NextCheckpoint = "next"
+            })]
+        };
+        Assert.True(await store.CompareExchangeAsync(running, blockedState.Revision, blockedState.OwnerSession,
+            TestContext.Current.CancellationToken));
+        var completed = running with
+        {
+            Revision = running.Revision + 1,
+            Checkpoint = "next",
+            Attempts = [.. running.Attempts.Select(attempt => attempt with
+            {
+                Outcome = OperationalAttemptOutcomes.Committed,
+                NextCheckpoint = "next"
+            })],
+            Block = null,
+            BlockClearance = new OperationalBlockClearance(OperationalBlockClearanceReason.ConfirmedRepair)
+        };
+        Assert.True(await store.CommitAsync(completed, running.Revision, running.OwnerSession, attemptId,
+            expectedCheckpoint: null, nextCheckpoint: "next", TestContext.Current.CancellationToken));
         await store.DispatchBlockNotificationsAsync(observer, TestContext.Current.CancellationToken);
 
         // Assert
@@ -35,9 +56,11 @@ public sealed class InMemoryOperationalStoreTests
         Assert.Equal(observer.DeliveryIds[0].AttemptId, observer.DeliveryIds[1].AttemptId);
         Assert.Equal(OperationalBlockEvent.Recorded, observer.DeliveryIds[0].Event);
         Assert.Equal(OperationalBlockEvent.Cleared, observer.DeliveryIds[1].Event);
+        Assert.Equal(observer.DeliveryIds[0].FailureRevision, observer.DeliveryIds[1].FailureRevision);
+        Assert.Equal(OperationalBlockClearanceReason.ConfirmedRepair, Assert.Single(observer.Clearances));
         Assert.Null(await store.ReadAsync(new OperationalTarget("other", "stream://operations/orders/*",
             OperationalScope.Global), TestContext.Current.CancellationToken));
-        Assert.Equal(ProjectionCheckpoint.Start,
+        Assert.Equal(new ProjectionCheckpoint(new EventCursor("next")),
             await store.LoadAsync(target.Identity, TestContext.Current.CancellationToken));
     }
 
@@ -50,6 +73,7 @@ public sealed class InMemoryOperationalStoreTests
     {
         public List<OperationalBlockEvent> Events { get; } = [];
         public List<OperationalBlockDeliveryId> DeliveryIds { get; } = [];
+        public List<OperationalBlockClearanceReason> Clearances { get; } = [];
 
         public ValueTask BlockRecordedAsync(OperationalBlockNotice notice, CancellationToken ct)
         {
@@ -66,6 +90,7 @@ public sealed class InMemoryOperationalStoreTests
         {
             Events.Add(OperationalBlockEvent.Cleared);
             DeliveryIds.Add(notice.DeliveryId(OperationalBlockEvent.Cleared));
+            Clearances.Add(clearance.Reason);
             return ValueTask.CompletedTask;
         }
     }
