@@ -90,6 +90,11 @@ new execution IDs, the configured system reactor principal, normal downstream co
 and bounded retry policy. Approval grants the recovery action. It does not grant business permissions.
 A later terminal failure produces a new durable block and requires a new plan.
 
+Each plan records the stable subject and issuer of its previewing actor. Set
+`OperationalOptions.RequireDifferentRepairApprover` to require another actor to approve it. A
+matching subject and issuer receives the same unauthorized result as any denied approval. Leave
+the option disabled when one-person approval is part of the host policy.
+
 ## Failure and durability semantics
 
 With operations enabled, terminal processor failures durably block that workload. Other workloads and

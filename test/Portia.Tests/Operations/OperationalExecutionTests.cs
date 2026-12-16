@@ -9,6 +9,40 @@ public sealed partial class OperationalExecutionTests
     static readonly OperationalProcessingSettings Settings = new(512, 4096, 1, TimeSpan.TicksPerMillisecond,
         TimeSpan.TicksPerSecond);
 
+    /// <summary>A terminal block in one workload leaves another workload free to advance on the same source.</summary>
+    [Fact]
+    public async Task ShouldKeepIndependentWorkloadRunningGivenAnotherWorkloadBlocked()
+    {
+        // Arrange
+        var journal = new Cntryl.Portia.Testing.InMemoryOperationalStore();
+        var events = await EventsAsync();
+        var blockedEffects = new Effects { Fail = true };
+        var blockedSession = await SessionAsync(journal);
+        var otherTarget = new OperationalTarget("independent-reactor", Target.Pattern, Target.Scope);
+        var otherSession = new OperationalSession(journal, new OperationalOptions(), new EmptyApplicationTopology(),
+            TimeProvider.System);
+        await otherSession.AcquireAsync(otherTarget, "reactor", Settings, ProjectionCheckpoint.Start,
+            TestContext.Current.CancellationToken);
+        var otherEffects = new Effects();
+        var otherReactor = TestProcessors.Reactor(new EffectReactor(otherEffects), journal, otherTarget.Identity.Pattern,
+            otherTarget.Processor);
+        otherReactor.BindWorkload(new WorkloadIdentity(otherTarget.Processor), otherTarget.Processor);
+
+        // Act
+        var blocked = await Record.ExceptionAsync(async () => await new ReactorRunner(events)
+            .RunAsync(blockedSession, Reactor(journal, blockedEffects), ProjectionCheckpoint.Start,
+                ct: TestContext.Current.CancellationToken));
+        var otherCheckpoint = await new ReactorRunner(events).RunAsync(otherSession, otherReactor,
+            ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken);
+
+        // Assert
+        _ = Assert.IsType<ProcessorFailureException>(blocked);
+        Assert.NotNull((await journal.ReadAsync(Target, TestContext.Current.CancellationToken))!.Block);
+        Assert.Null((await journal.ReadAsync(otherTarget, TestContext.Current.CancellationToken))!.Block);
+        Assert.Equal(await TailAsync(events), otherCheckpoint.Cursor.Value);
+        Assert.Equal(2, otherEffects.Executions.Count);
+    }
+
     /// <summary>A restart preserves the block, and approved retry preserves effects and refreshes execution IDs.</summary>
     [Fact]
     public async Task ShouldRecoverOriginalBatchWithoutDuplicatingEarlierEffectGivenFailedReactor()

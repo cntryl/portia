@@ -1,4 +1,8 @@
 #nullable enable
+Cntryl.Portia.OperationalOptions.RequireDifferentRepairApprover.get -> bool
+Cntryl.Portia.OperationalOptions.RequireDifferentRepairApprover.set -> void
+Cntryl.Portia.RepairPlan.PreviewedBy.get -> Cntryl.Portia.ActorAttribution?
+Cntryl.Portia.RepairPlan.PreviewedBy.init -> void
 *REMOVED*Cntryl.Portia.ProjectorRegistration
 *REMOVED*Cntryl.Portia.ProjectorRegistration.ProjectorType.get -> System.Type!
 *REMOVED*Cntryl.Portia.ProjectorRegistration.Resolve(System.IServiceProvider! services) -> Cntryl.Portia.Projector!

@@ -144,6 +144,7 @@ public sealed class PortiaOperations : IPortiaOperations
     {
         ArgumentNullException.ThrowIfNull(target);
         await AuthorizeAsync(actor, target.Scope, OperationalAccess.Preview, ct).ConfigureAwait(false);
+        var previewedBy = Attribution(actor);
         var id = Guid.NewGuid();
         var now = _clock.GetUtcNow();
         var saved = await ChangeAsync(target, state =>
@@ -159,7 +160,8 @@ public sealed class PortiaOperations : IPortiaOperations
                 action = RepairActions.Resume;
 
             var plan = new RepairPlan(id, target, state.OwnerSession, block.AttemptId, block.FailureRevision,
-                action, state.Checkpoint, attempt.Sources.ToArray(), state.Settings, now + _options.RepairPlanLifetime);
+                action, state.Checkpoint, attempt.Sources.ToArray(), state.Settings, now + _options.RepairPlanLifetime)
+            { PreviewedBy = previewedBy };
             return state with { Plans = [.. state.Plans, plan] };
         }, ct).ConfigureAwait(false);
         return saved.Plans.Single(p => p.Id == id);
@@ -179,6 +181,12 @@ public sealed class PortiaOperations : IPortiaOperations
         var saved = await ChangeAsync(target, state =>
         {
             var plan = RequireCurrentPlan(state, planId, _clock.GetUtcNow());
+
+            if (_options.RequireDifferentRepairApprover &&
+                (plan.PreviewedBy is not { } previewedBy || previewedBy == actorReference))
+            {
+                throw new UnauthorizedAccessException("The actor is not authorized for this scoped operational action.");
+            }
 
             if (state.Repairs.Any(r => r.PlanId == planId))
                 throw new InvalidOperationException("An execution has already been requested for this plan.");
