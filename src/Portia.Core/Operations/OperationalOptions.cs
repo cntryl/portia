@@ -6,6 +6,9 @@ public sealed class OperationalOptions
     /// <summary>Gets or sets the immutable plan lifetime; defaults to five minutes.</summary>
     public TimeSpan RepairPlanLifetime { get; set; } = TimeSpan.FromMinutes(5);
 
+    /// <summary>Gets or sets whether the actor who previewed a plan may approve it.</summary>
+    public bool RequireDifferentRepairApprover { get; set; }
+
     /// <summary>Gets or sets completed evidence retention; unresolved work is always retained.</summary>
     public TimeSpan CompletedRecordRetention { get; set; } = TimeSpan.FromDays(30);
 
