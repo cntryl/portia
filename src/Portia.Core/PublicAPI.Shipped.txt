@@ -885,3 +885,9 @@ static Cntryl.Portia.OperationalFailureDetail.operator !=(Cntryl.Portia.Operatio
 static Cntryl.Portia.OperationalFailureDetail.operator ==(Cntryl.Portia.OperationalFailureDetail? left, Cntryl.Portia.OperationalFailureDetail? right) -> bool
 static Cntryl.Portia.OperationalNotificationHealth.operator !=(Cntryl.Portia.OperationalNotificationHealth? left, Cntryl.Portia.OperationalNotificationHealth? right) -> bool
 static Cntryl.Portia.OperationalNotificationHealth.operator ==(Cntryl.Portia.OperationalNotificationHealth? left, Cntryl.Portia.OperationalNotificationHealth? right) -> bool
+Cntryl.Portia.OperationalOptions.RequireDifferentRepairApprover.get -> bool
+Cntryl.Portia.OperationalOptions.RequireDifferentRepairApprover.set -> void
+Cntryl.Portia.RepairPlan.PreviewedBy.get -> Cntryl.Portia.ActorAttribution?
+Cntryl.Portia.RepairPlan.PreviewedBy.init -> void
+Cntryl.Portia.OperationalOptions.IncidentEvidenceRetention.get -> System.TimeSpan?
+Cntryl.Portia.OperationalOptions.IncidentEvidenceRetention.set -> void

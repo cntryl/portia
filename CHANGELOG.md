@@ -6,6 +6,20 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+## 0.24.7
+
+- Enable `OperationalOptions.RequireDifferentRepairApprover` to require a second actor to approve
+  a repair plan. Plans record the subject and issuer of the actor who previewed them.
+  [Processor recovery](docs/operations.md#diagnosis-and-recovery)
+- Use `InMemoryOperationalStore` from `Cntryl.Portia.Testing` to exercise workload blocking,
+  repair, and checkpoint commits in process.
+- Fall back to the independent Fitz status reader when a status request reaches a worker that has
+  released the workload. The reader applies its own authorization using the caller's credentials.
+- Store Fitz journal evidence and scope registrations as immutable facts within frame limits.
+  Applications can configure `IncidentEvidenceRetention` to release incident details on resolution
+  or expiry. The journal and scope index reject unversioned values.
+  [Processor operations](docs/operations.md#failure-and-durability-semantics)
+
 ## 0.24.6
 
 - Opt in to durable operational block and clearance notifications for exact scopes.

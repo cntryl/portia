@@ -1,8 +1,4 @@
 #nullable enable
-Cntryl.Portia.OperationalOptions.RequireDifferentRepairApprover.get -> bool
-Cntryl.Portia.OperationalOptions.RequireDifferentRepairApprover.set -> void
-Cntryl.Portia.RepairPlan.PreviewedBy.get -> Cntryl.Portia.ActorAttribution?
-Cntryl.Portia.RepairPlan.PreviewedBy.init -> void
 *REMOVED*Cntryl.Portia.ProjectorRegistration
 *REMOVED*Cntryl.Portia.ProjectorRegistration.ProjectorType.get -> System.Type!
 *REMOVED*Cntryl.Portia.ProjectorRegistration.Resolve(System.IServiceProvider! services) -> Cntryl.Portia.Projector!
@@ -24,5 +20,3 @@ Cntryl.Portia.RepairPlan.PreviewedBy.init -> void
 *REMOVED*Cntryl.Portia.ProjectionRunOptions.Version.init -> void
 Cntryl.Portia.AggregateExecutor.AggregateExecutor(Cntryl.Portia.IAggregateReader! reader, Cntryl.Portia.IAggregateWriter! writer, System.TimeProvider? timeProvider = null) -> void
 *REMOVED*Cntryl.Portia.AggregateExecutor.AggregateExecutor(Cntryl.Portia.IAggregateReader! reader, Cntryl.Portia.IAggregateWriter! writer) -> void
-Cntryl.Portia.OperationalOptions.IncidentEvidenceRetention.get -> System.TimeSpan?
-Cntryl.Portia.OperationalOptions.IncidentEvidenceRetention.set -> void
