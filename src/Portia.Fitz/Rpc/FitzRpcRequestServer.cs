@@ -17,6 +17,8 @@ public sealed class FitzRpcRequestServer(
     IServiceScopeFactory scopeFactory,
     RequestTransportCatalog? catalog = null) : IRequestRpcRegistrar
 {
+    internal static RequestError UnexpectedRequestContract { get; } = RequestError.Validation("Unexpected request contract.");
+
     // Resolving the fallback catalog opens a scope and re-reads every generated descriptor, so it
     // happens once for the life of the server even when two registrations race.
     readonly Lazy<RequestTransportCatalog> _catalog = new(() => catalog ?? Compose(scopeFactory),
@@ -134,7 +136,7 @@ public sealed class FitzRpcRequestServer(
 
                 if (envelope.Request is not TRequest typed)
                 {
-                    var failure = new RequestError(RequestErrorKind.Validation, "Unexpected request contract.");
+                    var failure = UnexpectedRequestContract;
                     using var process = PortiaTelemetry.StartProcess(requestName, invocation, envelope.TraceContext);
 
                     try
@@ -201,7 +203,7 @@ public sealed class FitzRpcRequestServer(
 
     internal ValueTask<RpcWorkerRegistration> RegisterAsync<TRequest, TOut>(
         string pattern,
-        Func<TRequest, string, bool>? accepts,
+        Func<TRequest, string, RequestError?>? reject,
         CancellationToken ct
     )
         where TRequest : IRequest<TOut>, ICallable
@@ -240,9 +242,12 @@ public sealed class FitzRpcRequestServer(
                 }
 
 
-                if (envelope.Request is not TRequest typed || accepts is not null && !accepts(typed, request.Route))
+                var failure = envelope.Request is TRequest typed
+                    ? reject?.Invoke(typed, request.Route)
+                    : UnexpectedRequestContract;
+
+                if (failure is not null)
                 {
-                    var failure = new RequestError(RequestErrorKind.Validation, "Unexpected request contract.");
                     using var process = PortiaTelemetry.StartProcess(requestName, invocation, envelope.TraceContext);
 
                     try
@@ -271,7 +276,7 @@ public sealed class FitzRpcRequestServer(
 
                 try
                 {
-                    _ = await RequestDispatch.SendAsync(actorValidator, bus, typed,
+                    _ = await RequestDispatch.SendAsync(actorValidator, bus, (TRequest)envelope.Request,
                             envelope.ToDelivery(invocation, scope.ServiceProvider.GetService<TimeProvider>()),
                             async (outcome, token) =>
                             {

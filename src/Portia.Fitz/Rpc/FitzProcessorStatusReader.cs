@@ -27,7 +27,9 @@ sealed class FitzProcessorStatusReader(
         var route = FitzProcessorStatusRoutes.ReaderRoute(application());
         await using var reader = await new FitzRpcRequestServer(connection.Client.Rpc, scopes, catalog)
             .RegisterAsync<GetProcessorStatus, ProcessorStatus>(route,
-                (_, received) => !ct.IsCancellationRequested && received == route, ct).ConfigureAwait(false);
+                (_, received) => !ct.IsCancellationRequested && received == route
+                    ? null
+                    : FitzRpcRequestServer.UnexpectedRequestContract, ct).ConfigureAwait(false);
         await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
     }
 }

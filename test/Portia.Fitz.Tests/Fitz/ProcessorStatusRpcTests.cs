@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Text.Json;
 
 namespace Cntryl.Portia;
@@ -84,110 +85,140 @@ public sealed class ProcessorStatusRpcTests
         await Assert.ThrowsAsync<InvalidOperationException>(async () => await client.GetAsync("balances", ct: TestContext.Current.CancellationToken));
     }
 
-    /// <summary>A concrete endpoint rejects a payload naming a different processor or tenant before dispatch.</summary>
+    /// <summary>An owned endpoint rejects an invalid identity or a request intended for a different shard.</summary>
     [Theory]
-    [InlineData("different-processor", "tenant-a")]
+    [InlineData(" ", "tenant-a")]
+    [InlineData("balances", "invalid/tenant")]
     [InlineData("balances", "tenant-b")]
     [InlineData("balances", null)]
-    public async Task ShouldRejectRequestGivenRequestNotBelongingToConcreteEndpoint(string processor, string? tenant)
+    public async Task ShouldRejectRequestGivenInvalidOrMisdirectedStatus(string processor, string? tenant)
     {
         // Arrange
-        var services = new ServiceCollection();
-        ProcessorStatusRegistration.Add(services.AddPortia());
-        // A mismatched body must be rejected by the endpoint before authorizing or executing
-        // the request against any component's checkpoint.
-        _ = services.AddSingleton<IRequestActorValidator>(new TestRequestActorValidator());
-        _ = services.AddSingleton(static provider => new JsonRequestSerializer(
-            provider.GetServices<RequestTransportRegistration>(),
-            provider.GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json)));
-        _ = services.AddSingleton<IRequestDeserializer>(static provider =>
-            provider.GetRequiredService<JsonRequestSerializer>());
-        _ = services.AddSingleton<IRequestOutcomeSerializer>(static provider =>
-            provider.GetRequiredService<JsonRequestSerializer>());
+        var ct = TestContext.Current.CancellationToken;
+        var (services, handler) = CountingStatusServices();
         await using var provider = services.BuildServiceProvider();
         var rpc = new InMemoryRpcClient();
         var catalog = new RequestTransportCatalog(provider.GetServices<RequestTransportRegistration>());
         var serializer = provider.GetRequiredService<JsonRequestSerializer>();
         var identity = new WorkloadIdentity("balances", new TenantId("tenant-a"));
-        var route = FitzProcessorStatusRoutes.Route("application", identity);
-        var server = new FitzRpcRequestServer(rpc, provider.GetRequiredService<IServiceScopeFactory>(), catalog);
-        await using var registration = await server.RegisterAsync<GetProcessorStatus, ProcessorStatus>(route,
-            (request, received) => received == route && request.Processor == identity.Name
-                                                     && request.Tenant == identity.Tenant?.Value, TestContext.Current.CancellationToken);
+        await using var registrar = new FitzProcessorStatusRpcRegistrar(rpc,
+            provider.GetRequiredService<IServiceScopeFactory>(), catalog, () => "application");
+        await using var registration = await registrar.RegisterAsync(identity, ct);
         var sender = new FitzRemoteRequestSender(rpc, serializer, serializer, catalog);
 
         // Act
         var result = await sender.SendAsync<GetProcessorStatus, ProcessorStatus>(
             new GetProcessorStatus(processor, tenant), FitzProcessorStatusRoutes.Values("application", identity),
-            "actor", TestContext.Current.CancellationToken);
+            "actor", ct);
 
         // Assert
         Assert.False(result.IsSuccess);
         Assert.Equal(RequestErrorKind.Validation, result.Error.Kind);
+        Assert.Equal(0, handler.Calls);
     }
 
-    /// <summary>A retained native subscription cannot dispatch status after ownership is revoked.</summary>
-    /// <param name="cancelOwnership">Whether ownership cancellation precedes endpoint disposal.</param>
+    /// <summary>A stale owner defers to the independently authorized reader without dispatching.</summary>
+    /// <param name="cancelOwnership">Whether the endpoint loses ownership through cancellation or disposal.</param>
+    /// <param name="actorScope">The scope granted to the caller by the reader's policy.</param>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ShouldRejectStaleCallbackGivenNativeWithdrawalFailure(bool cancelOwnership)
+    [InlineData(false, "tenant-a")]
+    [InlineData(false, "tenant-b")]
+    [InlineData(true, "tenant-a")]
+    [InlineData(true, "tenant-b")]
+    public async Task ShouldDeferToReaderGivenRetainedEndpointWithoutOwnership(bool cancelOwnership, string actorScope)
     {
         // Arrange
-        var services = new ServiceCollection();
-        var handler = new CountingStatusHandler();
-        _ = services.AddSingleton(handler);
-        _ = services.AddSingleton<IRequestActorValidator>(new TestRequestActorValidator());
-        var application = services.AddPortia();
-        _ = application.AddGeneratedHandler(
-            new RequestRegistration<GetProcessorStatus, CountingStatusHandler, ProcessorStatus>());
-        _ = application.AddGeneratedRequest(new RequestTransportRegistration(typeof(GetProcessorStatus),
-            [RequestTransportId.Callable], new RequestRouteAttribute("*", "*", "*", "status"),
-            new DiscriminatorAttribute("portia.processor_status", 1),
-            static (registrar, ct) => registrar.RegisterAsync<GetProcessorStatus, ProcessorStatus>(ct),
-            typeof(ProcessorStatus)));
-        _ = application.AddJsonContext(static options => new ProcessorStatusJsonContext(options));
-        _ = services.AddSingleton(static provider => new JsonRequestSerializer(
-            provider.GetServices<RequestTransportRegistration>(),
-            provider.GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json)));
-        _ = services.AddSingleton<IRequestDeserializer>(static provider =>
-            provider.GetRequiredService<JsonRequestSerializer>());
-        _ = services.AddSingleton<IRequestOutcomeSerializer>(static provider =>
-            provider.GetRequiredService<JsonRequestSerializer>());
-        await using var provider = services.BuildServiceProvider();
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var ct = caller.Token;
+        var clock = new ManualTestClock();
+        var (ownerServices, ownerHandler) = CountingStatusServices();
+        var (readerServices, readerHandler) = CountingStatusServices();
+        var readerValidator = new ScopedStatusActorValidator();
+        _ = readerServices.AddSingleton<IRequestActorValidator>(readerValidator);
+        _ = readerServices.AddSingleton(TestOperationalAuthorizer.Configuration());
+        _ = readerServices.AddSingleton<IOperationalAuthorizer, TestOperationalAuthorizer>();
+        _ = readerServices.AddPortia().AddGeneratedAuthorizer(
+            new RequestAuthorizerRegistration<IProcessorStatusRequest, ProcessorStatusAuthorizer>(AuthorizationStage.Principal));
+        await using var ownerProvider = ownerServices.BuildServiceProvider();
+        await using var readerProvider = readerServices.BuildServiceProvider();
         await using var rpc = new RetainedRpcClient();
+        const string application = "application";
+        var catalog = new RequestTransportCatalog(ownerProvider.GetServices<RequestTransportRegistration>());
+        var serializer = ownerProvider.GetRequiredService<JsonRequestSerializer>();
+        var identity = new WorkloadIdentity("balances", new TenantId("tenant-a"));
+        var readerRoute = FitzProcessorStatusRoutes.ReaderRoute(application);
+        using var ownership = new CancellationTokenSource();
+        await using var registrar = new FitzProcessorStatusRpcRegistrar(rpc,
+            ownerProvider.GetRequiredService<IServiceScopeFactory>(), catalog, () => application, timeProvider: clock);
+        await using var owned = await registrar.RegisterAsync(identity, ownership.Token);
+        var server = new FitzRpcRequestServer(rpc, readerProvider.GetRequiredService<IServiceScopeFactory>(), catalog);
+        await using var reader = await server.RegisterAsync<GetProcessorStatus, ProcessorStatus>(readerRoute, null, ct);
+        var sender = new FitzRemoteRequestSender(rpc, serializer, serializer, catalog);
+        var client = new FitzProcessorStatusClient(sender, () => application, clock);
+        var initial = await client.GetAsync(identity.Name, identity.Tenant, actorScope, ct);
+
+        if (cancelOwnership)
+            ownership.Cancel();
+        else
+            await owned.DisposeAsync();
+
+        // Act
+        var result = await client.GetAsync(identity.Name, identity.Tenant, actorScope, ct);
+
+        // Assert
+        if (actorScope == identity.Tenant?.Value)
+        {
+            Assert.True(result.IsSuccess);
+            Assert.Equal(identity.Name, result.Value.Processor);
+            Assert.Equal(actorScope, result.Value.Tenant);
+            Assert.Equal(1, readerHandler.Calls);
+        }
+        else
+        {
+            Assert.Equal(RequestErrorKind.Forbidden, Assert.IsType<RequestError>(result.Error).Kind);
+            Assert.Equal(0, readerHandler.Calls);
+        }
+
+        Assert.True(initial.IsSuccess);
+        Assert.Equal(1, ownerHandler.Calls);
+        Assert.Equal(cancelOwnership ? 0 : 1, rpc.FailedWithdrawals);
+        Assert.Equal(2, rpc.ActivePatterns);
+        Assert.Equal(actorScope, readerValidator.Token);
+        var ownerRoute = FitzProcessorStatusRoutes.Route(application, identity);
+        Assert.Equal([ownerRoute, ownerRoute, readerRoute], rpc.Calls.Select(static call => call.Route));
+        Assert.Equal(ct, rpc.Calls[^1].Token);
+    }
+
+    /// <summary>Only the ownership refusal permits a second status request to the reader.</summary>
+    /// <param name="kind">The active owner's request failure.</param>
+    [Theory]
+    [InlineData(RequestErrorKind.Validation)]
+    [InlineData(RequestErrorKind.Forbidden)]
+    [InlineData(RequestErrorKind.Unavailable)]
+    public async Task ShouldReturnRequestFailureGivenActiveOwner(RequestErrorKind kind)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var expected = new RequestError(kind, "The owner's request failure.", kind == RequestErrorKind.Unavailable);
+        var (services, handler) = CountingStatusServices(expected);
+        await using var provider = services.BuildServiceProvider();
+        await using var rpc = new RetainedRpcClient { AllowWithdrawal = true };
         var catalog = new RequestTransportCatalog(provider.GetServices<RequestTransportRegistration>());
         var serializer = provider.GetRequiredService<JsonRequestSerializer>();
         var identity = new WorkloadIdentity("balances");
-        var route = FitzProcessorStatusRoutes.Route("application", identity);
-        using var ownership = new CancellationTokenSource();
-        await using var owned = new FitzProcessorStatusRpcRegistration(identity, route, ownership.Token);
-        var server = new FitzRpcRequestServer(rpc, provider.GetRequiredService<IServiceScopeFactory>(), catalog);
-        owned.Attach(await server.RegisterAsync<GetProcessorStatus, ProcessorStatus>(route, owned.Accepts, TestContext.Current.CancellationToken));
+        await using var registrar = new FitzProcessorStatusRpcRegistrar(rpc,
+            provider.GetRequiredService<IServiceScopeFactory>(), catalog, () => "application");
+        await using var owned = await registrar.RegisterAsync(identity, ct);
         var sender = new FitzRemoteRequestSender(rpc, serializer, serializer, catalog);
-
-        // Act
         var client = new FitzProcessorStatusClient(sender, () => "application");
 
+        // Act
+        var result = await client.GetAsync(identity.Name, actorToken: "actor", ct: ct);
+
         // Assert
-        Assert.True((await client.GetAsync(identity.Name, actorToken: "actor", ct: TestContext.Current.CancellationToken)).IsSuccess);
-        Assert.Equal(1, handler.Calls);
-
-        if (cancelOwnership)
-        {
-            ownership.Cancel();
-            var cancelledOwner = await client.GetAsync(identity.Name, actorToken: "actor", ct: TestContext.Current.CancellationToken);
-            Assert.False(cancelledOwner.IsSuccess);
-            Assert.Equal(RequestErrorKind.Validation, cancelledOwner.Error.Kind);
-        }
-
-        await owned.DisposeAsync();
-        Assert.Equal(1, rpc.FailedWithdrawals);
-
-        var disposedOwner = await client.GetAsync(identity.Name, actorToken: "actor", ct: TestContext.Current.CancellationToken);
-
-        Assert.False(disposedOwner.IsSuccess);
-        Assert.Equal(RequestErrorKind.Validation, disposedOwner.Error.Kind);
+        var error = Assert.IsType<RequestError>(result.Error);
+        Assert.Equal((expected.Kind, expected.Message, expected.IsTransient), (error.Kind, error.Message, error.IsTransient));
+        Assert.Single(rpc.Calls);
         Assert.Equal(1, handler.Calls);
     }
 
@@ -281,27 +312,35 @@ public sealed class ProcessorStatusRpcTests
     public async Task ShouldShareOneEndpointPerShardGivenWorkloadsOfOneTenant()
     {
         // Arrange
+        var ct = TestContext.Current.CancellationToken;
         var (services, handler) = CountingStatusServices();
         await using var provider = services.BuildServiceProvider();
         await using var rpc = new RetainedRpcClient { AllowWithdrawal = true };
         var catalog = new RequestTransportCatalog(provider.GetServices<RequestTransportRegistration>());
         var serializer = provider.GetRequiredService<JsonRequestSerializer>();
         var tenant = new TenantId("tenant-a");
+        var balances = new WorkloadIdentity("balances", tenant);
         await using var registrar = new FitzProcessorStatusRpcRegistrar(rpc,
             provider.GetRequiredService<IServiceScopeFactory>(), catalog, () => "application");
         var sender = new FitzRemoteRequestSender(rpc, serializer, serializer, catalog);
         var client = new FitzProcessorStatusClient(sender, () => "application");
-        var balances = await registrar.RegisterAsync(new WorkloadIdentity("balances", tenant), TestContext.Current.CancellationToken);
-        await using var ledger = await registrar.RegisterAsync(new WorkloadIdentity("ledger", tenant), TestContext.Current.CancellationToken);
+        await using var released = await registrar.RegisterAsync(balances, ct);
+        await using var ledger = await registrar.RegisterAsync(new WorkloadIdentity("ledger", tenant), ct);
+        await released.DisposeAsync();
 
         // Act
-        await balances.DisposeAsync();
+        var activeStatus = await client.GetAsync("ledger", tenant, "actor", ct);
+        var releasedStatus = await sender.SendAsync<GetProcessorStatus, ProcessorStatus>(
+            new GetProcessorStatus(balances.Name, tenant.Value), FitzProcessorStatusRoutes.Values("application", balances),
+            "actor", ct);
 
         // Assert
         Assert.Equal(1, rpc.ActivePatterns);
-        Assert.True((await client.GetAsync("ledger", tenant, "actor", TestContext.Current.CancellationToken)).IsSuccess);
-        var released = await client.GetAsync("balances", tenant, "actor", TestContext.Current.CancellationToken);
-        Assert.False(released.IsSuccess);
+        Assert.True(activeStatus.IsSuccess);
+        Assert.Equal("ledger", activeStatus.Value.Processor);
+        var error = Assert.IsType<RequestError>(releasedStatus.Error);
+        Assert.Equal(RequestErrorKind.Unavailable, error.Kind);
+        Assert.True(error.IsTransient);
         Assert.Equal(1, handler.Calls);
     }
 
@@ -358,10 +397,10 @@ public sealed class ProcessorStatusRpcTests
         }
     }
 
-    static (ServiceCollection Services, CountingStatusHandler Handler) CountingStatusServices()
+    static (ServiceCollection Services, CountingStatusHandler Handler) CountingStatusServices(RequestError? failure = null)
     {
         var services = new ServiceCollection();
-        var handler = new CountingStatusHandler();
+        var handler = new CountingStatusHandler(failure);
         _ = services.AddSingleton(handler);
         _ = services.AddSingleton<IRequestActorValidator>(new TestRequestActorValidator());
         var application = services.AddPortia();
@@ -383,7 +422,7 @@ public sealed class ProcessorStatusRpcTests
         return (services, handler);
     }
 
-    internal sealed class CountingStatusHandler : IRequestHandler<GetProcessorStatus, ProcessorStatus>
+    internal sealed class CountingStatusHandler(RequestError? failure = null) : IRequestHandler<GetProcessorStatus, ProcessorStatus>
     {
         internal int Calls { get; private set; }
 
@@ -393,9 +432,26 @@ public sealed class ProcessorStatusRpcTests
         )
         {
             Calls++;
+
+            if (failure is not null)
+                return ValueTask.FromResult(Result<ProcessorStatus>.Failure(failure));
+
             return ValueTask.FromResult(Result<ProcessorStatus>.Success(new ProcessorStatus(context.Request.Processor,
                 "projector", context.Request.Tenant, "stream://global/events/*", null,
                 new EventStreamProgress(EventCursor.Start, EventCursor.Start, 0, true, DateTimeOffset.UtcNow), null)));
+        }
+    }
+
+    sealed class ScopedStatusActorValidator : IRequestActorValidator
+    {
+        internal string? Token { get; private set; }
+
+        public ValueTask<Result<ClaimsPrincipal>> ValidateAsync(string? token, CancellationToken ct = default)
+        {
+            Token = token;
+            return ValueTask.FromResult(token is null
+                ? Result<ClaimsPrincipal>.Failure(RequestError.Unauthorized("Missing credential."))
+                : Result<ClaimsPrincipal>.Success(TestOperationalAuthorizer.AdministratorActor(scope: token)));
         }
     }
 
@@ -477,11 +533,12 @@ public sealed class ProcessorStatusRpcTests
         internal bool AllowWithdrawal { get; set; }
         internal bool AllowWithdrawalAfterFailure { get; init; }
         internal int ActivePatterns => _patterns.Count;
+        internal List<(string Route, CancellationToken Token)> Calls { get; } = [];
         internal TaskCompletionSource Withdrawn { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
 #pragma warning disable RS0026
         public RpcCall CallStreamingAsync(string route, ReadOnlyMemory<byte> body, CancellationToken ct = default)
-            => _inner.CallStreamingAsync(route, body, ct);
+            => CallStreamingAsync(route, body, null, ct);
 
         public RpcCall CallStreamingAsync(
             string route,
@@ -489,7 +546,10 @@ public sealed class ProcessorStatusRpcTests
             TimeSpan? timeout,
             CancellationToken ct = default
         )
-            => _inner.CallStreamingAsync(route, body, timeout, ct);
+        {
+            Calls.Add((route, ct));
+            return _inner.CallStreamingAsync(route, body, timeout, ct);
+        }
 #pragma warning restore RS0026
 
         public async Task<RpcWorkerRegistration> RegisterWorkerAsync(

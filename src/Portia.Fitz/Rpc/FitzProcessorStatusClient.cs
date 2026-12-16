@@ -22,10 +22,19 @@ sealed class FitzProcessorStatusClient(
 
         try
         {
-            return await sender.SendAsync<GetProcessorStatus, ProcessorStatus>(request,
+            var result = await sender.SendAsync<GetProcessorStatus, ProcessorStatus>(request,
                 FitzProcessorStatusRoutes.Values(statusNamespace, workload,
                     shardCount?.Invoke() ?? FleetRunOptions.DefaultShardCount), actorToken, ownerDeadline.Token)
                 .ConfigureAwait(false);
+
+            if (result.Error is not
+                {
+                    Kind: RequestErrorKind.Unavailable, IsTransient: true,
+                    Message: FitzProcessorStatusRoutes.OwnerUnavailableMessage
+                })
+            {
+                return result;
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
