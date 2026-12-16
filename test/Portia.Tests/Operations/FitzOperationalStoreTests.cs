@@ -6,6 +6,288 @@ public sealed class FitzOperationalStoreTests
     static readonly OperationalTarget Target = new("reactor", "stream://tenant/orders/*",
         OperationalScope.ForTenant(new TenantId("tenant")));
 
+    /// <summary>Appending one attempt preserves the bytes of earlier attempts beyond one Fitz frame.</summary>
+    [Fact]
+    public async Task ShouldKeepEarlierFactsGivenJournalBeyondOneFrame()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var store = new FitzOperationalStore(client, "kv://test/state/progress");
+        var owner = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var sources = Enumerable.Range(0, 512).Select(i =>
+            new OperationalSource("stream://tenant/orders/" + new string('a', 250), Guid.NewGuid().ToString(),
+                (ulong)i, i.ToString(System.Globalization.CultureInfo.InvariantCulture))).ToArray();
+        OperationalAttempt Attempt() => new(Guid.NewGuid(), owner, now, now,
+            OperationalAttemptOutcomes.Committed, null, "next", sources, [], "test",
+            new ApplicationTopology([], [], "test"));
+        var initial = new OperationalProcessorState(Target, "reactor", owner, 1, "next",
+            new OperationalProcessingSettings(512, 4096, 3, 1, 1), Enumerable.Range(0, 8).Select(_ => Attempt()).ToArray(),
+            null, [], [], [], 0, now);
+        Assert.True(await store.CompareExchangeAsync(initial, 0, Guid.Empty, ct));
+        var saved = client.Committed.ToDictionary(StringComparer.Ordinal);
+        var next = initial with { Revision = 2, Attempts = [.. initial.Attempts, Attempt()] };
+
+        // Act
+        var advanced = await store.CompareExchangeAsync(next, initial.Revision, owner, ct);
+
+        // Assert
+        Assert.True(advanced);
+        Assert.True(client.Committed.Values.Sum(bytes => bytes.Length) > FitzLimits.MaxFrameSize);
+        Assert.All(client.Committed.Values, bytes => Assert.InRange(bytes.Length, 1, 512 * 1024));
+        Assert.Equal(1, saved.Count(row => !ReferenceEquals(row.Value, client.Committed.GetValueOrDefault(row.Key))));
+        var loaded = (await store.ReadAsync(Target, ct))!;
+        Assert.Equal(next.Attempts.Select(a => a.Id), loaded.Attempts.Select(a => a.Id));
+        Assert.All(loaded.Attempts, a => Assert.Equal(sources, a.Sources));
+    }
+
+    /// <summary>Rollback and acknowledgement loss leave exactly one committed set of fact parts.</summary>
+    [Fact]
+    public async Task ShouldReplaceAndRemoveFactRangesGivenFailedMultipartWriteAndLostAcknowledgement()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var store = new FitzOperationalStore(client, "kv://test/state/progress", [], frameSize: 8192);
+        var owner = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var initial = new OperationalProcessorState(Target, "reactor", owner, 1, null,
+            new OperationalProcessingSettings(1, 1, 1, 1, 1), [], null, [], [], [], 0, now);
+        Assert.True(await store.CompareExchangeAsync(initial, 0, Guid.Empty, ct));
+        var attempt = new OperationalAttempt(Guid.NewGuid(), owner, now, null, OperationalAttemptOutcomes.Running,
+            null, "next", [], [], new string('a', 24000), new ApplicationTopology([], [], "test"));
+        var next = initial with { Revision = 2, Attempts = [attempt] };
+        var parts = 0;
+        client.RefuseWrite = (_, key, _) => System.Text.Encoding.UTF8.GetString(key.Span).Contains("/d/a/",
+            StringComparison.Ordinal) && ++parts == 2 ? OperationalExecutionTests.FitzFrameRefusal() : null;
+
+        // Act
+        var refused = await Record.ExceptionAsync(() => store.CompareExchangeAsync(next, 1, owner, ct).AsTask());
+
+        // Assert
+        Assert.IsType<OperationalJournalSizeException>(refused);
+        Assert.Equal(1, (await store.ReadAsync(Target, ct))!.Revision);
+        Assert.DoesNotContain(client.Committed.Keys, key => key.Contains("/d/a/", StringComparison.Ordinal));
+        Assert.Empty(client.WriteLocks);
+        client.RefuseWrite = null;
+        client.CommitAcknowledgementFailure = new IOException("commit reply lost");
+        var lost = await Record.ExceptionAsync(() => store.CompareExchangeAsync(next, 1, owner, ct).AsTask());
+        Assert.IsType<IOException>(lost);
+        client.CommitAcknowledgementFailure = null;
+        Assert.False(await store.CompareExchangeAsync(next, 1, owner, ct));
+        Assert.Equal(attempt.Coverage, Assert.Single((await store.ReadAsync(Target, ct))!.Attempts).Coverage);
+        var shrunk = next with { Revision = 3, Attempts = [] };
+        Assert.True(await store.CompareExchangeAsync(shrunk, 2, owner, ct));
+        Assert.DoesNotContain(client.Committed.Keys, key => key.Contains("/d/a/", StringComparison.Ordinal)
+                                                           || key.Contains("/r/a/", StringComparison.Ordinal));
+        Assert.Empty((await store.ReadAsync(Target, ct))!.Attempts);
+    }
+
+    /// <summary>An idle owner expires completed facts at the retention configured by the application.</summary>
+    [Fact]
+    public async Task ShouldDeleteCompletedFactRangeGivenIdlePassAfterConfiguredRetention()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var clock = new ManualTestClock();
+        var options = new OperationalOptions { CompletedRecordRetention = TimeSpan.FromDays(90) };
+        var journal = new FitzOperationalStore(client, "kv://test/state/progress");
+        var session = new OperationalSession(journal, options, new EmptyApplicationTopology(), clock);
+        var records = await (await OperationalExecutionTests.EventsAsync())
+            .ReadAsync(EventStreamPattern.ForPattern("test", "operational"), EventCursor.Start, ct).ToArrayAsync(ct);
+        await session.AcquireAsync(Target, ProcessorKinds.Projector, new OperationalProcessingSettings(512, 4096, 3, 1, 1),
+            ProjectionCheckpoint.Start, ct);
+        _ = await session.BeginAsync(records, ProjectionCheckpoint.Start, ct);
+        var checkpoint = new ProjectionCheckpoint(records[^1].NextCursor);
+        await session.ConfirmProjectionAsync(checkpoint, ct);
+        var committed = (await journal.ReadAsync(Target, ct))!;
+        clock.Advance(TimeSpan.FromDays(89));
+        Assert.True(await session.PrepareAsync(checkpoint, ct));
+        Assert.Equal(committed.Revision, session.State.Revision);
+        clock.Advance(TimeSpan.FromDays(2));
+
+        // Act
+        var ready = await session.PrepareAsync(checkpoint, ct);
+
+        // Assert
+        Assert.True(ready);
+        Assert.Equal(committed.Revision + 1, session.State.Revision);
+        Assert.Equal(committed.Checkpoint, session.State.Checkpoint);
+        Assert.Empty((await journal.ReadAsync(Target, ct))!.Attempts);
+        Assert.DoesNotContain(client.Committed.Keys, key => key.Contains("/d/a/", StringComparison.Ordinal));
+    }
+
+    /// <summary>An expired incident discards its details without making a processing decision.</summary>
+    [Fact]
+    public async Task ShouldKeepBlockAndCheckpointGivenExpiredIncidentEvidence()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var clock = new ManualTestClock();
+        var options = new OperationalOptions { IncidentEvidenceRetention = TimeSpan.FromDays(90) };
+        var store = new FitzOperationalStore(client, "kv://test/state/progress");
+        var session = new OperationalSession(store, options, new EmptyApplicationTopology(), clock);
+        await session.AcquireAsync(Target, ProcessorKinds.Reactor, new OperationalProcessingSettings(512, 4096, 3, 1, 1),
+            ProjectionCheckpoint.Start, ct);
+        var records = await (await OperationalExecutionTests.EventsAsync())
+            .ReadAsync(EventStreamPattern.ForPattern("test", "operational"), EventCursor.Start, ct).ToArrayAsync(ct);
+        _ = await session.BeginAsync(records, ProjectionCheckpoint.Start, ct);
+        await session.RecordFailureAsync(new ProcessorFailureException(Target.Identity, ProjectionCheckpoint.Start,
+            ProcessorFailureStage.Handling, error: RequestError.Validation("blocked")), null, ct);
+        var blocked = (await store.ReadAsync(Target, ct))!;
+        var ranges = client.Committed.Keys.Where(key => key.Contains("/d/a/", StringComparison.Ordinal)).ToArray();
+        Assert.NotEmpty(ranges);
+        clock.Advance(TimeSpan.FromDays(89));
+        Assert.False(await session.PrepareAsync(ProjectionCheckpoint.Start, ct));
+        Assert.Equal(records.Length, Assert.Single(session.State.Attempts).Sources.Count);
+        clock.Advance(TimeSpan.FromDays(2));
+
+        // Act
+        var ready = await session.PrepareAsync(ProjectionCheckpoint.Start, ct);
+
+        // Assert
+        Assert.False(ready);
+        var latest = (await store.ReadAsync(Target, ct))!;
+        Assert.Equal(blocked.Block, latest.Block);
+        Assert.Equal(blocked.Checkpoint, latest.Checkpoint);
+        var attempt = Assert.Single(latest.Attempts);
+        Assert.Equal(OperationalAttemptOutcomes.Failed, attempt.Outcome);
+        Assert.Empty(attempt.Sources);
+        Assert.Empty(attempt.Trace);
+        Assert.All(ranges, key => Assert.False(client.Committed.ContainsKey(key)));
+    }
+
+    /// <summary>A truncated fact or unsupported head must never appear as absent evidence.</summary>
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("missing fact")]
+    [InlineData("length")]
+    [InlineData("version")]
+    public async Task ShouldRejectInvalidOperationalEncodingGivenCorruptFacts(string corruption)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var store = new FitzOperationalStore(client, "kv://test/state/progress");
+        var owner = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var attempt = new OperationalAttempt(Guid.NewGuid(), owner, now, null, OperationalAttemptOutcomes.Running,
+            null, "next", [], [], "coverage", new ApplicationTopology([], [], "test"));
+        var initial = new OperationalProcessorState(Target, "reactor", owner, 1, null,
+            new OperationalProcessingSettings(1, 1, 1, 1, 1), [attempt], null, [], [], [], 0, now);
+        Assert.True(await store.CompareExchangeAsync(initial, 0, Guid.Empty, ct));
+        var part = Assert.Single(client.Committed.Keys, key => key.Contains("/d/a/", StringComparison.Ordinal));
+        var head = System.Text.Encoding.UTF8.GetString(FitzOperationalStore.Key(Target).Span);
+
+        switch (corruption)
+        {
+            case "missing":
+                _ = client.Committed.Remove(part);
+                break;
+            case "missing fact":
+                var reference = Assert.Single(client.Committed.Keys,
+                    key => key.Contains("/r/a/", StringComparison.Ordinal));
+                _ = client.Committed.Remove(reference);
+                break;
+            case "length":
+                client.Committed[part] = [1];
+                break;
+            default:
+                client.Committed[head] = "portia-operations-facts\0\x02"u8.ToArray();
+                break;
+        }
+
+        // Act
+        var rejected = await Record.ExceptionAsync(() => store.ReadAsync(Target, ct).AsTask());
+
+        // Assert
+        var exception = Assert.IsType<InvalidDataException>(rejected);
+        Assert.Contains(corruption == "version" ? "unsupported" : "missing or inconsistent", exception.Message,
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>Unversioned values are rejected for both the journal and the scope index.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ShouldRejectUnversionedOperationalRootGivenInlineJson(bool index)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var store = new FitzOperationalStore(client, "kv://test/state/progress");
+        var state = new OperationalProcessorState(Target, ProcessorKinds.Reactor, Guid.NewGuid(), 1, null,
+            new OperationalProcessingSettings(1, 1, 1, 1, 1), [], null, [], [], [], 0, DateTimeOffset.UtcNow);
+        Assert.True(await store.CompareExchangeAsync(state, 0, Guid.Empty, ct));
+
+        if (index)
+        {
+            var root = Assert.Single(client.Committed.Keys,
+                key => key.StartsWith("operations-index-v1\0", StringComparison.Ordinal));
+            client.Committed[root] = "[]"u8.ToArray();
+        }
+        else
+        {
+            var root = System.Text.Encoding.UTF8.GetString(FitzOperationalStore.Key(Target).Span);
+            client.Committed[root] = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(state,
+                FitzJsonContext.Default.OperationalProcessorState);
+        }
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => index
+            ? store.ListAsync(Target.Scope, ct).AsTask()
+            : store.ReadAsync(Target, ct).AsTask());
+
+        // Assert
+        Assert.Contains("unsupported", Assert.IsType<InvalidDataException>(failure).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A required control write that cannot fit produces a terminal configuration error.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ShouldReportConfigurationErrorGivenNoRoomForJournalControlState(bool atAcquisition)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(2));
+        var client = new FakeKvClient();
+        var store = new FitzOperationalStore(client, "kv://test/state/progress");
+        var session = new OperationalSession(store, new OperationalOptions { JournalRetryDelay = TimeSpan.FromMilliseconds(1) },
+            new EmptyApplicationTopology(), TimeProvider.System);
+        var settings = new OperationalProcessingSettings(512, 4096, 3, 1, 1);
+
+        if (!atAcquisition)
+            await AcquireAsync();
+
+        var refusals = 0;
+        client.RefuseWrite = (_, _, _) =>
+        {
+            refusals++;
+            return OperationalExecutionTests.FitzFrameRefusal();
+        };
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => atAcquisition
+            ? AcquireAsync().AsTask()
+            : session.RecordFailureAsync(new IOException("original failure"), null, deadline.Token).AsTask());
+
+        // Assert
+        var configuration = Assert.IsType<OperationalJournalConfigurationException>(failure);
+        Assert.Contains(atAcquisition ? "ownership acquisition" : "compact operational block", configuration.Message,
+            StringComparison.Ordinal);
+        Assert.Equal(atAcquisition ? 1 : 2, refusals);
+        Assert.Null((await store.ReadAsync(Target, ct))?.Block);
+        Assert.Empty(client.WriteLocks);
+
+        ValueTask AcquireAsync() => session.AcquireAsync(Target, ProcessorKinds.Reactor, settings,
+            ProjectionCheckpoint.Start, deadline.Token);
+    }
+
     /// <summary>Only the committed write produces a delivery, including when its acknowledgement is lost.</summary>
     [Fact]
     public async Task ShouldPublishOneNoticeGivenFailedFencedAndUncertainBlockWrites()
@@ -206,6 +488,6 @@ public sealed class FitzOperationalStoreTests
 
         // Assert
         Assert.Equal(2, states.Count);
-        Assert.Equal([1, 2], client.BatchRequestCounts);
+        Assert.Equal([2], client.BatchRequestCounts);
     }
 }

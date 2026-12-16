@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.Json;
 
 namespace Cntryl.Portia;
 
@@ -14,6 +13,7 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
     readonly string _route;
     readonly TimeProvider _clock;
     readonly HashSet<OperationalScope> _notificationScopes;
+    readonly FitzOperationalFrames _frames;
 
     /// <summary>Creates a journal using the application-configured checkpoint base route.</summary>
     public FitzOperationalStore(IKvClient client, string checkpointBaseRoute)
@@ -25,13 +25,15 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
         IKvClient client,
         string checkpointBaseRoute,
         IReadOnlyCollection<OperationalScope> notificationScopes,
-        TimeProvider? clock = null
+        TimeProvider? clock = null,
+        int frameSize = FitzLimits.MaxFrameSize
     )
     {
         _clock = clock ?? TimeProvider.System;
         _notificationScopes = [.. notificationScopes];
         _client = client ?? throw new ArgumentNullException(nameof(client));
         _route = FitzKvCheckpoints.Route(checkpointBaseRoute, nameof(checkpointBaseRoute));
+        _frames = new FitzOperationalFrames(frameSize);
     }
 
     /// <inheritdoc />
@@ -40,9 +42,9 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
         CancellationToken ct = default
     )
     {
-        var result = await FitzKvCheckpoints.GetAsync(
-            _client, FitzKvCheckpoints.WorkloadRoute(_route, target.Identity), Key(target), ct).ConfigureAwait(false);
-        return DecodeState(result, target);
+        var request = StateRequest(target);
+        var result = await ReadRootAsync(request, ct).ConfigureAwait(false);
+        return await ReadListedStateAsync(result, target, request, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -52,21 +54,42 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
     )
     {
         var matching = await ListTargetsAsync(scope, ct).ConfigureAwait(false);
-        var results = await _client.GetBatchAsync(matching.Select(target =>
-                new KvGetBatchRequest(FitzKvCheckpoints.WorkloadRoute(_route, target.Identity), Key(target))).ToArray(), ct)
-            .ConfigureAwait(false);
-
-        if (results.Count != matching.Length)
-            throw new InvalidDataException("Fitz returned an invalid number of results for the operational state batch.");
-
+        var requests = matching.Select(StateRequest).ToArray();
         var states = new List<OperationalProcessorState>();
+        var retried = false;
 
-        for (var index = 0; index < matching.Length; index++)
+        for (var offset = 0; offset < matching.Length;)
         {
-            if (DecodeState(results[index], matching[index]) is { } state)
-                states.Add(state);
-        }
+            var frameSize = _frames.Size;
+            var count = BatchCount(_frames.CanBatchResponses ? requests.AsSpan(offset) : requests.AsSpan(offset, 1),
+                frameSize);
+            IReadOnlyList<KvGetResult> results;
 
+            try
+            {
+                results = await ReadBatchAsync(requests.AsMemory(offset, count), ct).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (!retried && _frames.TryLower(exception, frameSize, ct))
+            {
+                retried = true;
+                continue;
+            }
+            catch (Exception exception) when (FitzOperationalFrames.IsSizeRefusal(exception))
+            {
+                throw OperationalJournalSizeException.Refused(exception);
+            }
+
+            for (var index = 0; index < count; index++)
+            {
+                if (await ReadListedStateAsync(results[index], matching[offset + index], requests[offset + index], ct)
+                        .ConfigureAwait(false) is { } state)
+                {
+                    states.Add(state);
+                }
+            }
+
+            offset += count;
+        }
 
         return states;
     }
@@ -88,22 +111,30 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
         if (expectedRevision == 0)
             await AddIndexAsync(replacement.Target, ct).ConfigureAwait(false);
 
-        return await WriteAsync(identity, async tx =>
+        return await WriteAsync(WorkloadRoute(identity), identity, async (tx, frameSize) =>
         {
-            var actual = await ReadStateAsync(tx, replacement.Target, ct).ConfigureAwait(false);
+            var key = Key(replacement.Target);
+            var facts = new FitzOperationalFacts(tx, key, frameSize);
+            var stored = await ReadJournalAsync(tx, facts, key, replacement.Target, ct).ConfigureAwait(false);
+            var actual = stored.State;
 
             if (!Matches(actual, expectedRevision, expectedOwner))
                 return false;
 
             await PutBlockTransitionAsync(tx, actual, replacement, ct).ConfigureAwait(false);
-            await PutStateAsync(tx, replacement, ct).ConfigureAwait(false);
+            await WriteJournalAsync(facts, stored, replacement, ct).ConfigureAwait(false);
             return true;
         }, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
-    public ValueTask<ProjectionCheckpoint> LoadAsync(CheckpointIdentity identity, CancellationToken ct = default)
-        => FitzKvCheckpoints.LoadAsync(_client, FitzKvCheckpoints.WorkloadRoute(_route, identity), identity, ct);
+    public async ValueTask<ProjectionCheckpoint> LoadAsync(CheckpointIdentity identity, CancellationToken ct = default)
+    {
+        var request = new KvGetBatchRequest(WorkloadRoute(identity), FitzKvCheckpoints.Key(identity));
+        return await ReadRootAsync(request, ct).ConfigureAwait(false) is KvFound found
+            ? new ProjectionCheckpoint(FitzKvCheckpoints.Decode(found.Value.Span))
+            : ProjectionCheckpoint.Start;
+    }
 
     /// <summary>Rejects writes without the owning worker's fenced completion receipt.</summary>
     public ValueTask SaveAsync(
@@ -128,9 +159,12 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
         ArgumentNullException.ThrowIfNull(replacement);
         ValidateRevision(replacement, expectedRevision);
         var identity = replacement.Target.Identity;
-        return await WriteAsync(identity, async tx =>
+        return await WriteAsync(WorkloadRoute(identity), identity, async (tx, frameSize) =>
         {
-            var actual = await ReadStateAsync(tx, replacement.Target, ct).ConfigureAwait(false);
+            var key = Key(replacement.Target);
+            var facts = new FitzOperationalFacts(tx, key, frameSize);
+            var journal = await ReadJournalAsync(tx, facts, key, replacement.Target, ct).ConfigureAwait(false);
+            var actual = journal.State;
 
             if (!Matches(actual, expectedRevision, ownerSession)
                 || actual!.Attempts.SingleOrDefault(a => a.Id == attemptId) is not
@@ -164,11 +198,11 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
                     nameof(replacement));
             }
 
-            await tx.PutAsync(FitzKvCheckpoints.Key(identity), FitzKvCheckpoints.Encode(
+            await facts.PutAsync(FitzKvCheckpoints.Key(identity), FitzKvCheckpoints.Encode(
                     nextCheckpoint is null ? EventCursor.Start : new EventCursor(nextCheckpoint)), ct)
                 .ConfigureAwait(false);
             await PutBlockTransitionAsync(tx, actual, replacement, ct).ConfigureAwait(false);
-            await PutStateAsync(tx, replacement, ct).ConfigureAwait(false);
+            await WriteJournalAsync(facts, journal, replacement, ct).ConfigureAwait(false);
             return true;
         }, ct).ConfigureAwait(false);
     }
@@ -187,81 +221,56 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
             ? revision == 0 && owner == Guid.Empty
             : actual.Revision == revision && actual.OwnerSession == owner;
 
-    static ReadOnlyMemory<byte> Key(OperationalTarget target) => Encoding.UTF8.GetBytes(
+    internal static ReadOnlyMemory<byte> Key(OperationalTarget target) => Encoding.UTF8.GetBytes(
         "operations-v1\0" + Encoding.UTF8.GetString(FitzKvCheckpoints.Key(target.Identity).Span)
                           + "\0" + (target.Scope.Tenant is null ? "global" : "tenant:" + target.Scope.Tenant));
 
-    static async ValueTask<OperationalProcessorState?> ReadStateAsync(
-        IKvTransaction tx,
-        OperationalTarget target,
+    string WorkloadRoute(CheckpointIdentity identity) => FitzKvCheckpoints.WorkloadRoute(_route, identity);
+
+    KvGetBatchRequest StateRequest(OperationalTarget target) => new(WorkloadRoute(target.Identity), Key(target));
+
+    ValueTask<bool> WriteAsync(
+        CheckpointIdentity identity,
+        Func<IKvTransaction, ValueTask<bool>> write,
         CancellationToken ct
-    )
-        => DecodeState(await tx.GetAsync(Key(target), ct).ConfigureAwait(false), target);
-
-    static OperationalProcessorState? DecodeState(KvGetResult value, OperationalTarget target)
-    {
-        var state = value is KvFound { Value: var valueBytes }
-            ? JsonSerializer.Deserialize(valueBytes.Span,
-                FitzJsonContext.Default.OperationalProcessorState)
-            : null;
-
-        if (state is not null && state.Target != target)
-            throw new InvalidDataException("The operational document does not match the requested target.");
-
-        return state;
-    }
-
-    static async ValueTask PutStateAsync(IKvTransaction tx, OperationalProcessorState state, CancellationToken ct)
-        => await tx.PutAsync(Key(state.Target), JsonSerializer.SerializeToUtf8Bytes(state,
-            FitzJsonContext.Default.OperationalProcessorState), ct).ConfigureAwait(false);
-
-    string IndexRoute(OperationalScope scope) => FitzKvCheckpoints.WorkloadRoute(_route,
-        "portia-operations-index", scope.Tenant is null ? "global" : "tenant:" + scope.Tenant);
-
-    internal async ValueTask<OperationalTarget[]> ListTargetsAsync(OperationalScope scope, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(scope);
-        scope.Validate();
-        var index = await FitzKvCheckpoints.GetAsync(_client, IndexRoute(scope), IndexKey(scope), ct)
-            .ConfigureAwait(false);
-        return index is KvFound found
-            ? JsonSerializer.Deserialize(found.Value.Span, FitzJsonContext.Default.OperationalTargetArray)!
-                .Where(target => target.Scope == scope).ToArray()
-            : [];
-    }
-
-    static ReadOnlyMemory<byte> IndexKey(OperationalScope scope)
-        => Encoding.UTF8.GetBytes(
-            "operations-index-v1\0" + (scope.Tenant is null ? "global" : "tenant:" + scope.Tenant));
-
-    async ValueTask AddIndexAsync(OperationalTarget target, CancellationToken ct)
-    {
-        await using var tx = await _client.BeginAsync(IndexRoute(target.Scope), KvMode.ReadWrite, ct)
-            .ConfigureAwait(false);
-        var value = await tx.GetAsync(IndexKey(target.Scope), ct).ConfigureAwait(false);
-        var existing = value is KvFound { Value: var valueBytes }
-            ? JsonSerializer.Deserialize(valueBytes.Span,
-                FitzJsonContext.Default.OperationalTargetArray)!
-            : [];
-
-        if (existing.Contains(target))
-            return;
-
-        await tx.PutAsync(IndexKey(target.Scope), JsonSerializer.SerializeToUtf8Bytes(
-                existing.Append(target).ToArray(), FitzJsonContext.Default.OperationalTargetArray), ct)
-            .ConfigureAwait(false);
-        await tx.CommitAsync(KvDurability.Sync, ct).ConfigureAwait(false);
-    }
+    ) => WriteAsync(WorkloadRoute(identity), identity, (tx, _) => write(tx), ct);
 
     async ValueTask<bool> WriteAsync(
+        string route,
+        CheckpointIdentity identity,
+        Func<IKvTransaction, int, ValueTask<bool>> write,
+        CancellationToken ct
+    )
+    {
+        var frameSize = _frames.Size;
+
+        try
+        {
+            try
+            {
+                return await WriteOnceAsync(route, identity, tx => write(tx, frameSize), ct).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (_frames.TryLower(exception, frameSize, ct))
+            {
+                return await WriteOnceAsync(route, identity, tx => write(tx, _frames.Size), ct).ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception) when (FitzOperationalFrames.IsSizeRefusal(exception))
+        {
+            throw OperationalJournalSizeException.Refused(exception);
+        }
+    }
+
+    async ValueTask<bool> WriteOnceAsync(
+        string route,
         CheckpointIdentity identity,
         Func<IKvTransaction, ValueTask<bool>> write,
         CancellationToken ct
     )
     {
-        var tx = await FitzKvCheckpoints.BeginAsync(_client, FitzKvCheckpoints.WorkloadRoute(_route, identity),
+        var tx = await FitzKvCheckpoints.BeginAsync(_client, route,
             KvMode.ReadWrite, "Operations", identity, ct).ConfigureAwait(false);
-        var committed = false;
+        var finalized = false;
 
         try
         {
@@ -269,12 +278,13 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
                 return false;
 
             await tx.CommitAsync(KvDurability.Sync, ct).ConfigureAwait(false);
-            committed = true;
+            finalized = true;
             return true;
         }
         catch
         {
             await FitzKvCheckpoints.RollbackAsync(tx).ConfigureAwait(false);
+            finalized = true;
             throw;
         }
         finally
@@ -283,9 +293,9 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
             {
                 await tx.DisposeAsync().ConfigureAwait(false);
             }
-            catch when (committed)
+            catch when (finalized)
             {
-                /* The receipt already proves the journal commit. */
+                // Keep the initiating failure or the committed receipt.
             }
         }
     }

@@ -137,9 +137,14 @@ public sealed partial class FitzOperationalStore
         if (head.Pairs.Count != 0)
             return DecodeDelivery(head.Pairs[0].Value).RetryAt is not { } retryAt || retryAt <= now;
 
-        var state = await ReadStateAsync(tx, target, ct).ConfigureAwait(false);
+        var stored = await tx.GetAsync(Key(target), ct).ConfigureAwait(false);
 
-        if (state?.Block is not { } block)
+        if (stored is not KvFound foundState)
+            return false;
+
+        var journal = DecodeState(FitzOperationalFacts.ReadHead(foundState.Value), target);
+
+        if (journal.Block is not { } block)
             return false;
 
         var marker = await tx.GetAsync(MarkerKey(target), ct).ConfigureAwait(false);
@@ -162,6 +167,7 @@ public sealed partial class FitzOperationalStore
         FitzBlockClaim? claim = null;
         _ = await WriteAsync(target.Identity, async tx =>
         {
+            claim = null;
             ct.ThrowIfCancellationRequested();
             var head = await tx.ScanAsync(Rows(target, 1), ct).ConfigureAwait(false);
             FitzBlockDelivery delivery;

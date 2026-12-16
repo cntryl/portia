@@ -9,6 +9,115 @@ public sealed partial class OperationalExecutionTests
     static readonly OperationalProcessingSettings Settings = new(512, 4096, 1, TimeSpan.TicksPerMillisecond,
         TimeSpan.TicksPerSecond);
 
+    /// <summary>A refused Fitz write durably blocks before effects start or before checkpoint commit.</summary>
+    [Theory]
+    [InlineData("running", 0)]
+    [InlineData("committed", 2)]
+    public async Task ShouldBlockAndRecoverGivenReactorJournalSizeRefusal(string outcome, int invocations)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(3));
+        var kv = new FakeKvClient();
+        var journal = new FitzOperationalStore(kv, "kv://test/operations/progress", [Target.Scope]);
+        var events = await EventsAsync();
+        var effects = new Effects();
+        var session = await SessionAsync(journal);
+        kv.RefuseWrite = (_, _, bytes) =>
+            System.Text.Encoding.UTF8.GetString(bytes.Span)
+                .Contains($"\"outcome\":\"{outcome}\"", StringComparison.Ordinal)
+                ? FitzFrameRefusal()
+                : null;
+
+        // Act
+        var error = await Record.ExceptionAsync(() => new ReactorRunner(events)
+            .RunAsync(session, Reactor(journal, effects), ProjectionCheckpoint.Start, ct: deadline.Token).AsTask());
+
+        // Assert
+        var failure = Assert.IsType<ProcessorFailureException>(error);
+        Assert.False(failure.CommitOutcomeUnknown);
+        Assert.False(failure.IsTransient);
+        Assert.Equal(invocations, effects.Executions.Count);
+        var identities = effects.Ids.ToHashSet();
+        kv.RefuseWrite = null;
+        var blocked = (await journal.ReadAsync(Target, ct))!;
+        var attempt = Assert.Single(blocked.Attempts);
+        Assert.Equal("journal_size_limit", attempt.FailureKind);
+        Assert.Equal(OperationalAttemptOutcomes.Failed, attempt.Outcome);
+        Assert.Empty(attempt.Trace);
+        Assert.Equal(invocations, attempt.Sources.Count);
+        Assert.Equal(attempt.Id, blocked.Block!.AttemptId);
+        Assert.Equal(ProjectionCheckpoint.Start, await journal.LoadAsync(Target.Identity, ct));
+        var notice = await journal.ClaimAsync(Target, DateTimeOffset.UtcNow, ct);
+        Assert.Equal(attempt.FailureKind, notice!.Delivery.Notice.FailureKind);
+        var replacement = await SessionAsync(journal);
+        var api = Api(journal);
+        var actor = TestOperationalAuthorizer.AdministratorActor(true);
+        var plan = await api.PreviewRepairAsync(actor, Target, ct);
+        _ = await api.ApproveRepairAsync(actor, Target, plan.Id, ct);
+        _ = await api.ExecuteRepairAsync(actor, Target, plan.Id, ct);
+        Assert.True(await replacement.PrepareAsync(ProjectionCheckpoint.Start, ct));
+        var resumed = await new ReactorRunner(events).RunPassAsync(replacement, Reactor(journal, effects),
+            ProjectionCheckpoint.Start, replacement.BoundOptions(ProjectionRunOptions.Default), ct);
+        Assert.Equal(await TailAsync(events), resumed.Cursor.Value);
+        Assert.Equal(2, effects.Ids.Count);
+        Assert.Subset(effects.Ids, identities);
+        Assert.Equal(invocations + 2, effects.Executions.Distinct().Count());
+        Assert.Null((await journal.ReadAsync(Target, ct))!.Block);
+    }
+
+    internal static KvException FitzFrameRefusal() =>
+        new("PUT frame too large: 4097 > 4096", "PUT_ERROR", domainCode: 8) { ErrorEffect = 0 };
+
+    /// <summary>Resolution deletes detailed incident facts and retains the compact repair outcome.</summary>
+    [Fact]
+    public async Task ShouldReleaseIncidentDetailsGivenSuccessfulApprovedRetry()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var journal = new FitzOperationalStore(client, "kv://test/state/progress");
+        var options = new OperationalOptions { IncidentEvidenceRetention = TimeSpan.FromDays(90) };
+        var session = new OperationalSession(journal, options, new EmptyApplicationTopology(), TimeProvider.System);
+        await session.AcquireAsync(Target, ProcessorKinds.Reactor, Settings, ProjectionCheckpoint.Start, ct);
+        var effects = new Effects { Fail = true };
+        var events = await EventsAsync();
+        var runner = new ReactorRunner(events);
+        var reactor = Reactor(journal, effects);
+        var failed = await Record.ExceptionAsync(() => runner.RunAsync(session, reactor, ProjectionCheckpoint.Start,
+            ct: ct).AsTask());
+        Assert.IsType<ProcessorFailureException>(failed);
+        var blocked = session.State.Block!.AttemptId;
+        var api = new PortiaOperations(TestOperationalAuthorizer.Configuration(), journal, options,
+            new EmptyApplicationTopology(), new TestOperationalAuthorizer(), null);
+        var actor = TestOperationalAuthorizer.AdministratorActor(true);
+        var plan = await api.PreviewRepairAsync(actor, Target, ct);
+        _ = await api.ApproveRepairAsync(actor, Target, plan.Id, ct);
+        _ = await api.ExecuteRepairAsync(actor, Target, plan.Id, ct);
+        Assert.True(await session.PrepareAsync(ProjectionCheckpoint.Start, ct));
+        effects.Fail = false;
+
+        // Act
+        var completed = await runner.RunPassAsync(session, reactor, ProjectionCheckpoint.Start,
+            session.BoundOptions(ProjectionRunOptions.Default), ct);
+
+        // Assert
+        Assert.Equal(await TailAsync(events), completed.Cursor.Value);
+        var state = (await journal.ReadAsync(Target, ct))!;
+        Assert.Null(state.Block);
+        var retired = state.Attempts.Single(attempt => attempt.Id == blocked);
+        Assert.Empty(retired.Sources);
+        Assert.Empty(retired.Trace);
+        Assert.Empty(state.Plans);
+        Assert.Empty(state.Approvals);
+        Assert.DoesNotContain(client.Committed.Keys, key => key.Contains("/d/p/", StringComparison.Ordinal)
+                                                           || key.Contains("/d/s/", StringComparison.Ordinal));
+        var receipt = await api.VerifyRepairAsync(actor, Target, plan.Id, ct);
+        Assert.Equal(OperationalRepairStatuses.Committed, receipt.Status);
+        Assert.Equal(completed.Cursor.Value, receipt.Checkpoint);
+    }
+
     /// <summary>A terminal block in one workload leaves another workload free to advance on the same source.</summary>
     [Fact]
     public async Task ShouldKeepIndependentWorkloadRunningGivenAnotherWorkloadBlocked()

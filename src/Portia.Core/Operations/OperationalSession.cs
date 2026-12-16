@@ -110,8 +110,16 @@ sealed class OperationalSession(
     {
         _target = target;
         Func<ValueTask<bool>> attempt = AcquireOnceAsync;
-        await RequiredAsync("ownership-acquisition", runAttempt is null ? attempt : () => runAttempt(attempt, ct), ct)
-            .ConfigureAwait(false);
+
+        try
+        {
+            await RequiredAsync("ownership-acquisition", runAttempt is null ? attempt : () => runAttempt(attempt, ct), ct)
+                .ConfigureAwait(false);
+        }
+        catch (OperationalJournalSizeException exception)
+        {
+            throw new OperationalJournalConfigurationException("operational ownership acquisition", exception);
+        }
 
         async ValueTask<bool> AcquireOnceAsync()
         {
@@ -175,6 +183,8 @@ sealed class OperationalSession(
                     Block = replayInterruptedRepair ? null : prior.Block
                 };
 
+            next = Retain(next, options, now);
+
             if (!await store.CompareExchangeAsync(next, prior?.Revision ?? 0, prior?.OwnerSession ?? Guid.Empty, ct)
                     .ConfigureAwait(false))
             {
@@ -221,7 +231,7 @@ sealed class OperationalSession(
                     ? repair with { Status = OperationalRepairStatuses.Indeterminate }
                     : repair).ToArray()
             };
-        }, ct).ConfigureAwait(false);
+        }, ct, retainUnchanged: true).ConfigureAwait(false);
 
         if (_repairPlan is { } active &&
             !_state.Repairs.Any(r => r.PlanId == active && r.Status == OperationalRepairStatuses.Running))
@@ -395,7 +405,11 @@ sealed class OperationalSession(
                 return true;
             }
 
-            var replacement = Succeed(state, id, next.Cursor.Value) with { Revision = checked(state.Revision + 1) };
+            var completed = OperationalIncidentEvidence.AfterTransition(state, Succeed(state, id, next.Cursor.Value), options);
+            var replacement = Retain(completed, options, clock.GetUtcNow(), id) with
+            {
+                Revision = checked(state.Revision + 1)
+            };
 
             if (!await checkpoints.CommitAsync(replacement, state.Revision, _owner, id, expected.Cursor.Value,
                     next.Cursor.Value, ct).ConfigureAwait(false))
@@ -442,60 +456,86 @@ sealed class OperationalSession(
         if (_failureRecorded)
             return;
 
-        var detail = OperationalFailureDetail.Capture(exception, redactor);
-        LatestFailureDetail = detail;
         var diagnostic = exception as ProcessorFailureException;
         var id = _attempt ?? Guid.NewGuid();
-        await ChangeAsync(state =>
-        {
-            // Runner completion is recorded once, even when hosting sees the same exception.
-            if (state.Attempts.Any(a => a.Id == id && a.Outcome != OperationalAttemptOutcomes.Running))
-                return state;
+        var sizeRefusal = exception as OperationalJournalSizeException
+                          ?? diagnostic?.InnerException as OperationalJournalSizeException;
 
-            var now = clock.GetUtcNow();
-            var prior = state.Attempts.SingleOrDefault(a => a.Id == id)
-                        ?? new OperationalAttempt(id, _owner, now, null, OperationalAttemptOutcomes.Running,
-                            state.Checkpoint, null,
-                            ActivePlan?.Sources ?? InterruptedSources ?? [], [], "no handler invocation recorded",
-                            topology.Describe());
-            var transient = diagnostic?.IsTransient ?? true;
-            var failures = checked(state.ConsecutiveFailures + 1);
-            var terminal = committed is not null || !transient || failures >= state.Settings.FailureAttemptLimit;
-            var attempt = prior with
+        try
+        {
+            try
             {
-                CompletedAt = now,
-                Outcome = outcomeUnknown
-                    ? OperationalAttemptOutcomes.Indeterminate
-                    : committed is null
-                        ? OperationalAttemptOutcomes.Failed
-                        : OperationalAttemptOutcomes.CommittedCleanupFailed,
-                Trace = _attempt is null ? [] : TraceSnapshot(),
-                Coverage = _attempt is null ? prior.Coverage : Coverage(prior),
-                FailureStage = diagnostic?.Stage.ToString() ?? "Pass",
-                FailureKind = outcomeUnknown ? "commit_outcome_unknown" : diagnostic?.Error?.Kind.ToString() ?? exception.GetType().Name,
-                IsTransient = transient,
-                FailureDetail = detail,
-                NextCheckpoint = committed?.Cursor.Value ?? prior.NextCheckpoint
-            };
-            var next = state with
+                await PersistAsync(sizeRefusal).ConfigureAwait(false);
+            }
+            catch (OperationalJournalSizeException refusal) when (sizeRefusal is null)
             {
-                Checkpoint = committed?.Cursor.Value ?? state.Checkpoint,
-                ConsecutiveFailures = failures,
-                Attempts = [.. state.Attempts.Where(a => a.Id != id), attempt],
-                Block = terminal ? new OperationalBlock(id, checked(state.Revision + 1)) : state.Block,
-                BlockClearance = terminal && state.Block is not null
-                    ? new OperationalBlockClearance(OperationalBlockClearanceReason.Superseded, _repairPlan)
-                    : null
-            };
-            return terminal
-                ? CompleteRepair(next,
-                    outcomeUnknown ? OperationalRepairStatuses.Indeterminate :
-                    committed is null ? OperationalRepairStatuses.Failed : OperationalRepairStatuses.Committed,
-                    id, committed?.Cursor.Value)
-                : next;
-        }, ct, "failure-recording").ConfigureAwait(false);
+                await PersistAsync(refusal).ConfigureAwait(false);
+            }
+        }
+        catch (OperationalJournalSizeException refusal)
+        {
+            throw new OperationalJournalConfigurationException("recording the compact operational block", refusal);
+        }
+
         _attempt = null;
         _failureRecorded = true;
+
+        async ValueTask PersistAsync(OperationalJournalSizeException? refusal)
+        {
+            var compact = refusal is not null;
+            var detail = OperationalFailureDetail.Capture(refusal ?? exception, compact ? null : redactor);
+            LatestFailureDetail = detail;
+
+            await ChangeAsync(state =>
+            {
+                // Runner completion is recorded once, even after acknowledgement loss.
+                if (state.Attempts.Any(a => a.Id == id && a.Outcome != OperationalAttemptOutcomes.Running))
+                    return state;
+
+                var now = clock.GetUtcNow();
+                var prior = state.Attempts.SingleOrDefault(a => a.Id == id)
+                            ?? new OperationalAttempt(id, _owner, now, null, OperationalAttemptOutcomes.Running,
+                                state.Checkpoint, null,
+                                ActivePlan?.Sources ?? InterruptedSources ?? [], [], "no handler invocation recorded",
+                                compact ? new ApplicationTopology([], [], "unavailable") : topology.Describe());
+                var transient = !compact && (diagnostic?.IsTransient ?? true);
+                var failures = checked(state.ConsecutiveFailures + 1);
+                var terminal = committed is not null || !transient || failures >= state.Settings.FailureAttemptLimit;
+                var attempt = prior with
+                {
+                    CompletedAt = now,
+                    Outcome = outcomeUnknown
+                        ? OperationalAttemptOutcomes.Indeterminate
+                        : committed is null
+                            ? OperationalAttemptOutcomes.Failed
+                            : OperationalAttemptOutcomes.CommittedCleanupFailed,
+                    Trace = compact || _attempt is null ? [] : TraceSnapshot(),
+                    Coverage = compact ? "optional diagnostics omitted" : _attempt is null ? prior.Coverage : Coverage(prior),
+                    FailureStage = diagnostic?.Stage.ToString() ?? "Pass",
+                    FailureKind = compact ? OperationalJournalSizeException.Reason
+                        : outcomeUnknown ? "commit_outcome_unknown" : diagnostic?.Error?.Kind.ToString() ?? exception.GetType().Name,
+                    IsTransient = transient,
+                    FailureDetail = compact ? null : detail,
+                    NextCheckpoint = committed?.Cursor.Value ?? prior.NextCheckpoint
+                };
+                var next = state with
+                {
+                    Checkpoint = committed?.Cursor.Value ?? state.Checkpoint,
+                    ConsecutiveFailures = failures,
+                    Attempts = [.. state.Attempts.Where(a => a.Id != id), attempt],
+                    Block = terminal ? new OperationalBlock(id, checked(state.Revision + 1)) : state.Block,
+                    BlockClearance = terminal && state.Block is not null
+                        ? new OperationalBlockClearance(OperationalBlockClearanceReason.Superseded, _repairPlan)
+                        : null
+                };
+                return terminal
+                    ? CompleteRepair(next,
+                        outcomeUnknown ? OperationalRepairStatuses.Indeterminate :
+                        committed is null ? OperationalRepairStatuses.Failed : OperationalRepairStatuses.Committed,
+                        id, committed?.Cursor.Value)
+                    : next;
+            }, ct, "failure-recording").ConfigureAwait(false);
+        }
     }
 
     OperationalProcessorState Succeed(OperationalProcessorState state, Guid id, string? checkpoint)
@@ -581,13 +621,18 @@ sealed class OperationalSession(
     async ValueTask ChangeAsync(
         Func<OperationalProcessorState, OperationalProcessorState> change,
         CancellationToken ct,
-        string transition = "journal-transition"
+        string transition = "journal-transition",
+        bool retainUnchanged = false
     )
     {
         await RequiredAsync(transition, async () =>
         {
             var current = await ReadOwnedAsync(ct).ConfigureAwait(false);
             var next = InvalidateObsoleteQueuedRepairs(change(current));
+            next = OperationalIncidentEvidence.AfterTransition(current, next, options);
+
+            if (retainUnchanged || !ReferenceEquals(next, current))
+                next = Retain(next, options, clock.GetUtcNow(), _attempt);
 
             if (ReferenceEquals(next, current))
             {
@@ -596,7 +641,7 @@ sealed class OperationalSession(
             }
 
 
-            next = Retain(next) with { Revision = checked(current.Revision + 1) };
+            next = next with { Revision = checked(current.Revision + 1) };
 
             if (!await store.CompareExchangeAsync(next, current.Revision, _owner, ct).ConfigureAwait(false))
                 return false;
@@ -606,9 +651,15 @@ sealed class OperationalSession(
         }, ct).ConfigureAwait(false);
     }
 
-    OperationalProcessorState Retain(OperationalProcessorState state)
+    internal static OperationalProcessorState Retain(
+        OperationalProcessorState state,
+        OperationalOptions options,
+        DateTimeOffset now,
+        Guid? requiredReceipt = null
+    )
     {
-        var cutoff = clock.GetUtcNow() - options.CompletedRecordRetention;
+        state = OperationalIncidentEvidence.Expire(state, options, now);
+        var cutoff = now - options.CompletedRecordRetention;
         var plans = state.Plans.Where(p => p.ExpiresAt >= cutoff || state.Repairs.Any(r =>
                                                                      r.PlanId == p.Id &&
                                                                      r.Status is OperationalRepairStatuses.Queued
@@ -621,7 +672,8 @@ sealed class OperationalSession(
                 state.Repairs.Any(r => r.PlanId == p.Id && r.Status is
                     OperationalRepairStatuses.Committed or OperationalRepairStatuses.Resumed))
             .Select(p => p.FailedAttemptId).ToHashSet();
-        var attempts = state.Attempts.Where(a => a.CompletedAt is null || a.CompletedAt >= cutoff
+        var attempts = state.Attempts.Where(a => a.Id == requiredReceipt ||
+                                                                       a.CompletedAt is null || a.CompletedAt >= cutoff
                                                                        || referenced.Contains(a.Id) ||
                                                                        a.Outcome == OperationalAttemptOutcomes
                                                                            .Indeterminate
@@ -638,12 +690,24 @@ sealed class OperationalSession(
                                                                                success.Sources
                                                                                    .SequenceEqual(a.Sources))))
             .ToArray();
+
+        var retainedPlans = plans.Select(plan => plan.Id).ToHashSet();
+        var repairs = state.Repairs.Where(repair => retainedPlans.Contains(repair.PlanId)
+            || options.IncidentEvidenceRetention is not null && repair.RequestedAt >= cutoff
+            && repair.Status is not (OperationalRepairStatuses.Queued or OperationalRepairStatuses.Running)).ToArray();
+
+        if (plans.Length == state.Plans.Count && attempts.Length == state.Attempts.Count &&
+            repairs.Length == state.Repairs.Count)
+        {
+            return state;
+        }
+
         return state with
         {
             Plans = plans,
             Attempts = attempts,
-            Approvals = state.Approvals.Where(a => plans.Any(p => p.Id == a.PlanId)).ToArray(),
-            Repairs = state.Repairs.Where(r => plans.Any(p => p.Id == r.PlanId)).ToArray(),
+            Approvals = state.Approvals.Where(a => retainedPlans.Contains(a.PlanId)).ToArray(),
+            Repairs = repairs,
             RetainedSince = attempts.Length < state.Attempts.Count ? cutoff : state.RetainedSince
         };
     }

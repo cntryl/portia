@@ -9,8 +9,15 @@ public sealed class OperationalOptions
     /// <summary>Gets or sets whether the actor who previewed a plan may approve it.</summary>
     public bool RequireDifferentRepairApprover { get; set; }
 
-    /// <summary>Gets or sets completed evidence retention; unresolved work is always retained.</summary>
+    /// <summary>Gets or sets completed evidence retention.</summary>
     public TimeSpan CompletedRecordRetention { get; set; } = TimeSpan.FromDays(30);
+
+    /// <summary>
+    /// Gets or sets how long to retain detailed evidence for a blocked incident. Null keeps the
+    /// evidence while the incident is unresolved. A configured lifetime also releases the detailed
+    /// evidence on resolution. Expiration keeps the block and its last confirmed checkpoint.
+    /// </summary>
+    public TimeSpan? IncidentEvidenceRetention { get; set; }
 
     /// <summary>Gets or sets the maximum extra metadata observations per attempt.</summary>
     public int MaxTraceEntries { get; set; } = 128;
@@ -33,6 +40,10 @@ public sealed class OperationalOptions
 
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(RepairPlanLifetime, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(CompletedRecordRetention, TimeSpan.Zero);
+
+        if (IncidentEvidenceRetention is { } retention)
+            ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(retention, TimeSpan.Zero);
+
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxTraceEntries);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(JournalRetryDelay, TimeSpan.Zero);
     }

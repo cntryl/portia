@@ -167,6 +167,11 @@ sealed class ReactorRunner(
             source.Failure = ex;
             throw;
         }
+        catch (OperationalJournalConfigurationException ex)
+        {
+            source.Failure = ex;
+            throw;
+        }
         catch (Exception ex)
         {
             var failure = new ProcessorFailureException(identity, checkpoint, ProcessorFailureStage.Reading,
@@ -183,7 +188,7 @@ sealed class ReactorRunner(
             var count = contexts.Count;
             var lastOccurrence = contexts[^1].Source.Event.Metadata.OccurredOn;
             var outcome = "success";
-            var stage = ProcessorFailureStage.Handling;
+            var stage = ProcessorFailureStage.Beginning;
 
             try
             {
@@ -193,6 +198,7 @@ sealed class ReactorRunner(
                         .ConfigureAwait(false);
                 }
 
+                stage = ProcessorFailureStage.Handling;
                 ct.ThrowIfCancellationRequested();
                 using var observation = session?.Observe();
 
@@ -229,7 +235,7 @@ sealed class ReactorRunner(
             catch (Exception exception)
             {
                 var outcomeUnknown = stage == ProcessorFailureStage.Committing &&
-                                     exception is not ProjectionConcurrencyException;
+                                     exception is not (ProjectionConcurrencyException or OperationalJournalSizeException);
                 outcome = outcomeUnknown ? "commit_unknown" : PortiaTelemetry.ExceptionOutcome(exception, ct);
 
                 if (exception is OperationCanceledException && ct.IsCancellationRequested)

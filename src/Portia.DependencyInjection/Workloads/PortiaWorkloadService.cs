@@ -32,6 +32,10 @@ sealed partial class PortiaWorkloadService(
     static partial void LogFailureDecision(ILogger logger, string component, string stage, int attempt,
         string decision, TimeSpan delay, string failureKind, string exceptionType, string? providerCode);
 
+    [LoggerMessage(Level = LogLevel.Error,
+        Message = "Workload {Component} stopped because the operational journal cannot fit its required control state. Check the Fitz client and broker frame limits")]
+    static partial void LogJournalConfigurationFailure(ILogger logger, string component, Exception exception);
+
     static readonly Action<ILogger, string, string, string, string, DateTimeOffset, Exception?> LogJournalWait =
         LoggerMessage.Define<string, string, string, string, DateTimeOffset>(LogLevel.Warning, new EventId(2002),
             "Workload {Component} ({Scope}) is waiting for journal transition {Transition}; reason {Reason}, next retry {NextRetry}");
@@ -418,7 +422,8 @@ sealed partial class PortiaWorkloadService(
         using var statusLifetime = statusRpc is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
         var statusTask = Task.CompletedTask;
         var pass = new WorkloadPass(scopes, _passes, registration, identity, operationalStore, notifications,
-            observation, _logger);
+            observation, _logger, operationalOptions is null ? null : state =>
+                !ReferenceEquals(state, OperationalSession.Retain(state, operationalOptions, _clock.GetUtcNow())));
 
         observation?.Admission = pass.ObserveAdmission;
 
@@ -488,6 +493,18 @@ sealed partial class PortiaWorkloadService(
                 if (passFailure is OperationCanceledException && ct.IsCancellationRequested)
                     break;
 
+                if (passFailure is OperationalJournalConfigurationException configuration)
+                    throw configuration;
+
+                if (operationalSession is null)
+                {
+                    var size = passFailure as OperationalJournalSizeException
+                               ?? (passFailure as ProcessorFailureException)?.InnerException as OperationalJournalSizeException;
+
+                    if (size is not null)
+                        throw new OperationalJournalConfigurationException("reading operational ownership state", size);
+                }
+
                 if (result.Next == WorkloadPass.Disposition.Deferred)
                 {
                     if (operationalSession!.RetryAt is { } retryAt)
@@ -543,6 +560,8 @@ sealed partial class PortiaWorkloadService(
 
                     var reason = passFailure switch
                     {
+                        ProcessorFailureException { InnerException: OperationalJournalSizeException }
+                            or OperationalJournalSizeException => OperationalJournalSizeException.Reason,
                         ProcessorFailureException { CommitOutcomeUnknown: true } => "commit_outcome_unknown",
                         ProcessorFailureException { Error: { } error } => error.Kind.ToString(),
                         ProcessorFailureException { InnerException: { } inner } => inner.GetType().Name,
@@ -677,6 +696,18 @@ sealed partial class PortiaWorkloadService(
                     }
                 }
             }
+        }
+        catch (OperationalJournalConfigurationException configuration)
+        {
+            failure = configuration;
+            observation?.Set("blocked", "journal", OperationalJournalSizeException.Reason,
+                "check_fitz_frame_configuration");
+
+            if (_logger is not null)
+                LogJournalConfigurationFailure(_logger, registration.Name, configuration);
+
+            // Keep the assignment as for terminal bootstrap failures. Reacquisition cannot make these frames fit.
+            await Task.Delay(Timeout.InfiniteTimeSpan, _clock, ct).ConfigureAwait(false);
         }
         catch (Exception exception)
         {

@@ -119,10 +119,33 @@ the matching confirmation receipt. After confirmation loss the worker reloads na
 indeterminate. A confirmed commit followed by cleanup failure permits resume without reapplying the
 committed unit.
 
-Completed records default to thirty-day retention, configurable through `OperationalOptions`.
-Unresolved failures and active repairs remain retained. Inspection exposes the retained-history
-boundary. Running counts describe durable attempt records; they do not independently prove that an
-owner process is still alive. Source payloads remain in the application event store.
+Completed records default to thirty-day retention. Configure the window in the application's
+`UseOperations` setup. Blocked incidents keep their detailed evidence by default. To release
+that evidence on resolution or after a time limit, configure `IncidentEvidenceRetention`.
+
+```csharp
+fitz.UseOperations("kv://app/portia/checkpoints", options =>
+{
+    options.CompletedRecordRetention = TimeSpan.FromDays(30);
+    options.IncidentEvidenceRetention = TimeSpan.FromDays(90);
+});
+```
+
+The owning worker applies retention during polling, including when there are no new events.
+Expiration keeps the block, attempt outcome, and last confirmed checkpoint. An expired incident
+whose exact sources have been discarded requires an approved resume. Running repairs retain the
+evidence they need through completion. Source payloads stay in the application event store.
+
+Fitz stores operational evidence as immutable entries in sortable key ranges, with a small journal
+head that fences writes. Checkpoint advancement, completion evidence, and block notifications still
+commit together for reactors. Expiration deletes obsolete fact ranges in the journal transaction.
+Journal and scope index heads use a versioned format. Portia rejects unsupported encodings.
+
+If Fitz refuses a journal write due to size, the worker tries to record a compact block with reason
+`journal_size_limit`. A refused attempt start invokes no handlers. A refused reactor completion
+preserves the old checkpoint and original replay sources. A native projector commit remains
+authoritative. If ownership or the compact block cannot fit, the worker reports a Fitz configuration
+error and stops processing that workload until restarted.
 
 ## Block notifications and safe failure detail
 
