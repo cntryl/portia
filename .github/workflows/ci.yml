@@ -379,6 +379,33 @@ jobs:
           curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors
           --max-time 2 --output /dev/null http://127.0.0.1:8080/readyz
       - *ghcr_login
+      - &pull_fixture_images
+        name: Pre-pull Fitz and Cassie fixture images
+        shell: bash
+        timeout-minutes: 6
+        run: |
+          pull_image() {
+            local image="$1"
+            local tag="$2"
+            for attempt in 1 2 3; do
+              if timeout --kill-after=5s 45s docker pull "$image"; then
+                docker tag "$image" "$tag"
+                return
+              fi
+              if (( attempt < 3 )); then
+                sleep 2
+              fi
+            done
+            echo "::error::Could not pull $image after 3 attempts"
+            return 1
+          }
+
+          pull_image "$FITZ_TEST_IMAGE" portia-ci/fitz:prepulled
+          pull_image "$CASSIE_TEST_IMAGE" portia-ci/cassie:prepulled
+          {
+            echo 'FITZ_TEST_IMAGE=portia-ci/fitz:prepulled'
+            echo 'CASSIE_TEST_IMAGE=portia-ci/cassie:prepulled'
+          } >> "$GITHUB_ENV"
       - name: Test Accounts projection storage
         run: >-
           dotnet test --project example/test/Acme.Accounts.Integration.Tests/Acme.Accounts.Integration.Tests.csproj
@@ -401,6 +428,9 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
+
+      - *ghcr_login
+      - *pull_fixture_images
 
       - name: Restore packages
         run: dotnet restore Portia.slnx
@@ -480,7 +510,6 @@ jobs:
       - name: Test packed xUnit fixture against isolated services
         shell: bash
         run: |
-          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           portia_version="$(dotnet msbuild src/Portia.Testing.Xunit/Portia.Testing.Xunit.csproj -getProperty:PackageVersion -nologo)"
           dotnet run --project smoke/Portia.Testing.Xunit.PackageConsumer/Portia.Testing.Xunit.PackageConsumer.csproj \
             --configuration Release -p:PortiaSmokePackageVersion="$portia_version"

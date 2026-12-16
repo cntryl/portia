@@ -12,6 +12,9 @@ namespace Cntryl.Portia;
 
 public sealed partial class CassieProjectionIntegrationTests
 {
+    const string CompetingDefinitionsSql = "SELECT COUNT(*) FROM information_schema.columns "
+        + "WHERE table_schema = 'public' AND column_name = 'competing_value'";
+
     /// <summary>One database serializes local schema work and reuses each durable receipt.</summary>
     [Fact]
     public async Task ShouldPrepareOnlyOnceGivenSharedDatabase()
@@ -59,7 +62,7 @@ public sealed partial class CassieProjectionIntegrationTests
         Assert.Equal(3, calls);
     }
 
-    /// <summary>Independent workers recover overlapping DDL and preserve their committed progress.</summary>
+    /// <summary>Independent workers activate overlapping preparations and preserve their committed progress.</summary>
     [Fact]
     public async Task ShouldActivateAndResumeGivenThreeConcurrentSchemaPreparations()
     {
@@ -69,7 +72,6 @@ public sealed partial class CassieProjectionIntegrationTests
         await using var database = new TestResources();
         await cassie.AddDatabaseAsync(database, ct);
         var connectionString = database.Settings["ConnectionStrings:Cassie"];
-        var databaseName = new CassieConnectionStringBuilder(connectionString).Database;
         await using var client = await broker.CreateClientAsync();
         var events = new FitzEventStore(client.Stream, TestJson.DomainSerializer(new DomainEventTypeCatalog()
             .Register<ValueIncremented>(1, "test.value.incremented")));
@@ -84,9 +86,6 @@ public sealed partial class CassieProjectionIntegrationTests
         var staged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var remaining = tables.Length;
-        var conflicts = 0;
-        using var listener = ObserveCatalogConflicts(databaseName, () => Interlocked.Increment(ref conflicts));
-        ActivitySource.AddActivityListener(listener);
         await using var first = CreateWorker(0);
         await using var second = CreateWorker(1);
         await using var third = CreateWorker(2);
@@ -94,7 +93,7 @@ public sealed partial class CassieProjectionIntegrationTests
         var workers = providers.Select(static provider => provider.GetServices<IHostedService>()
             .OfType<BackgroundService>().Single()).ToArray();
 
-        // Provision shared metadata ahead of the race so the first conflicting commits are projection DDL.
+        // Provision shared metadata before synchronizing the workers' projection DDL.
         foreach (var provider in providers)
         {
             await provider.GetRequiredService<CassieProjectionDatabase>().InitializeVersionsAsync(ct);
@@ -130,7 +129,6 @@ public sealed partial class CassieProjectionIntegrationTests
             var ownersAfterResume = await ReadOwnershipAsync();
 
             // Assert
-            Assert.True(conflicts >= 2, $"Expected two or more catalog conflicts, observed {conflicts}.");
             Assert.All(pending, result =>
             {
                 var error = Assert.IsType<RequestError>(result.Error);
@@ -282,14 +280,9 @@ public sealed partial class CassieProjectionIntegrationTests
             attempts++;
 
             if (duringStatement)
-            {
                 await StageContestedStatementAsync(schema, token);
-            }
             else
-            {
-                command.CommandText = $"CREATE TABLE competitor_{attempts} (id INT PRIMARY KEY)";
-                _ = await command.ExecuteNonQueryAsync(token);
-            }
+                await CommitCompetingDefinitionAsync(schema, competing, attempts, token);
         });
         IVersionedProjectionStore versioned = repository;
 
@@ -314,40 +307,54 @@ public sealed partial class CassieProjectionIntegrationTests
         Assert.Equal(0L, await command.ExecuteScalarAsync(ct));
         command.CommandText = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'balance'";
         Assert.Equal(0L, await command.ExecuteScalarAsync(ct));
+        command.CommandText = CompetingDefinitionsSql;
+        Assert.Equal(duringStatement ? 0L : expectedAttempts, await command.ExecuteScalarAsync(ct));
     }
 
-    /// <summary>A statement conflict retries the entire schema transaction before replay can begin.</summary>
-    [Fact]
-    public async Task ShouldPrepareAndReuseReceiptGivenStatementConflict()
+    /// <summary>A rolled-back preparation retries the entire schema transaction and reuses the committed receipt.</summary>
+    /// <param name="duringStatement">Whether Cassie rejects staging instead of commit.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ShouldPrepareAndReuseReceiptGivenSchemaConflict(bool duringStatement)
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         await using var cassie = new CassieTestFixture();
         await using var database = new TestResources();
         await cassie.AddDatabaseAsync(database, ct);
-        await using var source = new CassieDataSource(database.Settings["ConnectionStrings:Cassie"]);
+        var connectionString = database.Settings["ConnectionStrings:Cassie"];
+        await using var source = new CassieDataSource(connectionString);
         using var persistence = new CassieProjectionDatabase(source);
         var events = new InMemoryEventStore();
         var identity = CheckpointIdentity.ForVersion("AccountBalance",
-            EventStreamPattern.ForPattern("statement-conflict", "accounts"), 1);
+            EventStreamPattern.ForPattern("schema-conflict", "accounts"), 1);
 
         await using var competing = await source.OpenConnectionAsync(ct);
-        await using var blocker = await BlockSchemaStatementAsync(competing, ct);
+        await using var blocker = duringStatement ? await BlockSchemaStatementAsync(competing, ct) : null;
 
         var attempts = 0;
         var conflicts = 0;
+        var commitConflicts = 0;
+        var databaseName = new CassieConnectionStringBuilder(connectionString).Database;
+        using var listener = ObserveCatalogConflicts(databaseName, () => Interlocked.Increment(ref commitConflicts));
+        ActivitySource.AddActivityListener(listener);
         var owner = new ProjectionVersionOwner
         {
             ReportSchemaConflict = () =>
             {
                 conflicts++;
-                blocker.Rollback();
+                blocker?.Rollback();
             },
         };
         await using var repository = new ConcurrentPreparationRepository(persistence, identity, "balance", async (schema, token) =>
         {
             attempts++;
-            await StageContestedStatementAsync(schema, token);
+
+            if (duringStatement)
+                await StageContestedStatementAsync(schema, token);
+            else if (attempts == 1)
+                await CommitCompetingDefinitionAsync(schema, competing, attempts, token);
         });
         IVersionedProjectionStore versioned = repository;
 
@@ -358,6 +365,7 @@ public sealed partial class CassieProjectionIntegrationTests
         // Assert
         Assert.Equal(2, attempts);
         Assert.Equal(1, conflicts);
+        Assert.Equal(duringStatement ? 0 : 1, commitConflicts);
         Assert.Equal(ProjectionCheckpoint.Start, await repository.LoadCheckpointAsync(identity, ct));
         Assert.Equal(RequestErrorKind.Unavailable, Assert.IsType<RequestError>((await repository.ReadAsync(ct)).Error).Kind);
         await using var command = competing.CreateCommand();
@@ -367,6 +375,8 @@ public sealed partial class CassieProjectionIntegrationTests
         Assert.Equal(1L, await command.ExecuteScalarAsync(ct));
         command.CommandText = "SELECT COUNT(*) FROM balance WHERE id = 1 AND balance = 0";
         Assert.Equal(1L, await command.ExecuteScalarAsync(ct));
+        command.CommandText = CompetingDefinitionsSql;
+        Assert.Equal(duringStatement ? 0L : 1L, await command.ExecuteScalarAsync(ct));
     }
 
     /// <summary>A retry starts by verifying that the original owner still holds the preparation fence.</summary>
@@ -451,6 +461,22 @@ public sealed partial class CassieProjectionIntegrationTests
     {
         await using var command = schema.CreateCommand("UPDATE contested SET value = 99 WHERE id = 2");
         _ = await command.ExecuteNonQueryAsync(ct);
+    }
+
+    static async ValueTask CommitCompetingDefinitionAsync(
+        CassieProjectionSchema schema,
+        CassieConnection competing,
+        int attempt,
+        CancellationToken ct
+    )
+    {
+        // A rival definition of this attempt's table conflicts at commit, even when Cassie merges independent DDL.
+        var table = $"competitor_{attempt}";
+        await using var staged = schema.CreateCommand($"CREATE TABLE {table} (id INT PRIMARY KEY, staged_value INT NOT NULL)");
+        _ = await staged.ExecuteNonQueryAsync(ct);
+        await using var winner = competing.CreateCommand();
+        winner.CommandText = $"CREATE TABLE {table} (id INT PRIMARY KEY, competing_value INT NOT NULL)";
+        _ = await winner.ExecuteNonQueryAsync(ct);
     }
 
     static ActivityListener ObserveCatalogConflicts(string databaseName, Action conflict) => new()
