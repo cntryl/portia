@@ -8,6 +8,8 @@ namespace Cntryl.Portia;
 /// </summary>
 static class FitzProcessorStatusRoutes
 {
+    internal const string OwnerUnavailableMessage = "This worker does not own the requested processor.";
+
     static readonly Uuid NamespaceId = Uuid.Parse("0733e2d0-cd45-4fea-b671-c12f9e06283a", CultureInfo.InvariantCulture);
 
     internal static RequestRouteValues Values(
