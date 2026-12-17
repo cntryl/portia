@@ -18,6 +18,12 @@ sealed class WorkerRuntimeReadinessCheck(
         var failed = bootstraps.Count(pair => pair.Value.Phase == "failed");
         var handoffs = processors?.ObserveHandoffs() ?? default;
         var scheduleStates = schedules?.ObserveAll() ?? [];
+        var overflow = schedules?.ObserveOverflow();
+        var observedRoutes = scheduleStates.Count(state => state.ObservedAt is not null);
+
+        if (overflow?.ObservedAt is not null)
+            scheduleStates = [.. scheduleStates, overflow];
+
         var data = new Dictionary<string, object>(StringComparer.Ordinal)
         {
             ["bootstrap_assigned"] = bootstraps.Length,
@@ -25,7 +31,8 @@ sealed class WorkerRuntimeReadinessCheck(
             ["bootstrap_failed"] = failed,
             ["handoff_waiting"] = handoffs.Waiting,
             ["handoff_overdue"] = handoffs.Overdue,
-            ["schedule_routes_observed"] = scheduleStates.Count(state => state.ObservedAt is not null),
+            ["schedule_routes_observed"] = observedRoutes,
+            ["schedule_routes_truncated"] = overflow?.ObservedAt is not null,
             ["schedule_completed"] = scheduleStates.Sum(state => state.CompletedFirings),
             ["schedule_skipped"] = scheduleStates.Sum(state => state.SkippedFirings),
             ["schedule_lost"] = scheduleStates.Sum(state => state.LostFirings)

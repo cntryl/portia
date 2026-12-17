@@ -2,8 +2,8 @@
 Cntryl.Portia.IBootstrapPrerequisite
 Cntryl.Portia.IBootstrapPrerequisite.CheckAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.BootstrapPrerequisiteResult>
 Cntryl.Portia.BootstrapPrerequisiteState
-Cntryl.Portia.BootstrapPrerequisiteState.Ready = 0 -> Cntryl.Portia.BootstrapPrerequisiteState
-Cntryl.Portia.BootstrapPrerequisiteState.Pending = 1 -> Cntryl.Portia.BootstrapPrerequisiteState
+Cntryl.Portia.BootstrapPrerequisiteState.Pending = 0 -> Cntryl.Portia.BootstrapPrerequisiteState
+Cntryl.Portia.BootstrapPrerequisiteState.Ready = 1 -> Cntryl.Portia.BootstrapPrerequisiteState
 Cntryl.Portia.BootstrapPrerequisiteState.Failed = 2 -> Cntryl.Portia.BootstrapPrerequisiteState
 Cntryl.Portia.BootstrapPrerequisiteResult
 Cntryl.Portia.BootstrapPrerequisiteResult.BootstrapPrerequisiteResult() -> void

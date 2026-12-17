@@ -43,7 +43,7 @@ sealed class RequestScheduleStartupService(
         foreach (var declaration in declarations)
         {
             var route = await declaration.EnsureAsync(scheduler, cancellationToken).ConfigureAwait(false);
-            schedules?.RegisterDeclaration(route, ++ordinal);
+            schedules?.Register(route, ++ordinal);
         }
     }
 }

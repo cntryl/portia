@@ -4,6 +4,7 @@ using System.Diagnostics.Metrics;
 namespace Cntryl.Portia;
 
 /// <summary>New partition competitions are spread over reconciliations instead of starting in one burst.</summary>
+[Collection(TelemetryTestGroup.Name)]
 public sealed class FleetAcquisitionRateTests
 {
     /// <summary>One reconciliation starts at most the configured number of new competitions.</summary>
@@ -183,13 +184,14 @@ public sealed class FleetAcquisitionRateTests
         }
     }
 
-    sealed class ControlledLeaseCompetitor : IPartitionLeaseCompetitor
+    internal sealed class ControlledLeaseCompetitor : IPartitionLeaseCompetitor
     {
         int _attempts;
 
         internal TaskCompletionSource FirstStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource SecondStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Grant { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Granted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public async Task WithLeaseAsync(
             string route,
@@ -205,7 +207,9 @@ public sealed class FleetAcquisitionRateTests
                 SecondStarted.SetResult();
 
             await Grant.Task.WaitAsync(ct);
-            await callback(ct);
+            var work = callback(ct);
+            Granted.TrySetResult();
+            await work;
         }
     }
 }

@@ -100,12 +100,16 @@ public sealed partial class FitzOperationalStore
         // snapshot, since a writer may have replaced it between the two calls.
         try
         {
-            await using var tx = await BeginReadAsync(request.Route, ct).ConfigureAwait(false);
+            await using var tx = await _client.BeginAsync(request.Route, KvMode.ReadOnly, ct).ConfigureAwait(false);
             return await ReadStateAsync(tx, target, ct).ConfigureAwait(false);
         }
         catch (Exception exception) when (FitzOperationalFrames.IsSizeRefusal(exception))
         {
             throw OperationalJournalSizeException.Refused(exception);
+        }
+        catch (Exception exception) when (FitzOperationalTransientFailures.IsRecognized(exception))
+        {
+            throw FitzOperationalTransientFailures.Translate(exception);
         }
     }
 

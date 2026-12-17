@@ -498,7 +498,7 @@ sealed class OperationalSession(
                                 state.Checkpoint, null,
                                 ActivePlan?.Sources ?? InterruptedSources ?? [], [], "no handler invocation recorded",
                                 compact ? new ApplicationTopology([], [], "unavailable") : topology.Describe());
-                var transient = !compact && (diagnostic?.IsTransient ?? true);
+                var transient = !compact && (diagnostic?.IsTransient ?? !FatalFailure.Contains(exception));
                 var failures = checked(state.ConsecutiveFailures + 1);
                 var terminal = committed is not null || !transient || failures >= state.Settings.FailureAttemptLimit;
                 var attempt = prior with

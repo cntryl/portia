@@ -135,6 +135,7 @@ public static partial class PortiaRetry
         IEnumerable<ITransientExceptionClassifier>? classifiers = null
     ) => failure switch
     {
+        _ when FatalFailure.Contains(failure) => null,
         EventStreamConcurrencyException => nameof(EventStreamConcurrencyException),
         ProcessorFailureException { CommitOutcomeUnknown: false, Error: { } error } when CanRetry(error) =>
             error.Kind.ToString(),

@@ -141,10 +141,11 @@ public sealed partial class FleetPartitionRunner(
         var active = new Dictionary<string, PartitionRun>(StringComparer.Ordinal);
         var assignments = new FleetAssignmentCache();
         var prefix = options.MembershipSelector[..^1];
+        var memberRoute = prefix + options.WorkerId;
         var unavailable = false;
         string[]? stableWorkers = null;
         string[]? candidateWorkers = null;
-        DateTimeOffset candidateSince = default;
+        long candidateSince = 0;
         Exception? terminal = null;
 
         try
@@ -171,7 +172,7 @@ public sealed partial class FleetPartitionRunner(
                 }
                 else
                 {
-                    var now = _clock.GetUtcNow();
+                    var now = _clock.GetTimestamp();
 
                     if (candidateWorkers is null || !candidateWorkers.SequenceEqual(workers, StringComparer.Ordinal))
                     {
@@ -179,18 +180,23 @@ public sealed partial class FleetPartitionRunner(
                         candidateSince = now;
                     }
 
-                    var removals = stableWorkers is not null && stableWorkers.Except(candidateWorkers,
-                        StringComparer.Ordinal).Any();
-                    var intervals = stableWorkers is null ? options.MembershipSettleIntervals : removals
-                        ? Math.Max(options.MembershipSettleIntervals, options.TakeoverGraceIntervals)
-                        : options.MembershipSettleIntervals;
+                    var intervals = options.MembershipSettleIntervals;
+
+                    if (stableWorkers is not null && stableWorkers.Except(candidateWorkers, StringComparer.Ordinal).Any())
+                    {
+                        // A departure alone needs only takeover grace. A simultaneous join must also settle.
+                        intervals = candidateWorkers.Except(stableWorkers, StringComparer.Ordinal).Any()
+                            ? Math.Max(intervals, options.TakeoverGraceIntervals)
+                            : options.TakeoverGraceIntervals;
+                    }
+
                     var intervalTicks = options.ReconciliationInterval.Ticks;
                     var settleTicks = intervals == 0 ? 0 : intervalTicks > TimeSpan.MaxValue.Ticks / intervals
                         ? TimeSpan.MaxValue.Ticks
                         : intervalTicks * intervals;
                     var settleFor = TimeSpan.FromTicks(settleTicks);
 
-                    if (now - candidateSince >= settleFor)
+                    if (_clock.GetElapsedTime(candidateSince, now) >= settleFor)
                         stableWorkers = candidateWorkers;
                 }
 
@@ -206,19 +212,18 @@ public sealed partial class FleetPartitionRunner(
                 session.WasReady |= ready;
                 var current = partitions();
                 options.Validate(current);
-                // An unavailable inventory says nothing about ownership, so owned partitions keep running
-                // and none start; their leases keep them exclusive and cancel them if lost. A ready
-                // inventory without this worker means its membership is gone, so everything stops.
+                // Withdrawn routes must stop even if the inventory is unavailable or a join is settling.
+                // Only redistribution of still-desired routes is voluntary and subject to the release cap.
+                var desired = current.ToHashSet(StringComparer.Ordinal);
                 var assigned = ready
                     ? assignments.GetAssignments(current, stableWorkers!, options.WorkerId!)
-                    : available
-                        ? [with(StringComparer.Ordinal)]
-                        : active.Keys.Where(current.Contains).ToHashSet(StringComparer.Ordinal);
-                var revoked = active.Keys.Where(partition => !assigned.Contains(partition))
+                    : active.Keys.Where(desired.Contains).ToHashSet(StringComparer.Ordinal);
+                var revoked = active.Keys.Where(partition => !desired.Contains(partition)).ToList();
+                var voluntary = active.Keys.Where(partition => desired.Contains(partition) && !assigned.Contains(partition))
                     .Order(StringComparer.Ordinal).Take(options.MaxVoluntaryReleasesPerReconciliation).ToArray();
                 var membershipChangedBeforeRelease = false;
 
-                if (revoked.Length > 0 && available)
+                if (voluntary.Length > 0)
                 {
                     var releaseView = observer.View;
                     var releaseWorkers = WorkersIn(releaseView, prefix);
@@ -226,8 +231,11 @@ public sealed partial class FleetPartitionRunner(
                     if (!observer.IsReady || stableWorkers is null ||
                         !releaseWorkers.SequenceEqual(stableWorkers, StringComparer.Ordinal))
                     {
-                        revoked = [];
                         membershipChangedBeforeRelease = true;
+                    }
+                    else
+                    {
+                        revoked.AddRange(voluntary);
                     }
                 }
 
@@ -261,7 +269,7 @@ public sealed partial class FleetPartitionRunner(
 
                     ct.ThrowIfCancellationRequested();
                     active.Add(partition, new PartitionRun(
-                        (work, lease) => CompeteAsync(partition, callback, options.TtlSeconds, acquisitions, session,
+                        (work, lease) => CompeteAsync(partition, StartGrantedAsync, options.TtlSeconds, acquisitions, session,
                             work, lease),
                         CancelAsync, ct));
                     PortiaTelemetry.RecordFleetAssignment(options.WorkerId!, partition, true, _logger);
@@ -279,6 +287,29 @@ public sealed partial class FleetPartitionRunner(
         catch (Exception ex)
         {
             terminal = ex;
+        }
+
+        async Task StartGrantedAsync(string partition, CancellationToken token)
+        {
+            // The inventory can become unavailable between competition and grant. Keep renewing the
+            // shard but admit no new work until membership is visible again. Either loss cancels the wait.
+            while (!token.IsCancellationRequested)
+            {
+                if (observer.IsReady)
+                {
+                    var included = observer.View.ContainsKey(memberRoute);
+
+                    if (observer.IsReady)
+                    {
+                        if (included && !token.IsCancellationRequested)
+                            await callback(partition, token).ConfigureAwait(false);
+
+                        return;
+                    }
+                }
+
+                await Task.Delay(options.ReconciliationInterval, _clock, token).ConfigureAwait(false);
+            }
         }
 
         static string[] WorkersIn(IReadOnlyDictionary<string, LeaseListItem> view, string membershipPrefix) =>

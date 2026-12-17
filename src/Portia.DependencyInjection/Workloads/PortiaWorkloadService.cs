@@ -564,7 +564,7 @@ sealed partial class PortiaWorkloadService(
                 {
                     try
                     {
-                        var processing = _passes.LimitProcessing(registration.Processing);
+                        var processing = registration.Processing;
                         await acquisition.Session.AcquireAsync(acquisition.Target, registration.Descriptor.Kind,
                             new OperationalProcessingSettings(processing.MaxBatchSize, processing.MaxEventsPerPass,
                                 registration.FailureAttemptLimit, registration.PollInterval.Ticks,

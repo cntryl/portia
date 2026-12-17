@@ -6,6 +6,34 @@ public sealed class FitzOperationalStoreTests
     static readonly OperationalTarget Target = new("reactor", "stream://tenant/orders/*",
         OperationalScope.ForTenant(new TenantId("tenant")));
 
+    /// <summary>Provider timeouts during the transactional reread use the same retry contract as batch reads.</summary>
+    [Fact]
+    public async Task ShouldClassifyProviderTimeoutGivenFactSnapshotRead()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var store = new FitzOperationalStore(client, "kv://test/state/progress");
+        var now = DateTimeOffset.UtcNow;
+        var owner = Guid.NewGuid();
+        var attempt = new OperationalAttempt(Guid.NewGuid(), owner, now, now, OperationalAttemptOutcomes.Committed,
+            null, "next", [], [], "test", new ApplicationTopology([], [], "test"));
+        var initial = new OperationalProcessorState(Target, "reactor", owner, 1, "next",
+            new OperationalProcessingSettings(1, 1, 1, 1, 1), [attempt], null, [], [], [], 0, now);
+        _ = await store.CompareExchangeAsync(initial, 0, Guid.Empty, ct);
+        var reads = 0;
+        var timeout = new Cntryl.Fitz.RequestTimeoutException("snapshot timeout");
+        client.OnGet = () => ++reads == 2 ? timeout : null;
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => store.ReadAsync(Target, ct).AsTask());
+
+        // Assert
+        var translated = Assert.IsType<OperationalJournalTransientException>(failure);
+        Assert.Same(timeout, translated.InnerException);
+        Assert.Equal(2, reads);
+    }
+
     /// <summary>Appending one attempt preserves the bytes of earlier attempts beyond one Fitz frame.</summary>
     [Fact]
     public async Task ShouldKeepEarlierFactsGivenJournalBeyondOneFrame()

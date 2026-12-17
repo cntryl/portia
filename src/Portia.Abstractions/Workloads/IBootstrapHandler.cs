@@ -23,11 +23,11 @@ public interface IBootstrapPrerequisite
 /// <summary>The result of checking an assigned bootstrap prerequisite.</summary>
 public enum BootstrapPrerequisiteState
 {
+    /// <summary>The worker waits and checks again. This is the default until readiness is explicit.</summary>
+    Pending,
+
     /// <summary>The prerequisite is ready and the handler may run.</summary>
     Ready,
-
-    /// <summary>The prerequisite may recover; the worker waits and checks again.</summary>
-    Pending,
 
     /// <summary>The prerequisite failed permanently and requires intervention.</summary>
     Failed

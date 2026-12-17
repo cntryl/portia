@@ -370,6 +370,20 @@ public sealed class BootstrapWorkloadTests
         Assert.Equal(2, prerequisite.Checks);
     }
 
+    /// <summary>Only explicit readiness can authorize starting the bootstrap handler.</summary>
+    [Fact]
+    public void ShouldWaitGivenUninitializedPrerequisiteResult()
+    {
+        // Arrange
+        var result = default(BootstrapPrerequisiteResult);
+
+        // Act
+        var state = result.State;
+
+        // Assert
+        Assert.Equal(BootstrapPrerequisiteState.Pending, state);
+    }
+
     /// <summary>A permanent prerequisite failure is visible and leaves its assigned command uncalled.</summary>
     [Fact]
     public async Task ShouldExposeFailedPrerequisiteGivenPermanentRefusal()

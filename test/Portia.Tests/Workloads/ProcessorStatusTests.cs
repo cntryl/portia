@@ -9,6 +9,55 @@ public sealed class ProcessorStatusTests
 {
     const string AdministratorRole = "platform-operators";
 
+    /// <summary>Wildcard schedules cannot retain an unbounded set of tenant routes in the worker.</summary>
+    [Fact]
+    public void ShouldKeepDeclaredStatusAndTotalsGivenManyDynamicScheduleRoutes()
+    {
+        // Arrange
+        var schedules = new ScheduleRuntimeStatusRegistry();
+        var at = DateTimeOffset.UnixEpoch;
+        const string declared = "schedule://test/work/item/run";
+        schedules.Register(declared, 1);
+        schedules.Record(declared, RequestDeliveryOutcome.Completed, at);
+
+        // Act
+        for (var i = 0; i < 2048; i++)
+            schedules.Record($"schedule://tenant{i}/work/item/run", RequestDeliveryOutcome.Skipped, at);
+
+        // Assert
+        var observations = schedules.ObserveAll();
+        Assert.Equal(1025, observations.Length);
+        Assert.Equal(1024, schedules.ObserveOverflow().SkippedFirings);
+        Assert.Equal(2048, observations.Sum(item => item.SkippedFirings) + schedules.ObserveOverflow().SkippedFirings);
+        Assert.Null(schedules.Observe("schedule://tenant2047/work/item/run"));
+        Assert.Equal(1, schedules.Observe(declared)?.CompletedFirings);
+        Assert.Equal(0, schedules.Observe(declared)?.SkippedFirings);
+        Assert.Null(schedules.Observe("schedule://unseen/work/item/run"));
+    }
+
+    /// <summary>Checkpoint-derived status retains live worker pressure even while the processor is idle.</summary>
+    [Fact]
+    public async Task ShouldIncludeWorkerAdmissionGivenIdleProcessor()
+    {
+        // Arrange
+        var services = Services(new StatusCheckpointStore());
+        var runtime = new ProcessorRuntimeStatusRegistry();
+        _ = services.AddSingleton(runtime);
+        _ = services.AddPortia().AddReactor<GlobalStatusReactor>("processor", GlobalStatusReactor.Source);
+        var live = runtime.Start(new WorkloadIdentity("processor"), 3, TimeProvider.System, CancellationToken.None);
+        live.Set("idle");
+        var pressure = new ProcessorWorkerAdmissionStatus(2, 4, 1, 3, DateTimeOffset.UtcNow, "host_memory");
+        live.WorkerAdmission = () => pressure;
+        await using var provider = services.BuildServiceProvider();
+
+        // Act
+        var result = await SendAsync(provider, new GetProcessorStatus("processor"));
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(pressure, result.Value.Execution?.WorkerAdmission);
+    }
+
     /// <summary>Bootstrap status exposes its assigned execution state without inventing a checkpoint.</summary>
     [Fact]
     public async Task ShouldReportBootstrapStateGivenAssignedBootstrap()

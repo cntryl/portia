@@ -3,6 +3,20 @@ namespace Cntryl.Portia;
 /// <summary>Fitz classifies a broker request timeout as a retryable provider failure.</summary>
 public sealed class FitzTransientRetryTests
 {
+    /// <summary>A recognized timeout wrapping a fatal exception is never eligible for a provider retry.</summary>
+    [Fact]
+    public void ShouldRejectRetryGivenFatalCauseOfProviderTimeout()
+    {
+        // Arrange
+        var timeout = new TimeoutException("request failed", new InsufficientExecutionStackException());
+
+        // Act
+        var reason = PortiaRetry.RetryReason(timeout, [new FitzTransientExceptionClassifier()]);
+
+        // Assert
+        Assert.Null(reason);
+    }
+
     /// <summary>The transient Fitz request is retried in a fresh unit of work.</summary>
     [Fact]
     public async Task ShouldRetryBootstrapWorkGivenFitzRequestTimeout()

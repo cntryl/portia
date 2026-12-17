@@ -472,6 +472,30 @@ public sealed partial class OperationalExecutionTests
         Assert.Null(await journal.ReadAsync(Target, ct));
     }
 
+    /// <summary>A fatal failure outside the processor cannot leave the journal eligible for automatic retry.</summary>
+    [Fact]
+    public async Task ShouldBlockFatalFailureGivenRemainingJournalAttempts()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var journal = new MemoryOperationalStore();
+        var session = new OperationalSession(journal, new OperationalOptions(), new EmptyApplicationTopology(),
+            TimeProvider.System);
+        await session.AcquireAsync(Target, ProcessorKinds.Reactor, Settings with { FailureAttemptLimit = 3 },
+            ProjectionCheckpoint.Start, ct);
+        var failure = new IOException("failed pass", new SyntheticOutOfMemoryException("fatal"));
+
+        // Act
+        await session.RecordFailureAsync(failure, null, ct);
+
+        // Assert
+        var state = (await journal.ReadAsync(Target, ct))!;
+        var attempt = Assert.Single(state.Attempts);
+        Assert.False(attempt.IsTransient);
+        Assert.Equal(attempt.Id, state.Block?.AttemptId);
+        Assert.Null(session.RetryAt);
+    }
+
     /// <summary>Fatal exceptions stay terminal when processor layers wrap them.</summary>
     [Theory]
     [InlineData("memory")]

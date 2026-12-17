@@ -5,6 +5,177 @@ namespace Cntryl.Portia;
 /// <summary>Membership settling protects healthy leases from short-lived inventory changes.</summary>
 public sealed class FleetMembershipSettlingTests
 {
+    /// <summary>A grant that races an inventory outage waits for membership before starting work.</summary>
+    [Fact]
+    public async Task ShouldDeferLateGrantGivenUnavailableInventory()
+    {
+        // Arrange
+        const string selector = "lease://fleet/members/*";
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        await using var membership = new MutableMembership(selector, "worker-a");
+        var leases = new FleetAcquisitionRateTests.ControlledLeaseCompetitor();
+        var runner = new FleetPartitionRunner(leases, membership, timeProvider: clock);
+        var options = new FleetRunOptions
+        {
+            MembershipSelector = selector,
+            WorkerId = "worker-a",
+            MembershipSettleIntervals = 0
+        };
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var lifetime = new CancellationTokenSource();
+        var run = runner.RunAsync(["lease://fleet/work/a"], (_, token) =>
+        {
+            started.TrySetResult();
+            return Task.Delay(Timeout.InfiniteTimeSpan, token);
+        }, options, lifetime.Token);
+        await leases.FirstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        _ = await clock.WaitForDelayAsync(ct);
+        membership.SetReady(false);
+
+        // Act
+        bool startedDuringOutage;
+
+        try
+        {
+            leases.Grant.SetResult();
+            await leases.Granted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            startedDuringOutage = started.Task.IsCompleted;
+            membership.SetReady(true);
+            clock.Advance(options.ReconciliationInterval);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+        finally
+        {
+            await lifetime.CancelAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+
+        // Assert
+        Assert.False(startedDuringOutage);
+        Assert.True(started.Task.IsCompletedSuccessfully);
+        Assert.False(leases.SecondStarted.Task.IsCompleted);
+    }
+
+    /// <summary>Withdrawing work is mandatory even during membership settling or an inventory outage.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ShouldRevokeAllWithdrawnPartitionsGivenOneVoluntaryReleaseSlot(bool available)
+    {
+        // Arrange
+        const string selector = "lease://fleet/members/*";
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        await using var membership = new MutableMembership(selector, "worker-a");
+        var runner = new FleetPartitionRunner(new InMemoryLeaseClient(), membership, timeProvider: clock);
+        var options = new FleetRunOptions
+        {
+            MembershipSelector = selector,
+            WorkerId = "worker-a",
+            MaxVoluntaryReleasesPerReconciliation = 1
+        };
+        string[] current = ["lease://fleet/work/a", "lease://fleet/work/b", "lease://fleet/work/c"];
+        var active = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var lifetime = new CancellationTokenSource();
+        var run = runner.RunAsync(() => Volatile.Read(ref current), async (route, token) =>
+        {
+            active[route] = 0;
+
+            if (active.Count == 3)
+                started.TrySetResult();
+
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            }
+            finally
+            {
+                _ = active.TryRemove(route, out _);
+            }
+        }, options, lifetime.Token);
+        clock.Advance(await clock.WaitForDelayAsync(ct));
+        clock.Advance(await clock.WaitForDelayAsync(ct));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        _ = await clock.WaitForDelayAsync(ct);
+
+        // Act
+        string[] retained;
+
+        try
+        {
+            membership.SetWorkers("worker-a", "worker-b");
+            membership.SetReady(available);
+            Volatile.Write(ref current, ["lease://fleet/work/c"]);
+            clock.Advance(options.ReconciliationInterval);
+
+            while (await clock.WaitForDelayAsync(ct) != options.ReconciliationInterval)
+                continue;
+
+            retained = [.. active.Keys];
+        }
+        finally
+        {
+            await lifetime.CancelAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+
+        // Assert
+        Assert.Equal(["lease://fleet/work/c"], retained);
+    }
+
+    /// <summary>With grace disabled the surviving worker fills vacancies on the departure reconciliation.</summary>
+    [Fact]
+    public async Task ShouldTakeOverImmediatelyGivenZeroGraceAndNonzeroJoinSettling()
+    {
+        // Arrange
+        const string selector = "lease://fleet/members/*";
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        await using var membership = new MutableMembership(selector, "worker-a", "worker-b");
+        var runner = new FleetPartitionRunner(new InMemoryLeaseClient(), membership, timeProvider: clock);
+        var options = new FleetRunOptions
+        {
+            MembershipSelector = selector,
+            WorkerId = "worker-a",
+            TakeoverGraceIntervals = 0
+        };
+        var partitions = Enumerable.Range(0, 32).Select(index => $"lease://fleet/work/{index}").ToArray();
+        var covered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var count = 0;
+        using var lifetime = new CancellationTokenSource();
+        var run = runner.RunAsync(partitions, (_, token) =>
+        {
+            if (Interlocked.Increment(ref count) == partitions.Length)
+                covered.TrySetResult();
+
+            return Task.Delay(Timeout.InfiniteTimeSpan, token);
+        }, options, lifetime.Token);
+        clock.Advance(await clock.WaitForDelayAsync(ct));
+        clock.Advance(await clock.WaitForDelayAsync(ct));
+        _ = await clock.WaitForDelayAsync(ct);
+
+        // Act
+        Exception? failure;
+
+        try
+        {
+            membership.SetWorkers("worker-a");
+            clock.Advance(options.ReconciliationInterval);
+            failure = await Record.ExceptionAsync(() => covered.Task.WaitAsync(TimeSpan.FromSeconds(2), ct));
+        }
+        finally
+        {
+            await lifetime.CancelAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+
+        // Assert
+        Assert.Null(failure);
+        Assert.Equal(partitions.Length, count);
+    }
+
     /// <summary>A ready inventory excluding this worker ends all its callbacks before peer takeover.</summary>
     [Fact]
     public async Task ShouldCancelEveryCallbackGivenConfirmedLocalMembershipLoss()

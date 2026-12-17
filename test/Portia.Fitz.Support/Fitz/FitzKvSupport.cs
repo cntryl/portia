@@ -23,6 +23,8 @@ public sealed class FakeKvClient : IKvClient
 
     public Exception? GetFailure { get; set; }
 
+    public Func<Exception?>? OnGet { get; set; }
+
     public Exception? BeginFailure { get; set; }
 
     public Func<string, ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, ValueTask>? BeforePut { get; set; }
@@ -128,7 +130,7 @@ public sealed class FakeKvTransaction(FakeKvClient client, string route, KvMode 
 
     public Task<KvGetResult> GetAsync(ReadOnlyMemory<byte> key, CancellationToken ct = default)
     {
-        if (client.GetFailure is { } failure)
+        if ((client.GetFailure ?? client.OnGet?.Invoke()) is { } failure)
             return Task.FromException<KvGetResult>(failure);
 
         client.CancelDuringGet?.Cancel();

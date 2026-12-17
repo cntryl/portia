@@ -230,18 +230,6 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
 
     KvGetBatchRequest StateRequest(OperationalTarget target) => new(WorkloadRoute(target.Identity), Key(target));
 
-    async Task<IKvTransaction> BeginReadAsync(string route, CancellationToken ct)
-    {
-        try
-        {
-            return await _client.BeginAsync(route, KvMode.ReadOnly, ct).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (FitzOperationalTransientFailures.IsRecognized(exception))
-        {
-            throw FitzOperationalTransientFailures.Translate(exception);
-        }
-    }
-
     ValueTask<bool> WriteAsync(
         CheckpointIdentity identity,
         Func<IKvTransaction, ValueTask<bool>> write,

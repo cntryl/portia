@@ -172,7 +172,7 @@ sealed class WorkloadPass(
             await notifications.RefreshAsync(pattern).ConfigureAwait(false);
 
         ct.ThrowIfCancellationRequested();
-        var processing = registration.Processing;
+        var processing = gate.LimitProcessing(registration.Processing);
 
         if (_versionOwner is not null)
             processing = processing with { VersionOwner = _versionOwner };
@@ -198,11 +198,8 @@ sealed class WorkloadPass(
                 return new Result(Disposition.Deferred);
 
             provider.GetRequiredService<OperationalExecution>().Session = session;
+            // Interrupted work and approved repairs must replay their recorded source set exactly.
             processing = session.BoundOptions(processing);
-        }
-        else
-        {
-            processing = gate.LimitProcessing(processing);
         }
 
         ct.ThrowIfCancellationRequested();

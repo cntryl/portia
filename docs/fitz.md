@@ -144,7 +144,9 @@ Workers skip firings before dispatch during sustained host pressure or when loca
 Query `GetProcessorStatus` with the exact schedule route to see completed, skipped, and lost counts,
 the last successful dispatch, and the worker observation ID. An observation covers firings seen by
 that worker process. Counts reset on restart, and a missing observation gives no evidence about
-other workers. Readiness includes a local schedule summary. Metrics report firing counts via
+other workers. Each worker retains exact counts for configured routes and the first 1,024 additional
+dynamic routes. Further routes contribute only to totals and metrics. Readiness flags this with
+`schedule_routes_truncated`. Metrics report firing counts via
 `portia.schedule.firing.count` and the last success in Unix seconds via `portia.schedule.last_success.time`.
 Both label startup declarations by their ordinal in registration order and use `unclassified`
 for other firings. Schedule metric labels omit raw routes and tenant IDs.
