@@ -43,6 +43,12 @@ static partial class Program
                 case "portia.fleet.lease.event" when Outcome(tags, "granted"):
                     _ = Interlocked.Add(ref gates.Grants, amount);
                     break;
+                case "portia.fleet.lease.event" when Outcome(tags, "released"):
+                    _ = Interlocked.Add(ref gates.LeaseReleases, amount);
+                    break;
+                case "portia.fleet.lease.event" when Outcome(tags, "lost"):
+                    _ = Interlocked.Add(ref gates.LeaseLosses, amount);
+                    break;
                 case "portia.fleet.lease.active":
                     _ = Interlocked.Add(ref gates.Active, amount);
                     break;
@@ -152,7 +158,8 @@ static partial class Program
                     sample.MemoryPressure, sample.MemoryLimitBytes, sample.MemoryLimitBytes - sample.AvailableMemoryBytes,
                     (int)runtime["worker_admission_target"], (int)runtime["worker_admission_maximum"],
                     ((string)runtime["worker_admission_reason"]).StartsWith("host_memory", StringComparison.Ordinal),
-                    (int)runtime["bootstrap_incomplete"]);
+                    (int)runtime["bootstrap_incomplete"],
+                    Interlocked.Read(ref gates.LeaseReleases), Interlocked.Read(ref gates.LeaseLosses));
                 var signal = Path.Combine(Signals, worker);
                 await File.WriteAllBytesAsync(signal + ".new",
                     JsonSerializer.SerializeToUtf8Bytes(observation, FleetObservationJson.Default.FleetObservation), stopping);
@@ -264,6 +271,8 @@ static partial class Program
         internal long CompletedSchedules;
         internal long SkippedSchedules;
         internal long LostSchedules;
+        internal long LeaseReleases;
+        internal long LeaseLosses;
     }
 
     internal sealed class FleetPrerequisite : IBootstrapPrerequisite

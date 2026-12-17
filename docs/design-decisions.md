@@ -187,6 +187,13 @@ runner and host after a bounded interval instead of knowingly allowing replaceme
 An unavailable lease inventory keeps owned shards running, since their leases keep them exclusive;
 an inventory that no longer lists the worker stops them.
 
+Fitz leases belong to live sessions. On confirmed session loss, Portia cancels the running callback
+and resumes work only after a fresh grant; it never treats a reconnect as proof that the previous
+grant survived. A short process pause that stays inside the lease term keeps its current grant, and
+constrained fleet qualification checks that renewals continue under CPU and memory pressure. An
+owned `AddFitz(ClientConfig)` setup gives coordination its own connection. A borrowed `FitzClient`
+shares its connection for coordination unless the application supplies `UseCoordinationClient`.
+
 ## Tenant scope decides workloads; tenants place shards
 
 Tenant scope decides which logical tenant workloads exist. Placement is tenant-affine: a per-tenant

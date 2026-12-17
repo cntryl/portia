@@ -35,17 +35,21 @@ public sealed class ConstrainedFleetIntegrationTests
     const int ProcessorCount = 240;
 
     /// <summary>The fleet catches up, keeps its leases under load, and resumes from durable progress after loss.</summary>
-    [Fact]
-    public async Task ShouldCatchUpAndRecoverGivenThreeConstrainedWorkers()
+    [Theory]
+    [InlineData(3)]
+    [InlineData(6)]
+    [InlineData(9)]
+    public async Task ShouldCatchUpAndRecoverGivenConstrainedWorkers(int workerCount)
     {
         // Arrange
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        deadline.CancelAfter(TimeSpan.FromMinutes(12));
+        deadline.CancelAfter(TimeSpan.FromMinutes(15));
         var ct = deadline.Token;
         var name = "portia-fleet-" + Guid.NewGuid().ToString("N");
         var fitz = name + "-fitz";
         var cassie = name + "-cassie";
-        var workers = Enumerable.Range(1, 3).Select(index => $"{name}-worker{index}").ToArray();
+        var workerIds = Enumerable.Range(1, workerCount).Select(index => $"worker{index}").ToArray();
+        var workers = workerIds.Select(worker => $"{name}-{worker}").ToArray();
         var root = Directory.CreateTempSubdirectory(name).FullName;
         var folder = Directory.CreateDirectory(Path.Combine(root, "signals")).FullName;
         var containers = new List<string>();
@@ -191,7 +195,7 @@ public sealed class ConstrainedFleetIntegrationTests
             var recovered = elapsed.Elapsed - handoffStarted;
             using var restart = CancellationTokenSource.CreateLinkedTokenSource(ct);
             restart.CancelAfter(TimeSpan.FromSeconds(65));
-            File.Delete(Path.Combine(folder, "worker1"));
+            File.Delete(Path.Combine(folder, workerIds[0]));
             await DockerAsync("start", workers[0]);
             var restarted = await UntilFleetAsync(state => state.All(item => item.Started) &&
                 state.Select(item => (item.Active, item.Ready)).SequenceEqual(initial.Select(item => (item.Active, item.Ready))),
@@ -201,7 +205,7 @@ public sealed class ConstrainedFleetIntegrationTests
             var bootstraps = await ReadEventsAsync(events, "bootstrap", ct);
             var projected = await ReadModelsAsync(cassie, ct);
             var byWorker = new FleetAssignmentCache();
-            var names = new[] { "worker1", "worker2", "worker3" };
+            var names = workerIds;
             var settings = new FleetRunOptions { MembershipSelector = "lease://qualification/members/*" };
             var lostShards = byWorker.GetAssignments(Enumerable.Range(0, 256)
                 .Select(shard => FitzWorkloadShards.Route(settings, shard)).ToArray(), names, names[0]);
@@ -209,15 +213,19 @@ public sealed class ConstrainedFleetIntegrationTests
                 $"Initial coverage after {cold}, recovery after {recovered}, original placement restored after {elapsed.Elapsed}. " +
                 $"Observed {stable.Sum(item => item.SkippedSchedules)} skipped and {stable.Sum(item => item.CompletedSchedules)} completed firings. " +
                 $"Pressure sample: {string.Join(", ", pressured.Select(item => item.MemoryInUse))} bytes in use.");
+            TestContext.Current.TestOutputHelper.WriteLine(
+                $"Lease events by worker: {string.Join(", ", initial.Select((item, index) =>
+                    $"{workerIds[index]} grants={item.Grants}, released={item.LeaseReleases}, lost={item.LeaseLosses}"))}");
 
             // Assert
             Assert.InRange(startTimes.Max() - startTimes.Min(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
-            Assert.Equal(256, initial.Sum(item => item.Grants));
+            Assert.Equal(256, initial.Sum(item => item.Active));
             Assert.Equal(ProcessorCount, initialWriters.Count);
             Assert.Equal(0, beforeBootstrap);
             Assert.True(pressured.Sum(item => item.SkippedSchedules) > skippedBefore);
             Assert.True(warmed.Sum(item => item.CompletedSchedules) > baseline);
             Assert.Equal(0, stable.Sum(item => item.LostSchedules));
+            Assert.Equal(0, stable.Sum(item => item.LeaseLosses));
             Assert.All(pressured, item =>
             {
                 Assert.Equal(512L * 1024 * 1024, item.MemoryLimit);
@@ -241,7 +249,7 @@ public sealed class ConstrainedFleetIntegrationTests
                 var original = beforePause[item.Key];
                 Assert.Equal(lostShards.Contains(item.Key), item.Value.HolderIncarnation != original.HolderIncarnation);
             });
-            Assert.Equal(256, stable.Sum(item => item.Grants));
+            Assert.Equal(initial.Sum(item => item.Grants), stable.Sum(item => item.Grants));
             Assert.Equal(ProcessorCount, stable.Sum(item => item.ReadyStarts));
             Assert.All(health, status => Assert.Equal("true false 0", status.Trim()));
             Assert.All(previous, item =>
@@ -283,7 +291,7 @@ public sealed class ConstrainedFleetIntegrationTests
                 {
                     var state = await journal.ListAsync(OperationalScope.Global, handoff.Token);
 
-                    if (Read(1).Active + Read(2).Active == 256 && state.Count == ProcessorCount &&
+                    if (ReadAll().Skip(1).Sum(item => item.Active) == 256 && state.Count == ProcessorCount &&
                         state.All(item => item.Checkpoint == expected.Value))
                     {
                         return state;
@@ -321,11 +329,11 @@ public sealed class ConstrainedFleetIntegrationTests
             }
         }
 
-        FleetObservation[] ReadAll() => [Read(0), Read(1), Read(2)];
+        FleetObservation[] ReadAll() => [.. Enumerable.Range(0, workerCount).Select(Read)];
 
         FleetObservation Read(int index)
         {
-            var path = Path.Combine(folder, $"worker{index + 1}");
+            var path = Path.Combine(folder, workerIds[index]);
 
             if (!File.Exists(path))
                 return default;
