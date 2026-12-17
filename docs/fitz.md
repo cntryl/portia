@@ -146,7 +146,7 @@ add reservations, acknowledgment and redelivery, with best-effort persistence in
 Applications that require crash-safe work admission need durable intent and recovery independent
 of queue acceptance; see [queue acceptance and crash recovery](fitz.md#queue-acceptance-and-crash-recovery).
 
-Workers skip firings before dispatch during sustained host pressure or when local admission is full.
+For direct dispatch, workers skip firings during sustained host pressure or when local admission is full.
 Query `GetProcessorStatus` with the exact schedule route to see completed, skipped, and lost counts,
 the last successful dispatch, and the worker observation ID. An observation covers firings seen by
 that worker process. Counts reset on restart, and a missing observation gives no evidence about
@@ -185,10 +185,22 @@ slots are occupied, the schedule subscriber pauses reading. Each subscription ho
 32 deferred firings, including validation retries and handoffs, or its lower worker ceiling.
 A sustained burst can still exhaust Fitz's live delivery buffer before work reaches the queue.
 
-For a queued schedule, `GetProcessorStatus` counts confirmed queue acceptance as `completed`.
-Handler completion is a separate queue outcome. An enqueue error or unknown acknowledgment
-is counted as `lost` by the schedule observer. Portia makes one handoff attempt for that firing.
-Queue redelivery applies after acceptance, with Fitz's best-effort persistence. Use committed
-application intent and stable business operation identities for work that must survive a missed
-firing or an ambiguous enqueue. Roll out queue-capable schedule workers before enabling queue
+#### Acceptable loss and what the worker reports
+
+- **Before receipt.** A cron occurrence can be missed when no listener is available, a connection
+  drops, or the live buffer overflows. Fitz keeps the schedule definition and continues with future
+  occurrences. Missed notifications have no replay and are outside Portia's per-firing loss counts.
+- **After receipt, before confirmed acceptance.** Portia makes one publication attempt. An enqueue
+  error or unknown acknowledgment counts as `lost` in `GetProcessorStatus`. An unknown
+  acknowledgment can follow a successful publication, so the handler may still run. A queued
+  schedule has no inline dispatch path.
+- **After confirmed acceptance.** `GetProcessorStatus` counts the firing as `completed` at queue
+  acceptance. The queue worker reports handler completion separately. Fitz's queue redelivery and
+  [best-effort persistence](#queue-acceptance-and-crash-recovery) apply from this point.
+
+A burst can exhaust the live buffer and end the subscription, with individual occurrences lost.
+The hosted listener retries the subscription for future firings. Pending work must remain bounded
+and burst pressure must be handled without an out-of-memory kill or a worker process restart.
+Applications that require every occurrence to produce work need committed intent, recovery, and
+stable business operation identities. Roll out queue-capable schedule workers before enabling
 handoff on definitions they share.
