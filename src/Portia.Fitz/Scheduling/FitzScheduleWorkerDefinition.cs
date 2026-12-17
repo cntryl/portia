@@ -14,7 +14,7 @@ sealed record FitzScheduleWorkerDefinition(string Route) : FitzRoutedWorkerDefin
 
         return new RequestNotificationRunner(
             new FitzScheduledRequestConsumer(host.Client.Schedule, host.Serializer, Route, host.Catalog,
-                host.Scopes, host.Clock, host.ScheduleLogger, host.ScheduleStatus),
+                host.Scopes, host.Clock, host.ScheduleLogger, host.ScheduleStatus, host.Admission),
             new DependencyInjectionRequestDeliveryScopeFactory(host.Scopes), host.NotificationLogger,
             host.Admission, host.ScheduleStatus, host.Clock).RunAsync;
     }

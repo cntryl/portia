@@ -24,7 +24,8 @@ sealed class FitzApplicationWorkers(
     PortiaDependencyStartup? startup = null,
     IEnumerable<BootstrapRegistration>? bootstraps = null,
     WorkerAdmission? admission = null,
-    ScheduleRuntimeStatusRegistry? scheduleStatus = null)
+    ScheduleRuntimeStatusRegistry? scheduleStatus = null,
+    IEnumerable<IRequestScheduleDeclaration>? schedules = null)
     : BackgroundService, IHostedLifecycleService, IAsyncDisposable
 {
     readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
@@ -72,7 +73,12 @@ sealed class FitzApplicationWorkers(
         var required = _workers.SelectMany(worker => worker.Requirements).ToHashSet();
 
         if (_workers.OfType<FitzScheduleWorkerDefinition>().Any())
+        {
             _ = required.Add(typeof(IScheduledRequestActorValidator));
+
+            if (schedules?.Any(declaration => declaration.EnqueueOnFiring) == true)
+                _ = required.Add(typeof(IScheduledRequestQueueHandoff));
+        }
 
         foreach (var registration in _workloads)
         {
@@ -272,7 +278,8 @@ sealed class FitzApplicationWorkers(
             {
                 break;
             }
-            catch (Exception ex) when (ex is TerminalHandlerFailureException or QueueConfigurationException)
+            catch (Exception ex) when (ex is TerminalHandlerFailureException or QueueConfigurationException ||
+                                       FatalFailure.Contains(ex))
             {
                 throw;
             }

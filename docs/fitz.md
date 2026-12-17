@@ -156,3 +156,39 @@ dynamic routes. Further routes contribute only to totals and metrics. Readiness 
 `portia.schedule.firing.count` and the last success in Unix seconds via `portia.schedule.last_success.time`.
 Both label startup declarations by their ordinal in registration order and use `unclassified`
 for other firings. Schedule metric labels omit raw routes and tenant IDs.
+
+### Hand off single schedule firings to a queue
+
+Set `EnqueueOnFiring` on a schedule using `RequestScheduleDeliveryMode.One`, the default. The
+request must implement both `ISchedulable` and `IQueuable`. Register the application's
+`IScheduledRequestQueueHandoff` on the schedule worker.
+
+```csharp
+services.AddScoped<IScheduledRequestQueueHandoff, AccountScheduleQueueHandoff>();
+services.AddPortia()
+    .AddRequestSchedule(new ReconcileAccounts(),
+        new RequestScheduleSpec("0 */5 * * *") { EnqueueOnFiring = true },
+        RequestRouteValues.None, RequestActor.CreateSystem("account-scheduler"))
+    .AddFitz(configuration.GetSection("Fitz"))
+    .AddWorkers();
+```
+
+The scheduled actor validator approves the identity before the handoff runs. The handoff receives
+the request, fired route, route values, approved principal, and logical request metadata. For a
+Fitz queue, call `IRequestQueuePublisher.EnqueueAsync` with the carried route values and metadata
+and the application's usual actor token. The queue worker authenticates the token and authorizes
+request execution through its normal pipeline. A handoff can also use a queue provider selected
+by the application. Return from the handoff after acceptance is confirmed.
+
+Queue handoffs run in fresh scopes, with concurrency controlled by worker admission. When all
+slots are occupied, the schedule subscriber pauses reading. Each subscription holds at most
+32 deferred firings, including validation retries and handoffs, or its lower worker ceiling.
+A sustained burst can still exhaust Fitz's live delivery buffer before work reaches the queue.
+
+For a queued schedule, `GetProcessorStatus` counts confirmed queue acceptance as `completed`.
+Handler completion is a separate queue outcome. An enqueue error or unknown acknowledgment
+is counted as `lost` by the schedule observer. Portia makes one handoff attempt for that firing.
+Queue redelivery applies after acceptance, with Fitz's best-effort persistence. Use committed
+application intent and stable business operation identities for work that must survive a missed
+firing or an ambiguous enqueue. Roll out queue-capable schedule workers before enabling queue
+handoff on definitions they share.

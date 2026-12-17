@@ -370,13 +370,15 @@ competing queue. Non-transient scheduled identity rejection drops the firing. A 
 failure or transient `RequestError` retries the live firing until validation succeeds or the host
 stops, with delay doubling from one second to a 30-second cap. Retries wait off the route's read loop, so later
 firings are validated and delivered meanwhile, and a retried firing can arrive after firings that fired
-after it. Up to 32 firings per route wait to retry at once; beyond that, reading pauses until one
-finishes. Hosted retries use the registered `TimeProvider`, record every failed attempt, and resolve a
+after it. A subscription can defer up to 32 firings, capped by the worker's admission ceiling.
+Reading pauses while those slots are full. Hosted retries use the registered `TimeProvider`, record every failed attempt, and resolve a
 fresh disposed scope each time. Caller cancellation propagates. Fitz schedule notifications have no
 acknowledgment or redelivery handle, so process loss can still lose a firing that has already been
 received. Work that requires crash recovery needs a queue provider with that guarantee or durable
 application intent and a recovery mechanism. Fitz queue acceptance has best-effort persistence;
 see [queue acceptance and crash recovery](fitz.md#queue-acceptance-and-crash-recovery).
+For single-recipient schedules, an application can opt in to the
+[schedule queue handoff](fitz.md#hand-off-single-schedule-firings-to-a-queue).
 
 ## Aggregate repository and startup validation
 

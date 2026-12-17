@@ -9,6 +9,8 @@ sealed class RequestScheduleDeclaration<TRequest>(
     ClaimsPrincipal actor) : IRequestScheduleDeclaration
     where TRequest : IRequest, ISchedulable
 {
+    public bool EnqueueOnFiring => spec.EnqueueOnFiring;
+
     public void Validate()
     {
         if (!RequestActor.IsSystem(actor) || actor.FindFirst(ClaimTypes.NameIdentifier) is null)

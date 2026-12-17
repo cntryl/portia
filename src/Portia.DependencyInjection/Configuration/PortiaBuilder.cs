@@ -338,6 +338,7 @@ public sealed partial class PortiaBuilder
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(routeValues);
         ArgumentNullException.ThrowIfNull(actor);
+        spec.ValidateQueueHandoff(request);
         _ = Services.AddSingleton<IRequestScheduleDeclaration>(
             new RequestScheduleDeclaration<TRequest>(request, spec, routeValues, actor));
         return ConfigureWorker("Portia.RequestSchedules", static services =>
