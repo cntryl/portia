@@ -213,15 +213,19 @@ public sealed class ConstrainedFleetIntegrationTests
                 $"Initial coverage after {cold}, recovery after {recovered}, original placement restored after {elapsed.Elapsed}. " +
                 $"Observed {stable.Sum(item => item.SkippedSchedules)} skipped and {stable.Sum(item => item.CompletedSchedules)} completed firings. " +
                 $"Pressure sample: {string.Join(", ", pressured.Select(item => item.MemoryInUse))} bytes in use.");
+            TestContext.Current.TestOutputHelper.WriteLine(
+                $"Lease events by worker: {string.Join(", ", initial.Select((item, index) =>
+                    $"{workerIds[index]} grants={item.Grants}, released={item.LeaseReleases}, lost={item.LeaseLosses}"))}");
 
             // Assert
             Assert.InRange(startTimes.Max() - startTimes.Min(), TimeSpan.Zero, TimeSpan.FromSeconds(1));
-            Assert.Equal(256, initial.Sum(item => item.Grants));
+            Assert.Equal(256, initial.Sum(item => item.Active));
             Assert.Equal(ProcessorCount, initialWriters.Count);
             Assert.Equal(0, beforeBootstrap);
             Assert.True(pressured.Sum(item => item.SkippedSchedules) > skippedBefore);
             Assert.True(warmed.Sum(item => item.CompletedSchedules) > baseline);
             Assert.Equal(0, stable.Sum(item => item.LostSchedules));
+            Assert.Equal(0, stable.Sum(item => item.LeaseLosses));
             Assert.All(pressured, item =>
             {
                 Assert.Equal(512L * 1024 * 1024, item.MemoryLimit);
@@ -245,7 +249,7 @@ public sealed class ConstrainedFleetIntegrationTests
                 var original = beforePause[item.Key];
                 Assert.Equal(lostShards.Contains(item.Key), item.Value.HolderIncarnation != original.HolderIncarnation);
             });
-            Assert.Equal(256, stable.Sum(item => item.Grants));
+            Assert.Equal(initial.Sum(item => item.Grants), stable.Sum(item => item.Grants));
             Assert.Equal(ProcessorCount, stable.Sum(item => item.ReadyStarts));
             Assert.All(health, status => Assert.Equal("true false 0", status.Trim()));
             Assert.All(previous, item =>
