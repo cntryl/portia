@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App"/>
+    <Compile Include="../Portia.Operations.TestWorker/FleetObservation.cs" Link="Operations/FleetObservation.cs"/>
     <None Include="../testconfig.json" Link="testconfig.json" CopyToOutputDirectory="PreserveNewest"/>
   </ItemGroup>
 
