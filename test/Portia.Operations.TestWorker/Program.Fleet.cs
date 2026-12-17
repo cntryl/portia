@@ -3,9 +3,9 @@ using System.Collections.Generic;
 using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Claims;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Cntryl.Cassie.Commands;
@@ -59,12 +59,17 @@ static partial class Program
                 case "portia.schedule.firing.count" when Outcome(tags, "skipped"):
                     _ = Interlocked.Add(ref gates.SkippedSchedules, amount);
                     break;
+                case "portia.schedule.firing.count" when Outcome(tags, "lost"):
+                    _ = Interlocked.Add(ref gates.LostSchedules, amount);
+                    break;
             }
         });
         metrics.Start();
 
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.AddFilter("Cntryl.Portia", LogLevel.Warning);
+        builder.Logging.AddFilter("Microsoft.Extensions.Diagnostics.HealthChecks", LogLevel.Critical);
+        builder.Services.AddPortiaProbes();
         builder.Configuration["PORTIA_SYSTEM_ADMIN_ROLE"] = "qualification-operators";
         builder.Services.AddSingleton(gates);
         builder.Services.AddSingleton<IOperationalAuthorizer, Policy>();
@@ -108,6 +113,7 @@ static partial class Program
         await host.StartAsync();
         var stopping = host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
         var sampler = host.Services.GetRequiredService<IWorkerHostPressureSampler>();
+        var probes = host.Services.GetRequiredService<PortiaProbes>();
         var pressure = new List<nint>();
         using var cpuStop = CancellationTokenSource.CreateLinkedTokenSource(stopping);
         var burnCpu = Task.Factory.StartNew(() => ConsumeCpu(cpuStop.Token), CancellationToken.None,
@@ -136,20 +142,20 @@ static partial class Program
                     ReleasePressure();
                 }
 
-                var values = new[]
-                {
-                    gates.Grants, gates.Active, gates.Ready, gates.ReadyStarts,
-                    gates.Bootstraps, gates.CompletedSchedules, gates.SkippedSchedules
-                };
+                var readiness = await probes.CheckAsync(PortiaProbeKind.Readiness, stopping);
+                var runtime = readiness.Entries["portia_worker_runtime"].Data;
+                var observation = new FleetObservation(true,
+                    Interlocked.Read(ref gates.Grants), Interlocked.Read(ref gates.Active),
+                    Interlocked.Read(ref gates.Ready), Interlocked.Read(ref gates.ReadyStarts),
+                    Interlocked.Read(ref gates.Bootstraps), Interlocked.Read(ref gates.CompletedSchedules),
+                    Interlocked.Read(ref gates.SkippedSchedules), Interlocked.Read(ref gates.LostSchedules),
+                    sample.MemoryPressure, sample.MemoryLimitBytes, sample.MemoryLimitBytes - sample.AvailableMemoryBytes,
+                    (int)runtime["worker_admission_target"], (int)runtime["worker_admission_maximum"],
+                    ((string)runtime["worker_admission_reason"]).StartsWith("host_memory", StringComparison.Ordinal),
+                    (int)runtime["bootstrap_incomplete"]);
                 var signal = Path.Combine(Signals, worker);
-                await File.WriteAllLinesAsync(signal + ".new",
-                    values.Select(value => value.ToString(CultureInfo.InvariantCulture)).Concat(
-                    [
-                        sample.MemoryPressure.ToString(),
-                        sample.MemoryLimitBytes.ToString(CultureInfo.InvariantCulture),
-                        (sample.MemoryLimitBytes - sample.AvailableMemoryBytes).ToString(CultureInfo.InvariantCulture)
-                    ]),
-                    stopping);
+                await File.WriteAllBytesAsync(signal + ".new",
+                    JsonSerializer.SerializeToUtf8Bytes(observation, FleetObservationJson.Default.FleetObservation), stopping);
                 File.Move(signal + ".new", signal, overwrite: true);
                 await Task.Delay(TimeSpan.FromMilliseconds(250), stopping);
             }
@@ -257,7 +263,7 @@ static partial class Program
         internal long Bootstraps;
         internal long CompletedSchedules;
         internal long SkippedSchedules;
-
+        internal long LostSchedules;
     }
 
     internal sealed class FleetPrerequisite : IBootstrapPrerequisite

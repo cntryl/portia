@@ -1,10 +1,29 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
+using System.Text.Json;
 using Cntryl.Cassie.Connection;
 using static Cntryl.Portia.OperationalDurabilityIntegrationTests;
 
 namespace Cntryl.Portia;
+
+/// <summary>Checks that the qualification distinguishes capacity recovery from a fresh sampler reading.</summary>
+public sealed class FleetObservationTests
+{
+    /// <summary>The host can have free memory before admission has recovered.</summary>
+    [Fact]
+    public void ShouldWaitForAdmissionGivenOnlyTheMemorySampleRecovered()
+    {
+        // Arrange
+        var sample = new FleetObservation { Started = true, Pressured = false, Target = 1, Maximum = 2 };
+
+        // Act
+        var recovered = sample.Recovered;
+
+        // Assert
+        Assert.False(recovered);
+    }
+}
 
 /// <summary>Exercises cold placement and recovery with isolated, limited worker processes.</summary>
 [Trait("Category", "FleetQualification")]
@@ -27,27 +46,28 @@ public sealed class ConstrainedFleetIntegrationTests
         var fitz = name + "-fitz";
         var cassie = name + "-cassie";
         var workers = Enumerable.Range(1, 3).Select(index => $"{name}-worker{index}").ToArray();
-        var folder = Directory.CreateTempSubdirectory(name).FullName;
+        var root = Directory.CreateTempSubdirectory(name).FullName;
+        var folder = Directory.CreateDirectory(Path.Combine(root, "signals")).FullName;
         var containers = new List<string>();
         var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
         var binaries = Path.GetFullPath(
             $"../../../../../test/Portia.Operations.TestWorker/bin/{configuration}/net11.0", AppContext.BaseDirectory);
-        var workerFiles = Path.Combine(folder, "app");
-        Directory.CreateDirectory(workerFiles);
-
-        foreach (var file in Directory.EnumerateFiles(binaries, "*", SearchOption.AllDirectories))
-        {
-            var destination = Path.Combine(workerFiles, Path.GetRelativePath(binaries, file));
-            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            File.Copy(file, destination);
-        }
-
+        var workerFiles = Path.Combine(root, "app");
         var fitzImage = Environment.GetEnvironmentVariable("FITZ_TEST_IMAGE") ?? "ghcr.io/cntryl/fitz:latest";
         var cassieImage = Environment.GetEnvironmentVariable("CASSIE_TEST_IMAGE") ?? "ghcr.io/cntryl/cassie:latest";
-        await DockerAsync("network", "create", name);
+        var networkCreated = false;
 
         try
         {
+            foreach (var file in Directory.EnumerateFiles(binaries, "*", SearchOption.AllDirectories))
+            {
+                var destination = Path.Combine(workerFiles, Path.GetRelativePath(binaries, file));
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                File.Copy(file, destination);
+            }
+
+            await DockerAsync("network", "create", name);
+            networkCreated = true;
             await DockerAsync("run", "-d", "--name", fitz, "--network", name, "--network-alias", "fitz",
                 "-p", "127.0.0.1::4090", "-e", "FITZ_ADMIN_AUTH_MODE=open", "-e", "FITZ_AUTH_REQUIRED=false",
                 "-e", "FITZ_STORAGE_MODE=local", "-e", "FITZ_STORAGE_PATH=/tmp/fitz", "-e", "FITZ_TCP_ENABLED=false",
@@ -76,6 +96,17 @@ public sealed class ConstrainedFleetIntegrationTests
             var aggregate = Uuid.CreateVersion4();
             var pattern = EventStreamPattern.ForPattern(Realm, "source");
             var stream = new EventStreamAddress(Realm, "source", aggregate.ToString());
+            var first = DomainEventSeed.Attach(new ValueChanged(7), aggregate, 1);
+            var second = DomainEventSeed.Attach(new ValueChanged(11), aggregate, 2);
+            var expectedEffects = new Dictionary<Uuid, int>();
+
+            for (var index = 0; index < 160; index++)
+            {
+                var reactor = "reaction" + index.ToString(CultureInfo.InvariantCulture);
+                var identity = new ReactionEffectIdentity(reactor, new WorkloadIdentity(reactor));
+                expectedEffects.Add(identity.Create(first.Metadata.EventId, "qualification"), first.Value);
+                expectedEffects.Add(identity.Create(second.Metadata.EventId, "qualification"), second.Value);
+            }
 
             foreach (var (worker, index) in workers.Select((worker, index) => (worker, index)))
             {
@@ -96,19 +127,20 @@ public sealed class ConstrainedFleetIntegrationTests
             var startTimes = await Task.WhenAll(workers.Select(async worker =>
                 DateTimeOffset.Parse((await DockerAsync("inspect", "--format", "{{.State.StartedAt}}", worker)).Trim(),
                     CultureInfo.InvariantCulture)));
-            await events.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueChanged(7), aggregate, 1)], ct);
+            await events.AppendAsync(stream, 0, [first], ct);
             var cursor = await events.GetTailCursorAsync(pattern, ct);
             var initial = await UntilFleetAsync(state => state.Sum(item => item.Ready) >= ProcessorCount &&
-                state.Sum(item => item.Active) == 256, startup.Token);
+                state.Sum(item => item.Active) == 256 && state.Sum(item => item.IncompleteBootstraps) == 1, startup.Token);
             var initialWriters = (await journal.ListAsync(OperationalScope.Global, ct))
                 .ToDictionary(item => item.Target, item => item.OwnerSession);
             var cold = elapsed.Elapsed;
-            var baseline = initial.Sum(item => item.CompletedSchedules);
             var beforeBootstrap = ReadAll().Sum(item => item.Bootstraps);
 
             await File.WriteAllTextAsync(Path.Combine(folder, "pressure"), "", ct);
-            var pressured = await UntilFleetAsync(state => state.Sum(item => item.SkippedSchedules) > 0 &&
-                state.All(item => item.Pressured), ct);
+            var reduced = await UntilFleetAsync(state => state.All(item => item.Pressured && item.MemoryLimited), ct);
+            var skippedBefore = reduced.Sum(item => item.SkippedSchedules);
+            var pressured = await UntilFleetAsync(state => state.Sum(item => item.SkippedSchedules) > skippedBefore &&
+                state.All(item => item.Pressured && item.MemoryLimited), ct);
             var beforePause = await InventoryAsync();
             await DockerAsync("pause", workers[0]);
 
@@ -126,8 +158,11 @@ public sealed class ConstrainedFleetIntegrationTests
 
             await File.WriteAllTextAsync(Path.Combine(folder, "dependency"), "", ct);
             File.Delete(Path.Combine(folder, "pressure"));
+            var restored = await UntilFleetAsync(state => state.All(item => item.Recovered), ct);
+            var baseline = restored.Sum(item => item.CompletedSchedules);
             var warmed = await UntilFleetAsync(state => state.Sum(item => item.Bootstraps) == 1 &&
-                state.Sum(item => item.CompletedSchedules) > baseline && state.All(item => !item.Pressured), ct);
+                state.Sum(item => item.CompletedSchedules) > baseline &&
+                state.All(item => item.Recovered && item.IncompleteBootstraps == 0), ct);
 
             var beforeCpu = await InventoryAsync();
             await File.WriteAllTextAsync(Path.Combine(folder, "cpu"), "", ct);
@@ -146,7 +181,7 @@ public sealed class ConstrainedFleetIntegrationTests
                 .ToDictionary(item => item.Target, item => item);
             var handoffStarted = elapsed.Elapsed;
             await DockerAsync("kill", workers[0]);
-            await events.AppendAsync(stream, 1, [DomainEventSeed.Attach(new ValueChanged(11), aggregate, 2)], ct);
+            await events.AppendAsync(stream, 1, [second], ct);
             var secondCursor = await events.GetTailCursorAsync(pattern, ct);
             var takenOver = await WaitForTakeoverAsync(secondCursor, ct);
             var changed = takenOver.First(item => item.OwnerSession != previous[item.Target].OwnerSession);
@@ -154,11 +189,14 @@ public sealed class ConstrainedFleetIntegrationTests
             var accepted = await journal.CompareExchangeAsync(stale with { Revision = stale.Revision + 1 },
                 stale.Revision, stale.OwnerSession, ct);
             var recovered = elapsed.Elapsed - handoffStarted;
+            using var restart = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            restart.CancelAfter(TimeSpan.FromSeconds(65));
             File.Delete(Path.Combine(folder, "worker1"));
             await DockerAsync("start", workers[0]);
             var restarted = await UntilFleetAsync(state => state.All(item => item.Started) &&
-                state.Sum(item => item.Active) == 256 && state.Sum(item => item.Ready) == ProcessorCount &&
-                state[0].Ready == initial[0].Ready, ct);
+                state.Select(item => (item.Active, item.Ready)).SequenceEqual(initial.Select(item => (item.Active, item.Ready))),
+                restart.Token);
+            var restoredShards = await InventoryAsync();
             var effects = await ReadEventsAsync(events, "effects", ct);
             var bootstraps = await ReadEventsAsync(events, "bootstrap", ct);
             var projected = await ReadModelsAsync(cassie, ct);
@@ -177,9 +215,15 @@ public sealed class ConstrainedFleetIntegrationTests
             Assert.Equal(256, initial.Sum(item => item.Grants));
             Assert.Equal(ProcessorCount, initialWriters.Count);
             Assert.Equal(0, beforeBootstrap);
-            Assert.True(warmed.Sum(item => item.SkippedSchedules) > 0);
+            Assert.True(pressured.Sum(item => item.SkippedSchedules) > skippedBefore);
             Assert.True(warmed.Sum(item => item.CompletedSchedules) > baseline);
-            Assert.All(pressured, item => Assert.Equal(512L * 1024 * 1024, item.MemoryLimit));
+            Assert.Equal(0, stable.Sum(item => item.LostSchedules));
+            Assert.All(pressured, item =>
+            {
+                Assert.Equal(512L * 1024 * 1024, item.MemoryLimit);
+                Assert.Equal(1, item.Target);
+                Assert.True(item.Maximum > item.Target);
+            });
             Assert.Equal(256, beforePause.Count);
             Assert.True(beforePause.Values.Min(item => item.ExpiresIn) > TimeSpan.FromSeconds(4));
             Assert.Equal(256, afterCpu.Count);
@@ -191,6 +235,12 @@ public sealed class ConstrainedFleetIntegrationTests
             });
             Assert.Equal(initial.Select(item => item.Active), stable.Select(item => item.Active));
             Assert.Equal(initial.Select(item => item.Active), restarted.Select(item => item.Active));
+            Assert.Equal(256, restoredShards.Count);
+            Assert.All(restoredShards, item =>
+            {
+                var original = beforePause[item.Key];
+                Assert.Equal(lostShards.Contains(item.Key), item.Value.HolderIncarnation != original.HolderIncarnation);
+            });
             Assert.Equal(256, stable.Sum(item => item.Grants));
             Assert.Equal(ProcessorCount, stable.Sum(item => item.ReadyStarts));
             Assert.All(health, status => Assert.Equal("true false 0", status.Trim()));
@@ -200,8 +250,13 @@ public sealed class ConstrainedFleetIntegrationTests
                 Assert.Equal(initialWriters[item.Key], item.Value.OwnerSession);
             });
             Assert.False(accepted);
-            Assert.Equal(320, effects.Count);
-            Assert.Equal(320, effects.Select(effect => effect.Event.Metadata.EventId).Distinct().Count());
+            Assert.Equal(expectedEffects.Count, effects.Count);
+            Assert.All(effects, effect =>
+            {
+                Assert.True(expectedEffects.Remove(effect.Event.Metadata.EventId, out var expected));
+                Assert.Equal(expected, Assert.IsType<ValueChanged>(effect.Event).Value);
+            });
+            Assert.Empty(expectedEffects);
             Assert.Single(bootstraps);
             Assert.Equal(ProcessorCount, takenOver.Count);
             Assert.All(takenOver, item =>
@@ -247,34 +302,40 @@ public sealed class ConstrainedFleetIntegrationTests
         }
         finally
         {
-            if (containers.Count > 0)
-                await DockerAsync(["rm", "-f", .. containers]);
-
-            await DockerAsync("network", "rm", name);
-            Directory.Delete(folder, recursive: true);
+            try
+            {
+                if (containers.Count > 0)
+                    await DockerAsync(["rm", "-f", "--volumes", .. containers]);
+            }
+            finally
+            {
+                try
+                {
+                    if (networkCreated)
+                        await DockerAsync("network", "rm", name);
+                }
+                finally
+                {
+                    Directory.Delete(root, recursive: true);
+                }
+            }
         }
 
-        Observation[] ReadAll() => [Read(0), Read(1), Read(2)];
+        FleetObservation[] ReadAll() => [Read(0), Read(1), Read(2)];
 
-        Observation Read(int index)
+        FleetObservation Read(int index)
         {
             var path = Path.Combine(folder, $"worker{index + 1}");
 
             if (!File.Exists(path))
                 return default;
 
-            var fields = File.ReadAllLines(path);
-            return new Observation(true, int.Parse(fields[0], CultureInfo.InvariantCulture),
-                int.Parse(fields[1], CultureInfo.InvariantCulture), int.Parse(fields[2], CultureInfo.InvariantCulture),
-                int.Parse(fields[3], CultureInfo.InvariantCulture), int.Parse(fields[4], CultureInfo.InvariantCulture),
-                int.Parse(fields[5], CultureInfo.InvariantCulture), int.Parse(fields[6], CultureInfo.InvariantCulture),
-                bool.Parse(fields[7]), long.Parse(fields[8], CultureInfo.InvariantCulture),
-                long.Parse(fields[9], CultureInfo.InvariantCulture));
+            return JsonSerializer.Deserialize(File.ReadAllBytes(path), FleetObservationJson.Default.FleetObservation);
         }
 
-        async Task<Observation[]> UntilFleetAsync(Func<Observation[], bool> ready, CancellationToken token)
+        async Task<FleetObservation[]> UntilFleetAsync(Func<FleetObservation[], bool> ready, CancellationToken token)
         {
-            Observation[] state = [];
+            FleetObservation[] state = [];
             await UntilAsync(() => ready(state = ReadAll()), token);
             return state;
         }
@@ -314,6 +375,4 @@ public sealed class ConstrainedFleetIntegrationTests
         return result;
     }
 
-    readonly record struct Observation(bool Started, int Grants, int Active, int Ready, int ReadyStarts,
-        int Bootstraps, int CompletedSchedules, int SkippedSchedules, bool Pressured, long MemoryLimit, long MemoryInUse);
 }
