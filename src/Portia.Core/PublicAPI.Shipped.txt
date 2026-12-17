@@ -891,3 +891,59 @@ Cntryl.Portia.RepairPlan.PreviewedBy.get -> Cntryl.Portia.ActorAttribution?
 Cntryl.Portia.RepairPlan.PreviewedBy.init -> void
 Cntryl.Portia.OperationalOptions.IncidentEvidenceRetention.get -> System.TimeSpan?
 Cntryl.Portia.OperationalOptions.IncidentEvidenceRetention.set -> void
+Cntryl.Portia.ProcessorExecutionStatus.WorkerAdmission.get -> Cntryl.Portia.ProcessorWorkerAdmissionStatus?
+Cntryl.Portia.ProcessorExecutionStatus.WorkerAdmission.init -> void
+Cntryl.Portia.ProcessorExecutionStatus.Handoff.get -> Cntryl.Portia.ProcessorHandoffStatus?
+Cntryl.Portia.ProcessorExecutionStatus.Handoff.init -> void
+Cntryl.Portia.ProcessorHandoffStatus
+Cntryl.Portia.ProcessorHandoffStatus.<Clone>$() -> Cntryl.Portia.ProcessorHandoffStatus!
+Cntryl.Portia.ProcessorHandoffStatus.Attempts.get -> int
+Cntryl.Portia.ProcessorHandoffStatus.Attempts.init -> void
+Cntryl.Portia.ProcessorHandoffStatus.Deconstruct(out System.DateTimeOffset Since, out int Attempts, out System.DateTimeOffset NextRetryAt, out System.TimeSpan Timeout, out bool IsOverdue) -> void
+Cntryl.Portia.ProcessorHandoffStatus.Equals(Cntryl.Portia.ProcessorHandoffStatus? other) -> bool
+Cntryl.Portia.ProcessorHandoffStatus.IsOverdue.get -> bool
+Cntryl.Portia.ProcessorHandoffStatus.IsOverdue.init -> void
+Cntryl.Portia.ProcessorHandoffStatus.NextRetryAt.get -> System.DateTimeOffset
+Cntryl.Portia.ProcessorHandoffStatus.NextRetryAt.init -> void
+Cntryl.Portia.ProcessorHandoffStatus.ProcessorHandoffStatus(System.DateTimeOffset Since, int Attempts, System.DateTimeOffset NextRetryAt, System.TimeSpan Timeout, bool IsOverdue) -> void
+Cntryl.Portia.ProcessorHandoffStatus.Since.get -> System.DateTimeOffset
+Cntryl.Portia.ProcessorHandoffStatus.Since.init -> void
+Cntryl.Portia.ProcessorHandoffStatus.Timeout.get -> System.TimeSpan
+Cntryl.Portia.ProcessorHandoffStatus.Timeout.init -> void
+Cntryl.Portia.ProcessorScheduleStatus
+Cntryl.Portia.ProcessorScheduleStatus.<Clone>$() -> Cntryl.Portia.ProcessorScheduleStatus!
+Cntryl.Portia.ProcessorScheduleStatus.CompletedFirings.init -> void
+Cntryl.Portia.ProcessorScheduleStatus.ProcessorScheduleStatus(long CompletedFirings, long SkippedFirings, long LostFirings, System.DateTimeOffset? LastSuccessAt, System.DateTimeOffset? ObservedAt) -> void
+Cntryl.Portia.ProcessorScheduleStatus.CompletedFirings.get -> long
+Cntryl.Portia.ProcessorScheduleStatus.Deconstruct(out long CompletedFirings, out long SkippedFirings, out long LostFirings, out System.DateTimeOffset? LastSuccessAt, out System.DateTimeOffset? ObservedAt) -> void
+Cntryl.Portia.ProcessorScheduleStatus.Equals(Cntryl.Portia.ProcessorScheduleStatus? other) -> bool
+Cntryl.Portia.ProcessorScheduleStatus.LastSuccessAt.get -> System.DateTimeOffset?
+Cntryl.Portia.ProcessorScheduleStatus.LastSuccessAt.init -> void
+Cntryl.Portia.ProcessorScheduleStatus.LostFirings.get -> long
+Cntryl.Portia.ProcessorScheduleStatus.LostFirings.init -> void
+Cntryl.Portia.ProcessorScheduleStatus.ObservedAt.get -> System.DateTimeOffset?
+Cntryl.Portia.ProcessorScheduleStatus.ObservedAt.init -> void
+Cntryl.Portia.ProcessorScheduleStatus.WorkerObservationId.get -> System.Guid
+Cntryl.Portia.ProcessorScheduleStatus.WorkerObservationId.init -> void
+Cntryl.Portia.ProcessorScheduleStatus.SkippedFirings.get -> long
+Cntryl.Portia.ProcessorScheduleStatus.SkippedFirings.init -> void
+Cntryl.Portia.ProcessorStatus.Schedule.get -> Cntryl.Portia.ProcessorScheduleStatus?
+Cntryl.Portia.ProcessorStatus.Schedule.init -> void
+override Cntryl.Portia.ProcessorScheduleStatus.Equals(object? obj) -> bool
+override Cntryl.Portia.ProcessorScheduleStatus.GetHashCode() -> int
+override Cntryl.Portia.ProcessorScheduleStatus.ToString() -> string!
+static Cntryl.Portia.ProcessorScheduleStatus.operator !=(Cntryl.Portia.ProcessorScheduleStatus? left, Cntryl.Portia.ProcessorScheduleStatus? right) -> bool
+static Cntryl.Portia.ProcessorScheduleStatus.operator ==(Cntryl.Portia.ProcessorScheduleStatus? left, Cntryl.Portia.ProcessorScheduleStatus? right) -> bool
+override Cntryl.Portia.ProcessorHandoffStatus.Equals(object? obj) -> bool
+override Cntryl.Portia.ProcessorHandoffStatus.GetHashCode() -> int
+override Cntryl.Portia.ProcessorHandoffStatus.ToString() -> string!
+static Cntryl.Portia.ProcessorHandoffStatus.operator !=(Cntryl.Portia.ProcessorHandoffStatus? left, Cntryl.Portia.ProcessorHandoffStatus? right) -> bool
+static Cntryl.Portia.ProcessorHandoffStatus.operator ==(Cntryl.Portia.ProcessorHandoffStatus? left, Cntryl.Portia.ProcessorHandoffStatus? right) -> bool
+Cntryl.Portia.ProcessorWorkerAdmissionStatus
+Cntryl.Portia.ProcessorWorkerAdmissionStatus.ProcessorWorkerAdmissionStatus(int target, int maximum, int inFlight, int queued, System.DateTimeOffset adjustedAt, string! reason) -> void
+Cntryl.Portia.ProcessorWorkerAdmissionStatus.Target.get -> int
+Cntryl.Portia.ProcessorWorkerAdmissionStatus.Maximum.get -> int
+Cntryl.Portia.ProcessorWorkerAdmissionStatus.InFlight.get -> int
+Cntryl.Portia.ProcessorWorkerAdmissionStatus.Queued.get -> int
+Cntryl.Portia.ProcessorWorkerAdmissionStatus.AdjustedAt.get -> System.DateTimeOffset
+Cntryl.Portia.ProcessorWorkerAdmissionStatus.Reason.get -> string!

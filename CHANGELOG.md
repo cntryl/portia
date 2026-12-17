@@ -6,6 +6,20 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+## 0.24.8
+
+- Adapt workload admission to host CPU and memory pressure. Processor status now reports admission,
+  bootstrap, handoff, and schedule progress so operators can distinguish pending work from a failed
+  worker. Yield between consecutive synchronous catch-up passes so other workloads can start.
+- Settle Fitz membership before placement and voluntary transfers. Preserve grants during short
+  pauses within the lease term; after confirmed session loss, cancel the old callback and resume
+  only after a fresh grant. Cap ownership-acquisition retry delays at five seconds.
+- Keep Fitz's `FITZ_KV_IDLE_TRANSACTION_TTL_SECS` below Portia's `PartitionStopTimeout`. The updated
+  Fitz server default is 20 seconds; deployments with earlier Fitz builds should set it explicitly
+  to `20`.
+- Qualify constrained fleets at 3, 6, and 9 workers, including grant stability under load and
+  recovery after worker loss.
+
 ## 0.24.7
 
 - Enable `OperationalOptions.RequireDifferentRepairApprover` to require a second actor to approve

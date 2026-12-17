@@ -172,3 +172,9 @@ Cntryl.Portia.IFitzClientAccessor
 Cntryl.Portia.IFitzClientAccessor.Client.get -> Cntryl.Fitz.IFitzClient!
 Cntryl.Portia.FleetRunOptions.ShareAdmissionHints.get -> bool
 Cntryl.Portia.FleetRunOptions.ShareAdmissionHints.init -> void
+Cntryl.Portia.FleetRunOptions.MembershipSettleIntervals.get -> int
+Cntryl.Portia.FleetRunOptions.MembershipSettleIntervals.init -> void
+Cntryl.Portia.FleetRunOptions.TakeoverGraceIntervals.get -> int
+Cntryl.Portia.FleetRunOptions.TakeoverGraceIntervals.init -> void
+Cntryl.Portia.FleetRunOptions.MaxVoluntaryReleasesPerReconciliation.get -> int
+Cntryl.Portia.FleetRunOptions.MaxVoluntaryReleasesPerReconciliation.init -> void
