@@ -90,9 +90,10 @@ cleanup until it completes or reaches `PartitionStopTimeout`. An actual loss of 
 work immediately. Worker shutdown also gives the membership lease the same bounded drain period,
 so it can stay renewable while partitions stop and the membership observer closes.
 
-Readiness records the first successful catch-up after the configured notification transport
-has attached, or after the first catch-up in polling mode. It lasts for the ownership callback.
-Status and readiness summarize observed progress and never authorize processing or durable completion.
+The `portia.workload.ready` metric records the first successful catch-up after the configured
+notification transport has attached, or after the first catch-up in polling mode. The metric
+remains recorded for the ownership callback. The [replica readiness probe](application-setup.md#worker-fleet-readiness)
+reports local admission conditions. Checkpoint and journal evidence govern durable progress.
 
 ## Acceptance checks
 

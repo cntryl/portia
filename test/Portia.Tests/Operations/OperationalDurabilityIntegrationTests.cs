@@ -59,20 +59,7 @@ public sealed class OperationalDurabilityIntegrationTests : IAsyncLifetime
     {
         // Arrange
         await using (var client = await ConnectAsync())
-        {
-            var events = Events(client);
-            var aggregate = Uuid.CreateVersion4();
-            DomainEvent[] source = [new ValueChanged(1), new ValueChanged(2)];
-
-            for (var i = 0; i < source.Length; i++)
-            {
-                source[i].AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), aggregate, (ulong)i + 1,
-                    DateTimeOffset.UtcNow));
-            }
-
-            await events.AppendAsync(new EventStreamAddress("portia-durability", "source", aggregate.ToString()), 0,
-                source, TestContext.Current.CancellationToken);
-        }
+            await AppendSourceAsync(Events(client), TestContext.Current.CancellationToken);
 
         var failed = await StartWorkerAsync("blocked");
         Guid failedAttempt;
@@ -137,6 +124,66 @@ public sealed class OperationalDurabilityIntegrationTests : IAsyncLifetime
             Assert.Empty(await api.ListIssuesAsync(TestOperationalAuthorizer.AdministratorActor(),
                 OperationalScope.Global, TestContext.Current.CancellationToken));
         }
+    }
+
+    /// <summary>A new owner replays an interrupted ordinary attempt using its original sources and effect identities.</summary>
+    [Fact]
+    public async Task ShouldReplayWithoutRepairGivenAnUncleanStopDuringAnOrdinaryAttempt()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await ConnectAsync();
+        var events = Events(client);
+        var journal = new FitzOperationalStore(client.Kv, Route);
+        await AppendSourceAsync(events, ct);
+        var owner = await StartWorkerAsync("interrupt");
+        var before = await journal.ReadAsync(Target, ct);
+        var checkpointBefore = await journal.LoadAsync(Target.Identity, ct);
+        var effectsBefore = await ReadAsync(events, "effects");
+
+        // Act
+        owner.Kill(entireProcessTree: true);
+        await owner.WaitForExitAsync(ct);
+        _ = await StartWorkerAsync("recover");
+        var after = await journal.ReadAsync(Target, ct);
+        var checkpointAfter = await journal.LoadAsync(Target.Identity, ct);
+        var sources = await ReadAsync(events, "source");
+        var effectsAfter = await ReadAsync(events, "effects");
+
+        // Assert
+        Assert.NotEqual(0, owner.ExitCode);
+        var original = Assert.IsType<OperationalProcessorState>(before);
+        Assert.Null(original.Block);
+        var started = Assert.Single(original.Attempts);
+        Assert.Equal(OperationalAttemptOutcomes.Running, started.Outcome);
+        Assert.Equal(ProjectionCheckpoint.Start, checkpointBefore);
+        var effect = Assert.Single(effectsBefore);
+
+        var recovered = Assert.IsType<OperationalProcessorState>(after);
+        Assert.NotEqual(original.OwnerSession, recovered.OwnerSession);
+        Assert.Null(recovered.Block);
+        Assert.Empty(recovered.Repairs);
+        Assert.Equal(2, recovered.Attempts.Count);
+        Assert.Equal(OperationalAttemptOutcomes.Interrupted, recovered.Attempts.Single(attempt => attempt.Id == started.Id).Outcome);
+        var committed = Assert.Single(recovered.Attempts, attempt => attempt.Outcome == OperationalAttemptOutcomes.Committed);
+        Assert.Equal(started.Sources, committed.Sources);
+        Assert.Equal(sources[^1].NextCursor, checkpointAfter.Cursor);
+        Assert.Equal([1, 2], effectsAfter.Select(record => ((ValueChanged)record.Event).Value));
+        Assert.Equal(effect.Event.Metadata.EventId, effectsAfter[0].Event.Metadata.EventId);
+    }
+
+    static async Task AppendSourceAsync(FitzEventStore events, CancellationToken ct)
+    {
+        var aggregate = Uuid.CreateVersion4();
+        DomainEvent[] source = [new ValueChanged(1), new ValueChanged(2)];
+
+        for (var i = 0; i < source.Length; i++)
+        {
+            source[i].AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), aggregate, (ulong)i + 1,
+                DateTimeOffset.UtcNow));
+        }
+
+        await events.AppendAsync(new EventStreamAddress("portia-durability", "source", aggregate.ToString()), 0, source, ct);
     }
 
     async Task<Process> StartWorkerAsync(string mode, Guid? previousOwner = null)

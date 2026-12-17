@@ -87,6 +87,10 @@ static partial class Program
 
             await Task.Delay(Timeout.InfiniteTimeSpan);
         }
+        else if (mode == "interrupt")
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan);
+        }
         else if (mode == "recover")
         {
             await UntilAsync(async () =>
@@ -162,7 +166,7 @@ static partial class Program
                 await events.AppendAsync(stream, 0, [effect], ct);
             }
 
-            if (control.Mode == "crash" && context.Trigger.Value == 1)
+            if (control.Mode is "crash" or "interrupt" && context.Trigger.Value == 1)
             {
                 await File.WriteAllTextAsync(control.Signal!, "effect observed; checkpoint uncommitted", ct);
                 await Task.Delay(Timeout.InfiniteTimeSpan, ct);

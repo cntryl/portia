@@ -155,6 +155,31 @@ preserves the old checkpoint and original replay sources. A native projector com
 authoritative. If ownership or the compact block cannot fit, the worker reports a Fitz configuration
 error and stops processing that workload until restarted.
 
+### Recovery after a worker exits
+
+The replacement needs a fresh shard grant and journal ownership before it can commit. A failed
+processor pass ordinarily keeps its shard assigned while the worker retries or awaits repair. On
+worker exit, Fitz releases or expires the previous lease. Recovery time depends on lease loss
+detection, fleet settling and reconciliation, any previous journal lock, admission, and any
+persisted retry delay. `PartitionStopTimeout` bounds the revoked callback's time to stop. Checkpoint
+catch-up also depends on the backlog and provider availability.
+
+| Durable evidence at interruption | Behavior on the replacement |
+| --- | --- |
+| No durable attempt start for an ordinary pass | Load the authoritative checkpoint and read the next unprocessed events. |
+| A running attempt at the current checkpoint | Record the attempt as interrupted and replay its original source set. Reactor replay can repeat an external effect. Use the same effect identity and reconcile with the participant that can confirm it. |
+| Native projector data and checkpoint committed before journal confirmation | Resume from the native checkpoint. Preserve uncertain historical confirmation as indeterminate. |
+| Reactor completion acknowledged or recoverable from its durable receipt | Use the atomically committed checkpoint and receipt to resume after the completed batch. |
+| A retryable failure with budget remaining | Keep its recorded failure count and observe its retry eligibility. Resume automatically once eligible and dependencies are available. |
+| A terminal block, exhausted attempts, or a claimed repair interrupted before its durable attempt start | Keep the block and use the operator preview, approval, and execution flow. A repair interrupted after its durable start can replay its recorded sources. |
+| Recorded replay sources are unavailable or no longer match | Stop before invoking handlers. Restore the source evidence or use the approved repair flow to decide how to resume. |
+
+Verify recovery by comparing the affected workload's committed checkpoint with its source target,
+checking for a current block or retry, and confirming a new owner session where ownership moved.
+`GetProcessorStatus` exposes these observations. A ready replica may still have recovering or
+blocked processors. For a cross-aggregate workflow, verify the participants' authoritative outcomes
+and the application's recorded resolution separately.
+
 ## Block notifications and safe failure detail
 
 Register one scoped `IOperationalBlockObserver` and opt in to each exact scope. The following

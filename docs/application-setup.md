@@ -284,6 +284,26 @@ dependencies and runs ordinary `AddReadinessCheck()` registrations. An ordinary 
 can wait for a committed bootstrap outcome or projection without blocking the worker that produces
 it. Tenant-specific conditions belong in the affected operation's guard or authorizer.
 
+### Worker fleet readiness
+
+The readiness probe reports whether a replica can participate in work. It evaluates local host
+lifecycle, required dependencies, assigned bootstraps, and application readiness checks.
+
+| Observed state | Built-in readiness |
+| --- | --- |
+| Host is starting or draining | Unhealthy. A stopped process gives no probe response. |
+| A required dependency is unhealthy or an assigned bootstrap is pending or failed | Unhealthy. The worker can still run the work needed to recover. |
+| Local checks pass while the worker joins, owns no shards, or hands off shards during rebalance | Healthy. Membership settling, shard grants, and partition handoffs have their own lifecycle. |
+| Local checks pass while a processor catches up, retries, or has a durable block | Healthy. Inspect checkpoint progress and processor status for that workload. |
+
+Fleet capacity is a separate observation. Compare the expected shard set with the live lease
+inventory, then verify relevant processor checkpoints are advancing or caught up. Admission
+pressure and overdue handoffs are visible in `portia_worker_runtime` health data. The
+`portia.workload.ready` metric records a processor's first catch-up in each ownership callback.
+Any application that needs a specific committed outcome before serving traffic can register a
+readiness check for that outcome. Keep a ready replica eligible for orchestration and use fleet
+coverage and checkpoint progress to decide whether a rollout has converged.
+
 ## Worker deployment
 
 Queue redelivery remains broker-owned below `QueueRunnerOptions.TerminalAttempt`, or indefinitely
