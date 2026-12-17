@@ -33,6 +33,7 @@ public sealed class ApplicationFleetTests
         HealthReport joining;
         HealthReport draining;
         HealthReport surviving;
+
         try
         {
             await using (var heldShard = await observer.Lease.AcquireAsync($"lease://{realm}/members-shards/0",
