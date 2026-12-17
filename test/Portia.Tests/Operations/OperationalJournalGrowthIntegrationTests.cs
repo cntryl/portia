@@ -144,7 +144,7 @@ public sealed partial class OperationalJournalGrowthIntegrationTests(FitzBrokerF
         {
             var refusal = await Record.ExceptionAsync(() => store.CompareExchangeAsync(State(missing), 0, Guid.Empty, ct)
                 .AsTask());
-            Assert.IsType<ProjectionConcurrencyException>(refusal);
+            Assert.IsType<OperationalJournalWorkloadLockException>(refusal);
         }
 
         // Act

@@ -3,6 +3,136 @@ namespace Cntryl.Portia;
 /// <summary>Worker admission reserves each required dependency together.</summary>
 public sealed class WorkerAdmissionTests
 {
+    /// <summary>A small host's derived ceiling also bounds its dependency budgets.</summary>
+    [Fact]
+    public async Task ShouldDeriveTheWorkerCeilingGivenAConstrainedHost()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IWorkerHostPressureSampler>(new RuntimeWorkerHostPressureSampler(
+            static () => (512L * 1024 * 1024, 225L * 1024 * 1024)));
+        await using var provider = services.BuildServiceProvider();
+
+        // Act
+        var admission = WorkerAdmission.Create(provider);
+        var budget = admission.Observe([WorkerAdmission.Projections]).Single();
+
+        // Assert
+        Assert.Equal(2, admission.Maximum);
+        Assert.Equal(2, admission.ObserveWorker().Target);
+        Assert.Equal(2, budget.Maximum);
+    }
+
+    /// <summary>Current container usage is visible between garbage collections.</summary>
+    [Fact]
+    public void ShouldReportMemoryPressureGivenLowContainerHeadroom()
+    {
+        // Arrange
+        const long megabyte = 1024 * 1024;
+        var sampler = new RuntimeWorkerHostPressureSampler(static () => (512 * megabyte, 455 * megabyte));
+
+        // Act
+        var sample = sampler.Sample();
+
+        // Assert
+        Assert.Equal(512 * megabyte, sample.MemoryLimitBytes);
+        Assert.Equal(57 * megabyte, sample.AvailableMemoryBytes);
+        Assert.True(sample.MemoryPressure);
+    }
+
+    /// <summary>A worker at its minimum still sheds schedule firings during sustained pressure.</summary>
+    [Fact]
+    public void ShouldSkipScheduleGivenSustainedHostPressureAndAnIdleWorker()
+    {
+        // Arrange
+        var gate = new WorkerAdmission(1, new ManualTestClock());
+        IScheduledRequestAdmission schedules = gate;
+        var pressure = new WorkerHostPressureSample(1, 50, 512, true, false);
+        gate.ObserveHostPressure(pressure);
+        gate.ObserveHostPressure(pressure);
+
+        // Act
+        using var permit = schedules.TryEnterSchedule();
+        var observation = gate.ObserveWorker();
+
+        // Assert
+        Assert.Null(permit);
+        Assert.Equal("host_memory", observation.Reason);
+    }
+
+    /// <summary>Host pressure reduces admission without cancelling passes already running.</summary>
+    [Fact]
+    public async Task ShouldDrainAtReducedTargetGivenSustainedHostPressure()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var gate = new WorkerAdmission(8, clock);
+        var ct = TestContext.Current.CancellationToken;
+        var active = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => gate.EnterAsync([], false, ct)));
+        var queued = gate.EnterAsync([], false, ct);
+        var pressure = new WorkerHostPressureSample(2, 64, 512, true, false);
+
+        // Act
+        gate.ObserveHostPressure(pressure);
+        gate.ObserveHostPressure(pressure);
+        var pressured = gate.ObserveWorker();
+        var admittedBeforeDrain = queued.IsCompleted;
+
+        // Assert
+        Assert.Equal(4, pressured.Target);
+        Assert.Equal(8, pressured.InFlight);
+        Assert.False(admittedBeforeDrain);
+
+        foreach (var permit in active)
+            permit.Dispose();
+
+        (await queued.WaitAsync(TimeSpan.FromSeconds(2), ct)).Dispose();
+    }
+
+    /// <summary>Healthy observations restore one worker slot per recovery interval.</summary>
+    [Fact]
+    public void ShouldRecoverOneSlotPerIntervalGivenHealthyHostSamples()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var gate = new WorkerAdmission(8, clock);
+        var pressure = new WorkerHostPressureSample(2, 64, 512, true, true);
+        gate.ObserveHostPressure(pressure);
+        gate.ObserveHostPressure(pressure);
+        var healthy = new WorkerHostPressureSample(2, 400, 512, false, false);
+
+        // Act
+        clock.Advance(TimeSpan.FromSeconds(1));
+        gate.ObserveHostPressure(healthy);
+        var firstRecovery = gate.ObserveWorker().Target;
+        clock.Advance(TimeSpan.FromSeconds(1));
+        gate.ObserveHostPressure(healthy);
+        var secondRecovery = gate.ObserveWorker().Target;
+
+        // Assert
+        Assert.Equal(5, firstRecovery);
+        Assert.Equal(6, secondRecovery);
+    }
+
+    /// <summary>Fresh pass limits scale with reduced host admission and never reach zero.</summary>
+    [Fact]
+    public void ShouldReduceFreshPassLimitsGivenHostPressure()
+    {
+        // Arrange
+        var gate = new WorkerAdmission(8, new ManualTestClock());
+        var pressure = new WorkerHostPressureSample(2, 64, 512, true, false);
+        var processing = new ProjectionRunOptions { MaxBatchSize = 3, MaxEventsPerPass = 5 };
+        gate.ObserveHostPressure(pressure);
+        gate.ObserveHostPressure(pressure);
+
+        // Act
+        var reduced = gate.LimitProcessing(processing);
+
+        // Assert
+        Assert.Equal(1, reduced.MaxBatchSize);
+        Assert.Equal(2, reduced.MaxEventsPerPass);
+    }
+
     /// <summary>A saturated communications provider cannot hold a storage permit while queued.</summary>
     [Fact]
     public async Task ShouldSkipBlockedDependencyGivenIndependentDemand()

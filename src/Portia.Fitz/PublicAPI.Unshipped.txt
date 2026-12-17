@@ -1,4 +1,10 @@
 #nullable enable
+Cntryl.Portia.FleetRunOptions.MembershipSettleIntervals.get -> int
+Cntryl.Portia.FleetRunOptions.MembershipSettleIntervals.init -> void
+Cntryl.Portia.FleetRunOptions.TakeoverGraceIntervals.get -> int
+Cntryl.Portia.FleetRunOptions.TakeoverGraceIntervals.init -> void
+Cntryl.Portia.FleetRunOptions.MaxVoluntaryReleasesPerReconciliation.get -> int
+Cntryl.Portia.FleetRunOptions.MaxVoluntaryReleasesPerReconciliation.init -> void
 *REMOVED*Cntryl.Portia.PortiaFitzApplicationExtensions
 *REMOVED*static Cntryl.Portia.PortiaFitzApplicationExtensions.AddFitz(this Cntryl.Portia.PortiaBuilder! application, Cntryl.Fitz.ClientConfig! configuration) -> Cntryl.Portia.PortiaBuilder!
 *REMOVED*static Cntryl.Portia.PortiaFitzApplicationExtensions.AddFitz(this Cntryl.Portia.PortiaBuilder! application, Cntryl.Fitz.ClientConfig! configuration, System.Action<Cntryl.Portia.PortiaFitzBuilder!>! configure) -> Cntryl.Portia.PortiaBuilder!

@@ -11,7 +11,9 @@ public sealed class FleetRedistributionTests
     {
         MembershipSelector = "lease://fleet/members/*",
         WorkerId = "a",
-        ReconciliationInterval = TimeSpan.FromMilliseconds(10)
+        ReconciliationInterval = TimeSpan.FromMilliseconds(10),
+        MembershipSettleIntervals = 0,
+        TakeoverGraceIntervals = 0
     };
 
     [Fact]

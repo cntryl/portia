@@ -10,6 +10,8 @@ sealed record FitzWorkerHost(
     IRequestDeserializer Serializer,
     RequestTransportCatalog Catalog,
     TimeProvider Clock,
+    WorkerAdmission? Admission,
+    ScheduleRuntimeStatusRegistry? ScheduleStatus,
     ILogger<FitzRequestQueueConsumer>? QueueLogger,
     ILogger<FitzNoticeRequestConsumer>? NoticeLogger,
     ILogger<FitzScheduledRequestConsumer>? ScheduleLogger,

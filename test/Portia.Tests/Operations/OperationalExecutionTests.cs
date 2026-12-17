@@ -391,6 +391,151 @@ public sealed partial class OperationalExecutionTests
         Assert.Null(observed);
     }
 
+    /// <summary>Ownership contention backs off with jitter and grows to a capped delay.</summary>
+    [Fact]
+    public async Task ShouldBackOffWithJitterGivenOwnershipAcquisitionContention()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var store = new ContendedOperationalStore(3);
+        var observations = new List<OperationalJournalWait?>();
+        var session = new OperationalSession(store, new OperationalOptions(), new EmptyApplicationTopology(), clock,
+            observations.Add);
+        var acquire = session.AcquireAsync(Target, "reactor", Settings, ProjectionCheckpoint.Start,
+            TestContext.Current.CancellationToken).AsTask();
+        var delays = new List<TimeSpan>();
+
+        // Act
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var delay = await clock.WaitForDelayAsync(TestContext.Current.CancellationToken);
+            delays.Add(delay);
+            clock.Advance(delay);
+        }
+
+        await acquire.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.InRange(delays[0], TimeSpan.FromMilliseconds(500), TimeSpan.FromTicks(TimeSpan.TicksPerSecond - 1));
+        Assert.InRange(delays[1], TimeSpan.FromSeconds(1), TimeSpan.FromTicks(TimeSpan.FromSeconds(2).Ticks - 1));
+        Assert.InRange(delays[2], TimeSpan.FromSeconds(2), TimeSpan.FromTicks(TimeSpan.FromSeconds(4).Ticks - 1));
+        var waits = observations.OfType<OperationalJournalWait>().ToArray();
+        Assert.All(waits, wait => Assert.Equal("ownership-acquisition", wait.Transition));
+        Assert.All(waits, wait => Assert.Equal("stale-revision", wait.Reason));
+        Assert.Null(observations[^1]);
+    }
+
+    /// <summary>A fatal journal failure escapes acquisition without entering the transient retry loop.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldPropagateFatalFailureGivenJournalAcquisition(bool wrapped)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        var fatal = new SyntheticOutOfMemoryException("synthetic fatal journal failure");
+        Exception injected = wrapped ? new ProjectionConcurrencyException("journal failure", fatal) : fatal;
+        var exchanges = 0;
+        var waits = new List<OperationalJournalWait?>();
+        var journal = new MemoryOperationalStore
+        {
+            BeforeExchange = () =>
+            {
+                exchanges++;
+
+                if (exchanges == 1)
+                    throw injected;
+
+                return ValueTask.CompletedTask;
+            }
+        };
+        var session = new OperationalSession(journal, new OperationalOptions(), new EmptyApplicationTopology(), clock,
+            waits.Add);
+
+        // Act
+        var error = await Record.ExceptionAsync(async () =>
+        {
+            var acquisition = session.AcquireAsync(Target, ProcessorKinds.Reactor, Settings, ProjectionCheckpoint.Start,
+                ct).AsTask();
+
+            if (!acquisition.IsCompleted)
+                clock.Advance(await clock.WaitForDelayAsync(ct));
+
+            await acquisition;
+        });
+
+        // Assert
+        Assert.Same(injected, error);
+        Assert.Equal(1, exchanges);
+        Assert.Empty(waits);
+        Assert.Null(await journal.ReadAsync(Target, ct));
+    }
+
+    /// <summary>Fatal exceptions stay terminal when processor layers wrap them.</summary>
+    [Theory]
+    [InlineData("memory")]
+    [InlineData("stack")]
+    [InlineData("program")]
+    [InlineData("access")]
+    public void ShouldClassifyWrappedFatalFailureAsPermanentGivenProcessorFailure(string kind)
+    {
+        // Arrange
+#pragma warning disable CA2201 // Synthetic fatal exceptions exercise classification without runtime exhaustion.
+        Exception fatal = kind switch
+        {
+            "memory" => new SyntheticOutOfMemoryException("synthetic memory failure"),
+            "stack" => new InsufficientExecutionStackException(),
+            "program" => new InvalidProgramException(),
+            "access" => new SyntheticAccessViolationException(),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+#pragma warning restore CA2201
+        var wrapped = new InvalidOperationException("processor wrapper", fatal);
+        var failure = new ProcessorFailureException(Target.Identity, ProjectionCheckpoint.Start,
+            ProcessorFailureStage.Reading, innerException: wrapped);
+
+        // Act
+        var isTransient = failure.IsTransient;
+
+        // Assert
+        Assert.False(isTransient);
+    }
+
+    /// <summary>Recognized Fitz pressure is retried after the failed transaction releases its resource.</summary>
+    [Theory]
+    [InlineData("busy")]
+    [InlineData("backend")]
+    [InlineData("connection")]
+    [InlineData("request-timeout")]
+    public async Task ShouldRetryTransientFitzFailureGivenJournalAcquisition(string kind)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var waits = new List<OperationalJournalWait?>();
+        var transient = FitzTransientFailure(kind);
+        var writes = 0;
+        var client = new FakeKvClient
+        {
+            RefuseWrite = (_, _, _) => ++writes == 1 ? transient : null
+        };
+        var store = new FitzOperationalStore(client, "kv://test/operations/progress");
+        var session = new OperationalSession(store,
+            new OperationalOptions { JournalRetryDelay = TimeSpan.FromMilliseconds(1) },
+            new EmptyApplicationTopology(), TimeProvider.System, waits.Add);
+
+        // Act
+        await session.AcquireAsync(Target, ProcessorKinds.Reactor, Settings, ProjectionCheckpoint.Start, ct);
+
+        // Assert
+        Assert.True(writes > 0);
+        Assert.Equal(2, waits.Count);
+        Assert.Equal(transient.GetType().Name, waits[0]?.Reason);
+        Assert.Null(waits[1]);
+        Assert.NotNull(await store.ReadAsync(Target, ct));
+        Assert.Empty(client.WriteLocks);
+    }
+
     /// <summary>Detached work from an earlier unit cannot appear as a child of the next attempt.</summary>
     [Fact]
     public async Task ShouldKeepTraceEvidenceOutOfNextAttemptGivenDetachedTrace()
@@ -437,6 +582,17 @@ public sealed partial class OperationalExecutionTests
         new OperationalOptions(),
         new EmptyApplicationTopology(), new TestOperationalAuthorizer(), null);
 
+    static Exception FitzTransientFailure(string kind) => kind switch
+    {
+        "busy" => new KvException("KV is busy", "KV_BUSY", domainCode: FitzErrorCodes.KvBusy),
+        "backend" => new KvException("KV backend unavailable", "KV_BACKEND",
+            domainCode: FitzErrorCodes.KvBackendError),
+        "connection" => new ConnectionException("connection lost"),
+        "request-timeout" => new RpcException("request timed out", "RPC_TIMEOUT", status: null,
+            domainCode: FitzErrorCodes.RpcTimeout),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+
     static async Task<OperationalSession> SessionAsync(IOperationalStore store)
     {
         var session = new OperationalSession(store,
@@ -482,6 +638,10 @@ public sealed partial class OperationalExecutionTests
         internal Action? Before { get; init; }
         internal Func<IReactorContext<ValueChanged>, Task>? During { get; init; }
     }
+
+    sealed class SyntheticOutOfMemoryException(string message) : OutOfMemoryException(message);
+
+    sealed class SyntheticAccessViolationException() : AccessViolationException();
 
     // A batch reactor: one durable attempt covers every event in the committed batch.
     internal sealed class EffectReactor(Effects effects) : IBatchReactorHandler<ValueChanged>
@@ -534,6 +694,49 @@ public sealed partial class OperationalExecutionTests
                 expectedCheckpoint, nextCheckpoint, ct);
             Commits++;
             throw new IOException(result ? "acknowledgement lost" : "unexpected conflict");
+        }
+    }
+
+    sealed class ContendedOperationalStore(int refusals) : IOperationalStore
+    {
+        int _refusals = refusals;
+        OperationalProcessorState? _state;
+
+        public ValueTask<OperationalProcessorState?> ReadAsync(OperationalTarget target, CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(_state);
+        }
+
+        public ValueTask<IReadOnlyList<OperationalProcessorState>> ListAsync(
+            OperationalScope scope,
+            CancellationToken ct = default
+        )
+        {
+            ct.ThrowIfCancellationRequested();
+            IReadOnlyList<OperationalProcessorState> result = _state is { Target.Scope: var ownerScope } && ownerScope == scope
+                ? [_state]
+                : [];
+            return ValueTask.FromResult(result);
+        }
+
+        public ValueTask<bool> CompareExchangeAsync(
+            OperationalProcessorState replacement,
+            long expectedRevision,
+            Guid expectedOwner,
+            CancellationToken ct = default
+        )
+        {
+            ct.ThrowIfCancellationRequested();
+
+            if (_refusals > 0)
+            {
+                _refusals--;
+                return ValueTask.FromResult(false);
+            }
+
+            _state = replacement;
+            return ValueTask.FromResult(true);
         }
     }
 }

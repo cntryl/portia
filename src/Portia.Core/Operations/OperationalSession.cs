@@ -721,33 +721,35 @@ sealed class OperationalSession(
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
-                var reason = "contention";
+                string reason;
 
                 try
                 {
                     if (await operation().ConfigureAwait(false))
                         return;
+
+                    reason = "stale-revision";
                 }
-                catch (ProjectionConcurrencyException ex) when (!ct.IsCancellationRequested &&
-                                                               ex is not OperationalCheckpointConflictException)
+                catch (Exception ex) when (!ct.IsCancellationRequested && OperationalJournalRetry.IsRetryable(ex))
                 {
-                    // A competing journal transaction can prevent acquiring the write transaction.
-                }
-                catch (Exception ex) when (!ct.IsCancellationRequested && ex is not (OperationalOwnershipException
-                                               or OperationalCheckpointConflictException or OperationCanceledException
-                                               or ArgumentException or InvalidOperationException
-                                               or UnauthorizedAccessException or InvalidDataException))
-                {
-                    reason = ex.GetType().Name;
+                    reason = ex switch
+                    {
+                        OperationalJournalIndexConflictException => "index-conflict",
+                        OperationalJournalWorkloadLockException => "workload-lock-conflict",
+                        ProjectionConcurrencyException => "projection-contention",
+                        OperationalJournalTransientException { InnerException: { } cause } => cause.GetType().Name,
+                        _ => ex.GetType().Name
+                    };
                 }
 
 
                 var now = clock.GetUtcNow();
                 var failures = wait?.Failures ?? 0;
+                var delay = JournalRetryDelay(transition, reason, failures);
                 wait = new OperationalJournalWait(transition, reason, wait?.Since ?? now,
-                    now + options.JournalRetryDelay, failures == int.MaxValue ? failures : failures + 1);
+                    now + delay, failures == int.MaxValue ? failures : failures + 1);
                 observeWait?.Invoke(wait);
-                await Task.Delay(options.JournalRetryDelay, clock, ct).ConfigureAwait(false);
+                await Task.Delay(delay, clock, ct).ConfigureAwait(false);
             }
         }
         finally
@@ -755,6 +757,26 @@ sealed class OperationalSession(
             if (wait is not null)
                 observeWait?.Invoke(null);
         }
+    }
+
+    TimeSpan JournalRetryDelay(string transition, string reason, int failures)
+    {
+        if (reason == "index-conflict")
+        {
+            var indexCeiling = Math.Min(TimeSpan.FromMilliseconds(10).Ticks * (1L << Math.Min(failures, 5)),
+                TimeSpan.FromMilliseconds(250).Ticks);
+            return TimeSpan.FromTicks(indexCeiling / 2 + Random.Shared.NextInt64(indexCeiling / 2));
+        }
+
+        if (transition != "ownership-acquisition")
+            return options.JournalRetryDelay;
+
+        var maximum = TimeSpan.FromSeconds(30).Ticks;
+        var initial = Math.Min(options.JournalRetryDelay.Ticks, maximum);
+        var exponent = Math.Min(failures, 62);
+        var ceiling = initial > (maximum >> exponent) ? maximum : initial << exponent;
+        var floor = ceiling / 2;
+        return TimeSpan.FromTicks(Math.Max(1, floor + Random.Shared.NextInt64(Math.Max(1, ceiling - floor))));
     }
 
 }
@@ -765,7 +787,41 @@ sealed record OperationalJournalWait(
     string Reason,
     DateTimeOffset Since,
     DateTimeOffset NextRetryAt,
-    int Failures);
+    int Failures)
+{
+    internal bool IsHandoff => Transition == "ownership-acquisition" &&
+                               Reason is "workload-lock-conflict" or "stale-revision";
+}
+
+static class OperationalJournalRetry
+{
+    internal static bool IsRetryable(Exception exception)
+    {
+        if (FatalFailure.Contains(exception) || exception is InvalidDataException)
+            return false;
+
+        return exception switch
+        {
+            ProjectionConcurrencyException and not OperationalCheckpointConflictException => true,
+            IOException => true,
+            TimeoutException => true,
+            System.Net.Sockets.SocketException => true,
+            System.Data.Common.DbException { IsTransient: true } => true,
+            OperationalJournalTransientException => true,
+            _ => false
+        };
+    }
+}
+
+/// <summary>Marks a provider failure that the provider recognizes as a temporary journal outage.</summary>
+sealed class OperationalJournalTransientException(string message, Exception innerException)
+    : Exception(message, innerException);
+
+sealed class OperationalJournalIndexConflictException(string message, Exception innerException)
+    : ProjectionConcurrencyException(message, innerException);
+
+sealed class OperationalJournalWorkloadLockException(string message, Exception innerException)
+    : ProjectionConcurrencyException(message, innerException);
 
 sealed class OperationalOwnershipException() : InvalidOperationException("Operational workload ownership changed.");
 

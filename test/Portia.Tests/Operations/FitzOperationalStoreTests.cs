@@ -119,6 +119,80 @@ public sealed class FitzOperationalStoreTests
         Assert.DoesNotContain(client.Committed.Keys, key => key.Contains("/d/a/", StringComparison.Ordinal));
     }
 
+    /// <summary>Initial registration serializes writers to the shared scope index on one worker.</summary>
+    [Fact]
+    public async Task ShouldSerializeLocalIndexWritesGivenConcurrentGlobalRegistrations()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var store = new FitzOperationalStore(client, "kv://test/state/progress");
+        var firstPut = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releasePut = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var puts = 0;
+        client.BeforePut = async (_, _, _) =>
+        {
+            if (Interlocked.Increment(ref puts) == 1)
+            {
+                firstPut.SetResult();
+                await releasePut.Task.WaitAsync(ct);
+            }
+        };
+        var targets = Enumerable.Range(0, 16).Select(index => new OperationalTarget($"reactor-{index}",
+            "stream://test/events/*", OperationalScope.Global)).ToArray();
+        var now = DateTimeOffset.UtcNow;
+        var settings = new OperationalProcessingSettings(1, 1, 1, 1, 1);
+        OperationalProcessorState Initial(OperationalTarget target) => new(target, ProcessorKinds.Reactor,
+            Guid.NewGuid(), 1, null, settings, [], null, [], [], [], 0, now);
+
+        // Act
+        var writes = targets.Select(target => store.CompareExchangeAsync(Initial(target), 0, Guid.Empty, ct).AsTask())
+            .ToArray();
+        await firstPut.Task.WaitAsync(TimeSpan.FromSeconds(3), ct);
+        releasePut.SetResult();
+        var failures = await Task.WhenAll(writes.Select(async write => await Record.ExceptionAsync(() => write)));
+
+        // Assert
+        Assert.All(failures, Assert.Null);
+        Assert.Equal(targets.Length, (await store.ListAsync(OperationalScope.Global, ct)).Count);
+        Assert.Empty(client.WriteLocks);
+    }
+
+    /// <summary>Index conflicts, workload locks and stale revisions keep distinct store outcomes.</summary>
+    [Fact]
+    public async Task ShouldPreserveConflictCauseGivenIndexWorkloadAndRevisionRaces()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var conflict = new KvException("resource lock held", "TX_CONFLICT",
+            domainCode: FitzErrorCodes.KvIsolationConflict);
+        var client = new FakeKvClient { BeginFailure = conflict };
+        var store = new FitzOperationalStore(client, "kv://test/state/progress");
+        var target = new OperationalTarget("reactor", "stream://test/events/*", OperationalScope.Global);
+        var owner = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var initial = new OperationalProcessorState(target, ProcessorKinds.Reactor, owner, 1, null,
+            new OperationalProcessingSettings(1, 1, 1, 1, 1), [], null, [], [], [], 0, now);
+
+        // Act
+        var indexConflict = await Record.ExceptionAsync(() => store.CompareExchangeAsync(initial, 0, Guid.Empty, ct).AsTask());
+        client.BeginFailure = null;
+        var inserted = await store.CompareExchangeAsync(initial, 0, Guid.Empty, ct);
+        client.BeginFailure = conflict;
+        var workloadConflict = await Record.ExceptionAsync(() => store.CompareExchangeAsync(
+            initial with { Revision = 2, ConsecutiveFailures = 1 }, 1, owner, ct).AsTask());
+        client.BeginFailure = null;
+        var staleRevision = await store.CompareExchangeAsync(initial, 0, Guid.Empty, ct);
+
+        // Assert
+        Assert.IsType<OperationalJournalIndexConflictException>(indexConflict);
+        Assert.True(inserted);
+        Assert.IsType<OperationalJournalWorkloadLockException>(workloadConflict);
+        Assert.False(staleRevision);
+        Assert.Single(await store.ListAsync(OperationalScope.Global, ct));
+        Assert.Equal(1, (await store.ReadAsync(target, ct))!.Revision);
+    }
+
     /// <summary>An expired incident discards its details without making a processing decision.</summary>
     [Fact]
     public async Task ShouldKeepBlockAndCheckpointGivenExpiredIncidentEvidence()

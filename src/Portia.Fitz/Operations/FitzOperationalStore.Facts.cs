@@ -35,7 +35,16 @@ public sealed partial class FitzOperationalStore
         CancellationToken ct
     )
     {
-        var results = await _client.GetBatchAsync(requests.ToArray(), ct).ConfigureAwait(false);
+        IReadOnlyList<KvGetResult> results;
+
+        try
+        {
+            results = await _client.GetBatchAsync(requests.ToArray(), ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (FitzOperationalTransientFailures.IsRecognized(exception))
+        {
+            throw FitzOperationalTransientFailures.Translate(exception);
+        }
 
         if (results.Count != requests.Length)
             throw new InvalidDataException("Fitz returned an invalid number of results for the operational batch.");
@@ -91,7 +100,7 @@ public sealed partial class FitzOperationalStore
         // snapshot, since a writer may have replaced it between the two calls.
         try
         {
-            await using var tx = await _client.BeginAsync(request.Route, KvMode.ReadOnly, ct).ConfigureAwait(false);
+            await using var tx = await BeginReadAsync(request.Route, ct).ConfigureAwait(false);
             return await ReadStateAsync(tx, target, ct).ConfigureAwait(false);
         }
         catch (Exception exception) when (FitzOperationalFrames.IsSizeRefusal(exception))
@@ -323,6 +332,7 @@ public sealed partial class FitzOperationalStore
 
     async ValueTask AddIndexAsync(OperationalTarget target, CancellationToken ct)
     {
+        using var writeGate = await _indexWrites.EnterAsync(ct).ConfigureAwait(false);
         var key = IndexKey(target.Scope);
         _ = await WriteAsync(IndexRoute(target.Scope), target.Identity, async (tx, frameSize) =>
         {
@@ -344,6 +354,6 @@ public sealed partial class FitzOperationalStore
                 .ConfigureAwait(false);
             await facts.WriteHeadAsync(ReadOnlyMemory<byte>.Empty, checked(count + 1), ct).ConfigureAwait(false);
             return true;
-        }, ct).ConfigureAwait(false);
+        }, ct, sharedIndex: true).ConfigureAwait(false);
     }
 }

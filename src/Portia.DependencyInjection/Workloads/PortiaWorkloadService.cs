@@ -25,7 +25,10 @@ sealed partial class PortiaWorkloadService(
     PortiaWorkerOptions? workerOptions = null,
     IEnumerable<BootstrapRegistration>? bootstrapRegistrations = null,
     IEnumerable<CapacityClassifier>? classifiers = null,
-    IOperationalFailureRedactor? failureRedactor = null) : BackgroundService, IHostedLifecycleService
+    IOperationalFailureRedactor? failureRedactor = null,
+    IWorkerHostPressureSampler? hostPressureSampler = null,
+    WorkerAdmission? workerAdmission = null,
+    IEnumerable<ITransientExceptionClassifier>? transientExceptionClassifiers = null) : BackgroundService, IHostedLifecycleService
 {
     [LoggerMessage(EventId = 2001, Level = LogLevel.Error,
         Message = "Workload {Component} failed during {Stage} on attempt {Attempt}; decision {Decision}, retry delay {Delay}, failure kind {FailureKind}, exception type {ExceptionType}, provider code {ProviderCode}")]
@@ -36,12 +39,20 @@ sealed partial class PortiaWorkloadService(
         Message = "Workload {Component} stopped because the operational journal cannot fit its required control state. Check the Fitz client and broker frame limits")]
     static partial void LogJournalConfigurationFailure(ILogger logger, string component, Exception exception);
 
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "Worker host pressure sampling failed; admission remains at its current target")]
+    static partial void LogPressureSamplingFailure(ILogger logger, Exception exception);
+
     static readonly Action<ILogger, string, string, string, string, DateTimeOffset, Exception?> LogJournalWait =
         LoggerMessage.Define<string, string, string, string, DateTimeOffset>(LogLevel.Warning, new EventId(2002),
             "Workload {Component} ({Scope}) is waiting for journal transition {Transition}; reason {Reason}, next retry {NextRetry}");
     static readonly Action<ILogger, string, string, string, TimeSpan, int, Exception?> LogJournalWaitEnded =
         LoggerMessage.Define<string, string, string, TimeSpan, int>(LogLevel.Information, new EventId(2003),
             "Workload {Component} ({Scope}) left journal wait for {Transition} after {Duration} and {Attempts} retries");
+    static readonly Action<ILogger, string, string, int, TimeSpan, Exception?> LogHandoffOverdue =
+        LoggerMessage.Define<string, string, int, TimeSpan>(LogLevel.Warning,
+            new EventId(2007, "HandoffOverdue"),
+            "Workload {Component} ({Scope}) is waiting for a previous owner beyond stop timeout {Timeout} after {Attempts} retries");
     static readonly Action<ILogger, string, string?, int, string, Exception?> LogBootstrapFailure =
         LoggerMessage.Define<string, string?, int, string>(LogLevel.Error, new EventId(2004, "BootstrapFailed"),
             "Bootstrap {Component} (tenant {Tenant}) failed after {Attempts} attempts with {FailureKind}");
@@ -51,13 +62,15 @@ sealed partial class PortiaWorkloadService(
     static readonly PortiaRetryOptions BootstrapRetry = new();
 
     readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
+    readonly IWorkerHostPressureSampler _hostPressureSampler = hostPressureSampler ?? new RuntimeWorkerHostPressureSampler();
     readonly ILogger<PortiaWorkloadService>? _logger = logger;
     readonly WorkloadRegistration[] _registrations = [.. registrations];
     readonly BootstrapRegistration[] _bootstraps = [.. bootstrapRegistrations ?? []];
+    readonly ITransientExceptionClassifier[] _transientExceptionClassifiers = [.. transientExceptionClassifiers ?? []];
     readonly Lock _startingGate = new();
 
     // Bounds concurrent passes, journal acquisition, and bootstrap attempts; waits hold no permit.
-    readonly WorkerAdmission _passes = new((workerOptions ?? new PortiaWorkerOptions()).MaxConcurrentPasses,
+    readonly WorkerAdmission _passes = workerAdmission ?? WorkerAdmission.Create(workerOptions, hostPressureSampler,
         timeProvider ?? TimeProvider.System, classifiers);
     IWorkloadCoordinator? _coordinator;
     Task? _starting;
@@ -165,6 +178,18 @@ sealed partial class PortiaWorkloadService(
             registration.Descriptor.Validate(scope.ServiceProvider, registration.Name, registration.Processing);
         }
 
+        foreach (var registration in _bootstraps)
+        {
+            foreach (var prerequisite in registration.Prerequisites)
+            {
+                if (!available.IsService(prerequisite))
+                {
+                    throw new InvalidOperationException(
+                        $"Bootstrap '{registration.Name}' requires scoped prerequisite '{prerequisite.Name}'. Register it before activating workers.");
+                }
+            }
+        }
+
         return;
 
         void Require(Type type)
@@ -194,6 +219,7 @@ sealed partial class PortiaWorkloadService(
 
         if (!HasWorkloads)
         {
+            await MonitorHostPressureAsync(stoppingToken).ConfigureAwait(false);
             return;
         }
 
@@ -241,6 +267,7 @@ sealed partial class PortiaWorkloadService(
             ? Task.Delay(Timeout.InfiniteTimeSpan, lifetime.Token)
             : RunTenantManager();
         var coordinator = CoordinateAsync();
+        var hostPressure = MonitorHostPressureAsync(lifetime.Token);
 
         Task RunTenantManager()
         {
@@ -279,7 +306,7 @@ sealed partial class PortiaWorkloadService(
                     : Task.CompletedTask, lifetime.Token).ConfigureAwait(false);
         }
 
-        _ = await Task.WhenAny(tenants, coordinator).ConfigureAwait(false);
+        _ = await Task.WhenAny(tenants, coordinator, hostPressure).ConfigureAwait(false);
         Exception? cancellationFailure = null;
 
         try
@@ -296,7 +323,7 @@ sealed partial class PortiaWorkloadService(
         // Cancelling application callbacks may fail. The hosted lifetime still includes every
         // participant's asynchronous cleanup, and the participant's original fault stays primary.
 
-        var completion = Task.WhenAll(tenants, coordinator);
+        var completion = Task.WhenAll(tenants, coordinator, hostPressure);
         Exception? failure = null;
 
         try
@@ -335,36 +362,91 @@ sealed partial class PortiaWorkloadService(
         }
     }
 
-    async Task RunBootstrapAsync(BootstrapRegistration registration, WorkloadIdentity identity, CancellationToken ct)
+    async Task MonitorHostPressureAsync(CancellationToken ct)
     {
-        for (var attempt = 1; ; attempt++)
+        while (!ct.IsCancellationRequested)
         {
-            var outcome = await RunBootstrapAttemptAsync(registration, identity, ct).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
 
-            if (outcome.Exception is null)
-                ct.ThrowIfCancellationRequested();
-
-            if (outcome is { Error: null, Exception: null })
-                break;
-
-            if (attempt == BootstrapRetry.MaxAttempts || !outcome.Retryable || ct.IsCancellationRequested)
+            try
+            {
+                _passes.ObserveHostPressure(_hostPressureSampler.Sample());
+            }
+            catch (Exception exception) when (!FatalFailure.Contains(exception) &&
+                (exception is not OperationCanceledException || !ct.IsCancellationRequested))
             {
                 if (_logger is not null)
+                    LogPressureSamplingFailure(_logger, exception);
+            }
+        }
+    }
+
+    async Task RunBootstrapAsync(BootstrapRegistration registration, WorkloadIdentity identity, CancellationToken ct)
+    {
+        var observation = processorRuntime?.Start(identity, 1, _clock, ct, bootstrap: true);
+        observation?.Admission = static () => [];
+        observation?.WorkerAdmission = _passes.ObserveWorker;
+        using var statusLifetime = statusRpc is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var statusTask = statusLifetime is null
+            ? Task.CompletedTask
+            : ProcessorStatusEndpoint.RunAsync(statusRpc!, identity, BootstrapRetryDelay, _clock, _logger,
+                statusLifetime.Token);
+
+        try
+        {
+            for (var attempt = 1; ; attempt = attempt == int.MaxValue ? attempt : attempt + 1)
+            {
+                observation?.Set("processing", "bootstrap", next: "run_bootstrap", failures: attempt - 1);
+                var outcome = await RunBootstrapAttemptAsync(registration, identity, ct).ConfigureAwait(false);
+
+                if (outcome is { Error: null, Exception: null, Prerequisite: null })
                 {
-                    LogBootstrapFailure(_logger, identity.Name, identity.Tenant?.Value, attempt,
-                        outcome.Error?.Kind.ToString() ?? outcome.Exception!.GetType().Name, outcome.Exception);
+                    observation?.Set("completed", "bootstrap", next: "none");
+                    break;
                 }
 
-                break;
+                if (!outcome.Retryable || ct.IsCancellationRequested)
+                {
+                    var reason = outcome.Prerequisite?.Reason ?? outcome.Prerequisite?.State.ToString() ??
+                                 outcome.Error?.Kind.ToString() ?? outcome.Exception?.GetType().Name ?? "unknown";
+
+                    if (_logger is not null)
+                    {
+                        LogBootstrapFailure(_logger, identity.Name, identity.Tenant?.Value, attempt,
+                            reason, outcome.Exception);
+                    }
+
+                    observation?.Set("failed", outcome.Prerequisite is null ? "bootstrap" : "prerequisite",
+                        reason, "intervene", failures: attempt);
+                    break;
+                }
+
+                var delay = BootstrapRetryDelay(attempt);
+                var pending = outcome.Prerequisite?.State == BootstrapPrerequisiteState.Pending;
+                observation?.Set(pending ? "pending" : "retry_wait",
+                    pending ? "prerequisite" : "bootstrap",
+                    outcome.Prerequisite?.Reason ?? outcome.Error?.Kind.ToString() ?? outcome.Exception?.GetType().Name,
+                    pending ? "check_prerequisites" : "retry_bootstrap", _clock.GetUtcNow() + delay, attempt);
+                await Task.Delay(delay, _clock, ct).ConfigureAwait(false);
             }
 
-            var delay = RetryBackoff.Delay(BootstrapRetry.InitialDelay, BootstrapRetry.MaxDelay, attempt);
-            await Task.Delay(delay, _clock, ct).ConfigureAwait(false);
+            // Keep completed and failed assignments visible until ownership ends.
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
         }
+        finally
+        {
+            if (observation is not null)
+                processorRuntime?.End(identity, observation);
 
-        // Keep the assignment after success or terminal failure so the coordinator does not restart it.
-        await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+            if (statusLifetime is not null)
+                await statusLifetime.CancelAsync().ConfigureAwait(false);
+
+            await statusTask.ConfigureAwait(false);
+        }
     }
+
+    static TimeSpan BootstrapRetryDelay(int attempt) =>
+        RetryBackoff.Delay(BootstrapRetry.InitialDelay, BootstrapRetry.MaxDelay, attempt);
 
     async ValueTask<BootstrapOutcome> RunBootstrapAttemptAsync(
         BootstrapRegistration registration,
@@ -382,6 +464,30 @@ sealed partial class PortiaWorkloadService(
             await using var scope = scopes.CreateAsyncScope();
             var services = scope.ServiceProvider;
             services.GetRequiredService<WorkloadContext>().Initialize(identity, registration.Name);
+
+            foreach (var prerequisiteType in registration.Prerequisites)
+            {
+                var prerequisite = (IBootstrapPrerequisite)services.GetRequiredService(prerequisiteType);
+                BootstrapPrerequisiteResult readiness;
+
+                try
+                {
+                    readiness = await prerequisite.CheckAsync(ct).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    failure = exception;
+                    return new BootstrapOutcome(null, exception,
+                        PortiaRetry.RetryReason(exception, _transientExceptionClassifiers) is not null);
+                }
+
+                if (readiness.State == BootstrapPrerequisiteState.Ready)
+                    continue;
+
+                return new BootstrapOutcome(null, null, readiness.State == BootstrapPrerequisiteState.Pending,
+                    readiness);
+            }
+
             var handler = registration.Resolve(services);
             ct.ThrowIfCancellationRequested();
 
@@ -403,10 +509,15 @@ sealed partial class PortiaWorkloadService(
         }
 
         return new BootstrapOutcome(error, failure,
-            failure is null ? PortiaRetry.CanRetry(error) : PortiaRetry.RetryReason(failure) is not null);
+            failure is null ? PortiaRetry.CanRetry(error) :
+                PortiaRetry.RetryReason(failure, _transientExceptionClassifiers) is not null);
     }
 
-    readonly record struct BootstrapOutcome(RequestError? Error, Exception? Exception, bool Retryable);
+    readonly record struct BootstrapOutcome(
+        RequestError? Error,
+        Exception? Exception,
+        bool Retryable,
+        BootstrapPrerequisiteResult? Prerequisite = null);
 
     sealed record CoordinatedWorkload(string Name, WorkloadScope Scope, Func<WorkloadIdentity, CancellationToken, Task> Run);
 
@@ -418,6 +529,8 @@ sealed partial class PortiaWorkloadService(
         var consecutiveFailures = 0;
         OperationalSession? operationalSession = null;
         OperationalJournalWait? journalWait = null;
+        DateTimeOffset? handoffSince = null;
+        var handoffReported = false;
         var notifications = notifier is null ? null : new WorkloadNotifications(notifier, registration, _clock, _logger, ct);
         using var statusLifetime = statusRpc is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
         var statusTask = Task.CompletedTask;
@@ -426,6 +539,7 @@ sealed partial class PortiaWorkloadService(
                 !ReferenceEquals(state, OperationalSession.Retain(state, operationalOptions, _clock.GetUtcNow())));
 
         observation?.Admission = pass.ObserveAdmission;
+        observation?.WorkerAdmission = pass.ObserveWorkerAdmission;
 
         Exception? failure = null;
         var ready = false;
@@ -438,7 +552,7 @@ sealed partial class PortiaWorkloadService(
         {
             if (statusLifetime is not null)
             {
-                statusTask = ProcessorStatusEndpoint.RunAsync(statusRpc!, identity, registration, _clock, _logger,
+                statusTask = ProcessorStatusEndpoint.RunAsync(statusRpc!, identity, registration.GetFailureDelay, _clock, _logger,
                     statusLifetime.Token);
             }
 
@@ -450,7 +564,7 @@ sealed partial class PortiaWorkloadService(
                 {
                     try
                     {
-                        var processing = registration.Processing;
+                        var processing = _passes.LimitProcessing(registration.Processing);
                         await acquisition.Session.AcquireAsync(acquisition.Target, registration.Descriptor.Kind,
                             new OperationalProcessingSettings(processing.MaxBatchSize, processing.MaxEventsPerPass,
                                 registration.FailureAttemptLimit, registration.PollInterval.Ticks,
@@ -766,7 +880,21 @@ sealed partial class PortiaWorkloadService(
 
         void ObserveJournalWait(OperationalJournalWait? wait)
         {
-            observation?.SetJournalWait(wait);
+            var handoffTimeout = (_coordinator as IWorkloadHandoffOptions)?.PartitionStopTimeout ??
+                                 TimeSpan.FromSeconds(30);
+            var now = _clock.GetUtcNow();
+
+            if (wait is { IsHandoff: true })
+            {
+                handoffSince ??= now;
+            }
+            else
+            {
+                handoffSince = null;
+                handoffReported = false;
+            }
+
+            observation?.SetJournalWait(handoffSince is { } since ? wait! with { Since = since } : wait, handoffTimeout, now);
 
             if (_logger is not null)
             {
@@ -779,6 +907,12 @@ sealed partial class PortiaWorkloadService(
                 {
                     LogJournalWaitEnded(_logger, registration.Name, telemetryScope, previous.Transition,
                         _clock.GetUtcNow() - previous.Since, previous.Failures, null);
+                }
+
+                if (handoffSince is { } started && now - started >= handoffTimeout && !handoffReported)
+                {
+                    handoffReported = true;
+                    LogHandoffOverdue(_logger, registration.Name, telemetryScope, wait!.Failures, handoffTimeout, null);
                 }
             }
 
@@ -795,7 +929,8 @@ sealed partial class PortiaWorkloadService(
         WorkloadRegistration registration,
         OperationalSession? session
     ) =>
-        failure is ProcessorFailureException { IsTransient: false }
+        FatalFailure.Contains(failure)
+        || failure is ProcessorFailureException { IsTransient: false }
         || consecutiveFailures >= registration.FailureAttemptLimit
         || session is { State.Block: { } block } && session.State.Attempts[^1].Id == block.AttemptId;
 

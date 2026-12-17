@@ -10,6 +10,100 @@ public sealed class FitzBrokerFleetIntegrationTests(FitzBrokerFixture broker)
 {
     readonly FitzBrokerFixture _broker = broker;
 
+    /// <summary>Reconnecting a client inside its lease term requires fresh granted authority before callbacks resume.</summary>
+    [Fact]
+    public async Task ShouldRequireFreshGrantsGivenCoordinationTransportReconnectsWithinLeaseTerm()
+    {
+        // Arrange
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(25));
+        var ct = deadline.Token;
+        await using var probe = await _broker.CreateClientAsync();
+        var originalTransport = new TaskCompletionSource<ITransport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var client = new FitzClient(probe.Config with
+        {
+            Reconnect = new ReconnectOptions(Backoff: TimeSpan.FromMilliseconds(10)),
+            TransportFactory = config =>
+            {
+                var transport = TransportResolver.Resolve(config with { TransportFactory = null });
+                _ = originalTransport.TrySetResult(transport);
+                return transport;
+            }
+        });
+        await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(5)), ct);
+        var realm = "reconnect-" + Uuid.CreateVersion4();
+        var worker = "stable-worker";
+        var shard = $"lease://{realm}/shards/0";
+        var membership = $"lease://{realm}/members/{worker}";
+        var runner = new FleetPartitionRunner(new FitzPartitionLeaseCompetitor(client.Lease),
+            new FitzFleetMembership(client.Lease));
+        var options = new FleetRunOptions
+        {
+            MembershipSelector = $"lease://{realm}/members/*",
+            WorkerId = worker,
+            LeaseTtl = TimeSpan.FromSeconds(10),
+            ReconciliationInterval = TimeSpan.FromMilliseconds(100)
+        };
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var starts = 0;
+        var run = runner.RunAsync([shard], async (route, token) =>
+        {
+            var attempt = Interlocked.Increment(ref starts);
+            _ = (attempt == 1 ? first : second).TrySetResult();
+
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            }
+            finally
+            {
+                if (attempt == 1)
+                    _ = cancelled.TrySetResult();
+            }
+        }, options, ct);
+        await first.Task.WaitAsync(ct);
+        var before = (await probe.Lease.ListAsync(shard, ct: ct)).Items.Single();
+        var memberBefore = (await probe.Lease.ListAsync(membership, ct: ct)).Items.Single();
+        var socket = await originalTransport.Task.WaitAsync(ct);
+
+        // Act
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        Exception? interruption;
+        LeaseListItem after;
+        LeaseListItem memberAfter;
+        TimeSpan reconnected;
+
+        try
+        {
+            interruption = await Record.ExceptionAsync(() => socket.DisposeAsync().AsTask());
+            await cancelled.Task.WaitAsync(ct);
+            await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(5)), ct);
+            reconnected = elapsed.Elapsed;
+            await second.Task.WaitAsync(ct);
+            after = (await probe.Lease.ListAsync(shard, ct: ct)).Items.Single();
+            memberAfter = (await probe.Lease.ListAsync(membership, ct: ct)).Items.Single();
+        }
+        finally
+        {
+            await deadline.CancelAsync();
+            await run;
+        }
+
+        // Assert
+        Assert.True(interruption is null or System.Net.WebSockets.WebSocketException or
+            OperationCanceledException { InnerException: System.Net.WebSockets.WebSocketException },
+            interruption?.ToString());
+        Assert.True(reconnected < before.ExpiresIn, $"Reconnected after {reconnected} with {before.ExpiresIn} remaining.");
+        Assert.Equal(2, starts);
+        Assert.NotEqual(before.HolderIncarnation, after.HolderIncarnation);
+        Assert.NotEqual(memberBefore.HolderIncarnation, memberAfter.HolderIncarnation);
+        TestContext.Current.TestOutputHelper!.WriteLine(
+            $"Reconnect took {reconnected}, with {before.ExpiresIn} remaining at interruption. " +
+            $"The old callback was cancelled and the worker resumed with fresh grants after {elapsed.Elapsed}.");
+    }
+
     /// <summary>A joining member inherits pressure before starting its first callback.</summary>
     [Fact]
     public async Task ShouldRespectPeerCapacityGivenRestartUnderLoad()

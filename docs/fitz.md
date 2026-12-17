@@ -139,3 +139,12 @@ A durable schedule definition produces live, non-backlogged Fitz firing deliveri
 add reservations, acknowledgment and redelivery, with best-effort persistence in Fitz.
 Applications that require crash-safe work admission need durable intent and recovery independent
 of queue acceptance; see [queue acceptance and crash recovery](fitz.md#queue-acceptance-and-crash-recovery).
+
+Workers skip firings before dispatch during sustained host pressure or when local admission is full.
+Query `GetProcessorStatus` with the exact schedule route to see completed, skipped, and lost counts,
+the last successful dispatch, and the worker observation ID. An observation covers firings seen by
+that worker process. Counts reset on restart, and a missing observation gives no evidence about
+other workers. Readiness includes a local schedule summary. Metrics report firing counts via
+`portia.schedule.firing.count` and the last success in Unix seconds via `portia.schedule.last_success.time`.
+Both label startup declarations by their ordinal in registration order and use `unclassified`
+for other firings. Schedule metric labels omit raw routes and tenant IDs.

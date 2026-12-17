@@ -11,6 +11,48 @@ namespace Cntryl.Portia;
 [Collection(TelemetryTestGroup.Name)]
 public sealed class FleetPartitionRunnerTests
 {
+    /// <summary>Cold workers wait for membership to settle before starting partition competitions.</summary>
+    [Fact]
+    public async Task ShouldWaitForSettledMembershipGivenColdStart()
+    {
+        // Arrange
+        const string partition = "lease://portia/fleet/cold-start";
+        var clock = new ManualTestClock();
+        var leases = new InMemoryLeaseClient();
+        var runner = new FleetPartitionRunner(leases, new SingleWorkerMembership(), timeProvider: clock);
+        using var stop = new CancellationTokenSource();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var options = SingleWorkerMembership.Options(TimeSpan.FromSeconds(30)) with
+        {
+            ReconciliationInterval = TimeSpan.FromSeconds(1),
+            MembershipSettleIntervals = 2
+        };
+        var run = runner.RunAsync([partition], (_, _) =>
+        {
+            entered.TrySetResult();
+            return Task.Delay(Timeout.InfiniteTimeSpan, stop.Token);
+        }, options, stop.Token);
+
+        // Act
+        var firstDelay = await clock.WaitForDelayAsync(TestContext.Current.CancellationToken);
+        var firstIntervalAcquisitions = leases.Acquisitions.Count;
+        clock.Advance(options.ReconciliationInterval);
+        var secondDelay = await clock.WaitForDelayAsync(TestContext.Current.CancellationToken);
+        var secondIntervalAcquisitions = leases.Acquisitions.Count;
+        clock.Advance(options.ReconciliationInterval);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
+        var acquisitionsAfterPlacement = leases.Acquisitions.ToArray();
+        await stop.CancelAsync();
+        await AwaitCancelled(run);
+
+        // Assert
+        Assert.Equal(options.ReconciliationInterval, firstDelay);
+        Assert.Equal(options.ReconciliationInterval, secondDelay);
+        Assert.Equal(0, firstIntervalAcquisitions);
+        Assert.Equal(0, secondIntervalAcquisitions);
+        Assert.Equal([partition], acquisitionsAfterPlacement);
+    }
+
     /// <summary>Only competition before a grant is expected.</summary>
     [Theory]
     [InlineData(false, LogLevel.Debug)]

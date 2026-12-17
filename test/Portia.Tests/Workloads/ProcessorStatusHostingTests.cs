@@ -43,7 +43,8 @@ public sealed class ProcessorStatusHostingTests
             options => options.Dependencies.Add("sms"));
         var runtime = new ProcessorRuntimeStatusRegistry();
         using var worker = new PortiaWorkloadService(provider.GetRequiredService<IServiceScopeFactory>(), [registration],
-            provider.GetRequiredService<IServiceProviderIsService>(), [new WorkloadLifecycleCoordinator()], processorRuntime: runtime);
+            provider.GetRequiredService<IServiceProviderIsService>(), [new WorkloadLifecycleCoordinator()],
+            processorRuntime: runtime, workerOptions: new PortiaWorkerOptions { MaxConcurrentPasses = 64 });
         await worker.StartAsync(ct);
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(3), ct);
 
@@ -65,6 +66,10 @@ public sealed class ProcessorStatusHostingTests
             Assert.Equal(64, item.GetProperty("maximum").GetInt32());
             Assert.Equal(1, item.GetProperty("in_flight").GetInt32());
         });
+        var workerAdmission = json.GetProperty("execution").GetProperty("worker_admission");
+        Assert.Equal(64, workerAdmission.GetProperty("target").GetInt32());
+        Assert.Equal(64, workerAdmission.GetProperty("maximum").GetInt32());
+        Assert.Equal(1, workerAdmission.GetProperty("in_flight").GetInt32());
     }
 
     /// <summary>A commit during startup promotes the matching reactor ahead of an earlier idle poll.</summary>

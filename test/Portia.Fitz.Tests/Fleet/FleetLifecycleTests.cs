@@ -159,7 +159,9 @@ public sealed class FleetLifecycleTests
         {
             MembershipSelector = "lease://test/members/*",
             ReconciliationInterval = interval,
-            PartitionStopTimeout = timeout
+            PartitionStopTimeout = timeout,
+            MembershipSettleIntervals = 0,
+            TakeoverGraceIntervals = 0
         };
         var starts = 0;
         var run = runner.RunAsync(() => Volatile.Read(ref snapshot), (partition, _) =>

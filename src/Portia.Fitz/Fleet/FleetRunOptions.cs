@@ -9,7 +9,10 @@ public sealed record FleetRunOptions
     /// <summary>Exchange advisory worker targets in a fleet-specific Fitz KV resource. Defaults to true.</summary>
     public bool ShareAdmissionHints { get; init; } = true;
 
-    /// <summary>Gets the worker ID, or null to generate one UUIDv4 per run.</summary>
+    /// <summary>
+    ///     Gets the worker ID, or null to generate one UUIDv4 per run. Configure a stable unique value when
+    ///     each deployment replica has an identity to preserve its rendezvous placement across reconnects.
+    /// </summary>
     public string? WorkerId { get; init; }
 
     /// <summary>Gets the positive lease TTL, rounded up to seconds; at most 4,294,967 seconds. Defaults to 30 seconds.</summary>
@@ -17,6 +20,15 @@ public sealed record FleetRunOptions
 
     /// <summary>Gets the authoritative snapshot reconciliation interval; defaults to one second.</summary>
     public TimeSpan ReconciliationInterval { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>Gets the stable membership intervals required before initial placement or a sustained join; defaults to two. Zero disables settling.</summary>
+    public int MembershipSettleIntervals { get; init; } = 2;
+
+    /// <summary>Gets the intervals peers wait before taking over after a worker disappears; defaults to two. Zero disables the grace period.</summary>
+    public int TakeoverGraceIntervals { get; init; } = 2;
+
+    /// <summary>Gets the maximum voluntary partition releases per reconciliation; defaults to 16.</summary>
+    public int MaxVoluntaryReleasesPerReconciliation { get; init; } = 16;
 
     /// <summary>
     ///     Gets the maximum time revoked partition callbacks have to stop after cancellation;
@@ -57,6 +69,9 @@ public sealed record FleetRunOptions
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ReconciliationInterval, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(PartitionStopTimeout, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxAcquisitionsPerReconciliation, 1);
+        ArgumentOutOfRangeException.ThrowIfNegative(MembershipSettleIntervals);
+        ArgumentOutOfRangeException.ThrowIfNegative(TakeoverGraceIntervals);
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxVoluntaryReleasesPerReconciliation, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxConcurrentAcquisitions, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(ShardCount, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(ShardCount, 65_536);

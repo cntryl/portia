@@ -513,7 +513,9 @@ request-only listeners and workloads using an application-supplied coordinator d
 application name separates applications sharing a broker. Keep it identical across the
 application's replicas and distinct between independently deployed applications.
 Optional `fitz.UseFleet(...)` configures membership timing and an explicit membership
-selector. Workloads are owned through `ShardCount` shard leases (256 by default) in a separate
+selector. Set a stable, unique `WorkerId` for each replica when the deployment can supply one.
+The same ID preserves placement across reconnects, and every cancelled assignment needs a fresh
+broker grant before work can resume. Workloads are owned through `ShardCount` shard leases (256 by default) in a separate
 area from membership leases; a per-tenant workload's shard is derived from its tenant and a global
 workload's from its name. Every worker and status caller of an application must use the same
 `ShardCount`, and changing it requires restarting the whole fleet. Fleet coordination (membership,
@@ -521,6 +523,12 @@ shard leases and owner probes) runs on its own connection so lease renewals neve
 processor traffic: `AddFitz` opens a second client from the same settings, and an application using
 `AddFitz(client)` can supply one with `fitz.UseCoordinationClient(client)`; otherwise coordination
 shares the borrowed client.
+
+New membership settles for two reconciliation intervals by default. On a sustained join, each
+worker releases at most 16 shards per reconciliation. Peers give a missing worker two intervals
+to return before competing for its shards. The broker's lease still determines exclusive ownership.
+An unavailable inventory preserves valid leases and pauses new assignments. Confirmed ownership
+loss cancels work immediately.
 
 Tenant additions become available for assignment. Removal cancels that tenant's work
 at the next coordinator reconciliation; retained global and other tenant workloads
@@ -536,11 +544,23 @@ can inject `WorkloadContext` to get the tenant. Each attempt uses a fresh scope 
 `PortiaWorkerOptions.MaxConcurrentPasses` with the worker's processor passes. Portia releases the
 scope and its permit before retrying or waiting for reassignment.
 
-Portia makes up to three attempts per assignment for confirmed write contention or explicitly
-transient `Unavailable` failures. A terminal failure is logged with the bootstrap name, tenant
+Use `options.AddPrerequisite<TPrerequisite>()` at registration to declare a scoped readiness check.
+The assigned worker checks prerequisites before each attempt. It retries pending prerequisites,
+confirmed contention, explicitly transient `Unavailable` results, and recognized transient provider
+exceptions while it holds the assignment. The jittered retry delay starts at 250 ms and caps at
+15 seconds. A terminal failure is logged with the bootstrap name, tenant
 when applicable, attempt count, and failure kind. The assignment stays idle and other work
 continues. Ownership loss cancels pending or active work. On reassignment, reuse the same business
 identities and reconcile any uncertain commits through the authoritative command or store.
+Worker readiness stays unhealthy while any locally assigned bootstrap is incomplete.
+`GetProcessorStatus` reports the owning worker's phase and next retry.
+
+The default worker admission target uses available processors and memory headroom. An explicit
+`MaxConcurrentPasses` sets the starting target and ceiling. Sustained memory or thread pool
+pressure reduces local concurrency, workload starts, and the size of fresh processing passes.
+Healthy samples restore capacity gradually. The worker retains its leases and subscriptions,
+and replay preserves the recorded batch boundaries. Processor status shows the current target,
+ceiling, running and queued passes, and the reason for the latest adjustment.
 
 When the directory supports `IResumableTenantDirectory`, Portia keeps one cursor across watch
 reconnects; its offset is in-process state and is not a durable restart checkpoint. Ordinary

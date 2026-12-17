@@ -101,7 +101,7 @@ public static partial class PortiaRetry
             {
                 operationFailure = failure;
 
-                if (attempt == options.MaxAttempts || RetryReason(failure) is not { } retryReason)
+                if (attempt == options.MaxAttempts || RetryReason(failure, services.GetServices<ITransientExceptionClassifier>()) is not { } retryReason)
                     throw;
 
                 reason = retryReason;
@@ -130,14 +130,23 @@ public static partial class PortiaRetry
 
     internal static bool CanRetry(RequestError? error) => error is { IsTransient: true, Kind: RequestErrorKind.Unavailable };
 
-    internal static string? RetryReason(Exception failure) => failure switch
+    internal static string? RetryReason(
+        Exception failure,
+        IEnumerable<ITransientExceptionClassifier>? classifiers = null
+    ) => failure switch
     {
         EventStreamConcurrencyException => nameof(EventStreamConcurrencyException),
         ProcessorFailureException { CommitOutcomeUnknown: false, Error: { } error } when CanRetry(error) =>
             error.Kind.ToString(),
-        _ => null
+        _ => classifiers?.Select(classifier => classifier.Classify(failure))
+            .FirstOrDefault(static reason => reason is not null)
     };
 
     [LoggerMessage(LogLevel.Debug, "Portia retry after attempt {Attempt} failed with {Reason}; waiting {Delay}.")]
     static partial void LogRetry(ILogger logger, int attempt, string reason, TimeSpan delay);
+}
+
+interface ITransientExceptionClassifier
+{
+    string? Classify(Exception exception);
 }

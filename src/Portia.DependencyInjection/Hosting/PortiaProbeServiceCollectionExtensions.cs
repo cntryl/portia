@@ -18,7 +18,8 @@ public static class PortiaProbeServiceCollectionExtensions
         services.TryAddSingleton(static provider => new PortiaProbes(
             provider.GetRequiredService<IHostApplicationLifetime>(), provider.GetRequiredService<HealthCheckService>(),
             provider.GetService<PortiaDependencyStartup>()));
-        return services.AddHealthChecks();
+        return services.AddHealthChecks().AddCheck<WorkerRuntimeReadinessCheck>("portia_worker_runtime",
+            failureStatus: HealthStatus.Unhealthy, tags: [PortiaProbes.ReadinessTag]);
     }
 
     /// <summary>Registers a health check whose healthy result is required for host readiness.</summary>

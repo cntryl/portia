@@ -59,6 +59,14 @@ global workloads; use `OperationalScope.ForTenant(...)` for one tenant. An `Oper
 identifies the registered processor, canonical bound stream pattern, and optional projection generation.
 Opaque checkpoints must be supplied and compared unchanged.
 
+During a fleet handoff, processor status reports the ownership wait, its cause, elapsed time, and
+the next retry. Workload lock conflicts and stale revisions can become overdue when they reach
+`PartitionStopTimeout`. Event 2007 records the escalation. Shared index conflicts stay journal waits.
+Fleet event 1103 reports competitions, confirmed grants and releases, losses, and unconfirmed ends
+per reconciliation. A shard grant authorizes the worker to compete for the journal. The journal's
+owner session and checkpoint still fence writes. If the old client's transaction stays open, the
+new worker cannot make progress until Fitz releases that lock.
+
 1. Describe registrations and inspect scoped health and issues. Describing topology does not resolve
    application handlers, processors, or their constructor dependencies. Generated subscriptions use
    the dispatch generator's handler selection order, including derived events and batch grouping.

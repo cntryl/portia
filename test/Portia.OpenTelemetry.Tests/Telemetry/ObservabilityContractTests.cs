@@ -38,6 +38,8 @@ public sealed class ObservabilityContractTests
             ("portia.event_store.event.count", "{event}"),
             ("portia.event_store.operation.duration", "s"),
             ("portia.fleet.assignment.active", "{assignment}"),
+            ("portia.fleet.lease.active", "{lease}"),
+            ("portia.fleet.lease.event", "{event}"),
             ("portia.guard.duration", "s"),
             ("portia.processor.batch.duration", "s"),
             ("portia.processor.event.count", "{event}"),
@@ -46,6 +48,8 @@ public sealed class ObservabilityContractTests
             ("portia.request.active", "{request}"),
             ("portia.request.delivery.count", "{delivery}"),
             ("portia.request.duration", "s"),
+            ("portia.schedule.firing.count", "{firing}"),
+            ("portia.schedule.last_success.time", "s"),
             ("portia.tenant_directory.active.count", "{tenant}"),
             ("portia.tenant_directory.event.count", "{event}"),
             ("portia.tenant_directory.operation.duration", "s"),
@@ -56,6 +60,42 @@ public sealed class ObservabilityContractTests
             ("portia.workload.active", "{workload}"),
             ("portia.workload.ready", "{workload}")
         ], units.OrderBy(item => item.Key).Select(item => (item.Key, item.Value)));
+    }
+
+    /// <summary>A skipped or lost firing does not replace a schedule's last successful run.</summary>
+    [Fact]
+    public void ShouldPreserveLastSuccessMetricGivenLaterSkippedAndLostFirings()
+    {
+        // Arrange
+        const string metric = "portia.schedule.last_success.time";
+        const string request = "schedule-observability-test";
+        var completed = DateTimeOffset.UnixEpoch.AddSeconds(123);
+        var samples = new List<long>();
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = static (instrument, meter) =>
+            {
+                if (instrument.Meter.Name == PortiaTelemetry.SourceName && instrument.Name == metric)
+                    meter.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((_, value, tags, _) =>
+        {
+            foreach (var tag in tags)
+            {
+                if (tag.Key == "portia.request.name" && Equals(tag.Value, request))
+                    samples.Add(value);
+            }
+        });
+        listener.Start();
+
+        // Act
+        PortiaTelemetry.RecordScheduleFiring(request, RequestDeliveryOutcome.Completed, "declared-1", completed);
+        PortiaTelemetry.RecordScheduleFiring(request, RequestDeliveryOutcome.Skipped, "declared-1", completed.AddSeconds(10));
+        PortiaTelemetry.RecordScheduleFiring(request, RequestDeliveryOutcome.Lost, "declared-1", completed.AddSeconds(20));
+
+        // Assert
+        Assert.Equal([123L], samples);
     }
 
     /// <summary>Local dispatch emits one static span and bounded request measurements.</summary>

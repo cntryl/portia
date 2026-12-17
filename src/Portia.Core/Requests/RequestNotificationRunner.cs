@@ -7,19 +7,44 @@ namespace Cntryl.Portia;
 ///     the request bus, so a command's handler is the same regardless of origin. There is no queueing
 ///     or redelivery for this transport shape — a failed dispatch is simply lost, not retried.
 /// </summary>
-/// <param name="consumer">The long-lived notification consumer.</param>
-/// <param name="scopeFactory">Creates each delivery's application dependencies.</param>
-/// <param name="logger">Reports failed deliveries.</param>
-public sealed class RequestNotificationRunner(
-    IRequestNotificationConsumer consumer,
-    IRequestDeliveryScopeFactory scopeFactory,
-    ILogger<RequestNotificationRunner>? logger = null)
+public sealed class RequestNotificationRunner
 {
-    readonly IRequestNotificationConsumer _consumer = consumer ?? throw new ArgumentNullException(nameof(consumer));
-    readonly ILogger<RequestNotificationRunner>? _logger = logger;
+    readonly IRequestNotificationConsumer _consumer;
+    readonly ILogger<RequestNotificationRunner>? _logger;
+    readonly IScheduledRequestAdmission? _scheduleAdmission;
+    readonly ScheduleRuntimeStatusRegistry? _scheduleStatus;
+    readonly IRequestDeliveryScopeFactory _scopeFactory;
+    readonly TimeProvider _clock;
 
-    readonly IRequestDeliveryScopeFactory _scopeFactory =
-        scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
+    /// <summary>Creates a runner for one long-lived notification stream.</summary>
+    /// <param name="consumer">The long-lived notification consumer.</param>
+    /// <param name="scopeFactory">Creates each delivery's application dependencies.</param>
+    /// <param name="logger">Reports failed deliveries.</param>
+    public RequestNotificationRunner(
+        IRequestNotificationConsumer consumer,
+        IRequestDeliveryScopeFactory scopeFactory,
+        ILogger<RequestNotificationRunner>? logger = null
+    )
+        : this(consumer, scopeFactory, logger, null, null, null)
+    {
+    }
+
+    internal RequestNotificationRunner(
+        IRequestNotificationConsumer consumer,
+        IRequestDeliveryScopeFactory scopeFactory,
+        ILogger<RequestNotificationRunner>? logger,
+        IScheduledRequestAdmission? scheduleAdmission,
+        ScheduleRuntimeStatusRegistry? scheduleStatus = null,
+        TimeProvider? timeProvider = null
+    )
+    {
+        _consumer = consumer ?? throw new ArgumentNullException(nameof(consumer));
+        _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
+        _logger = logger;
+        _scheduleAdmission = scheduleAdmission;
+        _scheduleStatus = scheduleStatus;
+        _clock = timeProvider ?? TimeProvider.System;
+    }
 
     /// <summary>
     ///     Reads and dispatches requests as they are delivered, until cancellation is requested.
@@ -36,10 +61,25 @@ public sealed class RequestNotificationRunner(
             var requestName = delivered.Name ?? delivered.Request.GetType().Name;
             var transport = delivered.Invocation.TransportName;
             var completed = false;
+            var skipped = false;
+            var schedulePermit = default(IScheduledRequestPermit);
+            var scheduleRoute = (delivered.Invocation as ScheduleInvocation)?.Route;
+
             using var process = PortiaTelemetry.StartProcess(requestName, delivered.Invocation, delivered.TraceContext);
 
             try
             {
+                if (scheduleRoute is not null && _scheduleAdmission is not null)
+                {
+                    schedulePermit = _scheduleAdmission.TryEnterSchedule();
+
+                    if (schedulePermit is null)
+                    {
+                        skipped = true;
+                        continue;
+                    }
+                }
+
                 await using var scope = await _scopeFactory.CreateAsync(ct).ConfigureAwait(false);
 
                 if (delivered.Actor is
@@ -88,6 +128,9 @@ public sealed class RequestNotificationRunner(
                 {
                     PortiaTelemetry.RecordLostDelivery(requestName, transport, _logger);
                 }
+
+                if (completed)
+                    schedulePermit?.Succeed();
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -103,12 +146,42 @@ public sealed class RequestNotificationRunner(
 
                 PortiaTelemetry.RecordRunnerFault(nameof(RequestNotificationRunner), RunnerFaultStage.Execution, ex,
                     _logger, recordException: false);
+                schedulePermit?.Fail(ex);
             }
             finally
             {
+                schedulePermit?.Dispose();
                 PortiaTelemetry.RecordDelivery(requestName, transport,
-                    completed ? RequestDeliveryOutcome.Completed : RequestDeliveryOutcome.Lost);
+                    completed ? RequestDeliveryOutcome.Completed : skipped
+                        ? RequestDeliveryOutcome.Skipped
+                        : RequestDeliveryOutcome.Lost);
+
+                if (scheduleRoute is not null)
+                {
+                    var outcome = completed ? RequestDeliveryOutcome.Completed : skipped
+                        ? RequestDeliveryOutcome.Skipped
+                        : RequestDeliveryOutcome.Lost;
+
+                    var now = _clock.GetUtcNow();
+
+                    if (_scheduleStatus is null)
+                        PortiaTelemetry.RecordScheduleFiring(requestName, outcome, completedAt: now);
+                    else
+                        _scheduleStatus.RecordFiring(scheduleRoute, requestName, outcome, now);
+                }
             }
         }
     }
+}
+
+interface IScheduledRequestAdmission
+{
+    IScheduledRequestPermit? TryEnterSchedule();
+}
+
+interface IScheduledRequestPermit : IDisposable
+{
+    void Succeed();
+
+    void Fail(Exception error);
 }

@@ -6,9 +6,11 @@ sealed class FitzWorkloadCoordinator(
     FitzApplicationConnection connection,
     PortiaFitzBuilder configuration,
     ILogger<FleetPartitionRunner>? logger,
-    TimeProvider? clock) : IWorkloadCoordinator, IAdmissionCoordinator
+    TimeProvider? clock) : IWorkloadCoordinator, IAdmissionCoordinator, IWorkloadHandoffOptions
 {
     public WorkerAdmission? Admission { private get; set; }
+
+    public TimeSpan PartitionStopTimeout => configuration.Fleet?.PartitionStopTimeout ?? TimeSpan.FromSeconds(30);
 
     public async Task RunAsync(
         Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
@@ -23,7 +25,7 @@ sealed class FitzWorkloadCoordinator(
                 {
                     Hints = options.ShareAdmissionHints && Admission is not null
                         ? new FitzAdmissionHints(connection.Client.Kv, Admission, clock ?? TimeProvider.System) : null
-                }, options, logger, clock)
+                }, options, logger, clock, admission: Admission)
             .RunAsync(workloads, run, ct).ConfigureAwait(false);
     }
 }

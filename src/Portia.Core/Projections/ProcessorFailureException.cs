@@ -94,13 +94,22 @@ public sealed class ProcessorFailureException : Exception
     ///     <see cref="NotSupportedException" />, <see cref="ObjectDisposedException" />, or an uninitialized
     ///     result is permanent; anything else is retried.
     /// </remarks>
-    public bool IsTransient => Error?.IsTransient ?? (InnerException switch
+    public bool IsTransient
     {
-        DbException database => database.IsTransient,
-        InvalidOperationException uninitialized when UninitializedResult.Is(uninitialized) => false,
-        ArgumentException or NotSupportedException or ObjectDisposedException or OperationalJournalSizeException => false,
-        _ => true
-    });
+        get
+        {
+            if (FatalFailure.Contains(this))
+                return false;
+
+            return Error?.IsTransient ?? (InnerException switch
+            {
+                DbException database => database.IsTransient,
+                InvalidOperationException uninitialized when UninitializedResult.Is(uninitialized) => false,
+                ArgumentException or NotSupportedException or ObjectDisposedException or OperationalJournalSizeException => false,
+                _ => true
+            });
+        }
+    }
 
     /// <summary>Gets a secondary cleanup failure without replacing the original failure.</summary>
     public Exception? CleanupException { get; private set; }
@@ -120,4 +129,57 @@ public sealed class ProcessorFailureException : Exception
                 : cleanup;
         }
     }
+}
+
+static class FatalFailure
+{
+    internal static bool Contains(Exception failure)
+    {
+        if (IsFatal(failure))
+            return true;
+
+        var pending = new Stack<Exception>();
+        var visited = new HashSet<Exception>(ReferenceEqualityComparer.Instance);
+        pending.Push(failure);
+
+        while (pending.TryPop(out var current))
+        {
+            if (!visited.Add(current))
+            {
+                continue;
+            }
+
+            if (IsFatal(current))
+            {
+                return true;
+            }
+
+            if (current.InnerException is { } inner)
+            {
+                pending.Push(inner);
+            }
+
+            if (current is AggregateException aggregate)
+            {
+                foreach (var child in aggregate.InnerExceptions)
+                    pending.Push(child);
+            }
+
+            if (current.Data["Portia.CleanupException"] is Exception cleanup)
+            {
+                pending.Push(cleanup);
+            }
+
+            if (current is ProcessorFailureException { CleanupException: { } processorCleanup })
+            {
+                pending.Push(processorCleanup);
+            }
+        }
+
+        return false;
+    }
+
+    static bool IsFatal(Exception failure) =>
+        failure is OutOfMemoryException or InsufficientExecutionStackException or InvalidProgramException
+            or AccessViolationException or StackOverflowException;
 }

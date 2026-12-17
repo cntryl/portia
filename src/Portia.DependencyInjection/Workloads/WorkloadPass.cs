@@ -23,6 +23,7 @@ sealed class WorkloadPass(
         ? null : new ProjectionVersionOwner();
 
     internal ProcessorAdmissionStatus[] ObserveAdmission() => gate.Observe(_dependencies);
+    internal ProcessorWorkerAdmissionStatus ObserveWorkerAdmission() => gate.ObserveWorker();
 
     internal async ValueTask<Result> RunAsync(OperationalSession? session, bool woken, CancellationToken ct)
     {
@@ -198,6 +199,10 @@ sealed class WorkloadPass(
 
             provider.GetRequiredService<OperationalExecution>().Session = session;
             processing = session.BoundOptions(processing);
+        }
+        else
+        {
+            processing = gate.LimitProcessing(processing);
         }
 
         ct.ThrowIfCancellationRequested();

@@ -19,5 +19,8 @@ public enum RequestDeliveryOutcome
     Canceled,
 
     /// <summary>An unexpected failure prevented the delivery from reaching another final outcome.</summary>
-    Fault
+    Fault,
+
+    /// <summary>A best-effort scheduled delivery was skipped before dispatch because worker admission was constrained.</summary>
+    Skipped
 }

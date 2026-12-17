@@ -22,7 +22,9 @@ sealed class FitzApplicationWorkers(
     ILogger<QueueRunner>? runnerLogger = null,
     ILogger<RequestNotificationRunner>? notificationLogger = null,
     PortiaDependencyStartup? startup = null,
-    IEnumerable<BootstrapRegistration>? bootstraps = null)
+    IEnumerable<BootstrapRegistration>? bootstraps = null,
+    WorkerAdmission? admission = null,
+    ScheduleRuntimeStatusRegistry? scheduleStatus = null)
     : BackgroundService, IHostedLifecycleService, IAsyncDisposable
 {
     readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
@@ -171,7 +173,7 @@ sealed class FitzApplicationWorkers(
         // Each definition builds its own runner, so a worker kind added later is hosted here
         // without an arm to add — and cannot silently fall into another kind's branch.
         var host = new FitzWorkerHost(connection.Client, scopes, serializer, catalog, _clock,
-            queueLogger, noticeLogger, scheduleLogger, runnerLogger, notificationLogger);
+            admission, scheduleStatus, queueLogger, noticeLogger, scheduleLogger, runnerLogger, notificationLogger);
         var listeners = new List<Func<CancellationToken, Task>>();
 
         foreach (var worker in _workers)

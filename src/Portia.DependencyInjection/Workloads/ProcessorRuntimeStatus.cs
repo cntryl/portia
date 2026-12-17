@@ -10,10 +10,11 @@ sealed class ProcessorRuntimeStatusRegistry
         WorkloadIdentity identity,
         int attemptLimit,
         TimeProvider clock,
-        CancellationToken ownership
+        CancellationToken ownership,
+        bool bootstrap = false
     )
     {
-        var observed = new ProcessorRuntimeStatus(attemptLimit, clock, ownership);
+        var observed = new ProcessorRuntimeStatus(attemptLimit, clock, ownership, bootstrap);
         _owners[identity] = observed;
         return observed;
     }
@@ -23,11 +24,47 @@ sealed class ProcessorRuntimeStatusRegistry
 
     internal ProcessorExecutionStatus? Observe(WorkloadIdentity identity)
         => _owners.TryGetValue(identity, out var status) ? status.Observe() : null;
+
+    internal KeyValuePair<WorkloadIdentity, ProcessorExecutionStatus>[] ObserveBootstraps()
+    {
+        var observed = new List<KeyValuePair<WorkloadIdentity, ProcessorExecutionStatus>>();
+
+        foreach (var pair in _owners)
+        {
+            if (!pair.Value.IsBootstrap || pair.Value.Observe() is not { } status)
+                continue;
+
+            observed.Add(new KeyValuePair<WorkloadIdentity, ProcessorExecutionStatus>(pair.Key, status));
+        }
+
+        return [.. observed];
+    }
+
+    internal (int Waiting, int Overdue) ObserveHandoffs()
+    {
+        var waiting = 0;
+        var overdue = 0;
+
+        foreach (var item in _owners)
+        {
+            if (item.Value.ObserveHandoff() is not { } handoff)
+                continue;
+
+            waiting++;
+
+            if (handoff.IsOverdue)
+                overdue++;
+        }
+
+        return (waiting, overdue);
+    }
 }
 
-sealed class ProcessorRuntimeStatus(int attemptLimit, TimeProvider clock, CancellationToken ownership)
+sealed class ProcessorRuntimeStatus(int attemptLimit, TimeProvider clock, CancellationToken ownership, bool isBootstrap = false)
 {
+    internal bool IsBootstrap { get; } = isBootstrap;
     internal Func<ProcessorAdmissionStatus[]>? Admission { get; set; }
+    internal Func<ProcessorWorkerAdmissionStatus>? WorkerAdmission { get; set; }
 
     ProcessorExecutionStatus _status = new("starting", clock.GetUtcNow(), null, null, "start", null, null, attemptLimit);
     ProcessorExecutionStatus? _journal;
@@ -43,17 +80,68 @@ sealed class ProcessorRuntimeStatus(int attemptLimit, TimeProvider clock, Cancel
         => Volatile.Write(ref _status,
             new ProcessorExecutionStatus(phase, clock.GetUtcNow(), stage, reason, next, retryAt, failures, attemptLimit));
 
-    internal void SetJournalWait(OperationalJournalWait? wait)
-        => Volatile.Write(ref _journal, wait is null ? null :
-            new ProcessorExecutionStatus("waiting_for_journal", wait.Since, wait.Transition, wait.Reason,
-                "retry_journal", wait.NextRetryAt, wait.Failures, attemptLimit));
+    internal void SetJournalWait(
+        OperationalJournalWait? wait,
+        TimeSpan? handoffTimeout = null,
+        DateTimeOffset? observedAt = null
+    )
+    {
+        if (wait is null)
+        {
+            Volatile.Write(ref _journal, null);
+            return;
+        }
+
+        ProcessorHandoffStatus? handoff = null;
+        var overdue = false;
+
+        if (wait.IsHandoff && handoffTimeout is { } timeout)
+        {
+            overdue = (observedAt ?? DateTimeOffset.UtcNow) - wait.Since >= timeout;
+            handoff = new ProcessorHandoffStatus(wait.Since, wait.Failures, wait.NextRetryAt, timeout, overdue);
+        }
+
+        var status = new ProcessorExecutionStatus(overdue ? "waiting_for_handoff" : "waiting_for_journal",
+            wait.Since, wait.Transition, wait.Reason, overdue ? "wait_for_previous_owner" : "retry_journal",
+            wait.NextRetryAt, wait.Failures, attemptLimit)
+        {
+            Handoff = handoff
+        };
+        Volatile.Write(ref _journal, status);
+    }
+
+    internal ProcessorHandoffStatus? ObserveHandoff() => ownership.IsCancellationRequested
+        ? null
+        : CurrentHandoff(Volatile.Read(ref _journal)?.Handoff);
+
+    ProcessorHandoffStatus? CurrentHandoff(ProcessorHandoffStatus? handoff) =>
+        handoff is { IsOverdue: false } && clock.GetUtcNow() - handoff.Since >= handoff.Timeout
+            ? handoff with { IsOverdue = true }
+            : handoff;
 
     internal ProcessorExecutionStatus? Observe()
     {
         if (ownership.IsCancellationRequested)
+        {
             return null;
+        }
 
         var status = Volatile.Read(ref _journal) ?? Volatile.Read(ref _status);
-        return Admission is null ? status : status with { Admission = Admission() };
+        var handoff = CurrentHandoff(status.Handoff);
+
+        if (handoff is { IsOverdue: true } && status.Handoff is { IsOverdue: false })
+        {
+            status = status with
+            {
+                Phase = "waiting_for_handoff",
+                NextAction = "wait_for_previous_owner",
+                Handoff = handoff
+            };
+        }
+
+        if (Admission is not null)
+            status = status with { Admission = Admission() };
+
+        return WorkerAdmission is null ? status : status with { WorkerAdmission = WorkerAdmission() };
     }
 }

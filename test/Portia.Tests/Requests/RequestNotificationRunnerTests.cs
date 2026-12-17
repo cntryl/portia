@@ -87,6 +87,26 @@ public sealed class RequestNotificationRunnerTests
         Assert.Equal(3, handler.LastValue);
     }
 
+    /// <summary>Skips an already-fired schedule before dispatch when the worker has no admission slot.</summary>
+    [Fact]
+    public async Task ShouldSkipScheduledDispatchGivenConstrainedWorkerAdmission()
+    {
+        // Arrange
+        var handler = new ChangeValueHandler();
+        using var busHost = PortiaTestBus.Create(handler);
+        var notification = new RequestNotification(new ChangeValue(1), null, RequestMetadata.Create(),
+            new ScheduleInvocation("schedule://test/work/item/run"), Actor: RequestActor.System);
+        var runner = new RequestNotificationRunner(new FakeRequestNotificationConsumer([notification]),
+            RequestDeliveryScopes.Fixed(busHost.Bus, new TestRequestActorValidator()),
+            null, new ConstrainedScheduleAdmission());
+
+        // Act
+        await runner.RunAsync(TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Null(handler.LastValue);
+    }
+
     /// <summary>
     ///     Verifies that a dispatch failure doesn't stop the run — later deliveries still dispatch,
     ///     matching this transport's "simply lost, not retried" guarantee (there's nothing to
@@ -235,6 +255,11 @@ public sealed class RequestNotificationRunnerTests
                 yield return item;
             }
         }
+    }
+
+    sealed class ConstrainedScheduleAdmission : IScheduledRequestAdmission
+    {
+        public IScheduledRequestPermit? TryEnterSchedule() => null;
     }
 
     sealed record ThrowingChangeValue(int Value) : IRequest;

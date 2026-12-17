@@ -49,17 +49,18 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
         Result<ProcessorStatus> denied;
         Result<ProcessorStatus> outsideScope;
         Result<ProcessorStatus> member;
+        Result<ProcessorStatus> bootstrap;
 
         // Act
         try
         {
-            await Task.WhenAll(control.ProjectorEntered.Task, control.ReactorEntered.Task)
+            await Task.WhenAll(control.ProjectorEntered.Task, control.ReactorEntered.Task, control.BootstrapEntered.Task)
                 .WaitAsync(TimeSpan.FromSeconds(15), ct);
 
             foreach (var name in names)
                 pending.Add(name, await GetStatusWhenReadyAsync(client, name, "global", ct));
 
-
+            bootstrap = await GetStatusWhenReadyAsync(client, StatusControl.BootstrapName, "global", ct);
             denied = await GetStatusWhenReadyAsync(client, StatusControl.ProjectorName, ct: ct);
             outsideScope = await GetStatusWhenReadyAsync(client, StatusControl.ReactorName, "tenant-a", ct);
             member = await GetStatusWhenReadyAsync(client, StatusControl.ProjectorName, "member", ct);
@@ -103,6 +104,10 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
 
 
         Assert.False(denied.IsSuccess);
+        Assert.True(bootstrap.IsSuccess);
+        Assert.Equal("bootstrap", bootstrap.Value.Kind);
+        Assert.Equal("processing", bootstrap.Value.Execution?.Phase);
+        Assert.True(bootstrap.Value.Owner?.HasOwner);
         Assert.Equal(RequestErrorKind.Unauthorized, denied.Error.Kind);
         Assert.Equal(!operationalPolicy, outsideScope.IsSuccess);
 
@@ -143,7 +148,8 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
                 .AddProjector<StatusProjector, IProjectionStore>(new CheckpointIdentity(StatusControl.ProjectorName, StatusProjector.Source),
                     options => options.PollInterval = TimeSpan.FromMilliseconds(10))
                 .AddReactor<StatusReactor>(StatusControl.ReactorName, StatusReactor.Source,
-                    options => options.PollInterval = TimeSpan.FromMilliseconds(10));
+                    options => options.PollInterval = TimeSpan.FromMilliseconds(10))
+                .AddBootstrap<StatusBootstrap>(StatusControl.BootstrapName);
 
             if (!reader)
                 _ = applicationBuilder.AddWorkers();
@@ -251,12 +257,24 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
     {
         internal const string ProjectorName = "balances / \u03b1";
         internal const string ReactorName = "receipt delivery";
+        internal const string BootstrapName = "reference data";
 
         internal TaskCompletionSource ProjectorEntered { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         internal TaskCompletionSource ReactorEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource BootstrapEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    internal sealed class StatusBootstrap(StatusControl control) : IBootstrapHandler
+    {
+        public async ValueTask<Result> HandleAsync(CancellationToken ct)
+        {
+            _ = control.BootstrapEntered.TrySetResult();
+            await control.Release.Task.WaitAsync(ct);
+            return Result.Success;
+        }
     }
 
     internal sealed class StatusProjector(StatusControl control, IProjectionStore store) : IProjectorHandler<ValueChanged>
