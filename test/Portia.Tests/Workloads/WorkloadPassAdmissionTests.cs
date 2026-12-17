@@ -5,6 +5,44 @@ namespace Cntryl.Portia;
 /// <summary>A worker bounds how many workload passes run at once, so idle fan-out cannot flood the broker.</summary>
 public sealed class WorkloadPassAdmissionTests
 {
+    /// <summary>A synchronous backlog cannot monopolize a coordinator's startup slot across full passes.</summary>
+    [Fact]
+    public async Task ShouldReturnToCoordinatorGivenSynchronousCatchUpPass()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var provider = WorkloadLifecycleTestHost.Create();
+        using var starting = new ThreadLocal<bool>();
+        var nextPass = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var passes = 0;
+        var descriptor = new WorkloadLifecycleDescriptor(_ =>
+        {
+            if (++passes == 1)
+                return ValueTask.FromResult(new ProjectionPassResult(default, ContinueImmediately: true));
+
+            nextPass.TrySetResult(starting.Value);
+            return ValueTask.FromResult(default(ProjectionPassResult));
+        });
+        using var worker = WorkloadLifecycleTestHost.Worker(provider, descriptor,
+            coordinator: new StartupProbeCoordinator(starting));
+
+        // Act
+        await worker.StartAsync(ct);
+        bool continuedInline;
+
+        try
+        {
+            continuedInline = await nextPass.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+        finally
+        {
+            await worker.StopAsync(ct);
+        }
+
+        // Assert
+        Assert.False(continuedInline);
+    }
+
     /// <summary>Pressure after journal acquisition still limits every fresh pass.</summary>
     [Theory]
     [InlineData("reactor")]
@@ -190,6 +228,29 @@ public sealed class WorkloadPassAdmissionTests
 
         while (value > current && Interlocked.CompareExchange(ref target, value, current) is var seen && seen != current)
             current = seen;
+    }
+
+    // Observe the synchronous call stack only. A continuation can start on a different thread
+    // before the coordinator returns its startup permit.
+    sealed class StartupProbeCoordinator(ThreadLocal<bool> starting) : IWorkloadCoordinator
+    {
+        public Task RunAsync(
+            Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
+            Func<WorkloadIdentity, CancellationToken, Task> run,
+            CancellationToken ct = default
+        )
+        {
+            starting.Value = true;
+
+            try
+            {
+                return run(workloads().Single(), ct);
+            }
+            finally
+            {
+                starting.Value = false;
+            }
+        }
     }
 
     // Runs every owned workload at once, as a worker that owns all of them does.

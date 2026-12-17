@@ -559,6 +559,7 @@ sealed partial class PortiaWorkloadService(
             while (!ct.IsCancellationRequested)
             {
                 WorkloadPass.Result result;
+                var completedInline = false;
 
                 if (pendingJournal is { } acquisition)
                 {
@@ -584,7 +585,9 @@ sealed partial class PortiaWorkloadService(
                 {
                     try
                     {
-                        result = await pass.RunAsync(operationalSession, woken, ct).ConfigureAwait(false);
+                        var execution = pass.RunAsync(operationalSession, woken, ct);
+                        completedInline = execution.IsCompletedSuccessfully;
+                        result = await execution.ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
                     {
@@ -718,6 +721,12 @@ sealed partial class PortiaWorkloadService(
                 if (result.Next == WorkloadPass.Disposition.Continue)
                 {
                     woken = true;
+
+                    // A synchronous backlog can keep the coordinator's startup slot indefinitely.
+                    // Yield outside the pass scope and permit, without capturing a caller's scheduler.
+                    if (completedInline)
+                        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+
                     continue;
                 }
 
