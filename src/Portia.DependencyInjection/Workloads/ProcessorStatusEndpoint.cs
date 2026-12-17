@@ -8,7 +8,7 @@ static class ProcessorStatusEndpoint
     internal static async Task RunAsync(
         IProcessorStatusRpcRegistrar registrar,
         WorkloadIdentity identity,
-        WorkloadRegistration registration,
+        Func<int, TimeSpan> retryDelay,
         TimeProvider clock,
         ILogger? logger,
         CancellationToken ct
@@ -39,7 +39,7 @@ static class ProcessorStatusEndpoint
                         RunnerFaultStage.Acquisition,
                         exception, logger);
                     failures = Math.Min(failures, 30) + 1;
-                    await Task.Delay(registration.GetFailureDelay(failures), clock, ct).ConfigureAwait(false);
+                    await Task.Delay(retryDelay(failures), clock, ct).ConfigureAwait(false);
                 }
             }
 

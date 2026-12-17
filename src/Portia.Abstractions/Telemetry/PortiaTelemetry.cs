@@ -58,6 +58,12 @@ public static partial class PortiaTelemetry
     static readonly Counter<long> RequestDelivery =
         Meter.CreateCounter<long>("portia.request.delivery.count", "{delivery}");
 
+    static readonly Counter<long> ScheduleFiring =
+        Meter.CreateCounter<long>("portia.schedule.firing.count", "{firing}");
+
+    static readonly Gauge<long> ScheduleLastSuccess =
+        Meter.CreateGauge<long>("portia.schedule.last_success.time", "s", "Unix time of the latest successful firing");
+
     static readonly Histogram<double> AuthorizationDuration =
         Meter.CreateHistogram("portia.authorization.duration", "s", null, null, LatencyBuckets);
 
@@ -116,6 +122,10 @@ public static partial class PortiaTelemetry
 
     static readonly UpDownCounter<long> FleetAssignmentActive =
         Meter.CreateUpDownCounter<long>("portia.fleet.assignment.active", "{assignment}");
+    static readonly UpDownCounter<long> FleetLeaseActive =
+        Meter.CreateUpDownCounter<long>("portia.fleet.lease.active", "{lease}");
+    static readonly Counter<long> FleetLeaseEvents =
+        Meter.CreateCounter<long>("portia.fleet.lease.event", "{event}");
 
     /// <summary>Starts an internal activity for one request-handler execution.</summary>
     /// <param name="requestName">The startup-bounded generated request discriminator.</param>
@@ -338,6 +348,28 @@ public static partial class PortiaTelemetry
         RequestDelivery.Add(1, new KeyValuePair<string, object?>("portia.request.name", requestName),
             new KeyValuePair<string, object?>("portia.transport.name", transport),
             new KeyValuePair<string, object?>("portia.outcome", DeliveryOutcomeName(outcome)));
+
+    internal static void RecordScheduleFiring(
+        string requestName,
+        RequestDeliveryOutcome outcome,
+        string schedule = "unclassified",
+        DateTimeOffset? completedAt = null
+    )
+    {
+        if (outcome is not (RequestDeliveryOutcome.Completed or RequestDeliveryOutcome.Skipped or RequestDeliveryOutcome.Lost))
+            throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "Only schedule firing outcomes can be recorded.");
+
+        ScheduleFiring.Add(1, new KeyValuePair<string, object?>("portia.request.name", requestName),
+            new KeyValuePair<string, object?>("portia.outcome", DeliveryOutcomeName(outcome)),
+            new KeyValuePair<string, object?>("portia.schedule.name", schedule));
+
+        if (outcome == RequestDeliveryOutcome.Completed && completedAt is { } success)
+        {
+            ScheduleLastSuccess.Record(success.ToUnixTimeSeconds(),
+                new KeyValuePair<string, object?>("portia.request.name", requestName),
+                new KeyValuePair<string, object?>("portia.schedule.name", schedule));
+        }
+    }
 
     /// <summary>Records the duration and outcome of one authorization policy or stage.</summary>
     /// <param name="started">The value returned by <see cref="StartTimestamp" />.</param>
@@ -657,6 +689,32 @@ public static partial class PortiaTelemetry
         }
     }
 
+    /// <summary>Records a broker-confirmed fleet lease grant.</summary>
+    internal static void RecordFleetLeaseGranted(ILogger? logger)
+    {
+        FleetLeaseActive.Add(1, new KeyValuePair<string, object?>("portia.scope", "partition"));
+        RecordFleetLeaseEvent("granted", logger);
+    }
+
+    /// <summary>Records the end of a lease callback after confirmed release or lease loss.</summary>
+    internal static void RecordFleetLeaseEnded(bool lost, bool confirmed, ILogger? logger)
+    {
+        FleetLeaseActive.Add(-1, new KeyValuePair<string, object?>("portia.scope", "partition"));
+        RecordFleetLeaseEvent(lost ? "lost" : confirmed ? "released" : "unconfirmed", logger);
+    }
+
+    static void RecordFleetLeaseEvent(string outcome, ILogger? logger)
+    {
+        FleetLeaseEvents.Add(1,
+        [
+            new KeyValuePair<string, object?>("portia.scope", "partition"),
+            new KeyValuePair<string, object?>("portia.outcome", outcome)
+        ]);
+
+        if (logger is not null)
+            LogFleetLease(logger, outcome);
+    }
+
     /// <summary>Logs one irrecoverably lost one-way delivery without business data.</summary>
     internal static void RecordLostDelivery(string requestName, string transport, ILogger? logger)
     {
@@ -681,6 +739,7 @@ public static partial class PortiaTelemetry
         RequestDeliveryOutcome.Abandoned => "abandoned",
         RequestDeliveryOutcome.Terminal => "terminal",
         RequestDeliveryOutcome.Lost => "lost",
+        RequestDeliveryOutcome.Skipped => "skipped",
         RequestDeliveryOutcome.Canceled => "canceled",
         RequestDeliveryOutcome.Fault => "fault",
         _ => throw new ArgumentOutOfRangeException(nameof(outcome))
@@ -689,6 +748,10 @@ public static partial class PortiaTelemetry
     [LoggerMessage(EventId = 1001, Level = LogLevel.Debug,
         Message = "Portia fleet partition assignment active: {Active}")]
     static partial void LogFleetAssignment(ILogger logger, bool active);
+
+    [LoggerMessage(EventId = 1006, Level = LogLevel.Debug,
+        Message = "Portia fleet partition lease {Outcome}")]
+    static partial void LogFleetLease(ILogger logger, string outcome);
 
     [LoggerMessage(EventId = 1002, Level = LogLevel.Error,
         Message = "Portia {RunnerName} fault at {Stage} ({ErrorType})")]

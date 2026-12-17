@@ -137,6 +137,8 @@ public static class FitzPortiaBuilderExtensions
             }
 
             var builder = new PortiaFitzBuilder(application);
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<ITransientExceptionClassifier,
+                FitzTransientExceptionClassifier>());
             _ = services.AddSingleton(new CapacityClassifier(static (error, dependencies) => error switch
             {
                 StreamException { DomainCode: FitzErrorCodes.StreamBusy } => WorkerAdmission.Events,

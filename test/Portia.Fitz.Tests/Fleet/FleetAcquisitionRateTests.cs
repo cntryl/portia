@@ -1,6 +1,10 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
+
 namespace Cntryl.Portia;
 
 /// <summary>New partition competitions are spread over reconciliations instead of starting in one burst.</summary>
+[Collection(TelemetryTestGroup.Name)]
 public sealed class FleetAcquisitionRateTests
 {
     /// <summary>One reconciliation starts at most the configured number of new competitions.</summary>
@@ -75,6 +79,66 @@ public sealed class FleetAcquisitionRateTests
         Assert.False(attemptedWhilePending);
     }
 
+    /// <summary>Lease telemetry starts at the broker grant and settles when the held callback ends.</summary>
+    [Fact]
+    public async Task ShouldRecordConfirmedLeaseLifecycleGivenDelayedGrant()
+    {
+        // Arrange
+        var outcomes = new ConcurrentQueue<string>();
+        using var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, meterListener) =>
+            {
+                if (instrument.Meter.Name == PortiaTelemetry.SourceName
+                    && instrument.Name == "portia.fleet.lease.event")
+                {
+                    meterListener.EnableMeasurementEvents(instrument);
+                }
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, _, tags, _) =>
+        {
+            foreach (var tag in tags)
+            {
+                if (tag.Key == "portia.outcome" && tag.Value is string outcome)
+                    outcomes.Enqueue(outcome);
+            }
+        });
+        listener.Start();
+        var leases = new ControlledLeaseCompetitor();
+        var runner = new FleetPartitionRunner(leases, new SingleWorkerMembership());
+        var callbackStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var options = SingleWorkerMembership.Options(TimeSpan.FromSeconds(30)) with { MaxConcurrentAcquisitions = 1 };
+        var fleet = runner.RunAsync(["lease://portia/rate/p0"], async (_, token) =>
+        {
+            callbackStarted.TrySetResult();
+
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                // The competitor can complete its release after the callback drains.
+            }
+        }, options, lifetime.Token);
+
+        // Act
+        await leases.FirstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        var outcomesBeforeGrant = outcomes.ToArray();
+        leases.Grant.SetResult();
+        await callbackStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        var outcomesAfterGrant = outcomes.ToArray();
+        await lifetime.CancelAsync();
+        await fleet.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Empty(outcomesBeforeGrant);
+        Assert.Equal(["granted"], outcomesAfterGrant);
+        Assert.Equal(["granted", "released"], outcomes.ToArray());
+    }
+
     /// <summary>The limit must allow at least one competition per reconciliation.</summary>
     [Fact]
     public async Task ShouldRejectConfigurationGivenNonPositiveAcquisitionLimit()
@@ -120,13 +184,14 @@ public sealed class FleetAcquisitionRateTests
         }
     }
 
-    sealed class ControlledLeaseCompetitor : IPartitionLeaseCompetitor
+    internal sealed class ControlledLeaseCompetitor : IPartitionLeaseCompetitor
     {
         int _attempts;
 
         internal TaskCompletionSource FirstStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource SecondStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Grant { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Granted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public async Task WithLeaseAsync(
             string route,
@@ -142,7 +207,9 @@ public sealed class FleetAcquisitionRateTests
                 SecondStarted.SetResult();
 
             await Grant.Task.WaitAsync(ct);
-            await callback(ct);
+            var work = callback(ct);
+            Granted.TrySetResult();
+            await work;
         }
     }
 }

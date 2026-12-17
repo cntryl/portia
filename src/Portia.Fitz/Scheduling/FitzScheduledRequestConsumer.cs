@@ -41,6 +41,7 @@ public sealed class FitzScheduledRequestConsumer(
 
     readonly IScheduleClient _schedule = schedule ?? throw new ArgumentNullException(nameof(schedule));
     readonly IServiceScopeFactory? _scopes;
+    readonly ScheduleRuntimeStatusRegistry? _scheduleStatus;
     readonly IRequestDeserializer _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
 
     internal FitzScheduledRequestConsumer(
@@ -50,11 +51,13 @@ public sealed class FitzScheduledRequestConsumer(
         RequestTransportCatalog catalog,
         IServiceScopeFactory scopes,
         TimeProvider timeProvider,
-        ILogger<FitzScheduledRequestConsumer>? logger = null
+        ILogger<FitzScheduledRequestConsumer>? logger = null,
+        ScheduleRuntimeStatusRegistry? scheduleStatus = null
     )
         : this(schedule, serializer, route, catalog, ScopedValidatorSentinel.Instance, logger, timeProvider)
     {
         _scopes = scopes ?? throw new ArgumentNullException(nameof(scopes));
+        _scheduleStatus = scheduleStatus;
     }
 
     /// <inheritdoc />
@@ -83,6 +86,11 @@ public sealed class FitzScheduledRequestConsumer(
         {
             await stop.CancelAsync().ConfigureAwait(false);
             await pump.ConfigureAwait(false);
+
+            while (output.Reader.TryRead(out var abandoned))
+            {
+                RecordLost(((ScheduleInvocation)abandoned.Invocation).Route);
+            }
         }
     }
 
@@ -109,19 +117,26 @@ public sealed class FitzScheduledRequestConsumer(
                         continue;
                     }
 
-                    var attempt = await TryValidateActorAsync(firing, ct).ConfigureAwait(false);
+                    try
+                    {
+                        var attempt = await TryValidateActorAsync(firing, ct).ConfigureAwait(false);
 
-                    if (attempt.Actor is { } actor)
-                    {
-                        await output.WriteAsync(firing.Deliver(actor), ct).ConfigureAwait(false);
+                        if (attempt.Actor is { } actor)
+                        {
+                            await output.WriteAsync(firing.Deliver(actor), ct).ConfigureAwait(false);
+                        }
+                        else if (attempt.Retry)
+                        {
+                            // Bound pending validation work before transferring the firing to its retry task.
+                            await retrySlots.WaitAsync(ct).ConfigureAwait(false);
+                            _ = retries.RemoveAll(retry => retry.IsCompleted);
+                            retries.Add(RetryAsync(firing, output, retrySlots, ct));
+                        }
                     }
-                    else if (attempt.Retry)
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
                     {
-                        // Bounded so an unavailable validator during a burst of firings applies
-                        // backpressure to the route instead of accumulating unbounded pending retries.
-                        await retrySlots.WaitAsync(ct).ConfigureAwait(false);
-                        _ = retries.RemoveAll(retry => retry.IsCompleted);
-                        retries.Add(RetryAsync(firing, output, retrySlots, ct));
+                        RecordLost(firing.Route);
+                        throw;
                     }
                 }
             }
@@ -178,6 +193,10 @@ public sealed class FitzScheduledRequestConsumer(
                 delaySeconds = Math.Min(delaySeconds * 2, MaxValidationRetryDelaySeconds);
             }
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            RecordLost(firing.Route);
+        }
         finally
         {
             _ = retrySlots.Release();
@@ -229,7 +248,7 @@ public sealed class FitzScheduledRequestConsumer(
             // Only the failure's type is reported: the route and payload can carry tenant data.
             PortiaTelemetry.RecordRunnerFault(nameof(FitzScheduledRequestConsumer), RunnerFaultStage.Validation,
                 new UntranslatableScheduledRequestException(ex), logger);
-            RecordLost();
+            RecordLost(notification.Route);
             return null;
         }
     }
@@ -277,7 +296,7 @@ public sealed class FitzScheduledRequestConsumer(
 
             if (!result.Error!.IsTransient)
             {
-                RecordLost();
+                RecordLost(firing.Route);
                 return new ValidationAttempt(null, false);
             }
 
@@ -298,10 +317,15 @@ public sealed class FitzScheduledRequestConsumer(
         return new ValidationAttempt(null, true);
     }
 
-    void RecordLost()
+    void RecordLost(string route)
     {
         PortiaTelemetry.RecordLostDelivery("unknown", "schedule", logger);
         PortiaTelemetry.RecordDelivery("unknown", "schedule", RequestDeliveryOutcome.Lost);
+
+        if (_scheduleStatus is null)
+            PortiaTelemetry.RecordScheduleFiring("unknown", RequestDeliveryOutcome.Lost);
+        else
+            _scheduleStatus.RecordFiring(route, "unknown", RequestDeliveryOutcome.Lost, _clock.GetUtcNow());
     }
 
     readonly record struct ValidationAttempt(ClaimsPrincipal? Actor, bool Retry);

@@ -83,6 +83,48 @@ public sealed class PortiaProbeTests
         Assert.Equal(2, dependency.Calls);
     }
 
+    /// <summary>Readiness remains unhealthy while an assigned bootstrap is pending and recovers on completion.</summary>
+    [Fact]
+    public async Task ShouldGateReadinessGivenAnIncompleteBootstrap()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var runtime = new ProcessorRuntimeStatusRegistry();
+        var schedules = new ScheduleRuntimeStatusRegistry();
+        var builder = Host.CreateApplicationBuilder();
+        _ = builder.Services.AddSingleton(runtime);
+        _ = builder.Services.AddSingleton(schedules);
+        _ = builder.Services.AddSingleton(new WorkerAdmission(8, TimeProvider.System));
+        schedules.Record("schedule://test/work/item/run", RequestDeliveryOutcome.Skipped, DateTimeOffset.UtcNow);
+        _ = builder.Services.AddPortia().AddBootstrap<ReadinessBootstrapHandler>("reference-data");
+        _ = builder.Services.AddPortiaProbes();
+        using var host = builder.Build();
+        using var ownership = new CancellationTokenSource();
+        var observation = runtime.Start(new WorkloadIdentity("reference-data"), 1, TimeProvider.System,
+            ownership.Token, bootstrap: true);
+        observation.Set("pending", "prerequisite", "dependency_unavailable", "check_prerequisites");
+        var journal = runtime.Start(new WorkloadIdentity("projector"), 3, TimeProvider.System, ownership.Token);
+        var now = DateTimeOffset.UtcNow;
+        journal.SetJournalWait(new OperationalJournalWait("ownership-acquisition", "workload-lock-conflict",
+            now.AddSeconds(-35), now.AddSeconds(5), 3), TimeSpan.FromSeconds(30), now);
+        await host.StartAsync(ct);
+        var probes = host.Services.GetRequiredService<PortiaProbes>();
+
+        // Act
+        var pending = await probes.CheckAsync(PortiaProbeKind.Readiness, ct);
+        observation.Set("completed", "bootstrap", next: "none");
+        var completed = await probes.CheckAsync(PortiaProbeKind.Readiness, ct);
+        await host.StopAsync(ct);
+
+        // Assert
+        Assert.Equal(HealthStatus.Unhealthy, pending.Status);
+        Assert.Equal(1, pending.Entries["portia_worker_runtime"].Data["bootstrap_incomplete"]);
+        Assert.Equal(8, pending.Entries["portia_worker_runtime"].Data["worker_admission_target"]);
+        Assert.Equal(1, pending.Entries["portia_worker_runtime"].Data["handoff_overdue"]);
+        Assert.Equal(1L, pending.Entries["portia_worker_runtime"].Data["schedule_skipped"]);
+        Assert.Equal(HealthStatus.Healthy, completed.Status);
+    }
+
     /// <summary>Mapping without the shared registration fails during composition.</summary>
     [Fact]
     public async Task ShouldRejectProbeMappingGivenOnlyStandardHealthChecksAreRegistered()
@@ -112,5 +154,10 @@ public sealed class PortiaProbeTests
             _ = Interlocked.Increment(ref dependency.Calls);
             return Task.FromResult(new HealthCheckResult(dependency.Status, "internal dependency details"));
         }
+    }
+
+    sealed class ReadinessBootstrapHandler : IBootstrapHandler
+    {
+        public ValueTask<Result> HandleAsync(CancellationToken ct) => ValueTask.FromResult(Result.Success);
     }
 }

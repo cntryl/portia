@@ -36,6 +36,8 @@ public sealed class BootstrapWorkloadTests
         var needsBootstrap = await readiness.CheckAsync(PortiaProbeKind.Readiness, ct);
         probe.Finish.SetResult(Result.Success);
         await probe.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        await WaitUntilAsync(async () =>
+            (await readiness.CheckAsync(PortiaProbeKind.Readiness, ct)).Status == HealthStatus.Healthy, ct);
         var acceptsWork = await readiness.CheckAsync(PortiaProbeKind.Readiness, ct);
         await host.StopAsync(ct);
 
@@ -273,9 +275,9 @@ public sealed class BootstrapWorkloadTests
         Assert.IsAssignableFrom<OperationCanceledException>(stopped);
     }
 
-    /// <summary>A persistent transient failure parks after three attempts.</summary>
+    /// <summary>Transient assignments continue beyond the former three-attempt limit.</summary>
     [Fact]
-    public async Task ShouldParkGivenTransientFailuresExhaustTheAttemptBudget()
+    public async Task ShouldRetryPastPreviousAttemptLimitGivenTransientFailures()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -283,7 +285,10 @@ public sealed class BootstrapWorkloadTests
         var coordinator = new TestWorkloadCoordinator(assign: true);
         var log = new BootstrapFailureLog();
         var probe = new StartupProbe();
-        probe.Finish.TrySetResult(RequestError.Unavailable("Dependency busy."));
+        var attempts = 0;
+        probe.Run = _ => ValueTask.FromResult(Interlocked.Increment(ref attempts) < 4
+            ? Result.Failure(RequestError.Unavailable("Dependency busy."))
+            : Result.Success);
         using var host = BuildHost("reference-data", probe, app =>
         {
             _ = app.Services.AddSingleton<IWorkloadCoordinator>(coordinator);
@@ -294,17 +299,123 @@ public sealed class BootstrapWorkloadTests
         // Act
         await host.StartAsync(ct);
         var run = await coordinator.OwnedRun.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
-        clock.Advance(await clock.WaitForDelayAsync(ct));
-        clock.Advance(await clock.WaitForDelayAsync(ct));
-        var failure = await log.Failure.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        var delays = new List<TimeSpan>();
+
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            _ = await probe.Started.Reader.ReadAsync(ct);
+            _ = await probe.Disposals.Reader.ReadAsync(ct);
+
+            if (attempt < 3)
+            {
+                var delay = await clock.WaitForDelayAsync(ct);
+                delays.Add(delay);
+                clock.Advance(delay);
+            }
+        }
+
         var completedBeforeStop = run.IsCompleted;
         await host.StopAsync(ct);
 
         // Assert
         Assert.False(completedBeforeStop);
-        Assert.Equal(3, probe.Started.Reader.Count);
-        Assert.Equal(3, probe.Disposals.Reader.Count);
-        Assert.Contains("3 attempts with Unavailable", failure.Message, StringComparison.Ordinal);
+        Assert.Equal(4, attempts);
+        Assert.Equal(3, delays.Count);
+        Assert.InRange(delays[0].TotalMilliseconds, 125, 250);
+        Assert.InRange(delays[1].TotalMilliseconds, 250, 500);
+        Assert.InRange(delays[2].TotalMilliseconds, 500, 1_000);
+        Assert.False(log.Failure.Task.IsCompleted);
+    }
+
+    /// <summary>A declared prerequisite keeps bootstrap pending without calling the handler, then completes on the same assignment.</summary>
+    [Fact]
+    public async Task ShouldWaitForScopedPrerequisiteGivenDelayedAvailability()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        var coordinator = new TestWorkloadCoordinator(assign: true);
+        var prerequisite = new PrerequisiteControl();
+        var runtimeRegistry = new ProcessorRuntimeStatusRegistry();
+        var probe = new StartupProbe { Run = _ => ValueTask.FromResult(Result.Success) };
+        using var host = BuildHost("reference-data", probe, app =>
+        {
+            _ = app.Services.AddSingleton(prerequisite);
+            _ = app.Services.AddSingleton<IWorkloadCoordinator>(coordinator);
+            _ = app.Services.AddSingleton<TimeProvider>(clock);
+            _ = app.Services.AddSingleton(runtimeRegistry);
+        }, configureBootstrap: options => options.AddPrerequisite<DelayedPrerequisite>());
+
+        // Act
+        await host.StartAsync(ct);
+        _ = await coordinator.OwnedRun.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        var identity = new WorkloadIdentity("reference-data");
+        await WaitUntilAsync(() => runtimeRegistry.Observe(identity)?.Phase == "pending", ct);
+        var pending = runtimeRegistry.Observe(identity);
+        var commandStartedWhilePending = probe.Started.Reader.TryPeek(out _);
+        prerequisite.IsReady = true;
+        clock.Advance(await clock.WaitForDelayAsync(ct));
+        var started = await probe.Started.Reader.ReadAsync(ct);
+        await probe.Disposals.Reader.ReadAsync(ct);
+        await WaitUntilAsync(() => runtimeRegistry.Observe(identity)?.Phase == "completed", ct);
+        var completed = runtimeRegistry.Observe(identity);
+        await host.StopAsync(ct);
+
+        // Assert
+        Assert.Equal("data_source_unavailable", pending?.Reason);
+        Assert.NotNull(pending?.RetryAt);
+        Assert.False(commandStartedWhilePending);
+        Assert.Equal(identity, started);
+        Assert.Equal("completed", completed?.Phase);
+        Assert.Equal(2, prerequisite.Checks);
+    }
+
+    /// <summary>Only explicit readiness can authorize starting the bootstrap handler.</summary>
+    [Fact]
+    public void ShouldWaitGivenUninitializedPrerequisiteResult()
+    {
+        // Arrange
+        var result = default(BootstrapPrerequisiteResult);
+
+        // Act
+        var state = result.State;
+
+        // Assert
+        Assert.Equal(BootstrapPrerequisiteState.Pending, state);
+    }
+
+    /// <summary>A permanent prerequisite failure is visible and leaves its assigned command uncalled.</summary>
+    [Fact]
+    public async Task ShouldExposeFailedPrerequisiteGivenPermanentRefusal()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var clock = new ManualTestClock();
+        var coordinator = new TestWorkloadCoordinator(assign: true);
+        var prerequisite = new PrerequisiteControl { PermanentlyFailed = true };
+        var runtimeRegistry = new ProcessorRuntimeStatusRegistry();
+        var probe = new StartupProbe();
+        using var host = BuildHost("reference-data", probe, app =>
+        {
+            _ = app.Services.AddSingleton(prerequisite);
+            _ = app.Services.AddSingleton<IWorkloadCoordinator>(coordinator);
+            _ = app.Services.AddSingleton<TimeProvider>(clock);
+            _ = app.Services.AddSingleton(runtimeRegistry);
+        }, configureBootstrap: options => options.AddPrerequisite<DelayedPrerequisite>());
+
+        // Act
+        await host.StartAsync(ct);
+        _ = await coordinator.OwnedRun.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        var identity = new WorkloadIdentity("reference-data");
+        await WaitUntilAsync(() => runtimeRegistry.Observe(identity)?.Phase == "failed", ct);
+        var failed = runtimeRegistry.Observe(identity);
+        var handlerStarted = probe.Started.Reader.TryPeek(out _);
+        await host.StopAsync(ct);
+
+        // Assert
+        Assert.Equal("failed", failed?.Phase);
+        Assert.Equal("schema_incompatible", failed?.Reason);
+        Assert.False(handlerStarted);
     }
 
     /// <summary>Ownership loss cancels the retry delay without re-entering the handler.</summary>
@@ -431,19 +542,65 @@ public sealed class BootstrapWorkloadTests
         StartupProbe probe,
         Action<PortiaBuilder> configure,
         bool activateWorkers = true,
-        WorkloadScope scope = WorkloadScope.Global
+        WorkloadScope scope = WorkloadScope.Global,
+        Action<BootstrapOptions>? configureBootstrap = null
     )
     {
         var builder = Host.CreateApplicationBuilder();
         _ = builder.Services.AddSingleton(probe);
         var app = builder.Services.AddPortia().AddRequestHandler<StartupHandler>();
         configure(app);
-        _ = app.AddBootstrap<StartupBootstrapHandler>(name, scope);
+
+        if (configureBootstrap is null)
+            _ = app.AddBootstrap<StartupBootstrapHandler>(name, scope);
+        else
+            _ = app.AddBootstrap<StartupBootstrapHandler>(name, scope, configureBootstrap);
+
 
         if (activateWorkers)
             _ = app.AddWorkers();
 
         return builder.Build();
+    }
+
+    static async Task WaitUntilAsync(Func<bool> condition, CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+
+        while (!condition())
+            await Task.Delay(5, deadline.Token);
+    }
+
+    static async Task WaitUntilAsync(Func<Task<bool>> condition, CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+
+        while (!await condition())
+            await Task.Delay(5, deadline.Token);
+    }
+
+    sealed class PrerequisiteControl
+    {
+        internal bool IsReady { get; set; }
+        internal bool PermanentlyFailed { get; init; }
+        internal int Checks;
+    }
+
+    sealed class DelayedPrerequisite(PrerequisiteControl control) : IBootstrapPrerequisite
+    {
+        public ValueTask<BootstrapPrerequisiteResult> CheckAsync(CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            _ = Interlocked.Increment(ref control.Checks);
+            var result = control.PermanentlyFailed
+                ? BootstrapPrerequisiteResult.Failed("schema_incompatible")
+                : control.IsReady
+                    ? BootstrapPrerequisiteResult.Ready
+                    : BootstrapPrerequisiteResult.Pending("data_source_unavailable");
+            return ValueTask.FromResult(result);
+        }
     }
 
     sealed class TestWorkloadCoordinator(bool assign) : IWorkloadCoordinator

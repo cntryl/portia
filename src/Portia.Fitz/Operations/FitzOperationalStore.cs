@@ -14,6 +14,7 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
     readonly TimeProvider _clock;
     readonly HashSet<OperationalScope> _notificationScopes;
     readonly FitzOperationalFrames _frames;
+    readonly FitzOperationalIndexWriteGate _indexWrites = new();
 
     /// <summary>Creates a journal using the application-configured checkpoint base route.</summary>
     public FitzOperationalStore(IKvClient client, string checkpointBaseRoute)
@@ -239,7 +240,8 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
         string route,
         CheckpointIdentity identity,
         Func<IKvTransaction, int, ValueTask<bool>> write,
-        CancellationToken ct
+        CancellationToken ct,
+        bool sharedIndex = false
     )
     {
         var frameSize = _frames.Size;
@@ -248,16 +250,22 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
         {
             try
             {
-                return await WriteOnceAsync(route, identity, tx => write(tx, frameSize), ct).ConfigureAwait(false);
+                return await WriteOnceAsync(route, identity, tx => write(tx, frameSize), sharedIndex, ct)
+                    .ConfigureAwait(false);
             }
             catch (Exception exception) when (_frames.TryLower(exception, frameSize, ct))
             {
-                return await WriteOnceAsync(route, identity, tx => write(tx, _frames.Size), ct).ConfigureAwait(false);
+                return await WriteOnceAsync(route, identity, tx => write(tx, _frames.Size), sharedIndex, ct)
+                    .ConfigureAwait(false);
             }
         }
         catch (Exception exception) when (FitzOperationalFrames.IsSizeRefusal(exception))
         {
             throw OperationalJournalSizeException.Refused(exception);
+        }
+        catch (Exception exception) when (FitzOperationalTransientFailures.IsRecognized(exception))
+        {
+            throw FitzOperationalTransientFailures.Translate(exception);
         }
     }
 
@@ -265,11 +273,26 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
         string route,
         CheckpointIdentity identity,
         Func<IKvTransaction, ValueTask<bool>> write,
+        bool sharedIndex,
         CancellationToken ct
     )
     {
-        var tx = await FitzKvCheckpoints.BeginAsync(_client, route,
-            KvMode.ReadWrite, "Operations", identity, ct).ConfigureAwait(false);
+        IKvTransaction tx;
+
+        try
+        {
+            tx = await FitzKvCheckpoints.BeginAsync(_client, route,
+                KvMode.ReadWrite, sharedIndex ? "Operational index" : "Operational journal", identity, ct)
+                .ConfigureAwait(false);
+        }
+        catch (ProjectionConcurrencyException exception) when (exception is not OperationalCheckpointConflictException)
+        {
+            var cause = exception.InnerException ?? exception;
+            throw sharedIndex
+                ? new OperationalJournalIndexConflictException(exception.Message, cause)
+                : new OperationalJournalWorkloadLockException(exception.Message, cause);
+        }
+
         var finalized = false;
 
         try

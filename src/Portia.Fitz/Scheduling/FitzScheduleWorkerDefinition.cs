@@ -7,9 +7,15 @@ sealed record FitzScheduleWorkerDefinition(string Route) : FitzRoutedWorkerDefin
     internal static FitzScheduleWorkerDefinition For(RequestRouteAttribute route) =>
         new(Format(ScheduleScheme, route, true));
 
-    internal override Func<CancellationToken, Task>? CreateRunner(FitzWorkerHost host) =>
-        new RequestNotificationRunner(
+    internal override Func<CancellationToken, Task>? CreateRunner(FitzWorkerHost host)
+    {
+        if (!Route.Contains('*', StringComparison.Ordinal))
+            host.ScheduleStatus?.Register(Route);
+
+        return new RequestNotificationRunner(
             new FitzScheduledRequestConsumer(host.Client.Schedule, host.Serializer, Route, host.Catalog,
-                host.Scopes, host.Clock, host.ScheduleLogger),
-            new DependencyInjectionRequestDeliveryScopeFactory(host.Scopes), host.NotificationLogger).RunAsync;
+                host.Scopes, host.Clock, host.ScheduleLogger, host.ScheduleStatus),
+            new DependencyInjectionRequestDeliveryScopeFactory(host.Scopes), host.NotificationLogger,
+            host.Admission, host.ScheduleStatus, host.Clock).RunAsync;
+    }
 }

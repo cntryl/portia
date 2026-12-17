@@ -19,9 +19,11 @@ sealed class ShardedWorkloadCoordinator(
     FleetRunOptions options,
     ILogger<FleetPartitionRunner>? logger = null,
     TimeProvider? clock = null,
-    int? startConcurrency = null)
+    int? startConcurrency = null,
+    WorkerAdmission? admission = null)
 {
     readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    readonly int _startCeiling = startConcurrency ?? Environment.ProcessorCount;
     readonly PassGate _starts = new(startConcurrency ?? Environment.ProcessorCount);
 
     internal Task RunAsync(
@@ -57,6 +59,13 @@ sealed class ShardedWorkloadCoordinator(
             while (!ct.IsCancellationRequested)
             {
                 var desired = buckets.Get(shard);
+
+                if (admission is not null)
+                {
+                    var baseline = Math.Min(_startCeiling, admission.Maximum);
+                    var adjusted = (int)Math.Max(1, (long)baseline * admission.ObserveWorker().Target / admission.Maximum);
+                    _starts.SetMaximum(adjusted);
+                }
 
                 foreach (var (identity, current) in running.ToArray())
                 {

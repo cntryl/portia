@@ -611,6 +611,9 @@ public sealed partial class PortiaBuilder
             configure(staged);
 
         var direct = Services.Where(descriptor => !snapshot.Contains(descriptor)).ToArray();
+        staged.TryAddSingleton<IWorkerHostPressureSampler, RuntimeWorkerHostPressureSampler>();
+        staged.TryAddSingleton<WorkerAdmission>(WorkerAdmission.Create);
+        staged.TryAddSingleton<ScheduleRuntimeStatusRegistry>();
         _ = staged.AddSingleton<IHostedService, PortiaWorkloadService>();
         Services.Clear();
 

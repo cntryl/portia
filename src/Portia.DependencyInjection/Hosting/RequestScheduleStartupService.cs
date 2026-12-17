@@ -5,7 +5,8 @@ namespace Cntryl.Portia;
 sealed class RequestScheduleStartupService(
     IEnumerable<IRequestScheduleDeclaration> declarations,
     IServiceProvider services,
-    PortiaDependencyStartup startup) : IHostedLifecycleService
+    PortiaDependencyStartup startup,
+    ScheduleRuntimeStatusRegistry? schedules = null) : IHostedLifecycleService
 {
     IRequestScheduler? _scheduler;
 
@@ -37,7 +38,12 @@ sealed class RequestScheduleStartupService(
 
     async Task EnsureAsync(IRequestScheduler scheduler, CancellationToken cancellationToken)
     {
+        var ordinal = 0;
+
         foreach (var declaration in declarations)
-            _ = await declaration.EnsureAsync(scheduler, cancellationToken).ConfigureAwait(false);
+        {
+            var route = await declaration.EnsureAsync(scheduler, cancellationToken).ConfigureAwait(false);
+            schedules?.Register(route, ++ordinal);
+        }
     }
 }

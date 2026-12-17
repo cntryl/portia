@@ -112,22 +112,26 @@ public sealed class FitzNotificationFaultTests
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         var clock = new ManualTestClock();
+        var status = new ScheduleRuntimeStatusRegistry();
+        const string route = "schedule://test/shared/action/run";
         var consumer = new FitzScheduledRequestConsumer(new OnePayloadScheduleClient(ScheduledPayload(serializer)),
-            serializer, "schedule://test/shared/action/run",
+            serializer, route,
             TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
-            provider.GetRequiredService<IServiceScopeFactory>(), clock);
+            provider.GetRequiredService<IServiceScopeFactory>(), clock, scheduleStatus: status);
         using var cancellation = new CancellationTokenSource();
         await using var enumerator = consumer.ReadAsync(cancellation.Token).GetAsyncEnumerator(TestContext.Current.CancellationToken);
 
         // Act
         var move = enumerator.MoveNextAsync().AsTask();
+        var delay = await clock.WaitForDelayAsync(TestContext.Current.CancellationToken);
+        await cancellation.CancelAsync();
+        var failure = await Record.ExceptionAsync(() => move);
 
         // Assert
-        Assert.Equal(TimeSpan.FromSeconds(1), await clock.WaitForDelayAsync(TestContext.Current.CancellationToken));
-        await cancellation.CancelAsync();
-
-        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => move);
+        Assert.Equal(TimeSpan.FromSeconds(1), delay);
+        Assert.IsAssignableFrom<OperationCanceledException>(failure);
         Assert.Equal(1, tracker.Disposed);
+        Assert.Equal(1, status.Observe(route)?.LostFirings);
     }
 
     /// <summary>A transient validator outage longer than three attempts must not discard a live firing.</summary>
@@ -246,6 +250,25 @@ public sealed class FitzNotificationFaultTests
             new FitzScheduledRequestEnvelope(1, "scheduler", "portia", [123]),
             FitzJsonContext.Default.FitzScheduledRequestEnvelope);
         var tracker = new ValidatorTracker { AlwaysTransient = true };
+        var outcomes = new List<string>();
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = static (instrument, meter) =>
+        {
+            if (instrument.Meter.Name == PortiaTelemetry.SourceName &&
+                instrument.Name == "portia.schedule.firing.count")
+            {
+                meter.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+        {
+            foreach (var tag in tags)
+            {
+                if (tag.Key == "portia.outcome" && tag.Value is string outcome)
+                    outcomes.Add(outcome);
+            }
+        });
+        listener.Start();
         var services = new ServiceCollection();
         _ = services.AddSingleton(tracker);
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
@@ -261,6 +284,7 @@ public sealed class FitzNotificationFaultTests
         // Assert
         Assert.False(await enumerator.MoveNextAsync());
         Assert.Equal(0, tracker.Attempts);
+        Assert.Equal(["lost"], outcomes);
     }
 
     /// <summary>A definite validator rejection is dropped without scheduling a retry.</summary>

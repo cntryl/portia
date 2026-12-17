@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Cntryl.Portia;
 
 interface IAdmissionCoordinator
@@ -10,7 +12,11 @@ sealed record CapacityClassifier(
     Func<Exception, IReadOnlyList<string>, string?> Classify, int? PoolSize = null, bool DuringHandling = false);
 
 // All queues and counters belong to one worker. No waiter holds a subset of its dependencies.
-sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<CapacityClassifier>? classifiers = null)
+sealed class WorkerAdmission(
+    int maximum,
+    TimeProvider clock,
+    IEnumerable<CapacityClassifier>? classifiers = null,
+    bool hostSized = false) : IScheduledRequestAdmission
 {
     internal const string Events = "events";
     internal const string Projections = "projections";
@@ -23,9 +29,37 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
     readonly LinkedList<Waiter> _ordinary = [];
     int _active;
     int _streak;
+    int _target = maximum;
+    int _hostPressureStreak;
+    bool _hostPressureActive;
+    DateTimeOffset _hostRecoveryAt;
+    DateTimeOffset _hostAdjustedAt = clock.GetUtcNow();
+    string _hostReason = hostSized ? "host_capacity" : "configured";
+    WorkerHostPressureSample? _lastHostSample;
 
-    internal int Maximum => maximum;
-    internal int? PoolLimit => _classifiers.Select(item => item.PoolSize).Where(size => size < maximum).Min();
+    internal static WorkerAdmission Create(IServiceProvider services) =>
+        Create(services.GetService<PortiaWorkerOptions>(), services.GetService<IWorkerHostPressureSampler>(),
+            services.GetService<TimeProvider>() ?? TimeProvider.System, services.GetServices<CapacityClassifier>());
+
+    internal static WorkerAdmission Create(
+        PortiaWorkerOptions? options,
+        IWorkerHostPressureSampler? sampler,
+        TimeProvider clock,
+        IEnumerable<CapacityClassifier>? classifiers
+    )
+    {
+        var configured = options ?? new PortiaWorkerOptions();
+
+        if (configured.HasExplicitMaxConcurrentPasses)
+            return new WorkerAdmission(configured.MaxConcurrentPasses, clock, classifiers);
+
+        var maximum = (sampler ?? new RuntimeWorkerHostPressureSampler()).Sample()
+            .RecommendedConcurrency(configured.MaxConcurrentPasses);
+        return new WorkerAdmission(maximum, clock, classifiers, hostSized: true);
+    }
+
+    internal int Maximum { get; } = maximum;
+    internal int? PoolLimit => _classifiers.Select(item => item.PoolSize).Where(size => size < Maximum).Min();
 
     internal ProcessorAdmissionStatus[] Observe(string[] dependencies)
     {
@@ -34,10 +68,97 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
             return Array.ConvertAll(dependencies, name =>
             {
                 var b = GetBudget(name);
-                return new ProcessorAdmissionStatus(name, b.Target, maximum, b.Active, b.Waiting, b.Adjusted,
+                return new ProcessorAdmissionStatus(name, b.Target, Maximum, b.Active, b.Waiting, b.Adjusted,
                     b.Reason, b.Start, b.Observed, b.Fallback);
             });
         }
+    }
+
+    internal ProcessorWorkerAdmissionStatus ObserveWorker()
+    {
+        lock (_sync)
+        {
+            return new ProcessorWorkerAdmissionStatus(_target, Maximum, _active,
+                _priority.Count + _ordinary.Count, _hostAdjustedAt, _hostReason);
+        }
+    }
+
+    internal void ObserveHostPressure(WorkerHostPressureSample sample)
+    {
+        lock (_sync)
+        {
+            _lastHostSample = sample;
+            var reason = sample.PressureReason;
+
+            if (reason is not null)
+            {
+                if (++_hostPressureStreak < 2)
+                    return;
+
+                _hostPressureStreak = 0;
+                var next = Math.Max(1, _target / 2);
+                var hostReason = $"host_{reason}";
+
+                if (_hostPressureActive && next == _target && _hostReason == hostReason)
+                    return;
+
+                _hostPressureActive = true;
+                _target = next;
+                _hostReason = hostReason;
+                _hostAdjustedAt = clock.GetUtcNow();
+                _hostRecoveryAt = _hostAdjustedAt.AddSeconds(1);
+                Dispatch();
+                AdmissionMetrics.Record("host_reduction");
+                return;
+            }
+
+            _hostPressureStreak = 0;
+            var now = clock.GetUtcNow();
+
+            if ((!_hostPressureActive && _target >= Maximum) || now < _hostRecoveryAt)
+                return;
+
+            _hostPressureActive = false;
+
+            if (_target < Maximum)
+                _target++;
+
+            _hostReason = "host_recovery";
+            _hostAdjustedAt = now;
+            _hostRecoveryAt = now.AddSeconds(1);
+            Dispatch();
+            AdmissionMetrics.Record("host_recovery");
+        }
+    }
+
+    internal ProjectionRunOptions LimitProcessing(ProjectionRunOptions processing)
+    {
+        lock (_sync)
+        {
+            if (!_hostPressureActive && _target >= Maximum)
+                return processing;
+
+            var baseline = _hostPressureActive && Maximum == 1 ? 2 : Maximum;
+            return processing with
+            {
+                MaxBatchSize = Math.Max(1, (int)((long)processing.MaxBatchSize * _target / baseline)),
+                MaxEventsPerPass = Math.Max(1, (int)((long)processing.MaxEventsPerPass * _target / baseline))
+            };
+        }
+    }
+
+    bool TimeoutCorroborated()
+    {
+        WorkerHostPressureSample? sample;
+
+        lock (_sync)
+            sample = _lastHostSample;
+
+        if (sample?.PressureReason is not { } reason)
+            return false;
+
+        ObserveHostPressure(sample.Value);
+        return reason.Length != 0;
     }
 
     internal void Register(IEnumerable<string> dependencies)
@@ -62,7 +183,7 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
             foreach (var budget in _budgets.Values)
             {
                 var found = peers.TryGetValue(budget.Name, out var peer);
-                var target = Math.Min(maximum, found ? peer.Target : 4);
+                var target = Math.Min(Maximum, found ? peer.Target : 4);
                 var lower = found && target < budget.Target;
 
                 if (joining || lower && budget.LowerPeer && peer.Observed > budget.Observed)
@@ -116,10 +237,28 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
         return WaitAsync(node, started, ct);
     }
 
+    IScheduledRequestPermit? IScheduledRequestAdmission.TryEnterSchedule()
+    {
+        lock (_sync)
+        {
+            var budget = GetBudget(Operations);
+
+            if (_hostPressureActive || _active >= _target || budget.Active >= budget.Target ||
+                _priority.Count > 0 || _ordinary.Count > 0)
+            {
+                return null;
+            }
+
+            _active++;
+            budget.Active++;
+            return new Permit(this, [budget]);
+        }
+    }
+
     Budget GetBudget(string name)
     {
         if (!_budgets.TryGetValue(name, out var budget))
-            _budgets.Add(name, budget = new Budget(name, Math.Min(4, maximum), clock.GetUtcNow()));
+            _budgets.Add(name, budget = new Budget(name, Math.Min(4, Maximum), clock.GetUtcNow()));
 
         return budget;
     }
@@ -166,7 +305,7 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
 
     void Dispatch()
     {
-        if (_active >= maximum)
+        if (_active >= _target)
             return;
 
         for (var candidate = _ordinary.First; candidate is not null;)
@@ -181,7 +320,7 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
             }
         }
 
-        while (_active < maximum)
+        while (_active < _target)
         {
             var node = _streak == 8 ? Eligible(_ordinary) : null;
             node ??= Eligible(_priority) ?? Eligible(_ordinary);
@@ -234,7 +373,7 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
                 budget.Reason = "capacity";
                 budget.Resume = now.AddSeconds(2);
             }
-            else if (budget.Target < maximum && budget.Active >= budget.Target && budget.Waiting > 0 &&
+            else if (budget.Target < Maximum && budget.Active >= budget.Target && budget.Waiting > 0 &&
                      budget.Saturated is { } since && now - since >= TimeSpan.FromSeconds(1) && now >= budget.Resume)
             {
                 budget.Target++;
@@ -277,7 +416,7 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
         internal DateTimeOffset Adjusted = now;
     }
 
-    internal sealed class Permit(WorkerAdmission owner, Budget[] budgets) : IDisposable
+    internal sealed class Permit(WorkerAdmission owner, Budget[] budgets) : IDisposable, IScheduledRequestPermit
     {
         readonly long[] _generations = Array.ConvertAll(budgets, static b => b.Generation);
 
@@ -297,10 +436,16 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
 
             for (var cause = error; cause is not null; cause = cause.InnerException)
             {
-                if (cause is OperationCanceledException or TimeoutException or
+                if (cause is OperationCanceledException or
                     ProcessorFailureException { CommitOutcomeUnknown: true } or
                     ProcessorFailureException { Error: not null })
                 {
+                    return;
+                }
+
+                if (cause is TimeoutException)
+                {
+                    _ = owner.TimeoutCorroborated();
                     return;
                 }
 
@@ -325,6 +470,10 @@ sealed class WorkerAdmission(int maximum, TimeProvider clock, IEnumerable<Capaci
             for (var i = 0; i < budgets.Length; i++)
                 owner.Feedback(budgets[i], _generations[i], false);
         }
+
+        void IScheduledRequestPermit.Succeed() => Succeed();
+
+        void IScheduledRequestPermit.Fail(Exception error) => Fail(error);
 
         int _disposed;
 

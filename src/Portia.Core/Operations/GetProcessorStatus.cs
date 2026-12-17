@@ -7,8 +7,8 @@ interface IProcessorStatusRequest : IAuthenticatedRequest
     string? Tenant { get; }
 }
 
-/// <summary>Reads committed progress and available failure evidence for one projector or reactor.</summary>
-/// <param name="Processor">The component's stable registered workload name.</param>
+/// <summary>Reads committed progress, schedule delivery state, and available failure evidence for one hosted worker.</summary>
+/// <param name="Processor">A stable workload name or the exact schedule route being observed.</param>
 /// <param name="Tenant">The exact tenant, or null for a global workload.</param>
 [Discriminator("portia.processor_status", 1)]
 [RequestRoute("*", "*", "*", "status")]
@@ -16,7 +16,7 @@ public sealed record GetProcessorStatus(string Processor, string? Tenant = null)
 
 /// <summary>A sampled view of one component's authoritative progress and available failure evidence.</summary>
 /// <param name="Processor">The stable registered workload name.</param>
-/// <param name="Kind">The component kind: projector or reactor.</param>
+/// <param name="Kind">The component kind: projector, reactor, bootstrap, or schedule.</param>
 /// <param name="Tenant">The exact tenant, or null for a global workload.</param>
 /// <param name="Pattern">The bound source stream pattern.</param>
 /// <param name="RebuildId">The configured projection generation, or null for live processing.</param>
@@ -55,6 +55,26 @@ public sealed record ProcessorStatus(
 
     /// <summary>The latest relevant repair state or available repair action.</summary>
     public ProcessorRepairStatus? Repair { get; init; }
+
+    /// <summary>Best-effort firing counts and last successful dispatch for a schedule route.</summary>
+    public ProcessorScheduleStatus? Schedule { get; init; }
+}
+
+/// <summary>In-process accounting for best-effort scheduled request firings.</summary>
+/// <param name="CompletedFirings">Firings whose request handlers returned successfully.</param>
+/// <param name="SkippedFirings">Firings deliberately skipped before dispatch under worker admission pressure.</param>
+/// <param name="LostFirings">Firings whose dispatch failed and cannot be redelivered by this transport.</param>
+/// <param name="LastSuccessAt">Time of the most recent successful request handler completion.</param>
+/// <param name="ObservedAt">Time of the latest firing outcome, or null before any outcomes were observed.</param>
+public sealed record ProcessorScheduleStatus(
+    long CompletedFirings,
+    long SkippedFirings,
+    long LostFirings,
+    DateTimeOffset? LastSuccessAt,
+    DateTimeOffset? ObservedAt)
+{
+    /// <summary>Identifies the worker process observation that contributed these counts.</summary>
+    public Guid WorkerObservationId { get; init; }
 }
 
 /// <summary>Point-in-time ownership evidence from a local worker or provider.</summary>
@@ -79,6 +99,48 @@ public sealed record ProcessorExecutionStatus(
 {
     /// <summary>Admission observations on the owning worker, empty when unavailable.</summary>
     public IReadOnlyList<ProcessorAdmissionStatus> Admission { get; init; } = [];
+
+    /// <summary>Worker-wide admission target, in-flight pass count, and pressure decision.</summary>
+    public ProcessorWorkerAdmissionStatus? WorkerAdmission { get; init; }
+
+    /// <summary>Progress and timeout state while ownership acquisition waits for a prior worker.</summary>
+    public ProcessorHandoffStatus? Handoff { get; init; }
+}
+
+/// <summary>Live status for one ownership handoff blocked by the prior journal owner.</summary>
+/// <param name="Since">When the ownership acquisition began waiting.</param>
+/// <param name="Attempts">The retry count observed so far.</param>
+/// <param name="NextRetryAt">The next scheduled acquisition attempt.</param>
+/// <param name="Timeout">The configured partition stop timeout.</param>
+/// <param name="IsOverdue">Whether the wait has exceeded the configured timeout.</param>
+public sealed record ProcessorHandoffStatus(
+    DateTimeOffset Since,
+    int Attempts,
+    DateTimeOffset NextRetryAt,
+    TimeSpan Timeout,
+    bool IsOverdue);
+
+/// <summary>Worker-wide pass admission state at the time processor status was sampled.</summary>
+public sealed class ProcessorWorkerAdmissionStatus(
+    int target, int maximum, int inFlight, int queued, DateTimeOffset adjustedAt, string reason)
+{
+    /// <summary>Gets the current worker-wide number of passes permitted to run.</summary>
+    public int Target { get; } = target;
+
+    /// <summary>Gets the configured worker-wide concurrency ceiling.</summary>
+    public int Maximum { get; } = maximum;
+
+    /// <summary>Gets passes currently running, including passes draining after a reduction.</summary>
+    public int InFlight { get; } = inFlight;
+
+    /// <summary>Gets passes waiting for admission.</summary>
+    public int Queued { get; } = queued;
+
+    /// <summary>Gets the time of the latest target decision.</summary>
+    public DateTimeOffset AdjustedAt { get; } = adjustedAt;
+
+    /// <summary>Gets the safe reason for the current target.</summary>
+    public string Reason { get; } = reason;
 }
 
 /// <summary>One dependency budget on the worker handling this processor.</summary>

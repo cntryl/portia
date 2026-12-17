@@ -9,6 +9,167 @@ public sealed class ProcessorStatusTests
 {
     const string AdministratorRole = "platform-operators";
 
+    /// <summary>Wildcard schedules cannot retain an unbounded set of tenant routes in the worker.</summary>
+    [Fact]
+    public void ShouldKeepDeclaredStatusAndTotalsGivenManyDynamicScheduleRoutes()
+    {
+        // Arrange
+        var schedules = new ScheduleRuntimeStatusRegistry();
+        var at = DateTimeOffset.UnixEpoch;
+        const string declared = "schedule://test/work/item/run";
+        schedules.Register(declared, 1);
+        schedules.Record(declared, RequestDeliveryOutcome.Completed, at);
+
+        // Act
+        for (var i = 0; i < 2048; i++)
+            schedules.Record($"schedule://tenant{i}/work/item/run", RequestDeliveryOutcome.Skipped, at);
+
+        // Assert
+        var observations = schedules.ObserveAll();
+        Assert.Equal(1025, observations.Length);
+        Assert.Equal(1024, schedules.ObserveOverflow().SkippedFirings);
+        Assert.Equal(2048, observations.Sum(item => item.SkippedFirings) + schedules.ObserveOverflow().SkippedFirings);
+        Assert.Null(schedules.Observe("schedule://tenant2047/work/item/run"));
+        Assert.Equal(1, schedules.Observe(declared)?.CompletedFirings);
+        Assert.Equal(0, schedules.Observe(declared)?.SkippedFirings);
+        Assert.Null(schedules.Observe("schedule://unseen/work/item/run"));
+    }
+
+    /// <summary>Checkpoint-derived status retains live worker pressure even while the processor is idle.</summary>
+    [Fact]
+    public async Task ShouldIncludeWorkerAdmissionGivenIdleProcessor()
+    {
+        // Arrange
+        var services = Services(new StatusCheckpointStore());
+        var runtime = new ProcessorRuntimeStatusRegistry();
+        _ = services.AddSingleton(runtime);
+        _ = services.AddPortia().AddReactor<GlobalStatusReactor>("processor", GlobalStatusReactor.Source);
+        var live = runtime.Start(new WorkloadIdentity("processor"), 3, TimeProvider.System, CancellationToken.None);
+        live.Set("idle");
+        var pressure = new ProcessorWorkerAdmissionStatus(2, 4, 1, 3, DateTimeOffset.UtcNow, "host_memory");
+        live.WorkerAdmission = () => pressure;
+        await using var provider = services.BuildServiceProvider();
+
+        // Act
+        var result = await SendAsync(provider, new GetProcessorStatus("processor"));
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal(pressure, result.Value.Execution?.WorkerAdmission);
+    }
+
+    /// <summary>Bootstrap status exposes its assigned execution state without inventing a checkpoint.</summary>
+    [Fact]
+    public async Task ShouldReportBootstrapStateGivenAssignedBootstrap()
+    {
+        // Arrange
+        var store = new StatusCheckpointStore();
+        var services = Services(store);
+        var runtime = new ProcessorRuntimeStatusRegistry();
+        _ = services.AddSingleton(runtime);
+        var builder = services.AddPortia().RequireAuthorization();
+        _ = builder.AddBootstrap<StatusBootstrapHandler>("bootstrap");
+        using var owner = new CancellationTokenSource();
+        var live = runtime.Start(new WorkloadIdentity("bootstrap"), 1, TimeProvider.System, owner.Token);
+        live.Set("pending", "prerequisite", "dependency_unavailable", "check_prerequisites");
+        live.WorkerAdmission = static () => new ProcessorWorkerAdmissionStatus(
+            3, 8, 1, 2, DateTimeOffset.UtcNow, "host_memory");
+
+        await using var provider = services.BuildServiceProvider();
+
+        // Act
+        var result = await SendAsync(provider, new GetProcessorStatus("bootstrap"));
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal("bootstrap", result.Value.Kind);
+        Assert.Null(result.Value.Progress);
+        Assert.Equal("pending", result.Value.Execution?.Phase);
+        Assert.Equal("dependency_unavailable", result.Value.Execution?.Reason);
+        Assert.Equal(3, result.Value.Execution?.WorkerAdmission?.Target);
+        Assert.Equal("host_memory", result.Value.Execution?.WorkerAdmission?.Reason);
+        Assert.Empty(store.Reads);
+    }
+
+    /// <summary>Reports completed, skipped, and lost firings for a schedule route.</summary>
+    [Fact]
+    public async Task ShouldReportScheduleFiringsGivenObservedOutcomes()
+    {
+        // Arrange
+        var services = Services(new StatusCheckpointStore());
+        var route = "schedule://test/work/item/run";
+        var schedules = new ScheduleRuntimeStatusRegistry();
+        var completedAt = new DateTimeOffset(2026, 12, 16, 12, 0, 0, TimeSpan.Zero);
+        schedules.Record(route, RequestDeliveryOutcome.Completed, completedAt);
+        schedules.Record(route, RequestDeliveryOutcome.Skipped, completedAt.AddMinutes(1));
+        schedules.Record(route, RequestDeliveryOutcome.Lost, completedAt.AddMinutes(2));
+        _ = services.AddSingleton(schedules);
+        var builder = services.AddPortia().RequireAuthorization();
+        _ = builder.AddProcessorStatus();
+        await using var provider = services.BuildServiceProvider();
+
+        // Act
+        var result = await SendAsync(provider, new GetProcessorStatus(route));
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        Assert.Equal("schedule", result.Value.Kind);
+        Assert.Equal(route, result.Value.Pattern);
+        Assert.Equal(1, result.Value.Schedule?.CompletedFirings);
+        Assert.Equal(1, result.Value.Schedule?.SkippedFirings);
+        Assert.Equal(1, result.Value.Schedule?.LostFirings);
+        Assert.Equal(completedAt, result.Value.Schedule?.LastSuccessAt);
+    }
+
+    /// <summary>Surfaces ownership waits that exceed the configured stop timeout as overdue handoffs.</summary>
+    [Fact]
+    public void ShouldReportOverdueHandoffGivenOwnershipAcquisitionContention()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var registry = new ProcessorRuntimeStatusRegistry();
+        using var ownership = new CancellationTokenSource();
+        var identity = new WorkloadIdentity("processor");
+        var since = clock.GetUtcNow();
+        var timeout = TimeSpan.FromSeconds(30);
+        var live = registry.Start(identity, 3, clock, ownership.Token);
+        live.SetJournalWait(new OperationalJournalWait("ownership-acquisition", "stale-revision", since,
+            since.AddSeconds(31), 8), timeout, since.AddSeconds(31));
+
+        // Act
+        var status = registry.Observe(identity);
+
+        // Assert
+        Assert.Equal("waiting_for_handoff", status?.Phase);
+        Assert.Equal("wait_for_previous_owner", status?.NextAction);
+        Assert.Equal(since, status?.Handoff?.Since);
+        Assert.Equal(8, status?.Handoff?.Attempts);
+        Assert.Equal(timeout, status?.Handoff?.Timeout);
+        Assert.True(status?.Handoff?.IsOverdue);
+    }
+
+    /// <summary>Shared index contention provides no evidence of a previous owner holding a workload.</summary>
+    [Fact]
+    public void ShouldKeepIndexWaitDistinctGivenAnExceededStopTimeout()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        using var ownership = new CancellationTokenSource();
+        var live = new ProcessorRuntimeStatus(3, clock, ownership.Token);
+        var since = clock.GetUtcNow();
+        var now = since.AddSeconds(45);
+        var wait = new OperationalJournalWait("ownership-acquisition", "index-conflict", since, now.AddSeconds(1), 20);
+
+        // Act
+        live.SetJournalWait(wait, TimeSpan.FromSeconds(30), now);
+        var status = live.Observe();
+
+        // Assert
+        Assert.Equal("waiting_for_journal", status?.Phase);
+        Assert.Equal("index-conflict", status?.Reason);
+        Assert.Null(status?.Handoff);
+    }
+
     /// <summary>Reads committed progress without beginning a projection or executing a reaction.</summary>
     /// <param name="reactor">Whether to inspect a reactor instead of a projector.</param>
     [Theory]
@@ -993,6 +1154,11 @@ public sealed class ProcessorStatusTests
             ct.ThrowIfCancellationRequested();
             throw new InvalidOperationException("Status inspection must not change progress.");
         }
+    }
+
+    sealed class StatusBootstrapHandler : IBootstrapHandler
+    {
+        public ValueTask<Result> HandleAsync(CancellationToken ct) => ValueTask.FromResult(Result.Success);
     }
 
     internal sealed class GlobalStatusProjector : IProjectorHandler<ValueChanged>

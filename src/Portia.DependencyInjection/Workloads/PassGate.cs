@@ -10,12 +10,13 @@ sealed class PassGate
     readonly Lock _gate = new();
     readonly LinkedList<TaskCompletionSource> _woken = [];
     readonly LinkedList<TaskCompletionSource> _polls = [];
-    int _available;
+    int _maximum;
+    int _active;
 
     internal PassGate(int permits)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(permits, 1);
-        _available = permits;
+        _maximum = permits;
     }
 
     /// <summary>Waits for a permit; every completed entry must be matched by one <see cref="Exit" />.</summary>
@@ -26,9 +27,9 @@ sealed class PassGate
 
         lock (_gate)
         {
-            if (_available > 0 && _woken.Count == 0 && (priority || _polls.Count == 0))
+            if (_active < _maximum && _woken.Count == 0 && (priority || _polls.Count == 0))
             {
-                _available--;
+                _active++;
                 return Task.CompletedTask;
             }
 
@@ -41,21 +42,36 @@ sealed class PassGate
 
     internal void Exit()
     {
-        TaskCompletionSource? next;
+        lock (_gate)
+        {
+            _active--;
+            Dispatch();
+        }
+    }
+
+    internal void SetMaximum(int maximum)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maximum, 1);
 
         lock (_gate)
         {
-            next = Dequeue(_woken) ?? Dequeue(_polls);
+            _maximum = maximum;
+            Dispatch();
+        }
+    }
+
+    void Dispatch()
+    {
+        while (_active < _maximum)
+        {
+            var next = Dequeue(_woken) ?? Dequeue(_polls);
 
             if (next is null)
-            {
-                _available++;
                 return;
-            }
-        }
 
-        // The permit passes directly to the waiter, so _available is unchanged.
-        next.SetResult();
+            _active++;
+            next.SetResult();
+        }
     }
 
     async Task WaitAsync(LinkedListNode<TaskCompletionSource> node, CancellationToken ct)

@@ -159,7 +159,9 @@ public sealed class FleetLifecycleTests
         {
             MembershipSelector = "lease://test/members/*",
             ReconciliationInterval = interval,
-            PartitionStopTimeout = timeout
+            PartitionStopTimeout = timeout,
+            MembershipSettleIntervals = 0,
+            TakeoverGraceIntervals = 0
         };
         var starts = 0;
         var run = runner.RunAsync(() => Volatile.Read(ref snapshot), (partition, _) =>
@@ -250,8 +252,7 @@ public sealed class FleetLifecycleTests
         var secondReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var firstCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var secondCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        // The next reconciliation must observe the completed fault, not race its queued continuation.
-        var fault = new TaskCompletionSource();
+        var fault = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var lifetime = new CancellationTokenSource();
         var run = coordinator.RunAsync(() => Volatile.Read(ref snapshot), async (id, ct) =>
         {
@@ -286,6 +287,8 @@ public sealed class FleetLifecycleTests
             .WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
         var bothCancelled = false;
         Exception? failure = null;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(3));
 
         // Act
         try
@@ -296,8 +299,20 @@ public sealed class FleetLifecycleTests
                 Volatile.Write(ref snapshot, []);
 
             clock.Advance(interval);
-            await firstCancelled.Task.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
-            _ = await Record.ExceptionAsync(() => secondCancelled.Task.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken));
+
+            // The coordinator may poll before the fault reaches its supervised task. Drive only
+            // subsequent reconciliations, never the stop deadline protecting sibling cleanup.
+            while (terminal && !firstCancelled.Task.IsCompleted)
+            {
+                var delay = clock.WaitForDelayAsync(deadline.Token);
+
+                if (await Task.WhenAny(firstCancelled.Task, delay) == firstCancelled.Task || await delay != interval)
+                    break;
+
+                clock.Advance(interval);
+            }
+
+            await Task.WhenAll(firstCancelled.Task, secondCancelled.Task).WaitAsync(deadline.Token);
             bothCancelled = tokens[b].IsCancellationRequested && tokens[c].IsCancellationRequested;
 
             if (terminal && bothCancelled)
@@ -305,6 +320,7 @@ public sealed class FleetLifecycleTests
         }
         finally
         {
+            await deadline.CancelAsync();
             await lifetime.CancelAsync();
             _ = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken));
 

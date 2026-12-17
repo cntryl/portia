@@ -5,6 +5,84 @@ namespace Cntryl.Portia;
 /// <summary>A worker bounds how many workload passes run at once, so idle fan-out cannot flood the broker.</summary>
 public sealed class WorkloadPassAdmissionTests
 {
+    /// <summary>A synchronous backlog cannot monopolize a coordinator's startup slot across full passes.</summary>
+    [Fact]
+    public async Task ShouldReturnToCoordinatorGivenSynchronousCatchUpPass()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var provider = WorkloadLifecycleTestHost.Create();
+        using var starting = new ThreadLocal<bool>();
+        var nextPass = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var passes = 0;
+        var descriptor = new WorkloadLifecycleDescriptor(_ =>
+        {
+            if (++passes == 1)
+                return ValueTask.FromResult(new ProjectionPassResult(default, ContinueImmediately: true));
+
+            nextPass.TrySetResult(starting.Value);
+            return ValueTask.FromResult(default(ProjectionPassResult));
+        });
+        using var worker = WorkloadLifecycleTestHost.Worker(provider, descriptor,
+            coordinator: new StartupProbeCoordinator(starting));
+
+        // Act
+        await worker.StartAsync(ct);
+        bool continuedInline;
+
+        try
+        {
+            continuedInline = await nextPass.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+        finally
+        {
+            await worker.StopAsync(ct);
+        }
+
+        // Assert
+        Assert.False(continuedInline);
+    }
+
+    /// <summary>Pressure after journal acquisition still limits every fresh pass.</summary>
+    [Theory]
+    [InlineData("reactor")]
+    [InlineData("projector")]
+    public async Task ShouldLimitFreshPassGivenPressureAfterJournalAcquisition(string kind)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var services = new ServiceCollection();
+        _ = services.AddPortia();
+        _ = services.AddScoped<OperationalExecution>();
+        await using var provider = services.BuildServiceProvider();
+        var journal = new MemoryOperationalStore();
+        var session = new OperationalSession(journal, new OperationalOptions(), new EmptyApplicationTopology(),
+            TimeProvider.System);
+        var target = new OperationalTarget("processor", EventStreamPattern.ForPattern("test", "events").ToString(),
+            OperationalScope.Global);
+        var settings = new OperationalProcessingSettings(64, 256, 3, TimeSpan.TicksPerSecond, TimeSpan.TicksPerMinute);
+        await session.AcquireAsync(target, kind, settings, ProjectionCheckpoint.Start, ct);
+        var descriptor = new WorkloadLifecycleDescriptor(static _ => ValueTask.FromResult(default(ProjectionPassResult)),
+            kind: kind);
+        var registration = new WorkloadRegistration(descriptor, target.Processor, WorkloadScope.Global,
+            options => options.Processing = new ProjectionRunOptions { MaxBatchSize = 64, MaxEventsPerPass = 256 });
+        var gate = new WorkerAdmission(4, TimeProvider.System);
+        var pass = new WorkloadPass(provider.GetRequiredService<IServiceScopeFactory>(), gate, registration,
+            new WorkloadIdentity(target.Processor), journal, null, null, null);
+        var pressure = new WorkerHostPressureSample(2, 50, 512, true, false);
+        gate.ObserveHostPressure(pressure);
+        gate.ObserveHostPressure(pressure);
+
+        // Act
+        var result = await pass.RunAsync(session, false, ct);
+
+        // Assert
+        Assert.Null(result.Failure);
+        Assert.Equal(32, descriptor.LastPassOptions?.MaxBatchSize);
+        Assert.Equal(128, descriptor.LastPassOptions?.MaxEventsPerPass);
+        Assert.Equal(settings, session.State.Settings);
+    }
+
     /// <summary>A workload becomes ready after its initial catch-up and leaves readiness on stop.</summary>
     [Fact]
     public async Task ShouldCountReadinessOnlyAfterFirstCatchUpGivenAnActiveWorkload()
@@ -150,6 +228,29 @@ public sealed class WorkloadPassAdmissionTests
 
         while (value > current && Interlocked.CompareExchange(ref target, value, current) is var seen && seen != current)
             current = seen;
+    }
+
+    // Observe the synchronous call stack only. A continuation can start on a different thread
+    // before the coordinator returns its startup permit.
+    sealed class StartupProbeCoordinator(ThreadLocal<bool> starting) : IWorkloadCoordinator
+    {
+        public Task RunAsync(
+            Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
+            Func<WorkloadIdentity, CancellationToken, Task> run,
+            CancellationToken ct = default
+        )
+        {
+            starting.Value = true;
+
+            try
+            {
+                return run(workloads().Single(), ct);
+            }
+            finally
+            {
+                starting.Value = false;
+            }
+        }
     }
 
     // Runs every owned workload at once, as a worker that owns all of them does.

@@ -6,9 +6,12 @@ sealed class ProcessorStatusHandler(
     IServiceScopeFactory scopes,
     IEnumerable<WorkloadRegistration> registrations,
     ProcessorRuntimeStatusRegistry runtime,
-    TimeProvider? timeProvider = null) : IRequestHandler<GetProcessorStatus, ProcessorStatus>
+    TimeProvider? timeProvider = null,
+    IEnumerable<BootstrapRegistration>? bootstraps = null,
+    ScheduleRuntimeStatusRegistry? schedules = null) : IRequestHandler<GetProcessorStatus, ProcessorStatus>
 {
     readonly WorkloadRegistration[] _registrations = [.. registrations];
+    readonly BootstrapRegistration[] _bootstraps = [.. bootstraps ?? []];
     readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
 
     public async ValueTask<Result<ProcessorStatus>> HandleAsync(
@@ -18,8 +21,25 @@ sealed class ProcessorStatusHandler(
     {
         var request = context.Request;
         var registration = _registrations.FirstOrDefault(item => item.Name == request.Processor);
+        var bootstrap = _bootstraps.FirstOrDefault(item => item.Name == request.Processor);
+        var schedule = schedules?.Observe(request.Processor);
 
-        if (registration is null)
+        if (registration is null && bootstrap is null && schedule is not null)
+        {
+            if (request.Tenant is not null)
+                return RequestError.Validation("Schedule status requires its exact route without a separate tenant identity.");
+
+            return new ProcessorStatus(request.Processor, "schedule", null, request.Processor, null,
+                null, null)
+            {
+                Execution = new ProcessorExecutionStatus(schedule.ObservedAt is null
+                        ? "awaiting_observation" : "observed", schedule.ObservedAt, "schedule", null,
+                    "observe_next_firing", null, null, 1),
+                Schedule = schedule
+            };
+        }
+
+        if (registration is null && bootstrap is null)
             return RequestError.NotFound("The requested processor is not registered.");
 
 
@@ -34,20 +54,38 @@ sealed class ProcessorStatusHandler(
         }
 
 
-        if (registration.Scope == WorkloadScope.PerTenant && tenant is null ||
-            registration.Scope == WorkloadScope.Global && tenant is not null)
+        var registeredScope = registration?.Scope ?? bootstrap!.Scope;
+
+        if (registeredScope == WorkloadScope.PerTenant && tenant is null ||
+            registeredScope == WorkloadScope.Global && tenant is not null)
         {
             return RequestError.Validation("Processor status must match the registered tenant or global scope.");
         }
 
+        if (bootstrap is not null)
+        {
+            var bootstrapIdentity = new WorkloadIdentity(bootstrap.Name, tenant);
+            var bootstrapLive = runtime.Observe(bootstrapIdentity);
+            var bootstrapNow = _clock.GetUtcNow();
+            return new ProcessorStatus(bootstrap.Name, "bootstrap", tenant?.Value, "bootstrap", null,
+                null, null)
+            {
+                Owner = new ProcessorOwnerStatus(bootstrapLive is null ? null : true, bootstrapNow,
+                    bootstrapLive is null ? "unavailable" : "local_worker"),
+                Execution = bootstrapLive ?? new ProcessorExecutionStatus("owner_unavailable", null, null, null,
+                    "observe_worker", null, null, 1)
+            };
+        }
+
+        var workload = registration ?? throw new InvalidOperationException("The requested workload registration is unavailable.");
         await using var scope = scopes.CreateAsyncScope();
         var provider = scope.ServiceProvider;
-        var identity = new WorkloadIdentity(registration.Name, tenant);
-        provider.GetRequiredService<WorkloadContext>().Initialize(identity, registration.Name);
-        registration.Descriptor.Bind(provider, identity, registration.Name);
-        var pattern = registration.Descriptor.Pattern(provider);
+        var identity = new WorkloadIdentity(workload.Name, tenant);
+        provider.GetRequiredService<WorkloadContext>().Initialize(identity, workload.Name);
+        workload.Descriptor.Bind(provider, identity, workload.Name);
+        var pattern = workload.Descriptor.Pattern(provider);
         var checkpoint = await ObserveAsync(token =>
-            registration.Descriptor.LoadCheckpoint(provider, registration.Processing, token), ct).ConfigureAwait(false);
+            workload.Descriptor.LoadCheckpoint(provider, workload.Processing, token), ct).ConfigureAwait(false);
 
         var reader = provider.GetService<IDomainEventProgressReader>() ??
                      provider.GetService<IDomainEventReader>() as IDomainEventProgressReader;
@@ -81,8 +119,8 @@ sealed class ProcessorStatusHandler(
 
         if (provider.GetService<IOperationalStore>() is { } journal)
         {
-            var target = new OperationalTarget(registration.Name, pattern.ToString(),
-                new OperationalScope(tenant?.Value), registration.ProjectionIdentity?.RebuildId);
+            var target = new OperationalTarget(workload.Name, pattern.ToString(),
+                new OperationalScope(tenant?.Value), workload.ProjectionIdentity?.RebuildId);
             journalObservation = await ObserveAsync(token => journal.ReadAsync(target, token), ct)
                 .ConfigureAwait(false);
         }
@@ -123,10 +161,10 @@ sealed class ProcessorStatusHandler(
             blockedAttempt is not null, failureAttempt.CompletedAt);
         var repair = Repair(state, blockedAttempt, progress);
         var retryAt = RetryAt(state, failure);
-        var execution = Execution(registration.FailureAttemptLimit, live, owner, progress, attempt, failure, retryAt,
+        var execution = Execution(workload.FailureAttemptLimit, live, owner, progress, attempt, failure, retryAt,
             repair, checkpoint.Error, sourceError, journalObservation?.Error, _clock.GetUtcNow());
-        return new ProcessorStatus(registration.Name, registration.Descriptor.Kind, tenant?.Value,
-            pattern.ToString(), registration.ProjectionIdentity?.RebuildId, progress, failure, sourceError, journalObservation?.Error)
+        return new ProcessorStatus(workload.Name, workload.Descriptor.Kind, tenant?.Value,
+            pattern.ToString(), workload.ProjectionIdentity?.RebuildId, progress, failure, sourceError, journalObservation?.Error)
         {
             CheckpointError = checkpoint.Error,
             CheckpointObservedAt = checkpoint.ObservedAt,
@@ -134,7 +172,11 @@ sealed class ProcessorStatusHandler(
             Attempt = attempt is null ? null : new ProcessorAttemptStatus(attempt.Id, attempt.OwnerSession,
                 attempt.Outcome, attempt.StartedAt, attempt.CompletedAt, attempt.ExpectedCheckpoint, attempt.NextCheckpoint),
             Owner = owner,
-            Execution = live is null ? execution : execution with { Admission = live.Admission },
+            Execution = live is null ? execution : execution with
+            {
+                Admission = live.Admission,
+                WorkerAdmission = live.WorkerAdmission
+            },
             Repair = repair
         };
     }
@@ -198,7 +240,7 @@ sealed class ProcessorStatusHandler(
         DateTimeOffset now
     )
     {
-        if (live?.Phase == "waiting_for_journal")
+        if (live?.Phase is "waiting_for_journal" or "waiting_for_handoff")
             return live;
 
         if (failure?.IsBlocked == true && repair?.Status != OperationalRepairStatuses.Running)

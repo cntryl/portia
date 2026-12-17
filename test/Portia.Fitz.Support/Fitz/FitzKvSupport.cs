@@ -23,6 +23,12 @@ public sealed class FakeKvClient : IKvClient
 
     public Exception? GetFailure { get; set; }
 
+    public Func<Exception?>? OnGet { get; set; }
+
+    public Exception? BeginFailure { get; set; }
+
+    public Func<string, ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, ValueTask>? BeforePut { get; set; }
+
     public CancellationTokenSource? CancelDuringGet { get; set; }
 
     public Exception? CommitFailure { get; set; }
@@ -52,15 +58,24 @@ public sealed class FakeKvClient : IKvClient
     {
         ct.ThrowIfCancellationRequested();
 
-        if (mode == KvMode.ReadWrite && !WriteLocks.Add(route))
+        if (BeginFailure is { } failure)
+            return Task.FromException<IKvTransaction>(failure);
+
+        lock (WriteLocks)
         {
-            return Task.FromException<IKvTransaction>(new KvException(
-                $"'{route}' is locked by another read-write transaction.", "TX_CONFLICT",
-                domainCode: FitzErrorCodes.KvIsolationConflict));
+            if (mode == KvMode.ReadWrite && !WriteLocks.Add(route))
+            {
+                return Task.FromException<IKvTransaction>(new KvException(
+                    $"'{route}' is locked by another read-write transaction.", "TX_CONFLICT",
+                    domainCode: FitzErrorCodes.KvIsolationConflict));
+            }
         }
 
         var transaction = new FakeKvTransaction(this, route, mode);
-        Transactions.Add(transaction);
+        lock (Transactions)
+        {
+            Transactions.Add(transaction);
+        }
         return Task.FromResult<IKvTransaction>(transaction);
     }
 
@@ -86,8 +101,13 @@ public sealed class FakeKvClient : IKvClient
         throw new NotSupportedException();
 
     /// <summary>Reads a committed value by its key bytes, as the adapters encode them.</summary>
-    public byte[]? Read(ReadOnlyMemory<byte> key) =>
-        Committed.GetValueOrDefault(Encoding.UTF8.GetString(key.Span));
+    public byte[]? Read(ReadOnlyMemory<byte> key)
+    {
+        lock (Committed)
+        {
+            return Committed.GetValueOrDefault(Encoding.UTF8.GetString(key.Span));
+        }
+    }
 }
 
 /// <summary>One transaction opened against <see cref="FakeKvClient" />.</summary>
@@ -110,30 +130,37 @@ public sealed class FakeKvTransaction(FakeKvClient client, string route, KvMode 
 
     public Task<KvGetResult> GetAsync(ReadOnlyMemory<byte> key, CancellationToken ct = default)
     {
-        if (client.GetFailure is { } failure)
+        if ((client.GetFailure ?? client.OnGet?.Invoke()) is { } failure)
             return Task.FromException<KvGetResult>(failure);
 
         client.CancelDuringGet?.Cancel();
         ct.ThrowIfCancellationRequested();
         var name = Encoding.UTF8.GetString(key.Span);
-        return Task.FromResult<KvGetResult>(_staged.TryGetValue(name, out var staged)
-            ? staged is null ? KvNotFound.Instance : new KvFound(staged)
-            : client.Committed.TryGetValue(name, out var committed)
+
+        if (_staged.TryGetValue(name, out var staged))
+            return Task.FromResult<KvGetResult>(staged is null ? KvNotFound.Instance : new KvFound(staged));
+
+        lock (client.Committed)
+        {
+            return Task.FromResult<KvGetResult>(client.Committed.TryGetValue(name, out var committed)
                 ? new KvFound(committed)
                 : KvNotFound.Instance);
+        }
     }
 
-    public Task PutAsync(ReadOnlyMemory<byte> key, ReadOnlyMemory<byte> value, CancellationToken ct = default)
+    public async Task PutAsync(ReadOnlyMemory<byte> key, ReadOnlyMemory<byte> value, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
 
+        if (client.BeforePut is { } beforePut)
+            await beforePut(Route, key, value).ConfigureAwait(false);
+
         if ((client.PutFailure ?? client.RefuseWrite?.Invoke(Route, key, value)) is { } failure)
         {
-            return Task.FromException(failure);
+            throw failure;
         }
 
         _staged[Encoding.UTF8.GetString(key.Span)] = value.ToArray();
-        return Task.CompletedTask;
     }
 
     public Task InsertAsync(ReadOnlyMemory<byte> key, ReadOnlyMemory<byte> value, CancellationToken ct = default) =>
@@ -154,9 +181,14 @@ public sealed class FakeKvTransaction(FakeKvClient client, string route, KvMode 
         ct.ThrowIfCancellationRequested();
         var start = Encoding.UTF8.GetString(startKey.Span);
         var end = Encoding.UTF8.GetString(endKey.Span);
-        var keys = client.Committed.Keys.Union(_staged.Keys, StringComparer.Ordinal)
-            .Where(key => StringComparer.Ordinal.Compare(key, start) >= 0
-                          && StringComparer.Ordinal.Compare(key, end) < 0).ToArray();
+        string[] keys;
+
+        lock (client.Committed)
+        {
+            keys = client.Committed.Keys.Union(_staged.Keys, StringComparer.Ordinal)
+                .Where(key => StringComparer.Ordinal.Compare(key, start) >= 0
+                              && StringComparer.Ordinal.Compare(key, end) < 0).ToArray();
+        }
 
         foreach (var key in keys)
             _staged[key] = null;
@@ -169,13 +201,20 @@ public sealed class FakeKvTransaction(FakeKvClient client, string route, KvMode 
         ct.ThrowIfCancellationRequested();
         var start = query.StartKey is { } first ? Encoding.UTF8.GetString(first.Span) : null;
         var end = query.EndKey is { } last ? Encoding.UTF8.GetString(last.Span) : null;
-        var keys = client.Committed.Keys.Union(_staged.Keys, StringComparer.Ordinal)
+        Dictionary<string, byte[]> committed;
+
+        lock (client.Committed)
+        {
+            committed = new Dictionary<string, byte[]>(client.Committed, StringComparer.Ordinal);
+        }
+
+        var keys = committed.Keys.Union(_staged.Keys, StringComparer.Ordinal)
             .Where(key => (start is null || StringComparer.Ordinal.Compare(key, start) >= (query.StartExclusive ? 1 : 0))
                           && (end is null || StringComparer.Ordinal.Compare(key, end) < 0))
             .Order(StringComparer.Ordinal);
 
         var pairs = (query.Reverse ? keys.Reverse() : keys).Select(key =>
-            (Key: key, Value: _staged.GetValueOrDefault(key, client.Committed.GetValueOrDefault(key))))
+            (Key: key, Value: _staged.GetValueOrDefault(key, committed.GetValueOrDefault(key))))
             .Where(pair => pair.Value is not null)
             .Select(pair => new KvPair(Encoding.UTF8.GetBytes(pair.Key), pair.Value!))
             .ToArray();
@@ -195,12 +234,15 @@ public sealed class FakeKvTransaction(FakeKvClient client, string route, KvMode 
 
 
 
-        foreach (var (key, value) in _staged)
+        lock (client.Committed)
         {
-            if (value is null)
-                _ = client.Committed.Remove(key);
-            else
-                client.Committed[key] = value;
+            foreach (var (key, value) in _staged)
+            {
+                if (value is null)
+                    _ = client.Committed.Remove(key);
+                else
+                    client.Committed[key] = value;
+            }
         }
 
         _staged.Clear();
@@ -220,7 +262,12 @@ public sealed class FakeKvTransaction(FakeKvClient client, string route, KvMode 
         Disposals++;
 
         if (mode == KvMode.ReadWrite)
-            _ = client.WriteLocks.Remove(route);
+        {
+            lock (client.WriteLocks)
+            {
+                _ = client.WriteLocks.Remove(route);
+            }
+        }
 
         return client.DisposeFailure is { } failure
             ? ValueTask.FromException(failure)

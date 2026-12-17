@@ -10,6 +10,67 @@ public sealed class WorkloadJournalAcquisitionTests
     static readonly OperationalTarget FirstTarget = new("first", Source.ToString(), OperationalScope.Global);
     static readonly TimeSpan JournalRetryDelay = TimeSpan.FromSeconds(5);
 
+    /// <summary>A live workload lock reports overdue at the stop deadline and logs one escalation.</summary>
+    [Fact]
+    public async Task ShouldReportAnOverdueHandoffOnceGivenRepeatedWorkloadLocks()
+    {
+        // Arrange
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        var ct = deadline.Token;
+        var clock = new ManualTestClock();
+        var identity = new WorkloadIdentity("first");
+        var first = new ScopedDescriptor();
+        var registry = new ProcessorRuntimeStatusRegistry();
+        var logger = new CapturingLogger<PortiaWorkloadService>();
+        var journal = new CountingJournal
+        {
+            BeforeExchange = static (_, _) => ValueTask.FromException(
+                new OperationalJournalWorkloadLockException("previous session still has a lock",
+                    new IOException("synthetic workload lock")))
+        };
+        await using var provider = await ScopedHostAsync(journal, ct);
+        using var worker = ScopedWorker(provider, journal, clock, new WorkloadLifecycleCoordinator(),
+            first, status: registry, logger: logger);
+        await worker.StartAsync(ct);
+        await WaitForJournalDelayAsync();
+
+        // Act
+        ProcessorExecutionStatus? before;
+        ProcessorExecutionStatus? overdue;
+
+        try
+        {
+            before = registry.Observe(identity);
+            clock.Advance(TimeSpan.FromSeconds(31));
+            overdue = registry.Observe(identity);
+            await WaitForJournalDelayAsync();
+            clock.Advance(TimeSpan.FromSeconds(31));
+            await WaitForJournalDelayAsync();
+        }
+        finally
+        {
+            await worker.StopAsync(ct);
+        }
+
+        // Assert
+        Assert.Equal("waiting_for_journal", before?.Phase);
+        Assert.Equal("waiting_for_handoff", overdue?.Phase);
+        Assert.True(overdue?.Handoff?.IsOverdue);
+        Assert.Equal("workload-lock-conflict", overdue?.Reason);
+        Assert.Single(logger.Events, item => item.EventId == 2007);
+        Assert.Equal(3, journal.Exchanges);
+        Assert.Null(registry.Observe(identity));
+
+        async Task WaitForJournalDelayAsync()
+        {
+            while (await clock.WaitForDelayAsync(ct) < TimeSpan.FromSeconds(2))
+            {
+                // The workstation pressure sampler can also register a timer with this clock.
+            }
+        }
+    }
+
     /// <summary>An acquisition attempt uses the only permit during I/O and yields it while retrying.</summary>
     [Fact]
     public async Task ShouldReleaseScopeAndPermitGivenAcquisitionBackoff()
@@ -67,7 +128,7 @@ public sealed class WorkloadJournalAcquisitionTests
         // Assert
         Assert.False(peerStartedDuringAcquisition);
         Assert.True(probeDisposedAtAcquisition);
-        Assert.Equal(JournalRetryDelay, delay);
+        Assert.InRange(delay, TimeSpan.FromTicks(JournalRetryDelay.Ticks / 2), JournalRetryDelay);
         Assert.True(probeDisposedDuringBackoff);
         Assert.False(firstRanDuringBackoff);
     }
@@ -145,8 +206,36 @@ public sealed class WorkloadJournalAcquisitionTests
         clock.Advance(delay);
 
         // Assert
-        Assert.Equal(JournalRetryDelay, delay);
+        Assert.InRange(delay, TimeSpan.FromTicks(JournalRetryDelay.Ticks / 2), JournalRetryDelay);
         Assert.True(first.ProbeScope?.Disposed);
+        Assert.Equal(1, journal.Exchanges);
+        Assert.False(first.Ran.Task.IsCompleted);
+    }
+
+    /// <summary>A fatal journal failure faults its owned workload without retrying or invoking the handler.</summary>
+    [Fact]
+    public async Task ShouldStopWorkloadGivenFatalJournalAcquisitionFailure()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var fatal = new SyntheticOutOfMemoryException("synthetic fatal journal failure");
+        var first = new ScopedDescriptor();
+        var journal = new CountingJournal
+        {
+            BeforeExchange = (_, _) => ValueTask.FromException(fatal)
+        };
+        await using var provider = await ScopedHostAsync(journal, ct);
+        using var worker = ScopedWorker(provider, journal, new ManualTestClock(), new WorkloadLifecycleCoordinator(), first);
+
+        // Act
+        await worker.StartAsync(ct);
+        var error = await Record.ExceptionAsync(() => worker.ExecuteTask!
+            .WaitAsync(TimeSpan.FromSeconds(3), ct));
+        await worker.StopAsync(ct);
+
+        // Assert
+        var failure = Assert.IsType<WorkloadFailureException>(error);
+        Assert.Same(fatal, failure.InnerException);
         Assert.Equal(1, journal.Exchanges);
         Assert.False(first.Ran.Task.IsCompleted);
     }
@@ -247,7 +336,16 @@ public sealed class WorkloadJournalAcquisitionTests
         }
 
         // Assert
-        Assert.Equal(retryInSession ? JournalRetryDelay : TimeSpan.FromSeconds(1), delay);
+
+        if (retryInSession)
+        {
+            Assert.InRange(delay, TimeSpan.FromTicks(JournalRetryDelay.Ticks / 2), JournalRetryDelay);
+        }
+        else
+        {
+            Assert.Equal(TimeSpan.FromSeconds(1), delay);
+        }
+
         Assert.Equal(1, journal.Exchanges);
         Assert.NotNull(acquired);
         Assert.NotEqual(previousOwner.State.OwnerSession, acquired.OwnerSession);
@@ -493,7 +591,9 @@ public sealed class WorkloadJournalAcquisitionTests
         ManualTestClock clock,
         IWorkloadCoordinator coordinator,
         ScopedDescriptor first,
-        ScopedDescriptor? peer = null
+        ScopedDescriptor? peer = null,
+        ProcessorRuntimeStatusRegistry? status = null,
+        CapturingLogger<PortiaWorkloadService>? logger = null
     )
     {
         List<WorkloadRegistration> registrations =
@@ -514,7 +614,8 @@ public sealed class WorkloadJournalAcquisitionTests
         return new PortiaWorkloadService(provider.GetRequiredService<IServiceScopeFactory>(), registrations,
             provider.GetRequiredService<IServiceProviderIsService>(), [coordinator], timeProvider: clock,
             operationalStore: journal, operationalOptions: new OperationalOptions { JournalRetryDelay = JournalRetryDelay },
-            topology: new EmptyApplicationTopology(), workerOptions: new PortiaWorkerOptions { MaxConcurrentPasses = 1 });
+            topology: new EmptyApplicationTopology(), workerOptions: new PortiaWorkerOptions { MaxConcurrentPasses = 1 },
+            processorRuntime: status, logger: logger);
     }
 
     sealed class PeerCoordinator(Task acquisitionEntered) : IWorkloadCoordinator
@@ -556,6 +657,8 @@ public sealed class WorkloadJournalAcquisitionTests
             Disposed = true;
         }
     }
+
+    sealed class SyntheticOutOfMemoryException(string message) : OutOfMemoryException(message);
 
     sealed class ScopedDescriptor : IWorkloadDescriptor
     {

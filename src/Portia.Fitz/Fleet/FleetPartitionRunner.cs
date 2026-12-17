@@ -141,21 +141,68 @@ public sealed partial class FleetPartitionRunner(
         var active = new Dictionary<string, PartitionRun>(StringComparer.Ordinal);
         var assignments = new FleetAssignmentCache();
         var prefix = options.MembershipSelector[..^1];
+        var memberRoute = prefix + options.WorkerId;
         var unavailable = false;
+        string[]? stableWorkers = null;
+        string[]? candidateWorkers = null;
+        long candidateSince = 0;
         Exception? terminal = null;
 
         try
         {
             while (!ct.IsCancellationRequested)
             {
-                var ready = observer.IsReady;
+                var inventoryReady = observer.IsReady;
                 var snapshot = observer.View;
-                var workers = snapshot.Keys.Where(route => route.StartsWith(prefix, StringComparison.Ordinal))
-                    .Select(route => route[prefix.Length..]).Where(FleetRunOptions.IsSegment).ToArray();
-                var available = ready && observer.IsReady;
-                ready = available && workers.Contains(options.WorkerId, StringComparer.Ordinal);
+                var workers = WorkersIn(snapshot, prefix);
+                var available = inventoryReady && observer.IsReady;
 
-                if (!ready && !unavailable)
+                if (available && session.WasReady && !workers.Contains(options.WorkerId, StringComparer.Ordinal))
+                {
+                    // This worker has lost its own membership. Peers may still honor their takeover
+                    // grace, but this session must cancel all callbacks and obtain fresh grants.
+                    Fault(RunnerFaultStage.Acquisition);
+                    break;
+                }
+
+                if (!available)
+                {
+                    // An unseen membership interval cannot count toward a stable change.
+                    candidateWorkers = null;
+                }
+                else
+                {
+                    var now = _clock.GetTimestamp();
+
+                    if (candidateWorkers is null || !candidateWorkers.SequenceEqual(workers, StringComparer.Ordinal))
+                    {
+                        candidateWorkers = workers;
+                        candidateSince = now;
+                    }
+
+                    var intervals = options.MembershipSettleIntervals;
+
+                    if (stableWorkers is not null && stableWorkers.Except(candidateWorkers, StringComparer.Ordinal).Any())
+                    {
+                        // A departure alone needs only takeover grace. A simultaneous join must also settle.
+                        intervals = candidateWorkers.Except(stableWorkers, StringComparer.Ordinal).Any()
+                            ? Math.Max(intervals, options.TakeoverGraceIntervals)
+                            : options.TakeoverGraceIntervals;
+                    }
+
+                    var intervalTicks = options.ReconciliationInterval.Ticks;
+                    var settleTicks = intervals == 0 ? 0 : intervalTicks > TimeSpan.MaxValue.Ticks / intervals
+                        ? TimeSpan.MaxValue.Ticks
+                        : intervalTicks * intervals;
+                    var settleFor = TimeSpan.FromTicks(settleTicks);
+
+                    if (_clock.GetElapsedTime(candidateSince, now) >= settleFor)
+                        stableWorkers = candidateWorkers;
+                }
+
+                var ready = available && stableWorkers?.Contains(options.WorkerId, StringComparer.Ordinal) == true;
+
+                if (!ready && !unavailable && !available)
                 {
                     Fault(RunnerFaultStage.Acquisition);
                 }
@@ -165,15 +212,33 @@ public sealed partial class FleetPartitionRunner(
                 session.WasReady |= ready;
                 var current = partitions();
                 options.Validate(current);
-                // An unavailable inventory says nothing about ownership, so owned partitions keep running
-                // and none start; their leases keep them exclusive and cancel them if lost. A ready
-                // inventory without this worker means its membership is gone, so everything stops.
+                // Withdrawn routes must stop even if the inventory is unavailable or a join is settling.
+                // Only redistribution of still-desired routes is voluntary and subject to the release cap.
+                var desired = current.ToHashSet(StringComparer.Ordinal);
                 var assigned = ready
-                    ? assignments.GetAssignments(current, workers, options.WorkerId!)
-                    : available
-                        ? [with(StringComparer.Ordinal)]
-                        : active.Keys.Where(current.Contains).ToHashSet(StringComparer.Ordinal);
-                var revoked = active.Keys.Where(partition => !assigned.Contains(partition)).ToArray();
+                    ? assignments.GetAssignments(current, stableWorkers!, options.WorkerId!)
+                    : active.Keys.Where(desired.Contains).ToHashSet(StringComparer.Ordinal);
+                var revoked = active.Keys.Where(partition => !desired.Contains(partition)).ToList();
+                var voluntary = active.Keys.Where(partition => desired.Contains(partition) && !assigned.Contains(partition))
+                    .Order(StringComparer.Ordinal).Take(options.MaxVoluntaryReleasesPerReconciliation).ToArray();
+                var membershipChangedBeforeRelease = false;
+
+                if (voluntary.Length > 0)
+                {
+                    var releaseView = observer.View;
+                    var releaseWorkers = WorkersIn(releaseView, prefix);
+
+                    if (!observer.IsReady || stableWorkers is null ||
+                        !releaseWorkers.SequenceEqual(stableWorkers, StringComparer.Ordinal))
+                    {
+                        membershipChangedBeforeRelease = true;
+                    }
+                    else
+                    {
+                        revoked.AddRange(voluntary);
+                    }
+                }
+
                 await ObserveAsync([.. revoked.Select(partition => (partition, active[partition]))],
                     options.PartitionStopTimeout).ConfigureAwait(false);
 
@@ -190,6 +255,9 @@ public sealed partial class FleetPartitionRunner(
 
                 foreach (var partition in assigned)
                 {
+                    if (membershipChangedBeforeRelease)
+                        break;
+
                     if (active.ContainsKey(partition))
                     {
                         continue;
@@ -201,7 +269,8 @@ public sealed partial class FleetPartitionRunner(
 
                     ct.ThrowIfCancellationRequested();
                     active.Add(partition, new PartitionRun(
-                        (work, lease) => CompeteAsync(partition, callback, options.TtlSeconds, acquisitions, work, lease),
+                        (work, lease) => CompeteAsync(partition, StartGrantedAsync, options.TtlSeconds, acquisitions, session,
+                            work, lease),
                         CancelAsync, ct));
                     PortiaTelemetry.RecordFleetAssignment(options.WorkerId!, partition, true, _logger);
                 }
@@ -211,6 +280,7 @@ public sealed partial class FleetPartitionRunner(
                 foreach (var run in active.Values.Where(run => run.Execution.IsCompleted))
                     await run.Execution.ConfigureAwait(false);
 
+                ReportReconciliation(options.WorkerId!, session);
                 await Task.Delay(options.ReconciliationInterval, _clock, ct).ConfigureAwait(false);
             }
         }
@@ -218,6 +288,34 @@ public sealed partial class FleetPartitionRunner(
         {
             terminal = ex;
         }
+
+        async Task StartGrantedAsync(string partition, CancellationToken token)
+        {
+            // The inventory can become unavailable between competition and grant. Keep renewing the
+            // shard but admit no new work until membership is visible again. Either loss cancels the wait.
+            while (!token.IsCancellationRequested)
+            {
+                if (observer.IsReady)
+                {
+                    var included = observer.View.ContainsKey(memberRoute);
+
+                    if (observer.IsReady)
+                    {
+                        if (included && !token.IsCancellationRequested)
+                            await callback(partition, token).ConfigureAwait(false);
+
+                        return;
+                    }
+                }
+
+                await Task.Delay(options.ReconciliationInterval, _clock, token).ConfigureAwait(false);
+            }
+        }
+
+        static string[] WorkersIn(IReadOnlyDictionary<string, LeaseListItem> view, string membershipPrefix) =>
+            view.Keys.Where(route => route.StartsWith(membershipPrefix, StringComparison.Ordinal))
+                .Select(route => route[membershipPrefix.Length..]).Where(FleetRunOptions.IsSegment)
+                .Order(StringComparer.Ordinal).ToArray();
 
 
         try
@@ -235,6 +333,10 @@ public sealed partial class FleetPartitionRunner(
             if (!ReferenceEquals(terminal, cleanup))
                 ProcessorFailureException.RecordCleanup(terminal, cleanup);
         }
+        finally
+        {
+            ReportReconciliation(options.WorkerId!, session);
+        }
 
         if (terminal is not null)
             ExceptionDispatchInfo.Capture(terminal).Throw();
@@ -245,6 +347,7 @@ public sealed partial class FleetPartitionRunner(
         Func<string, CancellationToken, Task> callback,
         ulong ttl,
         PassGate acquisitions,
+        MembershipSession session,
         CancellationToken ct,
         CancellationToken leaseDeadline
     )
@@ -257,6 +360,8 @@ public sealed partial class FleetPartitionRunner(
         while (!ct.IsCancellationRequested)
         {
             var acquired = false;
+            var leaseCallbackCompleted = false;
+            var leaseCancellation = CancellationToken.None;
 
             try
             {
@@ -265,6 +370,7 @@ public sealed partial class FleetPartitionRunner(
                 try
                 {
                     ct.ThrowIfCancellationRequested();
+                    _ = Interlocked.Increment(ref session.Competitions);
                     // Keep the lease scope alive through revocation so it can release
                     // a late grant or keep renewing while admitted work cleans up.
                     await _leases.WithLeaseAsync(partition, ttl, async leaseCt =>
@@ -272,17 +378,31 @@ public sealed partial class FleetPartitionRunner(
                         // Keep the coordination connection available for renewals. Only the request
                         // through grant or failure occupies a slot, independent of the lease lifetime.
                         acquired = true;
+                        leaseCancellation = leaseCt;
+                        _ = Interlocked.Increment(ref session.Grants);
+                        PortiaTelemetry.RecordFleetLeaseGranted(_logger);
                         acquisitions.Exit();
                         using var work = CancellationTokenSource.CreateLinkedTokenSource(leaseCt, ct);
 
                         if (!work.IsCancellationRequested)
                             await callback(partition, work.Token).ConfigureAwait(false);
                     }, execution, leaseDeadline).ConfigureAwait(false);
+                    leaseCallbackCompleted = true;
                 }
                 finally
                 {
                     if (!acquired)
+                    {
                         acquisitions.Exit();
+                    }
+                    else
+                    {
+                        var lost = leaseCancellation.IsCancellationRequested && !ct.IsCancellationRequested;
+                        ref var outcome = ref (lost ? ref session.Losses : ref (leaseCallbackCompleted
+                            ? ref session.Releases : ref session.Unconfirmed));
+                        _ = Interlocked.Increment(ref outcome);
+                        PortiaTelemetry.RecordFleetLeaseEnded(lost, leaseCallbackCompleted, _logger);
+                    }
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -470,6 +590,30 @@ public sealed partial class FleetPartitionRunner(
     void Fault(RunnerFaultStage stage, Exception? exception = null) =>
         PortiaTelemetry.RecordRunnerFault(nameof(FleetPartitionRunner), stage, exception, _logger);
 
+    void ReportReconciliation(string workerId, MembershipSession session)
+    {
+        var competitions = Interlocked.Exchange(ref session.Competitions, 0);
+        var grants = Interlocked.Exchange(ref session.Grants, 0);
+        var releases = Interlocked.Exchange(ref session.Releases, 0);
+        var losses = Interlocked.Exchange(ref session.Losses, 0);
+        var unconfirmed = Interlocked.Exchange(ref session.Unconfirmed, 0);
+
+        if (_logger is not null && (competitions != 0 || grants != 0 || releases != 0 || losses != 0 || unconfirmed != 0))
+            LogReconciliation(_logger, workerId, competitions, grants, releases, losses, unconfirmed);
+    }
+
+    [LoggerMessage(EventId = 1103, Level = LogLevel.Information,
+        Message = "Fleet worker {WorkerId} reconciled: {Competitions} competitions, {Grants} grants, {Releases} releases, {Losses} losses, {Unconfirmed} unconfirmed lease ends")]
+    static partial void LogReconciliation(
+        ILogger logger,
+        string workerId,
+        long competitions,
+        long grants,
+        long releases,
+        long losses,
+        long unconfirmed
+    );
+
     [LoggerMessage(EventId = 1102, Level = LogLevel.Debug, Message = "Another worker holds the partition lease")]
     static partial void LogContention(ILogger logger);
 
@@ -481,6 +625,11 @@ public sealed partial class FleetPartitionRunner(
     sealed class MembershipSession
     {
         public bool WasReady { get; set; }
+        internal long Competitions;
+        internal long Grants;
+        internal long Releases;
+        internal long Losses;
+        internal long Unconfirmed;
     }
 
     sealed class PartitionRun

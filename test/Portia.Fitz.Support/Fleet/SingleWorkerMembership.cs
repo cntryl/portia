@@ -10,7 +10,13 @@ public sealed class SingleWorkerMembership : IFleetMembership
         => callback(new Observer(options), ct);
 
     public static FleetRunOptions Options(TimeSpan ttl) =>
-        new() { MembershipSelector = "lease://portia/members/*", LeaseTtl = ttl };
+        new()
+        {
+            MembershipSelector = "lease://portia/members/*",
+            LeaseTtl = ttl,
+            MembershipSettleIntervals = 0,
+            TakeoverGraceIntervals = 0
+        };
 
     sealed class Observer(FleetRunOptions options) : ILeaseInventoryObserver
     {

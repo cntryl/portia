@@ -11,6 +11,7 @@ static class ProcessorStatusRegistration
     internal static void Add(PortiaBuilder builder) => builder.AddGeneratedRegistrations(Identity, static application =>
     {
         application.Services.TryAddSingleton<ProcessorRuntimeStatusRegistry>();
+        application.Services.TryAddSingleton<ScheduleRuntimeStatusRegistry>();
         _ = application.AddGeneratedHandler(
             new RequestRegistration<GetProcessorStatus, ProcessorStatusHandler, ProcessorStatus>());
         _ = application.AddGeneratedAuthorizer(

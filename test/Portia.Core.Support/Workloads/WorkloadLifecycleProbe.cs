@@ -10,6 +10,7 @@ sealed class WorkloadLifecycleDescriptor(
 {
     public Type ComponentType => typeof(WorkloadLifecycleDescriptor);
     public string Kind => kind;
+    internal ProjectionRunOptions? LastPassOptions { get; private set; }
 
     public void Bind(IServiceProvider services, WorkloadIdentity identity, string? componentName)
     {
@@ -31,7 +32,11 @@ sealed class WorkloadLifecycleDescriptor(
         ProjectionRunOptions options,
         ProjectionCheckpoint? checkpoint,
         CancellationToken ct
-    ) => pass(ct);
+    )
+    {
+        LastPassOptions = options;
+        return pass(ct);
+    }
 
     public void Register(IServiceCollection services)
     {
