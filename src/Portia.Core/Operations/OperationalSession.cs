@@ -771,8 +771,13 @@ sealed class OperationalSession(
         if (transition != "ownership-acquisition")
             return options.JournalRetryDelay;
 
-        var maximum = TimeSpan.FromSeconds(30).Ticks;
-        var initial = Math.Min(options.JournalRetryDelay.Ticks, maximum);
+        return OwnershipRetryDelay(options.JournalRetryDelay, failures);
+    }
+
+    internal static TimeSpan OwnershipRetryDelay(TimeSpan initialDelay, int failures)
+    {
+        var maximum = TimeSpan.FromSeconds(5).Ticks;
+        var initial = Math.Min(initialDelay.Ticks, maximum);
         var exponent = Math.Min(failures, 62);
         var ceiling = initial > (maximum >> exponent) ? maximum : initial << exponent;
         var floor = ceiling / 2;

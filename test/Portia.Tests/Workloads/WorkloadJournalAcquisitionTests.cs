@@ -10,6 +10,21 @@ public sealed class WorkloadJournalAcquisitionTests
     static readonly OperationalTarget FirstTarget = new("first", Source.ToString(), OperationalScope.Global);
     static readonly TimeSpan JournalRetryDelay = TimeSpan.FromSeconds(5);
 
+    /// <summary>Ownership retries fit inside the broker's idle transaction lock window.</summary>
+    [Fact]
+    public void ShouldBoundOwnershipRetryDelayToBrokerIdleLockWindowGivenRepeatedFailures()
+    {
+        // Arrange
+        var initialDelay = TimeSpan.FromSeconds(30);
+        const int failures = 100;
+
+        // Act
+        var delay = OperationalSession.OwnershipRetryDelay(initialDelay, failures);
+
+        // Assert
+        Assert.InRange(delay, TimeSpan.FromSeconds(2.5), TimeSpan.FromSeconds(5));
+    }
+
     /// <summary>A live workload lock reports overdue at the stop deadline and logs one escalation.</summary>
     [Fact]
     public async Task ShouldReportAnOverdueHandoffOnceGivenRepeatedWorkloadLocks()

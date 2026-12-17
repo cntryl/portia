@@ -24,7 +24,7 @@ Run the group affected by your change. The project names and traits match the
 | `CassieIntegration` | `Portia.Cassie.Tests`, `Portia.Tests` | Cassie and Fitz |
 | `StorageIntegration` | `Portia.Storage.Tests`, `Portia.Communications.Tests` | Sqrzl |
 | `DurabilityIntegration` | `Portia.Tests`, `Portia.Testing.Tests` | Isolated containers started by the tests |
-| `FleetQualification` | `Portia.Tests` | Isolated Fitz, Cassie, and three worker containers |
+| `FleetQualification` | `Portia.Tests` | Isolated Fitz, Cassie, and 3-, 6-, or 9-worker containers |
 
 For example, start Fitz, wait for readiness, and run its tests:
 
@@ -45,8 +45,9 @@ Durability tests use their own persistent volumes and test worker processes to e
 recreation. [Executable qualification](docs/operations.md#executable-qualification)
 
 Run the constrained fleet qualification when changing workload admission, ownership, or recovery.
-It uses 0.5 CPU and 512 MB per worker, keeps the fleet running for over six minutes, and verifies
-durable progress after ownership loss. The test reports the provider image digests.
+It runs with 3, 6, and 9 workers capped at 0.5 CPU and 512 MB each, keeps each fleet running
+for over six minutes, and verifies durable progress after ownership loss. The test reports the
+provider image digests.
 
 ```sh
 dotnet test --project test/Portia.Tests -c Release --filter-trait Category=FleetQualification --output Detailed

@@ -32,6 +32,12 @@ positions. Portia supplies no separate raw domain client registrations.
 `AddBootstrap` joins the fleet's workload assignment. Fitz places global handlers by name and
 per-tenant handlers with the rest of that tenant's workloads. A new owner can run the handler again.
 
+Keep the broker's `FITZ_KV_IDLE_TRANSACTION_TTL_SECS` below the configured
+`FleetRunOptions.PartitionStopTimeout` so an abandoned KV transaction cannot hold a workload lock
+past handoff. Fitz defaults this idle timeout to 20 seconds, within Portia's default 30-second stop
+timeout. Fitz builds with the earlier 300-second default need
+`FITZ_KV_IDLE_TRANSACTION_TTL_SECS=20` explicitly.
+
 `ApplicationFixture` provides broker-free outbound transports via `InMemoryRequestTransports`. Tests
 can inspect accepted queue and notice publications and current schedule definitions. Its remote sender
 enters a fresh receiver scope and runs the ordinary request pipeline. Use broker integration tests
