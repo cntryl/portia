@@ -269,7 +269,7 @@ public sealed class OperationalDurabilityIntegrationTests : IAsyncLifetime
         return records;
     }
 
-    static async Task<string> DockerAsync(params string[] arguments)
+    internal static async Task<string> DockerAsync(params string[] arguments)
     {
         var start = new ProcessStartInfo("docker")
         { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };

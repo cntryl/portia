@@ -208,6 +208,7 @@ jobs:
           --filter-not-trait "Category=StorageIntegration"
           --filter-not-trait "Category=CassieIntegration"
           --filter-not-trait "Category=DurabilityIntegration"
+          --filter-not-trait "Category=FleetQualification"
 
       - name: Build Accounts and run its Docker-free tests
         run: |

@@ -24,6 +24,13 @@ static partial class Program
     static async Task Main(string[] args)
     {
         var mode = args[0];
+
+        if (mode == "fleet")
+        {
+            await RunFleetAsync(args[1]);
+            return;
+        }
+
         var signal = args.Length > 1 ? args[1] : null;
         await using var client = new FitzClient(new ClientConfig(new Uri(
             Environment.GetEnvironmentVariable("FITZ_TEST_ENDPOINT") ?? "ws://127.0.0.1:24090/ws")));

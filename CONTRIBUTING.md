@@ -8,7 +8,8 @@ dotnet format Portia.slnx --verify-no-changes
 dotnet format example/Account.slnx --verify-no-changes
 dotnet test --solution Portia.slnx -c Release \
   --filter-not-trait Category=BrokerIntegration --filter-not-trait Category=StorageIntegration \
-  --filter-not-trait Category=CassieIntegration --filter-not-trait Category=DurabilityIntegration
+  --filter-not-trait Category=CassieIntegration --filter-not-trait Category=DurabilityIntegration \
+  --filter-not-trait Category=FleetQualification
 dotnet test --solution example/Account.slnx -c Release --filter-not-trait Category=DockerIntegration
 ```
 
@@ -23,6 +24,7 @@ Run the group affected by your change. The project names and traits match the
 | `CassieIntegration` | `Portia.Cassie.Tests`, `Portia.Tests` | Cassie and Fitz |
 | `StorageIntegration` | `Portia.Storage.Tests`, `Portia.Communications.Tests` | Sqrzl |
 | `DurabilityIntegration` | `Portia.Tests`, `Portia.Testing.Tests` | Isolated containers started by the tests |
+| `FleetQualification` | `Portia.Tests` | Isolated Fitz, Cassie, and three worker containers |
 
 For example, start Fitz, wait for readiness, and run its tests:
 
@@ -41,6 +43,14 @@ in [Compose](compose.yaml). Stop the local services with `docker compose down`.
 
 Durability tests use their own persistent volumes and test worker processes to exercise broker
 recreation. [Executable qualification](docs/operations.md#executable-qualification)
+
+Run the constrained fleet qualification when changing workload admission, ownership, or recovery.
+It uses 0.5 CPU and 512 MB per worker, keeps the fleet running for over six minutes, and verifies
+durable progress after ownership loss. The test reports the provider image digests.
+
+```sh
+dotnet test --project test/Portia.Tests -c Release --filter-trait Category=FleetQualification --output Detailed
+```
 
 Run the full [Accounts suite](example/README.md#build-and-test) to exercise the
 application's behavior with real providers. To verify a changed package boundary, run the
