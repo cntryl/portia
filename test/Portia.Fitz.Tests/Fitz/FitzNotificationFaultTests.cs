@@ -31,6 +31,26 @@ public sealed class FitzNotificationFaultTests
         Assert.True(client.CreatedBody.IsEmpty);
     }
 
+    /// <summary>A schedule-only registration cannot publish firings to a queue.</summary>
+    [Fact]
+    public async Task ShouldRejectQueueHandoffGivenMissingQueueRegistration()
+    {
+        // Arrange
+        var serializer = TestJson.Serializer(typeof(UniversalAction));
+        var client = new TwoPayloadScheduleClient(ReadOnlyMemory<byte>.Empty);
+        var catalog = TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction));
+        var scheduler = new FitzRequestScheduler(client, serializer, catalog);
+        var spec = new RequestScheduleSpec("* * * * *") { EnqueueOnFiring = true };
+
+        // Act
+        var error = await Record.ExceptionAsync(() => scheduler.EnsureAsync(new UniversalAction(1), spec,
+            RequestRouteValues.None, RequestActor.System, TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        Assert.IsType<InvalidRequestTransportException>(error);
+        Assert.True(client.CreatedBody.IsEmpty);
+    }
+
     /// <summary>A slow queue handoff bounds the number of firings admitted from a burst.</summary>
     [Theory]
     [InlineData(false)]

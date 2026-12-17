@@ -213,8 +213,13 @@ public sealed class FitzScheduledRequestConsumer(
         }
     }
 
-    async Task EnqueueAsync(string route, RequestNotification delivery, ClaimsPrincipal actor,
-        RequestRouteValues routeValues, CancellationToken ct)
+    async Task EnqueueAsync(
+        string route,
+        RequestNotification delivery,
+        ClaimsPrincipal actor,
+        RequestRouteValues routeValues,
+        CancellationToken ct
+    )
     {
         var requestName = delivery.Name ?? delivery.Request.GetType().Name;
         using var process = PortiaTelemetry.StartProcess(requestName, delivery.Invocation, delivery.TraceContext);
