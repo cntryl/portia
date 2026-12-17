@@ -1407,3 +1407,18 @@ static Cntryl.Portia.RequestPermissionScope.operator !=(Cntryl.Portia.RequestPer
 static Cntryl.Portia.RequestPermissionScope.operator ==(Cntryl.Portia.RequestPermissionScope left, Cntryl.Portia.RequestPermissionScope right) -> bool
 ~override Cntryl.Portia.RequestPermissionScope.Equals(object obj) -> bool
 ~override Cntryl.Portia.RequestPermissionScope.ToString() -> string
+Cntryl.Portia.IBootstrapPrerequisite
+Cntryl.Portia.IBootstrapPrerequisite.CheckAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.BootstrapPrerequisiteResult>
+Cntryl.Portia.BootstrapPrerequisiteState
+Cntryl.Portia.BootstrapPrerequisiteState.Pending = 0 -> Cntryl.Portia.BootstrapPrerequisiteState
+Cntryl.Portia.BootstrapPrerequisiteState.Ready = 1 -> Cntryl.Portia.BootstrapPrerequisiteState
+Cntryl.Portia.BootstrapPrerequisiteState.Failed = 2 -> Cntryl.Portia.BootstrapPrerequisiteState
+Cntryl.Portia.BootstrapPrerequisiteResult
+Cntryl.Portia.BootstrapPrerequisiteResult.BootstrapPrerequisiteResult() -> void
+Cntryl.Portia.BootstrapPrerequisiteResult.BootstrapPrerequisiteResult(Cntryl.Portia.BootstrapPrerequisiteState state, string? reason = null) -> void
+Cntryl.Portia.BootstrapPrerequisiteResult.State.get -> Cntryl.Portia.BootstrapPrerequisiteState
+Cntryl.Portia.BootstrapPrerequisiteResult.Reason.get -> string?
+static Cntryl.Portia.BootstrapPrerequisiteResult.Ready.get -> Cntryl.Portia.BootstrapPrerequisiteResult
+static Cntryl.Portia.BootstrapPrerequisiteResult.Pending(string? reason = null) -> Cntryl.Portia.BootstrapPrerequisiteResult
+static Cntryl.Portia.BootstrapPrerequisiteResult.Failed(string? reason = null) -> Cntryl.Portia.BootstrapPrerequisiteResult
+Cntryl.Portia.RequestDeliveryOutcome.Skipped = 6 -> Cntryl.Portia.RequestDeliveryOutcome

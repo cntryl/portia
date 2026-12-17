@@ -128,3 +128,20 @@ Cntryl.Portia.PortiaBuilder.AddProjectionStore<TPort, TStore>(string! name, obje
 Cntryl.Portia.PortiaBuilder.AddProjector<TProjector>(string! name, Cntryl.Portia.EventStreamPattern! source, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddGeneratedComponentEvents(System.Action<Cntryl.Portia.IPortiaComponentRegistration!>! events) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.WorkloadOptions.Dependencies.get -> System.Collections.Generic.ICollection<string!>!
+Cntryl.Portia.IWorkerHostPressureSampler
+Cntryl.Portia.IWorkerHostPressureSampler.Sample() -> Cntryl.Portia.WorkerHostPressureSample
+Cntryl.Portia.WorkerHostPressureSample
+Cntryl.Portia.WorkerHostPressureSample.WorkerHostPressureSample() -> void
+Cntryl.Portia.WorkerHostPressureSample.WorkerHostPressureSample(int availableProcessorCount, long availableMemoryBytes, long memoryLimitBytes, bool memoryPressure, bool threadPoolStarved) -> void
+Cntryl.Portia.WorkerHostPressureSample.AvailableProcessorCount.get -> int
+Cntryl.Portia.WorkerHostPressureSample.AvailableMemoryBytes.get -> long
+Cntryl.Portia.WorkerHostPressureSample.MemoryLimitBytes.get -> long
+Cntryl.Portia.WorkerHostPressureSample.MemoryPressure.get -> bool
+Cntryl.Portia.WorkerHostPressureSample.ThreadPoolStarved.get -> bool
+Cntryl.Portia.BootstrapOptions
+Cntryl.Portia.BootstrapOptions.BootstrapOptions() -> void
+Cntryl.Portia.BootstrapOptions.AddPrerequisite<TPrerequisite>() -> void
+Cntryl.Portia.PortiaBuilder.AddBootstrap<THandler>(string! name, System.Action<Cntryl.Portia.BootstrapOptions!>! configure) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.AddBootstrap<THandler>(string! name, Cntryl.Portia.WorkloadScope scope, System.Action<Cntryl.Portia.BootstrapOptions!>! configure) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.AddBootstrap<THandler>(string! name) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.AddBootstrap<THandler>(string! name, Cntryl.Portia.WorkloadScope scope) -> Cntryl.Portia.PortiaBuilder!
