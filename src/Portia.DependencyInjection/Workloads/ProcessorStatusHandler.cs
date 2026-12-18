@@ -176,7 +176,8 @@ sealed class ProcessorStatusHandler(
             {
                 Admission = live.Admission,
                 WorkerAdmission = live.WorkerAdmission,
-                LastProgressAt = live.LastProgressAt
+                LastProgressAt = live.LastProgressAt,
+                HoldsPermit = live.HoldsPermit
             },
             Repair = repair
         };

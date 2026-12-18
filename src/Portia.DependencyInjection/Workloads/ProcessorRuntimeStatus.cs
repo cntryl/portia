@@ -71,6 +71,9 @@ sealed class ProcessorRuntimeStatus(
 
     ProcessorExecutionStatus _status = new("starting", clock.GetUtcNow(), null, null, "start", null, null, attemptLimit);
     ProcessorExecutionStatus? _journal;
+    int _permitHeld;
+
+    internal void SetPermit(bool held) => Volatile.Write(ref _permitHeld, held ? 1 : 0);
 
     internal void Set(
         string phase,
@@ -180,6 +183,6 @@ sealed class ProcessorRuntimeStatus(
         if (Admission is not null)
             status = status with { Admission = Admission() };
 
-        return WorkerAdmission is null ? status : status with { WorkerAdmission = WorkerAdmission() };
+        return status with { WorkerAdmission = WorkerAdmission?.Invoke(), HoldsPermit = Volatile.Read(ref _permitHeld) != 0 };
     }
 }

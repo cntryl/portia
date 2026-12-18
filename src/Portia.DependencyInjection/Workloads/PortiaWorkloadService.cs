@@ -567,7 +567,6 @@ sealed partial class PortiaWorkloadService(
                 {
                     try
                     {
-                        observation?.Set("waiting_for_admission", "journal_acquisition", next: "wait_for_capacity");
                         var processing = registration.Processing;
                         await acquisition.Session.AcquireAsync(acquisition.Target, registration.Descriptor.Kind,
                             new OperationalProcessingSettings(processing.MaxBatchSize, processing.MaxEventsPerPass,
@@ -953,8 +952,10 @@ sealed partial class PortiaWorkloadService(
         CancellationToken ct
     )
     {
+        observation?.Set("waiting_for_admission", "journal_acquisition", next: "wait_for_capacity");
         using var permit = await _passes.EnterAsync([WorkerAdmission.Operations], false, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
+        observation?.SetPermit(true);
         observation?.Set("loading", "journal_acquisition", next: "acquire_journal");
 
         try
@@ -970,6 +971,10 @@ sealed partial class PortiaWorkloadService(
         {
             permit.Fail(failure);
             throw;
+        }
+        finally
+        {
+            observation?.SetPermit(false);
         }
     }
 }

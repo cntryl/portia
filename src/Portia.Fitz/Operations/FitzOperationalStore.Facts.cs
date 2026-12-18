@@ -315,14 +315,13 @@ public sealed partial class FitzOperationalStore
                 if (!reused.Contains(fact.Name))
                     await document.DeleteAsync(fact.Name, ct).ConfigureAwait(false);
             }
-        }
-
             void Reuse(FactReference previous)
             {
                 _ = reused.Add(previous.Name);
                 written.Add(previous);
                 last = previous.Name;
             }
+        }
     }
 
     string IndexRoute(OperationalScope scope) => FitzKvCheckpoints.WorkloadRoute(_route,

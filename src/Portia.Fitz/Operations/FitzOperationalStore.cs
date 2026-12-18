@@ -16,7 +16,7 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
     readonly HashSet<OperationalScope> _notificationScopes;
     readonly FitzOperationalFrames _frames;
     readonly FitzOperationalIndexWriteGate _indexWrites = new();
-    readonly ConditionalWeakTable<OperationalProcessorState, IReadOnlyList<FactReference>> _references = new();
+    readonly ConditionalWeakTable<OperationalProcessorState, IReadOnlyList<FactReference>> _references = [];
 
     /// <summary>Creates a journal using the application-configured checkpoint base route.</summary>
     public FitzOperationalStore(IKvClient client, string checkpointBaseRoute)

@@ -108,6 +108,9 @@ public sealed record ProcessorExecutionStatus(
 
     /// <summary>The most recent batch whose checkpoint this worker confirmed during current ownership.</summary>
     public DateTimeOffset? LastProgressAt { get; init; }
+
+    /// <summary>Whether this workload currently holds a local admission permit.</summary>
+    public bool HoldsPermit { get; init; }
 }
 
 /// <summary>Live status for one ownership handoff blocked by the prior journal owner.</summary>

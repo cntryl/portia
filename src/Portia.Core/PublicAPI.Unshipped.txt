@@ -1,4 +1,6 @@
 #nullable enable
+Cntryl.Portia.ProcessorExecutionStatus.HoldsPermit.get -> bool
+Cntryl.Portia.ProcessorExecutionStatus.HoldsPermit.init -> void
 Cntryl.Portia.ProcessorExecutionStatus.LastProgressAt.get -> System.DateTimeOffset?
 Cntryl.Portia.ProcessorExecutionStatus.LastProgressAt.init -> void
 *REMOVED*Cntryl.Portia.ProjectorRegistration

@@ -29,6 +29,7 @@ sealed class WorkloadPass(
     {
         observation?.Set("waiting_for_admission", "pass", next: "wait_for_capacity");
         var permit = await AdmitAsync(woken, ct).ConfigureAwait(false);
+        observation?.SetPermit(true);
         var result = default(Result);
         AsyncServiceScope? scope = null;
         Exception? disposalFailure = null;
@@ -42,9 +43,13 @@ sealed class WorkloadPass(
                 _versionOwner.ReportSchemaConflict = () => permit.Pressure(WorkerAdmission.Projections);
                 _versionOwner.PrepareSeparately = async prepare =>
                 {
+                    observation?.SetPermit(false);
                     permit.Dispose();
+                    observation?.Set("processing", "prepare_schema", next: "prepare_version");
                     await prepare().ConfigureAwait(false);
+                    observation?.Set("waiting_for_admission", "prepared_schema", next: "wait_for_capacity");
                     permit = await gate.EnterAsync(_dependencies, true, ct).ConfigureAwait(false);
+                    observation?.SetPermit(true);
                     ct.ThrowIfCancellationRequested();
                 };
             }
@@ -78,6 +83,8 @@ sealed class WorkloadPass(
                     _versionOwner.PrepareSeparately = null;
                     _versionOwner.ReportSchemaConflict = null;
                 }
+
+                observation?.SetPermit(false);
 
                 using (permit)
                 {

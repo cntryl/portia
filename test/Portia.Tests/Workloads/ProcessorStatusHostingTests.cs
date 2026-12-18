@@ -33,6 +33,7 @@ public sealed class ProcessorStatusHostingTests
 
         // Assert
         Assert.Equal("waiting_for_admission", sampled?.Phase);
+        Assert.False(sampled?.HoldsPermit);
         Assert.Null(result.Failure);
     }
 
@@ -96,6 +97,7 @@ public sealed class ProcessorStatusHostingTests
             Assert.Equal(1, item.GetProperty("in_flight").GetInt32());
         });
         var workerAdmission = json.GetProperty("execution").GetProperty("worker_admission");
+        Assert.True(json.GetProperty("execution").GetProperty("holds_permit").GetBoolean());
         Assert.Equal(64, workerAdmission.GetProperty("target").GetInt32());
         Assert.Equal(64, workerAdmission.GetProperty("maximum").GetInt32());
         Assert.Equal(1, workerAdmission.GetProperty("in_flight").GetInt32());
