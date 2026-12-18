@@ -145,8 +145,9 @@ that product:
   shard acquisitions are spread over reconciliations (`MaxAcquisitionsPerReconciliation`). Each
   worker keeps at most four acquisition requests in flight, leaving capacity for lease renewals.
 - Each worker builds shard workload buckets on demand and releases them when shard supervisors stop.
-  A worker therefore retains workload identities for the shards it has active in the current
-  membership snapshot, instead of eagerly retaining a full set for every shard.
+  A worker retains buckets only for the shards it supervises. A membership change refreshes those
+  buckets in one scan of the snapshot. If a revoked workload reappears, it waits for its prior
+  callback to exit while other workloads on the shard can start.
 - Each worker limits concurrent workload starts across its shards to its available processor count.
   A start returns its slot as soon as the workload enters asynchronous execution, keeping large
   ownership changes from queueing every workload callback ahead of lease renewal work.
@@ -191,9 +192,9 @@ This spreads a large cohort of failing tenant scopes across the retry window and
 failures; directory reconnects keep the configured interval. A workload that completes normally
 still restarts after the base interval with tenant-specific jitter.
 
-Fleet admission reads at most 128 sampled peer hints per exchange, packed to the configured Fitz
-frame size. Large fleets therefore exchange bounded hint batches and converge through successive
-peer refreshes; lease ownership and checkpoint fencing do not depend on hint convergence.
+Fleet admission reads at most 128 sampled peer hints per exchange. Connections with smaller Fitz
+frames read single records to limit reply sizes. Large fleets exchange bounded hint batches and
+converge through successive peer refreshes. Lease ownership and checkpoint fencing stay authoritative.
 
 `EventSourcedTenantDirectory` reports each bounded read pass through
 `portia.tenant_directory.operation.duration`, `portia.tenant_directory.event.count`, and

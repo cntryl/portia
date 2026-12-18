@@ -169,7 +169,8 @@ Fleet admission is advisory. A joining worker uses the lowest fresh target for e
 among up to 128 sampled live peers in the same membership selector, bounded by its own ceiling.
 Different workers sample different peers, so lower targets can propagate across a large fleet over
 successive refreshes. Each worker refreshes a versioned Fitz KV record at reconciliation cadence.
-Peer reads are split to fit the configured frame and capped at 128 records per exchange. A record
+Peer reads are capped at 128 records per exchange. Smaller client frame limits use one record per
+read because reply sizes are unknown before the read. A record
 must match the lease incarnation and acquisition time and expires logically after three intervals.
 Cleanup scans a bounded page. Sustained lower peer targets reduce local targets gradually. Missing
 hints leave local admission in control. Concurrent cold starts can still exceed a shared connection

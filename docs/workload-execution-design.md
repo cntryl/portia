@@ -43,9 +43,9 @@ against the shared server's capacity; fleet hints are advisory and do not reserv
 
 Fitz operational block notifications share the worker's operations budget. A worker's startup
 concurrency ceiling also caps how many notification targets it starts, up to the dispatcher's
-32-target maximum. The dispatcher reads its target index in cursor-based pages of at most 128 entries
-and holds an admission permit during each read. Active callbacks hold a permit until their leased
-delivery settles.
+32-target maximum. The dispatcher pages through its target index according to available callback slots.
+Each read holds an admission permit and retries from the same cursor after a failure. Active callbacks
+hold a permit until their leased delivery settles.
 
 Application-owned dependencies can declare their own local ceiling and provider-specific pressure
 signal. Add the same name to `WorkloadOptions.Dependencies` and register the limit with the host:

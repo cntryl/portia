@@ -83,6 +83,114 @@ public sealed class OperationalBlockNotificationAdmissionTests
         Assert.Equal(transactionsBeforeStart, transactionsAfterStart);
     }
 
+    /// <summary>A failed page read preserves progress so the next poll reaches later targets.</summary>
+    [Fact]
+    public async Task ShouldResumeTargetDiscoveryGivenPageReadFailsAfterProgress()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var scope = OperationalScope.Global;
+        var clock = new ManualTestClock();
+        var kv = new FakeKvClient();
+        var store = new FitzOperationalStore(kv, "kv://page-retry/portia/checkpoints", [scope], clock);
+
+        foreach (var index in Enumerable.Range(0, 32))
+        {
+            var target = new OperationalTarget($"reactor-{index}", "stream://page-retry/events/*", scope);
+            var state = new OperationalProcessorState(target, "reactor", Guid.NewGuid(), 1, null,
+                new OperationalProcessingSettings(1, 1, 1, 1, 1), [], new OperationalBlock(Guid.NewGuid(), 1),
+                [], [], [], 1, DateTimeOffset.UnixEpoch);
+            Assert.True(await store.CompareExchangeAsync(state, 0, Guid.Empty, ct));
+        }
+
+        var observed = new List<OperationalTarget>();
+        await using var services = new ServiceCollection()
+            .AddScoped<IOperationalBlockObserver>(_ => new RecordingObserver(observed))
+            .BuildServiceProvider();
+        using var dispatcher = new FitzBlockNotificationDispatcher(store, new InMemoryLeaseClient(),
+            services.GetRequiredService<IServiceScopeFactory>(), [scope], clock,
+            admission: new WorkerAdmission(1, clock));
+        var reads = 0;
+        kv.OnGet = () =>
+        {
+            _ = Interlocked.Increment(ref reads);
+            return null;
+        };
+        await dispatcher.StartAsync(ct);
+        var poll = await clock.WaitForDelayAsync(ct);
+        var openingReads = Volatile.Read(ref reads);
+
+        // Act
+        try
+        {
+            kv.BeginFailure = new IOException("discovery temporarily unavailable");
+            clock.Advance(poll);
+            poll = await clock.WaitForDelayAsync(ct);
+            kv.BeginFailure = null;
+            clock.Advance(poll);
+            _ = await clock.WaitForDelayAsync(ct);
+        }
+        finally
+        {
+            await dispatcher.StopAsync(ct);
+        }
+
+        // Assert
+        Assert.Multiple(
+            () => Assert.Equal(2, observed.Distinct().Count()),
+            () => Assert.InRange(openingReads, 1, 16));
+    }
+
+    /// <summary>Discovery reports a damaged index without ending the dispatcher lifetime.</summary>
+    [Fact]
+    public async Task ShouldKeepPollingGivenTargetIndexEndsBeforeDeclaredCount()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var scope = OperationalScope.Global;
+        var clock = new ManualTestClock();
+        var kv = new FakeKvClient();
+        var store = new FitzOperationalStore(kv, "kv://page-count/portia/checkpoints", [scope], clock);
+
+        foreach (var name in new[] { "first", "second" })
+        {
+            var target = new OperationalTarget(name, "stream://page-count/events/*", scope);
+            var state = new OperationalProcessorState(target, "reactor", Guid.NewGuid(), 1, null,
+                new OperationalProcessingSettings(1, 1, 1, 1, 1), [], null, [], [], [], 0, DateTimeOffset.UnixEpoch);
+            Assert.True(await store.CompareExchangeAsync(state, 0, Guid.Empty, ct));
+        }
+
+        var indexKey = System.Text.Encoding.UTF8.GetBytes("operations-index-v1\0global");
+
+        await using (var tx = await kv.BeginAsync("kv://page-count/portia/index", KvMode.ReadWrite, ct))
+        {
+            var facts = new FitzOperationalFacts(tx, indexKey, FitzLimits.MaxFrameSize);
+            await facts.WriteHeadAsync(ReadOnlyMemory<byte>.Empty, 3, ct);
+            await tx.CommitAsync(KvDurability.Buffered, ct);
+        }
+
+        await using var services = new ServiceCollection().BuildServiceProvider();
+        var logger = new CapturingLogger<FitzBlockNotificationDispatcher>();
+        using var dispatcher = new FitzBlockNotificationDispatcher(store, new InMemoryLeaseClient(),
+            services.GetRequiredService<IServiceScopeFactory>(), [scope], clock, logger: logger,
+            admission: new WorkerAdmission(1, clock));
+        await dispatcher.StartAsync(ct);
+        var poll = await clock.WaitForDelayAsync(ct);
+
+        // Act
+        clock.Advance(poll);
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var nextPoll = clock.WaitForDelayAsync(waiting.Token);
+        var completed = await Task.WhenAny(nextPoll, dispatcher.ExecuteTask!);
+        await waiting.CancelAsync();
+        await dispatcher.StopAsync(ct);
+
+        // Assert
+        Assert.Same(nextPoll, completed);
+        Assert.True(nextPoll.IsCompletedSuccessfully);
+        Assert.Contains("2 of 3 indexed targets", Assert.Single(logger.Entries).Message, StringComparison.Ordinal);
+    }
+
     sealed class BlockingObserver(int concurrency, TaskCompletionSource twoStarted, TaskCompletionSource release)
         : IOperationalBlockObserver
     {
@@ -132,6 +240,21 @@ public sealed class OperationalBlockNotificationAdmissionTests
     {
         public ValueTask BlockRecordedAsync(OperationalBlockNotice notice, CancellationToken ct) =>
             ValueTask.CompletedTask;
+
+        public ValueTask BlockClearedAsync(
+            OperationalBlockNotice notice,
+            OperationalBlockClearance clearance,
+            CancellationToken ct
+        ) => ValueTask.CompletedTask;
+    }
+
+    sealed class RecordingObserver(List<OperationalTarget> observed) : IOperationalBlockObserver
+    {
+        public ValueTask BlockRecordedAsync(OperationalBlockNotice notice, CancellationToken ct)
+        {
+            observed.Add(notice.Target);
+            return ValueTask.CompletedTask;
+        }
 
         public ValueTask BlockClearedAsync(
             OperationalBlockNotice notice,

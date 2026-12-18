@@ -407,7 +407,7 @@ public sealed partial class FitzOperationalStore
             var count = 0;
             var hasMore = false;
 
-            await foreach (var fact in facts.ReadAsync(ct, after).ConfigureAwait(false))
+            await foreach (var fact in facts.ReadAsync(ct, after, pageSize + 1).ConfigureAwait(false))
             {
                 if (count == pageSize)
                 {

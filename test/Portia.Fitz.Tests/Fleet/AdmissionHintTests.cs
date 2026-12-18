@@ -167,7 +167,7 @@ public sealed class AdmissionHintTests
         Assert.All(secondClient.BatchFrameBytes, bytes => Assert.True(bytes <= FitzLimits.MaxFrameSize));
     }
 
-    /// <summary>Peer reads remain within a small configured Fitz frame.</summary>
+    /// <summary>Peer records fit the response frame even when several lookup keys fit the request.</summary>
     [Fact]
     public async Task ShouldFitPeerReadsGivenConfiguredFrameLimit()
     {
@@ -181,16 +181,22 @@ public sealed class AdmissionHintTests
         var peers = Enumerable.Range(0, 40).Select(index => new LeaseListItem(
             $"lease://portia/members/peer-{index}", $"peer-{index}", 1, now, options.LeaseTtl, 0)).ToArray();
         await using var inventory = new ManyMemberInventory([local, .. peers]);
-        var frameSize = FitzOperationalFrames.BatchHeaderBytes + 160;
-        var client = new BatchSizedClient(128, frameSize);
+        var frameSize = 512;
+        var client = new BatchSizedClient(128, frameSize)
+        {
+            Records = peers.ToDictionary(peer => peer.Route, peer => JsonSerializer.SerializeToUtf8Bytes(
+                new AdmissionHint(1, options.MembershipSelector, peer.Route, peer.HolderIncarnation,
+                    peer.AcquiredAt, now, new() { ["events"] = 1 }), FitzJsonContext.Default.AdmissionHint))
+        };
         var hints = new FitzAdmissionHints(client, gate, clock, frameSize);
 
         // Act
         await hints.RunAsync(options, inventory, (_, _) => Task.CompletedTask, TestContext.Current.CancellationToken);
 
         // Assert
+        Assert.Equal(1, gate.Targets()["events"]);
         Assert.Equal(40, client.BatchSizes.Sum());
-        Assert.All(client.BatchSizes, size => Assert.InRange(size, 1, 2));
+        Assert.All(client.BatchSizes, size => Assert.Equal(1, size));
         Assert.All(client.BatchFrameBytes, bytes => Assert.True(bytes <= frameSize));
     }
 
@@ -238,6 +244,7 @@ public sealed class AdmissionHintTests
 
     sealed class BatchSizedClient(int maximumBatchSize, int frameSize) : IKvClient
     {
+        public IReadOnlyDictionary<string, byte[]> Records { get; init; } = new Dictionary<string, byte[]>();
         public List<int> BatchSizes { get; } = [];
         public List<int> BatchFrameBytes { get; } = [];
         public List<string[]> BatchKeys { get; } = [];
@@ -251,12 +258,14 @@ public sealed class AdmissionHintTests
             BatchSizes.Add(requests.Count);
             BatchFrameBytes.Add(FitzOperationalFrames.BatchHeaderBytes + requests.Sum(FitzOperationalFrames.BatchItemBytes));
             BatchKeys.Add(requests.Select(request => Encoding.UTF8.GetString(request.Key.Span)).ToArray());
+            var records = BatchKeys[^1].Select(key => Records.GetValueOrDefault(key)).ToArray();
+            var replyBytes = FitzOperationalFrames.BatchHeaderBytes + records.Sum(record => 5 + (record?.Length ?? 0));
 
-            return requests.Count > maximumBatchSize || BatchFrameBytes[^1] > frameSize
+            return requests.Count > maximumBatchSize || BatchFrameBytes[^1] > frameSize || replyBytes > frameSize
                 ? Task.FromException<IReadOnlyList<KvGetResult>>(
                     new InvalidOperationException("KV batch exceeds the frame budget."))
                 : Task.FromResult<IReadOnlyList<KvGetResult>>(
-                    Enumerable.Repeat<KvGetResult>(KvNotFound.Instance, requests.Count).ToArray());
+                    records.Select<byte[]?, KvGetResult>(record => record is null ? KvNotFound.Instance : new KvFound(record)).ToArray());
         }
 
         public Task<IKvTransaction> BeginAsync(

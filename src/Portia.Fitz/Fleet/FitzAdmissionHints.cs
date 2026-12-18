@@ -16,6 +16,7 @@ sealed class FitzAdmissionHints(
 {
     const int MaximumPeerReadBatchSize = 128;
 
+    readonly FitzOperationalFrames _frames = new(frameSize);
     ReadOnlyMemory<byte>? _cursor;
     Task _pending = Task.CompletedTask;
 
@@ -72,6 +73,9 @@ sealed class FitzAdmissionHints(
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         var token = lifetime.Token;
         var aligned = false;
+        var frameLimit = _frames.Size;
+        // The reply contains stored values, whose sizes are unknown when packing lookup keys.
+        var batchLimit = _frames.CanBatchResponses ? MaximumPeerReadBatchSize : 1;
 
         try
         {
@@ -89,11 +93,11 @@ sealed class FitzAdmissionHints(
 
             for (var offset = 0; offset < others.Length;)
             {
-                var selected = new List<LeaseListItem>(MaximumPeerReadBatchSize);
-                var requests = new List<KvGetBatchRequest>(MaximumPeerReadBatchSize);
-                var remaining = frameSize - FitzOperationalFrames.BatchHeaderBytes;
+                var selected = new List<LeaseListItem>(batchLimit);
+                var requests = new List<KvGetBatchRequest>(batchLimit);
+                var remaining = frameLimit - FitzOperationalFrames.BatchHeaderBytes;
 
-                while (offset < others.Length && requests.Count < MaximumPeerReadBatchSize)
+                while (offset < others.Length && requests.Count < batchLimit)
                 {
                     var member = others[offset];
                     var request = new KvGetBatchRequest(route, Encoding.UTF8.GetBytes(member.Route));
@@ -165,8 +169,10 @@ sealed class FitzAdmissionHints(
             _pending = PublishAsync(route, hint, members, token);
             await _pending.WaitAsync(token).ConfigureAwait(false);
         }
-        catch (Exception)
+        catch (Exception failure)
         {
+            _ = _frames.TryLower(failure, frameLimit, ct);
+
             if (!ct.IsCancellationRequested)
                 AdmissionMetrics.Record("hint_failure");
 
@@ -245,7 +251,8 @@ sealed class FitzAdmissionHints(
     {
         await using var tx = await client.BeginAsync(route, KvMode.ReadWrite, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
-        var page = await tx.ScanAsync(new KvScanQuery(StartKey: _cursor, Limit: 16), token).ConfigureAwait(false);
+        var page = await tx.ScanAsync(new KvScanQuery(StartKey: _cursor,
+            Limit: _frames.CanBatchResponses ? 16u : 1u), token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
 
         foreach (var pair in page.Pairs)

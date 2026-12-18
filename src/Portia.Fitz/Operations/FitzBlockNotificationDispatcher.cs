@@ -15,7 +15,6 @@ sealed partial class FitzBlockNotificationDispatcher(
     WorkerAdmission? admission = null) : BackgroundService
 {
     const int MaxConcurrentTargets = 32;
-    const int DiscoveryPageSize = FitzOperationalStore.MaxTargetPageSize;
     static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
     static readonly TimeSpan LeaseTtl = TimeSpan.FromSeconds(30);
     static readonly LeaseExecutionOptions LeaseOptions = new() { WaitForAvailability = false };
@@ -56,20 +55,18 @@ sealed partial class FitzBlockNotificationDispatcher(
                     if (!_discovery.TryGetValue(scope, out var progress))
                         _discovery.Add(scope, progress = new DiscoveryProgress());
 
-                    var page = await DiscoverAsync(scope, progress.Cursor, DiscoveryPageSize, stoppingToken)
+                    var discovery = await DiscoverAsync(scope, progress.Cursor, startsRemaining, stoppingToken)
                         .ConfigureAwait(false);
 
+                    if (discovery is not { } page)
+                        continue;
+
                     progress.ObserveCount(page.IndexCount);
-                    var processed = 0;
 
                     foreach (var entry in page.Targets)
                     {
-                        if (startsRemaining == 0)
-                            break;
-
                         progress.Cursor = entry.Cursor;
                         progress.Scanned++;
-                        processed++;
 
                         if (running.ContainsKey(entry.Target))
                             continue;
@@ -78,13 +75,10 @@ sealed partial class FitzBlockNotificationDispatcher(
                         startsRemaining--;
                     }
 
-                    if (!page.HasMore && processed == page.Targets.Length)
+                    if (!page.HasMore)
                     {
-                        if (progress.Scanned != page.IndexCount)
-                        {
-                            if (!progress.CountChanged)
-                                throw new InvalidDataException("The Fitz operational index page count does not match its head.");
-                        }
+                        if (progress.Scanned != page.IndexCount && !progress.CountChanged && logger is not null)
+                            LogIndexCountMismatch(logger, progress.Scanned, page.IndexCount);
 
                         progress.Reset();
                     }
@@ -105,7 +99,7 @@ sealed partial class FitzBlockNotificationDispatcher(
         }
     }
 
-    async ValueTask<FitzOperationalStore.OperationalTargetPage> DiscoverAsync(
+    async ValueTask<FitzOperationalStore.OperationalTargetPage?> DiscoverAsync(
         OperationalScope scope,
         string? after,
         int pageSize,
@@ -128,7 +122,7 @@ sealed partial class FitzBlockNotificationDispatcher(
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return new FitzOperationalStore.OperationalTargetPage([], 0, false);
+            return null;
         }
         catch (Exception ex)
         {
@@ -137,7 +131,7 @@ sealed partial class FitzBlockNotificationDispatcher(
             if (logger is not null)
                 LogDispatchFailure(logger, ex.GetType().Name);
 
-            return new FitzOperationalStore.OperationalTargetPage([], 0, false);
+            return null;
         }
         finally
         {
@@ -270,4 +264,8 @@ sealed partial class FitzBlockNotificationDispatcher(
     [LoggerMessage(EventId = 2010, Level = LogLevel.Warning,
         Message = "Operational block notification dispatch will retry after {ExceptionType}")]
     static partial void LogDispatchFailure(ILogger logger, string exceptionType);
+
+    [LoggerMessage(EventId = 2011, Level = LogLevel.Warning,
+        Message = "Operational block notification discovery will rescan after reading {Scanned} of {Expected} indexed targets")]
+    static partial void LogIndexCountMismatch(ILogger logger, int scanned, int expected);
 }

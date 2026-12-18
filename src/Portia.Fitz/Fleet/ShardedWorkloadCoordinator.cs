@@ -51,7 +51,7 @@ sealed class ShardedWorkloadCoordinator(
     )
     {
         var running = new Dictionary<WorkloadIdentity, Running>();
-        var stopping = new List<Running>();
+        var stopping = new Dictionary<WorkloadIdentity, Running>();
         Exception? terminal = null;
 
         try
@@ -73,15 +73,18 @@ sealed class ShardedWorkloadCoordinator(
                         continue;
 
                     _ = running.Remove(identity);
-                    stopping.Add(current);
+                    stopping.Add(identity, current);
                 }
 
-                await CancelAsync([.. stopping]).ConfigureAwait(false);
+                await CancelAsync([.. stopping.Values]).ConfigureAwait(false);
 
-                foreach (var stopped in stopping.Where(item => item.Execution.IsCompleted).ToArray())
+                foreach (var (identity, stopped) in stopping.ToArray())
                 {
+                    if (!stopped.Execution.IsCompleted)
+                        continue;
+
                     stopped.Dispose();
-                    _ = stopping.Remove(stopped);
+                    _ = stopping.Remove(identity);
                 }
 
 
@@ -89,6 +92,10 @@ sealed class ShardedWorkloadCoordinator(
 
                 foreach (var identity in desired)
                 {
+                    // A workload can reappear before its revoked callback finishes cleanup.
+                    if (stopping.ContainsKey(identity))
+                        continue;
+
                     if (running.TryGetValue(identity, out var current))
                     {
                         if (!current.Execution.IsCompleted)
@@ -138,10 +145,11 @@ sealed class ShardedWorkloadCoordinator(
         }
 
 
+        Running[] remaining = [.. stopping.Values, .. running.Values];
+
         try
         {
-            stopping.AddRange(running.Values);
-            await StopAsync([.. stopping]).ConfigureAwait(false);
+            await StopAsync(remaining).ConfigureAwait(false);
         }
         catch (Exception cleanup)
         {
@@ -151,7 +159,7 @@ sealed class ShardedWorkloadCoordinator(
                 ProcessorFailureException.RecordCleanup(terminal, cleanup);
         }
 
-        foreach (var current in stopping.Where(item => item.StopAsync().IsCompleted))
+        foreach (var current in remaining.Where(item => item.StopAsync().IsCompleted))
             current.Dispose();
 
         if (terminal is not null)
@@ -287,7 +295,7 @@ sealed class ShardedWorkloadCoordinator(
         readonly Lock _gate = new();
         readonly Dictionary<TenantId, int> _tenantShards = [];
         IReadOnlyCollection<WorkloadIdentity>? _source;
-        readonly Dictionary<int, HashSet<WorkloadIdentity>> _buckets = [];
+        Dictionary<int, HashSet<WorkloadIdentity>> _buckets = [];
 
         internal int CachedShardCount
         {
@@ -305,7 +313,10 @@ sealed class ShardedWorkloadCoordinator(
                 _ = _buckets.Remove(shard);
 
                 if (_buckets.Count == 0)
+                {
                     _tenantShards.Clear();
+                    _source = null;
+                }
             }
         }
 
@@ -318,8 +329,12 @@ sealed class ShardedWorkloadCoordinator(
 
                 if (!ReferenceEquals(current, _source))
                 {
-                    _buckets.Clear();
+                    // Publish new sets so supervisors can still read sets returned on a prior pass.
+                    var next = _buckets.Keys.ToDictionary(key => key, _ => new HashSet<WorkloadIdentity>());
+                    _ = next.TryAdd(shard, []);
                     _tenantShards.Clear();
+                    Fill(current, next);
+                    _buckets = next;
                     _source = current;
                 }
 
@@ -327,20 +342,22 @@ sealed class ShardedWorkloadCoordinator(
                     return bucket;
 
                 bucket = [];
-
-                foreach (var identity in current)
-                {
-                    // Tenant-affine placement needs only one hash per tenant in this snapshot.
-                    var target = identity.Tenant is { } tenant
-                        ? TenantShard(tenant, identity)
-                        : FitzWorkloadShards.Shard(identity, shardCount);
-
-                    if (target == shard)
-                        _ = bucket.Add(identity);
-                }
-
+                Fill(current, new Dictionary<int, HashSet<WorkloadIdentity>> { [shard] = bucket });
                 _buckets.Add(shard, bucket);
                 return bucket;
+            }
+        }
+
+        void Fill(IReadOnlyCollection<WorkloadIdentity> current, Dictionary<int, HashSet<WorkloadIdentity>> requested)
+        {
+            foreach (var identity in current)
+            {
+                var target = identity.Tenant is { } tenant
+                    ? TenantShard(tenant, identity)
+                    : FitzWorkloadShards.Shard(identity, shardCount);
+
+                if (requested.TryGetValue(target, out var bucket))
+                    _ = bucket.Add(identity);
             }
         }
 
