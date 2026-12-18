@@ -92,6 +92,43 @@ public sealed class ShardedWorkloadCoordinatorTests
         Assert.InRange(counts.Max() / (10_000 / 256.0), 1, 1.5);
     }
 
+    /// <summary>A worker retains buckets only for shards it supervises, even with a large fleet.</summary>
+    [Fact]
+    public void ShouldRetainOnlyRequestedShardGivenLargeFleetMembership()
+    {
+        // Arrange
+        const int shardCount = 256;
+        var workloads = Identities(tenants: 1_000, processors: 8);
+        var buckets = new ShardedWorkloadCoordinator.ShardBuckets(() => workloads, shardCount);
+        var shard = FitzWorkloadShards.Shard(workloads[0], shardCount);
+
+        // Act
+        var selected = buckets.Get(shard);
+
+        // Assert
+        Assert.NotEmpty(selected);
+        Assert.True(selected.Count < workloads.Length);
+        Assert.Equal(1, buckets.CachedShardCount);
+    }
+
+    /// <summary>A shard bucket is released when its supervisor stops.</summary>
+    [Fact]
+    public void ShouldReleaseShardBucketGivenSupervisorStops()
+    {
+        // Arrange
+        const int shardCount = 256;
+        var workloads = Identities(tenants: 1_000, processors: 8);
+        var buckets = new ShardedWorkloadCoordinator.ShardBuckets(() => workloads, shardCount);
+        var shard = FitzWorkloadShards.Shard(workloads[0], shardCount);
+        _ = buckets.Get(shard);
+
+        // Act
+        buckets.Release(shard);
+
+        // Assert
+        Assert.Equal(0, buckets.CachedShardCount);
+    }
+
     /// <summary>Many workloads are run under no more leases than there are shards.</summary>
     [Fact]
     public async Task ShouldRunEveryWorkloadUnderShardLeasesGivenMoreWorkloadsThanShards()

@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Hosting;
 
@@ -258,6 +259,42 @@ public sealed class SingleProcessWorkloadCoordinatorTests
         Assert.Contains(workload.Name, timeout.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>Reuses the derived membership set while the same immutable snapshot is returned.</summary>
+    [Fact]
+    public async Task ShouldReadSnapshotOnceGivenMembershipDoesNotChange()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var coordinator = new SingleProcessWorkloadCoordinator(TimeSpan.FromMinutes(1), clock);
+        var snapshot = new CountingWorkloadSnapshot([]);
+        using var lifetime = new CancellationTokenSource();
+        var run = coordinator.RunAsync(() => snapshot, (_, _) => Task.CompletedTask, lifetime.Token);
+        var observations = 0;
+        Exception? error = null;
+
+        try
+        {
+            var openingDelay = await clock.WaitForDelayAsync(lifetime.Token);
+
+            // Act
+            clock.Advance(openingDelay);
+            _ = await clock.WaitForDelayAsync(lifetime.Token);
+            observations = snapshot.EnumerationCount;
+        }
+        finally
+        {
+            if (!lifetime.IsCancellationRequested)
+                await lifetime.CancelAsync();
+
+            error = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(3),
+                TestContext.Current.CancellationToken));
+        }
+
+        // Assert
+        Assert.Equal(1, observations);
+        _ = Assert.IsAssignableFrom<OperationCanceledException>(error);
+    }
+
     /// <summary>
     ///     The explicit registration name is the hosted checkpoint identity.
     /// </summary>
@@ -303,6 +340,22 @@ public sealed class SingleProcessWorkloadCoordinatorTests
             await Task.Delay(10);
 
         Assert.True(condition());
+    }
+
+    sealed class CountingWorkloadSnapshot(WorkloadIdentity[] items) : IReadOnlyCollection<WorkloadIdentity>
+    {
+        int _enumerationCount;
+
+        public int Count => items.Length;
+        public int EnumerationCount => Volatile.Read(ref _enumerationCount);
+
+        public IEnumerator<WorkloadIdentity> GetEnumerator()
+        {
+            _ = Interlocked.Increment(ref _enumerationCount);
+            return ((IEnumerable<WorkloadIdentity>)items).GetEnumerator();
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     static T Committed<T>(T ev, Uuid aggregateId, ulong aggregateVersion)

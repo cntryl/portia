@@ -21,46 +21,65 @@ public sealed class TenantWorkloadConsumerTests
         _ = services.AddSingleton<State>();
         _ = services.AddScoped<Workload>();
         _ = services.AddPortiaMultiTenantRunner<Workload>();
-
-        // Act
         await using var provider = ConsumerHost.Build(services);
-
-        // Assert
-        var worker = Assert.Single(provider.GetServices<IHostedService>());
+        var workers = provider.GetServices<IHostedService>().ToArray();
+        var worker = workers.SingleOrDefault();
         var effects = provider.GetRequiredService<ConsumerHost.Effects>();
         using var cancellation = new CancellationTokenSource();
+        var retryDelay = TimeSpan.Zero;
+        var firstScopeCount = 0;
+        var firstScopeDisposed = false;
+        var itemCountBeforeRemoval = 0;
+        var distinctScopeCountBeforeRemoval = 0;
 
+        // Act
         try
         {
-            await worker.StartAsync(TestContext.Current.CancellationToken);
-            await effects.WaitForAsync("tenant:acme");
-            Assert.Equal(TimeSpan.FromSeconds(1), await clock.WaitForDelayAsync(cancellation.Token));
-            Assert.True(Assert.Single(effects.Scopes).Value);
 
-            if (!removeDuringBackoff)
+            if (worker is not null)
             {
-                clock.Advance(TimeSpan.FromSeconds(1));
-                await effects.WaitForAsync("tenant:acme", 2);
-                await directory.PublishAsync(TenantLifecycleChangeKind.Added);
-                await directory.PublishAsync(TenantLifecycleChangeKind.Added);
-                Assert.Equal(2, effects.Items.Count);
-                Assert.Equal(2, effects.Items.Select(item => item.ScopeId).Distinct().Count());
+                await worker.StartAsync(TestContext.Current.CancellationToken);
+                await effects.WaitForAsync("tenant:acme");
+                retryDelay = await clock.WaitForDelayAsync(cancellation.Token);
+                firstScopeCount = effects.Scopes.Count;
+                firstScopeDisposed = effects.Scopes.FirstOrDefault().Value;
+
+                if (!removeDuringBackoff)
+                {
+                    clock.Advance(retryDelay);
+                    await effects.WaitForAsync("tenant:acme", 2);
+                    await directory.PublishAsync(TenantLifecycleChangeKind.Added);
+                    await directory.PublishAsync(TenantLifecycleChangeKind.Added);
+                }
+
+                itemCountBeforeRemoval = effects.Items.Count;
+                distinctScopeCountBeforeRemoval = effects.Items.Select(item => item.ScopeId).Distinct().Count();
+                await directory.PublishAsync(TenantLifecycleChangeKind.Removed);
+                clock.Advance(TimeSpan.FromDays(1));
             }
 
-
-            await directory.PublishAsync(TenantLifecycleChangeKind.Removed);
-            clock.Advance(TimeSpan.FromDays(1));
-            Assert.Equal(removeDuringBackoff ? 1 : 2, effects.Items.Count);
-            Assert.All(effects.Scopes.Values, Assert.True);
         }
         finally
         {
             cancellation.Cancel();
-            await worker.StopAsync(TestContext.Current.CancellationToken);
+
+            if (worker is not null)
+            {
+                await worker.StopAsync(TestContext.Current.CancellationToken);
+            }
+
             (worker as IDisposable)?.Dispose();
         }
 
-
+        // Assert
+        var expectedItems = removeDuringBackoff ? 1 : 2;
+        Assert.Single(workers);
+        Assert.InRange(retryDelay, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1.5));
+        Assert.Equal(1, firstScopeCount);
+        Assert.True(firstScopeDisposed);
+        Assert.Equal(expectedItems, itemCountBeforeRemoval);
+        Assert.Equal(expectedItems, distinctScopeCountBeforeRemoval);
+        Assert.Equal(expectedItems, effects.Items.Count);
         Assert.All(effects.Scopes.Values, Assert.True);
     }
 

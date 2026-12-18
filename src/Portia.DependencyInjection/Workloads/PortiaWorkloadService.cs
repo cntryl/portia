@@ -227,42 +227,51 @@ sealed partial class PortiaWorkloadService(
                 (identity, ct) => RunAsync(item, identity, ct)))
             .Concat(_bootstraps.Select(item => new CoordinatedWorkload(item.Name, item.Scope,
                 (identity, ct) => RunBootstrapAsync(item, identity, ct)))).ToArray();
+        var global = declared.Where(item => item.Scope == WorkloadScope.Global).ToArray();
+        var globalIdentities = global.Select(item => new WorkloadIdentity(item.Name)).ToArray();
+        var perTenant = declared.Where(item => item.Scope == WorkloadScope.PerTenant).ToArray();
         var active = new ConcurrentDictionary<WorkloadIdentity, CoordinatedWorkload>();
-        // Coordinators read the owned set every reconciliation; it is rebuilt only after a change, so
-        // the same instance means the same set and derived placement can be cached.
+        // Snapshot segments reuse each tenant's identity array rather than flattening all workloads.
+        var activeTenants = new Dictionary<TenantId, WorkloadIdentity[]>();
         var version = 0L;
-        (long Version, WorkloadIdentity[] Items)? snapshot = null;
+        (long Version, WorkloadIdentitySnapshot Items)? snapshot = null;
         var snapshotGate = new Lock();
 
         IReadOnlyCollection<WorkloadIdentity> Snapshot()
         {
-            var current = Interlocked.Read(ref version);
-
             lock (snapshotGate)
             {
-                if (snapshot is { } cached && cached.Version == current)
+                if (snapshot is { } cached && cached.Version == version)
                     return cached.Items;
+
+                WorkloadIdentitySnapshot built = new(globalIdentities, [.. activeTenants.Values]);
+                snapshot = (version, built);
+                return built;
             }
-
-            WorkloadIdentity[] built = [.. active.Keys];
-
-            // A change during the copy may be missing from it, so only an unchanged version is cached.
-            lock (snapshotGate)
-            {
-                if (Interlocked.Read(ref version) == current)
-                    snapshot = (current, built);
-            }
-
-            return built;
         }
 
-        void Changed() => _ = Interlocked.Increment(ref version);
+        void TenantStarted(TenantId tenant, WorkloadIdentity[] identities)
+        {
+            lock (snapshotGate)
+            {
+                activeTenants[tenant] = identities;
+                version++;
+            }
+        }
 
-        foreach (var registration in declared.Where(item => item.Scope == WorkloadScope.Global))
-            active[new WorkloadIdentity(registration.Name)] = registration;
+        void TenantStopped(TenantId tenant)
+        {
+            lock (snapshotGate)
+            {
+                _ = activeTenants.Remove(tenant);
+                version++;
+            }
+        }
+
+        for (var i = 0; i < global.Length; i++)
+            active[globalIdentities[i]] = global[i];
 
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-        var perTenant = declared.Where(item => item.Scope == WorkloadScope.PerTenant).ToArray();
         var tenants = perTenant.Length == 0
             ? Task.Delay(Timeout.InfiniteTimeSpan, lifetime.Token)
             : RunTenantManager();
@@ -281,7 +290,7 @@ sealed partial class PortiaWorkloadService(
                     for (var i = 0; i < identities.Length; i++)
                         active[identities[i]] = perTenant[i];
 
-                    Changed();
+                    TenantStarted(tenant, identities);
 
                     try
                     {
@@ -292,7 +301,7 @@ sealed partial class PortiaWorkloadService(
                         foreach (var identity in identities)
                             _ = active.TryRemove(identity, out _);
 
-                        Changed();
+                        TenantStopped(tenant);
                     }
                 }, (_, _) => Task.CompletedTask, lifetime.Token);
         }

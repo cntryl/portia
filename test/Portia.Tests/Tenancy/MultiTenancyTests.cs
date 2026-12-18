@@ -19,6 +19,12 @@ public sealed class MultiTenancyTests
 
     static readonly EventStreamAddress RegistryStream = new("global", "tenants", "registry");
 
+    static readonly TenantId[] StaggeredRestartTenants =
+    [
+        new("acme"), new("globex"), new("initech"), new("umbrella"),
+        new("soylent"), new("wonka"), new("stark"), new("wayne")
+    ];
+
     /// <summary>A new directory resumes after the persisted cursor and still applies later removals.</summary>
     [Fact]
     public async Task ShouldResumeTenantMembershipGivenDurableSnapshot()
@@ -503,6 +509,181 @@ public sealed class MultiTenancyTests
         Assert.Equal(1, directory.WatchAttempts);
     }
 
+    /// <summary>Failed tenant workloads retry at different times instead of stampeding together.</summary>
+    [Fact]
+    public async Task ShouldStaggerTenantRestartsGivenSimultaneousWorkloadFailures()
+    {
+        // Arrange
+        var tenants = StaggeredRestartTenants;
+        var directory = new FixedTenantDirectory(tenants);
+        var clock = new ManualTestClock();
+        var runner = new MultiTenantRunner(directory, timeProvider: clock);
+        var attempts = new ConcurrentDictionary<TenantId, int>();
+        using var cancellation = new CancellationTokenSource();
+        var run = runner.RunAsync((tenant, token) =>
+        {
+            if (attempts.AddOrUpdate(tenant, 1, static (_, current) => current + 1) == 1)
+                return Task.FromException(new IOException("Initial tenant workload failure."));
+
+            return WaitForCancellationAsync(token);
+        }, (_, _) => Task.CompletedTask, cancellation.Token);
+
+        // Act
+        var retryDelays = new List<TimeSpan>();
+
+        try
+        {
+            await WaitUntilAsync(() => attempts.Count == tenants.Length);
+
+            for (var i = 0; i < tenants.Length; i++)
+                retryDelays.Add(await clock.WaitForDelayAsync(TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            await cancellation.CancelAsync();
+            await AwaitRunAsync(run);
+        }
+
+        // Assert
+        Assert.All(retryDelays, delay => Assert.InRange(delay, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1.5)));
+        Assert.True(retryDelays.Max() - retryDelays.Min() > TimeSpan.FromMilliseconds(100),
+            $"Expected tenant retry times to be spread out, got: {string.Join(", ", retryDelays)}.");
+    }
+
+    /// <summary>Repeated tenant workload failures increase that tenant's restart delay.</summary>
+    [Fact]
+    public async Task ShouldIncreaseTenantRestartBackoffGivenRepeatedWorkloadFailures()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var runner = new MultiTenantRunner(new FixedTenantDirectory(new TenantId("acme")), timeProvider: clock);
+        var attempts = 0;
+        using var cancellation = new CancellationTokenSource();
+        var run = runner.RunAsync((_, _) =>
+        {
+            _ = Interlocked.Increment(ref attempts);
+            return Task.FromException(new IOException("Persistent tenant workload failure."));
+        }, (_, _) => Task.CompletedTask, cancellation.Token);
+        var retryDelays = new List<TimeSpan>();
+
+        // Act
+        try
+        {
+            for (var attempt = 1; attempt <= 6; attempt++)
+            {
+                await WaitUntilAsync(() => Volatile.Read(ref attempts) >= attempt);
+                retryDelays.Add(await clock.WaitForDelayAsync(TestContext.Current.CancellationToken));
+
+                if (attempt < 6)
+                    clock.Advance(retryDelays[^1]);
+            }
+        }
+        finally
+        {
+            await cancellation.CancelAsync();
+            await AwaitRunAsync(run);
+        }
+
+        // Assert
+        Assert.True(retryDelays[1] > retryDelays[0],
+            $"Expected repeated failures to back off, got {string.Join(" then ", retryDelays)}.");
+        Assert.InRange(retryDelays[0], TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1.5));
+        Assert.InRange(retryDelays[1], TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3));
+        Assert.Equal(TimeSpan.FromSeconds(30), retryDelays[^1]);
+    }
+
+    /// <summary>The same tenant's restart phase differs across runner instances.</summary>
+    [Fact]
+    public async Task ShouldDesynchronizeTenantRestartsAcrossRunnerInstancesGivenSameTenantFailure()
+    {
+        // Arrange
+        var tenant = new TenantId("acme");
+        var firstClock = new ManualTestClock();
+        var secondClock = new ManualTestClock();
+        var firstRunner = new MultiTenantRunner(new FixedTenantDirectory(tenant), timeProvider: firstClock);
+        var secondRunner = new MultiTenantRunner(new FixedTenantDirectory(tenant), timeProvider: secondClock);
+        using var firstCancellation = new CancellationTokenSource();
+        using var secondCancellation = new CancellationTokenSource();
+        var firstRun = firstRunner.RunAsync((_, _) =>
+            Task.FromException(new IOException("Tenant workload unavailable.")),
+            (_, _) => Task.CompletedTask, firstCancellation.Token);
+        var secondRun = secondRunner.RunAsync((_, _) =>
+            Task.FromException(new IOException("Tenant workload unavailable.")),
+            (_, _) => Task.CompletedTask, secondCancellation.Token);
+        TimeSpan firstDelay = default;
+        TimeSpan secondDelay = default;
+
+        // Act
+        try
+        {
+            firstDelay = await firstClock.WaitForDelayAsync(TestContext.Current.CancellationToken);
+            secondDelay = await secondClock.WaitForDelayAsync(TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            await firstCancellation.CancelAsync();
+            await secondCancellation.CancelAsync();
+            await Task.WhenAll(AwaitRunAsync(firstRun), AwaitRunAsync(secondRun));
+        }
+
+        // Assert
+        Assert.NotEqual(firstDelay, secondDelay);
+    }
+
+    /// <summary>A large membership starts tenant callbacks within the configured synchronous-start limit.</summary>
+    [Fact]
+    public async Task ShouldLimitConcurrentTenantStartsGivenLargeInitialMembership()
+    {
+        // Arrange
+        var tenants = Enumerable.Range(0, 64).Select(index => new TenantId($"tenant-{index}")).ToArray();
+        var directory = new StartTrackingTenantDirectory(tenants);
+        var runner = new MultiTenantRunner(directory, new MultiTenantRunnerOptions { MaximumConcurrentStarts = 2 });
+        var entered = 0;
+        var twoEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var exceededLimit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var releaseStarts = new ManualResetEventSlim();
+        using var cancellation = new CancellationTokenSource();
+        var run = runner.RunAsync((tenant, ct) =>
+        {
+            _ = tenant;
+            var count = Interlocked.Increment(ref entered);
+
+            if (count == 2)
+                _ = twoEntered.TrySetResult();
+            else if (count > 2)
+                _ = exceededLimit.TrySetResult();
+
+            if (count == tenants.Length)
+                _ = allEntered.TrySetResult();
+
+            releaseStarts.Wait(ct);
+            return Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        }, (_, _) => Task.CompletedTask, cancellation.Token);
+        var exceededBeforeRelease = false;
+
+        // Act
+        try
+        {
+            await Task.WhenAll(twoEntered.Task, directory.WatchStarted.Task)
+                .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            exceededBeforeRelease = await Task.WhenAny(exceededLimit.Task,
+                    Task.Delay(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken)) == exceededLimit.Task;
+            releaseStarts.Set();
+            await allEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            releaseStarts.Set();
+            await cancellation.CancelAsync();
+            await AwaitRunAsync(run);
+        }
+
+        // Assert
+        Assert.False(exceededBeforeRelease);
+        Assert.Equal(tenants.Length, entered);
+    }
+
     /// <summary>The runner uses one optional cursor and never mixes it with the legacy contract.</summary>
     [Fact]
     public async Task ShouldPreferOneResumableCursorGivenRunnerLifetime()
@@ -937,6 +1118,24 @@ public sealed class MultiTenancyTests
         _ = Assert.IsType<ArgumentOutOfRangeException>(exception);
     }
 
+    /// <summary>The concurrent tenant-start limit must be strictly positive.</summary>
+    /// <param name="maximumConcurrentStarts">The invalid start limit.</param>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void ShouldRejectOptionsGivenNonPositiveMaximumConcurrentStarts(int maximumConcurrentStarts)
+    {
+        // Arrange
+        var directory = new RemovalDirectory();
+        var options = new MultiTenantRunnerOptions { MaximumConcurrentStarts = maximumConcurrentStarts };
+
+        // Act
+        var exception = Record.Exception(() => new MultiTenantRunner(directory, options));
+
+        // Assert
+        _ = Assert.IsType<ArgumentOutOfRangeException>(exception);
+    }
+
     static EventSourcedTenantDirectory<TenantRegistered, TenantDeregistered>
         CreateDirectory(InMemoryEventStore store) =>
         new(store, TenantRegistryPattern, GetTenantId, TimeSpan.FromMilliseconds(10));
@@ -1033,6 +1232,33 @@ public sealed class MultiTenancyTests
         catch (OperationCanceledException)
         {
             // Expected once the driving CancellationTokenSource is cancelled.
+        }
+    }
+
+    sealed class StartTrackingTenantDirectory(TenantId[] tenants) : ITenantDirectory
+    {
+        public TaskCompletionSource WatchStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async IAsyncEnumerable<TenantId> GetActiveTenantsAsync(
+            [EnumeratorCancellation] CancellationToken ct = default
+        )
+        {
+            foreach (var tenant in tenants)
+            {
+                ct.ThrowIfCancellationRequested();
+                yield return tenant;
+            }
+
+            await Task.CompletedTask;
+        }
+
+        public async IAsyncEnumerable<TenantLifecycleChange> WatchAsync(
+            [EnumeratorCancellation] CancellationToken ct = default
+        )
+        {
+            _ = WatchStarted.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            yield break;
         }
     }
 

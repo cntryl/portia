@@ -88,11 +88,12 @@ public sealed class PortiaFitzBuilder
                 }
 
                 return new FitzBlockNotificationDispatcher(provider.GetRequiredService<FitzOperationalStore>(),
-                    provider.GetRequiredService<IFitzClientAccessor>().Client.Lease,
+                    new FitzPartitionLeaseCompetitor(provider.GetRequiredService<IFitzClientAccessor>().Client.Lease),
                     provider.GetRequiredService<IServiceScopeFactory>(), notificationScopes,
                     provider.GetService<TimeProvider>() ?? TimeProvider.System,
                     provider.GetRequiredService<PortiaDependencyStartup>(),
-                    provider.GetService<ILogger<FitzBlockNotificationDispatcher>>());
+                    provider.GetService<ILogger<FitzBlockNotificationDispatcher>>(),
+                    provider.GetRequiredService<WorkerAdmission>());
             }
         }
 

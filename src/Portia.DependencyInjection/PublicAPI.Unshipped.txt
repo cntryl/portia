@@ -14,3 +14,9 @@ Cntryl.Portia.PortiaBuilder.AddProjector<TProjector, TWritePort>(Cntryl.Portia.C
 *REMOVED*Cntryl.Portia.PortiaBuilder.AddProjector<TProjector>(string! name, Cntryl.Portia.EventStreamPattern! source, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddRequestGroup<TGroup>() -> Cntryl.Portia.PortiaBuilder!
 *REMOVED*Cntryl.Portia.PortiaBuilder.AddBootstrap<THandler>(string! name, Cntryl.Portia.WorkloadScope scope = Cntryl.Portia.WorkloadScope.Global) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.WorkerDependencyCapacity
+Cntryl.Portia.WorkerDependencyCapacity.Dependency.get -> string!
+Cntryl.Portia.WorkerDependencyCapacity.DuringHandling.get -> bool
+Cntryl.Portia.WorkerDependencyCapacity.IsCapacityFailure.get -> System.Func<System.Exception!, bool>?
+Cntryl.Portia.WorkerDependencyCapacity.MaximumConcurrency.get -> int?
+Cntryl.Portia.WorkerDependencyCapacity.WorkerDependencyCapacity(string! dependency, int? maximumConcurrency = null, System.Func<System.Exception!, bool>? isCapacityFailure = null, bool duringHandling = false) -> void

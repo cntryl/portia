@@ -1,8 +1,8 @@
 namespace Cntryl.Portia;
 
 /// <summary>
-///     Adapts a real <see cref="ILeaseClient" /> down to the one operation <see cref="FleetPartitionRunner" />
-///     needs, via <see cref="IPartitionLeaseCompetitor" />.
+///     Adapts a real <see cref="ILeaseClient" /> down to the lease-competition operation Portia's
+///     fleet and leased notification workers need, via <see cref="IPartitionLeaseCompetitor" />.
 /// </summary>
 /// <param name="client">The underlying Fitz lease client to compete through.</param>
 public sealed class FitzPartitionLeaseCompetitor(ILeaseClient client) : IPartitionLeaseCompetitor

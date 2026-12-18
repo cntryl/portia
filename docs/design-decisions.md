@@ -166,12 +166,14 @@ queues-as-tasks, and schedules-as-tools remain unsupported until they have nativ
 ## Fitz owns distributed workload leases
 
 Fleet admission is advisory. A joining worker uses the lowest fresh target for each dependency
-from live peers in the same membership selector, bounded by its own ceiling. Each worker
-refreshes a versioned Fitz KV record at reconciliation cadence. A record must match the lease
-incarnation and acquisition time and expires logically after three intervals. Cleanup scans a
-bounded page. Sustained lower peer targets reduce local targets gradually. Missing hints leave
-local admission in control. Concurrent cold starts can still exceed a shared connection limit.
-Only leases place work, and durable checkpoints and ownership fences still govern commits.
+among up to 128 sampled live peers in the same membership selector, bounded by its own ceiling.
+Different workers sample different peers, so lower targets can propagate across a large fleet over
+successive refreshes. Each worker refreshes a versioned Fitz KV record at reconciliation cadence.
+Peer reads are split to fit the configured frame and capped at 128 records per exchange. A record
+must match the lease incarnation and acquisition time and expires logically after three intervals.
+Cleanup scans a bounded page. Sustained lower peer targets reduce local targets gradually. Missing
+hints leave local admission in control. Concurrent cold starts can still exceed a shared connection
+limit. Only leases place work, and durable checkpoints and ownership fences still govern commits.
 
 See [workload execution design](workload-execution-design.md) for the worker boundaries and the
 order in which to refactor them.

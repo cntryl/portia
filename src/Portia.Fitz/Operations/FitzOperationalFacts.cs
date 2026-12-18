@@ -55,21 +55,23 @@ sealed class FitzOperationalFacts(IKvTransaction tx, ReadOnlyMemory<byte> root, 
         };
 
     internal async IAsyncEnumerable<Fact> ReadAsync(
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct,
+        string? afterName = null
     )
     {
         var prefix = _prefix + "/r/";
-        var start = Encoding.UTF8.GetBytes(prefix);
+        var prefixBytes = Encoding.UTF8.GetBytes(prefix);
+        var start = afterName is null ? prefixBytes : Encoding.UTF8.GetBytes(prefix + afterName);
         var end = Encoding.UTF8.GetBytes(EndOf(prefix));
         // The longest reference is the index's 64-character digest. A page also has a broker
         // limit independent of the configured connection's maximum frame.
         var items = (Math.Min(frameSize, ScanFrameLimit) - ScanEnvelopeBytes) /
             (8 + start.Length + 64 + DescriptorSize);
-        var query = new KvScanQuery(start, end, (uint)Math.Clamp(items, 1, 256));
+        var query = new KvScanQuery(start, end, (uint)Math.Clamp(items, 1, 256), false, afterName is not null);
 
         await foreach (var pair in tx.ScanAllAsync(query, ct).ConfigureAwait(false))
         {
-            var name = Encoding.UTF8.GetString(pair.Key.Span[start.Length..]);
+            var name = Encoding.UTF8.GetString(pair.Key.Span[prefixBytes.Length..]);
             var descriptor = pair.Value;
 
             if (descriptor.Length != DescriptorSize)

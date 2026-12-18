@@ -1,4 +1,6 @@
 #nullable enable
+Cntryl.Portia.MultiTenantRunnerOptions.MaximumConcurrentStarts.get -> int
+Cntryl.Portia.MultiTenantRunnerOptions.MaximumConcurrentStarts.set -> void
 *REMOVED*Cntryl.Portia.DecimalStringRangeAttribute.DecimalStringRangeAttribute(string! minimum, string! maximum) -> void
 *REMOVED*Cntryl.Portia.DecimalStringRangeAttribute.Maximum.get -> string!
 *REMOVED*Cntryl.Portia.DecimalStringRangeAttribute.Minimum.get -> string!

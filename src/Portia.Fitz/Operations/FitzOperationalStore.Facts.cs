@@ -7,6 +7,13 @@ namespace Cntryl.Portia;
 
 public sealed partial class FitzOperationalStore
 {
+    internal const int MaxTargetPageSize = 128;
+    internal readonly record struct OperationalTargetEntry(OperationalTarget Target, string Cursor);
+    internal readonly record struct OperationalTargetPage(
+        OperationalTargetEntry[] Targets,
+        int IndexCount,
+        bool HasMore);
+
     sealed record Journal(
         OperationalProcessorState? State,
         IReadOnlyList<FactReference> Facts);
@@ -367,6 +374,63 @@ public sealed partial class FitzOperationalStore
 
             header.RequireFactCount(count);
             return targets.ToArray();
+        }
+        catch (Exception exception) when (FitzOperationalFrames.IsSizeRefusal(exception))
+        {
+            throw OperationalJournalSizeException.Refused(exception);
+        }
+    }
+
+    internal async ValueTask<OperationalTargetPage> ListTargetPageAsync(
+        OperationalScope scope,
+        string? after,
+        int pageSize,
+        CancellationToken ct
+    )
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        scope.Validate();
+        ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(pageSize, MaxTargetPageSize);
+        var key = IndexKey(scope);
+
+        try
+        {
+            await using var tx = await _client.BeginAsync(IndexRoute(scope), KvMode.ReadOnly, ct).ConfigureAwait(false);
+
+            if (await tx.GetAsync(key, ct).ConfigureAwait(false) is not KvFound found)
+                return new OperationalTargetPage([], 0, false);
+
+            var header = ReadIndexHead(found);
+            var facts = new FitzOperationalFacts(tx, key, _frames.Size);
+            var targets = new List<OperationalTargetEntry>(Math.Min(pageSize, header.FactCount));
+            var count = 0;
+            var hasMore = false;
+
+            await foreach (var fact in facts.ReadAsync(ct, after).ConfigureAwait(false))
+            {
+                if (count == pageSize)
+                {
+                    hasMore = true;
+                    break;
+                }
+
+                count++;
+                var target = Decode(fact.Bytes.Span, FitzJsonContext.Default.OperationalTarget);
+
+                if (fact.Name != IndexFact(target))
+                    throw new InvalidDataException("A Fitz operational index key does not match its target.");
+
+                if (target.Scope != scope)
+                    throw new InvalidDataException("A Fitz operational index contains a target from another scope.");
+
+                targets.Add(new OperationalTargetEntry(target, fact.Name));
+            }
+
+            if (after is null && !hasMore)
+                header.RequireFactCount(count);
+
+            return new OperationalTargetPage([.. targets], header.FactCount, hasMore);
         }
         catch (Exception exception) when (FitzOperationalFrames.IsSizeRefusal(exception))
         {

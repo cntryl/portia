@@ -4,7 +4,11 @@ namespace Cntryl.Portia;
 public interface IWorkloadCoordinator
 {
     /// <summary>Reconciles changing workloads and runs callbacks only while ownership is held.</summary>
-    /// <param name="workloads">Returns a complete current snapshot, including retained identities.</param>
+    /// <param name="workloads">
+    ///     Returns a complete immutable snapshot, including retained identities. Return a new
+    ///     collection instance when membership changes; coordinators may reuse derived state while
+    ///     the same snapshot instance is returned.
+    /// </param>
     /// <param name="run">
     ///     Runs one identity with an ownership cancellation token.
     ///     The provider cancels and awaits revoked callbacks before releasing ownership.

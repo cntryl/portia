@@ -132,6 +132,10 @@ sealed class ShardedWorkloadCoordinator(
         {
             terminal = failure;
         }
+        finally
+        {
+            buckets.Release(shard);
+        }
 
 
         try
@@ -277,12 +281,33 @@ sealed class ShardedWorkloadCoordinator(
         public void Dispose() => _lifetime.Dispose();
     }
 
-    /// <summary>Groups the owned workloads by shard, recomputed only when the owned set changes.</summary>
-    sealed class ShardBuckets(Func<IReadOnlyCollection<WorkloadIdentity>> workloads, int shardCount)
+    /// <summary>Builds buckets on demand and releases each one when its shard supervisor stops.</summary>
+    internal sealed class ShardBuckets(Func<IReadOnlyCollection<WorkloadIdentity>> workloads, int shardCount)
     {
         readonly Lock _gate = new();
+        readonly Dictionary<TenantId, int> _tenantShards = [];
         IReadOnlyCollection<WorkloadIdentity>? _source;
-        HashSet<WorkloadIdentity>[] _buckets = [];
+        readonly Dictionary<int, HashSet<WorkloadIdentity>> _buckets = [];
+
+        internal int CachedShardCount
+        {
+            get
+            {
+                lock (_gate)
+                    return _buckets.Count;
+            }
+        }
+
+        internal void Release(int shard)
+        {
+            lock (_gate)
+            {
+                _ = _buckets.Remove(shard);
+
+                if (_buckets.Count == 0)
+                    _tenantShards.Clear();
+            }
+        }
 
         internal HashSet<WorkloadIdentity> Get(int shard)
         {
@@ -293,36 +318,39 @@ sealed class ShardedWorkloadCoordinator(
 
                 if (!ReferenceEquals(current, _source))
                 {
-                    var buckets = new HashSet<WorkloadIdentity>[shardCount];
-                    var tenants = new Dictionary<TenantId, int>();
-
-                    for (var index = 0; index < shardCount; index++)
-                        buckets[index] = [];
-
-                    foreach (var identity in current)
-                    {
-                        // Tenant-affine placement needs only one hash per tenant in this snapshot.
-                        var target = identity.Tenant is { } tenant
-                            ? TenantShard(tenant, identity, tenants)
-                            : FitzWorkloadShards.Shard(identity, shardCount);
-                        _ = buckets[target].Add(identity);
-                    }
-
-                    _buckets = buckets;
+                    _buckets.Clear();
+                    _tenantShards.Clear();
                     _source = current;
                 }
 
-                return _buckets[shard];
+                if (_buckets.TryGetValue(shard, out var bucket))
+                    return bucket;
+
+                bucket = [];
+
+                foreach (var identity in current)
+                {
+                    // Tenant-affine placement needs only one hash per tenant in this snapshot.
+                    var target = identity.Tenant is { } tenant
+                        ? TenantShard(tenant, identity)
+                        : FitzWorkloadShards.Shard(identity, shardCount);
+
+                    if (target == shard)
+                        _ = bucket.Add(identity);
+                }
+
+                _buckets.Add(shard, bucket);
+                return bucket;
             }
         }
 
-        int TenantShard(TenantId tenant, WorkloadIdentity identity, Dictionary<TenantId, int> tenants)
+        int TenantShard(TenantId tenant, WorkloadIdentity identity)
         {
-            if (tenants.TryGetValue(tenant, out var shard))
+            if (_tenantShards.TryGetValue(tenant, out var shard))
                 return shard;
 
             shard = FitzWorkloadShards.Shard(identity, shardCount);
-            tenants.Add(tenant, shard);
+            _tenantShards.Add(tenant, shard);
             return shard;
         }
     }

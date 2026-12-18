@@ -6,17 +6,23 @@ namespace Cntryl.Portia;
 
 sealed partial class FitzBlockNotificationDispatcher(
     FitzOperationalStore store,
-    ILeaseClient leases,
+    IPartitionLeaseCompetitor leases,
     IServiceScopeFactory scopes,
     IReadOnlyCollection<OperationalScope> notificationScopes,
     TimeProvider clock,
     PortiaDependencyStartup? startup = null,
-    ILogger<FitzBlockNotificationDispatcher>? logger = null) : BackgroundService
+    ILogger<FitzBlockNotificationDispatcher>? logger = null,
+    WorkerAdmission? admission = null) : BackgroundService
 {
     const int MaxConcurrentTargets = 32;
+    const int DiscoveryPageSize = FitzOperationalStore.MaxTargetPageSize;
     static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
     static readonly TimeSpan LeaseTtl = TimeSpan.FromSeconds(30);
     static readonly LeaseExecutionOptions LeaseOptions = new() { WaitForAvailability = false };
+
+    readonly OperationalScope[] _notificationScopes = [.. notificationScopes];
+    readonly WorkerAdmission? _admission = admission;
+    readonly Dictionary<OperationalScope, DiscoveryProgress> _discovery = [];
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -24,7 +30,8 @@ sealed partial class FitzBlockNotificationDispatcher(
             return;
 
         var running = new Dictionary<OperationalTarget, Task>();
-        var nextTarget = 0;
+        var nextScope = 0;
+        var maximumTargets = Math.Min(MaxConcurrentTargets, _admission?.Maximum ?? MaxConcurrentTargets);
 
         try
         {
@@ -39,25 +46,52 @@ sealed partial class FitzBlockNotificationDispatcher(
                     await task.ConfigureAwait(false);
                 }
 
-                var targets = new List<OperationalTarget>();
+                var startsRemaining = maximumTargets - running.Count;
 
-                foreach (var scope in notificationScopes)
-                    targets.AddRange(await DiscoverAsync(scope, stoppingToken).ConfigureAwait(false));
-
-                // Keep the discovery budget bounded even when a scope contains thousands of idle workloads.
-                var startsRemaining = MaxConcurrentTargets - running.Count;
-
-                for (var visited = 0; visited < targets.Count && startsRemaining > 0; visited++)
+                for (var visited = 0; visited < _notificationScopes.Length && startsRemaining > 0; visited++)
                 {
-                    nextTarget %= targets.Count;
-                    var target = targets[nextTarget++];
+                    var index = (nextScope + visited) % _notificationScopes.Length;
+                    var scope = _notificationScopes[index];
 
-                    if (running.ContainsKey(target))
-                        continue;
+                    if (!_discovery.TryGetValue(scope, out var progress))
+                        _discovery.Add(scope, progress = new DiscoveryProgress());
 
-                    running.Add(target, DispatchAsync(target, stoppingToken));
-                    startsRemaining--;
+                    var page = await DiscoverAsync(scope, progress.Cursor, DiscoveryPageSize, stoppingToken)
+                        .ConfigureAwait(false);
+
+                    progress.ObserveCount(page.IndexCount);
+                    var processed = 0;
+
+                    foreach (var entry in page.Targets)
+                    {
+                        if (startsRemaining == 0)
+                            break;
+
+                        progress.Cursor = entry.Cursor;
+                        progress.Scanned++;
+                        processed++;
+
+                        if (running.ContainsKey(entry.Target))
+                            continue;
+
+                        running.Add(entry.Target, DispatchAsync(entry.Target, stoppingToken));
+                        startsRemaining--;
+                    }
+
+                    if (!page.HasMore && processed == page.Targets.Length)
+                    {
+                        if (progress.Scanned != page.IndexCount)
+                        {
+                            if (!progress.CountChanged)
+                                throw new InvalidDataException("The Fitz operational index page count does not match its head.");
+                        }
+
+                        progress.Reset();
+                    }
                 }
+
+                if (_notificationScopes.Length > 0)
+                    nextScope = (nextScope + 1) % _notificationScopes.Length;
 
                 await Task.Delay(PollInterval, clock, stoppingToken).ConfigureAwait(false);
             }
@@ -71,33 +105,91 @@ sealed partial class FitzBlockNotificationDispatcher(
         }
     }
 
-    async ValueTask<OperationalTarget[]> DiscoverAsync(OperationalScope scope, CancellationToken ct)
+    async ValueTask<FitzOperationalStore.OperationalTargetPage> DiscoverAsync(
+        OperationalScope scope,
+        string? after,
+        int pageSize,
+        CancellationToken ct
+    )
     {
+        WorkerAdmission.Permit? permit = null;
+
         try
         {
-            return await store.ListTargetsAsync(scope, ct).ConfigureAwait(false);
+            if (_admission is { } workerAdmission)
+            {
+                permit = await workerAdmission.EnterAsync([WorkerAdmission.Operations], false, ct)
+                    .ConfigureAwait(false);
+            }
+
+            var page = await store.ListTargetPageAsync(scope, after, pageSize, ct).ConfigureAwait(false);
+            permit?.Succeed();
+            return page;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return [];
+            return new FitzOperationalStore.OperationalTargetPage([], 0, false);
         }
         catch (Exception ex)
         {
+            permit?.Fail(ex);
+
             if (logger is not null)
                 LogDispatchFailure(logger, ex.GetType().Name);
 
-            return [];
+            return new FitzOperationalStore.OperationalTargetPage([], 0, false);
+        }
+        finally
+        {
+            permit?.Dispose();
+        }
+    }
+
+    sealed class DiscoveryProgress
+    {
+        internal bool Initialized;
+        internal string? Cursor;
+        internal int IndexCount;
+        internal int Scanned;
+        internal bool CountChanged;
+
+        internal void ObserveCount(int count)
+        {
+            if (Initialized && IndexCount != count)
+                CountChanged = true;
+
+            IndexCount = count;
+            Initialized = true;
+        }
+
+        internal void Reset()
+        {
+            Initialized = false;
+            Cursor = null;
+            IndexCount = 0;
+            Scanned = 0;
+            CountChanged = false;
         }
     }
 
     internal async Task DispatchAsync(OperationalTarget target, CancellationToken ct)
     {
+        WorkerAdmission.Permit? permit = null;
+
         try
         {
-            if (!await store.HasDispatchWorkAsync(target, clock.GetUtcNow(), ct).ConfigureAwait(false))
-                return;
+            if (_admission is { } workerAdmission)
+            {
+                permit = await workerAdmission.EnterAsync([WorkerAdmission.Operations], false, ct)
+                    .ConfigureAwait(false);
+            }
 
-            await leases.WithLeaseAsync(store.DeliveryLease(target), LeaseTtl, async leaseCt =>
+            if (!await store.HasDispatchWorkAsync(target, clock.GetUtcNow(), ct).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            await leases.WithLeaseAsync(store.DeliveryLease(target), (ulong)LeaseTtl.TotalSeconds, async leaseCt =>
             {
                 var claim = await store.ClaimAsync(target, clock.GetUtcNow(), leaseCt)
                     .ConfigureAwait(false);
@@ -126,6 +218,7 @@ sealed partial class FitzBlockNotificationDispatcher(
                 leaseCt.ThrowIfCancellationRequested();
                 await SettleAsync(target, claim, failedAt, leaseCt).ConfigureAwait(false);
             }, LeaseOptions, ct).ConfigureAwait(false);
+            permit?.Succeed();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -136,8 +229,14 @@ sealed partial class FitzBlockNotificationDispatcher(
         }
         catch (Exception ex)
         {
+            permit?.Fail(ex);
+
             if (logger is not null)
                 LogDispatchFailure(logger, ex.GetType().Name);
+        }
+        finally
+        {
+            permit?.Dispose();
         }
     }
 

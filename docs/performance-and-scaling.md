@@ -131,9 +131,22 @@ A per-tenant registration creates one logical workload for every active tenant. 
 and `M` per-tenant processors there are `N x M` workloads, but the broker cost does not scale with
 that product:
 
+- `MultiTenantRunner` limits concurrent synchronous tenant-start callbacks to
+  `MultiTenantRunnerOptions.MaximumConcurrentStarts` (processor count, capped at eight, by default).
+  It releases a slot when a callback returns its workload task, so tenant scopes and synchronous
+  workload setup arrive in a bounded burst without tying up a slot for each workload's lifetime.
+  The active tenant set still has one runner task and cancellation source per tenant.
+- The single-process coordinator reuses its hash-based workload membership set while an immutable
+  snapshot instance remains unchanged. It rebuilds the set when membership changes, so ordinary
+  reconciliation does not allocate one full-size membership set every second.
+- Per-tenant workload snapshots share each active tenant's identity array. A membership update copies
+  references to tenant arrays instead of flattening every workload identity into another large array.
 - Ownership uses `ShardCount` shard leases (256 by default), not one lease per workload, and new
   shard acquisitions are spread over reconciliations (`MaxAcquisitionsPerReconciliation`). Each
   worker keeps at most four acquisition requests in flight, leaving capacity for lease renewals.
+- Each worker builds shard workload buckets on demand and releases them when shard supervisors stop.
+  A worker therefore retains workload identities for the shards it has active in the current
+  membership snapshot, instead of eagerly retaining a full set for every shard.
 - Each worker limits concurrent workload starts across its shards to its available processor count.
   A start returns its slot as soon as the workload enters asynchronous execution, keeping large
   ownership changes from queueing every workload callback ahead of lease renewal work.
@@ -171,6 +184,16 @@ offset and observes removals that occurred while disconnected. Separate cursors 
 independently. Cursor progress is not persisted across process restarts. Snapshot/watch-only
 `ITenantDirectory` implementations reconcile a complete active-membership enumeration before each
 live watch.
+
+Tenant workloads that throw restart with runner- and tenant-specific jittered exponential backoff, starting at
+`MultiTenantRunnerOptions.RestartInterval` and capped at 30 seconds or the larger configured base.
+This spreads a large cohort of failing tenant scopes across the retry window and slows persistent
+failures; directory reconnects keep the configured interval. A workload that completes normally
+still restarts after the base interval with tenant-specific jitter.
+
+Fleet admission reads at most 128 sampled peer hints per exchange, packed to the configured Fitz
+frame size. Large fleets therefore exchange bounded hint batches and converge through successive
+peer refreshes; lease ownership and checkpoint fencing do not depend on hint convergence.
 
 `EventSourcedTenantDirectory` reports each bounded read pass through
 `portia.tenant_directory.operation.duration`, `portia.tenant_directory.event.count`, and
