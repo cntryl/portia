@@ -131,16 +131,24 @@ A per-tenant registration creates one logical workload for every active tenant. 
 and `M` per-tenant processors there are `N x M` workloads, but the broker cost does not scale with
 that product:
 
-- `MultiTenantRunner` limits concurrent synchronous tenant-start callbacks to
+- `MultiTenantRunner.RunAsync` limits concurrent synchronous tenant-start callbacks to
   `MultiTenantRunnerOptions.MaximumConcurrentStarts` (processor count, capped at eight, by default).
   It releases a slot when a callback returns its workload task, so tenant scopes and synchronous
   workload setup arrive in a bounded burst without tying up a slot for each workload's lifetime.
-  The active tenant set still has one runner task and cancellation source per tenant.
+  This long-lived callback API keeps one runner task and cancellation source per tenant. Portia's
+  workload service uses the membership observer instead: one control task updates tenant identity
+  groups without a tenant runner task or cancellation source per tenant. Both runner paths retry
+  transient cursor creation and watch failures after the configured restart interval.
 - The single-process coordinator reuses its hash-based workload membership set while an immutable
   snapshot instance remains unchanged. It rebuilds the set when membership changes, so ordinary
   reconciliation does not allocate one full-size membership set every second.
+- Single-process workload callbacks use bounded synchronous startup admission. Its default is
+  processor count capped at eight; configure `UseSingleProcessWorkloads(maximumConcurrentStarts: ...)`
+  for a smaller or larger burst.
 - Per-tenant workload snapshots share each active tenant's identity array. A membership update copies
   references to tenant arrays instead of flattening every workload identity into another large array.
+- Dispatch lookup stores registrations once and tracks active tenants once, so its additional entries
+  scale with registrations plus tenants instead of duplicating one lookup entry per tenant workload.
 - Ownership uses `ShardCount` shard leases (256 by default), not one lease per workload, and new
   shard acquisitions are spread over reconciliations (`MaxAcquisitionsPerReconciliation`). Each
   worker keeps at most four acquisition requests in flight, leaving capacity for lease renewals.

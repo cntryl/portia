@@ -12,6 +12,54 @@ namespace Cntryl.Portia;
 /// </summary>
 public sealed class SingleProcessWorkloadCoordinatorTests
 {
+    /// <summary>The builder passes the configured startup limit to its single-process coordinator.</summary>
+    [Fact]
+    public void ShouldConfigureSingleProcessStartupConcurrencyGivenBuilder()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+
+        // Act
+        _ = services.AddPortia().UseSingleProcessWorkloads(maximumConcurrentStarts: 3);
+        using var provider = services.BuildServiceProvider();
+        var coordinator = provider.GetRequiredService<IWorkloadCoordinator>();
+
+        // Assert
+        Assert.Equal(3, Assert.IsType<SingleProcessWorkloadCoordinator>(coordinator).MaximumConcurrentStarts);
+    }
+
+    /// <summary>Default synchronous startup admission follows processor count with an eight-start ceiling.</summary>
+    [Fact]
+    public void ShouldUseProcessorSizedStartupDefaultGivenNoConfiguration()
+    {
+        // Arrange
+        var expected = Math.Min(Environment.ProcessorCount, 8);
+
+        // Act
+        var coordinator = new SingleProcessWorkloadCoordinator();
+
+        // Assert
+        Assert.Equal(expected, coordinator.MaximumConcurrentStarts);
+    }
+
+    /// <summary>Startup admission rejects nonpositive concurrency limits.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void ShouldRejectNonpositiveStartupConcurrencyGivenConfiguration(int maximumConcurrentStarts)
+    {
+        // Arrange
+        var value = maximumConcurrentStarts;
+
+        // Act
+        var exception = Record.Exception(() => new SingleProcessWorkloadCoordinator(
+            maximumConcurrentStarts: value));
+
+        // Assert
+        var argument = Assert.IsType<ArgumentOutOfRangeException>(exception);
+        Assert.Equal("maximumConcurrentStarts", argument.ParamName);
+    }
+
     /// <summary>Owns and runs a workload present in the opening snapshot.</summary>
     [Fact]
     public async Task ShouldRunWorkloadGivenWorkloadDeclaredBeforeStart()
@@ -45,7 +93,8 @@ public sealed class SingleProcessWorkloadCoordinatorTests
     public async Task ShouldStartEveryWorkloadGivenOneCallbackBlocksSynchronously()
     {
         // Arrange
-        var coordinator = new SingleProcessWorkloadCoordinator(TimeSpan.FromMilliseconds(10));
+        var coordinator = new SingleProcessWorkloadCoordinator(TimeSpan.FromMilliseconds(10),
+            maximumConcurrentStarts: 2);
         WorkloadIdentity[] workloads = [new("first"), new("second")];
         var starts = 0;
         using var release = new ManualResetEventSlim();
@@ -73,6 +122,78 @@ public sealed class SingleProcessWorkloadCoordinatorTests
             TestContext.Current.CancellationToken));
         Assert.Null(error);
         Assert.Equal(workloads.Length, Volatile.Read(ref starts));
+    }
+
+    /// <summary>Configured startup admission limits simultaneous synchronous workload initialization.</summary>
+    [Fact]
+    public async Task ShouldBoundSynchronousStartupGivenConfiguredConcurrency()
+    {
+        // Arrange
+        const int maximumConcurrentStarts = 2;
+        var workloads = Enumerable.Range(0, 8)
+            .Select(index => new WorkloadIdentity($"workload-{index}")).ToArray();
+        var coordinator = new SingleProcessWorkloadCoordinator(TimeSpan.FromMilliseconds(10),
+            maximumConcurrentStarts: maximumConcurrentStarts);
+        var starts = 0;
+        var activeStarts = 0;
+        var peakStarts = 0;
+        var firstWaveStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sync = new object();
+        using var releaseSynchronousStart = new ManualResetEventSlim();
+        using var lifetime = new CancellationTokenSource();
+        var run = coordinator.RunAsync(() => workloads, (identity, ct) =>
+        {
+            _ = identity;
+
+            lock (sync)
+            {
+                activeStarts++;
+                peakStarts = Math.Max(peakStarts, activeStarts);
+            }
+
+            var started = Interlocked.Increment(ref starts);
+
+            if (started == maximumConcurrentStarts)
+                _ = firstWaveStarted.TrySetResult();
+
+            if (started == workloads.Length)
+                _ = allStarted.TrySetResult();
+
+            releaseSynchronousStart.Wait(ct);
+
+            lock (sync)
+                activeStarts--;
+
+            return Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        }, lifetime.Token);
+        var startsBeforeRelease = 0;
+        Exception? runError = null;
+
+        // Act
+        try
+        {
+            await firstWaveStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            startsBeforeRelease = Volatile.Read(ref starts);
+            releaseSynchronousStart.Set();
+            await allStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await lifetime.CancelAsync();
+            runError = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(5),
+                TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            releaseSynchronousStart.Set();
+            await lifetime.CancelAsync();
+            _ = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(5),
+                TestContext.Current.CancellationToken));
+        }
+
+        // Assert
+        Assert.Equal(maximumConcurrentStarts, startsBeforeRelease);
+        Assert.Equal(workloads.Length, Volatile.Read(ref starts));
+        Assert.Equal(maximumConcurrentStarts, peakStarts);
+        Assert.IsAssignableFrom<OperationCanceledException>(runError);
     }
 
     /// <summary>

@@ -95,12 +95,14 @@ public sealed class MultiTenantRunner
         var active = new ConcurrentDictionary<TenantId, TenantRun>();
         // Keep this gate alive for callbacks that may outlast the bounded shutdown grace.
         var startGate = new SemaphoreSlim(_maximumConcurrentStarts, _maximumConcurrentStarts);
-        await using var cursor = _tenantDirectory is IResumableTenantDirectory resumable
-            ? await resumable.OpenCursorAsync(ct).ConfigureAwait(false)
-            : null;
+        var resumable = _tenantDirectory as IResumableTenantDirectory;
+        ITenantDirectoryCursor? cursor = null;
 
         try
         {
+            if (resumable is not null)
+                cursor = await OpenCursorWithRetryAsync(resumable, ct).ConfigureAwait(false);
+
             // A transient failure from the directory's live watch stream (a network blip in a
             // real implementation) must not permanently end tenant management for the rest of
             // the process — the same resilience QueueRunner/RequestNotificationRunner already have for
@@ -187,13 +189,197 @@ public sealed class MultiTenantRunner
         }
         finally
         {
-            foreach (var (tenantId, run) in active)
-                Cancel(run.Cancellation);
+            try
+            {
+                foreach (var (tenantId, run) in active)
+                    Cancel(run.Cancellation);
 
-            using var shutdown = new CancellationTokenSource(_shutdownGrace, _clock);
+                using var shutdown = new CancellationTokenSource(_shutdownGrace, _clock);
 
-            foreach (var tenantId in active.Keys.ToArray())
-                await StopAsync(tenantId, onTenantStopped, active, false, shutdown.Token).ConfigureAwait(false);
+                foreach (var tenantId in active.Keys.ToArray())
+                    await StopAsync(tenantId, onTenantStopped, active, false, shutdown.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (cursor is not null)
+                    await cursor.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>Observes tenant membership for callers that do not own a long-lived callback per tenant.</summary>
+    internal async Task RunMembershipAsync(
+        Action<TenantId> onTenantStarted,
+        Action<TenantId> onTenantStopped,
+        CancellationToken ct = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(onTenantStarted);
+        ArgumentNullException.ThrowIfNull(onTenantStopped);
+
+        var active = new HashSet<TenantId>();
+        TenantLifecycleChange? pendingChange = null;
+        var resumable = _tenantDirectory as IResumableTenantDirectory;
+        ITenantDirectoryCursor? cursor = null;
+
+        try
+        {
+            if (resumable is not null)
+                cursor = await OpenCursorWithRetryAsync(resumable, ct).ConfigureAwait(false);
+
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    if (cursor is not null)
+                    {
+                        if (pendingChange is { } pending)
+                        {
+                            Apply(pending);
+                            pendingChange = null;
+                        }
+
+                        await foreach (var change in cursor.ReadAsync(ct).WithCancellation(ct).ConfigureAwait(false))
+                        {
+                            try
+                            {
+                                Apply(change);
+                            }
+                            catch when (change.Kind is TenantLifecycleChangeKind.Added or TenantLifecycleChangeKind.Removed)
+                            {
+                                pendingChange = change;
+                                throw;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        var snapshot = new HashSet<TenantId>();
+
+                        await foreach (var tenantId in _tenantDirectory.GetActiveTenantsAsync(ct).WithCancellation(ct)
+                                           .ConfigureAwait(false))
+                        {
+                            if (snapshot.Add(tenantId))
+                                Apply(new TenantLifecycleChange(TenantLifecycleChangeKind.Added, tenantId));
+                        }
+
+                        List<TenantId>? removed = null;
+
+                        foreach (var tenantId in active)
+                        {
+                            if (!snapshot.Contains(tenantId))
+                                (removed ??= []).Add(tenantId);
+                        }
+
+                        if (removed is not null)
+                        {
+                            foreach (var tenantId in removed)
+                                Apply(new TenantLifecycleChange(TenantLifecycleChangeKind.Removed, tenantId));
+                        }
+
+                        await foreach (var change in _tenantDirectory.WatchAsync(ct).WithCancellation(ct)
+                                           .ConfigureAwait(false))
+                        {
+                            Apply(change);
+                        }
+                    }
+
+                    if (ct.IsCancellationRequested)
+                        break;
+
+                    PortiaTelemetry.RecordRunnerFault(nameof(MultiTenantRunner), RunnerFaultStage.Watch, null, _logger);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    PortiaTelemetry.RecordRunnerFault(nameof(MultiTenantRunner), RunnerFaultStage.Watch, ex, _logger);
+                }
+
+                try
+                {
+                    await Task.Delay(_restartInterval, _clock, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            try
+            {
+                foreach (var tenantId in active.ToArray())
+                {
+                    try
+                    {
+                        onTenantStopped(tenantId);
+                        _ = active.Remove(tenantId);
+                    }
+                    catch (Exception ex)
+                    {
+                        ReportCleanupFault(ex);
+                    }
+                }
+            }
+            finally
+            {
+                if (cursor is not null)
+                    await cursor.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+
+        void Apply(TenantLifecycleChange change)
+        {
+            if (change.Kind == TenantLifecycleChangeKind.Added)
+            {
+                if (!active.Contains(change.TenantId))
+                {
+                    onTenantStarted(change.TenantId);
+                    _ = active.Add(change.TenantId);
+                }
+            }
+            else if (change.Kind == TenantLifecycleChangeKind.Removed)
+            {
+                if (active.Contains(change.TenantId))
+                {
+                    onTenantStopped(change.TenantId);
+                    _ = active.Remove(change.TenantId);
+                }
+            }
+            else
+            {
+                throw new InvalidOperationException($"Unrecognized tenant lifecycle change kind '{change.Kind}'.");
+            }
+        }
+    }
+
+    async ValueTask<ITenantDirectoryCursor> OpenCursorWithRetryAsync(
+        IResumableTenantDirectory directory,
+        CancellationToken ct
+    )
+    {
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            try
+            {
+                return await directory.OpenCursorAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                PortiaTelemetry.RecordRunnerFault(nameof(MultiTenantRunner), RunnerFaultStage.Watch, exception,
+                    _logger);
+                await Task.Delay(_restartInterval, _clock, ct).ConfigureAwait(false);
+            }
         }
     }
 

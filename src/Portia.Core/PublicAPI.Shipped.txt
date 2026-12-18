@@ -95,7 +95,7 @@ Cntryl.Portia.RequestRegistry.RequestRegistry(System.Collections.Generic.IEnumer
 Cntryl.Portia.RequestRegistry.RequestRegistry(System.Collections.Generic.IEnumerable<Cntryl.Portia.RequestHandlerRegistration!>! handlers, System.Collections.Generic.IEnumerable<Cntryl.Portia.RequestAuthorizerRegistration!>! authorizers, System.Collections.Generic.IEnumerable<Cntryl.Portia.RequestPipelineBehaviorRegistration!>! behaviors, System.Collections.Generic.IEnumerable<Cntryl.Portia.RequestGuardRegistration!>! guards, System.Collections.Generic.IEnumerable<Cntryl.Portia.RequestTransportRegistration!>! requests) -> void
 Cntryl.Portia.SingleProcessWorkloadCoordinator
 Cntryl.Portia.SingleProcessWorkloadCoordinator.RunAsync(System.Func<System.Collections.Generic.IReadOnlyCollection<Cntryl.Portia.WorkloadIdentity!>!>! workloads, System.Func<Cntryl.Portia.WorkloadIdentity!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! run, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-Cntryl.Portia.SingleProcessWorkloadCoordinator.SingleProcessWorkloadCoordinator(System.TimeSpan? reconcileInterval = null, System.TimeProvider? timeProvider = null) -> void
+Cntryl.Portia.SingleProcessWorkloadCoordinator.SingleProcessWorkloadCoordinator(System.TimeSpan? reconcileInterval = null, System.TimeProvider? timeProvider = null, int? maximumConcurrentStarts = null) -> void
 Cntryl.Portia.StreamRequestPipelineBehaviorRegistration<TRequest, TBehavior, TOut>
 Cntryl.Portia.StreamRequestPipelineBehaviorRegistration<TRequest, TBehavior, TOut>.StreamRequestPipelineBehaviorRegistration(int order) -> void
 Cntryl.Portia.StreamRequestRegistration<TRequest, THandler, TOut>
