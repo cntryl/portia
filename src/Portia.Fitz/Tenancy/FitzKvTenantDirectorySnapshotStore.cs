@@ -10,7 +10,6 @@ public sealed class FitzKvTenantDirectorySnapshotStore : ITenantDirectorySnapsho
 {
     const int FormatVersion = 2;
     const int PreferredChunkBytes = 64 * 1024;
-    const int MaximumReadBatchCount = 128;
     const int PutOverheadBytes = FitzLimits.MinFrameSize + 8 + 3 * 4;
     static readonly ReadOnlyMemory<byte> ManifestKey = "tenant-directory-snapshot-v1"u8.ToArray();
     const string ChunkKeyPrefix = "tenant-directory-snapshot-v1/chunk/";
@@ -68,43 +67,29 @@ public sealed class FitzKvTenantDirectorySnapshotStore : ITenantDirectorySnapsho
     )
     {
         ArgumentNullException.ThrowIfNull(pattern);
-        var route = Route(pattern);
-        var stored = await FitzKvCheckpoints.GetAsync(_client, route, ManifestKey, ct).ConfigureAwait(false);
+        // A save can replace or remove chunk keys after the manifest is read. Keep every read on
+        // the same transaction snapshot so the roster and its cursor always describe one version.
+        await using var tx = await _client.BeginAsync(Route(pattern), KvMode.ReadOnly, ct).ConfigureAwait(false);
+        var stored = await tx.GetAsync(ManifestKey, ct).ConfigureAwait(false);
 
         if (stored is not KvFound { Value: var storedBytes })
             return null;
 
         var manifest = DecodeManifest(storedBytes.Span);
         var tenants = new List<TenantId>();
-        var maximumChunkBytes = ChunkValueBudget(route, 0);
-        var batchCount = ReadBatchCount(route, maximumChunkBytes);
 
-        for (var offset = 0; offset < manifest.ChunkCount;)
+        for (var index = 0; index < manifest.ChunkCount; index++)
         {
-            var count = Math.Min(batchCount, manifest.ChunkCount - offset);
-            var requests = new KvGetBatchRequest[count];
+            var value = await tx.GetAsync(ChunkKey(index), ct).ConfigureAwait(false);
 
-            for (var index = 0; index < count; index++)
-                requests[index] = new KvGetBatchRequest(route, ChunkKey(offset + index));
+            if (value is not KvFound { Value: var bytes })
+                throw new InvalidDataException("A Fitz tenant snapshot manifest references a missing chunk.");
 
-            var values = await _client.GetBatchAsync(requests, ct).ConfigureAwait(false);
+            var decoded = JsonSerializer.Deserialize(bytes.Span, FitzJsonContext.Default.StringArray)
+                          ?? throw new InvalidDataException("A Fitz tenant snapshot chunk is empty.");
 
-            if (values.Count != count)
-                throw new InvalidDataException("Fitz returned an invalid number of tenant snapshot chunks.");
-
-            foreach (var value in values)
-            {
-                if (value is not KvFound { Value: var bytes })
-                    throw new InvalidDataException("A Fitz tenant snapshot manifest references a missing chunk.");
-
-                var decoded = JsonSerializer.Deserialize(bytes.Span, FitzJsonContext.Default.StringArray)
-                              ?? throw new InvalidDataException("A Fitz tenant snapshot chunk is empty.");
-
-                foreach (var tenant in decoded)
-                    tenants.Add(new TenantId(tenant));
-            }
-
-            offset += count;
+            foreach (var tenant in decoded)
+                tenants.Add(new TenantId(tenant));
         }
 
         return new TenantDirectorySnapshot(DecodeCursor(manifest.Cursor), tenants);
@@ -224,17 +209,6 @@ public sealed class FitzKvTenantDirectorySnapshotStore : ITenantDirectorySnapsho
         return budget > 0
             ? budget
             : throw new InvalidOperationException("The Fitz frame cannot hold a tenant snapshot KV entry.");
-    }
-
-    int ReadBatchCount(string route, int chunkBytes)
-    {
-        var key = ChunkKey(0);
-        var itemBytes = FitzOperationalFrames.BatchItemBytes(new KvGetBatchRequest(route, key));
-        var responseItemBytes = chunkBytes + itemBytes + 8;
-        var responseBudget = _frameSize - FitzOperationalFrames.BatchHeaderBytes;
-        var requestBudget = responseBudget / itemBytes;
-        var responseCount = responseBudget / responseItemBytes;
-        return Math.Max(1, Math.Min(MaximumReadBatchCount, Math.Min(requestBudget, responseCount)));
     }
 
     static ReadOnlyMemory<byte> ChunkKey(int index) =>

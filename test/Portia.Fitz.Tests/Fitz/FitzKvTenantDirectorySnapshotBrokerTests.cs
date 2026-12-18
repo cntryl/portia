@@ -52,4 +52,104 @@ public sealed class FitzKvTenantDirectorySnapshotBrokerTests(FitzBrokerFixture b
         Assert.Equal(saved.ActiveTenants, loaded.ActiveTenants);
         Assert.Null(await reader.LoadAsync(other, TestContext.Current.CancellationToken));
     }
+
+    /// <summary>A concurrent commit cannot change the roster behind an already loaded cursor.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(128)]
+    public async Task ShouldLoadConsistentSnapshotGivenConcurrentRosterReplacement(int replacementCount)
+    {
+        // Arrange
+        const int frameSize = 2048;
+        var ct = TestContext.Current.CancellationToken;
+        await using var writerClient = await broker.CreateClientAsync();
+        await using var readerClient = await broker.CreateClientAsync();
+        var route = "kv://portia-integration/tenants/s" + Uuid.CreateVersion4().ToGuid().ToString("N");
+        var pattern = EventStreamPattern.ForPattern("global", "tenants", "registry");
+        var initial = new TenantDirectorySnapshot(new EventCursor("initial"), Enumerable.Range(0, 128)
+            .Select(index => new TenantId($"initial-{index:D8}-abcdefghijklmnop")).ToArray());
+        var replacement = new TenantDirectorySnapshot(new EventCursor("replacement"),
+            Enumerable.Range(0, replacementCount)
+                .Select(index => new TenantId($"updated-{index:D8}-abcdefghijklmnop")).ToArray());
+        var writer = new FitzKvTenantDirectorySnapshotStore(writerClient.Kv, route, frameSize);
+        var initialSaved = await writer.TrySaveAsync(pattern, null, initial, ct);
+        var replacementSaved = false;
+        var reader = new FitzKvTenantDirectorySnapshotStore(new AfterFirstReadClient(readerClient.Kv, async () =>
+        {
+            replacementSaved = await writer.TrySaveAsync(pattern, initial.Cursor, replacement, ct);
+        }), route, frameSize);
+
+        // Act
+        var loaded = await reader.LoadAsync(pattern, ct);
+
+        // Assert
+        Assert.True(initialSaved);
+        Assert.True(replacementSaved);
+        Assert.NotNull(loaded);
+        Assert.Equal(initial.Cursor, loaded.Cursor);
+        Assert.Equal(initial.ActiveTenants, loaded.ActiveTenants);
+    }
+
+    sealed class AfterFirstReadClient(IKvClient inner, Func<Task> afterRead) : IKvClient
+    {
+        Func<Task>? _afterRead = afterRead;
+
+        public async Task<IKvTransaction> BeginAsync(
+            string route,
+            KvMode mode = KvMode.ReadWrite,
+            CancellationToken ct = default
+        ) => new AfterFirstReadTransaction(await inner.BeginAsync(route, mode, ct), OnReadAsync);
+
+        public async Task<IReadOnlyList<KvGetResult>> GetBatchAsync(
+            IReadOnlyList<KvGetBatchRequest> requests,
+            CancellationToken ct = default
+        )
+        {
+            var results = await inner.GetBatchAsync(requests, ct);
+            await OnReadAsync();
+            return results;
+        }
+
+        public Task<KvSubscription> SubscribeAsync(string pattern, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
+        Task OnReadAsync() => Interlocked.Exchange(ref _afterRead, null)?.Invoke() ?? Task.CompletedTask;
+    }
+
+    sealed class AfterFirstReadTransaction(IKvTransaction inner, Func<Task> afterRead) : IKvTransaction
+    {
+        public string Route => inner.Route;
+
+        public async Task<KvGetResult> GetAsync(ReadOnlyMemory<byte> key, CancellationToken ct = default)
+        {
+            var result = await inner.GetAsync(key, ct);
+            await afterRead();
+            return result;
+        }
+
+        public Task<KvScanResult> ScanAsync(KvScanQuery query, CancellationToken ct = default) =>
+            inner.ScanAsync(query, ct);
+
+        public Task PutAsync(ReadOnlyMemory<byte> key, ReadOnlyMemory<byte> value, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
+        public Task InsertAsync(ReadOnlyMemory<byte> key, ReadOnlyMemory<byte> value, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
+        public Task DeleteAsync(ReadOnlyMemory<byte> key, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
+        public Task DeleteRangeAsync(
+            ReadOnlyMemory<byte> startKey,
+            ReadOnlyMemory<byte> endKey,
+            CancellationToken ct = default
+        ) => throw new NotSupportedException();
+
+        public Task CommitAsync(KvDurability durability, CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
+        public Task RollbackAsync(CancellationToken ct = default) => inner.RollbackAsync(ct);
+
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
+    }
 }
