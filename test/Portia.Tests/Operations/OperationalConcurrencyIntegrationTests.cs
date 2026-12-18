@@ -40,7 +40,8 @@ public sealed class OperationalConcurrencyIntegrationTests(FitzBrokerFixture bro
             await old.CloseAsync(ct);
 
         using var handoff = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        handoff.CancelAfter(new FleetRunOptions().PartitionStopTimeout);
+        var options = new FleetRunOptions { MembershipSelector = $"lease://{realm}/members/*" };
+        handoff.CancelAfter(options.PartitionStopTimeout);
         bool acquired;
 
         while (true)

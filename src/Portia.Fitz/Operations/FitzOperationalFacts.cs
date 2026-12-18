@@ -98,7 +98,7 @@ sealed class FitzOperationalFacts(IKvTransaction tx, ReadOnlyMemory<byte> root, 
             if (!SHA256.HashData(data.WrittenSpan).AsSpan().SequenceEqual(descriptor.Span[8..]))
                 throw new InvalidDataException("A Fitz operational fact does not match its descriptor.");
 
-            yield return new Fact(name, data.WrittenMemory, descriptor[8..]);
+            yield return new Fact(name, data.WrittenMemory, partSize, descriptor[8..]);
         }
     }
 
@@ -170,5 +170,5 @@ sealed class FitzOperationalFacts(IKvTransaction tx, ReadOnlyMemory<byte> root, 
         }
     }
 
-    internal sealed record Fact(string Name, ReadOnlyMemory<byte> Bytes, ReadOnlyMemory<byte> Digest);
+    internal sealed record Fact(string Name, ReadOnlyMemory<byte> Bytes, int PartSize, ReadOnlyMemory<byte> Digest);
 }

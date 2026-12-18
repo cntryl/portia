@@ -140,6 +140,7 @@ public sealed class TestProcessorFence
     async ValueTask WaitCoreAsync(CancellationToken caller, CancellationToken deadline, CancellationToken ct)
     {
         var pending = $"processor='{_entries[0].Identity}', checkpoint='unknown'";
+        var pendingIdentity = _entries[0].Identity;
 
         try
         {
@@ -151,6 +152,8 @@ public sealed class TestProcessorFence
                 {
                     ct.ThrowIfCancellationRequested();
                     var previousPending = pending;
+                    var previousPendingIdentity = pendingIdentity;
+                    pendingIdentity = entry.Identity;
                     var tenant = entry.Identity.Tenant?.Value ?? "global";
                     pending = $"processor='{entry.Registration.Name}', tenant='{tenant}', source='{entry.Pattern}', " +
                               "checkpoint='unknown', owner='unknown', failure='unknown'";
@@ -177,6 +180,7 @@ public sealed class TestProcessorFence
                         comparer.Compare(pattern, checkpoint.Cursor, entry.Target) >= 0)
                     {
                         pending = previousPending;
+                        pendingIdentity = previousPendingIdentity;
                         continue;
                     }
 
@@ -233,6 +237,14 @@ public sealed class TestProcessorFence
         }
         catch (OperationCanceledException ex) when (!caller.IsCancellationRequested && deadline.IsCancellationRequested)
         {
+            if (_services.GetService<ProcessorRuntimeStatusRegistry>()?.Observe(pendingIdentity) is { } execution)
+            {
+                pending += $", phase='{execution.Phase}', stage='{execution.Stage ?? "unknown"}', holdsPermit={execution.HoldsPermit}";
+
+                if (execution.WorkerAdmission is { } worker)
+                    pending += $", workerInFlight={worker.InFlight}, workerQueued={worker.Queued}, workerTarget={worker.Target}";
+            }
+
             throw new TimeoutException($"Processor fence timed out: {pending}.", ex);
         }
     }

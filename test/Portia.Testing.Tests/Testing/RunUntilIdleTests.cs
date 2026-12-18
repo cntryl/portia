@@ -110,6 +110,11 @@ public sealed class RunUntilIdleTests
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventReader>(store);
         _ = services.AddScoped<ITestProjectionRepository>(_ => target);
+        var runtime = new ProcessorRuntimeStatusRegistry();
+        _ = services.AddSingleton(runtime);
+        var live = runtime.Start(new WorkloadIdentity("test-projector"), 3, new ManualTestClock(),
+            TestContext.Current.CancellationToken);
+        live.Set("waiting_for_admission", "pass");
         _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source);
         await using var provider = services.BuildServiceProvider();
         var fence = await provider.CaptureFenceAsync([], TestContext.Current.CancellationToken);
@@ -122,6 +127,8 @@ public sealed class RunUntilIdleTests
         Assert.Contains("test-projector", timeout.Message, StringComparison.Ordinal);
         Assert.Contains("checkpoint", timeout.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("stream://test/projectors", timeout.Message, StringComparison.Ordinal);
+        Assert.Contains("phase='waiting_for_admission'", timeout.Message, StringComparison.Ordinal);
+        Assert.Contains("stage='pass'", timeout.Message, StringComparison.Ordinal);
     }
 
     /// <summary>
