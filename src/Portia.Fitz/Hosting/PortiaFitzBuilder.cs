@@ -419,7 +419,11 @@ public sealed class PortiaFitzBuilder
         _tenantSnapshotRoute = validated;
         _tenantSnapshotDurability = durability;
         _application.Services.TryAddSingleton<ITenantDirectorySnapshotStore>(provider =>
-            new FitzKvTenantDirectorySnapshotStore(provider.GetRequiredService<IFitzClientAccessor>().Client.Kv, validated, durability));
+        {
+            var client = provider.GetRequiredService<IFitzClientAccessor>().Client;
+            var frameSize = client is FitzClient fitz ? fitz.Config.MaxFrameSize : FitzLimits.MaxFrameSize;
+            return new FitzKvTenantDirectorySnapshotStore(client.Kv, validated, durability, frameSize);
+        });
         return this;
     }
 

@@ -9,7 +9,7 @@ namespace Cntryl.Portia;
 [JsonSerializable(typeof(RequestError))]
 [JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(FitzScheduledRequestEnvelope))]
-[JsonSerializable(typeof(FitzTenantDirectorySnapshot))]
+[JsonSerializable(typeof(FitzTenantDirectorySnapshotManifest))]
 [JsonSerializable(typeof(OperationalProcessorState))]
 [JsonSerializable(typeof(OperationalTarget))]
 [JsonSerializable(typeof(FitzBlockDelivery))]
