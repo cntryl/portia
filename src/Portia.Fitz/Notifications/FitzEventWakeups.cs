@@ -298,21 +298,6 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
             }
         }
 
-        void EnsurePump()
-        {
-            TaskCompletionSource? reservation;
-
-            lock (_gate)
-            {
-                if (_pump is not null || _closed || _failure is not null)
-                    return;
-
-                _pump = reservation = NewSignal();
-            }
-
-            _ = PumpAsync(reservation);
-        }
-
         async Task PumpAsync(TaskCompletionSource reservation)
         {
             try
@@ -422,6 +407,8 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
 
         public void Wait(Signal signal, ref long version, out Task changed, out Exception? failure, out bool closed)
         {
+            TaskCompletionSource? start = null;
+
             lock (_gate)
             {
                 failure = _failure;
@@ -440,12 +427,21 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
                     return;
                 }
 
-                changed = _pump is null
-                    ? signal.Changed.Task
-                    : Task.WhenAny(signal.Changed.Task, _pump.Task);
+                if (failure is not null)
+                {
+                    changed = signal.Changed.Task;
+                    return;
+                }
+
+                // The waiter that starts the reader must also see a read finish without a matching commit.
+                if (_pump is null)
+                    _pump = start = NewSignal();
+
+                changed = Task.WhenAny(signal.Changed.Task, _pump.Task);
             }
 
-            EnsurePump();
+            if (start is not null)
+                _ = PumpAsync(start);
         }
 
         static TaskCompletionSource NewSignal() =>

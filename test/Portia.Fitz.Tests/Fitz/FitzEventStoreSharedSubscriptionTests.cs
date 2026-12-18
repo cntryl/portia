@@ -73,6 +73,33 @@ public sealed class FitzEventStoreSharedSubscriptionTests
         Assert.Equal(1, client.Subscriptions);
     }
 
+    /// <summary>The waiter that starts the reader keeps receiving commits after a peer wakes.</summary>
+    [Fact]
+    public async Task ShouldWakeFirstWaiterGivenAnUnrelatedCommitArrivedFirst()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new RecordingStreamClient();
+        var store = new FitzEventStore(client, TestJson.DomainSerializer(new DomainEventTypeCatalog()));
+        var otherPattern = EventStreamPattern.ForPattern("tenant", "accounts", "one");
+        await using var orders = await store.SubscribeAsync(Pattern, ct);
+        await using var accounts = await store.SubscribeAsync(otherPattern, ct);
+        var orderWakeup = orders.WaitAsync(ct).AsTask();
+        var accountWakeup = accounts.WaitAsync(ct).AsTask();
+
+        // Act
+        client.Commit(otherPattern.ToString());
+        await accountWakeup.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        var ordersWokeEarly = orderWakeup.IsCompleted;
+        client.Commit(Pattern.ToString());
+        var failure = await Record.ExceptionAsync(() => orderWakeup.WaitAsync(TimeSpan.FromSeconds(5), ct));
+
+        // Assert
+        Assert.False(ordersWokeEarly);
+        Assert.Null(failure);
+        Assert.Equal(1, client.Subscriptions);
+    }
+
     /// <summary>A slower logical subscriber retains a wake-up after a peer has consumed its own.</summary>
     [Fact]
     public async Task ShouldRetainWakeupGivenSubscriberDidNotWaitYet()
