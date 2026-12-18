@@ -145,3 +145,5 @@ Cntryl.Portia.PortiaBuilder.AddBootstrap<THandler>(string! name, System.Action<C
 Cntryl.Portia.PortiaBuilder.AddBootstrap<THandler>(string! name, Cntryl.Portia.WorkloadScope scope, System.Action<Cntryl.Portia.BootstrapOptions!>! configure) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddBootstrap<THandler>(string! name) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddBootstrap<THandler>(string! name, Cntryl.Portia.WorkloadScope scope) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaWorkerOptions.StallThreshold.get -> System.TimeSpan
+Cntryl.Portia.PortiaWorkerOptions.StallThreshold.set -> void

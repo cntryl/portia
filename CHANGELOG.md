@@ -6,6 +6,25 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+## 0.24.9
+
+- Add opt-in queue handoff for single-recipient Fitz schedules. The worker validates the firing,
+  waits for queue capacity, and preserves already received work when its live subscription
+  reconnects. Schedule completion means confirmed queue acceptance. Fitz can still miss firings
+  before receipt. Upgrade schedule workers before enabling the option on shared schedules.
+  [Schedule queue handoff](docs/fitz.md#hand-off-single-schedule-firings-to-a-queue)
+- Keep shared Fitz wakeups running after unrelated commits, so a later matching commit can wake
+  the original waiter.
+- Let catch-up passes yield after a confirmed batch when peers are waiting. Pause new worker
+  admission at critical memory pressure and resume as headroom returns. Fitz reuses journal facts
+  when the durable revision and owner still match, preserving checkpoint fencing and retained
+  evidence.
+- Show admission waits, the current operation, permit ownership, and last confirmed batch in
+  processor status. Use `PortiaWorkerOptions.StallThreshold` to configure long-running operation
+  reporting. In-process fence timeouts now report the local wait when it is available.
+  [Processor operations](docs/operations.md)
+- Document fleet readiness, checkpoint progress, and crash recovery. Verify that a replacement
+  owner replays the interrupted source set and preserves reactor effects across a crash.
 - Update the AWS SDK packages, JsonSchema.Net, and Model Context Protocol. Keep the Roslyn
   compiler, workspaces, and features on their matching release while updating the analyzer rules.
 - Update OpenTelemetry across the framework tests and Accounts sample, including the sample's
