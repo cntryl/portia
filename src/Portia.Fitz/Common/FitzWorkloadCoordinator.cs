@@ -24,7 +24,9 @@ sealed class FitzWorkloadCoordinator(
                 new FitzFleetMembership(connection.Coordination.Lease)
                 {
                     Hints = options.ShareAdmissionHints && Admission is not null
-                        ? new FitzAdmissionHints(connection.Client.Kv, Admission, clock ?? TimeProvider.System) : null
+                        ? new FitzAdmissionHints(connection.Client.Kv, Admission, clock ?? TimeProvider.System,
+                            connection.Client is FitzClient fitz ? fitz.Config.MaxFrameSize : FitzLimits.MaxFrameSize)
+                        : null
                 }, options, logger, clock, admission: Admission)
             .RunAsync(workloads, run, ct).ConfigureAwait(false);
     }

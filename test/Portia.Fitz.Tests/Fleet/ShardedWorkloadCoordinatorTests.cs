@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Concurrent;
 
 namespace Cntryl.Portia;
@@ -90,6 +91,81 @@ public sealed class ShardedWorkloadCoordinatorTests
         // Assert
         Assert.Equal(256, counts.Length);
         Assert.InRange(counts.Max() / (10_000 / 256.0), 1, 1.5);
+    }
+
+    /// <summary>A worker retains buckets only for shards it supervises, even with a large fleet.</summary>
+    [Fact]
+    public void ShouldRetainOnlyRequestedShardGivenLargeFleetMembership()
+    {
+        // Arrange
+        const int shardCount = 256;
+        var workloads = Identities(tenants: 1_000, processors: 8);
+        var buckets = new ShardedWorkloadCoordinator.ShardBuckets(() => workloads, shardCount);
+        var shard = FitzWorkloadShards.Shard(workloads[0], shardCount);
+
+        // Act
+        var selected = buckets.Get(shard);
+
+        // Assert
+        Assert.NotEmpty(selected);
+        Assert.True(selected.Count < workloads.Length);
+        Assert.Equal(1, buckets.CachedShardCount);
+    }
+
+    /// <summary>A shard bucket is released when its supervisor stops.</summary>
+    [Fact]
+    public void ShouldReleaseShardBucketGivenSupervisorStops()
+    {
+        // Arrange
+        const int shardCount = 256;
+        var workloads = Identities(tenants: 1_000, processors: 8);
+        var buckets = new ShardedWorkloadCoordinator.ShardBuckets(() => workloads, shardCount);
+        var shard = FitzWorkloadShards.Shard(workloads[0], shardCount);
+        _ = buckets.Get(shard);
+
+        // Act
+        buckets.Release(shard);
+
+        // Assert
+        Assert.Equal(0, buckets.CachedShardCount);
+    }
+
+    /// <summary>Active shards share one membership scan after a new snapshot is published.</summary>
+    [Fact]
+    public void ShouldScanMembershipOnceGivenSeveralActiveShardsAndNewSnapshot()
+    {
+        // Arrange
+        const int shardCount = 8;
+        var initial = Identities(tenants: 100, processors: 8);
+        var updated = new CountingSnapshot(initial[8..]);
+        IReadOnlyCollection<WorkloadIdentity> snapshot = initial;
+        var buckets = new ShardedWorkloadCoordinator.ShardBuckets(() => snapshot, shardCount);
+
+        for (var shard = 0; shard < shardCount; shard++)
+            _ = buckets.Get(shard);
+
+        snapshot = updated;
+
+        // Act
+        var observed = Enumerable.Range(0, shardCount).SelectMany(buckets.Get).ToHashSet();
+
+        // Assert
+        Assert.Equal(1, updated.Enumerations);
+        Assert.True(observed.SetEquals(initial[8..]));
+    }
+
+    sealed class CountingSnapshot(WorkloadIdentity[] items) : IReadOnlyCollection<WorkloadIdentity>
+    {
+        public int Count => items.Length;
+        public int Enumerations { get; private set; }
+
+        public IEnumerator<WorkloadIdentity> GetEnumerator()
+        {
+            Enumerations++;
+            return ((IEnumerable<WorkloadIdentity>)items).GetEnumerator();
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     /// <summary>Many workloads are run under no more leases than there are shards.</summary>
@@ -205,6 +281,75 @@ public sealed class ShardedWorkloadCoordinatorTests
 
         // Assert
         Assert.False(keptStopped);
+    }
+
+    /// <summary>A reappearing identity cannot overlap its previous callback while a sibling can start.</summary>
+    [Fact]
+    public async Task ShouldWaitForRevokedCallbackGivenIdentityReappearsDuringCleanup()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var options = SingleWorkerMembership.Options(TimeSpan.FromSeconds(30)) with
+        {
+            ShardCount = 1,
+            ReconciliationInterval = TimeSpan.FromMilliseconds(20)
+        };
+        var coordinator = new ShardedWorkloadCoordinator(new InMemoryLeaseClient(), new SingleWorkerMembership(),
+            options, startConcurrency: 1);
+        var returning = new WorkloadIdentity("returning", new TenantId("a"));
+        var sibling = new WorkloadIdentity("sibling", new TenantId("a"));
+        IReadOnlyCollection<WorkloadIdentity> workloads = [returning];
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishCleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var siblingStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var restarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        using var lifetime = new CancellationTokenSource();
+        var run = coordinator.RunAsync(() => Volatile.Read(ref workloads), async (identity, token) =>
+        {
+            if (identity == sibling)
+            {
+                _ = siblingStarted.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return;
+            }
+
+            if (Interlocked.Increment(ref attempts) > 1)
+            {
+                _ = restarted.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return;
+            }
+
+            using var registration = token.Register(() => cancelled.TrySetResult());
+            _ = firstStarted.TrySetResult();
+            await finishCleanup.Task;
+        }, lifetime.Token);
+        int attemptsWhileCleaningUp;
+
+        // Act
+        try
+        {
+            await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Volatile.Write(ref workloads, []);
+            await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Volatile.Write(ref workloads, [returning, sibling]);
+            await siblingStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            attemptsWhileCleaningUp = Volatile.Read(ref attempts);
+            _ = finishCleanup.TrySetResult();
+            await restarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+        finally
+        {
+            _ = finishCleanup.TrySetResult();
+            await lifetime.CancelAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+
+        // Assert
+        Assert.Equal(1, attemptsWhileCleaningUp);
+        Assert.Equal(2, Volatile.Read(ref attempts));
     }
 
     /// <summary>One blocking cancellation callback cannot delay cancellation of its removed siblings.</summary>

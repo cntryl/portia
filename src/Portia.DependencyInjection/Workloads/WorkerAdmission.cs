@@ -9,20 +9,23 @@ interface IAdmissionCoordinator
 
 readonly record struct PeerTarget(int Target, DateTimeOffset Observed);
 sealed record CapacityClassifier(
-    Func<Exception, IReadOnlyList<string>, string?> Classify, int? PoolSize = null, bool DuringHandling = false);
+    Func<Exception, IReadOnlyList<string>, string?> Classify, int? PoolSize = null, bool DuringHandling = false,
+    string? Dependency = null);
 
 // All queues and counters belong to one worker. No waiter holds a subset of its dependencies.
 sealed class WorkerAdmission(
     int maximum,
     TimeProvider clock,
     IEnumerable<CapacityClassifier>? classifiers = null,
-    bool hostSized = false) : IScheduledRequestAdmission
+    bool hostSized = false,
+    IEnumerable<WorkerDependencyCapacity>? dependencyCapacities = null) : IScheduledRequestAdmission
 {
     internal const string Events = "events";
     internal const string Projections = "projections";
     internal const string Operations = "operations";
 
     readonly CapacityClassifier[] _classifiers = [.. classifiers ?? []];
+    readonly WorkerDependencyCapacity[] _dependencyCapacities = [.. dependencyCapacities ?? []];
     readonly Lock _sync = new();
     readonly Dictionary<string, Budget> _budgets = [];
     readonly LinkedList<Waiter> _priority = [];
@@ -40,23 +43,29 @@ sealed class WorkerAdmission(
 
     internal static WorkerAdmission Create(IServiceProvider services) =>
         Create(services.GetService<PortiaWorkerOptions>(), services.GetService<IWorkerHostPressureSampler>(),
-            services.GetService<TimeProvider>() ?? TimeProvider.System, services.GetServices<CapacityClassifier>());
+            services.GetService<TimeProvider>() ?? TimeProvider.System, services.GetServices<CapacityClassifier>(),
+            services.GetServices<WorkerDependencyCapacity>());
 
     internal static WorkerAdmission Create(
         PortiaWorkerOptions? options,
         IWorkerHostPressureSampler? sampler,
         TimeProvider clock,
-        IEnumerable<CapacityClassifier>? classifiers
+        IEnumerable<CapacityClassifier>? classifiers,
+        IEnumerable<WorkerDependencyCapacity>? dependencyCapacities = null
     )
     {
         var configured = options ?? new PortiaWorkerOptions();
 
         if (configured.HasExplicitMaxConcurrentPasses)
-            return new WorkerAdmission(configured.MaxConcurrentPasses, clock, classifiers);
+        {
+            return new WorkerAdmission(configured.MaxConcurrentPasses, clock, classifiers,
+                dependencyCapacities: dependencyCapacities);
+        }
 
         var maximum = (sampler ?? new RuntimeWorkerHostPressureSampler()).Sample()
             .RecommendedConcurrency(configured.MaxConcurrentPasses);
-        return new WorkerAdmission(maximum, clock, classifiers, hostSized: true);
+        return new WorkerAdmission(maximum, clock, classifiers, hostSized: true,
+            dependencyCapacities: dependencyCapacities);
     }
 
     internal int Maximum { get; } = maximum;
@@ -226,7 +235,7 @@ sealed class WorkerAdmission(
             foreach (var budget in _budgets.Values)
             {
                 var found = peers.TryGetValue(budget.Name, out var peer);
-                var target = Math.Min(Maximum, found ? peer.Target : 4);
+                var target = Math.Min(budget.MaximumTarget, found ? peer.Target : 4);
                 var lower = found && target < budget.Target;
 
                 if (joining || lower && budget.LowerPeer && peer.Observed > budget.Observed)
@@ -301,7 +310,23 @@ sealed class WorkerAdmission(
     Budget GetBudget(string name)
     {
         if (!_budgets.TryGetValue(name, out var budget))
-            _budgets.Add(name, budget = new Budget(name, Math.Min(4, Maximum), clock.GetUtcNow()));
+        {
+            var poolMaximum = _classifiers.Where(classifier => classifier.Dependency == name &&
+                                                               classifier.PoolSize is > 0)
+                .Select(classifier => classifier.PoolSize!.Value)
+                .Append(Maximum)
+                .Min();
+            var dependencyMaximum = _dependencyCapacities.Where(capacity => capacity.Dependency == name &&
+                                                                            capacity.MaximumConcurrency is > 0)
+                .Select(capacity => capacity.MaximumConcurrency!.Value)
+                .Append(Maximum)
+                .Min();
+            var maximum = Math.Min(poolMaximum, dependencyMaximum);
+            var initial = Math.Min(4, maximum);
+            var reason = poolMaximum == maximum && maximum < Maximum ? "provider_pool" :
+                dependencyMaximum == maximum && maximum < Maximum ? "dependency_capacity" : "cold_start";
+            _budgets.Add(name, budget = new Budget(name, initial, maximum, clock.GetUtcNow(), reason));
+        }
 
         return budget;
     }
@@ -416,7 +441,7 @@ sealed class WorkerAdmission(
                 budget.Reason = "capacity";
                 budget.Resume = now.AddSeconds(2);
             }
-            else if (budget.Target < Maximum && budget.Active >= budget.Target && budget.Waiting > 0 &&
+            else if (budget.Target < budget.MaximumTarget && budget.Active >= budget.Target && budget.Waiting > 0 &&
                      budget.Saturated is { } since && now - since >= TimeSpan.FromSeconds(1) && now >= budget.Resume)
             {
                 budget.Target++;
@@ -442,10 +467,11 @@ sealed class WorkerAdmission(
         internal TaskCompletionSource<Permit> Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    internal sealed class Budget(string name, int target, DateTimeOffset now)
+    internal sealed class Budget(string name, int target, int maximumTarget, DateTimeOffset now, string reason)
     {
         internal string Name { get; } = name;
         internal int Target = target;
+        internal int MaximumTarget { get; } = maximumTarget;
         internal int Active;
         internal int Waiting;
         internal bool LowerPeer;
@@ -453,7 +479,7 @@ sealed class WorkerAdmission(
         internal int? Start;
         internal DateTimeOffset? Observed;
         internal long Generation;
-        internal string Reason = "cold_start";
+        internal string Reason = reason;
         internal DateTimeOffset? Saturated;
         internal DateTimeOffset Resume;
         internal DateTimeOffset Adjusted = now;
@@ -499,11 +525,25 @@ sealed class WorkerAdmission(
                     if (handling && !classifier.DuringHandling)
                         continue;
 
-                    if (classifier.Classify(cause, dependencies) is { } name)
+                    if (classifier.Classify(cause, dependencies) is { } name &&
+                        Array.IndexOf(dependencies, name) >= 0)
                     {
                         Pressure(name);
                         return;
                     }
+                }
+
+                foreach (var capacity in owner._dependencyCapacities)
+                {
+                    if ((handling && !capacity.DuringHandling) ||
+                        Array.IndexOf(dependencies, capacity.Dependency) < 0 ||
+                        capacity.IsCapacityFailure?.Invoke(cause) != true)
+                    {
+                        continue;
+                    }
+
+                    Pressure(capacity.Dependency);
+                    return;
                 }
             }
         }

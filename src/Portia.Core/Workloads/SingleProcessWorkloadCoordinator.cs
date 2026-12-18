@@ -48,6 +48,8 @@ public sealed class SingleProcessWorkloadCoordinator : IWorkloadCoordinator
         ArgumentNullException.ThrowIfNull(run);
 
         var owned = new Dictionary<WorkloadIdentity, OwnedWorkload>();
+        IReadOnlyCollection<WorkloadIdentity>? previousSnapshot = null;
+        HashSet<WorkloadIdentity> current = [];
 
         try
         {
@@ -57,7 +59,12 @@ public sealed class SingleProcessWorkloadCoordinator : IWorkloadCoordinator
 
                 var declared = workloads()
                                ?? throw new InvalidOperationException("The workload snapshot cannot be null.");
-                var current = new HashSet<WorkloadIdentity>(declared);
+
+                if (!ReferenceEquals(declared, previousSnapshot))
+                {
+                    current = [.. declared];
+                    previousSnapshot = declared;
+                }
 
                 // Cancel the entire release set before awaiting cleanup. One callback may need
                 // a sibling's cancellation signal to finish releasing their shared resources.

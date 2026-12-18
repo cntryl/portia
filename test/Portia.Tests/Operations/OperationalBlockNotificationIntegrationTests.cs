@@ -114,7 +114,7 @@ public sealed class OperationalBlockNotificationIntegrationTests(FitzBrokerFixtu
                 competing = await writer.Kv.BeginAsync(FitzKvCheckpoints.WorkloadRoute(route, state.Target.Identity),
                     KvMode.ReadWrite, token);
             })).BuildServiceProvider();
-        using var dispatcher = new FitzBlockNotificationDispatcher(store, client.Lease,
+        using var dispatcher = new FitzBlockNotificationDispatcher(store, new FitzPartitionLeaseCompetitor(client.Lease),
             services.GetRequiredService<IServiceScopeFactory>(), [state.Target.Scope], clock);
         Assert.True(await store.CompareExchangeAsync(state, 0, Guid.Empty, ct));
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -171,9 +171,9 @@ public sealed class OperationalBlockNotificationIntegrationTests(FitzBrokerFixtu
                 return instance == 1 ? ValueTask.FromException(new IOException("private callback failure")) : ValueTask.CompletedTask;
             }, clearances.Add);
         }).BuildServiceProvider();
-        using var warming = new FitzBlockNotificationDispatcher(reader, secondClient.Lease,
+        using var warming = new FitzBlockNotificationDispatcher(reader, new FitzPartitionLeaseCompetitor(secondClient.Lease),
             services.GetRequiredService<IServiceScopeFactory>(), options.BlockNotificationScopes, clock);
-        using var standby = new FitzBlockNotificationDispatcher(writer, firstClient.Lease,
+        using var standby = new FitzBlockNotificationDispatcher(writer, new FitzPartitionLeaseCompetitor(firstClient.Lease),
             services.GetRequiredService<IServiceScopeFactory>(), options.BlockNotificationScopes, clock);
         Assert.True(await legacy.CompareExchangeAsync(state, 0, Guid.Empty, ct));
         var plan = Guid.NewGuid();

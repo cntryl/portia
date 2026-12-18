@@ -30,7 +30,10 @@ public sealed class WorkloadSnapshotTests
 
         // Assert
         Assert.Same(first, second);
+        Assert.IsNotType<WorkloadIdentity[]>(first);
         Assert.Equal(2, first.Count);
+        Assert.Contains(new WorkloadIdentity("test", new TenantId("a")), first);
+        Assert.Contains(new WorkloadIdentity("test", new TenantId("b")), first);
     }
 
     sealed class CapturingCoordinator : IWorkloadCoordinator

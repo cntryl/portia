@@ -18,8 +18,12 @@ namespace Cntryl.Portia;
 /// </summary>
 public sealed class MultiTenantRunner
 {
+    static readonly TimeSpan MaximumTenantRestartInterval = TimeSpan.FromSeconds(30);
+
     readonly TimeProvider _clock;
     readonly ILogger<MultiTenantRunner>? _logger;
+    readonly int _maximumConcurrentStarts;
+    readonly uint _restartJitterSalt = unchecked((uint)Random.Shared.NextInt64());
     readonly TimeSpan _restartInterval;
     readonly TimeSpan _shutdownGrace;
     readonly ITenantDirectory _tenantDirectory;
@@ -48,6 +52,8 @@ public sealed class MultiTenantRunner
         _tenantDirectory = tenantDirectory ?? throw new ArgumentNullException(nameof(tenantDirectory));
         options ??= new MultiTenantRunnerOptions();
         _restartInterval = GetPositive(options.RestartInterval, nameof(options.RestartInterval));
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaximumConcurrentStarts, 0);
+        _maximumConcurrentStarts = options.MaximumConcurrentStarts;
         _shutdownGrace = GetPositive(options.ShutdownGrace, nameof(options.ShutdownGrace));
         _tenantStopTimeout = GetPositive(options.TenantStopTimeout, nameof(options.TenantStopTimeout));
         _logger = logger;
@@ -87,6 +93,8 @@ public sealed class MultiTenantRunner
         ArgumentNullException.ThrowIfNull(onTenantStopped);
 
         var active = new ConcurrentDictionary<TenantId, TenantRun>();
+        // Keep this gate alive for callbacks that may outlast the bounded shutdown grace.
+        var startGate = new SemaphoreSlim(_maximumConcurrentStarts, _maximumConcurrentStarts);
         await using var cursor = _tenantDirectory is IResumableTenantDirectory resumable
             ? await resumable.OpenCursorAsync(ct).ConfigureAwait(false)
             : null;
@@ -105,7 +113,7 @@ public sealed class MultiTenantRunner
                     {
                         await foreach (var change in cursor.ReadAsync(ct).WithCancellation(ct).ConfigureAwait(false))
                         {
-                            await ApplyChangeAsync(change, onTenantStarted, onTenantStopped, active, ct)
+                            await ApplyChangeAsync(change, onTenantStarted, onTenantStopped, active, startGate, ct)
                                 .ConfigureAwait(false);
                         }
                     }
@@ -119,7 +127,7 @@ public sealed class MultiTenantRunner
                                            .ConfigureAwait(false))
                         {
                             _ = snapshot.Add(tenantId);
-                            Start(tenantId, onTenantStarted, active, ct);
+                            Start(tenantId, onTenantStarted, active, startGate, ct);
                         }
 
 
@@ -135,7 +143,7 @@ public sealed class MultiTenantRunner
                         await foreach (var change in _tenantDirectory.WatchAsync(ct).WithCancellation(ct)
                                            .ConfigureAwait(false))
                         {
-                            await ApplyChangeAsync(change, onTenantStarted, onTenantStopped, active, ct)
+                            await ApplyChangeAsync(change, onTenantStarted, onTenantStopped, active, startGate, ct)
                                 .ConfigureAwait(false);
                         }
                     }
@@ -194,12 +202,13 @@ public sealed class MultiTenantRunner
         Func<TenantId, CancellationToken, Task> onTenantStarted,
         Func<TenantId, CancellationToken, Task> onTenantStopped,
         ConcurrentDictionary<TenantId, TenantRun> active,
+        SemaphoreSlim startGate,
         CancellationToken ct
     )
     {
         if (change.Kind == TenantLifecycleChangeKind.Added)
         {
-            Start(change.TenantId, onTenantStarted, active, ct);
+            Start(change.TenantId, onTenantStarted, active, startGate, ct);
         }
         else if (change.Kind == TenantLifecycleChangeKind.Removed)
         {
@@ -228,6 +237,7 @@ public sealed class MultiTenantRunner
         TenantId tenantId,
         Func<TenantId, CancellationToken, Task> onTenantStarted,
         ConcurrentDictionary<TenantId, TenantRun> active,
+        SemaphoreSlim startGate,
         CancellationToken ct
     )
     {
@@ -242,7 +252,7 @@ public sealed class MultiTenantRunner
 
         var cts = new CancellationTokenSource();
         var registration = ct.Register(() => Cancel(cts));
-        var task = Task.Run(() => RunTenantAsync(tenantId, onTenantStarted, cts.Token), cts.Token);
+        var task = Task.Run(() => RunTenantAsync(tenantId, onTenantStarted, startGate, cts.Token), cts.Token);
 
         active[tenantId] = new TenantRun(cts, task, registration);
     }
@@ -250,17 +260,33 @@ public sealed class MultiTenantRunner
     async Task RunTenantAsync(
         TenantId tenantId,
         Func<TenantId, CancellationToken, Task> onTenantStarted,
+        SemaphoreSlim startGate,
         CancellationToken ct
     )
     {
+        var consecutiveFailures = 0;
+
         while (!ct.IsCancellationRequested)
         {
             try
             {
-                await onTenantStarted(tenantId, ct).ConfigureAwait(false);
+                await startGate.WaitAsync(ct).ConfigureAwait(false);
+                Task execution;
+
+                try
+                {
+                    execution = onTenantStarted(tenantId, ct);
+                }
+                finally
+                {
+                    _ = startGate.Release();
+                }
+
+                await execution.ConfigureAwait(false);
 
                 if (!ct.IsCancellationRequested)
                 {
+                    consecutiveFailures = 0;
                     PortiaTelemetry.RecordRunnerFault(nameof(MultiTenantRunner), RunnerFaultStage.Workload,
                         logger: _logger);
                 }
@@ -271,12 +297,14 @@ public sealed class MultiTenantRunner
             }
             catch (Exception ex)
             {
+                consecutiveFailures = Math.Min(consecutiveFailures + 1, 32);
                 PortiaTelemetry.RecordRunnerFault(nameof(MultiTenantRunner), RunnerFaultStage.Workload, ex, _logger);
             }
 
             try
             {
-                await Task.Delay(_restartInterval, _clock, ct).ConfigureAwait(false);
+                await Task.Delay(GetTenantRestartInterval(tenantId, _restartInterval, consecutiveFailures,
+                    _restartJitterSalt), _clock, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -289,6 +317,30 @@ public sealed class MultiTenantRunner
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(value, TimeSpan.Zero, parameterName);
         return value;
+    }
+
+    static TimeSpan GetTenantRestartInterval(
+        TenantId tenantId,
+        TimeSpan interval,
+        int consecutiveFailures,
+        uint jitterSalt
+    )
+    {
+        var hash = 2166136261u ^ jitterSalt;
+
+        foreach (var character in tenantId.Value)
+            hash = unchecked((hash ^ character) * 16777619u);
+
+        var scale = 1L << Math.Min(Math.Max(consecutiveFailures - 1, 0), 30);
+        var maximumTicks = Math.Max(interval.Ticks, MaximumTenantRestartInterval.Ticks);
+        var scaledTicks = interval.Ticks > maximumTicks / scale
+            ? maximumTicks
+            : interval.Ticks * scale;
+        var spreadTicks = Math.Min(scaledTicks / 2, maximumTicks - scaledTicks);
+        var additionalTicks = (long)(spreadTicks * (hash / (double)uint.MaxValue));
+        var restartTicks = scaledTicks + additionalTicks;
+
+        return TimeSpan.FromTicks(restartTicks);
     }
 
     async ValueTask StopAsync(

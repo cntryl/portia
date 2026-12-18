@@ -36,6 +36,33 @@ work with queued demand can add one slot per second after a two-second cooldown.
 still apply. Cancellation, handler failures, unknown commits and generic timeouts cannot
 independently trigger reductions.
 
+A provider-declared connection-pool size caps its matching local dependency budget, including
+recovery and fleet-hint alignment. Cassie's `MaxPoolSize` therefore bounds concurrent projection
+passes on each worker. Applications must still budget the aggregate connections across replicas
+against the shared server's capacity; fleet hints are advisory and do not reserve a global quota.
+
+Fitz operational block notifications share the worker's operations budget. A worker's startup
+concurrency ceiling also caps how many notification targets it starts, up to the dispatcher's
+32-target maximum. The dispatcher pages through its target index according to available callback slots.
+Each read holds an admission permit and retries from the same cursor after a failure. Active callbacks
+hold a permit until their leased delivery settles.
+
+Application-owned dependencies can declare their own local ceiling and provider-specific pressure
+signal. Add the same name to `WorkloadOptions.Dependencies` and register the limit with the host:
+
+```csharp
+services.AddSingleton(new WorkerDependencyCapacity(
+    "catalog.pool",
+    maximumConcurrency: 2,
+    isCapacityFailure: error => error is CatalogPoolFullException,
+    duringHandling: true));
+```
+
+The ceiling applies to each worker, and pressure halves only the matching dependency's budget.
+`duringHandling` enables the signal for exceptions reported while a handler is running. Classify
+only explicit pool-full or capacity refusals; ordinary business errors should not reduce admission.
+The aggregate resource budget still needs to account for every replica.
+
 At critical memory pressure, the worker stops admitting new passes and lets held permits drain.
 Admission restarts with a single permit after headroom recovers. Worker status reports the current
 target and pause reason. A permit covers the work through scope cleanup.

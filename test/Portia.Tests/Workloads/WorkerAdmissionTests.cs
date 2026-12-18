@@ -45,6 +45,186 @@ public sealed class WorkerAdmissionTests
         Assert.Equal(2, budget.Maximum);
     }
 
+    /// <summary>A small Cassie pool bounds concurrent projection passes before it starts refusing work.</summary>
+    [Fact]
+    public async Task ShouldBoundProjectionAdmissionGivenSmallCassiePool()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var classifier = new CapacityClassifier(static (_, _) => WorkerAdmission.Projections,
+            PoolSize: 1, Dependency: WorkerAdmission.Projections);
+        var gate = new WorkerAdmission(8, clock, [classifier]);
+        var ct = TestContext.Current.CancellationToken;
+        var first = await gate.EnterAsync([WorkerAdmission.Projections], false, ct);
+
+        // Act
+        var second = gate.EnterAsync([WorkerAdmission.Projections], false, ct);
+        var secondAdmittedBeforeRelease = second.IsCompleted;
+        first.Dispose();
+        using var next = await second.WaitAsync(TimeSpan.FromSeconds(2), ct);
+        var budget = gate.Observe([WorkerAdmission.Projections]).Single();
+
+        // Assert
+        Assert.False(secondAdmittedBeforeRelease);
+        Assert.Equal(1, budget.Target);
+    }
+
+    /// <summary>Provider capacity feedback cannot recover above the Cassie connection pool limit.</summary>
+    [Fact]
+    public async Task ShouldKeepProjectionRecoveryWithinCassiePoolGivenQueuedDemand()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var classifier = new CapacityClassifier(static (_, _) => WorkerAdmission.Projections,
+            PoolSize: 2, Dependency: WorkerAdmission.Projections);
+        var gate = new WorkerAdmission(8, clock, [classifier]);
+        var ct = TestContext.Current.CancellationToken;
+        var active = await Task.WhenAll(Enumerable.Range(0, 2)
+            .Select(_ => gate.EnterAsync([WorkerAdmission.Projections], false, ct)));
+        var queued = Enumerable.Range(0, 3)
+            .Select(_ => gate.EnterAsync([WorkerAdmission.Projections], false, ct)).ToArray();
+
+        // Act
+        active[0].Pressure(WorkerAdmission.Projections);
+        active[0].Dispose();
+        active[1].Dispose();
+        var next = await queued[0].WaitAsync(TimeSpan.FromSeconds(2), ct);
+        clock.Advance(TimeSpan.FromSeconds(3));
+        next.Succeed();
+        var target = gate.Observe([WorkerAdmission.Projections]).Single().Target;
+        next.Dispose();
+
+        foreach (var task in queued.Skip(1))
+        {
+            using var permit = await task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+        }
+
+
+        // Assert
+        Assert.Equal(2, target);
+    }
+
+    /// <summary>A larger peer target cannot raise a projection budget above the local Cassie pool.</summary>
+    [Fact]
+    public void ShouldKeepProjectionPoolLimitGivenLargerFleetHint()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var classifier = new CapacityClassifier(static (_, _) => WorkerAdmission.Projections,
+            PoolSize: 1, Dependency: WorkerAdmission.Projections);
+        var gate = new WorkerAdmission(8, clock, [classifier]);
+        gate.Register([WorkerAdmission.Projections]);
+        var peers = new Dictionary<string, PeerTarget>
+        {
+            [WorkerAdmission.Projections] = new(8, clock.GetUtcNow())
+        };
+
+        // Act
+        gate.Align(peers, joining: true);
+        var target = gate.Observe([WorkerAdmission.Projections]).Single().Target;
+
+        // Assert
+        Assert.Equal(1, target);
+    }
+
+    /// <summary>An application-owned pool caps its matching dependency budget.</summary>
+    [Fact]
+    public void ShouldBoundApplicationDependencyGivenSmallPool()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddSingleton(new PortiaWorkerOptions { MaxConcurrentPasses = 8 });
+        _ = services.AddSingleton(new WorkerDependencyCapacity("catalog.pool", 2));
+        using var provider = services.BuildServiceProvider();
+
+        // Act
+        var gate = WorkerAdmission.Create(provider);
+        var budget = gate.Observe(["catalog.pool"]).Single();
+
+        // Assert
+        Assert.Equal(2, budget.Target);
+        Assert.Equal("dependency_capacity", budget.Reason);
+    }
+
+    /// <summary>Fleet hints cannot raise an application dependency above its local pool.</summary>
+    [Fact]
+    public void ShouldKeepApplicationDependencyLimitGivenLargerFleetHint()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var services = new ServiceCollection();
+        _ = services.AddSingleton(new PortiaWorkerOptions { MaxConcurrentPasses = 8 });
+        _ = services.AddSingleton(new WorkerDependencyCapacity("catalog.pool", 2));
+        _ = services.AddSingleton<TimeProvider>(clock);
+        using var provider = services.BuildServiceProvider();
+        var gate = WorkerAdmission.Create(provider);
+        var peers = new Dictionary<string, PeerTarget>
+        {
+            ["catalog.pool"] = new(8, clock.GetUtcNow())
+        };
+
+        // Act
+        gate.Align(peers, joining: true);
+        var budget = gate.Observe(["catalog.pool"]).Single();
+
+        // Assert
+        Assert.Equal(2, budget.Target);
+    }
+
+    /// <summary>An application-owned pool signal reduces only its named dependency.</summary>
+    [Fact]
+    public async Task ShouldReduceApplicationDependencyGivenPoolExhaustion()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddSingleton(new PortiaWorkerOptions { MaxConcurrentPasses = 8 });
+        _ = services.AddSingleton(new WorkerDependencyCapacity("catalog.pool", 4,
+            static error => error is CatalogPoolFullException, duringHandling: true));
+        using var provider = services.BuildServiceProvider();
+        var gate = WorkerAdmission.Create(provider);
+        var ct = TestContext.Current.CancellationToken;
+        var checkpoint = new CheckpointIdentity("catalog", EventStreamPattern.ForPattern("test", "catalog"));
+        var failure = new ProcessorFailureException(checkpoint, ProjectionCheckpoint.Start,
+            ProcessorFailureStage.Handling, innerException: new CatalogPoolFullException());
+        using var permit = await gate.EnterAsync(["catalog.pool"], false, ct);
+        _ = gate.Observe(["unrelated.pool"]);
+
+        // Act
+        permit.Fail(failure);
+        var target = gate.Observe(["catalog.pool"]).Single().Target;
+
+        // Assert
+        Assert.Equal(2, target);
+        Assert.Equal(4, gate.Observe(["unrelated.pool"]).Single().Target);
+    }
+
+    /// <summary>An unrelated provider classifier does not mask an application dependency refusal.</summary>
+    [Fact]
+    public async Task ShouldApplyApplicationCapacityGivenUnmatchedProviderClassification()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddSingleton(new PortiaWorkerOptions { MaxConcurrentPasses = 8 });
+        _ = services.AddSingleton(new WorkerDependencyCapacity("catalog.pool", 4,
+            static error => error is IOException, duringHandling: true));
+        _ = services.AddSingleton(new CapacityClassifier(static (error, _) =>
+            error is IOException ? "other.pool" : null, DuringHandling: true));
+        using var provider = services.BuildServiceProvider();
+        var gate = WorkerAdmission.Create(provider);
+        var ct = TestContext.Current.CancellationToken;
+        var checkpoint = new CheckpointIdentity("catalog", EventStreamPattern.ForPattern("test", "catalog"));
+        var failure = new ProcessorFailureException(checkpoint, ProjectionCheckpoint.Start,
+            ProcessorFailureStage.Handling, innerException: new IOException());
+        using var permit = await gate.EnterAsync(["catalog.pool"], false, ct);
+
+        // Act
+        permit.Fail(failure);
+        var target = gate.Observe(["catalog.pool"]).Single().Target;
+
+        // Assert
+        Assert.Equal(2, target);
+    }
+
     /// <summary>Current container usage is visible between garbage collections.</summary>
     [Fact]
     public void ShouldReportMemoryPressureGivenLowContainerHeadroom()
@@ -363,4 +543,6 @@ public sealed class WorkerAdmissionTests
         // Assert
         Assert.Equal(4, gate.Targets()["events"]);
     }
+
+    sealed class CatalogPoolFullException : Exception;
 }
