@@ -6,6 +6,11 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+- Update the AWS SDK packages, JsonSchema.Net, and Model Context Protocol. Keep the Roslyn
+  compiler, workspaces, and features on their matching release while updating the analyzer rules.
+- Update OpenTelemetry across the framework tests and Accounts sample, including the sample's
+  Collector image.
+
 ## 0.24.8
 
 - Adapt workload admission to host CPU and memory pressure. Processor status now reports admission,
