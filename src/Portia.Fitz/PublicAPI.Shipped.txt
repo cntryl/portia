@@ -178,3 +178,4 @@ Cntryl.Portia.FleetRunOptions.TakeoverGraceIntervals.get -> int
 Cntryl.Portia.FleetRunOptions.TakeoverGraceIntervals.init -> void
 Cntryl.Portia.FleetRunOptions.MaxVoluntaryReleasesPerReconciliation.get -> int
 Cntryl.Portia.FleetRunOptions.MaxVoluntaryReleasesPerReconciliation.init -> void
+Cntryl.Portia.PortiaFitzBuilder.UseScheduleQueueDependency(string! dependency) -> Cntryl.Portia.PortiaFitzBuilder!

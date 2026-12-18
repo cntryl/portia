@@ -947,3 +947,7 @@ Cntryl.Portia.ProcessorWorkerAdmissionStatus.InFlight.get -> int
 Cntryl.Portia.ProcessorWorkerAdmissionStatus.Queued.get -> int
 Cntryl.Portia.ProcessorWorkerAdmissionStatus.AdjustedAt.get -> System.DateTimeOffset
 Cntryl.Portia.ProcessorWorkerAdmissionStatus.Reason.get -> string!
+Cntryl.Portia.ProcessorExecutionStatus.HoldsPermit.get -> bool
+Cntryl.Portia.ProcessorExecutionStatus.HoldsPermit.init -> void
+Cntryl.Portia.ProcessorExecutionStatus.LastProgressAt.get -> System.DateTimeOffset?
+Cntryl.Portia.ProcessorExecutionStatus.LastProgressAt.init -> void

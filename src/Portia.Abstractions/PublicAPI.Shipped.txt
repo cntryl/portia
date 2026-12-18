@@ -1422,3 +1422,27 @@ static Cntryl.Portia.BootstrapPrerequisiteResult.Ready.get -> Cntryl.Portia.Boot
 static Cntryl.Portia.BootstrapPrerequisiteResult.Pending(string? reason = null) -> Cntryl.Portia.BootstrapPrerequisiteResult
 static Cntryl.Portia.BootstrapPrerequisiteResult.Failed(string? reason = null) -> Cntryl.Portia.BootstrapPrerequisiteResult
 Cntryl.Portia.RequestDeliveryOutcome.Skipped = 6 -> Cntryl.Portia.RequestDeliveryOutcome
+Cntryl.Portia.IScheduledRequestQueueHandoff
+Cntryl.Portia.IScheduledRequestQueueHandoff.EnqueueAsync(Cntryl.Portia.ScheduledRequestQueueDelivery! delivery, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.RequestScheduleSpec.EnqueueOnFiring.get -> bool
+Cntryl.Portia.RequestScheduleSpec.EnqueueOnFiring.init -> void
+Cntryl.Portia.ScheduledRequestQueueDelivery
+Cntryl.Portia.ScheduledRequestQueueDelivery.<Clone>$() -> Cntryl.Portia.ScheduledRequestQueueDelivery!
+Cntryl.Portia.ScheduledRequestQueueDelivery.Actor.get -> System.Security.Claims.ClaimsPrincipal!
+Cntryl.Portia.ScheduledRequestQueueDelivery.Actor.init -> void
+Cntryl.Portia.ScheduledRequestQueueDelivery.Deconstruct(out Cntryl.Portia.IRequest! Request, out string! ScheduleRoute, out Cntryl.Portia.RequestRouteValues! RouteValues, out System.Security.Claims.ClaimsPrincipal! Actor, out Cntryl.Portia.RequestMetadata! Metadata) -> void
+Cntryl.Portia.ScheduledRequestQueueDelivery.Equals(Cntryl.Portia.ScheduledRequestQueueDelivery? other) -> bool
+Cntryl.Portia.ScheduledRequestQueueDelivery.Metadata.get -> Cntryl.Portia.RequestMetadata!
+Cntryl.Portia.ScheduledRequestQueueDelivery.Metadata.init -> void
+Cntryl.Portia.ScheduledRequestQueueDelivery.Request.get -> Cntryl.Portia.IRequest!
+Cntryl.Portia.ScheduledRequestQueueDelivery.Request.init -> void
+Cntryl.Portia.ScheduledRequestQueueDelivery.RouteValues.get -> Cntryl.Portia.RequestRouteValues!
+Cntryl.Portia.ScheduledRequestQueueDelivery.RouteValues.init -> void
+Cntryl.Portia.ScheduledRequestQueueDelivery.ScheduleRoute.get -> string!
+Cntryl.Portia.ScheduledRequestQueueDelivery.ScheduleRoute.init -> void
+Cntryl.Portia.ScheduledRequestQueueDelivery.ScheduledRequestQueueDelivery(Cntryl.Portia.IRequest! Request, string! ScheduleRoute, Cntryl.Portia.RequestRouteValues! RouteValues, System.Security.Claims.ClaimsPrincipal! Actor, Cntryl.Portia.RequestMetadata! Metadata) -> void
+override Cntryl.Portia.ScheduledRequestQueueDelivery.Equals(object? obj) -> bool
+override Cntryl.Portia.ScheduledRequestQueueDelivery.GetHashCode() -> int
+override Cntryl.Portia.ScheduledRequestQueueDelivery.ToString() -> string!
+static Cntryl.Portia.ScheduledRequestQueueDelivery.operator !=(Cntryl.Portia.ScheduledRequestQueueDelivery? left, Cntryl.Portia.ScheduledRequestQueueDelivery? right) -> bool
+static Cntryl.Portia.ScheduledRequestQueueDelivery.operator ==(Cntryl.Portia.ScheduledRequestQueueDelivery? left, Cntryl.Portia.ScheduledRequestQueueDelivery? right) -> bool
