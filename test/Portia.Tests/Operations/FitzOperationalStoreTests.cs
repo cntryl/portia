@@ -6,6 +6,92 @@ public sealed class FitzOperationalStoreTests
     static readonly OperationalTarget Target = new("reactor", "stream://tenant/orders/*",
         OperationalScope.ForTenant(new TenantId("tenant")));
 
+    /// <summary>Once a worker has acquired a journal, starting a batch reads only its current head.</summary>
+    [Fact]
+    public async Task ShouldStartAttemptWithoutRereadingHistoryGivenAnUnchangedJournal()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var journal = new FitzOperationalStore(client, "kv://test/state/progress");
+        var clock = new ManualTestClock();
+        var previousOwner = Guid.NewGuid();
+        var now = clock.GetUtcNow();
+        var settings = new OperationalProcessingSettings(1, 1, 1, 1, 1);
+        var topology = new EmptyApplicationTopology();
+        var attempts = Enumerable.Range(0, 96).Select(_ =>
+            new OperationalAttempt(Guid.NewGuid(), previousOwner, now, now, OperationalAttemptOutcomes.Committed,
+                null, "next", [], [], "test", topology.Describe())).ToArray();
+        var prior = new OperationalProcessorState(Target, ProcessorKinds.Reactor, previousOwner, 1, null,
+            settings, attempts, null, [], [], [], 0, now);
+        _ = await journal.CompareExchangeAsync(prior, 0, Guid.Empty, ct);
+        var session = new OperationalSession(journal, new OperationalOptions(), topology, clock);
+        await session.AcquireAsync(Target, ProcessorKinds.Reactor, settings, ProjectionCheckpoint.Start, ct);
+        var events = new InMemoryEventStore();
+        var stream = new EventStreamAddress("tenant", "orders", "one");
+        await events.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueChanged(1), Uuid.CreateVersion4(), 1)], ct);
+        var records = await events.ReadAsync(EventStreamPattern.ForPattern("tenant", "orders"), EventCursor.Start, ct)
+            .ToArrayAsync(ct);
+        var reads = 0;
+        client.OnGet = () =>
+        {
+            reads++;
+            return null;
+        };
+
+        // Act
+        var attempt = await session.BeginAsync(records, ProjectionCheckpoint.Start, ct);
+        var batchReads = reads;
+        var committed = await journal.ReadAsync(Target, ct);
+
+        // Assert
+        Assert.Equal(attempts.Select(item => item.Id).Append(attempt), committed!.Attempts.Select(item => item.Id));
+        Assert.Equal(OperationalAttemptOutcomes.Running, committed.Attempts[^1].Outcome);
+        Assert.InRange(batchReads, 1, 3);
+    }
+
+    /// <summary>A known journal revision cannot authorize a completion after ownership changes.</summary>
+    [Fact]
+    public async Task ShouldFenceKnownRevisionGivenReplacementOwner()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var journal = new FitzOperationalStore(client, "kv://test/state/progress");
+        var topology = new EmptyApplicationTopology();
+        var clock = new ManualTestClock();
+        var session = new OperationalSession(journal, new OperationalOptions(), topology, clock);
+        var settings = new OperationalProcessingSettings(1, 1, 1, 1, 1);
+        await session.AcquireAsync(Target, ProcessorKinds.Reactor, settings, ProjectionCheckpoint.Start, ct);
+        var events = new InMemoryEventStore();
+        var stream = new EventStreamAddress("tenant", "orders", "one");
+        await events.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueChanged(1), Uuid.CreateVersion4(), 1)], ct);
+        var records = await events.ReadAsync(EventStreamPattern.ForPattern("tenant", "orders"), EventCursor.Start, ct)
+            .ToArrayAsync(ct);
+        var started = await session.BeginAsync(records, ProjectionCheckpoint.Start, ct);
+        var known = session.State;
+        var next = Assert.Single(known.Attempts).NextCheckpoint;
+        var stale = known with
+        {
+            Revision = known.Revision + 1,
+            Checkpoint = next,
+            Attempts = [known.Attempts[0] with { Outcome = OperationalAttemptOutcomes.Committed }]
+        };
+        var successor = new OperationalSession(new FitzOperationalStore(client, "kv://test/state/progress"),
+            new OperationalOptions(), topology, clock);
+        await successor.AcquireAsync(Target, ProcessorKinds.Reactor, settings, ProjectionCheckpoint.Start, ct);
+
+        // Act
+        var accepted = await ((IOwnedOperationalStore)journal).CommitOwnedAsync(stale, known, started, null, next, ct);
+
+        // Assert
+        Assert.False(accepted);
+        Assert.Equal(ProjectionCheckpoint.Start, await journal.LoadAsync(Target.Identity, ct));
+        var committed = await journal.ReadAsync(Target, ct);
+        Assert.Equal(successor.State.OwnerSession, committed?.OwnerSession);
+        Assert.Equal(OperationalAttemptOutcomes.Interrupted, Assert.Single(committed!.Attempts).Outcome);
+    }
+
     /// <summary>Provider timeouts during the transactional reread use the same retry contract as batch reads.</summary>
     [Fact]
     public async Task ShouldClassifyProviderTimeoutGivenFactSnapshotRead()

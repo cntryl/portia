@@ -23,4 +23,17 @@ public sealed class PortiaWorkerOptions
     }
 
     internal bool HasExplicitMaxConcurrentPasses => _configured;
+
+    /// <summary>Gets or sets how long an active operation can show no progress before status flags it.</summary>
+    public TimeSpan StallThreshold
+    {
+        get => _stallThreshold;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(value, TimeSpan.Zero);
+            _stallThreshold = value;
+        }
+    }
+
+    TimeSpan _stallThreshold = TimeSpan.FromSeconds(30);
 }

@@ -11,10 +11,12 @@ sealed class ProcessorRuntimeStatusRegistry
         int attemptLimit,
         TimeProvider clock,
         CancellationToken ownership,
-        bool bootstrap = false
+        bool bootstrap = false,
+        TimeSpan? stallThreshold = null
     )
     {
-        var observed = new ProcessorRuntimeStatus(attemptLimit, clock, ownership, bootstrap);
+        var observed = new ProcessorRuntimeStatus(attemptLimit, clock, bootstrap,
+            stallThreshold ?? TimeSpan.FromSeconds(30), ownership);
         _owners[identity] = observed;
         return observed;
     }
@@ -60,7 +62,8 @@ sealed class ProcessorRuntimeStatusRegistry
     }
 }
 
-sealed class ProcessorRuntimeStatus(int attemptLimit, TimeProvider clock, CancellationToken ownership, bool isBootstrap = false)
+sealed class ProcessorRuntimeStatus(
+    int attemptLimit, TimeProvider clock, bool isBootstrap, TimeSpan stallThreshold, CancellationToken ownership)
 {
     internal bool IsBootstrap { get; } = isBootstrap;
     internal Func<ProcessorAdmissionStatus[]>? Admission { get; set; }
@@ -68,6 +71,9 @@ sealed class ProcessorRuntimeStatus(int attemptLimit, TimeProvider clock, Cancel
 
     ProcessorExecutionStatus _status = new("starting", clock.GetUtcNow(), null, null, "start", null, null, attemptLimit);
     ProcessorExecutionStatus? _journal;
+    int _permitHeld;
+
+    internal void SetPermit(bool held) => Volatile.Write(ref _permitHeld, held ? 1 : 0);
 
     internal void Set(
         string phase,
@@ -77,8 +83,25 @@ sealed class ProcessorRuntimeStatus(int attemptLimit, TimeProvider clock, Cancel
         DateTimeOffset? retryAt = null,
         int? failures = null
     )
-        => Volatile.Write(ref _status,
-            new ProcessorExecutionStatus(phase, clock.GetUtcNow(), stage, reason, next, retryAt, failures, attemptLimit));
+    {
+        var progress = Volatile.Read(ref _status).LastProgressAt;
+        Volatile.Write(ref _status,
+            new ProcessorExecutionStatus(phase, clock.GetUtcNow(), stage, reason, next, retryAt, failures, attemptLimit)
+            {
+                LastProgressAt = progress
+            });
+    }
+
+    internal void ObserveProcessing(string stage)
+    {
+        var status = Volatile.Read(ref _status);
+
+        if (status.Phase != "processing" || status.Stage != stage)
+            Set("processing", stage, next: "continue_processing");
+    }
+
+    internal void RecordProgress() => Volatile.Write(ref _status,
+        Volatile.Read(ref _status) with { LastProgressAt = clock.GetUtcNow() });
 
     internal void SetJournalWait(
         OperationalJournalWait? wait,
@@ -126,7 +149,25 @@ sealed class ProcessorRuntimeStatus(int attemptLimit, TimeProvider clock, Cancel
             return null;
         }
 
-        var status = Volatile.Read(ref _journal) ?? Volatile.Read(ref _status);
+        var live = Volatile.Read(ref _status);
+        var status = Volatile.Read(ref _journal);
+
+        if (status is null)
+        {
+            status = live;
+            var lastActivity = live.LastProgressAt > live.Since ? live.LastProgressAt : live.Since;
+
+            if (live.Phase is "processing" or "loading" or "disposing" or "finalizing" &&
+                clock.GetUtcNow() - lastActivity >= stallThreshold)
+            {
+                status = live with { Phase = "long_running", Reason = "no_recent_progress" };
+            }
+        }
+        else
+        {
+            status = status with { LastProgressAt = live.LastProgressAt };
+        }
+
         var handoff = CurrentHandoff(status.Handoff);
 
         if (handoff is { IsOverdue: true } && status.Handoff is { IsOverdue: false })
@@ -142,6 +183,6 @@ sealed class ProcessorRuntimeStatus(int attemptLimit, TimeProvider clock, Cancel
         if (Admission is not null)
             status = status with { Admission = Admission() };
 
-        return WorkerAdmission is null ? status : status with { WorkerAdmission = WorkerAdmission() };
+        return status with { WorkerAdmission = WorkerAdmission?.Invoke(), HoldsPermit = Volatile.Read(ref _permitHeld) != 0 };
     }
 }

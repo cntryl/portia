@@ -7,6 +7,36 @@ namespace Cntryl.Portia;
 /// <summary>Status endpoint availability must not gate healthy event processing.</summary>
 public sealed class ProcessorStatusHostingTests
 {
+    /// <summary>A queued processor reports its current wait even after a previous pass.</summary>
+    [Fact]
+    public async Task ShouldReportAdmissionWaitGivenPreviousProcessingPhase()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var provider = WorkloadLifecycleTestHost.Create();
+        var descriptor = new WorkloadLifecycleDescriptor(static _ => ValueTask.FromResult(default(ProjectionPassResult)));
+        var registration = new WorkloadRegistration(descriptor, "queued", WorkloadScope.Global, null);
+        var identity = new WorkloadIdentity("queued");
+        var clock = new ManualTestClock();
+        var status = new ProcessorRuntimeStatusRegistry().Start(identity, 3, clock, ownership: ct);
+        var gate = new WorkerAdmission(1, clock);
+        var pass = new WorkloadPass(provider.GetRequiredService<IServiceScopeFactory>(), gate, registration,
+            identity, null, null, status, null);
+        status.Set("processing", "pass");
+        using var held = await gate.EnterAsync([], false, ct);
+
+        // Act
+        var run = pass.RunAsync(null, false, ct);
+        var sampled = status.Observe();
+        held.Dispose();
+        var result = await run;
+
+        // Assert
+        Assert.Equal("waiting_for_admission", sampled?.Phase);
+        Assert.False(sampled?.HoldsPermit);
+        Assert.Null(result.Failure);
+    }
+
     /// <summary>Repeated registrations must agree about the external providers they call.</summary>
     [Fact]
     public void ShouldRejectConflictingDependenciesGivenDuplicateReactor()
@@ -67,6 +97,7 @@ public sealed class ProcessorStatusHostingTests
             Assert.Equal(1, item.GetProperty("in_flight").GetInt32());
         });
         var workerAdmission = json.GetProperty("execution").GetProperty("worker_admission");
+        Assert.True(json.GetProperty("execution").GetProperty("holds_permit").GetBoolean());
         Assert.Equal(64, workerAdmission.GetProperty("target").GetInt32());
         Assert.Equal(64, workerAdmission.GetProperty("maximum").GetInt32());
         Assert.Equal(1, workerAdmission.GetProperty("in_flight").GetInt32());

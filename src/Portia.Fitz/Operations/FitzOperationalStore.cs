@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace Cntryl.Portia;
@@ -7,7 +8,7 @@ namespace Cntryl.Portia;
 /// a short synchronous resource transaction; no application handler runs in these transactions.
 /// </summary>
 public sealed partial class FitzOperationalStore : IOperationalStore, IOperationalReactionCheckpointStore,
-    IOperationalNotificationHealthStore
+    IOperationalNotificationHealthStore, IOwnedOperationalStore
 {
     readonly IKvClient _client;
     readonly string _route;
@@ -15,6 +16,7 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
     readonly HashSet<OperationalScope> _notificationScopes;
     readonly FitzOperationalFrames _frames;
     readonly FitzOperationalIndexWriteGate _indexWrites = new();
+    readonly ConditionalWeakTable<OperationalProcessorState, IReadOnlyList<FactReference>> _references = [];
 
     /// <summary>Creates a journal using the application-configured checkpoint base route.</summary>
     public FitzOperationalStore(IKvClient client, string checkpointBaseRoute)
@@ -46,6 +48,26 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
         var request = StateRequest(target);
         var result = await ReadRootAsync(request, ct).ConfigureAwait(false);
         return await ReadListedStateAsync(result, target, request, ct).ConfigureAwait(false);
+    }
+
+    async ValueTask<OperationalProcessorState?> IOwnedOperationalStore.ReadCurrentAsync(
+        OperationalTarget target,
+        OperationalProcessorState? known,
+        CancellationToken ct
+    )
+    {
+        var request = StateRequest(target);
+        var result = await ReadRootAsync(request, ct).ConfigureAwait(false);
+
+        if (known is not null && result is KvFound found)
+        {
+            var header = FitzOperationalFacts.ReadHead(found.Value);
+
+            if (TryReuseJournal(DecodeState(header, target), header.FactCount, known) is not null)
+                return known;
+        }
+
+        return await ReadListedStateAsync(result, target, request, ct, remember: true).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -96,11 +118,27 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
     }
 
     /// <inheritdoc />
-    public async ValueTask<bool> CompareExchangeAsync(
+    public ValueTask<bool> CompareExchangeAsync(
         OperationalProcessorState replacement,
         long expectedRevision,
         Guid expectedOwner,
         CancellationToken ct = default
+    ) => CompareExchangeCoreAsync(replacement, expectedRevision, expectedOwner, null, false, ct);
+
+    ValueTask<bool> IOwnedOperationalStore.CompareExchangeOwnedAsync(
+        OperationalProcessorState replacement,
+        OperationalProcessorState? expected,
+        CancellationToken ct
+    ) => CompareExchangeCoreAsync(replacement, expected?.Revision ?? 0, expected?.OwnerSession ?? Guid.Empty,
+        expected, true, ct);
+
+    async ValueTask<bool> CompareExchangeCoreAsync(
+        OperationalProcessorState replacement,
+        long expectedRevision,
+        Guid expectedOwner,
+        OperationalProcessorState? known,
+        bool remember,
+        CancellationToken ct
     )
     {
         ArgumentNullException.ThrowIfNull(replacement);
@@ -112,20 +150,26 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
         if (expectedRevision == 0)
             await AddIndexAsync(replacement.Target, ct).ConfigureAwait(false);
 
-        return await WriteAsync(WorkloadRoute(identity), identity, async (tx, frameSize) =>
+        IReadOnlyList<FactReference>? references = null;
+        var exchanged = await WriteAsync(WorkloadRoute(identity), identity, async (tx, frameSize) =>
         {
             var key = Key(replacement.Target);
             var facts = new FitzOperationalFacts(tx, key, frameSize);
-            var stored = await ReadJournalAsync(tx, facts, key, replacement.Target, ct).ConfigureAwait(false);
+            var stored = await ReadJournalAsync(tx, facts, key, replacement.Target, ct, known).ConfigureAwait(false);
             var actual = stored.State;
 
             if (!Matches(actual, expectedRevision, expectedOwner))
                 return false;
 
             await PutBlockTransitionAsync(tx, actual, replacement, ct).ConfigureAwait(false);
-            await WriteJournalAsync(facts, stored, replacement, ct).ConfigureAwait(false);
+            references = await WriteJournalAsync(facts, stored, replacement, ct).ConfigureAwait(false);
             return true;
         }, ct).ConfigureAwait(false);
+
+        if (remember && exchanged)
+            _references.TryAdd(replacement, references!);
+
+        return exchanged;
     }
 
     /// <inheritdoc />
@@ -147,7 +191,7 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
             "Operational reactor progress must commit through its owning worker and completion receipt."));
 
     /// <inheritdoc />
-    public async ValueTask<bool> CommitAsync(
+    public ValueTask<bool> CommitAsync(
         OperationalProcessorState replacement,
         long expectedRevision,
         Guid ownerSession,
@@ -155,16 +199,39 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
         string? expectedCheckpoint,
         string? nextCheckpoint,
         CancellationToken ct = default
+    ) => CommitCoreAsync(replacement, expectedRevision, ownerSession, attemptId, expectedCheckpoint, nextCheckpoint,
+        null, ct);
+
+    ValueTask<bool> IOwnedOperationalStore.CommitOwnedAsync(
+        OperationalProcessorState replacement,
+        OperationalProcessorState expected,
+        Guid attemptId,
+        string? expectedCheckpoint,
+        string? nextCheckpoint,
+        CancellationToken ct
+    ) => CommitCoreAsync(replacement, expected.Revision, expected.OwnerSession, attemptId, expectedCheckpoint,
+        nextCheckpoint, expected, ct);
+
+    async ValueTask<bool> CommitCoreAsync(
+        OperationalProcessorState replacement,
+        long expectedRevision,
+        Guid ownerSession,
+        Guid attemptId,
+        string? expectedCheckpoint,
+        string? nextCheckpoint,
+        OperationalProcessorState? known,
+        CancellationToken ct
     )
     {
         ArgumentNullException.ThrowIfNull(replacement);
         ValidateRevision(replacement, expectedRevision);
         var identity = replacement.Target.Identity;
-        return await WriteAsync(WorkloadRoute(identity), identity, async (tx, frameSize) =>
+        IReadOnlyList<FactReference>? references = null;
+        var committed = await WriteAsync(WorkloadRoute(identity), identity, async (tx, frameSize) =>
         {
             var key = Key(replacement.Target);
             var facts = new FitzOperationalFacts(tx, key, frameSize);
-            var journal = await ReadJournalAsync(tx, facts, key, replacement.Target, ct).ConfigureAwait(false);
+            var journal = await ReadJournalAsync(tx, facts, key, replacement.Target, ct, known).ConfigureAwait(false);
             var actual = journal.State;
 
             if (!Matches(actual, expectedRevision, ownerSession)
@@ -203,9 +270,14 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
                     nextCheckpoint is null ? EventCursor.Start : new EventCursor(nextCheckpoint)), ct)
                 .ConfigureAwait(false);
             await PutBlockTransitionAsync(tx, actual, replacement, ct).ConfigureAwait(false);
-            await WriteJournalAsync(facts, journal, replacement, ct).ConfigureAwait(false);
+            references = await WriteJournalAsync(facts, journal, replacement, ct).ConfigureAwait(false);
             return true;
         }, ct).ConfigureAwait(false);
+
+        if (known is not null && committed)
+            _references.TryAdd(replacement, references!);
+
+        return committed;
     }
 
     static void ValidateRevision(OperationalProcessorState replacement, long expectedRevision)

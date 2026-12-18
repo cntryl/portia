@@ -19,6 +19,9 @@ public sealed record ProjectionRunOptions
     public int MaxEventsPerPass { get; init; } = 4_096;
 
     internal ProjectionVersionOwner? VersionOwner { get; init; }
+    internal Func<bool>? ShouldYield { get; init; }
+    internal Action<string>? ObserveStage { get; init; }
+    internal Action? RecordProgress { get; init; }
 
     // A bounded fixture can still complete version activation on an empty source after spending its event budget.
     internal bool CheckIdle { get; init; }

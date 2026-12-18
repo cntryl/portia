@@ -3,6 +3,28 @@ namespace Cntryl.Portia;
 /// <summary>Worker admission reserves each required dependency together.</summary>
 public sealed class WorkerAdmissionTests
 {
+    /// <summary>Near exhaustion stops new admission until current memory headroom recovers.</summary>
+    [Fact]
+    public async Task ShouldPauseAdmissionGivenCriticalMemoryPressure()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var gate = new WorkerAdmission(2, clock);
+        var ct = TestContext.Current.CancellationToken;
+        var critical = new WorkerHostPressureSample(1, 16L * 1024 * 1024, 512L * 1024 * 1024, true, false);
+
+        // Act
+        gate.ObserveHostPressure(critical);
+        var waiting = gate.EnterAsync([], false, ct);
+        var admittedWhileCritical = waiting.IsCompleted;
+        clock.Advance(TimeSpan.FromSeconds(2));
+        gate.ObserveHostPressure(new WorkerHostPressureSample(1, 256L * 1024 * 1024, 512L * 1024 * 1024, false, false));
+        using var permit = await waiting.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // Assert
+        Assert.False(admittedWhileCritical);
+    }
+
     /// <summary>A small host's derived ceiling also bounds its dependency budgets.</summary>
     [Fact]
     public async Task ShouldDeriveTheWorkerCeilingGivenAConstrainedHost()

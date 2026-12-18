@@ -128,7 +128,7 @@ sealed class ReactorRunner(
 
         try
         {
-            while (await source.MoveNextAsync().ConfigureAwait(false))
+            while (await ReadNextAsync().ConfigureAwait(false))
             {
                 var record = source.Current;
                 contexts.Add(ReactionExecutionContext.FromSystemSnapshot(record, actor, _clock, effectIdentity));
@@ -138,10 +138,12 @@ sealed class ReactorRunner(
                 {
                     checkpoint = await CommitAsync().ConfigureAwait(false);
                     source.Checkpoint = checkpoint;
+                    options.RecordProgress?.Invoke();
                 }
 
 
-                if (processed >= options.MaxEventsPerPass)
+                if (processed >= options.MaxEventsPerPass ||
+                    contexts.Count == 0 && options.ShouldYield?.Invoke() == true)
                 {
                     budgetExhausted = true;
                     break;
@@ -151,6 +153,7 @@ sealed class ReactorRunner(
             if (contexts.Count != 0)
             {
                 checkpoint = await CommitAsync().ConfigureAwait(false);
+                options.RecordProgress?.Invoke();
             }
 
             source.Checkpoint = checkpoint;
@@ -182,6 +185,12 @@ sealed class ReactorRunner(
 
 
 
+        ValueTask<bool> ReadNextAsync()
+        {
+            options.ObserveStage?.Invoke("source_read");
+            return source.MoveNextAsync();
+        }
+
         async ValueTask<ProjectionCheckpoint> CommitAsync()
         {
             var started = PortiaTelemetry.StartTimestamp();
@@ -194,11 +203,13 @@ sealed class ReactorRunner(
             {
                 if (session is { } operations)
                 {
+                    options.ObserveStage?.Invoke("journal_attempt");
                     _ = await operations.BeginAsync(contexts.Select(c => c.Source).ToArray(), checkpoint, ct)
                         .ConfigureAwait(false);
                 }
 
                 stage = ProcessorFailureStage.Handling;
+                options.ObserveStage?.Invoke("handler");
                 ct.ThrowIfCancellationRequested();
                 using var observation = session?.Observe();
 
@@ -222,6 +233,7 @@ sealed class ReactorRunner(
                 }
 
                 stage = ProcessorFailureStage.Committing;
+                options.ObserveStage?.Invoke("checkpoint_commit");
                 var next = new ProjectionCheckpoint(contexts[^1].Source.NextCursor);
 
                 if (session is { } operational)

@@ -7,6 +7,29 @@ namespace Cntryl.Portia;
 /// </summary>
 public sealed class ReactorRunnerTests
 {
+    /// <summary>An admitted pass can yield to peers after one committed batch.</summary>
+    [Fact]
+    public async Task ShouldYieldAfterCommitGivenCompetingWork()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = await StoreValuesAsync(1, 2, 3);
+        var handler = new RecordingBatchReactor();
+        var checkpoints = new InMemoryProjectionCheckpointStore();
+        var reactor = TestProcessors.Reactor(handler, checkpoints, Source, "yielding");
+        var runner = new ReactorRunner(store);
+        var options = new ProjectionRunOptions { MaxBatchSize = 2, ShouldYield = static () => true };
+
+        // Act
+        var result = await runner.ExecutePassAsync(null, reactor, ProjectionCheckpoint.Start, options, ct: ct);
+
+        // Assert
+        Assert.True(result.ContinueImmediately);
+        Assert.Equal([2], handler.BatchSizes);
+        Assert.Equal(await store.CursorAfterAsync(Source, 2), result.Checkpoint.Cursor);
+        Assert.Equal(result.Checkpoint, await checkpoints.LoadAsync(new CheckpointIdentity("yielding", Source), ct));
+    }
+
     /// <summary>
     ///     Verifies that every currently readable event is dispatched and the checkpoint advances
     ///     past the last one.
