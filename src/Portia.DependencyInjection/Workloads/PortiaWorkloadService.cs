@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -227,49 +226,8 @@ sealed partial class PortiaWorkloadService(
                 (identity, ct) => RunAsync(item, identity, ct)))
             .Concat(_bootstraps.Select(item => new CoordinatedWorkload(item.Name, item.Scope,
                 (identity, ct) => RunBootstrapAsync(item, identity, ct)))).ToArray();
-        var global = declared.Where(item => item.Scope == WorkloadScope.Global).ToArray();
-        var globalIdentities = global.Select(item => new WorkloadIdentity(item.Name)).ToArray();
         var perTenant = declared.Where(item => item.Scope == WorkloadScope.PerTenant).ToArray();
-        var active = new ConcurrentDictionary<WorkloadIdentity, CoordinatedWorkload>();
-        // Snapshot segments reuse each tenant's identity array rather than flattening all workloads.
-        var activeTenants = new Dictionary<TenantId, WorkloadIdentity[]>();
-        var version = 0L;
-        (long Version, WorkloadIdentitySnapshot Items)? snapshot = null;
-        var snapshotGate = new Lock();
-
-        IReadOnlyCollection<WorkloadIdentity> Snapshot()
-        {
-            lock (snapshotGate)
-            {
-                if (snapshot is { } cached && cached.Version == version)
-                    return cached.Items;
-
-                WorkloadIdentitySnapshot built = new(globalIdentities, [.. activeTenants.Values]);
-                snapshot = (version, built);
-                return built;
-            }
-        }
-
-        void TenantStarted(TenantId tenant, WorkloadIdentity[] identities)
-        {
-            lock (snapshotGate)
-            {
-                activeTenants[tenant] = identities;
-                version++;
-            }
-        }
-
-        void TenantStopped(TenantId tenant)
-        {
-            lock (snapshotGate)
-            {
-                _ = activeTenants.Remove(tenant);
-                version++;
-            }
-        }
-
-        for (var i = 0; i < global.Length; i++)
-            active[globalIdentities[i]] = global[i];
+        var workloads = new ActiveWorkloadRegistry(declared);
 
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         var tenants = perTenant.Length == 0
@@ -282,35 +240,20 @@ sealed partial class PortiaWorkloadService(
         {
             var directory = tenantDirectory ?? throw new InvalidOperationException(
                 $"Portia workers require '{nameof(ITenantDirectory)}'. Register its application or infrastructure implementation.");
-            return new MultiTenantRunner(directory, logger: tenantLogger, timeProvider: _clock).RunAsync(
-                async (tenant, ct) =>
+            var runner = new MultiTenantRunner(directory, logger: tenantLogger, timeProvider: _clock);
+            return Task.Run(() => runner.RunMembershipAsync(
+                tenant =>
                 {
                     var identities = perTenant.Select(item => new WorkloadIdentity(item.Name, tenant)).ToArray();
-
-                    for (var i = 0; i < identities.Length; i++)
-                        active[identities[i]] = perTenant[i];
-
-                    TenantStarted(tenant, identities);
-
-                    try
-                    {
-                        await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
-                    }
-                    finally
-                    {
-                        foreach (var identity in identities)
-                            _ = active.TryRemove(identity, out _);
-
-                        TenantStopped(tenant);
-                    }
-                }, (_, _) => Task.CompletedTask, lifetime.Token);
+                    workloads.TenantStarted(tenant, identities);
+                }, workloads.TenantStopped, lifetime.Token), lifetime.Token);
         }
 
         async Task CoordinateAsync()
         {
             await _coordinator!.RunAsync(
-                Snapshot,
-                (identity, ct) => active.TryGetValue(identity, out var registration)
+                workloads.Snapshot,
+                (identity, ct) => workloads.TryResolve(identity, out var registration)
                     ? registration.Run(identity, ct)
                     : Task.CompletedTask, lifetime.Token).ConfigureAwait(false);
         }
@@ -528,8 +471,6 @@ sealed partial class PortiaWorkloadService(
         Exception? Exception,
         bool Retryable,
         BootstrapPrerequisiteResult? Prerequisite = null);
-
-    sealed record CoordinatedWorkload(string Name, WorkloadScope Scope, Func<WorkloadIdentity, CancellationToken, Task> Run);
 
     async Task RunAsync(WorkloadRegistration registration, WorkloadIdentity identity, CancellationToken ct)
     {

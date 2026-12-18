@@ -65,7 +65,7 @@ static Cntryl.Portia.WorkloadRegistration.operator !=(Cntryl.Portia.WorkloadRegi
 static Cntryl.Portia.WorkloadRegistration.operator ==(Cntryl.Portia.WorkloadRegistration? left, Cntryl.Portia.WorkloadRegistration? right) -> bool
 Cntryl.Portia.PortiaAuthorizationOptions
 Cntryl.Portia.PortiaAuthorizationOptions.AllowAnonymous<TRequest>() -> Cntryl.Portia.PortiaAuthorizationOptions!
-Cntryl.Portia.PortiaBuilder.UseSingleProcessWorkloads() -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.UseSingleProcessWorkloads(int? maximumConcurrentStarts = null) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddGeneratedRegistrations(object! identity, System.Action<Cntryl.Portia.PortiaBuilder!>! register) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddEventSourcedTenantDirectory<TStartEvent, TStopEvent>(Cntryl.Portia.EventStreamPattern! pattern, System.Func<Cntryl.Portia.DomainEvent!, Cntryl.Portia.TenantId>! getTenantId) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddExample<T>(string! name, T value, string? summary = null, Cntryl.Portia.PortiaContractUse use = Cntryl.Portia.PortiaContractUse.Both) -> Cntryl.Portia.PortiaBuilder!

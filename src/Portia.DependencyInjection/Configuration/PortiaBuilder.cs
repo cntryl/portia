@@ -516,16 +516,21 @@ public sealed partial class PortiaBuilder
     ///     workload in this process. Use it only when exactly one worker replica runs; a scaled-out
     ///     deployment registers a distributed coordinator such as Fitz's instead.
     /// </summary>
+    /// <param name="maximumConcurrentStarts">
+    ///     Maximum number of workload callbacks allowed to perform synchronous startup at once;
+    ///     defaults to processor count, capped at eight.
+    /// </param>
     /// <returns>This builder, for chaining.</returns>
     /// <remarks>Repeated calls register the coordinator once.</remarks>
-    public PortiaBuilder UseSingleProcessWorkloads()
+    public PortiaBuilder UseSingleProcessWorkloads(int? maximumConcurrentStarts = null)
     {
         if (_catalog.SingleProcessWorkloads)
         {
             return this;
         }
 
-        _ = Services.AddSingleton<IWorkloadCoordinator>(_ => new SingleProcessWorkloadCoordinator());
+        _ = Services.AddSingleton<IWorkloadCoordinator>(_ => new SingleProcessWorkloadCoordinator(
+            maximumConcurrentStarts: maximumConcurrentStarts));
         _catalog.SingleProcessWorkloads = true;
         return this;
     }

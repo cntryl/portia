@@ -481,6 +481,29 @@ public sealed class MultiTenancyTests
         Assert.Contains(new TenantId("acme"), stopped);
     }
 
+    /// <summary>The membership observer reconciles a tenant omitted by a reconnect snapshot.</summary>
+    [Fact]
+    public async Task ShouldStopMembershipGivenSnapshotOmittingTenantAfterWatchStreamOutage()
+    {
+        // Arrange
+        var directory = new OutageDuringWhichTenantWasRemovedDirectory();
+        var runner = new MultiTenantRunner(directory);
+        var acme = new TenantId("acme");
+        var started = new ConcurrentBag<TenantId>();
+        var stopped = new ConcurrentBag<TenantId>();
+        using var cancellation = new CancellationTokenSource();
+        var run = runner.RunMembershipAsync(started.Add, stopped.Add, cancellation.Token);
+
+        // Act
+        await WaitUntilAsync(() => stopped.Contains(acme));
+        cancellation.Cancel();
+        await AwaitRunAsync(run);
+
+        // Assert
+        Assert.Contains(acme, started);
+        Assert.Contains(acme, stopped);
+    }
+
     /// <summary>
     ///     Verifies that a watch stream which keeps completing cleanly (never throwing, never
     ///     blocking) — an unusual but real possibility — still gets the same one-second backoff
@@ -684,6 +707,126 @@ public sealed class MultiTenancyTests
         Assert.Equal(tenants.Length, entered);
     }
 
+    /// <summary>Membership observation tracks a large snapshot without tenant execution lifetimes.</summary>
+    [Fact]
+    public async Task ShouldObserveLargeTenantMembershipGivenSynchronousUpdates()
+    {
+        // Arrange
+        var tenants = Enumerable.Range(0, 64).Select(index => new TenantId($"tenant-{index}")).ToArray();
+        var directory = new StartTrackingTenantDirectory(tenants);
+        var runner = new MultiTenantRunner(directory);
+        var started = new ConcurrentDictionary<TenantId, int>();
+        var stopped = new ConcurrentDictionary<TenantId, int>();
+        using var cancellation = new CancellationTokenSource();
+        var run = runner.RunMembershipAsync(tenant => started.AddOrUpdate(tenant, 1, static (_, count) => count + 1),
+            tenant => stopped.AddOrUpdate(tenant, 1, static (_, count) => count + 1), cancellation.Token);
+        bool observedBeforeWatch;
+
+        // Act
+        try
+        {
+            await directory.WatchStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            observedBeforeWatch = started.Count == tenants.Length;
+            await cancellation.CancelAsync();
+            await AwaitRunAsync(run);
+        }
+        finally
+        {
+            await cancellation.CancelAsync();
+            await AwaitRunAsync(run);
+        }
+
+        // Assert
+        Assert.True(observedBeforeWatch);
+        Assert.Equal(tenants.Length, started.Count);
+        Assert.Equal(tenants.Length, stopped.Count);
+        Assert.All(started.Values, count => Assert.Equal(1, count));
+        Assert.All(stopped.Values, count => Assert.Equal(1, count));
+    }
+
+    /// <summary>Resumable changes apply once, and shutdown stops the remaining active membership.</summary>
+    [Fact]
+    public async Task ShouldApplyResumableMembershipChangesGivenDuplicateNotifications()
+    {
+        // Arrange
+        var directory = new MembershipChangeDirectory();
+        var runner = new MultiTenantRunner(directory);
+        var started = new ConcurrentDictionary<TenantId, int>();
+        var stopped = new ConcurrentDictionary<TenantId, int>();
+        using var cancellation = new CancellationTokenSource();
+        var run = runner.RunMembershipAsync(tenant => started.AddOrUpdate(tenant, 1, static (_, count) => count + 1),
+            tenant => stopped.AddOrUpdate(tenant, 1, static (_, count) => count + 1), cancellation.Token);
+
+        // Act
+        await directory.ChangesDelivered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await cancellation.CancelAsync();
+        await AwaitRunAsync(run);
+
+        // Assert
+        Assert.Equal(2, started.Count);
+        Assert.Equal(2, stopped.Count);
+        Assert.Equal(1, started[new TenantId("alpha")]);
+        Assert.Equal(1, started[new TenantId("beta")]);
+        Assert.Equal(1, stopped[new TenantId("alpha")]);
+        Assert.Equal(1, stopped[new TenantId("beta")]);
+    }
+
+    /// <summary>A synchronous cursor burst stops applying tenant changes once the host cancels.</summary>
+    [Fact]
+    public async Task ShouldStopApplyingMembershipGivenCancellationDuringSynchronousCursorBurst()
+    {
+        // Arrange
+        var directory = new MembershipChangeDirectory();
+        var runner = new MultiTenantRunner(directory);
+        var started = new List<TenantId>();
+        var stopped = new List<TenantId>();
+        using var cancellation = new CancellationTokenSource();
+
+        // Act
+        await runner.RunMembershipAsync(tenant =>
+        {
+            started.Add(tenant);
+            cancellation.Cancel();
+        }, stopped.Add, cancellation.Token);
+
+        // Assert
+        Assert.Equal([new TenantId("alpha")], started);
+        Assert.Equal(started, stopped);
+        Assert.False(directory.ChangesDelivered.Task.IsCompleted);
+    }
+
+    /// <summary>A consumed cursor event remains pending when its membership callback fails.</summary>
+    [Fact]
+    public async Task ShouldRetryMembershipUpdateGivenCallbackFailureAfterCursorProgress()
+    {
+        // Arrange
+        var directory = new MembershipChangeDirectory();
+        var runner = new MultiTenantRunner(directory,
+            new MultiTenantRunnerOptions { RestartInterval = TimeSpan.FromMilliseconds(10) });
+        var alpha = new TenantId("alpha");
+        var attempts = 0;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopped = new ConcurrentDictionary<TenantId, int>();
+        using var cancellation = new CancellationTokenSource();
+        var run = runner.RunMembershipAsync(tenant =>
+        {
+            if (tenant == alpha && Interlocked.Increment(ref attempts) == 1)
+                throw new IOException("membership update failed");
+
+            if (tenant == alpha)
+                started.TrySetResult();
+        }, tenant => stopped.AddOrUpdate(tenant, 1, static (_, count) => count + 1), cancellation.Token);
+
+        // Act
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await cancellation.CancelAsync();
+        await AwaitRunAsync(run);
+
+        // Assert
+        Assert.Equal(2, attempts);
+        Assert.Equal(1, stopped[alpha]);
+    }
+
     /// <summary>The runner uses one optional cursor and never mixes it with the legacy contract.</summary>
     [Fact]
     public async Task ShouldPreferOneResumableCursorGivenRunnerLifetime()
@@ -712,6 +855,88 @@ public sealed class MultiTenancyTests
 
         cancellation.Cancel();
         await AwaitRunAsync(run);
+    }
+
+    /// <summary>A transient cursor creation failure does not end a tenant workload runner.</summary>
+    [Fact]
+    public async Task ShouldRetryCursorCreationGivenTransientFailure()
+    {
+        // Arrange
+        var directory = new TransientCursorOpenDirectory();
+        var runner = new MultiTenantRunner(directory,
+            new MultiTenantRunnerOptions { RestartInterval = TimeSpan.FromMilliseconds(10) });
+        var started = new TaskCompletionSource<TenantId>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancellation = new CancellationTokenSource();
+        var run = runner.RunAsync((tenant, token) =>
+        {
+            _ = started.TrySetResult(tenant);
+            return WaitForCancellationAsync(token);
+        }, (_, _) => Task.CompletedTask, cancellation.Token);
+
+        // Act
+        var exception = await Record.ExceptionAsync(async () =>
+        {
+            var first = await Task.WhenAny(run, started.Task)
+                .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+            if (first == run)
+                await run;
+
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await cancellation.CancelAsync();
+            await AwaitRunAsync(run);
+        });
+
+        // Assert
+        Assert.Null(exception);
+        Assert.Equal(new TenantId("acme"), await started.Task);
+        Assert.Equal(2, directory.OpenCount);
+    }
+
+    /// <summary>A transient cursor creation failure does not end Portia's membership observer.</summary>
+    [Fact]
+    public async Task ShouldRetryMembershipCursorCreationGivenTransientFailure()
+    {
+        // Arrange
+        var interval = TimeSpan.FromMilliseconds(10);
+        var directory = new TransientCursorOpenDirectory();
+        var clock = new ManualTestClock();
+        var runner = new MultiTenantRunner(directory,
+            new MultiTenantRunnerOptions { RestartInterval = interval }, timeProvider: clock);
+        var tenant = new TenantId("acme");
+        var started = new ConcurrentBag<TenantId>();
+        var stopped = new ConcurrentBag<TenantId>();
+        var startedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancellation = new CancellationTokenSource();
+        var run = runner.RunMembershipAsync(current =>
+        {
+            started.Add(current);
+            _ = startedSignal.TrySetResult();
+        }, stopped.Add, cancellation.Token);
+        var retryDelay = TimeSpan.Zero;
+
+        // Act
+        var exception = await Record.ExceptionAsync(async () =>
+        {
+            retryDelay = await clock.WaitForDelayAsync(TestContext.Current.CancellationToken);
+            clock.Advance(retryDelay);
+            var first = await Task.WhenAny(run, startedSignal.Task)
+                .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+            if (first == run)
+                await run;
+
+            await startedSignal.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await cancellation.CancelAsync();
+            await AwaitRunAsync(run);
+        });
+
+        // Assert
+        Assert.Null(exception);
+        Assert.Contains(tenant, started);
+        Assert.Contains(tenant, stopped);
+        Assert.Equal(2, directory.OpenCount);
+        Assert.Equal(interval, retryDelay);
     }
 
     /// <summary>A removal recorded during a cursor outage is applied after the same cursor reconnects.</summary>
@@ -1330,6 +1555,86 @@ public sealed class MultiTenancyTests
             }
 
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    sealed class TransientCursorOpenDirectory : IResumableTenantDirectory
+    {
+        int _openCount;
+
+        public int OpenCount => Volatile.Read(ref _openCount);
+
+        public ValueTask<ITenantDirectoryCursor> OpenCursorAsync(CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            if (Interlocked.Increment(ref _openCount) == 1)
+                return ValueTask.FromException<ITenantDirectoryCursor>(new IOException("Transient cursor creation failure."));
+
+            return ValueTask.FromResult<ITenantDirectoryCursor>(new Cursor());
+        }
+
+        public IAsyncEnumerable<TenantId> GetActiveTenantsAsync(CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
+        public IAsyncEnumerable<TenantLifecycleChange> WatchAsync(CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
+        sealed class Cursor : ITenantDirectoryCursor
+        {
+            public async IAsyncEnumerable<TenantLifecycleChange> ReadAsync(
+                [EnumeratorCancellation] CancellationToken ct = default
+            )
+            {
+                yield return new TenantLifecycleChange(TenantLifecycleChangeKind.Added, new TenantId("acme"));
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    sealed class MembershipChangeDirectory : IResumableTenantDirectory
+    {
+        public TaskCompletionSource ChangesDelivered { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public ValueTask<ITenantDirectoryCursor> OpenCursorAsync(CancellationToken ct = default) =>
+            ValueTask.FromResult<ITenantDirectoryCursor>(new Cursor(this));
+
+        public IAsyncEnumerable<TenantId> GetActiveTenantsAsync(CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
+        public IAsyncEnumerable<TenantLifecycleChange> WatchAsync(CancellationToken ct = default) =>
+            throw new NotSupportedException();
+
+        sealed class Cursor(MembershipChangeDirectory owner) : ITenantDirectoryCursor
+        {
+            readonly TenantLifecycleChange[] _changes =
+            [
+                Added("alpha"), Added("alpha"), Added("beta"), Removed("alpha"), Removed("alpha")
+            ];
+            int _offset;
+
+            public async IAsyncEnumerable<TenantLifecycleChange> ReadAsync(
+                [EnumeratorCancellation] CancellationToken ct = default
+            )
+            {
+                while (_offset < _changes.Length)
+                    yield return _changes[_offset++];
+
+                owner.ChangesDelivered.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                yield break;
+            }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+            static TenantLifecycleChange Added(string tenant) =>
+                new(TenantLifecycleChangeKind.Added, new TenantId(tenant));
+
+            static TenantLifecycleChange Removed(string tenant) =>
+                new(TenantLifecycleChangeKind.Removed, new TenantId(tenant));
         }
     }
 
