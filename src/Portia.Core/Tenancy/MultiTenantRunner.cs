@@ -95,14 +95,12 @@ public sealed class MultiTenantRunner
         var active = new ConcurrentDictionary<TenantId, TenantRun>();
         // Keep this gate alive for callbacks that may outlast the bounded shutdown grace.
         var startGate = new SemaphoreSlim(_maximumConcurrentStarts, _maximumConcurrentStarts);
-        var resumable = _tenantDirectory as IResumableTenantDirectory;
-        ITenantDirectoryCursor? cursor = null;
+        await using var cursor = _tenantDirectory is IResumableTenantDirectory resumable
+            ? await OpenCursorWithRetryAsync(resumable, ct).ConfigureAwait(false)
+            : null;
 
         try
         {
-            if (resumable is not null)
-                cursor = await OpenCursorWithRetryAsync(resumable, ct).ConfigureAwait(false);
-
             // A transient failure from the directory's live watch stream (a network blip in a
             // real implementation) must not permanently end tenant management for the rest of
             // the process — the same resilience QueueRunner/RequestNotificationRunner already have for
@@ -189,21 +187,13 @@ public sealed class MultiTenantRunner
         }
         finally
         {
-            try
-            {
-                foreach (var (tenantId, run) in active)
-                    Cancel(run.Cancellation);
+            foreach (var (tenantId, run) in active)
+                Cancel(run.Cancellation);
 
-                using var shutdown = new CancellationTokenSource(_shutdownGrace, _clock);
+            using var shutdown = new CancellationTokenSource(_shutdownGrace, _clock);
 
-                foreach (var tenantId in active.Keys.ToArray())
-                    await StopAsync(tenantId, onTenantStopped, active, false, shutdown.Token).ConfigureAwait(false);
-            }
-            finally
-            {
-                if (cursor is not null)
-                    await cursor.DisposeAsync().ConfigureAwait(false);
-            }
+            foreach (var tenantId in active.Keys.ToArray())
+                await StopAsync(tenantId, onTenantStopped, active, false, shutdown.Token).ConfigureAwait(false);
         }
     }
 
@@ -219,14 +209,12 @@ public sealed class MultiTenantRunner
 
         var active = new HashSet<TenantId>();
         TenantLifecycleChange? pendingChange = null;
-        var resumable = _tenantDirectory as IResumableTenantDirectory;
-        ITenantDirectoryCursor? cursor = null;
+        await using var cursor = _tenantDirectory is IResumableTenantDirectory resumable
+            ? await OpenCursorWithRetryAsync(resumable, ct).ConfigureAwait(false)
+            : null;
 
         try
         {
-            if (resumable is not null)
-                cursor = await OpenCursorWithRetryAsync(resumable, ct).ConfigureAwait(false);
-
             while (!ct.IsCancellationRequested)
             {
                 try
@@ -259,14 +247,16 @@ public sealed class MultiTenantRunner
                         await foreach (var tenantId in _tenantDirectory.GetActiveTenantsAsync(ct).WithCancellation(ct)
                                            .ConfigureAwait(false))
                         {
-                            if (snapshot.Add(tenantId))
-                                Apply(new TenantLifecycleChange(TenantLifecycleChangeKind.Added, tenantId));
+                            Apply(new TenantLifecycleChange(TenantLifecycleChangeKind.Added, tenantId));
+                            _ = snapshot.Add(tenantId);
                         }
 
                         List<TenantId>? removed = null;
 
                         foreach (var tenantId in active)
                         {
+                            ct.ThrowIfCancellationRequested();
+
                             if (!snapshot.Contains(tenantId))
                                 (removed ??= []).Add(tenantId);
                         }
@@ -310,30 +300,23 @@ public sealed class MultiTenantRunner
         }
         finally
         {
-            try
+            foreach (var tenantId in active)
             {
-                foreach (var tenantId in active.ToArray())
+                try
                 {
-                    try
-                    {
-                        onTenantStopped(tenantId);
-                        _ = active.Remove(tenantId);
-                    }
-                    catch (Exception ex)
-                    {
-                        ReportCleanupFault(ex);
-                    }
+                    onTenantStopped(tenantId);
                 }
-            }
-            finally
-            {
-                if (cursor is not null)
-                    await cursor.DisposeAsync().ConfigureAwait(false);
+                catch (Exception ex)
+                {
+                    ReportCleanupFault(ex);
+                }
             }
         }
 
         void Apply(TenantLifecycleChange change)
         {
+            ct.ThrowIfCancellationRequested();
+
             if (change.Kind == TenantLifecycleChangeKind.Added)
             {
                 if (!active.Contains(change.TenantId))

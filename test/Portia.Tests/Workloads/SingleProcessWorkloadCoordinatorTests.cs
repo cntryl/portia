@@ -196,6 +196,101 @@ public sealed class SingleProcessWorkloadCoordinatorTests
         Assert.IsAssignableFrom<OperationCanceledException>(runError);
     }
 
+    /// <summary>Workloads awaiting startup admission have no execution to stop.</summary>
+    [Fact]
+    public async Task ShouldReportOnlyAdmittedWorkloadGivenShutdownWhileStartupIsBlocked()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var coordinator = new SingleProcessWorkloadCoordinator(TimeSpan.FromMinutes(1), clock,
+            maximumConcurrentStarts: 1);
+        var workloads = Enumerable.Range(0, 64).Select(index => new WorkloadIdentity($"workload-{index}")).ToArray();
+        var entered = new TaskCompletionSource<WorkloadIdentity>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        using var lifetime = new CancellationTokenSource();
+        var ct = TestContext.Current.CancellationToken;
+        var run = coordinator.RunAsync(() => workloads, (identity, _) =>
+        {
+            entered.TrySetResult(identity);
+            release.Wait(ct);
+            return Task.CompletedTask;
+        }, lifetime.Token);
+        var admitted = await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        _ = await clock.WaitForDelayAsync(ct);
+
+        // Act
+        Exception? error;
+
+        try
+        {
+            await lifetime.CancelAsync();
+            clock.Advance(await clock.WaitForDelayAsync(ct));
+            error = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(5), ct));
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        // Assert
+        var failures = Assert.IsType<AggregateException>(error).Flatten().InnerExceptions;
+        var timeout = Assert.Single(failures.OfType<WorkloadTerminationTimeoutException>());
+        Assert.Equal([admitted], timeout.Workloads);
+    }
+
+    /// <summary>Membership changes remove deferred workloads even when every startup slot is busy.</summary>
+    [Fact]
+    public async Task ShouldSkipDeferredWorkloadGivenRemovalWhileStartupIsBlocked()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var interval = TimeSpan.FromMinutes(1);
+        var coordinator = new SingleProcessWorkloadCoordinator(interval, clock, maximumConcurrentStarts: 1);
+        WorkloadIdentity[] snapshot = [new("a"), new("b"), new("c")];
+        var started = new ConcurrentQueue<WorkloadIdentity>();
+        var first = new TaskCompletionSource<WorkloadIdentity>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retained = new TaskCompletionSource<WorkloadIdentity>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        using var lifetime = new CancellationTokenSource();
+        var ct = TestContext.Current.CancellationToken;
+        var run = coordinator.RunAsync(() => Volatile.Read(ref snapshot), (identity, token) =>
+        {
+            started.Enqueue(identity);
+
+            if (first.TrySetResult(identity))
+                release.Wait(token);
+            else
+                retained.TrySetResult(identity);
+
+            return Task.Delay(Timeout.InfiniteTimeSpan, token);
+        }, lifetime.Token);
+        var admitted = await first.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        var kept = snapshot.First(identity => identity != admitted);
+        _ = await clock.WaitForDelayAsync(ct);
+
+        // Act
+        WorkloadIdentity next;
+
+        try
+        {
+            Volatile.Write(ref snapshot, [admitted, kept]);
+            clock.Advance(interval);
+            _ = await clock.WaitForDelayAsync(ct);
+            release.Set();
+            next = await retained.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+        finally
+        {
+            release.Set();
+            await lifetime.CancelAsync();
+            _ = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(5), ct));
+        }
+
+        // Assert
+        Assert.Equal(kept, next);
+        Assert.Equal([admitted, kept], started);
+    }
+
     /// <summary>
     ///     A per-tenant workload only appears once its tenant does, so ownership has to be reconciled
     ///     after start rather than captured once from the opening snapshot.

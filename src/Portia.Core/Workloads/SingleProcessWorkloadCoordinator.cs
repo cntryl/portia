@@ -64,8 +64,8 @@ public sealed class SingleProcessWorkloadCoordinator : IWorkloadCoordinator
         var owned = new Dictionary<WorkloadIdentity, OwnedWorkload>();
         IReadOnlyCollection<WorkloadIdentity>? previousSnapshot = null;
         HashSet<WorkloadIdentity> current = [];
-        // Keep the gate alive for callbacks that can outlast the bounded cleanup timeout.
-        var startGate = new SemaphoreSlim(_maximumConcurrentStarts, _maximumConcurrentStarts);
+        Queue<WorkloadIdentity> pending = new();
+        var starting = new List<Task>();
 
         try
         {
@@ -80,24 +80,43 @@ public sealed class SingleProcessWorkloadCoordinator : IWorkloadCoordinator
                 {
                     current = [.. declared];
                     previousSnapshot = declared;
+                    pending = new Queue<WorkloadIdentity>(current.Where(identity => !owned.ContainsKey(identity)));
                 }
 
                 // Cancel the entire release set before awaiting cleanup. One callback may need
                 // a sibling's cancellation signal to finish releasing their shared resources.
-                await ReleaseAsync(owned, [
+                WorkloadIdentity[] releasing = [
                     .. owned.Keys.Where(identity =>
                         !current.Contains(identity) || owned[identity].Run.IsCompleted)
-                ]).ConfigureAwait(false);
+                ];
+                await ReleaseAsync(owned, releasing).ConfigureAwait(false);
 
-                var starting = new List<Task>();
-
-                foreach (var identity in current)
+                foreach (var identity in releasing)
                 {
-                    if (owned.ContainsKey(identity))
+                    if (current.Contains(identity))
+                        pending.Enqueue(identity);
+                }
+
+                // Reconcile membership even if every startup slot is blocked in application code.
+                // Deferred workloads carry only their identities until a slot opens.
+                var reconcile = Task.Delay(_reconcileInterval, _clock, ct);
+
+                while (pending.Count > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    _ = starting.RemoveAll(static start => start.IsCompleted);
+
+                    if (starting.Count == _maximumConcurrentStarts)
                     {
+                        _ = await Task.WhenAny(starting.Append(reconcile)).ConfigureAwait(false);
+
+                        if (reconcile.IsCompleted)
+                            break;
+
                         continue;
                     }
 
+                    var identity = pending.Dequeue();
                     var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
                     try
@@ -105,19 +124,16 @@ public sealed class SingleProcessWorkloadCoordinator : IWorkloadCoordinator
                         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                         var execution = Task.Run(async () =>
                         {
-                            started.TrySetResult();
-
-                            await startGate.WaitAsync(cancellation.Token).ConfigureAwait(false);
-
                             Task workload;
 
                             try
                             {
+                                cancellation.Token.ThrowIfCancellationRequested();
                                 workload = run(identity, cancellation.Token);
                             }
                             finally
                             {
-                                _ = startGate.Release();
+                                _ = started.TrySetResult();
                             }
 
                             await workload.ConfigureAwait(false);
@@ -130,10 +146,15 @@ public sealed class SingleProcessWorkloadCoordinator : IWorkloadCoordinator
                         cancellation.Dispose();
                         throw;
                     }
+
+                    if (reconcile.IsCompleted)
+                        break;
                 }
 
-                await Task.WhenAll(starting).ConfigureAwait(false);
-                await Task.Delay(_reconcileInterval, _clock, ct).ConfigureAwait(false);
+                if (pending.Count == 0)
+                    pending.TrimExcess();
+
+                await reconcile.ConfigureAwait(false);
             }
         }
         catch (Exception failure)

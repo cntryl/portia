@@ -771,6 +771,30 @@ public sealed class MultiTenancyTests
         Assert.Equal(1, stopped[new TenantId("beta")]);
     }
 
+    /// <summary>A synchronous cursor burst stops applying tenant changes once the host cancels.</summary>
+    [Fact]
+    public async Task ShouldStopApplyingMembershipGivenCancellationDuringSynchronousCursorBurst()
+    {
+        // Arrange
+        var directory = new MembershipChangeDirectory();
+        var runner = new MultiTenantRunner(directory);
+        var started = new List<TenantId>();
+        var stopped = new List<TenantId>();
+        using var cancellation = new CancellationTokenSource();
+
+        // Act
+        await runner.RunMembershipAsync(tenant =>
+        {
+            started.Add(tenant);
+            cancellation.Cancel();
+        }, stopped.Add, cancellation.Token);
+
+        // Assert
+        Assert.Equal([new TenantId("alpha")], started);
+        Assert.Equal(started, stopped);
+        Assert.False(directory.ChangesDelivered.Task.IsCompleted);
+    }
+
     /// <summary>A consumed cursor event remains pending when its membership callback fails.</summary>
     [Fact]
     public async Task ShouldRetryMembershipUpdateGivenCallbackFailureAfterCursorProgress()

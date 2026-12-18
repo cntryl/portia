@@ -144,7 +144,8 @@ that product:
   reconciliation does not allocate one full-size membership set every second.
 - Single-process workload callbacks use bounded synchronous startup admission. Its default is
   processor count capped at eight; configure `UseSingleProcessWorkloads(maximumConcurrentStarts: ...)`
-  for a smaller or larger burst.
+  for a smaller or larger burst. Pending starts keep only their identities until a slot opens.
+  Reconciliation continues while startup slots are busy so removed workloads leave the queue.
 - Per-tenant workload snapshots share each active tenant's identity array. A membership update copies
   references to tenant arrays instead of flattening every workload identity into another large array.
 - Dispatch lookup stores registrations once and tracks active tenants once, so its additional entries
