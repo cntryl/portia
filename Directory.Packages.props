@@ -3,16 +3,18 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <ConventionsPackageVersion>1.0.6</ConventionsPackageVersion>
     <CassiePackageVersion>0.5.1</CassiePackageVersion>
+    <!-- CSharp.Features requires the same compiler and workspace release. -->
+    <RoslynPackageVersion>5.12.0</RoslynPackageVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="Cntryl.Cassie" Version="$(CassiePackageVersion)" />
     <PackageVersion Include="Cntryl.Cassie.DependencyInjection" Version="$(CassiePackageVersion)" />
-    <PackageVersion Include="JsonSchema.Net" Version="9.7.2" />
+    <PackageVersion Include="JsonSchema.Net" Version="9.7.3" />
     <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
-    <PackageVersion Include="AWSSDK.KeyManagementService" Version="4.1.1.5" />
-    <PackageVersion Include="AWSSDK.S3" Version="4.1.4.3" />
-    <PackageVersion Include="AWSSDK.SecretsManager" Version="4.1.1.6" />
-    <PackageVersion Include="AWSSDK.SimpleEmailV2" Version="4.1.2.1" />
+    <PackageVersion Include="AWSSDK.KeyManagementService" Version="4.1.100" />
+    <PackageVersion Include="AWSSDK.S3" Version="4.1.100.1" />
+    <PackageVersion Include="AWSSDK.SecretsManager" Version="4.1.100" />
+    <PackageVersion Include="AWSSDK.SimpleEmailV2" Version="4.1.101" />
     <PackageVersion Include="Azure.Storage.Blobs" Version="12.30.2" />
     <PackageVersion Include="Azure.Communication.Email" Version="1.1.0" />
     <PackageVersion Include="Google.Cloud.Storage.V1" Version="5.1.0" />
@@ -29,20 +31,20 @@
     <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
     <PackageVersion Include="Microsoft.OpenApi" Version="3.11.1" />
     <PackageVersion Include="Microsoft.OpenApi.YamlReader" Version="3.11.1" />
-    <PackageVersion Include="OpenTelemetry.Exporter.InMemory" Version="1.21.0" />
-    <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
-    <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.12.0" />
-    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
-    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.12.0" />
-    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Features" Version="5.12.0" />
+    <PackageVersion Include="OpenTelemetry.Exporter.InMemory" Version="1.22.0" />
+    <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.22.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.13.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="$(RoslynPackageVersion)" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="$(RoslynPackageVersion)" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Features" Version="$(RoslynPackageVersion)" />
     <PackageVersion Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" Version="5.6.0" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Extensions.Logging.Console" Version="11.0.1" />
     <PackageVersion Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.25.0" />
-    <PackageVersion Include="ModelContextProtocol" Version="2.4.1" />
-    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
+    <PackageVersion Include="ModelContextProtocol" Version="2.5.0" />
+    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.5.0" />
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
     <PackageVersion Include="xunit.v3.extensibility.core" Version="4.0.4" />
     <PackageVersion Include="Testcontainers" Version="4.17.0" />
