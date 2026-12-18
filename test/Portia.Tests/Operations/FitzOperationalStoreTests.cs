@@ -73,7 +73,8 @@ public sealed class FitzOperationalStoreTests
         var next = Assert.Single(known.Attempts).NextCheckpoint;
         var stale = known with
         {
-            Revision = known.Revision + 1, Checkpoint = next,
+            Revision = known.Revision + 1,
+            Checkpoint = next,
             Attempts = [known.Attempts[0] with { Outcome = OperationalAttemptOutcomes.Committed }]
         };
         var successor = new OperationalSession(new FitzOperationalStore(client, "kv://test/state/progress"),
