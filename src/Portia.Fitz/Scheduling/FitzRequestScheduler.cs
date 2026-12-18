@@ -90,6 +90,12 @@ public sealed class FitzRequestScheduler(
         CancellationToken ct
     ) where TRequest : IRequest, ISchedulable
     {
+        spec.ValidateQueueHandoff(request);
+        var registration = _catalog.Get(request.GetType());
+
+        if (spec.EnqueueOnFiring)
+            RequestScheduleSpec.RequireHandoffTransports(request, registration);
+
         if (!RequestActor.IsSystem(actor))
         {
             throw new ArgumentException("Scheduled requests must execute as an explicit Portia system identity.",
@@ -99,7 +105,7 @@ public sealed class FitzRequestScheduler(
         var subject = actor.FindFirst(ClaimTypes.NameIdentifier)
                       ?? throw new ArgumentException("A scheduled system identity requires a subject.", nameof(actor));
 
-        var requestName = _catalog.Get(request.GetType()).Discriminator.Name;
+        var requestName = registration.Discriminator.Name;
         using var activity = PortiaTelemetry.StartSend(requestName, "schedule", "fitz");
         var started = PortiaTelemetry.StartTimestamp();
         var outcome = "success";
@@ -108,9 +114,12 @@ public sealed class FitzRequestScheduler(
         {
             var traceContext = propagateTraceContext ? PortiaTelemetry.CaptureTraceContext() : null;
             var requestEnvelope = _serializer.Serialize(request, null, metadata, traceContext);
-            var body = JsonSerializer.SerializeToUtf8Bytes(
-                new FitzScheduledRequestEnvelope(1, subject.Value, subject.Issuer, requestEnvelope.ToArray()),
-                FitzJsonContext.Default.FitzScheduledRequestEnvelope);
+            var version = spec.EnqueueOnFiring ? FitzScheduledRequestEnvelope.QueueVersion : FitzScheduledRequestEnvelope.DirectVersion;
+            var scheduled = new FitzScheduledRequestEnvelope(version, subject.Value, subject.Issuer, requestEnvelope.ToArray())
+            {
+                QueueDeliveryMode = spec.EnqueueOnFiring ? spec.DeliveryMode : null
+            };
+            var body = JsonSerializer.SerializeToUtf8Bytes(scheduled, FitzJsonContext.Default.FitzScheduledRequestEnvelope);
             var scheduleId = await _schedule
                 .CreateAsync(route, spec.Cron, ToFitzDeliveryMode(spec.DeliveryMode), body.ToArray(), ct)
                 .ConfigureAwait(false);

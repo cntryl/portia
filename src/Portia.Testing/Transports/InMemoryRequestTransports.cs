@@ -167,6 +167,11 @@ public sealed class InMemoryRequestTransports(
     ValueTask<string> SaveSchedule(IRequest request, RequestScheduleSpec spec, ClaimsPrincipal actor, RequestMetadata metadata, string route, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(spec);
+        spec.ValidateQueueHandoff(request);
+
+        if (spec.EnqueueOnFiring)
+            RequestScheduleSpec.RequireHandoffTransports(request, _catalog.Get(request.GetType()));
+
         ArgumentNullException.ThrowIfNull(metadata);
         ArgumentNullException.ThrowIfNull(actor);
         metadata.Validate(request);

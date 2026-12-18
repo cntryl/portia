@@ -1,5 +1,4 @@
 using System.Diagnostics.Metrics;
-using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text.Json;
 
@@ -19,7 +18,7 @@ public sealed class FitzNotificationFaultTests
         // Arrange
         var request = new IdentifiedCommand(Uuid.CreateVersion4());
         var serializer = TestJson.Serializer(typeof(IdentifiedCommand));
-        var client = new TwoPayloadScheduleClient(ReadOnlyMemory<byte>.Empty);
+        var client = new TestScheduleClient();
         var scheduler = new FitzRequestScheduler(client, serializer);
 
         // Act
@@ -47,7 +46,7 @@ public sealed class FitzNotificationFaultTests
         var payload = JsonSerializer.SerializeToUtf8Bytes(
             new FitzScheduledRequestEnvelope(1, "portia:system", "Portia",
                 envelope.ToArray()), FitzJsonContext.Default.FitzScheduledRequestEnvelope);
-        var consumer = new FitzScheduledRequestConsumer(new TwoPayloadScheduleClient(payload), serializer,
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(payload, 2), serializer,
             "schedule://test/identity/command/apply",
             TestJson.Catalog(RequestTransportId.Schedule, typeof(IdentifiedCommand)),
             new AllowScheduledRequestActorValidator());
@@ -79,7 +78,7 @@ public sealed class FitzNotificationFaultTests
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         var clock = new ManualTestClock();
-        var consumer = new FitzScheduledRequestConsumer(new OnePayloadScheduleClient(payload), serializer,
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(payload), serializer,
             "schedule://test/shared/action/run",
             TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), clock);
@@ -114,7 +113,7 @@ public sealed class FitzNotificationFaultTests
         var clock = new ManualTestClock();
         var status = new ScheduleRuntimeStatusRegistry();
         const string route = "schedule://test/shared/action/run";
-        var consumer = new FitzScheduledRequestConsumer(new OnePayloadScheduleClient(ScheduledPayload(serializer)),
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(ScheduledPayload(serializer)),
             serializer, route,
             TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), clock, scheduleStatus: status);
@@ -146,7 +145,7 @@ public sealed class FitzNotificationFaultTests
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         var clock = new ManualTestClock();
-        var consumer = new FitzScheduledRequestConsumer(new OnePayloadScheduleClient(ScheduledPayload(serializer)),
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(ScheduledPayload(serializer)),
             serializer, "schedule://test/shared/action/run",
             TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), clock);
@@ -181,7 +180,7 @@ public sealed class FitzNotificationFaultTests
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         var clock = new ManualTestClock();
-        var consumer = new FitzScheduledRequestConsumer(new OnePayloadScheduleClient(ScheduledPayload(serializer)),
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(ScheduledPayload(serializer)),
             serializer, "schedule://test/shared/action/run",
             TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), clock);
@@ -220,7 +219,7 @@ public sealed class FitzNotificationFaultTests
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         var clock = new ManualTestClock();
-        var consumer = new FitzScheduledRequestConsumer(new TwoPayloadScheduleClient(ScheduledPayload(serializer)),
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(ScheduledPayload(serializer), 2),
             serializer, "schedule://test/shared/action/run",
             TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), clock);
@@ -273,7 +272,7 @@ public sealed class FitzNotificationFaultTests
         _ = services.AddSingleton(tracker);
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-        var consumer = new FitzScheduledRequestConsumer(new OnePayloadScheduleClient(payload), serializer,
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(payload), serializer,
             "schedule://test/shared/action/run",
             TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), new ManualTestClock());
@@ -298,7 +297,7 @@ public sealed class FitzNotificationFaultTests
         _ = services.AddSingleton(tracker);
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-        var consumer = new FitzScheduledRequestConsumer(new OnePayloadScheduleClient(ScheduledPayload(serializer)),
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(ScheduledPayload(serializer)),
             serializer, "schedule://test/shared/action/run",
             TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), new ManualTestClock());
@@ -326,7 +325,7 @@ public sealed class FitzNotificationFaultTests
         _ = services.AddSingleton(tracker);
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-        var consumer = new FitzScheduledRequestConsumer(new TwoPayloadScheduleClient(payload), serializer,
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(payload, 2), serializer,
             "schedule://test/shared/action/run",
             TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System);
@@ -398,7 +397,7 @@ public sealed class FitzNotificationFaultTests
                 lost.Add(((string)values[0].Value!, (string)values[1].Value!, (string)values[2].Value!));
         });
         listener.Start();
-        var consumer = new FitzScheduledRequestConsumer(new OnePayloadScheduleClient(payload), serializer,
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(payload), serializer,
             "schedule://test/shared/action/run",
             TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             new AllowScheduledRequestActorValidator());
@@ -417,88 +416,6 @@ public sealed class FitzNotificationFaultTests
         return JsonSerializer.SerializeToUtf8Bytes(
             new FitzScheduledRequestEnvelope(1, "scheduler", "portia", request.ToArray()),
             FitzJsonContext.Default.FitzScheduledRequestEnvelope);
-    }
-
-    sealed class OnePayloadScheduleClient(ReadOnlyMemory<byte> payload) : IScheduleClient
-    {
-        public Task<ScheduleSubscription> SubscribeAsync(string selector, CancellationToken ct = default) =>
-            Task.FromResult(new ScheduleSubscription(selector, Notifications(selector, ct),
-                _ => ValueTask.CompletedTask, Task.CompletedTask));
-
-        public Task<string?> CreateAsync(
-            string route,
-            string cron,
-            ScheduleDeliveryMode mode,
-            ReadOnlyMemory<byte> body,
-            CancellationToken ct = default
-        ) => throw new NotSupportedException();
-
-        public Task CancelAsync(string id, CancellationToken ct = default) => throw new NotSupportedException();
-
-        public Task CreateBatchAsync(IReadOnlyList<ScheduleEntry> entries, CancellationToken ct = default) =>
-            throw new NotSupportedException();
-
-        public Task<ScheduleListPage> ListAsync(string? continuation, ulong? limit, CancellationToken ct = default) =>
-            throw new NotSupportedException();
-
-        public Task<IReadOnlyList<ScheduleEntry>> ListBySelectorAsync(
-            string selector,
-            CancellationToken ct = default
-        ) => throw new NotSupportedException();
-
-        async IAsyncEnumerable<ScheduleNotification> Notifications(
-            string route,
-            [EnumeratorCancellation] CancellationToken ct
-        )
-        {
-            await Task.Yield();
-            ct.ThrowIfCancellationRequested();
-            yield return new ScheduleNotification(route, payload);
-        }
-    }
-
-    sealed class TwoPayloadScheduleClient(ReadOnlyMemory<byte> payload) : IScheduleClient
-    {
-        public ReadOnlyMemory<byte> CreatedBody { get; private set; }
-
-        public Task<ScheduleSubscription> SubscribeAsync(string selector, CancellationToken ct = default) =>
-            Task.FromResult(new ScheduleSubscription(selector, Notifications(selector, ct),
-                _ => ValueTask.CompletedTask, Task.CompletedTask));
-
-        public Task<string?> CreateAsync(
-            string route,
-            string cron,
-            ScheduleDeliveryMode mode,
-            ReadOnlyMemory<byte> body,
-            CancellationToken ct = default
-        )
-        {
-            CreatedBody = body;
-            return Task.FromResult<string?>(route);
-        }
-
-        public Task CancelAsync(string id, CancellationToken ct = default) => throw new NotSupportedException();
-
-        public Task CreateBatchAsync(IReadOnlyList<ScheduleEntry> entries, CancellationToken ct = default) =>
-            throw new NotSupportedException();
-
-        public Task<ScheduleListPage> ListAsync(string? continuation, ulong? limit, CancellationToken ct = default) =>
-            throw new NotSupportedException();
-
-        public Task<IReadOnlyList<ScheduleEntry>> ListBySelectorAsync(
-            string selector,
-            CancellationToken ct = default
-        ) => throw new NotSupportedException();
-
-        async IAsyncEnumerable<ScheduleNotification> Notifications(
-            string route,
-            [EnumeratorCancellation] CancellationToken ct
-        )
-        {
-            await Task.Yield();
-            yield return new ScheduleNotification(route, payload);
-            yield return new ScheduleNotification(route, payload);
-        }
     }
 
     // Deferred validator retries run concurrently with the route's read loop, so every count is guarded.

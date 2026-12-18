@@ -12,6 +12,8 @@ public sealed class FitzRequestQueuePublisher(
     IRequestSerializer serializer,
     RequestTransportCatalog? catalog = null) : IRequestQueuePublisher
 {
+    internal const string Dependency = "fitz.queue";
+
     readonly RequestTransportCatalog _catalog = catalog ?? (serializer as JsonRequestSerializer)?.Catalog
         ?? throw new ArgumentNullException(nameof(catalog));
 

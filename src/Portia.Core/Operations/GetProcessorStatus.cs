@@ -56,15 +56,15 @@ public sealed record ProcessorStatus(
     /// <summary>The latest relevant repair state or available repair action.</summary>
     public ProcessorRepairStatus? Repair { get; init; }
 
-    /// <summary>Best-effort firing counts and last successful dispatch for a schedule route.</summary>
+    /// <summary>Best-effort firing counts and last successful delivery for a schedule route, across delivery modes.</summary>
     public ProcessorScheduleStatus? Schedule { get; init; }
 }
 
 /// <summary>In-process accounting for best-effort scheduled request firings.</summary>
-/// <param name="CompletedFirings">Firings whose request handlers returned successfully.</param>
+/// <param name="CompletedFirings">Successful direct handler returns and confirmed queue handoffs. A handoff counts at queue acceptance, before execution is known.</param>
 /// <param name="SkippedFirings">Firings deliberately skipped before dispatch under worker admission pressure.</param>
-/// <param name="LostFirings">Firings whose dispatch failed and cannot be redelivered by this transport.</param>
-/// <param name="LastSuccessAt">Time of the most recent successful request handler completion.</param>
+/// <param name="LostFirings">Observed firings with failed delivery or unconfirmed queue acceptance. An unconfirmed enqueue may still execute.</param>
+/// <param name="LastSuccessAt">Time of the most recent successful direct handler return or confirmed queue acceptance.</param>
 /// <param name="ObservedAt">Time of the latest firing outcome, or null before any outcomes were observed.</param>
 public sealed record ProcessorScheduleStatus(
     long CompletedFirings,

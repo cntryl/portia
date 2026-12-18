@@ -97,6 +97,39 @@ public sealed class PortiaFitzBuilderTests
         await lifecycle.StartingAsync(TestContext.Current.CancellationToken);
     }
 
+    /// <summary>A handoff participates in fleet admission before the first schedule fires.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("application.queue")]
+    public async Task ShouldRegisterQueueBudgetGivenHostedScheduleHandoff(string? dependency)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IRequestActorValidator, TestRequestActorValidator>();
+        _ = services.AddScoped<IScheduledRequestActorValidator, AllowScheduledRequestActorValidator>();
+        _ = services.AddScoped<IScheduledRequestQueueHandoff>(_ => throw new InvalidOperationException("No firing yet."));
+        var application = services.AddPortia();
+        _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Queue, RequestTransportId.Schedule]));
+        await using var client = new FitzClient(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")));
+        _ = application.AddFitz(client, fitz =>
+        {
+            _ = fitz.AddScheduledWorkers();
+
+            if (dependency is not null)
+                _ = fitz.UseScheduleQueueDependency(dependency);
+        }).AddWorkers();
+        await using var provider = services.BuildServiceProvider();
+        var worker = provider.GetServices<IHostedService>().OfType<FitzApplicationWorkers>().Single();
+        var gate = provider.GetRequiredService<WorkerAdmission>();
+
+        // Act
+        await worker.StartingAsync(TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Contains(dependency ?? "fitz.queue", gate.Targets().Keys);
+    }
+
     /// <summary>Fitz workers do not begin consuming before grouped HTTP endpoint validation completes.</summary>
     [Fact]
     public async Task ShouldDeferFitzWorkersGivenEndpointValidationPending()
