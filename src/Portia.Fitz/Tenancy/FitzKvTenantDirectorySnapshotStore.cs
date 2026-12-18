@@ -147,18 +147,22 @@ public sealed class FitzKvTenantDirectorySnapshotStore : ITenantDirectorySnapsho
                 if (actual != expectedCursor)
                     return false;
 
-                var chunks = EncodeChunks(route, snapshot.ActiveTenants);
+                var chunkCount = 0;
+
+                foreach (var chunk in EncodeChunks(route, snapshot.ActiveTenants))
+                {
+                    await tx.PutAsync(ChunkKey(chunkCount), chunk, ct).ConfigureAwait(false);
+                    chunkCount++;
+                }
+
                 var manifestBytes = JsonSerializer.SerializeToUtf8Bytes(
-                    new FitzTenantDirectorySnapshotManifest(FormatVersion, snapshot.Cursor.Value, chunks.Count),
+                    new FitzTenantDirectorySnapshotManifest(FormatVersion, snapshot.Cursor.Value, chunkCount),
                     FitzJsonContext.Default.FitzTenantDirectorySnapshotManifest);
 
                 if (manifestBytes.Length > ValueBudget(route, ManifestKey.Length))
                     throw new InvalidOperationException("The Fitz frame cannot hold the tenant snapshot manifest.");
 
-                for (var index = 0; index < chunks.Count; index++)
-                    await tx.PutAsync(ChunkKey(index), chunks[index], ct).ConfigureAwait(false);
-
-                for (var index = chunks.Count; index < (current?.ChunkCount ?? 0); index++)
+                for (var index = chunkCount; index < (current?.ChunkCount ?? 0); index++)
                     await tx.DeleteAsync(ChunkKey(index), ct).ConfigureAwait(false);
 
                 // The roster chunks and their cursor become visible together with this manifest.
@@ -178,38 +182,35 @@ public sealed class FitzKvTenantDirectorySnapshotStore : ITenantDirectorySnapsho
     string Route(EventStreamPattern pattern) =>
         FitzKvCheckpoints.WorkloadRoute(_route, "tenant-directory", pattern.ToString());
 
-    List<byte[]> EncodeChunks(string route, IReadOnlyList<TenantId> activeTenants)
+    IEnumerable<byte[]> EncodeChunks(string route, IReadOnlyList<TenantId> activeTenants)
     {
-        var tenants = activeTenants.Select(tenant => tenant.Value).Order(StringComparer.Ordinal);
-        var chunks = new List<byte[]>();
         var current = new List<string>();
         var currentBytes = 2;
         var maximumBytes = Math.Min(PreferredChunkBytes, ChunkValueBudget(route, 0));
 
-        foreach (var tenant in tenants)
+        foreach (var tenant in activeTenants)
         {
-            var encodedBytes = JsonEncodedText.Encode(tenant).EncodedUtf8Bytes.Length + 2;
+            var encodedBytes = JsonEncodedText.Encode(tenant.Value).EncodedUtf8Bytes.Length + 2;
             var nextBytes = currentBytes + (current.Count == 0 ? 0 : 1) + encodedBytes;
 
             if (nextBytes > maximumBytes && current.Count > 0)
             {
-                chunks.Add(SerializeChunk(current));
+                var chunk = SerializeChunk(current);
                 current.Clear();
                 currentBytes = 2;
+                yield return chunk;
                 nextBytes = currentBytes + encodedBytes;
             }
 
             if (nextBytes > maximumBytes)
                 throw new InvalidOperationException("A tenant identity is too large for the configured Fitz frame.");
 
-            current.Add(tenant);
+            current.Add(tenant.Value);
             currentBytes = nextBytes;
         }
 
         if (current.Count > 0)
-            chunks.Add(SerializeChunk(current));
-
-        return chunks;
+            yield return SerializeChunk(current);
     }
 
     static byte[] SerializeChunk(List<string> tenants) =>

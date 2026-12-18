@@ -225,9 +225,11 @@ For large tenant lifecycle histories, construct `EventSourcedTenantDirectory` th
 `TenantDirectorySnapshots.Create<TStartEvent,TStopEvent>` and pass a
 `FitzKvTenantDirectorySnapshotStore` backed by a dedicated `kv://` base route. The store commits
 the active roster as bounded chunks and publishes the lifecycle cursor in a manifest in the same
-conditional KV transaction. It saves after the initial complete read pass and then after 256 further
-events. On restart the directory resumes from that cursor and catches up before it announces active
-tenants. Concurrent workers save conditionally, so a stale replay cannot replace a newer snapshot.
+conditional KV transaction. The Fitz adapter encodes and stages one chunk at a time, avoiding a
+second roster-sized buffer on the client. It saves after the initial complete read pass and then
+after 256 further events. On restart the directory resumes from that cursor and catches up before it
+announces active tenants. Concurrent workers save conditionally, so a stale replay cannot replace a
+newer snapshot.
 Without a snapshot store, the directory continues to replay from the beginning.
 
 KV projections, reactor checkpoints and tenant snapshots use buffered commits by default; event

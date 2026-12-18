@@ -1,3 +1,5 @@
+using System.Collections;
+
 namespace Cntryl.Portia;
 
 /// <summary>Checks conditional tenant snapshot persistence.</summary>
@@ -32,6 +34,33 @@ public sealed class FitzKvTenantDirectorySnapshotStoreTests
         Assert.Equal(tenants, loaded.ActiveTenants);
         Assert.True(writtenValueSizes.Count > 1);
         Assert.All(writtenValueSizes, size => Assert.InRange(size, 1, 64 * 1024));
+    }
+
+    /// <summary>The store writes a completed chunk before traversing the rest of a large roster.</summary>
+    [Fact]
+    public async Task ShouldStreamRosterChunksGivenLargeTenantSnapshot()
+    {
+        // Arrange
+        var kv = new FakeKvClient();
+        var store = new FitzKvTenantDirectorySnapshotStore(kv, "kv://global/tenants/snapshots");
+        var pattern = EventStreamPattern.ForPattern("global", "tenants", "registry");
+        var tenants = new CountingTenantList(5000);
+        var tenantsReadAtFirstPut = 0;
+        kv.BeforePut = (_, _, _) =>
+        {
+            if (tenantsReadAtFirstPut == 0)
+                tenantsReadAtFirstPut = tenants.ReadCount;
+
+            return ValueTask.CompletedTask;
+        };
+        var snapshot = new TenantDirectorySnapshot(new EventCursor("streamed-roster"), tenants);
+
+        // Act
+        var saved = await store.TrySaveAsync(pattern, null, snapshot, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.True(saved);
+        Assert.InRange(tenantsReadAtFirstPut, 1, tenants.Count - 1);
     }
 
     /// <summary>A smaller Fitz frame lowers each snapshot value while preserving the full roster.</summary>
@@ -214,5 +243,32 @@ public sealed class FitzKvTenantDirectorySnapshotStoreTests
         Assert.Equal([new TenantId("beta")], activeTenants);
         Assert.True(isolatedRoutes);
         Assert.False(savedWhileHeld);
+    }
+
+    sealed class CountingTenantList(int count) : IReadOnlyList<TenantId>
+    {
+        int _readCount;
+
+        public int Count { get; } = count;
+
+        public int ReadCount => Volatile.Read(ref _readCount);
+
+        public TenantId this[int index]
+        {
+            get
+            {
+                ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)index, (uint)Count);
+                _ = Interlocked.Increment(ref _readCount);
+                return new TenantId($"tenant-{index:D8}-abcdefghijklmnop");
+            }
+        }
+
+        public IEnumerator<TenantId> GetEnumerator()
+        {
+            for (var index = 0; index < Count; index++)
+                yield return this[index];
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 }
