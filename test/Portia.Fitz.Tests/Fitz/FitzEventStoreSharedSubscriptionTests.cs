@@ -28,6 +28,51 @@ public sealed class FitzEventStoreSharedSubscriptionTests
         Assert.Equal(["stream://tenant/*/*"], client.Patterns);
     }
 
+    /// <summary>Disposed patterns do not accumulate behind a still-active realm subscription.</summary>
+    [Fact]
+    public async Task ShouldReleasePatternSignalGivenItsLastLogicalSubscriberDisposed()
+    {
+        // Arrange
+        var client = new RecordingStreamClient();
+        var wakeups = new FitzEventWakeups(client, TimeProvider.System);
+        await using var anchor = await wakeups.SubscribeAsync(Pattern, TestContext.Current.CancellationToken);
+
+        // Act
+        for (var index = 0; index < 128; index++)
+        {
+            await using var ephemeral = await wakeups.SubscribeAsync(
+                EventStreamPattern.ForPattern("tenant", "orders", $"resource-{index}"),
+                TestContext.Current.CancellationToken);
+        }
+
+        // Assert
+        Assert.Equal(1, wakeups.ActivePatternCount);
+        Assert.Equal(1, client.Subscriptions);
+    }
+
+    /// <summary>A disposed pattern stops its pending wait without closing peer patterns.</summary>
+    [Fact]
+    public async Task ShouldCompletePendingWaitGivenPatternSubscriptionDisposed()
+    {
+        // Arrange
+        var client = new RecordingStreamClient();
+        var wakeups = new FitzEventWakeups(client, TimeProvider.System);
+        await using var anchor = await wakeups.SubscribeAsync(Pattern, TestContext.Current.CancellationToken);
+        await using var ephemeral = await wakeups.SubscribeAsync(
+            EventStreamPattern.ForPattern("tenant", "orders", "temporary"), TestContext.Current.CancellationToken);
+        var waiting = ephemeral.WaitAsync(TestContext.Current.CancellationToken).AsTask();
+
+        // Act
+        await ephemeral.DisposeAsync();
+        var failure = await Record.ExceptionAsync(() =>
+            waiting.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+
+        // Assert
+        Assert.Null(failure);
+        Assert.Equal(1, wakeups.ActivePatternCount);
+        Assert.Equal(1, client.Subscriptions);
+    }
+
     /// <summary>The shared source does not turn subscriber count into a fixed-capacity limit.</summary>
     [Fact]
     public async Task ShouldShareUnderlyingSubscriptionGivenMoreThan128LogicalSubscribers()

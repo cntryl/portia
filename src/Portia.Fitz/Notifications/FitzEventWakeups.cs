@@ -9,6 +9,15 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
     readonly Dictionary<string, SharedWakeupSubscription> _subscriptions = [];
     ITimer? _connectionWatch;
 
+    internal int ActivePatternCount
+    {
+        get
+        {
+            lock (_subscriptionsGate)
+                return _subscriptions.Values.Sum(subscription => subscription.ActivePatternCount);
+        }
+    }
+
     /// <summary>
     ///     Watches the client connection and wakes every subscription after it reconnects. Fitz restores
     ///     subscriptions silently, so commits made while disconnected raise no notification; a wakeup makes
@@ -97,13 +106,13 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
         }
     }
 
-    Task Release(SharedWakeupSubscription wakeups)
+    Task Release(SharedWakeupSubscription wakeups, SharedWakeupSubscription.Signal signal)
     {
         Task closing;
 
         lock (_subscriptionsGate)
         {
-            if (!wakeups.Release())
+            if (!wakeups.Release(signal))
                 return Task.CompletedTask;
 
             closing = wakeups.DisposeAsync().AsTask();
@@ -157,6 +166,15 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
 
         public string Pattern { get; }
 
+        public int ActivePatternCount
+        {
+            get
+            {
+                lock (_gate)
+                    return _signals.Count;
+            }
+        }
+
         public void Start()
         {
             lock (_gate)
@@ -206,33 +224,57 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
             var key = pattern.ToString();
 
             if (!_signals.TryGetValue(key, out var signal))
-                _signals[key] = signal = new Signal(pattern);
+                _signals[key] = signal = new Signal(key, pattern);
+
+            checked
+            {
+                signal.Subscribers++;
+                _logicalSubscribers++;
+            }
 
             return new Subscription(this, signal, signal.Version);
         }
 
-        public bool Release()
+        public bool Release(Signal signal)
         {
             TaskCompletionSource[] waiting;
+            bool close;
 
             lock (_gate)
             {
                 if (_closed)
                     return false;
 
-                _ = Interlocked.Decrement(ref _logicalSubscribers);
+                signal.Subscribers--;
+                _logicalSubscribers--;
 
-                if (Volatile.Read(ref _logicalSubscribers) != 0)
-                    return false;
+                if (signal.Subscribers == 0)
+                {
+                    // The shared realm stream can outlive this pattern. Retire the signal so transient
+                    // exact-stream subscriptions do not accumulate for the life of the realm.
+                    signal.Closed = true;
 
-                _closed = true;
-                waiting = [.. _signals.Values.Select(signal => signal.Changed)];
+                    if (_signals.TryGetValue(signal.Key, out var current) && ReferenceEquals(current, signal))
+                        _ = _signals.Remove(signal.Key);
+                }
+
+                close = _logicalSubscribers == 0;
+
+                if (close)
+                {
+                    _closed = true;
+                    waiting = [.. _signals.Values.Select(item => item.Changed), signal.Changed];
+                }
+                else
+                {
+                    waiting = signal.Subscribers == 0 ? [signal.Changed] : [];
+                }
             }
 
             foreach (var changed in waiting)
                 _ = changed.TrySetResult();
 
-            return true;
+            return close;
         }
 
         public Task StartedAsync(CancellationToken ct) => _started.Task.WaitAsync(ct);
@@ -420,6 +462,13 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
                     return;
                 }
 
+                if (signal.Closed)
+                {
+                    closed = true;
+                    changed = Task.CompletedTask;
+                    return;
+                }
+
                 if (version < signal.Version)
                 {
                     version = signal.Version;
@@ -447,10 +496,13 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
         static TaskCompletionSource NewSignal() =>
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        internal sealed class Signal(EventStreamPattern pattern)
+        internal sealed class Signal(string key, EventStreamPattern pattern)
         {
+            internal string Key { get; } = key;
             internal EventStreamPattern Pattern { get; } = pattern;
             internal long Version { get; set; }
+            internal int Subscribers { get; set; }
+            internal bool Closed { get; set; }
             internal TaskCompletionSource Changed { get; set; } = NewSignal();
         }
 
@@ -467,7 +519,6 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
                 _owner = owner;
                 _signal = signal;
                 _observedVersion = observedVersion;
-                _ = Interlocked.Increment(ref _owner._logicalSubscribers);
             }
 
             public Task StartedAsync(CancellationToken ct) => _owner.StartedAsync(ct);
@@ -508,7 +559,7 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
                 if (Interlocked.Exchange(ref _disposed, 1) != 0)
                     return ValueTask.CompletedTask;
 
-                return new ValueTask(_owner._owner.Release(_owner));
+                return new ValueTask(_owner._owner.Release(_owner, _signal));
             }
         }
     }
