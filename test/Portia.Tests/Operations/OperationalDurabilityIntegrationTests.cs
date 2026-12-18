@@ -167,6 +167,9 @@ public sealed class OperationalDurabilityIntegrationTests : IAsyncLifetime
         Assert.Equal(OperationalAttemptOutcomes.Interrupted, recovered.Attempts.Single(attempt => attempt.Id == started.Id).Outcome);
         var committed = Assert.Single(recovered.Attempts, attempt => attempt.Outcome == OperationalAttemptOutcomes.Committed);
         Assert.Equal(started.Sources, committed.Sources);
+        Assert.Equal(recovered.OwnerSession, committed.OwnerSession);
+        Assert.Equal(sources.Select(source => source.Event.Metadata.EventId.ToString()),
+            committed.Trace.Where(entry => entry.Kind == "handler-source").Select(entry => entry.Identity));
         Assert.Equal(sources[^1].NextCursor, checkpointAfter.Cursor);
         Assert.Equal([1, 2], effectsAfter.Select(record => ((ValueChanged)record.Event).Value));
         Assert.Equal(effect.Event.Metadata.EventId, effectsAfter[0].Event.Metadata.EventId);

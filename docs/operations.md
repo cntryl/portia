@@ -174,11 +174,15 @@ catch-up also depends on the backlog and provider availability.
 | A terminal block, exhausted attempts, or a claimed repair interrupted before its durable attempt start | Keep the block and use the operator preview, approval, and execution flow. A repair interrupted after its durable start can replay its recorded sources. |
 | Recorded replay sources are unavailable or no longer match | Stop before invoking handlers. Restore the source evidence or use the approved repair flow to decide how to resume. |
 
-Verify recovery by comparing the affected workload's committed checkpoint with its source target,
-checking for a current block or retry, and confirming a new owner session where ownership moved.
-`GetProcessorStatus` exposes these observations. A ready replica may still have recovering or
-blocked processors. For a cross-aggregate workflow, verify the participants' authoritative outcomes
-and the application's recorded resolution separately.
+Use `GetProcessorStatus` to compare the committed checkpoint with its source target, check for a
+block or retry, and see whether an owner was observed. Check the fleet lease inventory for shard
+placement. To verify a journal handoff, compare the top-level `OwnerSession` returned by
+`IPortiaOperations.InspectProcessorAsync` before and after acquisition. The session on
+`Attempt.OwnerSession` identifies the worker that started that attempt. A blocked attempt can
+still name the previous owner. A caught-up workload can defer journal acquisition until work arrives.
+
+A ready replica may still have recovering or blocked processors. For a cross-aggregate workflow,
+verify the participants' authoritative outcomes and the application's recorded resolution separately.
 
 ## Block notifications and safe failure detail
 
