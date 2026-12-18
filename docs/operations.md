@@ -144,6 +144,12 @@ Expiration keeps the block, attempt outcome, and last confirmed checkpoint. An e
 whose exact sources have been discarded requires an approved resume. Running repairs retain the
 evidence they need through completion. Source payloads stay in the application event store.
 
+Processor execution status distinguishes an admission wait from an active operation. The stage
+identifies the current operation, and `LastProgressAt` reports the last confirmed batch in the
+current ownership session. An operation with no recent activity appears as `long_running`.
+The threshold defaults to 30 seconds and can be changed with `PortiaWorkerOptions.StallThreshold`.
+The status does not cancel work or change checkpoint recovery.
+
 Fitz stores operational evidence as immutable entries in sortable key ranges, with a small journal
 head that fences writes. Checkpoint advancement, completion evidence, and block notifications still
 commit together for reactors. Expiration deletes obsolete fact ranges in the journal transaction.

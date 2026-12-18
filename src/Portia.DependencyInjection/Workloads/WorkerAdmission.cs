@@ -32,6 +32,7 @@ sealed class WorkerAdmission(
     int _target = maximum;
     int _hostPressureStreak;
     bool _hostPressureActive;
+    bool _memoryPaused;
     DateTimeOffset _hostRecoveryAt;
     DateTimeOffset _hostAdjustedAt = clock.GetUtcNow();
     string _hostReason = hostSized ? "host_capacity" : "configured";
@@ -88,6 +89,36 @@ sealed class WorkerAdmission(
         lock (_sync)
         {
             _lastHostSample = sample;
+            var memoryPaused = sample.MemoryLimitBytes > 0 && sample.MemoryPressure &&
+                               sample.AvailableMemoryBytes <= sample.MemoryLimitBytes / (_memoryPaused ? 10 : 20);
+
+            if (memoryPaused)
+            {
+                if (!_memoryPaused)
+                {
+                    _memoryPaused = true;
+                    _hostPressureActive = true;
+                    _hostPressureStreak = 0;
+                    _target = 0;
+                    _hostReason = "host_memory_critical";
+                    _hostAdjustedAt = clock.GetUtcNow();
+                    AdmissionMetrics.Record("host_reduction");
+                }
+
+                return;
+            }
+
+            if (_memoryPaused)
+            {
+                _memoryPaused = false;
+                _target = 1;
+                _hostReason = "host_memory_recovery";
+                _hostAdjustedAt = clock.GetUtcNow();
+                _hostRecoveryAt = _hostAdjustedAt.AddSeconds(1);
+                Dispatch();
+                return;
+            }
+
             var reason = sample.PressureReason;
 
             if (reason is not null)
@@ -128,6 +159,18 @@ sealed class WorkerAdmission(
             _hostRecoveryAt = now.AddSeconds(1);
             Dispatch();
             AdmissionMetrics.Record("host_recovery");
+        }
+    }
+
+    internal long PassStarted() => clock.GetTimestamp();
+
+    internal bool ShouldYield(long started)
+    {
+        lock (_sync)
+        {
+            return _memoryPaused ||
+                   (_priority.Count != 0 || _ordinary.Count != 0) &&
+                   clock.GetElapsedTime(started) >= TimeSpan.FromMilliseconds(100);
         }
     }
 

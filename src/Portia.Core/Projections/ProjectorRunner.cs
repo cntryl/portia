@@ -65,11 +65,13 @@ sealed class ProjectorRunner(IDomainEventReader reader)
 
         if (identity.Version is { } version)
         {
+            options.ObserveStage?.Invoke("prepare_version");
             versioned = (IVersionedProjectionStore)projector.Store;
             await versioned.PrepareVersionAsync(identity, version, options.VersionOwner ?? new ProjectionVersionOwner(), _reader, ct)
                 .ConfigureAwait(false);
         }
 
+        options.ObserveStage?.Invoke("verify_resume");
         await VerifyResumeAsync(projector.Store, identity, checkpoint, ct).ConfigureAwait(false);
         var records = new List<DomainEventRecord>(Math.Min(batchSize, options.MaxEventsPerPass));
         var processed = 0;
@@ -78,7 +80,7 @@ sealed class ProjectorRunner(IDomainEventReader reader)
 
         try
         {
-            while (await source.MoveNextAsync().ConfigureAwait(false))
+            while (await ReadNextAsync().ConfigureAwait(false))
             {
                 if (options.CheckIdle)
                     return new ProjectionPassResult(checkpoint, ContinueImmediately: true);
@@ -89,12 +91,15 @@ sealed class ProjectorRunner(IDomainEventReader reader)
 
                 if (records.Count == batchSize)
                 {
+                    options.ObserveStage?.Invoke("projection_batch");
                     checkpoint = await CommitAsync(session, projector, records, checkpoint, identity, ct)
                         .ConfigureAwait(false);
                     source.Checkpoint = checkpoint;
+                    options.RecordProgress?.Invoke();
                 }
 
-                if (processed >= options.MaxEventsPerPass)
+                if (processed >= options.MaxEventsPerPass ||
+                    records.Count == 0 && options.ShouldYield?.Invoke() == true)
                 {
                     budgetExhausted = true;
                     break;
@@ -103,15 +108,20 @@ sealed class ProjectorRunner(IDomainEventReader reader)
 
             if (records.Count != 0)
             {
+                options.ObserveStage?.Invoke("projection_batch");
                 checkpoint = await CommitAsync(session, projector, records, checkpoint, identity, ct)
                     .ConfigureAwait(false);
+                options.RecordProgress?.Invoke();
             }
 
             source.Checkpoint = checkpoint;
             session?.EnsureRecoveryCompleted(checkpoint);
 
             if (versioned is not null)
+            {
+                options.ObserveStage?.Invoke("activate_version");
                 await versioned.ActivateVersionAsync(checkpoint, !budgetExhausted, ct).ConfigureAwait(false);
+            }
 
             return new ProjectionPassResult(checkpoint, budgetExhausted && checkpoint != startingCheckpoint, processed);
         }
@@ -136,6 +146,12 @@ sealed class ProjectorRunner(IDomainEventReader reader)
                 innerException: ex);
             source.Failure = failure;
             throw failure;
+        }
+
+        ValueTask<bool> ReadNextAsync()
+        {
+            options.ObserveStage?.Invoke("source_read");
+            return source.MoveNextAsync();
         }
     }
 

@@ -27,6 +27,7 @@ sealed class WorkloadPass(
 
     internal async ValueTask<Result> RunAsync(OperationalSession? session, bool woken, CancellationToken ct)
     {
+        observation?.Set("waiting_for_admission", "pass", next: "wait_for_capacity");
         var permit = await AdmitAsync(woken, ct).ConfigureAwait(false);
         var result = default(Result);
         AsyncServiceScope? scope = null;
@@ -48,7 +49,7 @@ sealed class WorkloadPass(
                 };
             }
 
-            observation?.Set("loading", "checkpoint", next: "load_progress");
+            observation?.Set("loading", "scope", next: "load_progress");
             scope = scopes.CreateAsyncScope();
             result = await RunScopedAsync(scope.Value.ServiceProvider, session, ct).ConfigureAwait(false);
         }
@@ -61,7 +62,10 @@ sealed class WorkloadPass(
             try
             {
                 if (scope is { } owned)
+                {
+                    observation?.Set("disposing", "scope", next: "release_admission");
                     await owned.DisposeAsync().ConfigureAwait(false);
+                }
             }
             catch (Exception exception)
             {
@@ -115,6 +119,7 @@ sealed class WorkloadPass(
         {
             try
             {
+                observation?.Set("finalizing", "journal", next: "finish_pass");
                 await session.PassSucceededAsync(ct).ConfigureAwait(false);
             }
             catch (Exception exception)
@@ -172,7 +177,14 @@ sealed class WorkloadPass(
             await notifications.RefreshAsync(pattern).ConfigureAwait(false);
 
         ct.ThrowIfCancellationRequested();
-        var processing = gate.LimitProcessing(registration.Processing);
+        var started = gate.PassStarted();
+        var yielded = false;
+        var processing = gate.LimitProcessing(registration.Processing) with
+        {
+            ShouldYield = () => yielded = gate.ShouldYield(started),
+            ObserveStage = observation is null ? null : observation.ObserveProcessing,
+            RecordProgress = observation is null ? null : observation.RecordProgress
+        };
 
         if (_versionOwner is not null)
             processing = processing with { VersionOwner = _versionOwner };
@@ -181,8 +193,12 @@ sealed class WorkloadPass(
         {
             var target = new OperationalTarget(registration.Name, pattern.ToString(),
                 new OperationalScope(identity.Tenant?.Value), registration.ProjectionIdentity?.RebuildId);
+            observation?.Set("loading", "journal", next: "check_journal");
             var recorded = await journal.ReadAsync(target, ct).ConfigureAwait(false);
+            observation?.Set("loading", "checkpoint", next: "load_progress");
             var probe = await descriptor.LoadCheckpoint(provider, processing, ct).ConfigureAwait(false);
+
+            observation?.Set("loading", "source_probe", next: "check_source");
             var needsJournal = _versionOwner is not null
                                || recorded is not null && (!IsQuiet(recorded, probe) || retentionDue?.Invoke(recorded) == true)
                                || await HasEventsAsync(provider, pattern, probe, ct).ConfigureAwait(false);
@@ -190,10 +206,13 @@ sealed class WorkloadPass(
         }
 
         session?.BeginPass();
+        observation?.Set("loading", "checkpoint", next: "load_progress");
         var checkpoint = await descriptor.LoadCheckpoint(provider, processing, ct).ConfigureAwait(false);
 
         if (session is not null)
         {
+            observation?.Set("loading", "journal", next: "prepare_pass");
+
             if (!await session.PrepareAsync(checkpoint, ct).ConfigureAwait(false))
                 return new Result(Disposition.Deferred);
 
@@ -206,7 +225,8 @@ sealed class WorkloadPass(
         observation?.Set("processing", "pass", next: "continue_processing");
         var pass = await descriptor.RunPass(provider, processing, checkpoint, ct).ConfigureAwait(false);
         return new Result(pass.ContinueImmediately ? Disposition.Continue : Disposition.WaitForEvents,
-            ConfirmedCheckpoint: pass.Checkpoint != checkpoint ? pass.Checkpoint : null);
+            ConfirmedCheckpoint: pass.Checkpoint != checkpoint ? pass.Checkpoint : null,
+            Yielded: yielded);
     }
 
     static bool IsQuiet(OperationalProcessorState state, ProjectionCheckpoint checkpoint) =>
@@ -245,5 +265,6 @@ sealed class WorkloadPass(
         Disposition Next,
         OperationalTarget? JournalTarget = null,
         Exception? Failure = null,
-        ProjectionCheckpoint? ConfirmedCheckpoint = null);
+        ProjectionCheckpoint? ConfirmedCheckpoint = null,
+        bool Yielded = false);
 }

@@ -5,9 +5,11 @@ namespace Cntryl.Portia;
 [Trait("Category", "BrokerIntegration")]
 public sealed class OperationalConcurrencyIntegrationTests(FitzBrokerFixture broker)
 {
-    /// <summary>A new shard grant fences through the journal after a disconnected writer's transaction clears.</summary>
-    [Fact]
-    public async Task ShouldFenceDisconnectedWriterGivenOpenTransactionAtLeaseExpiry()
+    /// <summary>Handoff recovers from an abandoned Fitz transaction even when its client stays connected.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ShouldFencePriorWriterGivenOpenTransactionAtLeaseExpiry(bool disconnect)
     {
         // Arrange
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -33,9 +35,12 @@ public sealed class OperationalConcurrencyIntegrationTests(FitzBrokerFixture bro
         var lockFailure = await Record.ExceptionAsync(() =>
             newJournal.CompareExchangeAsync(successor, prior.Revision, prior.OwnerSession, ct).AsTask());
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
-        await old.CloseAsync(ct);
+
+        if (disconnect)
+            await old.CloseAsync(ct);
+
         using var handoff = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        handoff.CancelAfter(TimeSpan.FromSeconds(32));
+        handoff.CancelAfter(new FleetRunOptions().PartitionStopTimeout);
         bool acquired;
 
         while (true)
@@ -51,7 +56,8 @@ public sealed class OperationalConcurrencyIntegrationTests(FitzBrokerFixture bro
             }
         }
 
-        var staleAccepted = await newJournal.CompareExchangeAsync(prior with { Revision = 2 },
+        var staleWriter = disconnect ? newJournal : oldJournal;
+        var staleAccepted = await staleWriter.CompareExchangeAsync(prior with { Revision = 2 },
             prior.Revision, prior.OwnerSession, ct);
         var committed = await newJournal.ReadAsync(target, ct);
 

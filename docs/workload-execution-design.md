@@ -16,12 +16,15 @@ The admission gate limits concurrent work in one worker. Each admitted pass crea
 disposes it before returning the permit, including when a handler or cleanup fails. The pass tells
 the worker to continue, wait for events, defer for retry or repair, acquire the journal, or handle
 a failure. Idle waits, retry delays between passes, and optional transport setup are outside the
-admission budget. Event wakeups and immediate continuations use the gate's priority lane.
+admission budget. Event wakeups and immediate continuations use the gate's priority lane. When
+peers are queued, a pass that has used its time slice yields after a confirmed batch and rejoins
+the ordinary lane. An in-progress batch keeps its transaction, checkpoint and exact replay bounds.
 
 ## Dependency admission
 
 Each worker reserves a worker slot and all required dependency slots together. The worker
-ceiling defaults to 64. Each dependency starts at four or the lower ceiling. A queued pass
+ceiling is derived from host resources up to 64, unless explicitly configured. Each dependency
+starts at four or the lower ceiling. A queued pass
 can be bypassed when any required resource is full. A matching wakeup can promote an initial
 poll. After eight priority admissions the next eligible ordinary waiter goes first.
 
@@ -32,6 +35,10 @@ down to at least one, once per in-flight generation. Active work drains. Success
 work with queued demand can add one slot per second after a two-second cooldown. Retry budgets
 still apply. Cancellation, handler failures, unknown commits and generic timeouts cannot
 independently trigger reductions.
+
+At critical memory pressure, the worker stops admitting new passes and lets held permits drain.
+Admission restarts with a single permit after headroom recovers. Worker status reports the current
+target and pause reason. A permit covers the work through scope cleanup.
 
 Cassie releases the ordinary processing connection and admission slots before waiting for
 the database's single schema lane. It opens a separate connection, checks the claim and

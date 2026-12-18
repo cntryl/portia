@@ -162,7 +162,7 @@ sealed class ProcessorStatusHandler(
         var repair = Repair(state, blockedAttempt, progress);
         var retryAt = RetryAt(state, failure);
         var execution = Execution(workload.FailureAttemptLimit, live, owner, progress, attempt, failure, retryAt,
-            repair, checkpoint.Error, sourceError, journalObservation?.Error, _clock.GetUtcNow());
+            repair, checkpoint.Error, sourceError, journalObservation?.Error);
         return new ProcessorStatus(workload.Name, workload.Descriptor.Kind, tenant?.Value,
             pattern.ToString(), workload.ProjectionIdentity?.RebuildId, progress, failure, sourceError, journalObservation?.Error)
         {
@@ -175,7 +175,8 @@ sealed class ProcessorStatusHandler(
             Execution = live is null ? execution : execution with
             {
                 Admission = live.Admission,
-                WorkerAdmission = live.WorkerAdmission
+                WorkerAdmission = live.WorkerAdmission,
+                LastProgressAt = live.LastProgressAt
             },
             Repair = repair
         };
@@ -236,8 +237,7 @@ sealed class ProcessorStatusHandler(
         ProcessorRepairStatus? repair,
         string? checkpointError,
         string? sourceError,
-        string? journalError,
-        DateTimeOffset now
+        string? journalError
     )
     {
         if (live?.Phase is "waiting_for_journal" or "waiting_for_handoff")
@@ -258,11 +258,7 @@ sealed class ProcessorStatusHandler(
 
         if (live is not null && live.Phase != "idle")
         {
-            return live with
-            {
-                Phase = live.Phase == "processing" && now - live.Since >= TimeSpan.FromSeconds(30)
-                    ? "long_running" : live.Phase
-            };
+            return live;
         }
 
         if (owner.HasOwner is false)

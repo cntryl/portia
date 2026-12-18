@@ -1,4 +1,6 @@
 #nullable enable
+Cntryl.Portia.PortiaWorkerOptions.StallThreshold.get -> System.TimeSpan
+Cntryl.Portia.PortiaWorkerOptions.StallThreshold.set -> void
 *REMOVED*Cntryl.Portia.PortiaEventServiceCollectionExtensions
 *REMOVED*Cntryl.Portia.PortiaHostingServiceCollectionExtensions
 *REMOVED*static Cntryl.Portia.PortiaEventServiceCollectionExtensions.AddPortiaEvent<TEvent>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, int version, string! name) -> void

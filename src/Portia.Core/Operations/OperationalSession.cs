@@ -125,7 +125,7 @@ sealed class OperationalSession(
         {
             // The hosted caller might have queued for admission since RequiredAsync checked revocation.
             ct.ThrowIfCancellationRequested();
-            var prior = await store.ReadAsync(target, ct).ConfigureAwait(false);
+            var prior = await ReadCurrentAsync(ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
 
             // A previous exchange may have committed even though the provider lost its response.
@@ -185,8 +185,7 @@ sealed class OperationalSession(
 
             next = Retain(next, options, now);
 
-            if (!await store.CompareExchangeAsync(next, prior?.Revision ?? 0, prior?.OwnerSession ?? Guid.Empty, ct)
-                    .ConfigureAwait(false))
+            if (!await CompareExchangeAsync(next, prior, ct).ConfigureAwait(false))
             {
                 return false;
             }
@@ -411,8 +410,12 @@ sealed class OperationalSession(
                 Revision = checked(state.Revision + 1)
             };
 
-            if (!await checkpoints.CommitAsync(replacement, state.Revision, _owner, id, expected.Cursor.Value,
-                    next.Cursor.Value, ct).ConfigureAwait(false))
+            var commit = checkpoints is IOwnedOperationalStore owned
+                ? owned.CommitOwnedAsync(replacement, state, id, expected.Cursor.Value, next.Cursor.Value, ct)
+                : checkpoints.CommitAsync(replacement, state.Revision, _owner, id, expected.Cursor.Value,
+                    next.Cursor.Value, ct);
+
+            if (!await commit.ConfigureAwait(false))
             {
                 return false;
             }
@@ -610,13 +613,24 @@ sealed class OperationalSession(
 
     async ValueTask<OperationalProcessorState> ReadOwnedAsync(CancellationToken ct)
     {
-        var state = await store.ReadAsync(_target, ct).ConfigureAwait(false);
+        var state = await ReadCurrentAsync(ct).ConfigureAwait(false);
 
         if (state?.OwnerSession != _owner)
             throw new OperationalOwnershipException();
 
         return state;
     }
+
+    ValueTask<OperationalProcessorState?> ReadCurrentAsync(CancellationToken ct) =>
+        store is IOwnedOperationalStore owned ? owned.ReadCurrentAsync(_target, _state, ct) : store.ReadAsync(_target, ct);
+
+    ValueTask<bool> CompareExchangeAsync(
+        OperationalProcessorState replacement,
+        OperationalProcessorState? expected,
+        CancellationToken ct
+    ) => store is IOwnedOperationalStore owned
+        ? owned.CompareExchangeOwnedAsync(replacement, expected, ct)
+        : store.CompareExchangeAsync(replacement, expected?.Revision ?? 0, expected?.OwnerSession ?? Guid.Empty, ct);
 
     async ValueTask ChangeAsync(
         Func<OperationalProcessorState, OperationalProcessorState> change,
@@ -643,7 +657,7 @@ sealed class OperationalSession(
 
             next = next with { Revision = checked(current.Revision + 1) };
 
-            if (!await store.CompareExchangeAsync(next, current.Revision, _owner, ct).ConfigureAwait(false))
+            if (!await CompareExchangeAsync(next, current, ct).ConfigureAwait(false))
                 return false;
 
             _state = next;

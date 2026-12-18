@@ -155,7 +155,7 @@ public sealed class ProcessorStatusTests
         // Arrange
         var clock = new ManualTestClock();
         using var ownership = new CancellationTokenSource();
-        var live = new ProcessorRuntimeStatus(3, clock, ownership.Token);
+        var live = new ProcessorRuntimeStatus(3, clock, false, TimeSpan.FromSeconds(30), ownership.Token);
         var since = clock.GetUtcNow();
         var now = since.AddSeconds(45);
         var wait = new OperationalJournalWait("ownership-acquisition", "index-conflict", since, now.AddSeconds(1), 20);

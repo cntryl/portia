@@ -9,7 +9,9 @@ public sealed partial class FitzOperationalStore
 {
     sealed record Journal(
         OperationalProcessorState? State,
-        IReadOnlyList<FitzOperationalFacts.Fact> Facts);
+        IReadOnlyList<FactReference> Facts);
+
+    readonly record struct FactReference(string Name, ReadOnlyMemory<byte> Digest);
 
     static int BatchCount(ReadOnlySpan<KvGetBatchRequest> requests, int frameSize)
     {
@@ -85,7 +87,8 @@ public sealed partial class FitzOperationalStore
         KvGetResult result,
         OperationalTarget target,
         KvGetBatchRequest request,
-        CancellationToken ct
+        CancellationToken ct,
+        bool remember = false
     )
     {
         if (result is not KvFound found)
@@ -101,7 +104,13 @@ public sealed partial class FitzOperationalStore
         try
         {
             await using var tx = await _client.BeginAsync(request.Route, KvMode.ReadOnly, ct).ConfigureAwait(false);
-            return await ReadStateAsync(tx, target, ct).ConfigureAwait(false);
+            var journal = await ReadJournalAsync(tx, new FitzOperationalFacts(tx, request.Key, _frames.Size),
+                request.Key, target, ct).ConfigureAwait(false);
+
+            if (remember && journal.State is { } state)
+                _references.TryAdd(state, journal.Facts);
+
+            return journal.State;
         }
         catch (Exception exception) when (FitzOperationalFrames.IsSizeRefusal(exception))
         {
@@ -124,12 +133,13 @@ public sealed partial class FitzOperationalStore
             .ConfigureAwait(false)).State;
     }
 
-    static async ValueTask<Journal> ReadJournalAsync(
+    async ValueTask<Journal> ReadJournalAsync(
         IKvTransaction tx,
         FitzOperationalFacts document,
         ReadOnlyMemory<byte> key,
         OperationalTarget target,
-        CancellationToken ct
+        CancellationToken ct,
+        OperationalProcessorState? known = null
     )
     {
         if (await tx.GetAsync(key, ct).ConfigureAwait(false) is not KvFound found)
@@ -138,6 +148,9 @@ public sealed partial class FitzOperationalStore
         var header = FitzOperationalFacts.ReadHead(found.Value);
         var head = DecodeState(header, target);
 
+        if (TryReuseJournal(head, header.FactCount, known) is { } factsFromKnown)
+            return new Journal(known, factsFromKnown);
+
         if (header.FactCount == 0)
             return new Journal(head, []);
 
@@ -145,7 +158,7 @@ public sealed partial class FitzOperationalStore
         var plans = new List<RepairPlan>();
         var approvals = new List<RepairApproval>();
         var repairs = new List<OperationalRepair>();
-        var facts = new List<FitzOperationalFacts.Fact>();
+        var facts = new List<FactReference>();
 
         await foreach (var fact in document.ReadAsync(ct).ConfigureAwait(false))
         {
@@ -173,12 +186,30 @@ public sealed partial class FitzOperationalStore
                     throw new InvalidDataException("A Fitz operational fact code is unsupported.");
             }
 
-            facts.Add(fact);
+            facts.Add(new FactReference(fact.Name, fact.Digest));
         }
 
         header.RequireFactCount(facts.Count);
         return new Journal(head with { Attempts = attempts, Plans = plans, Approvals = approvals, Repairs = repairs },
             facts);
+    }
+
+    IReadOnlyList<FactReference>? TryReuseJournal(
+        OperationalProcessorState head,
+        int factCount,
+        OperationalProcessorState? known
+    )
+    {
+        if (known is null || known.Target != head.Target || known.Revision != head.Revision ||
+            known.OwnerSession != head.OwnerSession || !_references.TryGetValue(known, out var references))
+        {
+            return null;
+        }
+
+        if (references.Count != factCount)
+            throw new InvalidDataException("The Fitz operational head changed its fact count without advancing revision.");
+
+        return references;
     }
 
     static T Decode<T>(ReadOnlySpan<byte> bytes, JsonTypeInfo<T> type)
@@ -207,7 +238,7 @@ public sealed partial class FitzOperationalStore
         return state;
     }
 
-    static async ValueTask WriteJournalAsync(
+    static async ValueTask<IReadOnlyList<FactReference>> WriteJournalAsync(
         FitzOperationalFacts document,
         Journal prior,
         OperationalProcessorState state,
@@ -215,6 +246,8 @@ public sealed partial class FitzOperationalStore
     )
     {
         var json = FitzJsonContext.Default;
+        var count = checked(state.Attempts.Count + state.Plans.Count + state.Approvals.Count + state.Repairs.Count);
+        var written = new List<FactReference>(count);
         await WriteFactsAsync('a', prior.State?.Attempts, state.Attempts, a => a.Id, json.OperationalAttempt)
             .ConfigureAwait(false);
         await WriteFactsAsync('p', prior.State?.Plans, state.Plans, p => p.Id, json.RepairPlan).ConfigureAwait(false);
@@ -222,10 +255,10 @@ public sealed partial class FitzOperationalStore
             .ConfigureAwait(false);
         await WriteFactsAsync('r', prior.State?.Repairs, state.Repairs, r => r.Id, json.OperationalRepair)
             .ConfigureAwait(false);
-        var count = checked(state.Attempts.Count + state.Plans.Count + state.Approvals.Count + state.Repairs.Count);
         var head = state with { Attempts = [], Plans = [], Approvals = [], Repairs = [] };
         await document.WriteHeadAsync(JsonSerializer.SerializeToUtf8Bytes(head, json.OperationalProcessorState),
             count, ct).ConfigureAwait(false);
+        return written;
 
         async ValueTask WriteFactsAsync<T>(
             char kind,
@@ -236,10 +269,10 @@ public sealed partial class FitzOperationalStore
         )
         {
             var old = prior.Facts.Where(fact => fact.Name[0] == kind).ToArray();
-            var byId = new Dictionary<Guid, FitzOperationalFacts.Fact>(old.Length);
+            var byId = new Dictionary<Guid, (FactReference Reference, T Value)>(old.Length);
 
             for (var index = 0; index < old.Length; index++)
-                byId.Add(identity(before![index]), old[index]);
+                byId.Add(identity(before![index]), (old[index], before[index]));
 
             var reused = new HashSet<string>(StringComparer.Ordinal);
             string? last = null;
@@ -247,24 +280,33 @@ public sealed partial class FitzOperationalStore
             for (var index = 0; index < after.Count; index++)
             {
                 var item = after[index];
+                var ordered = byId.TryGetValue(identity(item), out var previous) &&
+                              StringComparer.Ordinal.Compare(previous.Reference.Name, last) > 0;
+
+                if (ordered && ReferenceEquals(previous.Value, item))
+                {
+                    Reuse(previous.Reference);
+                    continue;
+                }
+
                 var bytes = JsonSerializer.SerializeToUtf8Bytes(item, type);
+                var digest = SHA256.HashData(bytes);
                 var name = FitzOperationalFacts.OrderedName(kind, state.Revision, index, state.Revision);
 
-                if (byId.TryGetValue(identity(item), out var previous)
-                    && StringComparer.Ordinal.Compare(previous.Name, last) > 0)
+                if (ordered)
                 {
-                    if (bytes.AsSpan().SequenceEqual(previous.Bytes.Span))
+                    if (digest.AsSpan().SequenceEqual(previous.Reference.Digest.Span))
                     {
-                        _ = reused.Add(previous.Name);
-                        last = previous.Name;
+                        Reuse(previous.Reference);
                         continue;
                     }
 
                     // An updated fact keeps its sort position and gets a new immutable value.
-                    name = previous.Name[..32] + name[32..];
+                    name = previous.Reference.Name[..32] + name[32..];
                 }
 
                 await document.InsertAsync(name, bytes, ct).ConfigureAwait(false);
+                written.Add(new FactReference(name, digest));
                 last = name;
             }
 
@@ -274,6 +316,13 @@ public sealed partial class FitzOperationalStore
                     await document.DeleteAsync(fact.Name, ct).ConfigureAwait(false);
             }
         }
+
+            void Reuse(FactReference previous)
+            {
+                _ = reused.Add(previous.Name);
+                written.Add(previous);
+                last = previous.Name;
+            }
     }
 
     string IndexRoute(OperationalScope scope) => FitzKvCheckpoints.WorkloadRoute(_route,

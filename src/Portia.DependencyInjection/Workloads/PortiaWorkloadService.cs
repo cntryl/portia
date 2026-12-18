@@ -383,7 +383,8 @@ sealed partial class PortiaWorkloadService(
 
     async Task RunBootstrapAsync(BootstrapRegistration registration, WorkloadIdentity identity, CancellationToken ct)
     {
-        var observation = processorRuntime?.Start(identity, 1, _clock, ct, bootstrap: true);
+        var observation = processorRuntime?.Start(identity, 1, _clock, bootstrap: true,
+            stallThreshold: workerOptions?.StallThreshold, ownership: ct);
         observation?.Admission = static () => [];
         observation?.WorkerAdmission = _passes.ObserveWorker;
         using var statusLifetime = statusRpc is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -524,7 +525,8 @@ sealed partial class PortiaWorkloadService(
     async Task RunAsync(WorkloadRegistration registration, WorkloadIdentity identity, CancellationToken ct)
     {
         var telemetryScope = identity.Tenant is null ? "global" : "tenant";
-        var observation = processorRuntime?.Start(identity, registration.FailureAttemptLimit, _clock, ct);
+        var observation = processorRuntime?.Start(identity, registration.FailureAttemptLimit, _clock,
+            stallThreshold: workerOptions?.StallThreshold, ownership: ct);
         PortiaTelemetry.RecordWorkload(registration.Name, telemetryScope, true, _logger);
         var consecutiveFailures = 0;
         OperationalSession? operationalSession = null;
@@ -565,12 +567,14 @@ sealed partial class PortiaWorkloadService(
                 {
                     try
                     {
+                        observation?.Set("waiting_for_admission", "journal_acquisition", next: "wait_for_capacity");
                         var processing = registration.Processing;
                         await acquisition.Session.AcquireAsync(acquisition.Target, registration.Descriptor.Kind,
                             new OperationalProcessingSettings(processing.MaxBatchSize, processing.MaxEventsPerPass,
                                 registration.FailureAttemptLimit, registration.PollInterval.Ticks,
                                 registration.MaximumFailureDelay.Ticks),
-                            null, ct, RunAcquisitionAttemptAsync).ConfigureAwait(false);
+                            null, ct, (attempt, token) => RunAcquisitionAttemptAsync(attempt, observation, token))
+                            .ConfigureAwait(false);
                         operationalSession = acquisition.Session;
                         pendingJournal = null;
                         // The fresh pass retains the priority that brought the probe into the gate.
@@ -720,7 +724,7 @@ sealed partial class PortiaWorkloadService(
 
                 if (result.Next == WorkloadPass.Disposition.Continue)
                 {
-                    woken = true;
+                    woken = !result.Yielded;
 
                     // A synchronous backlog can keep the coordinator's startup slot indefinitely.
                     // Yield outside the pass scope and permit, without capturing a caller's scheduler.
@@ -943,10 +947,15 @@ sealed partial class PortiaWorkloadService(
         || consecutiveFailures >= registration.FailureAttemptLimit
         || session is { State.Block: { } block } && session.State.Attempts[^1].Id == block.AttemptId;
 
-    async ValueTask<bool> RunAcquisitionAttemptAsync(Func<ValueTask<bool>> attempt, CancellationToken ct)
+    async ValueTask<bool> RunAcquisitionAttemptAsync(
+        Func<ValueTask<bool>> attempt,
+        ProcessorRuntimeStatus? observation,
+        CancellationToken ct
+    )
     {
         using var permit = await _passes.EnterAsync([WorkerAdmission.Operations], false, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
+        observation?.Set("loading", "journal_acquisition", next: "acquire_journal");
 
         try
         {
