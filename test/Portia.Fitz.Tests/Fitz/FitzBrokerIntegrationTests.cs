@@ -234,6 +234,91 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         Assert.Empty(await firstClient.Schedule.ListBySelectorAsync(route, TestContext.Current.CancellationToken));
     }
 
+    /// <summary>A queued firing preserves identity and still requires valid credentials at execution.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldAuthenticateQueueDeliveryGivenPersistedScheduleHandoff(bool expired)
+    {
+        // Arrange
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        var ct = deadline.Token;
+        await using var client = await _broker.CreateClientAsync();
+        var realm = "scheduled-" + Guid.NewGuid().ToString("N");
+        var catalog = new RequestTransportCatalog([
+            new(typeof(IdentifiedCommand), [RequestTransportId.Schedule, RequestTransportId.Queue],
+                new RequestRouteAttribute("*", "jobs", "work", "run"), new DiscriminatorAttribute("test.identity.command"))
+        ]);
+        var serializer = TestJson.Serializer(typeof(IdentifiedCommand));
+        var scheduler = new FitzRequestScheduler(client.Schedule, serializer, catalog);
+        var request = new IdentifiedCommand(Uuid.CreateVersion4());
+        var metadata = new RequestMetadata(request.CommandId, Uuid.CreateVersion4(), Uuid.CreateVersion4());
+        var route = await scheduler.ScheduleAsync(request, new RequestScheduleSpec("0 0 * * *") { EnqueueOnFiring = true },
+            new RequestRouteValues(realm), RequestActor.CreateSystem("scheduler"), metadata, ct);
+        ReadOnlyMemory<byte> body;
+
+        try
+        {
+            body = (await client.Schedule.ListBySelectorAsync(route, ct)).Single().Payload;
+        }
+        finally
+        {
+            await scheduler.CancelAsync(route, ct);
+        }
+
+        // Supply one notification from the stored bytes without waiting for the cron clock.
+        var services = new ServiceCollection();
+        _ = services.AddScoped<IScheduledRequestActorValidator, AllowScheduledRequestActorValidator>();
+        _ = services.AddScoped<IScheduledRequestQueueHandoff>(_ =>
+            new CommandHandoff(new FitzRequestQueuePublisher(client.Queue, serializer, catalog)));
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        var status = new ScheduleRuntimeStatusRegistry();
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(body), serializer, route, catalog,
+            provider.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, scheduleStatus: status);
+        var handler = new IdentifiedCommandHandler();
+        using var bus = TestRequestBus.Create(register: builder => builder.AddRequestHandler<IdentifiedCommandHandler>(),
+            configure: collection => collection.AddSingleton(handler));
+        var queue = new FitzRequestQueueConsumer(client.Queue, serializer, $"queue://{realm}/jobs/work", catalog, 2);
+        var failures = new List<QueuedRequestFailureContext>();
+        var runner = new QueueRunner(new OneQueueConsumer(queue), RequestDeliveryScopes.FixedQueue(
+            bus.Bus, new TestRequestActorValidator(expired ? "queue-token" : null),
+            terminalHandler: new RecordingTerminalRequest(failures)));
+        var direct = new List<RequestNotification>();
+
+        // Act
+        await foreach (var item in consumer.ReadAsync(ct))
+            direct.Add(item);
+
+        var beforeExecution = status.Observe(route);
+        await runner.RunAsync(ct);
+
+        // Assert
+        Assert.Empty(direct);
+        Assert.Equal(1, beforeExecution!.CompletedFirings);
+        Assert.Equal(beforeExecution, status.Observe(route));
+
+        if (expired)
+        {
+            Assert.Equal(QueuedRequestTerminalReason.ActorValidationFailure, Assert.Single(failures).Reason);
+            Assert.Empty(handler.Contexts);
+        }
+        else
+        {
+            Assert.Empty(failures);
+            var context = Assert.Single(handler.Contexts);
+            Assert.IsType<QueueInvocation>(context.Invocation);
+            Assert.Equal(request, context.Request);
+            Assert.Equal(metadata, new RequestMetadata(context.RequestId, context.CorrelationId, context.CausationId));
+        }
+    }
+
+    sealed class CommandHandoff(IRequestQueuePublisher publisher) : IScheduledRequestQueueHandoff
+    {
+        public ValueTask EnqueueAsync(ScheduledRequestQueueDelivery delivery, CancellationToken ct) =>
+            publisher.EnqueueAsync((IdentifiedCommand)delivery.Request, delivery.RouteValues, "queue-token", delivery.Metadata, ct);
+    }
+
     /// <summary>A real persisted schedule carries the completed producer span as its future link.</summary>
     [Fact]
     public async Task ShouldPersistScheduleProducerContextGivenRealFitzBroker()

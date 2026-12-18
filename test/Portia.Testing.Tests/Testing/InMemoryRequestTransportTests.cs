@@ -3,6 +3,35 @@ namespace Cntryl.Portia;
 /// <summary>Tests the fixture's broker-free transport boundaries.</summary>
 public sealed class InMemoryRequestTransportTests
 {
+    /// <summary>Reject an invalid replacement without disturbing the existing schedule.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ShouldPreservePriorScheduleGivenMissingHandoffCapability(bool queueOnly)
+    {
+        // Arrange
+        var registered = queueOnly ? RequestTransportId.Queue : RequestTransportId.Schedule;
+        var missing = queueOnly ? RequestTransportId.Schedule : RequestTransportId.Queue;
+        var route = new RequestRouteAttribute("test", "shared", "action", "run");
+        await using var provider = new ServiceCollection().BuildServiceProvider();
+        var scheduler = new InMemoryRequestTransports(provider.GetRequiredService<IServiceScopeFactory>(), [
+            new(typeof(UniversalAction), [registered], route, new DiscriminatorAttribute("test.shared.action"))
+        ]);
+        var spec = new RequestScheduleSpec("0 * * * *");
+        var ct = TestContext.Current.CancellationToken;
+        var id = await scheduler.EnsureAsync(new UniversalAction(1), spec, RequestRouteValues.None, RequestActor.System, ct);
+        var prior = scheduler.Schedules[id];
+        var replacement = spec with { EnqueueOnFiring = true };
+
+        // Act
+        var error = await Record.ExceptionAsync(() => scheduler.EnsureAsync(new UniversalAction(2), replacement,
+            RequestRouteValues.None, RequestActor.System, ct).AsTask());
+
+        // Assert
+        Assert.Equal(missing, Assert.IsType<InvalidRequestTransportException>(error).Transport);
+        Assert.Same(prior, Assert.Single(scheduler.Schedules).Value);
+    }
+
     /// <summary>Queue and notice publication preserve logical request identity.</summary>
     [Fact]
     public async Task ShouldCaptureIdentityGivenQueueAndNoticePublications()

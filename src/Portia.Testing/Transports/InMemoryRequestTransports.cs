@@ -168,6 +168,10 @@ public sealed class InMemoryRequestTransports(
     {
         ArgumentNullException.ThrowIfNull(spec);
         spec.ValidateQueueHandoff(request);
+
+        if (spec.EnqueueOnFiring)
+            RequestScheduleSpec.RequireHandoffTransports(request, _catalog.Get(request.GetType()));
+
         ArgumentNullException.ThrowIfNull(metadata);
         ArgumentNullException.ThrowIfNull(actor);
         metadata.Validate(request);

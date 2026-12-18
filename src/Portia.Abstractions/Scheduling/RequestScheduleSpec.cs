@@ -18,4 +18,13 @@ public sealed record RequestScheduleSpec(
         if (EnqueueOnFiring && (DeliveryMode != RequestScheduleDeliveryMode.One || request is not IQueuable))
             throw new ArgumentException("Queue handoff requires single delivery and a queuable request.");
     }
+
+    internal static void RequireHandoffTransports(IRequest request, RequestTransportRegistration registration)
+    {
+        if (request is not ISchedulable || !registration.Transports.Contains(RequestTransportId.Schedule))
+            throw new InvalidRequestTransportException(request, RequestTransportId.Schedule);
+
+        if (request is not IQueuable || !registration.Transports.Contains(RequestTransportId.Queue))
+            throw new InvalidRequestTransportException(request, RequestTransportId.Queue);
+    }
 }

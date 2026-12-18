@@ -28,7 +28,6 @@ public sealed class FitzScheduledRequestConsumer(
 {
     const int MaxDeferredFirings = 32;
     const int MaxValidationRetryDelaySeconds = 30;
-    static readonly string[] QueueDependencies = [RequestTransportId.Queue.Value];
 
     readonly IScheduledRequestActorValidator _actorValidator =
         actorValidator ?? throw new ArgumentNullException(nameof(actorValidator));
@@ -42,6 +41,7 @@ public sealed class FitzScheduledRequestConsumer(
 
     readonly IScheduleClient _schedule = schedule ?? throw new ArgumentNullException(nameof(schedule));
     readonly WorkerAdmission? _admission;
+    readonly string[] _queueDependencies = [];
     readonly IServiceScopeFactory? _scopes;
     readonly ScheduleRuntimeStatusRegistry? _scheduleStatus;
     readonly IRequestDeserializer _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
@@ -55,14 +55,18 @@ public sealed class FitzScheduledRequestConsumer(
         TimeProvider timeProvider,
         ILogger<FitzScheduledRequestConsumer>? logger = null,
         ScheduleRuntimeStatusRegistry? scheduleStatus = null,
-        WorkerAdmission? admission = null
+        WorkerAdmission? admission = null,
+        string queueDependency = FitzRequestQueuePublisher.Dependency
     )
         : this(schedule, serializer, route, catalog, ScopedValidatorSentinel.Instance, logger, timeProvider)
     {
         _scopes = scopes ?? throw new ArgumentNullException(nameof(scopes));
         _scheduleStatus = scheduleStatus;
         _admission = admission;
+        _queueDependencies = [queueDependency];
     }
+
+    internal bool MaintainSubscription { get; init; }
 
     /// <inheritdoc />
     public async IAsyncEnumerable<RequestNotification> ReadAsync(
@@ -106,44 +110,19 @@ public sealed class FitzScheduledRequestConsumer(
 
         try
         {
-            // A Fitz schedule subscription is itself a pull-based IAsyncEnumerable (as of
-            // Cntryl.Fitz.Abstractions) — no callback bridging needed here anymore.
-            await using (var subscription = await _schedule.SubscribeAsync(_route, ct).ConfigureAwait(false))
+            // Keep pending work and its capacity on the listener across both faults and
+            // clean disconnects. A single, explicitly enumerated subscription still ends.
+            if (MaintainSubscription)
             {
-                await foreach (var notification in subscription.WithCancellation(ct).ConfigureAwait(false))
-                {
-                    // An entry with an invalid envelope or incomplete system identity is reported
-                    // and dropped rather than ending the
-                    // subscription, which would stop every other schedule on this route too. The
-                    // recorded fault is what tells an operator the entry needs recreating.
-                    if (Translate(notification) is not { } firing)
-                    {
-                        continue;
-                    }
-
-                    try
-                    {
-                        var attempt = await TryValidateActorAsync(firing, ct).ConfigureAwait(false);
-
-                        if (attempt.Actor is { } actor && firing.QueueRouteValues is null)
-                        {
-                            await output.WriteAsync(firing.Deliver(actor), ct).ConfigureAwait(false);
-                        }
-                        else if (attempt.Actor is not null || attempt.Retry)
-                        {
-                            await deferredSlots.WaitAsync(ct).ConfigureAwait(false);
-                            _ = pending.RemoveAll(task => task.IsCompletedSuccessfully);
-                            pending.Add(DeliverDeferredAsync(firing, attempt.Actor, output, deferredSlots, stop));
-                        }
-                    }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                    {
-                        RecordLost(firing.Route);
-                        throw;
-                    }
-                }
+                await FitzApplicationWorkers.RetryAsync(nameof(FitzScheduleWorkerDefinition), ReadSubscriptionAsync,
+                    TimeSpan.FromSeconds(1), _clock, logger, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await ReadSubscriptionAsync(ct).ConfigureAwait(false);
             }
 
+            ct.ThrowIfCancellationRequested();
             await Task.WhenAll(pending).ConfigureAwait(false);
             _ = output.TryComplete();
         }
@@ -151,17 +130,40 @@ public sealed class FitzScheduledRequestConsumer(
         {
             await stop.CancelAsync().ConfigureAwait(false);
 
-            try
-            {
-                await Task.WhenAll(pending).ConfigureAwait(false);
-            }
-            catch (Exception)
-            {
-                // The pump's failure remains primary during shutdown.
-            }
-
-
+            await Task.WhenAll(pending).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             _ = output.TryComplete(ex);
+        }
+
+        async Task ReadSubscriptionAsync(CancellationToken token)
+        {
+            await using var subscription = await _schedule.SubscribeAsync(_route, token).ConfigureAwait(false);
+
+            await foreach (var notification in subscription.WithCancellation(token).ConfigureAwait(false))
+            {
+                if (Translate(notification) is not { } firing)
+                    continue;
+
+                try
+                {
+                    var attempt = await TryValidateActorAsync(firing, token).ConfigureAwait(false);
+
+                    if (attempt.Actor is { } actor && firing.QueueRouteValues is null)
+                    {
+                        await output.WriteAsync(firing.Deliver(actor), token).ConfigureAwait(false);
+                    }
+                    else if (attempt.Actor is not null || attempt.Retry)
+                    {
+                        await deferredSlots.WaitAsync(token).ConfigureAwait(false);
+                        _ = pending.RemoveAll(task => task.IsCompletedSuccessfully);
+                        pending.Add(DeliverDeferredAsync(firing, attempt.Actor, output, deferredSlots, stop));
+                    }
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    RecordLost(firing.Route);
+                    throw;
+                }
+            }
         }
     }
 
@@ -202,8 +204,10 @@ public sealed class FitzScheduledRequestConsumer(
         {
             RecordLost(firing.Route);
         }
-        catch (Exception failure) when (FatalFailure.Contains(failure))
+        catch (Exception failure)
         {
+            // Normal validation and publication failures have already been handled. Surface
+            // unexpected task failures immediately even if the subscription stays open.
             _ = output.TryComplete(failure);
             await stop.CancelAsync().ConfigureAwait(false);
         }
@@ -235,7 +239,7 @@ public sealed class FitzScheduledRequestConsumer(
                 throw new InvalidOperationException("Queued schedule firings require a hosted schedule consumer.");
 
             if (_admission is not null)
-                permit = await _admission.EnterAsync(QueueDependencies, false, ct).ConfigureAwait(false);
+                permit = await _admission.EnterAsync(_queueDependencies, false, ct).ConfigureAwait(false);
 
             ct.ThrowIfCancellationRequested();
             await using var scope = _scopes.CreateAsyncScope();
@@ -304,13 +308,13 @@ public sealed class FitzScheduledRequestConsumer(
                           ?? throw new InvalidOperationException(
                               "A fired Fitz schedule entry deserialized to a result-bearing request; only no-result requests can be scheduled.");
 
-            var transports = _catalog.Get(request.GetType()).Transports;
+            var registration = _catalog.Get(request.GetType());
 
-            if (!transports.Contains(RequestTransportId.Schedule))
+            if (queued)
+                RequestScheduleSpec.RequireHandoffTransports(request, registration);
+            else if (!registration.Transports.Contains(RequestTransportId.Schedule))
                 throw new InvalidRequestTransportException(request, RequestTransportId.Schedule);
 
-            if (queued && (request is not IQueuable || !transports.Contains(RequestTransportId.Queue)))
-                throw new InvalidRequestTransportException(request, RequestTransportId.Queue);
             // The validator approves a system identity per fired route, so the request must be one that
             // declares this route; otherwise an entry could run another route's request as this principal.
 

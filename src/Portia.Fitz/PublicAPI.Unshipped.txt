@@ -1,4 +1,5 @@
 #nullable enable
+Cntryl.Portia.PortiaFitzBuilder.UseScheduleQueueDependency(string! dependency) -> Cntryl.Portia.PortiaFitzBuilder!
 *REMOVED*Cntryl.Portia.PortiaFitzApplicationExtensions
 *REMOVED*static Cntryl.Portia.PortiaFitzApplicationExtensions.AddFitz(this Cntryl.Portia.PortiaBuilder! application, Cntryl.Fitz.ClientConfig! configuration) -> Cntryl.Portia.PortiaBuilder!
 *REMOVED*static Cntryl.Portia.PortiaFitzApplicationExtensions.AddFitz(this Cntryl.Portia.PortiaBuilder! application, Cntryl.Fitz.ClientConfig! configuration, System.Action<Cntryl.Portia.PortiaFitzBuilder!>! configure) -> Cntryl.Portia.PortiaBuilder!

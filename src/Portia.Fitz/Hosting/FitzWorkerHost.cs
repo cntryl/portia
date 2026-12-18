@@ -12,6 +12,7 @@ sealed record FitzWorkerHost(
     TimeProvider Clock,
     WorkerAdmission? Admission,
     ScheduleRuntimeStatusRegistry? ScheduleStatus,
+    string ScheduleQueueDependency,
     ILogger<FitzRequestQueueConsumer>? QueueLogger,
     ILogger<FitzNoticeRequestConsumer>? NoticeLogger,
     ILogger<FitzScheduledRequestConsumer>? ScheduleLogger,

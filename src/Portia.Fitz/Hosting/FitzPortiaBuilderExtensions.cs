@@ -149,7 +149,7 @@ public static class FitzPortiaBuilderExtensions
             _ = services.AddSingleton(new CapacityClassifier(static (error, _) => error switch
             {
                 NoticeException { DomainCode: FitzErrorCodes.NoticeBusy } => "fitz.notice",
-                QueueException { DomainCode: FitzErrorCodes.QueueFull } => "fitz.queue",
+                QueueException { DomainCode: FitzErrorCodes.QueueFull } => FitzRequestQueuePublisher.Dependency,
                 ScheduleException { DomainCode: FitzErrorCodes.ScheduleBusy } => "fitz.schedule",
                 _ => null
             }, DuringHandling: true));

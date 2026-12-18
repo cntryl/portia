@@ -112,6 +112,7 @@ public sealed class PortiaFitzBuilder
     }
 
     internal IReadOnlyList<FitzWorkerDefinition> Workers => _workers.Value;
+    internal string ScheduleQueueDependency { get; private set; } = FitzRequestQueuePublisher.Dependency;
     internal FleetRunOptions? Fleet { get; private set; }
 
     internal FitzClient? CoordinationClient { get; private set; }
@@ -220,6 +221,15 @@ public sealed class PortiaFitzBuilder
     /// <summary>Activates schedule listeners for all selected handlers accepting schedulable requests.</summary>
     /// <returns>This builder, for chaining.</returns>
     public PortiaFitzBuilder AddScheduledWorkers() => EnableWorkers([RequestTransportId.Schedule], true);
+
+    /// <summary>Sets the worker admission dependency used by schedule handoffs to a different queue provider.</summary>
+    /// <param name="dependency">The stable dependency name shared with workloads using that provider. Defaults to fitz.queue.</param>
+    /// <returns>This builder, for chaining.</returns>
+    public PortiaFitzBuilder UseScheduleQueueDependency(string dependency)
+    {
+        ScheduleQueueDependency = IdentityText.Require(dependency, nameof(dependency));
+        return this;
+    }
 
     /// <summary>
     ///     Uses a separate caller-owned client for fleet coordination: membership, shard leases and owner probes.

@@ -148,7 +148,8 @@ of queue acceptance; see [queue acceptance and crash recovery](fitz.md#queue-acc
 
 For direct dispatch, workers skip firings during sustained host pressure or when local admission is full.
 Query `GetProcessorStatus` with the exact schedule route to see completed, skipped, and lost counts,
-the last successful dispatch, and the worker observation ID. An observation covers firings seen by
+the last successful dispatch or confirmed queue handoff, and the worker observation ID.
+An observation covers firings seen by
 that worker process. Counts reset on restart, and a missing observation gives no evidence about
 other workers. Each worker retains exact counts for configured routes and the first 1,024 additional
 dynamic routes. Further routes contribute only to totals and metrics. Readiness flags this with
@@ -160,8 +161,9 @@ for other firings. Schedule metric labels omit raw routes and tenant IDs.
 ### Hand off single schedule firings to a queue
 
 Set `EnqueueOnFiring` on a schedule using `RequestScheduleDeliveryMode.One`, the default. The
-request must implement both `ISchedulable` and `IQueuable`. Register the application's
-`IScheduledRequestQueueHandoff` on the schedule worker.
+request must implement both `ISchedulable` and `IQueuable`. Register both transports in the request
+catalog and the application's `IScheduledRequestQueueHandoff` on the schedule worker. Fitz and the
+in-memory scheduler check both capabilities before replacing an existing definition.
 
 ```csharp
 services.AddScoped<IScheduledRequestQueueHandoff, AccountScheduleQueueHandoff>();
@@ -178,19 +180,31 @@ the request, fired route, route values, approved principal, and logical request 
 Fitz queue, call `IRequestQueuePublisher.EnqueueAsync` with the carried route values and metadata
 and the application's usual actor token. The queue worker authenticates the token and authorizes
 request execution through its normal pipeline. A handoff can also use a queue provider selected
-by the application. Return from the handoff after acceptance is confirmed.
+by the application. Return from the handoff after acceptance is confirmed. A scheduled
+`IIdentifiedRequest` retains the same [operation identity](request-identities.md) across firings.
+Other requests receive a fresh request ID per firing.
 
-Queue handoffs run in fresh scopes, with concurrency controlled by worker admission. When all
-slots are occupied, the schedule subscriber pauses reading. Each subscription holds at most
-32 deferred firings, including validation retries and handoffs, or its lower worker ceiling.
-A sustained burst can still exhaust Fitz's live delivery buffer before work reaches the queue.
+Queue handoffs run in fresh scopes and require both worker and queue capacity. The schedule
+worker registers `fitz.queue` before applying fleet hints, including for dynamically created
+schedules. A Fitz queue-full response reduces that dependency's concurrency target while leaving
+the worker target intact. For a different queue provider, call
+`fitz.UseScheduleQueueDependency("orders-queue")` on the Fitz builder. Use the same stable name
+in `WorkloadOptions.Dependencies` for other workloads sharing that provider.
+
+Each listener shares up to 32 deferred slots between validation retries and handoffs, capped
+by the worker's concurrency ceiling. The reader can hold one more firing while waiting for a
+slot. A subscription failure leaves that bounded set of deferred tasks running. The hosted
+listener resubscribes with the same capacity. A sustained burst can still exhaust Fitz's live
+delivery buffer before work reaches the queue.
 
 #### Acceptable loss and what the worker reports
 
 - **Before receipt.** A cron occurrence can be missed when no listener is available, a connection
   drops, or the live buffer overflows. Fitz keeps the schedule definition and continues with future
   occurrences. Missed notifications have no replay and are outside Portia's per-firing loss counts.
-- **After receipt, before confirmed acceptance.** Portia makes one publication attempt. An enqueue
+- **After receipt, before confirmed acceptance.** Identity rejection drops the firing. Transient
+  validation failures retry off the read loop. Once validated, a firing gets one publication
+  attempt while the listener runs. Shutdown can interrupt pending work. An enqueue
   error or unknown acknowledgment counts as `lost` in `GetProcessorStatus`. An unknown
   acknowledgment can follow a successful publication, so the handler may still run. A queued
   schedule has no inline dispatch path.
@@ -198,9 +212,6 @@ A sustained burst can still exhaust Fitz's live delivery buffer before work reac
   acceptance. The queue worker reports handler completion separately. Fitz's queue redelivery and
   [best-effort persistence](#queue-acceptance-and-crash-recovery) apply from this point.
 
-A burst can exhaust the live buffer and end the subscription, with individual occurrences lost.
-The hosted listener retries the subscription for future firings. Pending work must remain bounded
-and burst pressure must be handled without an out-of-memory kill or a worker process restart.
 Applications that require every occurrence to produce work need committed intent, recovery, and
 stable business operation identities. Roll out queue-capable schedule workers before enabling
 handoff on definitions they share.

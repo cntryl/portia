@@ -93,8 +93,8 @@ public sealed class FitzRequestScheduler(
         spec.ValidateQueueHandoff(request);
         var registration = _catalog.Get(request.GetType());
 
-        if (spec.EnqueueOnFiring && !registration.Transports.Contains(RequestTransportId.Queue))
-            throw new InvalidRequestTransportException(request, RequestTransportId.Queue);
+        if (spec.EnqueueOnFiring)
+            RequestScheduleSpec.RequireHandoffTransports(request, registration);
 
         if (!RequestActor.IsSystem(actor))
         {

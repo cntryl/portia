@@ -78,6 +78,10 @@ sealed class FitzApplicationWorkers(
 
             if (schedules?.Any(declaration => declaration.EnqueueOnFiring) == true)
                 _ = required.Add(typeof(IScheduledRequestQueueHandoff));
+
+            // Register before the fleet samples peers, including for dynamically created schedules.
+            if (available.IsService(typeof(IScheduledRequestQueueHandoff)))
+                admission?.Register([configuration.ScheduleQueueDependency]);
         }
 
         foreach (var registration in _workloads)
@@ -179,7 +183,8 @@ sealed class FitzApplicationWorkers(
         // Each definition builds its own runner, so a worker kind added later is hosted here
         // without an arm to add — and cannot silently fall into another kind's branch.
         var host = new FitzWorkerHost(connection.Client, scopes, serializer, catalog, _clock,
-            admission, scheduleStatus, queueLogger, noticeLogger, scheduleLogger, runnerLogger, notificationLogger);
+            admission, scheduleStatus, configuration.ScheduleQueueDependency, queueLogger, noticeLogger, scheduleLogger,
+            runnerLogger, notificationLogger);
         var listeners = new List<Func<CancellationToken, Task>>();
 
         foreach (var worker in _workers)

@@ -1,5 +1,4 @@
 using System.Diagnostics.Metrics;
-using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using System.Text.Json;
 
@@ -12,166 +11,6 @@ namespace Cntryl.Portia;
 [Collection(TelemetryTestGroup.Name)]
 public sealed class FitzNotificationFaultTests
 {
-    /// <summary>Queue handoff applies exclusively to schedules with one recipient.</summary>
-    [Fact]
-    public async Task ShouldRejectQueueHandoffGivenBroadcastSchedule()
-    {
-        // Arrange
-        var serializer = TestJson.Serializer(typeof(UniversalAction));
-        var client = new TwoPayloadScheduleClient(ReadOnlyMemory<byte>.Empty);
-        var scheduler = new FitzRequestScheduler(client, serializer);
-        var spec = new RequestScheduleSpec("* * * * *", RequestScheduleDeliveryMode.Broadcast) { EnqueueOnFiring = true };
-
-        // Act
-        var error = await Record.ExceptionAsync(() => scheduler.EnsureAsync(new UniversalAction(1), spec,
-            RequestRouteValues.None, RequestActor.System, TestContext.Current.CancellationToken).AsTask());
-
-        // Assert
-        Assert.IsType<ArgumentException>(error);
-        Assert.True(client.CreatedBody.IsEmpty);
-    }
-
-    /// <summary>A schedule-only registration cannot publish firings to a queue.</summary>
-    [Fact]
-    public async Task ShouldRejectQueueHandoffGivenMissingQueueRegistration()
-    {
-        // Arrange
-        var serializer = TestJson.Serializer(typeof(UniversalAction));
-        var client = new TwoPayloadScheduleClient(ReadOnlyMemory<byte>.Empty);
-        var catalog = TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction));
-        var scheduler = new FitzRequestScheduler(client, serializer, catalog);
-        var spec = new RequestScheduleSpec("* * * * *") { EnqueueOnFiring = true };
-
-        // Act
-        var error = await Record.ExceptionAsync(() => scheduler.EnsureAsync(new UniversalAction(1), spec,
-            RequestRouteValues.None, RequestActor.System, TestContext.Current.CancellationToken).AsTask());
-
-        // Assert
-        Assert.IsType<InvalidRequestTransportException>(error);
-        Assert.True(client.CreatedBody.IsEmpty);
-    }
-
-    /// <summary>A slow queue handoff bounds the number of firings admitted from a burst.</summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ShouldBoundQueueHandoffGivenBurstWhilePublisherIsSlow(bool constrained)
-    {
-        // Arrange
-        const int burst = 96;
-        const string route = "schedule://test/shared/action/run";
-        var clock = TimeProvider.System;
-        var admission = constrained ? new WorkerAdmission(2, clock) : null;
-
-        if (admission is not null)
-        {
-            var pressure = new WorkerHostPressureSample(1, 57L * 1024 * 1024, 512L * 1024 * 1024, true, false);
-            admission.ObserveHostPressure(pressure);
-            admission.ObserveHostPressure(pressure);
-        }
-
-        var activeLimit = constrained ? 1 : 32;
-        var bufferedLimit = constrained ? 3 : 33;
-        var ct = TestContext.Current.CancellationToken;
-        var serializer = TestJson.Serializer(typeof(UniversalAction));
-        var catalog = QueueHandoffCatalog();
-        var definition = new TwoPayloadScheduleClient(ReadOnlyMemory<byte>.Empty);
-        _ = await new FitzRequestScheduler(definition, serializer, catalog).EnsureAsync(new UniversalAction(1),
-            new RequestScheduleSpec("* * * * *") { EnqueueOnFiring = true }, RequestRouteValues.None,
-            RequestActor.System, ct);
-        var publisher = new PausedQueueHandoff(activeLimit);
-        var services = new ServiceCollection();
-        _ = services.AddSingleton<IScheduledRequestQueueHandoff>(publisher);
-        _ = services.AddScoped<IScheduledRequestActorValidator, AllowScheduledRequestActorValidator>();
-        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-        var source = new TwoPayloadScheduleClient(definition.CreatedBody, burst);
-        var status = new ScheduleRuntimeStatusRegistry();
-        var consumer = new FitzScheduledRequestConsumer(source, serializer, route, catalog,
-            provider.GetRequiredService<IServiceScopeFactory>(), clock, scheduleStatus: status,
-            admission: admission);
-
-        // Act
-        var drain = DrainAsync();
-        var readWhilePaused = 0;
-
-        try
-        {
-            await publisher.Full.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
-            readWhilePaused = source.ReadCount;
-        }
-        finally
-        {
-            publisher.Release.TrySetResult();
-        }
-
-        var direct = await drain.WaitAsync(TimeSpan.FromSeconds(5), ct);
-
-        // Assert
-        Assert.InRange(readWhilePaused, activeLimit, bufferedLimit);
-        Assert.Equal(activeLimit, publisher.Peak);
-        Assert.Equal(0, direct);
-        Assert.Equal(burst, publisher.Deliveries.Count);
-        Assert.Equal(burst, publisher.Deliveries.Select(delivery => delivery.Metadata.RequestId).Distinct().Count());
-        Assert.All(publisher.Deliveries, delivery =>
-        {
-            Assert.Equal(route, delivery.ScheduleRoute);
-            Assert.Equal(new RequestRouteValues("test", "shared", "action", "run"), delivery.RouteValues);
-            Assert.True(RequestActor.IsSystem(delivery.Actor));
-        });
-        Assert.Equal(burst, status.Observe(route)!.CompletedFirings);
-
-        async Task<int> DrainAsync()
-        {
-            var count = 0;
-
-            await foreach (var _ in consumer.ReadAsync(ct))
-                count++;
-
-            return count;
-        }
-    }
-
-    /// <summary>An unsuccessful handoff counts once and the next firing can still enter the queue.</summary>
-    [Fact]
-    public async Task ShouldContinueGivenAnUnconfirmedQueueHandoff()
-    {
-        // Arrange
-        const string route = "schedule://test/shared/action/run";
-        var ct = TestContext.Current.CancellationToken;
-        var serializer = TestJson.Serializer(typeof(UniversalAction));
-        var catalog = QueueHandoffCatalog();
-        var definition = new TwoPayloadScheduleClient(ReadOnlyMemory<byte>.Empty);
-        _ = await new FitzRequestScheduler(definition, serializer, catalog).EnsureAsync(new UniversalAction(1),
-            new RequestScheduleSpec("* * * * *") { EnqueueOnFiring = true }, RequestRouteValues.None,
-            RequestActor.System, ct);
-        var publisher = new UncertainFirstHandoff();
-        var services = new ServiceCollection();
-        _ = services.AddSingleton<IScheduledRequestQueueHandoff>(publisher);
-        _ = services.AddScoped<IScheduledRequestActorValidator, AllowScheduledRequestActorValidator>();
-        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-        var status = new ScheduleRuntimeStatusRegistry();
-        var consumer = new FitzScheduledRequestConsumer(new TwoPayloadScheduleClient(definition.CreatedBody),
-            serializer, route, catalog, provider.GetRequiredService<IServiceScopeFactory>(),
-            TimeProvider.System, scheduleStatus: status);
-        var direct = new List<RequestNotification>();
-
-        // Act
-        await foreach (var notification in consumer.ReadAsync(ct))
-            direct.Add(notification);
-
-        // Assert
-        Assert.Empty(direct);
-        Assert.Equal(2, publisher.Attempts);
-        var observed = Assert.IsType<ProcessorScheduleStatus>(status.Observe(route));
-        Assert.Equal(1, observed.CompletedFirings);
-        Assert.Equal(1, observed.LostFirings);
-    }
-
-    static RequestTransportCatalog QueueHandoffCatalog() => new([
-        new(typeof(UniversalAction), [RequestTransportId.Schedule, RequestTransportId.Queue],
-            new RequestRouteAttribute("test", "shared", "action", "run"), new DiscriminatorAttribute("test.shared.action"))
-    ]);
-
     /// <summary>An ensured schedule definition uses the typed key rather than its route hash.</summary>
     [Fact]
     public async Task ShouldBindTypedOperationGivenEnsuredSchedule()
@@ -179,7 +18,7 @@ public sealed class FitzNotificationFaultTests
         // Arrange
         var request = new IdentifiedCommand(Uuid.CreateVersion4());
         var serializer = TestJson.Serializer(typeof(IdentifiedCommand));
-        var client = new TwoPayloadScheduleClient(ReadOnlyMemory<byte>.Empty);
+        var client = new TestScheduleClient();
         var scheduler = new FitzRequestScheduler(client, serializer);
 
         // Act
@@ -207,7 +46,7 @@ public sealed class FitzNotificationFaultTests
         var payload = JsonSerializer.SerializeToUtf8Bytes(
             new FitzScheduledRequestEnvelope(1, "portia:system", "Portia",
                 envelope.ToArray()), FitzJsonContext.Default.FitzScheduledRequestEnvelope);
-        var consumer = new FitzScheduledRequestConsumer(new TwoPayloadScheduleClient(payload), serializer,
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(payload, 2), serializer,
             "schedule://test/identity/command/apply",
             TestJson.Catalog(RequestTransportId.Schedule, typeof(IdentifiedCommand)),
             new AllowScheduledRequestActorValidator());
@@ -239,7 +78,7 @@ public sealed class FitzNotificationFaultTests
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         var clock = new ManualTestClock();
-        var consumer = new FitzScheduledRequestConsumer(new OnePayloadScheduleClient(payload), serializer,
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(payload), serializer,
             "schedule://test/shared/action/run",
             TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), clock);
@@ -274,7 +113,7 @@ public sealed class FitzNotificationFaultTests
         var clock = new ManualTestClock();
         var status = new ScheduleRuntimeStatusRegistry();
         const string route = "schedule://test/shared/action/run";
-        var consumer = new FitzScheduledRequestConsumer(new OnePayloadScheduleClient(ScheduledPayload(serializer)),
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(ScheduledPayload(serializer)),
             serializer, route,
             TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), clock, scheduleStatus: status);
@@ -306,7 +145,7 @@ public sealed class FitzNotificationFaultTests
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         var clock = new ManualTestClock();
-        var consumer = new FitzScheduledRequestConsumer(new OnePayloadScheduleClient(ScheduledPayload(serializer)),
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(ScheduledPayload(serializer)),
             serializer, "schedule://test/shared/action/run",
             TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), clock);
@@ -341,7 +180,7 @@ public sealed class FitzNotificationFaultTests
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         var clock = new ManualTestClock();
-        var consumer = new FitzScheduledRequestConsumer(new OnePayloadScheduleClient(ScheduledPayload(serializer)),
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(ScheduledPayload(serializer)),
             serializer, "schedule://test/shared/action/run",
             TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), clock);
@@ -380,7 +219,7 @@ public sealed class FitzNotificationFaultTests
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         var clock = new ManualTestClock();
-        var consumer = new FitzScheduledRequestConsumer(new TwoPayloadScheduleClient(ScheduledPayload(serializer)),
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(ScheduledPayload(serializer), 2),
             serializer, "schedule://test/shared/action/run",
             TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), clock);
@@ -433,7 +272,7 @@ public sealed class FitzNotificationFaultTests
         _ = services.AddSingleton(tracker);
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-        var consumer = new FitzScheduledRequestConsumer(new OnePayloadScheduleClient(payload), serializer,
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(payload), serializer,
             "schedule://test/shared/action/run",
             TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), new ManualTestClock());
@@ -458,7 +297,7 @@ public sealed class FitzNotificationFaultTests
         _ = services.AddSingleton(tracker);
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-        var consumer = new FitzScheduledRequestConsumer(new OnePayloadScheduleClient(ScheduledPayload(serializer)),
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(ScheduledPayload(serializer)),
             serializer, "schedule://test/shared/action/run",
             TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), new ManualTestClock());
@@ -486,7 +325,7 @@ public sealed class FitzNotificationFaultTests
         _ = services.AddSingleton(tracker);
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
-        var consumer = new FitzScheduledRequestConsumer(new TwoPayloadScheduleClient(payload), serializer,
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(payload, 2), serializer,
             "schedule://test/shared/action/run",
             TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System);
@@ -558,7 +397,7 @@ public sealed class FitzNotificationFaultTests
                 lost.Add(((string)values[0].Value!, (string)values[1].Value!, (string)values[2].Value!));
         });
         listener.Start();
-        var consumer = new FitzScheduledRequestConsumer(new OnePayloadScheduleClient(payload), serializer,
+        var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(payload), serializer,
             "schedule://test/shared/action/run",
             TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             new AllowScheduledRequestActorValidator());
@@ -577,140 +416,6 @@ public sealed class FitzNotificationFaultTests
         return JsonSerializer.SerializeToUtf8Bytes(
             new FitzScheduledRequestEnvelope(1, "scheduler", "portia", request.ToArray()),
             FitzJsonContext.Default.FitzScheduledRequestEnvelope);
-    }
-
-    sealed class OnePayloadScheduleClient(ReadOnlyMemory<byte> payload) : IScheduleClient
-    {
-        public Task<ScheduleSubscription> SubscribeAsync(string selector, CancellationToken ct = default) =>
-            Task.FromResult(new ScheduleSubscription(selector, Notifications(selector, ct),
-                _ => ValueTask.CompletedTask, Task.CompletedTask));
-
-        public Task<string?> CreateAsync(
-            string route,
-            string cron,
-            ScheduleDeliveryMode mode,
-            ReadOnlyMemory<byte> body,
-            CancellationToken ct = default
-        ) => throw new NotSupportedException();
-
-        public Task CancelAsync(string id, CancellationToken ct = default) => throw new NotSupportedException();
-
-        public Task CreateBatchAsync(IReadOnlyList<ScheduleEntry> entries, CancellationToken ct = default) =>
-            throw new NotSupportedException();
-
-        public Task<ScheduleListPage> ListAsync(string? continuation, ulong? limit, CancellationToken ct = default) =>
-            throw new NotSupportedException();
-
-        public Task<IReadOnlyList<ScheduleEntry>> ListBySelectorAsync(
-            string selector,
-            CancellationToken ct = default
-        ) => throw new NotSupportedException();
-
-        async IAsyncEnumerable<ScheduleNotification> Notifications(
-            string route,
-            [EnumeratorCancellation] CancellationToken ct
-        )
-        {
-            await Task.Yield();
-            ct.ThrowIfCancellationRequested();
-            yield return new ScheduleNotification(route, payload);
-        }
-    }
-
-    sealed class TwoPayloadScheduleClient(ReadOnlyMemory<byte> payload, int firingCount = 2) : IScheduleClient
-    {
-        int _readCount;
-        public ReadOnlyMemory<byte> CreatedBody { get; private set; }
-        public int ReadCount => Volatile.Read(ref _readCount);
-
-        public Task<ScheduleSubscription> SubscribeAsync(string selector, CancellationToken ct = default) =>
-            Task.FromResult(new ScheduleSubscription(selector, Notifications(selector, ct),
-                _ => ValueTask.CompletedTask, Task.CompletedTask));
-
-        public Task<string?> CreateAsync(
-            string route,
-            string cron,
-            ScheduleDeliveryMode mode,
-            ReadOnlyMemory<byte> body,
-            CancellationToken ct = default
-        )
-        {
-            CreatedBody = body;
-            return Task.FromResult<string?>(route);
-        }
-
-        public Task CancelAsync(string id, CancellationToken ct = default) => throw new NotSupportedException();
-
-        public Task CreateBatchAsync(IReadOnlyList<ScheduleEntry> entries, CancellationToken ct = default) =>
-            throw new NotSupportedException();
-
-        public Task<ScheduleListPage> ListAsync(string? continuation, ulong? limit, CancellationToken ct = default) =>
-            throw new NotSupportedException();
-
-        public Task<IReadOnlyList<ScheduleEntry>> ListBySelectorAsync(
-            string selector,
-            CancellationToken ct = default
-        ) => throw new NotSupportedException();
-
-        async IAsyncEnumerable<ScheduleNotification> Notifications(
-            string route,
-            [EnumeratorCancellation] CancellationToken ct
-        )
-        {
-            await Task.Yield();
-
-            for (var i = 0; i < firingCount; i++)
-            {
-                ct.ThrowIfCancellationRequested();
-                Interlocked.Increment(ref _readCount);
-                yield return new ScheduleNotification(route, payload);
-            }
-        }
-    }
-
-    sealed class PausedQueueHandoff(int limit) : IScheduledRequestQueueHandoff
-    {
-        readonly Lock _sync = new();
-        int _active;
-
-        public int Peak { get; private set; }
-        public TaskCompletionSource Full { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public System.Collections.Concurrent.ConcurrentQueue<ScheduledRequestQueueDelivery> Deliveries { get; } = new();
-
-        public async ValueTask EnqueueAsync(ScheduledRequestQueueDelivery delivery, CancellationToken ct)
-        {
-            lock (_sync)
-            {
-                Peak = Math.Max(Peak, ++_active);
-
-                if (_active == limit)
-                    _ = Full.TrySetResult();
-            }
-
-            try
-            {
-                await Release.Task.WaitAsync(ct);
-                Deliveries.Enqueue(delivery);
-            }
-            finally
-            {
-                lock (_sync)
-                    _active--;
-            }
-        }
-    }
-
-    sealed class UncertainFirstHandoff : IScheduledRequestQueueHandoff
-    {
-        int _attempts;
-
-        public int Attempts => Volatile.Read(ref _attempts);
-
-        public ValueTask EnqueueAsync(ScheduledRequestQueueDelivery delivery, CancellationToken ct) =>
-            Interlocked.Increment(ref _attempts) == 1
-                ? ValueTask.FromException(new TimeoutException("Queue acceptance is unknown."))
-                : ValueTask.CompletedTask;
     }
 
     // Deferred validator retries run concurrently with the route's read loop, so every count is guarded.
