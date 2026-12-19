@@ -28,9 +28,9 @@ concurrency:
 
 env:
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-  CASSIE_TEST_IMAGE: ${{ vars.CASSIE_TEST_IMAGE || 'ghcr.io/cntryl/cassie:latest' }}
-  FITZ_TEST_IMAGE: ${{ vars.FITZ_TEST_IMAGE || 'ghcr.io/cntryl/fitz:latest' }}
-  SQRZL_TEST_IMAGE: ${{ vars.SQRZL_TEST_IMAGE || 'ghcr.io/sqrzl/sqrzl:latest' }}
+  CASSIE_TEST_IMAGE: ghcr.io/cntryl/cassie:latest
+  FITZ_TEST_IMAGE: ghcr.io/cntryl/fitz:latest
+  SQRZL_TEST_IMAGE: ghcr.io/sqrzl/sqrzl:latest
 
 jobs:
   checks:
@@ -116,10 +116,10 @@ jobs:
     timeout-minutes: 20
     services:
       sqrzl:
-        image: ${{ vars.SQRZL_TEST_IMAGE || 'ghcr.io/sqrzl/sqrzl:latest' }}
+        image: ghcr.io/sqrzl/sqrzl:latest
         credentials:
           username: ${{ github.actor }}
-          password: ${{ (!vars.SQRZL_TEST_IMAGE || startsWith(vars.SQRZL_TEST_IMAGE, 'ghcr.io/')) && secrets.GITHUB_TOKEN || '' }}
+          password: ${{ secrets.GITHUB_TOKEN }}
         env:
           SQRZL_BLOBS_PATH: /app/blobs
           SQRZL_LOG_FORMAT: text
@@ -157,10 +157,10 @@ jobs:
     timeout-minutes: 30
     services:
       fitz: &fitz_service
-        image: ${{ vars.FITZ_TEST_IMAGE || 'ghcr.io/cntryl/fitz:latest' }}
+        image: ghcr.io/cntryl/fitz:latest
         credentials:
           username: ${{ github.actor }}
-          password: ${{ (!vars.FITZ_TEST_IMAGE || startsWith(vars.FITZ_TEST_IMAGE, 'ghcr.io/')) && secrets.GITHUB_TOKEN || '' }}
+          password: ${{ secrets.GITHUB_TOKEN }}
         env:
           OTEL_ENABLED: "false"
           FITZ_ADMIN_AUTH_MODE: open
@@ -204,10 +204,10 @@ jobs:
     services:
       fitz: *fitz_service
       cassie: &cassie_service
-        image: ${{ vars.CASSIE_TEST_IMAGE || 'ghcr.io/cntryl/cassie:latest' }}
+        image: ghcr.io/cntryl/cassie:latest
         credentials:
           username: ${{ github.actor }}
-          password: ${{ (!vars.CASSIE_TEST_IMAGE || startsWith(vars.CASSIE_TEST_IMAGE, 'ghcr.io/')) && secrets.GITHUB_TOKEN || '' }}
+          password: ${{ secrets.GITHUB_TOKEN }}
         env:
           CASSIE_STORAGE_MODE: memory
           CASSIE_ROOT_PASSWORD: portia-cassie-test
@@ -275,10 +275,8 @@ jobs:
         run: |
           pull_image() {
             local image="$1"
-            local tag="$2"
             for attempt in 1 2 3; do
               if timeout --kill-after=5s 45s docker pull "$image"; then
-                docker tag "$image" "$tag"
                 return
               fi
               if (( attempt < 3 )); then
@@ -289,12 +287,8 @@ jobs:
             return 1
           }
 
-          pull_image "$FITZ_TEST_IMAGE" portia-ci/fitz:prepulled
-          pull_image "$CASSIE_TEST_IMAGE" portia-ci/cassie:prepulled
-          {
-            echo 'FITZ_TEST_IMAGE=portia-ci/fitz:prepulled'
-            echo 'CASSIE_TEST_IMAGE=portia-ci/cassie:prepulled'
-          } >> "$GITHUB_ENV"
+          pull_image "$FITZ_TEST_IMAGE"
+          pull_image "$CASSIE_TEST_IMAGE"
       - name: Test Accounts projection storage
         run: >-
           dotnet test --project example/test/Acme.Accounts.Integration.Tests/Acme.Accounts.Integration.Tests.csproj
