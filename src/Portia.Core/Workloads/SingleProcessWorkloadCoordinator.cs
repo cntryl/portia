@@ -46,7 +46,7 @@ public sealed class SingleProcessWorkloadCoordinator : IWorkloadCoordinator
             nameof(reconcileInterval));
         _clock = timeProvider ?? TimeProvider.System;
         _stopTimeout = TimeSpan.FromSeconds(30);
-        _maximumConcurrentStarts = maximumConcurrentStarts ?? Math.Min(Environment.ProcessorCount, 8);
+        _maximumConcurrentStarts = maximumConcurrentStarts ?? HostResourceCapacity.MaximumConcurrentStarts(8);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(_maximumConcurrentStarts, 0,
             nameof(maximumConcurrentStarts));
     }

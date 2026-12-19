@@ -6,6 +6,7 @@ namespace Cntryl.Portia.Testing;
 /// <summary>Provisions an isolated Fitz broker per test.</summary>
 public sealed class FitzTestFixture : IAsyncDisposable
 {
+    // Deliberately track latest: a Fitz regression must fail tests.
     const string FitzImage = "ghcr.io/cntryl/fitz:latest";
     readonly TestSuiteBudget _brokers;
     readonly TimeSpan _timeout;

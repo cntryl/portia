@@ -1,4 +1,8 @@
 using System.Collections.Concurrent;
+using System.IO;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Net.WebSockets;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
@@ -153,7 +157,8 @@ sealed partial class PortiaDependencyStartup(
                 {
                     budget.Token.ThrowIfCancellationRequested();
                     _pending[dependency.Name] = "Initializing provider.";
-                    var initialized = await AttemptAsync(dependency, InitializeAsync, settings.Timeout, budget.Token)
+                    var initialized = await AttemptAsync(dependency, InitializeAsync, settings.Timeout, budget.Token,
+                            unexpectedExceptionsTransient: false)
                         .ConfigureAwait(false);
                     budget.Token.ThrowIfCancellationRequested();
 
@@ -233,7 +238,13 @@ sealed partial class PortiaDependencyStartup(
         return allReady;
     }
 
-    Task<Observation> AttemptAsync(Dependency dependency, Check check, TimeSpan timeout, CancellationToken ct)
+    Task<Observation> AttemptAsync(
+        Dependency dependency,
+        Check check,
+        TimeSpan timeout,
+        CancellationToken ct,
+        bool unexpectedExceptionsTransient = true
+    )
     {
         // A deadline releases the waiter. Only the actual operation releases its scope and slot.
         if (dependency.InFlight is { IsCompleted: false })
@@ -262,6 +273,16 @@ sealed partial class PortiaDependencyStartup(
             catch (OperationCanceledException) when (attempt.IsCancellationRequested || ct.IsCancellationRequested)
             {
                 return new Observation(StartupDependencyStatus.TemporarilyUnavailable, "Canceled.");
+            }
+            catch (OperationCanceledException) when (unexpectedExceptionsTransient)
+            {
+                return new Observation(StartupDependencyStatus.TemporarilyUnavailable,
+                    "Provider-owned timeout.");
+            }
+            catch (Exception ex) when (unexpectedExceptionsTransient && IsTransientStartupException(ex))
+            {
+                return new Observation(StartupDependencyStatus.TemporarilyUnavailable,
+                    $"Operation threw {ex.GetType().Name}.");
             }
             catch (Exception ex)
             {
@@ -296,6 +317,9 @@ sealed partial class PortiaDependencyStartup(
                     _ = CancelAndDisposeAsync(attempt, work);
             }
         }
+
+        static bool IsTransientStartupException(Exception exception) => exception is
+            IOException or SocketException or TimeoutException or HttpRequestException or WebSocketException;
     }
 
     static async Task CancelAndDisposeAsync(CancellationTokenSource attempt, Task work)

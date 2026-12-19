@@ -28,6 +28,7 @@ concurrency:
 
 env:
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  # Deliberately track latest: provider regressions must fail CI.
   CASSIE_TEST_IMAGE: ghcr.io/cntryl/cassie:latest
   FITZ_TEST_IMAGE: ghcr.io/cntryl/fitz:latest
   SQRZL_TEST_IMAGE: ghcr.io/sqrzl/sqrzl:latest
@@ -116,6 +117,7 @@ jobs:
     timeout-minutes: 20
     services:
       sqrzl:
+        # Deliberately track latest: a provider regression must fail storage tests.
         image: ghcr.io/sqrzl/sqrzl:latest
         credentials:
           username: ${{ github.actor }}
@@ -157,6 +159,7 @@ jobs:
     timeout-minutes: 30
     services:
       fitz: &fitz_service
+        # Deliberately track latest: a provider regression must fail broker tests.
         image: ghcr.io/cntryl/fitz:latest
         credentials:
           username: ${{ github.actor }}
@@ -204,6 +207,7 @@ jobs:
     services:
       fitz: *fitz_service
       cassie: &cassie_service
+        # Deliberately track latest: a provider regression must fail Cassie tests.
         image: ghcr.io/cntryl/cassie:latest
         credentials:
           username: ${{ github.actor }}

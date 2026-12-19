@@ -15,10 +15,8 @@ Register only the fixtures your suite uses with xUnit v3
 (`[assembly: AssemblyFixture(typeof(PortiaXunitFixture))]`) and inject them into test classes.
 You can also construct and dispose the provider fixtures directly in any test runner.
 
-Portia's integration environments track the latest provider images. To reproduce a failure or
-use a candidate build, set an image reference in the environment before starting Compose or the
-fixture. GitHub Actions uses provider `:latest` tags directly. Local Compose and fixture overrides
-remain available when validating a candidate image.
+Integration environments use the latest Fitz, Cassie, and Sqrzl images. Set an image environment
+variable before starting Compose or a fixture to reproduce a failure with a candidate build.
 
 | Environment variable | Default image | Read by |
 | --- | --- | --- |

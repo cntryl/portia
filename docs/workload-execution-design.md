@@ -64,8 +64,12 @@ only explicit pool-full or capacity refusals; ordinary business errors should no
 The aggregate resource budget still needs to account for every replica.
 
 At critical memory pressure, the worker stops admitting new passes and lets held permits drain.
-Admission restarts with a single permit after headroom recovers. Worker status reports the current
-target and pause reason. A permit covers the work through scope cleanup.
+Critical pause uses measured container headroom, independent of a sampler's pressure flag. It enters
+below 5% and recovers above 10%, then restarts with a one-permit ramp. Worker status reports the
+current target and pause reason. A permit covers the work through scope cleanup.
+Unless `MaxConcurrentPasses` is configured, automatic admission also applies the container's
+cgroup CPU quota, CPU throttling, and memory headroom to the worker ceiling.
+The effective quota also bounds tenant, single-process, and Fitz sharded startup fan-out.
 
 Cassie releases the ordinary processing connection and admission slots before waiting for
 the database's single schema lane. It opens a separate connection, checks the claim and

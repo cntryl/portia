@@ -19,21 +19,10 @@ sealed class FitzApplicationConnection(
 
     internal FitzClient Coordination { get; } = coordination ?? client;
 
-    internal StartupDependencyStatus Status
-    {
-        get
-        {
-            if (Client.State == ConnectionState.Closed ||
-                (requiresCoordination && Coordination.State == ConnectionState.Closed))
-            {
-                return StartupDependencyStatus.PermanentlyFailed;
-            }
-
-            return Client.IsConnected && (!requiresCoordination || Coordination.IsConnected)
-                ? StartupDependencyStatus.Ready
-                : StartupDependencyStatus.TemporarilyUnavailable;
-        }
-    }
+    internal StartupDependencyStatus Status =>
+        Client.IsConnected && (!requiresCoordination || Coordination.IsConnected)
+            ? StartupDependencyStatus.Ready
+            : StartupDependencyStatus.TemporarilyUnavailable;
 
     internal async ValueTask<StartupDependencyStatus> ConnectAsync(CancellationToken ct)
     {

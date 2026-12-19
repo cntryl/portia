@@ -7,11 +7,10 @@ realm for each row. Use a dedicated, disposable broker with local disk storage.
 
 ## Build and run
 
-Use the same .NET 11 SDK, OS, hardware, and broker image tag for every run in a comparison.
-Use a fresh broker data directory for each process. Record the container image digest, storage
-mount type, and broker config along with the machine and SDK details; hold them constant. Run Fitz
-from `ghcr.io/cntryl/fitz:latest` so a new latest image can break the benchmark. The
-example uses Docker's local writable layer and disables Fitz authentication on a loopback port.
+Hold the .NET 11 SDK, OS, hardware, fresh broker data directory, storage mount, and broker config
+constant across comparison runs. Record the resolved Fitz image digest, but run Fitz from
+`ghcr.io/cntryl/fitz:latest` so provider changes exercise the benchmark. The example disables Fitz
+authentication on a loopback port.
 
 ```sh
 fitz_tag="${FITZ_TEST_IMAGE:-ghcr.io/cntryl/fitz:latest}"

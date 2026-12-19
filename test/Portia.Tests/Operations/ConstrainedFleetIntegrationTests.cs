@@ -57,6 +57,7 @@ public sealed class ConstrainedFleetIntegrationTests
         var binaries = Path.GetFullPath(
             $"../../../../../test/Portia.Operations.TestWorker/bin/{configuration}/net11.0", AppContext.BaseDirectory);
         var workerFiles = Path.Combine(root, "app");
+        // Deliberately track latest: provider regressions must fail this qualification.
         var fitzImage = Environment.GetEnvironmentVariable("FITZ_TEST_IMAGE") ?? "ghcr.io/cntryl/fitz:latest";
         var cassieImage = Environment.GetEnvironmentVariable("CASSIE_TEST_IMAGE") ?? "ghcr.io/cntryl/cassie:latest";
         var networkCreated = false;

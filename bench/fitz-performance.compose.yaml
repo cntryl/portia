@@ -1,5 +1,6 @@
 services:
   fitz:
+    # Deliberately track latest: a provider regression must fail these tests.
     image: ${FITZ_TEST_IMAGE:-ghcr.io/cntryl/fitz:latest}
     environment:
       OTEL_ENABLED: "false"
