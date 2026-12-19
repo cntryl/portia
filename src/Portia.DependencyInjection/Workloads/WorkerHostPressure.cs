@@ -25,6 +25,18 @@ public readonly struct WorkerHostPressureSample
         long memoryLimitBytes,
         bool memoryPressure,
         bool threadPoolStarved
+    ) : this(availableProcessorCount, availableMemoryBytes, memoryLimitBytes, memoryPressure,
+        threadPoolStarved, cpuThrottled: false)
+    {
+    }
+
+    internal WorkerHostPressureSample(
+        int availableProcessorCount,
+        long availableMemoryBytes,
+        long memoryLimitBytes,
+        bool memoryPressure,
+        bool threadPoolStarved,
+        bool cpuThrottled
     )
     {
         AvailableProcessorCount = availableProcessorCount;
@@ -32,6 +44,7 @@ public readonly struct WorkerHostPressureSample
         MemoryLimitBytes = memoryLimitBytes;
         MemoryPressure = memoryPressure;
         ThreadPoolStarved = threadPoolStarved;
+        CpuThrottled = cpuThrottled;
     }
 
     /// <summary>Gets the processor count visible to this process.</summary>
@@ -49,6 +62,8 @@ public readonly struct WorkerHostPressureSample
     /// <summary>Gets whether queued work lacks available worker threads.</summary>
     public bool ThreadPoolStarved { get; }
 
+    internal bool CpuThrottled { get; }
+
     internal int RecommendedConcurrency(int ceiling)
     {
         var cpuTarget = Math.Max(1, AvailableProcessorCount) * 2L;
@@ -58,19 +73,28 @@ public readonly struct WorkerHostPressureSample
         return (int)Math.Max(1, Math.Min(ceiling, Math.Min(cpuTarget, memoryTarget)));
     }
 
-    internal string? PressureReason => MemoryPressure && ThreadPoolStarved
-        ? "memory_and_thread_pool"
-        : MemoryPressure
-            ? "memory"
-            : ThreadPoolStarved
-                ? "thread_pool_starvation"
-                : null;
+    internal string? PressureReason => CpuThrottled
+        ? "cpu_throttling"
+        : MemoryPressure && ThreadPoolStarved
+            ? "memory_and_thread_pool"
+            : MemoryPressure
+                ? "memory"
+                : ThreadPoolStarved
+                    ? "thread_pool_starvation"
+                    : null;
 }
 
-sealed class RuntimeWorkerHostPressureSampler(Func<(long Limit, long InUse)>? sampleContainer = null)
+sealed class RuntimeWorkerHostPressureSampler(
+    Func<(long Limit, long InUse)>? sampleContainer = null,
+    Func<(long Quota, long Period)>? sampleCpu = null,
+    Func<bool>? sampleCpuThrottling = null,
+    Func<IReadOnlyDictionary<string, long>>? sampleCpuStats = null)
     : IWorkerHostPressureSampler
 {
     static readonly Lazy<(string Usage, string Limit)[]> ContainerCounters = new(FindContainerCounters);
+    static readonly Lazy<(string Path, string Field)[]> CpuStatCounters = new(FindCpuStatCounters);
+    readonly Lock _cpuStatsGate = new();
+    readonly Dictionary<string, long> _lastThrottledValues = [];
 
     public WorkerHostPressureSample Sample()
     {
@@ -92,13 +116,148 @@ sealed class RuntimeWorkerHostPressureSampler(Func<(long Limit, long InUse)>? sa
                              (heapBudget > 0 && GC.GetTotalMemory(forceFullCollection: false) >= heapBudget - heapBudget / 5);
         }
 
+        var cpu = sampleCpu is null ? HostResourceCapacity.ReadCpuQuota() : sampleCpu();
+        var availableProcessorCount = HostResourceCapacity.EffectiveProcessorCount(
+            Environment.ProcessorCount, cpu.Quota, cpu.Period);
+
+        var cpuThrottled = sampleCpuThrottling is null
+            ? ReadContainerCpuThrottling()
+            : sampleCpuThrottling();
+
         ThreadPool.GetAvailableThreads(out var availableWorkers, out _);
         var queued = ThreadPool.PendingWorkItemCount;
         var threadPoolStarved = queued > 0 &&
                                 (availableWorkers == 0 || queued >= Math.Max(8L, ThreadPool.ThreadCount * 2L));
 
-        return new WorkerHostPressureSample(Environment.ProcessorCount, available, limit, memoryPressure,
-            threadPoolStarved);
+        return new WorkerHostPressureSample(availableProcessorCount, available, limit, memoryPressure,
+            threadPoolStarved, cpuThrottled);
+    }
+
+    bool ReadContainerCpuThrottling()
+    {
+        IReadOnlyDictionary<string, long> stats;
+
+        if (sampleCpuStats is not null)
+        {
+            stats = sampleCpuStats();
+        }
+        else
+        {
+            var actual = new Dictionary<string, long>(StringComparer.Ordinal);
+
+            foreach (var (path, field) in CpuStatCounters.Value)
+            {
+                try
+                {
+                    foreach (var line in File.ReadLines(path))
+                    {
+                        var fields = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+
+                        if (fields.Length == 2 &&
+                            fields[0].Equals(field, StringComparison.Ordinal) &&
+                            long.TryParse(fields[1], CultureInfo.InvariantCulture, out var value) &&
+                            value >= 0)
+                        {
+                            actual[$"{path}:{field}"] = value;
+                            break;
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Hosts can remove a group or restrict counters. The host processor sample remains available.
+                }
+            }
+
+            stats = actual;
+        }
+
+        lock (_cpuStatsGate)
+        {
+            var increased = false;
+
+            foreach (var (counter, value) in stats)
+            {
+                if (!_lastThrottledValues.TryGetValue(counter, out var previous))
+                {
+                    _lastThrottledValues.Add(counter, value);
+                    continue;
+                }
+
+                if (value > previous)
+                    increased = true;
+
+                _lastThrottledValues[counter] = value;
+            }
+
+            return increased;
+        }
+    }
+
+    static (string Path, string Field)[] FindCpuStatCounters()
+    {
+        if (!OperatingSystem.IsLinux())
+            return [];
+
+        var counters = new HashSet<(string Path, string Field)>();
+
+        try
+        {
+            foreach (var line in File.ReadLines("/proc/self/cgroup"))
+            {
+                var fields = line.Split(':', 3);
+
+                if (fields.Length != 3)
+                    continue;
+
+                if (fields[1].Length == 0)
+                {
+                    AddCpuStatCounters("/sys/fs/cgroup", fields[2], "throttled_usec", counters);
+                }
+                else if (fields[1].Split(',').Contains("cpu"))
+                {
+                    foreach (var root in new[] { "/sys/fs/cgroup/cpu,cpuacct", "/sys/fs/cgroup/cpuacct,cpu",
+                                 "/sys/fs/cgroup/cpu" })
+                    {
+                        AddCpuStatCounters(root, fields[2], "throttled_time", counters);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Hosts can use no cgroup hierarchy or restrict process cgroup data.
+        }
+
+        return [.. counters];
+    }
+
+    static void AddCpuStatCounters(
+        string root,
+        string group,
+        string field,
+        HashSet<(string Path, string Field)> counters
+    )
+    {
+        var directory = Path.GetFullPath(Path.Combine(root, group.TrimStart('/')));
+
+        while (directory.Length >= root.Length)
+        {
+            var path = Path.Combine(directory, "cpu.stat");
+
+            if (File.Exists(path))
+                counters.Add((path, field));
+
+            if (directory == root)
+                break;
+
+            var parent = Path.GetDirectoryName(directory);
+
+            if (parent is null)
+                break;
+
+            directory = parent;
+        }
     }
 
     static (long Limit, long InUse) ReadContainerMemory()

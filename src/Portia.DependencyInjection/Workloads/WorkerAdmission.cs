@@ -23,6 +23,7 @@ sealed class WorkerAdmission(
     internal const string Events = "events";
     internal const string Projections = "projections";
     internal const string Operations = "operations";
+    const int MaximumQueuedWaiters = 256;
 
     readonly CapacityClassifier[] _classifiers = [.. classifiers ?? []];
     readonly WorkerDependencyCapacity[] _dependencyCapacities = [.. dependencyCapacities ?? []];
@@ -98,7 +99,7 @@ sealed class WorkerAdmission(
         lock (_sync)
         {
             _lastHostSample = sample;
-            var memoryPaused = sample.MemoryLimitBytes > 0 && sample.MemoryPressure &&
+            var memoryPaused = sample.MemoryLimitBytes > 0 &&
                                sample.AvailableMemoryBytes <= sample.MemoryLimitBytes / (_memoryPaused ? 10 : 20);
 
             if (memoryPaused)
@@ -260,7 +261,28 @@ sealed class WorkerAdmission(
         }
     }
 
-    internal Task<Permit> EnterAsync(string[] dependencies, bool priority, CancellationToken ct, Func<bool>? wake = null)
+    internal async Task<Permit> EnterAsync(
+        string[] dependencies,
+        bool priority,
+        CancellationToken ct,
+        Func<bool>? wake = null
+    )
+    {
+        while (true)
+        {
+            if (await TryEnterAsync(dependencies, priority, ct, wake).ConfigureAwait(false) is { } permit)
+                return permit;
+
+            await Task.Delay(TimeSpan.FromMilliseconds(10), clock, ct).ConfigureAwait(false);
+        }
+    }
+
+    internal async Task<Permit?> TryEnterAsync(
+        string[] dependencies,
+        bool priority,
+        CancellationToken ct,
+        Func<bool>? wake = null
+    )
     {
         ct.ThrowIfCancellationRequested();
         var started = clock.GetTimestamp();
@@ -268,6 +290,9 @@ sealed class WorkerAdmission(
 
         lock (_sync)
         {
+            if (_priority.Count + _ordinary.Count >= MaximumQueuedWaiters)
+                return null;
+
             var budgets = Array.ConvertAll(dependencies, GetBudget);
             node = (priority ? _priority : _ordinary).AddLast(new Waiter(budgets, wake));
 
@@ -283,10 +308,10 @@ sealed class WorkerAdmission(
         }
 
         if (node.Value.Ready.Task.IsCompleted)
-            return node.Value.Ready.Task;
+            return await node.Value.Ready.Task.ConfigureAwait(false);
 
         AdmissionMetrics.Record("saturation");
-        return WaitAsync(node, started, ct);
+        return await WaitAsync(node, started, ct).ConfigureAwait(false);
     }
 
     IScheduledRequestPermit? IScheduledRequestAdmission.TryEnterSchedule()

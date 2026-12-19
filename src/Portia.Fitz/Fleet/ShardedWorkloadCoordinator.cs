@@ -26,8 +26,8 @@ sealed class ShardedWorkloadCoordinator(
     // admission state. Leave excess work in the shard bucket until the worker can make progress.
     const int MaximumQueuedPassesForStartup = 256;
     readonly TimeProvider _clock = clock ?? TimeProvider.System;
-    readonly int _startCeiling = startConcurrency ?? Environment.ProcessorCount;
-    readonly PassGate _starts = new(startConcurrency ?? Environment.ProcessorCount);
+    readonly int _startCeiling = startConcurrency ?? HostResourceCapacity.EffectiveProcessorCount();
+    readonly PassGate _starts = new(startConcurrency ?? HostResourceCapacity.EffectiveProcessorCount());
 
     internal Task RunAsync(
         Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
@@ -70,7 +70,7 @@ sealed class ShardedWorkloadCoordinator(
                     _starts.SetMaximum(adjusted);
                 }
 
-                foreach (var (identity, current) in running)
+                foreach (var (identity, current) in running.ToArray())
                 {
                     if (desired.Contains(identity))
                         continue;
@@ -81,7 +81,7 @@ sealed class ShardedWorkloadCoordinator(
 
                 await CancelAsync([.. stopping.Values]).ConfigureAwait(false);
 
-                foreach (var (identity, stopped) in stopping)
+                foreach (var (identity, stopped) in stopping.ToArray())
                 {
                     if (!stopped.Execution.IsCompleted)
                         continue;

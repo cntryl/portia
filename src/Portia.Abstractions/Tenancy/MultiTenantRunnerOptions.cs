@@ -14,7 +14,7 @@ public sealed class MultiTenantRunnerOptions
     ///     Gets or sets the maximum number of tenant start callbacks whose synchronous initialization
     ///     may run at once. Defaults to the processor count, capped at eight.
     /// </summary>
-    public int MaximumConcurrentStarts { get; set; } = Math.Clamp(Environment.ProcessorCount, 1, 8);
+    public int MaximumConcurrentStarts { get; set; } = HostResourceCapacity.MaximumConcurrentStarts(8);
 
     /// <summary>Gets or sets the shared cleanup grace period during host shutdown.</summary>
     public TimeSpan ShutdownGrace { get; set; } = TimeSpan.FromSeconds(5);

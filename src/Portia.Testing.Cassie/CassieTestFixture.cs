@@ -5,6 +5,7 @@ namespace Cntryl.Portia.Testing;
 /// server. The supplied account must be able to create and drop databases.</remarks>
 public sealed class CassieTestFixture : IAsyncDisposable
 {
+    // Deliberately track latest: a Cassie regression must fail tests.
     const string CassieImage = "ghcr.io/cntryl/cassie:latest";
     readonly Lock _gate = new();
     readonly TestSuiteBudget _servers = new(Math.Clamp(Environment.ProcessorCount / 2, 2, 4));

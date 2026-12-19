@@ -373,6 +373,7 @@ public sealed class ShardedWorkloadCoordinatorTests
         IReadOnlyCollection<WorkloadIdentity> workloads = [removed, kept];
         var stopped = new ConcurrentDictionary<WorkloadIdentity, byte>();
         var started = new ConcurrentDictionary<WorkloadIdentity, byte>();
+        var keptHeartbeats = 0;
         using var lifetime = new CancellationTokenSource();
         var run = coordinator.RunAsync(() => Volatile.Read(ref workloads), async (identity, token) =>
         {
@@ -380,7 +381,18 @@ public sealed class ShardedWorkloadCoordinatorTests
 
             try
             {
-                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                if (identity == kept)
+                {
+                    while (!token.IsCancellationRequested)
+                    {
+                        _ = Interlocked.Increment(ref keptHeartbeats);
+                        await Task.Delay(20, token);
+                    }
+                }
+                else
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                }
             }
             finally
             {
@@ -393,11 +405,17 @@ public sealed class ShardedWorkloadCoordinatorTests
         Volatile.Write(ref workloads, [kept]);
         await WaitUntilAsync(() => stopped.ContainsKey(removed));
         var keptStopped = stopped.ContainsKey(kept);
+        var heartbeatsBeforeRemoval = Volatile.Read(ref keptHeartbeats);
+        await Task.Delay(60, lifetime.Token);
+        var heartbeatsAfterRemoval = Volatile.Read(ref keptHeartbeats);
+        var coordinatorFaulted = run.IsFaulted;
         await lifetime.CancelAsync();
         _ = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
 
         // Assert
         Assert.False(keptStopped);
+        Assert.True(heartbeatsAfterRemoval > heartbeatsBeforeRemoval);
+        Assert.False(coordinatorFaulted);
     }
 
     /// <summary>A reappearing identity cannot overlap its previous callback while a sibling can start.</summary>

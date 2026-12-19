@@ -24,6 +24,7 @@ public sealed class AccountColdStartTests
         port.Start();
         var fitzPort = ((IPEndPoint)port.LocalEndpoint).Port;
         port.Stop();
+        // Deliberately track latest: a Fitz regression must fail this test.
         var image = Environment.GetEnvironmentVariable("FITZ_TEST_IMAGE") ?? "ghcr.io/cntryl/fitz:latest";
         await using var broker = new ContainerBuilder(image)
             .WithPortBinding(fitzPort, 4090)

@@ -132,7 +132,8 @@ and `M` per-tenant processors there are `N x M` workloads, but the broker cost d
 that product:
 
 - `MultiTenantRunner.RunAsync` limits concurrent synchronous tenant-start callbacks to
-  `MultiTenantRunnerOptions.MaximumConcurrentStarts` (processor count, capped at eight, by default).
+  `MultiTenantRunnerOptions.MaximumConcurrentStarts` (effective cgroup processor count,
+  capped at eight, by default).
   It releases a slot when a callback returns its workload task, so tenant scopes and synchronous
   workload setup arrive in a bounded burst without tying up a slot for each workload's lifetime.
   This long-lived callback API keeps one runner task and cancellation source per tenant. Portia's
@@ -201,9 +202,9 @@ dotnet "$bench" pattern-scale --qualify --probe 30
 
 The coordinator starts a dedicated Compose broker on loopback ports 40902 and 40903. Use Docker
 with cgroup v2 and enough capacity for eight workers plus Fitz. Reproduce CI with
-`FITZ_TEST_IMAGE=ghcr.io/cntryl/fitz:latest` and the worker image in the
-[qualification workflow](../.github/workflows/pattern-scale.yml). Workers use a read-only mount of the build
-output. Keep that directory unchanged during the run. Stop the dedicated broker afterward with
+`FITZ_TEST_IMAGE=ghcr.io/cntryl/fitz:latest` and `PORTIA_SCALE_WORKER_IMAGE` from the
+[qualification workflow](../.github/workflows/pattern-scale.yml). Workers mount the build output read-only.
+Keep that directory unchanged during the run. Stop the broker afterward with
 `docker compose -p portia-pattern-scale -f bench/fitz-performance.compose.yaml down`.
 
 The 512 MiB worker containers set `DOTNET_GCConserveMemory=9` and

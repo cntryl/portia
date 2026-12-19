@@ -25,6 +25,56 @@ public sealed class WorkerAdmissionTests
         Assert.False(admittedWhileCritical);
     }
 
+    /// <summary>Low headroom pauses admission even when a sampler omits the pressure flag.</summary>
+    [Fact]
+    public void ShouldPauseAdmissionGivenLowHeadroomWithoutPressureFlag()
+    {
+        // Arrange
+        var gate = new WorkerAdmission(8, new ManualTestClock());
+        var low = new WorkerHostPressureSample(
+            2, 16L * 1024 * 1024, 512L * 1024 * 1024,
+            false, false);
+
+        // Act
+        gate.ObserveHostPressure(low);
+        var observation = gate.ObserveWorker();
+
+        // Assert
+        Assert.Equal(0, observation.Target);
+        Assert.Equal("host_memory_critical", observation.Reason);
+    }
+
+    /// <summary>Critical memory recovery holds a hysteresis band before another pause can occur.</summary>
+    [Fact]
+    public void ShouldHoldRecoveryBandGivenMemoryPressureFlaps()
+    {
+        // Arrange
+        var gate = new WorkerAdmission(8, new ManualTestClock());
+        var critical = new WorkerHostPressureSample(
+            2, 16L * 1024 * 1024, 512L * 1024 * 1024,
+            true, false);
+        var nearLimit = new WorkerHostPressureSample(
+            2, 40L * 1024 * 1024, 512L * 1024 * 1024,
+            true, false);
+        var recovered = new WorkerHostPressureSample(
+            2, 60L * 1024 * 1024, 512L * 1024 * 1024,
+            false, false);
+
+        // Act
+        gate.ObserveHostPressure(critical);
+        gate.ObserveHostPressure(nearLimit);
+        var paused = gate.ObserveWorker();
+        gate.ObserveHostPressure(recovered);
+        var recovering = gate.ObserveWorker();
+        gate.ObserveHostPressure(critical);
+        var flapped = gate.ObserveWorker();
+
+        // Assert
+        Assert.Equal(0, paused.Target);
+        Assert.Equal(1, recovering.Target);
+        Assert.Equal(0, flapped.Target);
+    }
+
     /// <summary>A small host's derived ceiling also bounds its dependency budgets.</summary>
     [Fact]
     public async Task ShouldDeriveTheWorkerCeilingGivenAConstrainedHost()
@@ -43,6 +93,90 @@ public sealed class WorkerAdmissionTests
         Assert.Equal(2, admission.Maximum);
         Assert.Equal(2, admission.ObserveWorker().Target);
         Assert.Equal(2, budget.Maximum);
+    }
+
+    /// <summary>A half-CPU cgroup quota bounds admission below the host processor count.</summary>
+    [Fact]
+    public void ShouldDeriveTheWorkerCeilingGivenHalfCpuQuota()
+    {
+        // Arrange
+        const long megabyte = 1024 * 1024;
+        var sampler = new RuntimeWorkerHostPressureSampler(
+            static () => (512 * megabyte, 128 * megabyte),
+            static () => (50000L, 100000L));
+
+        // Act
+        var sample = sampler.Sample();
+        var ceiling = sample.RecommendedConcurrency(64);
+
+        // Assert
+        Assert.Equal(1, sample.AvailableProcessorCount);
+        Assert.Equal(2, ceiling);
+    }
+
+    /// <summary>A sustained CPU-throttling sample reduces the worker ceiling.</summary>
+    [Fact]
+    public void ShouldReduceAdmissionGivenSustainedCpuThrottling()
+    {
+        // Arrange
+        var clock = new ManualTestClock();
+        var gate = new WorkerAdmission(8, clock);
+        var throttled = new WorkerHostPressureSample(
+            2, 400L * 1024 * 1024, 512L * 1024 * 1024,
+            false, false, cpuThrottled: true);
+
+        // Act
+        gate.ObserveHostPressure(throttled);
+        gate.ObserveHostPressure(throttled);
+        var observation = gate.ObserveWorker();
+
+        // Assert
+        Assert.Equal(4, observation.Target);
+        Assert.Equal("host_cpu_throttling", observation.Reason);
+    }
+
+    /// <summary>A cgroup CPU-throttling sample is visible to host admission.</summary>
+    [Fact]
+    public void ShouldReportCpuThrottlingGivenCgroupSample()
+    {
+        // Arrange
+        const long megabyte = 1024 * 1024;
+        var sampler = new RuntimeWorkerHostPressureSampler(
+            static () => (512 * megabyte, 128 * megabyte),
+            static () => (50000L, 100000L),
+            static () => true);
+
+        // Act
+        var sample = sampler.Sample();
+
+        // Assert
+        Assert.True(sample.CpuThrottled);
+    }
+
+    /// <summary>A growing leaf cgroup counter remains visible despite a larger ancestor counter.</summary>
+    [Fact]
+    public void ShouldDetectLeafCpuThrottlingGivenLargeAncestorCounter()
+    {
+        // Arrange
+        const long megabyte = 1024 * 1024;
+        var stats = new Dictionary<string, long>
+        {
+            ["ancestor"] = 1_000_000,
+            ["leaf"] = 0
+        };
+        var sampler = new RuntimeWorkerHostPressureSampler(
+            static () => (512 * megabyte, 128 * megabyte),
+            static () => (50000L, 100000L),
+            sampleCpuStats: () => stats);
+
+        // Act
+        var first = sampler.Sample();
+        stats["leaf"] = 20_000;
+        var second = sampler.Sample();
+
+        // Assert
+        Assert.False(first.CpuThrottled);
+        Assert.True(second.CpuThrottled);
     }
 
     /// <summary>A small Cassie pool bounds concurrent projection passes before it starts refusing work.</summary>
@@ -469,6 +603,71 @@ public sealed class WorkerAdmissionTests
         Assert.Equal(4, observed.Target);
         Assert.Equal(1, observed.Queued);
         Assert.Equal(0, gate.Observe(["sms"]).Single().InFlight);
+    }
+
+    /// <summary>Continuous priority demand cannot starve ordinary backstop waiters.</summary>
+    [Fact]
+    public async Task ShouldAdmitOrdinaryWaiterGivenContinuousPriorityDemand()
+    {
+        // Arrange
+        var gate = new WorkerAdmission(8, new ManualTestClock());
+        var ct = TestContext.Current.CancellationToken;
+        var held = await Task.WhenAll(
+            Enumerable.Range(0, 8).Select(_ => gate.EnterAsync([], false, ct)));
+        var priority = Enumerable.Range(0, 8)
+            .Select(_ => gate.EnterAsync([], true, ct))
+            .ToArray();
+        var ordinary = gate.EnterAsync([], false, ct);
+
+        // Act
+        foreach (var permit in held)
+            permit.Dispose();
+
+        var priorityTasksCompleted = await Task.WhenAll(priority).WaitAsync(TimeSpan.FromSeconds(2), ct);
+
+        // Assert
+        Assert.Equal(8, priorityTasksCompleted.Length);
+
+        foreach (var permit in priorityTasksCompleted)
+            permit.Dispose();
+
+        using var ordinaryPermit = await ordinary.WaitAsync(TimeSpan.FromSeconds(2), ct);
+    }
+
+    /// <summary>Reconnect or wakeup fan-out cannot grow the worker waiter table beyond the queue bound.</summary>
+    [Fact]
+    public async Task ShouldBoundReconnectWakeupWaitersGivenSaturatedAdmission()
+    {
+        // Arrange
+        var gate = new WorkerAdmission(8, new ManualTestClock());
+        var ct = TestContext.Current.CancellationToken;
+        var held = await Task.WhenAll(
+            Enumerable.Range(0, 8).Select(_ => gate.EnterAsync([], false, ct)));
+        var waiters = Enumerable.Range(0, 256)
+            .Select(_ => gate.TryEnterAsync([], true, ct))
+            .ToArray();
+        var overflowCount = 0;
+
+        // Act
+        var queued = gate.ObserveWorker().Queued;
+
+        for (var index = 0; index < 10_000 - 256; index++)
+        {
+            if (await gate.TryEnterAsync([], true, ct) is null)
+                overflowCount++;
+        }
+
+        // Assert
+        Assert.Equal(256, queued);
+        Assert.Equal(10_000 - 256, overflowCount);
+
+        foreach (var permit in held)
+            permit.Dispose();
+
+        foreach (var waiter in waiters)
+        {
+            using var permit = await waiter.WaitAsync(TimeSpan.FromSeconds(2), ct);
+        }
     }
 
     /// <summary>An explicit response from a declared provider affects only that provider.</summary>

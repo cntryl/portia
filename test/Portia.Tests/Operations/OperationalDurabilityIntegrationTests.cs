@@ -7,6 +7,7 @@ namespace Cntryl.Portia;
 [Trait("Category", "DurabilityIntegration")]
 public sealed class OperationalDurabilityIntegrationTests : IAsyncLifetime
 {
+    // Deliberately track latest: a Fitz regression must fail durability tests.
     static readonly string Image = Environment.GetEnvironmentVariable("FITZ_TEST_IMAGE") is { Length: > 0 } image
         ? image
         : "ghcr.io/cntryl/fitz:latest";

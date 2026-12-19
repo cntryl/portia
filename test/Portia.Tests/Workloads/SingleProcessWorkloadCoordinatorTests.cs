@@ -33,13 +33,33 @@ public sealed class SingleProcessWorkloadCoordinatorTests
     public void ShouldUseProcessorSizedStartupDefaultGivenNoConfiguration()
     {
         // Arrange
-        var expected = Math.Min(Environment.ProcessorCount, 8);
+        var expected = HostResourceCapacity.MaximumConcurrentStarts(8);
 
         // Act
         var coordinator = new SingleProcessWorkloadCoordinator();
 
         // Assert
         Assert.Equal(expected, coordinator.MaximumConcurrentStarts);
+    }
+
+    /// <summary>A host CPU quota overrides the visible processor count for startup ceilings.</summary>
+    [Theory]
+    [InlineData(240, 50000, 100000, 1)]
+    [InlineData(240, 150000, 100000, 2)]
+    [InlineData(240, -1, 100000, 240)]
+    public void ShouldDeriveEffectiveProcessorCountGivenCpuQuota(
+        int visible,
+        long quota,
+        long period,
+        int expected
+    )
+    {
+        // Arrange
+        // Act
+        var effective = HostResourceCapacity.EffectiveProcessorCount(visible, quota, period);
+
+        // Assert
+        Assert.Equal(expected, effective);
     }
 
     /// <summary>Startup admission rejects nonpositive concurrency limits.</summary>

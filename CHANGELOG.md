@@ -6,6 +6,25 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+## 0.24.10
+
+- Run Fitz, Cassie, and Sqrzl test and qualification workflows from `:latest` instead of
+  digest-pinned images, so provider regressions fail CI.
+- Retry network-style exceptions thrown by startup dependency checks. Application initialization
+  failures remain permanent so configuration and setup errors fail fast.
+- Keep disconnected Fitz clients temporarily unavailable during startup readiness; authentication
+  failures remain permanent.
+- Pause critical-memory admission from measured cgroup headroom and recover through a hysteresis
+  band, so pressure-sample flapping cannot immediately resume capacity.
+- Size automatic worker admission from cgroup CPU quota and throttling plus memory headroom,
+  not the host's full visible processor count.
+- Apply the same effective cgroup CPU count to tenant, single-process, and Fitz sharded startup
+  ceilings, so a half-CPU container does not fan out from its host processor count.
+- Defer reconnect and wakeup passes when worker admission is full instead of retaining an
+  unbounded queue of callers.
+- Keep shard removal, provider-owned startup timeouts, and Fitz reconnect recovery bounded and
+  retryable under resource and membership churn.
+
 ## 0.24.9
 
 - Add opt-in queue handoff for single-recipient Fitz schedules. The worker validates the firing,

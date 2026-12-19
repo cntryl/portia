@@ -28,6 +28,10 @@ sealed class WorkloadPass(
     {
         observation?.Set("waiting_for_admission", "pass", next: "wait_for_capacity");
         var permit = await AdmitAsync(woken, ct).ConfigureAwait(false);
+
+        if (permit is null)
+            return new Result(Disposition.AdmissionDeferred);
+
         observation?.SetPermit(true);
         var result = default(Result);
         AsyncServiceScope? scope = null;
@@ -137,18 +141,22 @@ sealed class WorkloadPass(
         return result;
     }
 
-    async Task<WorkerAdmission.Permit> AdmitAsync(bool woken, CancellationToken ct)
+    async Task<WorkerAdmission.Permit?> AdmitAsync(bool woken, CancellationToken ct)
     {
         if (!_initial || notifications is null || registration.Descriptor.DeclaredPattern is not { } pattern)
-            return await gate.EnterAsync(_dependencies, woken, ct).ConfigureAwait(false);
+            return await gate.TryEnterAsync(_dependencies, woken, ct).ConfigureAwait(false);
 
         _initial = false;
         _boundPattern = identity.Tenant is { } tenant ? pattern.BindTenant(tenant) : pattern;
         Task? signal = null;
-        var admission = gate.EnterAsync(_dependencies, woken, ct, () => Volatile.Read(ref signal)?.IsCompletedSuccessfully == true);
+        var admission = gate.TryEnterAsync(_dependencies, woken, ct,
+            () => Volatile.Read(ref signal)?.IsCompletedSuccessfully == true);
 
         if (admission.IsCompleted)
-            return await admission.ConfigureAwait(false);
+        {
+            var immediate = await admission.ConfigureAwait(false);
+            return immediate;
+        }
 
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var watch = notifications.WatchAsync(_boundPattern, lifetime.Token);
@@ -263,6 +271,7 @@ sealed class WorkloadPass(
         WaitForEvents,
         Continue,
         Deferred,
+        AdmissionDeferred,
         AcquireJournal,
         Failed
     }
