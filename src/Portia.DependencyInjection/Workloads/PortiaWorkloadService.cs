@@ -226,11 +226,10 @@ sealed partial class PortiaWorkloadService(
                 (identity, ct) => RunAsync(item, identity, ct)))
             .Concat(_bootstraps.Select(item => new CoordinatedWorkload(item.Name, item.Scope,
                 (identity, ct) => RunBootstrapAsync(item, identity, ct)))).ToArray();
-        var perTenant = declared.Where(item => item.Scope == WorkloadScope.PerTenant).ToArray();
         var workloads = new ActiveWorkloadRegistry(declared);
 
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-        var tenants = perTenant.Length == 0
+        var tenants = !declared.Any(static item => item.Scope == WorkloadScope.PerTenant)
             ? Task.Delay(Timeout.InfiniteTimeSpan, lifetime.Token)
             : RunTenantManager();
         var coordinator = CoordinateAsync();
@@ -242,11 +241,7 @@ sealed partial class PortiaWorkloadService(
                 $"Portia workers require '{nameof(ITenantDirectory)}'. Register its application or infrastructure implementation.");
             var runner = new MultiTenantRunner(directory, logger: tenantLogger, timeProvider: _clock);
             return Task.Run(() => runner.RunMembershipAsync(
-                tenant =>
-                {
-                    var identities = perTenant.Select(item => new WorkloadIdentity(item.Name, tenant)).ToArray();
-                    workloads.TenantStarted(tenant, identities);
-                }, workloads.TenantStopped, lifetime.Token), lifetime.Token);
+                workloads.TenantStarted, workloads.TenantStopped, lifetime.Token), lifetime.Token);
         }
 
         async Task CoordinateAsync()
@@ -337,12 +332,11 @@ sealed partial class PortiaWorkloadService(
     {
         var observation = processorRuntime?.Start(identity, 1, _clock, bootstrap: true,
             stallThreshold: workerOptions?.StallThreshold, ownership: ct);
-        observation?.Admission = static () => [];
-        observation?.WorkerAdmission = _passes.ObserveWorker;
+        observation?.SetAdmission(_passes, Array.Empty<string>());
         using var statusLifetime = statusRpc is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
         var statusTask = statusLifetime is null
-            ? Task.CompletedTask
-            : ProcessorStatusEndpoint.RunAsync(statusRpc!, identity, BootstrapRetryDelay, _clock, _logger,
+            ? default
+            : ProcessorStatusEndpoint.RegisterAsync(statusRpc!, identity, BootstrapRetryDelay, _clock, _logger,
                 statusLifetime.Token);
 
         try
@@ -392,9 +386,16 @@ sealed partial class PortiaWorkloadService(
                 processorRuntime?.End(identity, observation);
 
             if (statusLifetime is not null)
-                await statusLifetime.CancelAsync().ConfigureAwait(false);
-
-            await statusTask.ConfigureAwait(false);
+            {
+                try
+                {
+                    await statusLifetime.CancelAsync().ConfigureAwait(false);
+                }
+                finally
+                {
+                    await ProcessorStatusEndpoint.DisposeAsync(statusTask, _logger, statusLifetime.Token).ConfigureAwait(false);
+                }
+            }
         }
     }
 
@@ -485,13 +486,12 @@ sealed partial class PortiaWorkloadService(
         var handoffReported = false;
         var notifications = notifier is null ? null : new WorkloadNotifications(notifier, registration, _clock, _logger, ct);
         using var statusLifetime = statusRpc is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var statusTask = Task.CompletedTask;
+        ValueTask<IAsyncDisposable> statusTask = default;
         var pass = new WorkloadPass(scopes, _passes, registration, identity, operationalStore, notifications,
             observation, _logger, operationalOptions is null ? null : state =>
                 !ReferenceEquals(state, OperationalSession.Retain(state, operationalOptions, _clock.GetUtcNow())));
 
-        observation?.Admission = pass.ObserveAdmission;
-        observation?.WorkerAdmission = pass.ObserveWorkerAdmission;
+        pass.ConfigureObservation();
 
         Exception? failure = null;
         var ready = false;
@@ -504,7 +504,7 @@ sealed partial class PortiaWorkloadService(
         {
             if (statusLifetime is not null)
             {
-                statusTask = ProcessorStatusEndpoint.RunAsync(statusRpc!, identity, registration.GetFailureDelay, _clock, _logger,
+                statusTask = ProcessorStatusEndpoint.RegisterAsync(statusRpc!, identity, registration.GetFailureDelay, _clock, _logger,
                     statusLifetime.Token);
             }
 
@@ -734,23 +734,24 @@ sealed partial class PortiaWorkloadService(
                 // With a healthy subscription, passes run when woken; the backstop only recovers a lost
                 // notification, so it is long and jittered between half and all of its interval to keep
                 // a fleet's sweeps apart. It is scheduled on the same clock as the delays above.
-                // CreateLinkedTokenSource takes no TimeProvider, so the deadline is its own source and
-                // the linked one only combines it with the stopping token.
                 var backstopTicks = registration.BackstopInterval.Ticks;
-                using var deadline = new CancellationTokenSource(
-                    TimeSpan.FromTicks(backstopTicks / 2 + Random.Shared.NextInt64(backstopTicks / 2 + 1)), _clock);
-                using var backstop = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+                var delay = TimeSpan.FromTicks(backstopTicks / 2 + Random.Shared.NextInt64(backstopTicks / 2 + 1));
+                // CancelAfter uses the system clock. Only custom clocks need a separate deadline.
+                using var deadline = ReferenceEquals(_clock, TimeProvider.System) ? null : new CancellationTokenSource(delay, _clock);
+                using var backstop = deadline is null ? CancellationTokenSource.CreateLinkedTokenSource(ct)
+                    : CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+
+                if (deadline is null)
+                    backstop.CancelAfter(delay);
 
                 try
                 {
                     await subscription.WaitAsync(backstop.Token).ConfigureAwait(false);
                     woken = true;
                 }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested &&
-                                                         deadline.IsCancellationRequested)
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested && backstop.IsCancellationRequested)
                 {
-                    // A notification is only a wakeup. Periodically re-read durable state in
-                    // case a reconnect or bounded subscription buffer lost the signal.
+                    // Sweep durable state in case a reconnect or bounded buffer lost a notification.
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -810,7 +811,7 @@ sealed partial class PortiaWorkloadService(
                             exception, _logger);
                     }
 
-                    await statusTask.ConfigureAwait(false);
+                    await ProcessorStatusEndpoint.DisposeAsync(statusTask, _logger, statusLifetime.Token).ConfigureAwait(false);
                 }
             }
             catch (Exception exception) when (failure is not null)

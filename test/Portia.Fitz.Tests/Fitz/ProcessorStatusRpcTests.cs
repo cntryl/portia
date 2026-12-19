@@ -6,6 +6,83 @@ namespace Cntryl.Portia;
 /// <summary>Checks addressing, endpoint selection, and exact request binding for processor status RPC.</summary>
 public sealed class ProcessorStatusRpcTests
 {
+    /// <summary>Membership changes cannot copy the entire shard on every join and departure.</summary>
+    [Fact]
+    public void ShouldBoundMembershipAllocationGivenLargeShardChurn()
+    {
+        // Arrange
+        var endpoint = new ShardEndpoint("route", "app", 1, static (_, _) => ValueTask.CompletedTask);
+        var members = Enumerable.Range(0, 2_000).Select(index => new FitzProcessorStatusRpcRegistration(
+            new WorkloadIdentity($"processor-{index}"), endpoint, CancellationToken.None)).ToArray();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        // Act
+        foreach (var member in members)
+            endpoint.Join(member);
+
+        var last = members.Count(endpoint.Leave);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        // Assert
+        Assert.Equal(1, last);
+        Assert.InRange(allocated, 0, 1_000_000);
+    }
+
+    /// <summary>An idle shard should release the member set's high-water allocation.</summary>
+    [Fact]
+    public void ShouldReleaseMemberStorageGivenLastOwnerLeaves()
+    {
+        // Arrange
+        var endpoint = new ShardEndpoint("route", "app", 1, static (_, _) => ValueTask.CompletedTask);
+        var owners = Enumerable.Range(0, 2_000).Select(index => new FitzProcessorStatusRpcRegistration(
+            new WorkloadIdentity($"processor-{index}"), endpoint, CancellationToken.None)).ToArray();
+
+        foreach (var owner in owners)
+            endpoint.Join(owner);
+
+        foreach (var owner in owners.Skip(1))
+            _ = endpoint.Leave(owner);
+
+        // Act
+        var last = endpoint.Leave(owners[0]);
+
+        // Assert
+        Assert.True(last);
+        Assert.Equal(0, endpoint.MemberCapacity);
+    }
+
+    /// <summary>Owners sharing a shard share withdrawal logic and retain only their individual registration.</summary>
+    [Fact]
+    public async Task ShouldBoundRegistrationAllocationsGivenManyOwnersOnOneShard()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var (services, _) = CountingStatusServices();
+        await using var provider = services.BuildServiceProvider();
+        await using var rpc = new RetainedRpcClient { AllowWithdrawal = true };
+        var catalog = new RequestTransportCatalog(provider.GetServices<RequestTransportRegistration>());
+        await using var registrar = new FitzProcessorStatusRpcRegistrar(rpc,
+            provider.GetRequiredService<IServiceScopeFactory>(), catalog, () => "application");
+        var tenant = new TenantId("tenant");
+        var identities = Enumerable.Range(0, 2_000).Select(i => new WorkloadIdentity($"processor-{i}", tenant)).ToArray();
+        var registrations = new IAsyncDisposable[identities.Length];
+        await using var first = await registrar.RegisterAsync(new WorkloadIdentity("first", tenant), ct);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        // Act
+        for (var i = 0; i < identities.Length; i++)
+            registrations[i] = await registrar.RegisterAsync(identities[i], ct);
+
+        // Assert
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        foreach (var registration in registrations)
+            await registration.DisposeAsync();
+
+        Assert.InRange(allocated, 0, 1_000_000);
+        Assert.Equal(1, rpc.ActivePatterns);
+    }
+
     /// <summary>Shared status contracts do not activate a general RPC listener or its startup requirements.</summary>
     [Fact]
     public void ShouldKeepProcessorStatusSeparateGivenGeneralRequestWorkerSelection()

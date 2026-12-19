@@ -11,8 +11,9 @@ sealed record CoordinatedWorkload(
 /// <summary>Resolves active workload identities without storing a dispatch entry for each tenant workload.</summary>
 sealed class ActiveWorkloadRegistry
 {
-    readonly ConcurrentDictionary<TenantId, WorkloadIdentity[]> _activeTenants = new();
+    readonly ConcurrentDictionary<TenantId, WorkloadIdentitySnapshot.TenantGroup> _activeTenants = new();
     readonly WorkloadIdentity[] _globalIdentities;
+    readonly string[] _perTenantNames;
     readonly Dictionary<string, CoordinatedWorkload> _registrations;
     readonly Lock _snapshotGate = new();
     long _version;
@@ -23,6 +24,8 @@ sealed class ActiveWorkloadRegistry
         _registrations = declared.ToDictionary(static item => item.Name, StringComparer.Ordinal);
         _globalIdentities = declared.Where(static item => item.Scope == WorkloadScope.Global)
             .Select(static item => new WorkloadIdentity(item.Name)).ToArray();
+        _perTenantNames = declared.Where(static item => item.Scope == WorkloadScope.PerTenant)
+            .Select(static item => item.Name).ToArray();
     }
 
     /// <summary>Counts retained dispatch lookup entries: one per declaration plus one per active tenant.</summary>
@@ -35,18 +38,18 @@ sealed class ActiveWorkloadRegistry
             if (_snapshot is { } cached && cached.Version == _version)
                 return cached.Items;
 
-            WorkloadIdentitySnapshot built = new(_globalIdentities, [.. _activeTenants.Values]);
+            WorkloadIdentitySnapshot built = new(_globalIdentities, _perTenantNames, [.. _activeTenants.Values]);
             _snapshot = (_version, built);
             return built;
         }
     }
 
-    public void TenantStarted(TenantId tenant, WorkloadIdentity[] identities)
+    public void TenantStarted(TenantId tenant)
     {
         lock (_snapshotGate)
         {
-            _activeTenants[tenant] = identities;
-            _version++;
+            if (_activeTenants.TryAdd(tenant, new WorkloadIdentitySnapshot.TenantGroup(tenant)))
+                _version++;
         }
     }
 
@@ -54,8 +57,8 @@ sealed class ActiveWorkloadRegistry
     {
         lock (_snapshotGate)
         {
-            _ = _activeTenants.TryRemove(tenant, out _);
-            _version++;
+            if (_activeTenants.TryRemove(tenant, out _))
+                _version++;
         }
     }
 

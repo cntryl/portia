@@ -28,9 +28,19 @@ sealed class AccountProjectionReader(
     public async ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
     {
         var bound = identity.BindTenant(tenant);
-        var snapshot = cache is null
-            ? await projection().ReadBalanceAsync(bound, accountId, ct).ConfigureAwait(false)
-            : await cache.GetAsync(new AccountSnapshotKey(bound, accountId), ct).ConfigureAwait(false);
+        Result<AccountProjectionEntry?> snapshot;
+
+        try
+        {
+            snapshot = cache is null
+                ? await projection().ReadBalanceAsync(bound, accountId, ct).ConfigureAwait(false)
+                : await cache.GetAsync(new AccountSnapshotKey(bound, accountId), ct).ConfigureAwait(false);
+        }
+        catch (LocalReadCacheCapacityException)
+        {
+            ct.ThrowIfCancellationRequested();
+            return RequestError.Unavailable("The balance projection is temporarily overloaded.");
+        }
 
         if (!snapshot.IsSuccess)
             return snapshot.Error;

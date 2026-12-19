@@ -202,15 +202,25 @@ Include the tenant, every query input, and any applicable visibility and generat
 key. Run authorization before the repository. Load from the configured provider in the fresh scope
 using only that key. Successful immutable values can be reused until their age from load start
 reaches the configured limit. When retained capacity is full, the oldest retained value is evicted.
-Lookups beyond the pending-key limit run their own load. An absent result, fault, or canceled load
-can be retried. Each host has its own cache, and canceling a request only cancels its wait for a shared
-load. [Executable reference-data fixture](../test/Portia.Tests/Hosting/ReferenceDataCacheTests.cs)
+The pending limit caps each of three groups independently. Up to that many distinct keys can
+have a shared load, the same number of extra callers can join those loads across all keys, and
+that many additional distinct-key callers can bypass sharing. All loads compete for the same
+bounded number of provider slots. Bypasses do not populate the retained cache.
+
+A canceled caller releases its wait or cancels its own bypass. Other callers can still use a
+shared load. Host shutdown cancels queued and active loads. Asynchronous cache disposal drains
+their scopes. Nulls, faults, and canceled loads are eligible for a fresh read.
+
+When a group fills, further requests for its capacity receive `LocalReadCacheCapacityException`.
+Map this to a retryable service-busy response so callers can distinguish overload from a missing
+record. [Executable reference-data fixture](../test/Portia.Tests/Hosting/ReferenceDataCacheTests.cs)
 
 Accounts uses a maximum age of zero with `Accounts__ShareBalanceReads=true`. Overlapping balance
 queries can share one projection snapshot. Each query verifies its opening and latest posting against
 the live event store before serving that balance. Freshness observations and bootstrap readiness
-read directly. Observe `portia.read_cache.operation` on the `Cntryl.Portia` meter with `portia.cache.name`
-and `portia.operation` dimensions for hits, misses, shared loads, bypasses, and evictions.
+read directly. A capacity refusal produces HTTP 503 with the `Portia-Transient` header set to `true`.
+Observe `portia.read_cache.operation` on the `Cntryl.Portia` meter with `portia.cache.name`
+and `portia.operation` dimensions for hits, misses, shared loads, bypasses, evictions, and `capacity-rejected`.
 [Accounts composition](../example/src/Acme.Accounts.Host/Persistence/AccountsStorage.cs) ·
 [Account projection reader](../example/src/Acme.Accounts.Host/Persistence/AccountProjectionReader.cs)
 

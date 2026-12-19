@@ -4,18 +4,25 @@ namespace Cntryl.Portia;
 
 /// <summary>Shares concurrent reads by key and optionally retains immutable results within one host.</summary>
 /// <remarks>Use keys that include every input affecting visibility, tenant, generation, and the returned value.</remarks>
-public sealed class LocalReadCache<TKey, TValue> where TKey : notnull
+public sealed class LocalReadCache<TKey, TValue> : IDisposable, IAsyncDisposable where TKey : notnull
 {
     readonly string _name;
     readonly LocalReadCacheOptions _options;
     readonly IServiceScopeFactory _scopes;
     readonly Func<IServiceProvider, TKey, CancellationToken, ValueTask<TValue?>> _load;
     readonly TimeProvider _clock;
+    readonly CancellationTokenSource _lifetime;
     readonly CancellationToken _stopping;
+    readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    readonly SemaphoreSlim _loadAdmission;
     readonly Lock _gate = new();
     readonly Dictionary<TKey, TaskCompletionSource<TValue?>> _pending = [];
     readonly Dictionary<TKey, LinkedListNode<Entry>> _retained = [];
     readonly LinkedList<Entry> _order = [];
+    int _overflowLoads;
+    int _sharedWaiters;
+    bool _disposed;
+    bool _cancellationFinished;
 
     internal LocalReadCache(
         string name,
@@ -31,13 +38,16 @@ public sealed class LocalReadCache<TKey, TValue> where TKey : notnull
         _scopes = scopes;
         _load = load;
         _clock = clock;
-        _stopping = stopping;
+        _lifetime = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        _stopping = _lifetime.Token;
+        _loadAdmission = new SemaphoreSlim(options.PendingLimit, options.PendingLimit);
     }
 
     /// <summary>Gets the cached value or loads it using an application scope and this key.</summary>
     /// <param name="key">The complete immutable lookup key.</param>
     /// <param name="ct">Cancels this wait. Shared loads observe the host lifetime.</param>
     /// <returns>The loaded value. Null results stay eligible for a new load.</returns>
+    /// <exception cref="LocalReadCacheCapacityException">Load and waiter capacity is full.</exception>
     public ValueTask<TValue?> GetAsync(TKey key, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -47,9 +57,14 @@ public sealed class LocalReadCache<TKey, TValue> where TKey : notnull
         var evicted = false;
         var startsLoad = false;
         var hit = false;
+        var joinsPending = false;
+        var capacityRejected = false;
 
         lock (_gate)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _stopping.ThrowIfCancellationRequested();
+
             if (_retained.TryGetValue(key, out var entry))
             {
                 if (IsCurrent(entry.Value.Started))
@@ -64,11 +79,35 @@ public sealed class LocalReadCache<TKey, TValue> where TKey : notnull
                 }
             }
 
-            if (!hit && !_pending.TryGetValue(key, out pending) && _pending.Count < _options.PendingLimit)
+            if (!hit)
             {
-                pending = new TaskCompletionSource<TValue?>(TaskCreationOptions.RunContinuationsAsynchronously);
-                _pending.Add(key, pending);
-                startsLoad = true;
+                if (_pending.TryGetValue(key, out pending))
+                {
+                    if (_sharedWaiters < _options.PendingLimit)
+                    {
+                        _sharedWaiters++;
+                        joinsPending = true;
+                    }
+                    else
+                    {
+                        pending = null;
+                        capacityRejected = true;
+                    }
+                }
+                else if (_pending.Count < _options.PendingLimit)
+                {
+                    pending = new TaskCompletionSource<TValue?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _pending.Add(key, pending);
+                    startsLoad = true;
+                }
+                else if (_overflowLoads < _options.PendingLimit)
+                {
+                    _overflowLoads++;
+                }
+                else
+                {
+                    capacityRejected = true;
+                }
             }
         }
 
@@ -81,10 +120,16 @@ public sealed class LocalReadCache<TKey, TValue> where TKey : notnull
             return ValueTask.FromResult(value);
         }
 
+        if (capacityRejected)
+        {
+            Record("capacity-rejected");
+            return ValueTask.FromException<TValue?>(new LocalReadCacheCapacityException(_name));
+        }
+
         if (pending is null)
         {
             Record("bypass");
-            return LoadAsync(key, ct);
+            return LoadBypassAsync(key, ct);
         }
 
         if (startsLoad)
@@ -99,7 +144,9 @@ public sealed class LocalReadCache<TKey, TValue> where TKey : notnull
             Record("shared-load");
         }
 
-        return new ValueTask<TValue?>(pending.Task.WaitAsync(ct));
+        return new ValueTask<TValue?>(joinsPending
+            ? WaitForSharedLoadAsync(pending.Task, ct)
+            : pending.Task.WaitAsync(ct));
     }
 
     async Task FillAsync(TKey key, TaskCompletionSource<TValue?> pending)
@@ -123,7 +170,7 @@ public sealed class LocalReadCache<TKey, TValue> where TKey : notnull
         {
             _ = _pending.Remove(key);
 
-            if (failure is null && value is not null && _options.MaximumAge > TimeSpan.Zero && IsCurrent(started))
+            if (!_disposed && failure is null && value is not null && _options.MaximumAge > TimeSpan.Zero && IsCurrent(started))
             {
                 if (_order.Count == _options.SizeLimit)
                 {
@@ -133,6 +180,8 @@ public sealed class LocalReadCache<TKey, TValue> where TKey : notnull
 
                 _retained.Add(key, _order.AddLast(new Entry(key, value, started)));
             }
+
+            FinishDisposalIfDrained();
         }
 
         if (evicted)
@@ -155,11 +204,99 @@ public sealed class LocalReadCache<TKey, TValue> where TKey : notnull
 
     async ValueTask<TValue?> LoadAsync(TKey key, CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
-        await using var scope = _scopes.CreateAsyncScope();
-        var value = await _load(scope.ServiceProvider, key, ct).ConfigureAwait(false);
-        ct.ThrowIfCancellationRequested();
-        return value;
+        await _loadAdmission.WaitAsync(ct).ConfigureAwait(false);
+
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            TValue? value;
+
+            await using (var scope = _scopes.CreateAsyncScope())
+                value = await _load(scope.ServiceProvider, key, ct).ConfigureAwait(false);
+
+            // Shutdown can occur during asynchronous disposal of a scoped dependency.
+            ct.ThrowIfCancellationRequested();
+            return value;
+        }
+        finally
+        {
+            _loadAdmission.Release();
+        }
+    }
+
+    async ValueTask<TValue?> LoadBypassAsync(TKey key, CancellationToken ct)
+    {
+        try
+        {
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, _stopping);
+            return await LoadAsync(key, lifetime.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _overflowLoads--;
+                FinishDisposalIfDrained();
+            }
+        }
+    }
+
+    async Task<TValue?> WaitForSharedLoadAsync(Task<TValue?> load, CancellationToken ct)
+    {
+        try
+        {
+            return await load.WaitAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_gate)
+                _sharedWaiters--;
+        }
+    }
+
+    void IDisposable.Dispose()
+    {
+        lock (_gate)
+        {
+            if (_disposed)
+                return;
+
+            _disposed = true;
+            _retained.Clear();
+            _order.Clear();
+        }
+
+        // A load can still own a semaphore permit, or be queued on the thread pool. Do not
+        // dispose its token or the semaphore until all admitted loads have left their scopes.
+        try
+        {
+            _lifetime.Cancel();
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _cancellationFinished = true;
+                FinishDisposalIfDrained();
+            }
+        }
+    }
+
+    ValueTask IAsyncDisposable.DisposeAsync()
+    {
+        ((IDisposable)this).Dispose();
+        return new ValueTask(_drained.Task);
+    }
+
+    // Called under _gate. Each pending key and bypass owns one entry until LoadAsync has returned.
+    void FinishDisposalIfDrained()
+    {
+        if (!_cancellationFinished || _pending.Count != 0 || _overflowLoads != 0)
+            return;
+
+        _loadAdmission.Dispose();
+        _lifetime.Dispose();
+        _drained.SetResult();
     }
 
     bool IsCurrent(long started) => _clock.GetElapsedTime(started) < _options.MaximumAge;

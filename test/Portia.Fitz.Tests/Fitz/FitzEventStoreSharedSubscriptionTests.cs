@@ -8,6 +8,40 @@ public sealed class FitzEventStoreSharedSubscriptionTests
 {
     static readonly EventStreamPattern Pattern = EventStreamPattern.ForPattern("tenant", "orders", "one");
 
+    /// <summary>Logical subscribers waiting on one quiet pattern share a single race with the broker reader.</summary>
+    [Fact]
+    public async Task ShouldBoundWaitAllocationGivenManySubscribersOnOneIdlePattern()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new RecordingStreamClient();
+        var wakeups = new FitzEventWakeups(client, TimeProvider.System);
+        var subscriptions = new IDomainEventSubscription[2_000];
+
+        for (var index = 0; index < subscriptions.Length; index++)
+            subscriptions[index] = await wakeups.SubscribeAsync(Pattern, ct);
+
+        var waits = new Task[subscriptions.Length];
+        waits[0] = subscriptions[0].WaitAsync(CancellationToken.None).AsTask();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        // Act
+        for (var index = 1; index < subscriptions.Length; index++)
+            waits[index] = subscriptions[index].WaitAsync(CancellationToken.None).AsTask();
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        client.Commit(Pattern.ToString());
+        await Task.WhenAll(waits).WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        foreach (var subscription in subscriptions)
+            await subscription.DisposeAsync();
+
+        // Assert
+        // .NET 11 measured 641 KB with a shared wait and 850 KB with a new race per subscriber.
+        Assert.InRange(allocated, 0, 750_000);
+        Assert.Equal(0, wakeups.ActivePatternCount);
+    }
+
     /// <summary>Every pattern of one realm shares the realm's broker subscription.</summary>
     [Fact]
     public async Task ShouldShareOneRealmSubscriptionGivenPatternsInTheSameRealm()

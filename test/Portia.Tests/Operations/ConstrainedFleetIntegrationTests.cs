@@ -73,7 +73,8 @@ public sealed class ConstrainedFleetIntegrationTests
             await DockerAsync("network", "create", name);
             networkCreated = true;
             await DockerAsync("run", "-d", "--name", fitz, "--network", name, "--network-alias", "fitz",
-                "-p", "127.0.0.1::4090", "-e", "FITZ_ADMIN_AUTH_MODE=open", "-e", "FITZ_AUTH_REQUIRED=false",
+                "-p", "127.0.0.1::4090", "-e", "OTEL_ENABLED=false",
+                "-e", "FITZ_ADMIN_AUTH_MODE=open", "-e", "FITZ_AUTH_REQUIRED=false",
                 "-e", "FITZ_STORAGE_MODE=local", "-e", "FITZ_STORAGE_PATH=/tmp/fitz", "-e", "FITZ_TCP_ENABLED=false",
                 fitzImage);
             containers.Add(fitz);

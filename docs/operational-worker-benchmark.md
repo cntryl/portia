@@ -18,7 +18,7 @@ docker pull "$fitz_tag"
 fitz_image="$(docker image inspect --format '{{index .RepoDigests 0}}' "$fitz_tag")"
 
 docker run --rm -d --name portia-journal-benchmark -p 127.0.0.1:40939:4090 \
-  -e FITZ_ADMIN_AUTH_MODE=open -e FITZ_AUTH_REQUIRED=false -e FITZ_HTTP_PORT=4090 \
+  -e OTEL_ENABLED=false -e FITZ_ADMIN_AUTH_MODE=open -e FITZ_AUTH_REQUIRED=false -e FITZ_HTTP_PORT=4090 \
   -e FITZ_STORAGE_MODE=local -e FITZ_STORAGE_PATH=/data/fitz -e FITZ_TCP_ENABLED=false \
   "$fitz_image"
 
@@ -114,7 +114,7 @@ runtime, broker, durability, workload count, and history size.
 
 ## Measure Accounts requests and projection catch-up
 
-Dispatch the `CI` workflow on the candidate branch with the `accounts_baseline` commit input.
+Dispatch the standalone `Accounts performance` workflow on the candidate branch with the `accounts_baseline` commit input.
 Each native Linux Arm64 job builds both revisions with the candidate's benchmark source, pins
 the provider image digests, and starts fresh providers for every independent process run. The app
 and providers have separate CPU cores. A warmup and six same-build observations precede

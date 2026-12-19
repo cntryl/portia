@@ -2,40 +2,51 @@ using System.Collections;
 
 namespace Cntryl.Portia;
 
-/// <summary>A stable membership snapshot that shares identity arrays owned by active tenant callbacks.</summary>
+/// <summary>Stable membership with one set of registration names shared across tenants.</summary>
 sealed class WorkloadIdentitySnapshot(
     WorkloadIdentity[] global,
-    WorkloadIdentity[][] tenants) : IReadOnlyCollection<WorkloadIdentity>
+    string[] tenantWorkloadNames,
+    WorkloadIdentitySnapshot.TenantGroup[] tenants) : IReadOnlyCollection<WorkloadIdentity>
 {
-    readonly WorkloadIdentity[] _global = global;
-    readonly WorkloadIdentity[][] _tenants = tenants;
-    readonly int _count = ComputeCount(global, tenants);
+    // Sharded coordinators filter tenants before constructing any per-tenant identities.
+    internal ReadOnlySpan<WorkloadIdentity> GlobalIdentities => global;
+    internal ReadOnlySpan<string> TenantWorkloadNames => tenantWorkloadNames;
+    internal ReadOnlySpan<TenantGroup> ActiveTenants => tenants;
 
-    public int Count => _count;
+    public int Count => checked(global.Length + tenantWorkloadNames.Length * tenants.Length);
 
-    public IEnumerator<WorkloadIdentity> GetEnumerator() => Enumerate().GetEnumerator();
-
-    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
-
-    IEnumerable<WorkloadIdentity> Enumerate()
+    public IEnumerator<WorkloadIdentity> GetEnumerator()
     {
-        foreach (var identity in _global)
+        foreach (var identity in global)
             yield return identity;
 
-        foreach (var tenant in _tenants)
+        foreach (var tenant in tenants)
         {
-            foreach (var identity in tenant)
+            foreach (var identity in tenant.Identities(tenantWorkloadNames))
                 yield return identity;
         }
     }
 
-    static int ComputeCount(WorkloadIdentity[] global, WorkloadIdentity[][] tenants)
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    // A local coordinator enumerates all workloads. Keep its unchanged tenant groups across
+    // membership updates, without pinning identities for shards a Fitz worker has released.
+    internal sealed class TenantGroup(TenantId id)
     {
-        var count = global.Length;
+        WorkloadIdentity[]? _identities;
+        internal TenantId Id { get; } = id;
 
-        foreach (var tenant in tenants)
-            count += tenant.Length;
+        internal WorkloadIdentity[] Identities(string[] names)
+        {
+            if (Volatile.Read(ref _identities) is { } cached)
+                return cached;
 
-        return count;
+            var created = new WorkloadIdentity[names.Length];
+
+            for (var i = 0; i < names.Length; i++)
+                created[i] = new WorkloadIdentity(names[i], Id);
+
+            return Interlocked.CompareExchange(ref _identities, created, null) ?? created;
+        }
     }
 }

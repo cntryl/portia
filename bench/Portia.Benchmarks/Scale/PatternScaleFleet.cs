@@ -41,58 +41,92 @@ static class PatternScaleFleet
         });
 
         var startupBroker = metrics is null ? empty : await metrics.ScrapeAsync(ct);
-        var started = Stopwatch.GetTimestamp();
+        var random = new Random(shape.Tenants);
         var probes = new ConcurrentDictionary<Guid, ProbeState>();
-        var workers = Enumerable.Range(0, options.Workers!.Value)
-            .Select(index => Worker.Start(index, shape, endpoint, options, probes)).ToList();
+        var workers = new List<Worker>();
+        var count = options.Workers!.Value;
+        var starts = options.Qualify ? 3 : 1;
+        long peak = 0;
 
         try
         {
-            // Startup: until the workers' active workloads cover the shape.
-            var peak = 0L;
-
-            while (Stopwatch.GetElapsedTime(started) < options.Startup)
+            for (var round = 1; round <= starts; round++)
             {
-                peak = Math.Max(peak, Active(workers));
+                var started = Stopwatch.GetTimestamp();
 
-                if (Active(workers) >= shape.Workloads)
+                for (var index = 0; index < count; index++)
+                    workers.Add(Worker.Start(index, shape, endpoint, options, probes));
+
+                // Active ownership precedes the first bounded pass. Wait for both instruments
+                // before measuring idle cost or appending to a newly assigned pattern.
+                var reported = started;
+                var allActive = false;
+
+                while (Stopwatch.GetElapsedTime(started) < options.Startup)
+                {
+                    EnsureNoUnexpectedExits(workers, "startup");
+                    peak = Math.Max(peak, Active(workers));
+
+                    if (!allActive && Active(workers) >= shape.Workloads)
+                    {
+                        allActive = true;
+                        await log.WriteAsync("startup", new
+                        {
+                            round,
+                            active = Active(workers),
+                            expected = shape.Workloads,
+                            peakActive = peak,
+                            seconds = Seconds(started),
+                            perWorker = workers.Select(worker => worker.Describe())
+                        });
+                    }
+
+                    if (AllReady(workers, shape.Workloads))
+                        break;
+
+                    if (Stopwatch.GetElapsedTime(reported) >= TimeSpan.FromSeconds(15))
+                    {
+                        await log.WriteAsync("startup.progress", new
+                        {
+                            round,
+                            active = Active(workers),
+                            ready = Ready(workers),
+                            perWorker = workers.Select(worker => worker.Describe())
+                        });
+                        reported = Stopwatch.GetTimestamp();
+                    }
+
+                    await Task.Delay(TimeSpan.FromMilliseconds(250), ct);
+                }
+
+                var allReady = AllReady(workers, shape.Workloads);
+                await log.WriteAsync("readiness", new
+                {
+                    round,
+                    reachedAllReady = allReady,
+                    active = Active(workers),
+                    ready = Ready(workers),
+                    expected = shape.Workloads,
+                    seconds = Seconds(started),
+                    perWorker = workers.Select(worker => worker.Describe()),
+                    broker = metrics is null ? null
+                        : BrokerMetrics.Delta(startupBroker, await metrics.ScrapeAsync(ct), Stopwatch.GetElapsedTime(started).TotalSeconds)
+                });
+
+                if (!allReady)
+                    throw new TimeoutException($"Cold start {round} did not complete initial catch-up within the startup limit.");
+
+                if (options.Qualify)
+                    RequireHeadroom(workers, count);
+
+                if (round == starts)
                     break;
 
-                await Task.Delay(TimeSpan.FromMilliseconds(250), ct);
+                await StopWorkersAsync(workers, log);
+                await Task.Delay(options.LeaseTtl, ct);
+                startupBroker = metrics is null ? empty : await metrics.ScrapeAsync(ct);
+                peak = 0;
             }
-
-            await log.WriteAsync("startup", new
-            {
-                reachedAllActive = Active(workers) >= shape.Workloads,
-                active = Active(workers),
-                expected = shape.Workloads,
-                peakActive = peak,
-                seconds = Seconds(started),
-                perWorker = workers.Select(worker => worker.Describe()),
-                broker = metrics is null ? null
-                    : BrokerMetrics.Delta(startupBroker, await metrics.ScrapeAsync(ct), Stopwatch.GetElapsedTime(started).TotalSeconds)
-            });
-
-            // Ownership is visible before a workload can enter its first bounded pass. Only start
-            // append-to-handler probes once the fleet has caught up and can receive wakeups.
-            while (Stopwatch.GetElapsedTime(started) < options.Startup && !AllReady(workers, shape.Workloads))
-                await Task.Delay(TimeSpan.FromMilliseconds(250), ct);
-
-            var allReady = AllReady(workers, shape.Workloads);
-            await log.WriteAsync("readiness", new
-            {
-                reachedAllReady = allReady,
-                active = Active(workers),
-                ready = Ready(workers),
-                expected = shape.Workloads,
-                seconds = Seconds(started),
-                perWorker = workers.Select(worker => worker.Describe()),
-                broker = metrics is null ? null
-                    : BrokerMetrics.Delta(startupBroker, await metrics.ScrapeAsync(ct), Stopwatch.GetElapsedTime(started).TotalSeconds)
-            });
-
-            if (!allReady)
-                throw new TimeoutException("The fleet did not complete its initial catch-up within the startup limit.");
 
             // Idle: the standing cost across the fleet.
             var idleBroker = metrics is null ? empty : await metrics.ScrapeAsync(ct);
@@ -106,6 +140,7 @@ static class PatternScaleFleet
 
             while (Stopwatch.GetElapsedTime(idleStarted) < options.Idle)
             {
+                EnsureNoUnexpectedExits(workers, "idle");
                 peak = Math.Max(peak, Active(workers));
                 await Task.Delay(TimeSpan.FromMilliseconds(250), ct);
 
@@ -144,7 +179,8 @@ static class PatternScaleFleet
             var events = new FitzEventStore(client.Stream, new JsonDomainEventSerializer(
                 new DomainEventTypeCatalog().Register<ScaleBenchmarkEvent>(1, "benchmark.scale_event"),
                 null, ScaleBenchmarkJsonContext.Default.Options));
-            await ProbeAsync("wakeup", shape, options, events, probes, log, ct);
+            var durability = new PatternScaleDurability(client, shape, options.Operations, events);
+            await ProbeAsync("wakeup", shape, options, events, probes, log, durability, random, ct);
 
             if (metrics is not null)
             {
@@ -156,20 +192,84 @@ static class PatternScaleFleet
                 await log.WriteAsync("load", new { leaseExpirations });
             }
 
-            if (options.KillWorker && workers.Count > 1)
+            if (options.Qualify)
             {
+                var soakStarted = Stopwatch.GetTimestamp();
+                var nextProbe = TimeSpan.FromMinutes(1);
+
+                while (Stopwatch.GetElapsedTime(soakStarted) < TimeSpan.FromMinutes(30))
+                {
+                    EnsureNoUnexpectedExits(workers, "soak");
+
+                    if (Stopwatch.GetElapsedTime(soakStarted) >= nextProbe)
+                    {
+                        await ProbeAsync("soak.probe", shape, options, events, probes, log, durability, random, ct);
+                        await log.WriteAsync("soak.progress", new
+                        {
+                            elapsedSeconds = Seconds(soakStarted),
+                            perWorker = workers.Select(worker => worker.Describe())
+                        });
+                        RequireHeadroom(workers, count);
+                        nextProbe += TimeSpan.FromMinutes(1);
+                    }
+
+                    await Task.Delay(TimeSpan.FromSeconds(1), ct);
+                }
+
+                await log.WriteAsync("soak.complete", new { seconds = Seconds(soakStarted) });
+            }
+
+            EnsureNoUnexpectedExits(workers, "probes");
+
+            if (options.KillWorker)
+            {
+
                 // Recovery: the survivors must re-own the killed worker's shards and catch them up.
                 // Kill the worker owning the most work, so recovery moves real shards.
                 var victim = workers.OrderByDescending(worker => worker.Active).First();
+
+                if (options.Containers)
+                    await durability.PrepareTakeoverAsync(victim.Index, workers.Count, options.Probe, ct);
+
+                if (options.Qualify)
+                {
+                    // Include the final ordinary probe in the kernel high-water marks. The
+                    // survivors can use the reserve once the deliberately killed owner is gone.
+                    await Task.WhenAll(workers.Select(worker => worker.WaitForSampleAsync(ct)));
+                    RequireHeadroom(workers, count);
+                }
+
+                EnsureNoUnexpectedExits(workers, "before loss");
+                await log.WriteAsync("loss", new
+                {
+                    worker = victim.Index,
+                    active = victim.Active,
+                    verifiedEffects = durability.EffectCount,
+                    perWorker = workers.Select(worker => worker.Describe())
+                });
+
                 var killed = Stopwatch.GetTimestamp();
-                victim.Kill();
+                await victim.KillAsync();
                 var survivors = workers.Where(worker => !ReferenceEquals(worker, victim)).ToList();
                 var recovered = false;
                 var survivorPeak = 0L;
+                var lastReport = killed;
 
                 while (Stopwatch.GetElapsedTime(killed) < options.LeaseTtl + options.Startup)
                 {
+                    EnsureNoUnexpectedExits(survivors, "recovery");
                     survivorPeak = Math.Max(survivorPeak, Active(survivors));
+
+                    if (Stopwatch.GetElapsedTime(lastReport) >= TimeSpan.FromSeconds(15))
+                    {
+                        await log.WriteAsync("recovery.progress", new
+                        {
+                            active = Active(survivors),
+                            ready = Ready(survivors),
+                            perWorker = survivors.Select(worker => worker.Describe())
+                        });
+                        lastReport = Stopwatch.GetTimestamp();
+                    }
 
                     if (AllReady(survivors, shape.Workloads))
                     {
@@ -191,23 +291,60 @@ static class PatternScaleFleet
                     perWorker = survivors.Select(worker => worker.Describe())
                 });
 
-                if (recovered)
-                    await ProbeAsync("wakeup.after_recovery", shape, options, events, probes, log, ct);
+                PatternScaleQualification.RequireRecovery(recovered, Ready(survivors), shape.Workloads);
+
+                if (options.Containers)
+                {
+                    await durability.VerifyTakeoverAsync(options.Probe, ct);
+                    await log.WriteAsync("takeover", new
+                    {
+                        verifiedEffects = durability.EffectCount,
+                        staleProjectionRejected = shape.Projectors > 0,
+                        staleCheckpointRejected = shape.Reactors > 0
+                    });
+                }
+
+                await ProbeAsync("wakeup.after_recovery", shape, options, events, probes, log, durability, random, ct);
+                EnsureNoUnexpectedExits(survivors, "post-recovery probes");
             }
         }
         finally
         {
-            var stopping = Stopwatch.GetTimestamp();
-            await Task.WhenAll(workers.Select(worker => worker.StopAsync()));
-            await log.WriteAsync("shutdown", new
-            {
-                seconds = Seconds(stopping),
-                exitCodes = workers.Select(worker => worker.ExitCode).ToArray(),
-                leaseLossReports = workers.Select(worker => worker.LeaseLossReports).ToArray(),
-                errors = workers.Select(worker => worker.LastError).ToArray()
-            });
+            if (workers.Count > 0)
+                await StopWorkersAsync(workers, log);
         }
+    }
 
+    static void RequireHeadroom(IEnumerable<Worker> workers, int expected) =>
+        PatternScaleQualification.RequireMemoryHeadroom(workers.Select(worker =>
+            (worker.PeakCgroupMemory, worker.HasExpectedLimits)), expected);
+
+    static async Task StopWorkersAsync(List<Worker> workers, PatternScaleBenchmark.PhaseLog log)
+    {
+        var stopping = Stopwatch.GetTimestamp();
+        var batch = workers.ToArray();
+        workers.Clear();
+        await Task.WhenAll(batch.Select(worker => worker.StopAsync()));
+        await log.WriteAsync("shutdown", new
+        {
+            seconds = Seconds(stopping),
+            exitCodes = batch.Select(worker => worker.ExitCode),
+            leaseLossReports = batch.Select(worker => worker.LeaseLossReports),
+            errors = batch.Select(worker => worker.LastError),
+            containers = batch.Where(worker => worker.ContainerName is not null).Select(worker => new
+            {
+                worker.Index,
+                worker.Image,
+                worker.ContainerOomKilled,
+                worker.ContainerRestartCount
+            })
+        });
+
+        if (batch.Any(worker => worker.ContainerOomKilled || worker.ContainerRestartCount != 0 ||
+            (worker.Killed ? worker.ContainerName is not null && worker.ExitCode != 137 : worker.ExitCode != 0)))
+        {
+            throw new InvalidOperationException("Scale worker had an OOM kill, restart or unexpected exit.");
+        }
     }
 
     static async Task ProbeAsync(
@@ -217,10 +354,11 @@ static class PatternScaleFleet
         FitzEventStore events,
         ConcurrentDictionary<Guid, ProbeState> probes,
         PatternScaleBenchmark.PhaseLog log,
+        PatternScaleDurability durability,
+        Random random,
         CancellationToken ct
     )
     {
-        var random = new Random(shape.Tenants);
         var first = new List<double>();
         var all = new List<double>();
         var failures = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -250,6 +388,7 @@ static class PatternScaleFleet
 
             if (outcome == "handled")
             {
+                await durability.VerifyAsync(tenant, area, id, options.Probe, ct);
                 first.Add(TimeSpan.FromTicks(probe.First - probe.Appended).TotalMilliseconds);
                 all.Add(TimeSpan.FromTicks(probe.Last - probe.Appended).TotalMilliseconds);
             }
@@ -262,11 +401,14 @@ static class PatternScaleFleet
         await log.WriteAsync(phase, new
         {
             options.Samples,
+            verifiedEffects = durability.EffectCount,
             failures,
             appendToFirstMs = Percentiles(first),
             appendToAllMs = Percentiles(all),
             duplicateHandling = probes.Values.Sum(probe => Math.Max(0, probe.Handled - probe.Expected))
         });
+
+        PatternScaleQualification.RequireAllProbesHandled(phase, options.Samples, failures);
     }
 
     /// <summary>The worker process: hosts every workload of the shape and reports on standard output.</summary>
@@ -304,7 +446,7 @@ static class PatternScaleFleet
         var exceptions = new ExceptionCountingLoggerProvider();
         using var meters = new WorkloadCounts();
         await using var host = new ScaleHost(client, shape, observations, new ScaleCounters(), exceptions,
-            TimeSpan.FromSeconds(Int("lease-ttl")), values["operations"] == "true", coordination);
+            TimeSpan.FromSeconds(Int("lease-ttl")), values["operations"] == "true", coordination, worker);
         await host.StartAsync(stop.Token);
         var process = Process.GetCurrentProcess();
 
@@ -321,6 +463,14 @@ static class PatternScaleFleet
                     ready = meters.Ready,
                     cpuSeconds = process.TotalProcessorTime.TotalSeconds,
                     workingSetMegabytes = process.WorkingSet64 / 1_048_576,
+                    cgroupMemoryBytes = CgroupValue("memory.current"),
+                    cgroupPeakMemoryBytes = CgroupValue("memory.peak"),
+                    cgroupMemoryLimitBytes = CgroupValue("memory.max"),
+                    cgroupCpuMax = CgroupText("cpu.max"),
+                    cgroupSwapMaxBytes = CgroupValue("memory.swap.max"),
+                    managedHeapBytes = GC.GetTotalMemory(false),
+                    managedCommittedBytes = GC.GetGCMemoryInfo().TotalCommittedBytes,
+                    allocatedBytes = GC.GetTotalAllocatedBytes(),
                     exceptions = exceptions.Top(5),
                     samples = exceptions.Samples(3)
                 });
@@ -338,7 +488,33 @@ static class PatternScaleFleet
         int Int(string name) => int.Parse(values[name], CultureInfo.InvariantCulture);
     }
 
+    static long CgroupValue(string name)
+    {
+        var value = CgroupText(name);
+        return long.TryParse(value, CultureInfo.InvariantCulture, out var parsed) ? parsed : -1;
+    }
+
+    static string CgroupText(string name)
+    {
+        try
+        {
+            return File.ReadAllText(Path.Combine("/sys/fs/cgroup", name)).Trim();
+        }
+        catch (IOException)
+        {
+            return "";
+        }
+    }
+
     static long Active(IEnumerable<Worker> workers) => workers.Where(worker => !worker.Killed).Sum(worker => worker.Active);
+
+    static void EnsureNoUnexpectedExits(IEnumerable<Worker> workers, string phase)
+    {
+        var failed = workers.FirstOrDefault(worker => worker.UnexpectedExit);
+
+        if (failed is not null)
+            throw new InvalidOperationException($"Worker {failed.Index} exited unexpectedly during {phase}: {failed.LastError}");
+    }
 
     static long Ready(IEnumerable<Worker> workers) => workers.Where(worker => !worker.Killed).Sum(worker => worker.Ready);
 
@@ -393,10 +569,20 @@ static class PatternScaleFleet
     {
         readonly Process _process;
         readonly Task _reader;
+        readonly Task _errors;
+        long _samples;
         long _active;
         long _ready;
         double _cpu;
         long _workingSet;
+        long _cgroupMemory;
+        long _peakCgroupMemory;
+        long _managedHeap;
+        long _managedCommitted;
+        long _allocated;
+        long _memoryLimit;
+        long _swapLimit;
+        string? _cpuLimit;
         string? _exceptions;
 
         Worker(Process process, int index, ConcurrentDictionary<Guid, ProbeState> probes)
@@ -404,7 +590,7 @@ static class PatternScaleFleet
             _process = process;
             Index = index;
             _reader = Task.Run(() => ReadAsync(probes));
-            _ = Task.Run(async () =>
+            _errors = Task.Run(async () =>
             {
                 while (await process.StandardError.ReadLineAsync() is { } line)
                     LastError = line;
@@ -412,9 +598,15 @@ static class PatternScaleFleet
         }
 
         internal int Index { get; }
+        internal string? ContainerName { get; set; }
         internal long Active => Interlocked.Read(ref _active);
         internal long Ready => Interlocked.Read(ref _ready);
         internal double CpuSeconds => Volatile.Read(ref _cpu);
+        internal long CgroupMemory => Interlocked.Read(ref _cgroupMemory);
+        internal long PeakCgroupMemory => Interlocked.Read(ref _peakCgroupMemory);
+        internal bool UnexpectedExit => !Killed && (_process.HasExited || _reader.IsCompleted);
+        internal string? Image { get; private set; }
+        internal bool HasExpectedLimits => _memoryLimit == 512L * 1_048_576 && _swapLimit == 0 && _cpuLimit == "50000 100000";
         internal bool Killed { get; private set; }
         internal string? LastError { get; private set; }
         internal int? ExitCode { get; private set; }
@@ -428,21 +620,52 @@ static class PatternScaleFleet
             ConcurrentDictionary<Guid, ProbeState> probes
         )
         {
-            var info = new ProcessStartInfo("dotnet")
+            var assembly = typeof(PatternScaleFleet).Assembly.Location;
+            var containerName = $"portia-scale-{shape.Run}-{index}";
+            var info = new ProcessStartInfo(options.Containers ? "docker" : "dotnet")
             {
                 RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
 
+            if (options.Containers)
+            {
+                var runtime = Environment.GetEnvironmentVariable("PORTIA_SCALE_WORKER_IMAGE") ?? "mcr.microsoft.com/dotnet/aspnet:11.0";
+
+                foreach (var argument in new[]
+                         {
+                             "run", "-i", "--name", containerName, "--network", ScaleBroker.Network, "--restart", "no",
+                             "--cpus", "0.5", "--memory", "512m", "--memory-swap", "512m",
+                             "-v", $"{Path.GetDirectoryName(assembly)}:/app:ro"
+                         })
+                {
+                    info.ArgumentList.Add(argument);
+                }
+
+                foreach (var variable in options.WorkerEnvironment)
+                {
+                    info.ArgumentList.Add("--env");
+                    info.ArgumentList.Add(variable);
+                }
+
+                info.ArgumentList.Add(runtime);
+                info.ArgumentList.Add("dotnet");
+                info.ArgumentList.Add($"/app/{Path.GetFileName(assembly)}");
+            }
+            else
+            {
+                info.ArgumentList.Add(assembly);
+            }
+
             foreach (var argument in new[]
                      {
-                         typeof(PatternScaleFleet).Assembly.Location, WorkerCommand, "--run", shape.Run,
+                         WorkerCommand, "--run", shape.Run,
                          "--projectors", shape.Projectors.ToString(CultureInfo.InvariantCulture),
                          "--reactors", shape.Reactors.ToString(CultureInfo.InvariantCulture),
                          "--areas", shape.Areas.ToString(CultureInfo.InvariantCulture),
                          "--tenants", shape.Tenants.ToString(CultureInfo.InvariantCulture),
-                         "--endpoint", endpoint.ToString(), "--worker", index.ToString(CultureInfo.InvariantCulture),
+                         "--endpoint", options.Containers ? "ws://fitz:4090/ws" : endpoint.ToString(), "--worker", index.ToString(CultureInfo.InvariantCulture),
                          "--lease-ttl", ((int)options.LeaseTtl.TotalSeconds).ToString(CultureInfo.InvariantCulture),
                          "--operations", options.Operations ? "true" : "false"
                      })
@@ -450,7 +673,10 @@ static class PatternScaleFleet
                 info.ArgumentList.Add(argument);
             }
 
-            return new Worker(Process.Start(info)!, index, probes);
+            return new Worker(Process.Start(info)!, index, probes)
+            {
+                ContainerName = options.Containers ? containerName : null
+            };
         }
 
         internal object Describe() => new
@@ -460,36 +686,84 @@ static class PatternScaleFleet
             ready = Ready,
             killed = Killed,
             workingSetMegabytes = Interlocked.Read(ref _workingSet),
+            cgroupMemoryBytes = CgroupMemory,
+            peakCgroupMemoryBytes = PeakCgroupMemory,
+            cgroupMemoryMegabytes = CgroupMemory / 1_048_576,
+            peakCgroupMemoryMegabytes = PeakCgroupMemory / 1_048_576,
+            managedHeapMegabytes = Interlocked.Read(ref _managedHeap) / 1_048_576,
+            managedCommittedMegabytes = Interlocked.Read(ref _managedCommitted) / 1_048_576,
+            allocatedMegabytes = Interlocked.Read(ref _allocated) / 1_048_576,
+            limitsVerified = HasExpectedLimits,
+            peakHeadroomPercent = HasExpectedLimits ? Math.Round((1 - PeakCgroupMemory / (512.0 * 1_048_576)) * 100, 1) : (double?)null,
             exceptions = _exceptions
         };
 
-        internal void Kill()
+        internal async Task WaitForSampleAsync(CancellationToken ct)
+        {
+            var before = Interlocked.Read(ref _samples);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(30));
+
+            while (Interlocked.Read(ref _samples) == before)
+                await Task.Delay(100, deadline.Token);
+        }
+
+        internal async Task KillAsync()
         {
             Killed = true;
-            _process.Kill(entireProcessTree: true);
+
+            if (ContainerName is not null)
+                await ScaleBroker.DockerAsync(CancellationToken.None, "kill", ContainerName);
+            else
+                _process.Kill(entireProcessTree: true);
         }
 
         internal async Task StopAsync()
         {
-            if (!Killed)
-                _process.StandardInput.Close();
-
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
             try
             {
-                await _process.WaitForExitAsync(deadline.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                _process.Kill(entireProcessTree: true);
-                await _process.WaitForExitAsync(CancellationToken.None);
-            }
+                if (!Killed && !_process.HasExited)
+                    _process.StandardInput.Close();
 
-            await _reader;
-            ExitCode = _process.ExitCode;
-            _process.Dispose();
+                try
+                {
+                    await _process.WaitForExitAsync(deadline.Token);
+                }
+                catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+                {
+                    if (ContainerName is not null)
+                        await ScaleBroker.DockerAsync(CancellationToken.None, "kill", ContainerName);
+                    else
+                        _process.Kill(entireProcessTree: true);
+
+                    await _process.WaitForExitAsync(CancellationToken.None);
+                }
+
+                await Task.WhenAll(_reader, _errors);
+                ExitCode = _process.ExitCode;
+
+                if (ContainerName is not null)
+                {
+                    var state = (await ScaleBroker.DockerAsync(CancellationToken.None, "inspect", "--format",
+                        "{{.State.OOMKilled}} {{.RestartCount}} {{.Image}}", ContainerName)).Trim().Split(' ');
+                    ContainerOomKilled = bool.Parse(state[0]);
+                    ContainerRestartCount = int.Parse(state[1], CultureInfo.InvariantCulture);
+                    Image = state[2];
+                }
+            }
+            finally
+            {
+                _process.Dispose();
+
+                if (ContainerName is not null)
+                    await ScaleBroker.DockerAsync(CancellationToken.None, "rm", "-f", ContainerName);
+            }
         }
+
+        internal bool ContainerOomKilled { get; private set; }
+        internal int ContainerRestartCount { get; private set; }
 
         async Task ReadAsync(ConcurrentDictionary<Guid, ProbeState> probes)
         {
@@ -504,12 +778,21 @@ static class PatternScaleFleet
                 switch (root.GetProperty("kind").GetString())
                 {
                     case "status":
-                        Interlocked.Exchange(ref _active, root.GetProperty("active").GetInt64());
-                        Interlocked.Exchange(ref _ready, root.GetProperty("ready").GetInt64());
                         Volatile.Write(ref _cpu, root.GetProperty("cpuSeconds").GetDouble());
                         Interlocked.Exchange(ref _workingSet, root.GetProperty("workingSetMegabytes").GetInt64());
+                        Interlocked.Exchange(ref _cgroupMemory, root.GetProperty("cgroupMemoryBytes").GetInt64());
+                        Interlocked.Exchange(ref _peakCgroupMemory, root.GetProperty("cgroupPeakMemoryBytes").GetInt64());
+                        Interlocked.Exchange(ref _managedHeap, root.GetProperty("managedHeapBytes").GetInt64());
+                        Interlocked.Exchange(ref _managedCommitted, root.GetProperty("managedCommittedBytes").GetInt64());
+                        Interlocked.Exchange(ref _allocated, root.GetProperty("allocatedBytes").GetInt64());
+                        Interlocked.Exchange(ref _memoryLimit, root.GetProperty("cgroupMemoryLimitBytes").GetInt64());
+                        Interlocked.Exchange(ref _swapLimit, root.GetProperty("cgroupSwapMaxBytes").GetInt64());
+                        _cpuLimit = root.GetProperty("cgroupCpuMax").GetString();
                         _exceptions = root.GetProperty("exceptions").GetRawText() + " " +
                                       root.GetProperty("samples").GetRawText();
+                        Interlocked.Exchange(ref _active, root.GetProperty("active").GetInt64());
+                        Interlocked.Exchange(ref _ready, root.GetProperty("ready").GetInt64());
+                        Interlocked.Increment(ref _samples);
                         break;
                     case "handled" when probes.TryGetValue(root.GetProperty("probe").GetGuid(), out var probe):
                         probe.Record(root.GetProperty("at").GetInt64());
@@ -520,6 +803,7 @@ static class PatternScaleFleet
                 }
             }
         }
+
     }
 
     /// <summary>Counts ownership and initial catch-up from Portia's workload instruments.</summary>

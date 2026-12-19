@@ -14,7 +14,7 @@ sealed class FitzProcessorStatusRpcRegistrar(
     Func<int>? shardCount = null) : IProcessorStatusRpcRegistrar, IAsyncDisposable
 {
     // One native endpoint per shard route, shared by the workloads this worker runs in that shard.
-    readonly ConcurrentDictionary<string, ShardEndpoint> _endpoints = new(StringComparer.Ordinal);
+    readonly ConcurrentDictionary<(string Application, int Shard), ShardEndpoint> _endpoints = new();
     readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
     readonly ConcurrentDictionary<string, RpcWorkerRegistration> _withdrawals = new(StringComparer.Ordinal);
     readonly CancellationTokenSource _cleanupLifetime = new();
@@ -43,12 +43,12 @@ sealed class FitzProcessorStatusRpcRegistrar(
             ObjectDisposedException.ThrowIf(_disposed, this);
         var statusNamespace = application();
         var shards = shardCount?.Invoke() ?? FleetRunOptions.DefaultShardCount;
-        var route = FitzProcessorStatusRoutes.Route(statusNamespace, workload, shards);
-        var endpoint = _endpoints.GetOrAdd(route,
-            static (key, placement) => new ShardEndpoint(key, placement.statusNamespace, placement.shards),
-            (statusNamespace, shards));
-        FitzProcessorStatusRpcRegistration? owned = null;
-        owned = new FitzProcessorStatusRpcRegistration(workload, () => LeaveAsync(endpoint, owned!), ct);
+        var shard = FitzWorkloadShards.Shard(workload, shards);
+        var endpoint = _endpoints.GetOrAdd((statusNamespace, shard),
+            static (key, state) => new ShardEndpoint(FitzProcessorStatusRoutes.Route(key.Application, key.Shard),
+                key.Application, state.shards, state.Owner.LeaveAsync), (shards, Owner: this));
+        var route = endpoint.Route;
+        var owned = new FitzProcessorStatusRpcRegistration(workload, endpoint, ct);
         await endpoint.Gate.WaitAsync(ct).ConfigureAwait(false);
 
         try
@@ -211,7 +211,7 @@ sealed class FitzProcessorStatusRpcRegistrar(
 
 sealed class FitzProcessorStatusRpcRegistration(
     WorkloadIdentity workload,
-    Func<ValueTask> release,
+    ShardEndpoint endpoint,
     CancellationToken ownership) : IAsyncDisposable
 {
     int _active = 1;
@@ -226,14 +226,25 @@ sealed class FitzProcessorStatusRpcRegistration(
 
     // Revoke local dispatch before native withdrawal so a retained subscription cannot answer
     // for an owner that has released the workload.
-    public ValueTask DisposeAsync() => Interlocked.Exchange(ref _active, 0) == 0 ? ValueTask.CompletedTask : release();
+    public ValueTask DisposeAsync() => Interlocked.Exchange(ref _active, 0) == 0 ? ValueTask.CompletedTask : endpoint.ReleaseAsync(this);
 }
 
 /// <summary>The shared native endpoint of one shard and the local workloads it answers for.</summary>
-sealed class ShardEndpoint(string route, string application, int shardCount)
+sealed class ShardEndpoint(
+    string route, string application, int shardCount,
+    Func<ShardEndpoint, FitzProcessorStatusRpcRegistration, ValueTask> release)
 {
     readonly Lock _members = new();
-    FitzProcessorStatusRpcRegistration[] _active = [];
+    HashSet<FitzProcessorStatusRpcRegistration> _active = [];
+
+    internal int MemberCapacity
+    {
+        get
+        {
+            lock (_members)
+                return _active.Capacity;
+        }
+    }
 
     internal string Route { get; } = route;
     internal SemaphoreSlim Gate { get; } = new(1, 1);
@@ -244,8 +255,14 @@ sealed class ShardEndpoint(string route, string application, int shardCount)
         if (received != Route)
             return FitzRpcRequestServer.UnexpectedRequestContract;
 
-        if (Volatile.Read(ref _active).Any(member => member.Accepts(request)))
-            return null;
+        lock (_members)
+        {
+            foreach (var member in _active)
+            {
+                if (member.Accepts(request))
+                    return null;
+            }
+        }
 
         if (string.IsNullOrWhiteSpace(request.Processor) || !IdentityText.IsValid(request.Processor))
             return FitzRpcRequestServer.UnexpectedRequestContract;
@@ -266,10 +283,12 @@ sealed class ShardEndpoint(string route, string application, int shardCount)
             : FitzRpcRequestServer.UnexpectedRequestContract;
     }
 
+    internal ValueTask ReleaseAsync(FitzProcessorStatusRpcRegistration member) => release(this, member);
+
     internal void Join(FitzProcessorStatusRpcRegistration member)
     {
         lock (_members)
-            Volatile.Write(ref _active, [.. _active, member]);
+            _ = _active.Add(member);
     }
 
     /// <summary>Removes a member and reports whether the endpoint has none left.</summary>
@@ -277,8 +296,14 @@ sealed class ShardEndpoint(string route, string application, int shardCount)
     {
         lock (_members)
         {
-            Volatile.Write(ref _active, [.. _active.Where(existing => !ReferenceEquals(existing, member))]);
-            return _active.Length == 0;
+            _ = _active.Remove(member);
+
+            if (_active.Count != 0)
+                return false;
+
+            // The endpoint can be reused after ownership moves. Drop the old shard's storage.
+            _active = [];
+            return true;
         }
     }
 }

@@ -53,6 +53,15 @@ provider image digests.
 dotnet test --project test/Portia.Tests -c Release --filter-trait Category=FleetQualification --output Detailed
 ```
 
+The [pattern-scale qualification](docs/performance-and-scaling.md#qualify-worker-memory) runs
+in its own GitHub Actions workflow on pull requests and by manual dispatch. It requires Docker with
+cgroup v2, the Fitz image, and the .NET 11 ASP.NET runtime image. Run from the repository root.
+
+```sh
+dotnet build bench/Portia.Benchmarks -c Release
+dotnet bench/Portia.Benchmarks/bin/Release/net11.0/Portia.Benchmarks.dll pattern-scale --qualify --probe 30
+```
+
 Run the full [Accounts suite](example/README.md#build-and-test) to exercise the
 application's behavior with real providers. To verify a changed package boundary, run the
 consumer with a fresh local package version so restore cannot reuse an earlier build.

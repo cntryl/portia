@@ -9,6 +9,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Acme.Accounts.Common.Features.Transactions.Commands;
 using Acme.Accounts.Common.Features.Transactions.Events;
+using Acme.Accounts.Core.Features.Accounts.Models;
 using Acme.Accounts.Core.Features.Transactions.Aggregates;
 using Acme.Accounts.Host.Mcp;
 using Acme.Accounts.Tests.Support;
@@ -151,6 +152,49 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         Assert.False(responses.GetProperty("304").TryGetProperty("content", out _));
     }
 
+    /// <summary>A cache admission refusal is returned to the API caller as a retryable 503.</summary>
+    [Fact]
+    public async Task ShouldReturnServiceUnavailableGivenBalanceCacheCapacityRefusal()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var release = new TaskCompletionSource<Result<AccountProjectionEntry?>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var options = new PortiaHostOptions
+        {
+            Settings = Settings.Settings,
+            ConfigureServices = services => services.Replace(
+                ServiceDescriptor.Singleton<IAccountProjectionView>(new BlockedProjectionView(release.Task)))
+        };
+        await using var test = await fixture.CreateTestAsync(fitz.AddBrokerAsync, ct);
+        await using var api = await test.StartWebHostAsync<AccountsApi>("api", options, ct);
+        using var client = AuthenticatedClient(api, account);
+        client.Timeout = TimeSpan.FromSeconds(10);
+        await using var scope = api.Services.CreateAsyncScope();
+        var reads = scope.ServiceProvider.GetRequiredService<IAccountReadRepository>();
+        // Hold one load and all four shared waiters in the API's actual balance cache.
+        var admitted = Enumerable.Range(0, 5).Select(_ => reads.GetAsync(new TenantId(Tenant), account, ct).AsTask()).ToArray();
+        HttpResponseMessage response;
+
+        // Act
+        try
+        {
+            response = await client.GetAsync(Route(account), ct);
+        }
+        finally
+        {
+            release.SetResult(RequestError.Unavailable("Test projection released."));
+            await Task.WhenAll(admitted);
+        }
+
+        // Assert
+        using (response)
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            Assert.Equal("true", Assert.Single(response.Headers.GetValues(ResultHttpExtensions.TransientHeaderName)));
+        }
+    }
+
     sealed class CountedAccountReads(IAccountReadRepository inner, Action count) : IAccountReadRepository
     {
         public ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
@@ -168,6 +212,22 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
             count();
             return inner.ReadWithFreshnessAsync(tenant, accountId, ct);
         }
+    }
+
+    sealed class BlockedProjectionView(Task<Result<AccountProjectionEntry?>> release)
+        : IAccountProjectionView
+    {
+        public ValueTask<Result<ProjectionSnapshot<AccountProjectionEntry?>>> ReadAsync(
+            CheckpointIdentity identity,
+            Uuid account,
+            CancellationToken ct
+        ) => throw new NotSupportedException();
+
+        public ValueTask<Result<AccountProjectionEntry?>> ReadBalanceAsync(
+            CheckpointIdentity identity,
+            Uuid account,
+            CancellationToken ct
+        ) => new(release.WaitAsync(ct));
     }
 
     static async Task<HttpResponseMessage> ConditionalAsync(HttpClient client, Uuid account, string tags, CancellationToken ct)

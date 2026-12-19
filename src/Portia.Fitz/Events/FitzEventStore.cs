@@ -24,8 +24,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
     // source without a probe. A position at or below one already seen needs no probe. The source never
     // moves a seen position beyond its head; losing broker data underneath a running process is not
     // detected here.
-    readonly System.Collections.Concurrent.ConcurrentDictionary<string, ulong> _verifiedPositions =
-        new(StringComparer.Ordinal);
+    readonly FitzVerifiedPositionCache _verifiedPositions = new();
 
     /// <summary>
     ///     Creates a Fitz-backed event store.
@@ -868,11 +867,10 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         return supported;
     }
 
-    void VerifyPosition(string route, ulong position) =>
-        _verifiedPositions.AddOrUpdate(route, position, (_, existing) => Math.Max(existing, position));
+    void VerifyPosition(string route, ulong position) => _verifiedPositions.Verify(route, position);
 
     bool IsVerifiedPosition(string route, ulong position) =>
-        _verifiedPositions.TryGetValue(route, out var verified) && position <= verified;
+        _verifiedPositions.Contains(route, position);
 
     static async Task RollbackAsync(IStreamSession session)
     {
