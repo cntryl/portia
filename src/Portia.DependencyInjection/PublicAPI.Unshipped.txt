@@ -20,3 +20,5 @@ Cntryl.Portia.WorkerDependencyCapacity.DuringHandling.get -> bool
 Cntryl.Portia.WorkerDependencyCapacity.IsCapacityFailure.get -> System.Func<System.Exception!, bool>?
 Cntryl.Portia.WorkerDependencyCapacity.MaximumConcurrency.get -> int?
 Cntryl.Portia.WorkerDependencyCapacity.WorkerDependencyCapacity(string! dependency, int? maximumConcurrency = null, System.Func<System.Exception!, bool>? isCapacityFailure = null, bool duringHandling = false) -> void
+Cntryl.Portia.LocalReadCacheCapacityException
+Cntryl.Portia.LocalReadCacheCapacityException.CacheName.get -> string!

@@ -15,8 +15,16 @@ static class FitzWorkloadShards
     internal static int Shard(WorkloadIdentity identity, int shardCount)
     {
         ArgumentNullException.ThrowIfNull(identity);
+        return identity.Tenant is { } tenant
+            ? Shard(tenant, shardCount)
+            : Shard("global\n" + identity.Name, shardCount);
+    }
+
+    internal static int Shard(TenantId tenant, int shardCount) => Shard("tenant\n" + tenant.Value, shardCount);
+
+    static int Shard(string key, int shardCount)
+    {
         ArgumentOutOfRangeException.ThrowIfLessThan(shardCount, 1);
-        var key = identity.Tenant is { } tenant ? "tenant\n" + tenant.Value : "global\n" + identity.Name;
         Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
         _ = SHA256.HashData(Encoding.UTF8.GetBytes(key), hash);
         return (int)(BinaryPrimitives.ReadUInt32LittleEndian(hash) % (uint)shardCount);

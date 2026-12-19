@@ -13,6 +13,7 @@ public sealed class FitzTestBroker : IAsyncDisposable
     {
         _timeout = timeout;
         _container = new ManagedTestContainer(ManagedTestContainer.Builder(image, fixtureId, Port)
+            .WithEnvironment("OTEL_ENABLED", "false")
             .WithEnvironment("FITZ_ADMIN_AUTH_MODE", "open")
             .WithEnvironment("FITZ_AUTH_REQUIRED", "false")
             .WithEnvironment("FITZ_HTTP_PORT", "4090")

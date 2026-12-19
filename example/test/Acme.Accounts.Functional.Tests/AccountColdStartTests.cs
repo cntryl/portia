@@ -29,6 +29,7 @@ public sealed class AccountColdStartTests
             .WithPortBinding(fitzPort, 4090)
             .WithCreateParameterModifier(settings =>
                 settings.HostConfig!.PortBindings!["4090/tcp"][0].HostIP = IPAddress.Loopback.ToString())
+            .WithEnvironment("OTEL_ENABLED", "false")
             .WithEnvironment("FITZ_ADMIN_AUTH_MODE", "open")
             .WithEnvironment("FITZ_AUTH_REQUIRED", "false")
             .WithEnvironment("FITZ_HTTP_PORT", "4090")

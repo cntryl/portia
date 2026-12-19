@@ -126,7 +126,9 @@ set `Accounts__CassieReadOnly=true` and grant read access to the provisioned mod
   Concurrent withdrawals can both pass preflight and overdraw the account.
   [Withdrawal race test](test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs)
 - **Read reuse and conditional requests.** Set `Accounts__ShareBalanceReads=true` to share
-  overlapping loads. Each request still verifies the snapshot against Fitz. Set
+  overlapping loads. Each request still verifies the snapshot against Fitz. When the balance
+  cache has no capacity for a read, the API returns HTTP 503 with `Portia-Transient` set to
+  `true`. The caller can retry the same GET after a delay. Set
   `Accounts__BalanceConditionalRequests=true` on the API to enable weak ETags and `304`
   responses for verified balances. [Read reuse](../docs/agent-recipes.md#reuse-a-local-read)
 - **Telemetry.** Run `docker compose -f example/compose.yaml up -d otel-collector`. Start the

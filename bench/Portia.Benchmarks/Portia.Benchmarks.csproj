@@ -6,6 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Portia.Fitz.Tests"/>
     <PackageReference Include="BenchmarkDotNet"/>
     <PackageReference Include="Microsoft.AspNetCore.TestHost"/>
   </ItemGroup>

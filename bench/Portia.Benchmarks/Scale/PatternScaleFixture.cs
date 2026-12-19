@@ -63,6 +63,8 @@ sealed record ScaleShape(string Run, int Projectors, int Reactors, int Areas, in
     internal string ProjectionRoute => $"kv://{Run}/scale/projections";
     internal string CheckpointRoute => $"kv://{Run}/scale/checkpoints";
     internal string MembershipSelector => $"lease://{Run}/members/*";
+    internal static string WorkerId(int index) => $"worker-{index}";
+    internal static string EffectRoute(string tenant, int slot) => $"kv://{tenant}/scale/effects-{slot}";
 
     // Every processor in an area handles each event appended to it in a tenant.
     internal int ProcessorsInArea(string area)
@@ -205,21 +207,28 @@ sealed class ScaleProjector<TSlot>(IScaleProjection<TSlot> store, ScaleObservati
     }
 }
 
-sealed class ScaleReactor<TSlot>(ScaleObservations observations, ScaleCounters counters) : IReactor
+sealed class ScaleReactor<TSlot>(ScaleObservations observations, ScaleCounters counters, IKvClient kv) : IReactor
     where TSlot : IScaleSlot
 {
     internal static void RegisterDispatch() => ReactorDispatch<ScaleReactor<TSlot>>.Register(
-        static (reactor, contexts, _) => reactor.React(contexts), false, "ScaleBenchmarkEvent [single]");
+        static (reactor, contexts, ct) => reactor.ReactAsync(contexts, ct), false, "ScaleBenchmarkEvent [single]");
 
-    ValueTask<Result> React(IReadOnlyList<IReactorContext> contexts)
+    async ValueTask<Result> ReactAsync(IReadOnlyList<IReactorContext> contexts, CancellationToken ct)
     {
         foreach (var context in contexts)
         {
+            // Replaying a source writes the same key to this tenant and reactor's effect store.
+            // A separate transaction commits the processor checkpoint after the effect succeeds.
+            var probe = ((ScaleBenchmarkEvent)context.Source.Event).Probe;
+            var route = ScaleShape.EffectRoute(context.Source.Stream.Realm, TSlot.Index);
+            await using var tx = await kv.BeginAsync(route, KvMode.ReadWrite, ct);
+            await tx.PutAsync(probe.ToByteArray(), "applied"u8.ToArray(), ct);
+            await tx.CommitAsync(KvDurability.Sync, ct);
             counters.HandledOne();
-            observations.Handled(((ScaleBenchmarkEvent)context.Source.Event).Probe);
+            observations.Handled(probe);
         }
 
-        return ValueTask.FromResult(Result.Success);
+        return Result.Success;
     }
 }
 
@@ -273,7 +282,8 @@ sealed class ScaleHost : IAsyncDisposable
         ILoggerProvider exceptions,
         TimeSpan? leaseTtl = null,
         bool operations = false,
-        FitzClient? coordination = null
+        FitzClient? coordination = null,
+        int? worker = null
     )
     {
         ScaleShape.Current = shape;
@@ -294,6 +304,7 @@ sealed class ScaleHost : IAsyncDisposable
             .UseFleet(new FleetRunOptions
             {
                 MembershipSelector = shape.MembershipSelector,
+                WorkerId = worker is { } index ? ScaleShape.WorkerId(index) : null,
                 LeaseTtl = leaseTtl ?? TimeSpan.FromSeconds(30)
             })
             .UseReactorCheckpoints(operations, shape));

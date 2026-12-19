@@ -243,7 +243,8 @@ public sealed class OperationalDurabilityIntegrationTests : IAsyncLifetime
     async Task StartBrokerAsync()
     {
         _ = await DockerAsync("run", "--detach", "--name", _name, "--init", "--publish", "127.0.0.1::4090",
-            "--mount", $"source={_name},target=/data", "--env", "FITZ_ADMIN_AUTH_MODE=open",
+            "--mount", $"source={_name},target=/data", "--env", "OTEL_ENABLED=false",
+            "--env", "FITZ_ADMIN_AUTH_MODE=open",
             "--env", "FITZ_AUTH_REQUIRED=false", "--env", "FITZ_HTTP_PORT=4090", "--env", "FITZ_STORAGE_MODE=local",
             "--env", "FITZ_STORAGE_PATH=/data", "--env", $"FITZ_STORAGE_LEASE_TTL_SECS={StorageLeaseSeconds}",
             "--env", "FITZ_TCP_ENABLED=false", Image);

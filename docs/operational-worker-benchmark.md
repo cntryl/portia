@@ -18,7 +18,7 @@ docker pull "$fitz_tag"
 fitz_image="$(docker image inspect --format '{{index .RepoDigests 0}}' "$fitz_tag")"
 
 docker run --rm -d --name portia-journal-benchmark -p 127.0.0.1:40939:4090 \
-  -e FITZ_ADMIN_AUTH_MODE=open -e FITZ_AUTH_REQUIRED=false -e FITZ_HTTP_PORT=4090 \
+  -e OTEL_ENABLED=false -e FITZ_ADMIN_AUTH_MODE=open -e FITZ_AUTH_REQUIRED=false -e FITZ_HTTP_PORT=4090 \
   -e FITZ_STORAGE_MODE=local -e FITZ_STORAGE_PATH=/data/fitz -e FITZ_TCP_ENABLED=false \
   "$fitz_image"
 

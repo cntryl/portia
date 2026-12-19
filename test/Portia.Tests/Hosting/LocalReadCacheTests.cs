@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
+using Microsoft.Extensions.Hosting;
 
 namespace Cntryl.Portia;
 
@@ -47,34 +48,236 @@ public sealed class LocalReadCacheTests
         Assert.Equal(2, disposed);
     }
 
-    /// <summary>A full pending table admits another key on the ordinary path and keeps the tracked load shared.</summary>
+    /// <summary>A full pending table keeps additional scoped loads behind the configured admission limit.</summary>
     [Fact]
-    public async Task ShouldBypassUntrackedKeysGivenPendingCapacity()
+    public async Task ShouldBoundOverflowGivenPendingCapacity()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var operations = new ConcurrentQueue<string>();
+        var loads = new ConcurrentQueue<string>();
         using var meter = Observe("test-bypass", operations);
         var services = new ServiceCollection();
         _ = services.AddPortia().AddLocalReadCache<string, string>("test-bypass", new LocalReadCacheOptions(2, 1, TimeSpan.FromMinutes(1)),
-            (_, key, _) => key == "pending" ? new ValueTask<string?>(release.Task) : ValueTask.FromResult<string?>(key));
+            (_, key, _) =>
+            {
+                loads.Enqueue(key);
+
+                if (key == "pending")
+                {
+                    _ = started.TrySetResult();
+                    return new ValueTask<string?>(release.Task);
+                }
+
+                return ValueTask.FromResult<string?>(key);
+            });
         await using var host = services.BuildServiceProvider();
         var cache = host.GetRequiredKeyedService<LocalReadCache<string, string>>("test-bypass");
         var pending = cache.GetAsync("pending", ct).AsTask();
+        await started.Task.WaitAsync(ct);
 
         // Act
         var joined = cache.GetAsync("pending", ct).AsTask();
-        var first = await cache.GetAsync("other", ct);
-        var second = await cache.GetAsync("other", ct);
+        var first = cache.GetAsync("other", ct).AsTask();
+        var second = cache.GetAsync("third", ct).AsTask();
+        var secondCompletedBeforeRelease = second.IsCompleted;
+        var loadsBeforeRelease = loads.ToArray();
         release.SetResult("pending");
-        var results = await Task.WhenAll(pending, joined);
+        var results = await Task.WhenAll(pending, joined, first);
+        var overload = await Record.ExceptionAsync(() => second);
 
         // Assert
-        Assert.Equal("other", first);
-        Assert.Equal(first, second);
-        Assert.Equal(["pending", "pending"], results);
-        Assert.Equal(["miss", "shared-load", "bypass", "bypass"], operations);
+        Assert.True(secondCompletedBeforeRelease);
+        Assert.Equal(["pending"], loadsBeforeRelease);
+        Assert.Equal(["pending", "pending", "other"], results);
+        Assert.Equal("test-bypass", Assert.IsType<LocalReadCacheCapacityException>(overload).CacheName);
+        Assert.Equal(["pending", "other"], loads);
+        Assert.Equal(["miss", "shared-load", "bypass", "capacity-rejected"], operations);
+    }
+
+    /// <summary>A shared miss cannot retain an unbounded number of waiting callers.</summary>
+    [Fact]
+    public async Task ShouldBoundSharedWaitersGivenPendingCapacity()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var operations = new ConcurrentQueue<string>();
+        var loads = 0;
+        using var meter = Observe("test-shared-waiters", operations);
+        var services = new ServiceCollection();
+        _ = services.AddPortia().AddLocalReadCache<string, string>("test-shared-waiters",
+            new LocalReadCacheOptions(1, 1, TimeSpan.Zero),
+            (_, _, _) =>
+            {
+                _ = Interlocked.Increment(ref loads);
+                _ = started.TrySetResult();
+                return new ValueTask<string?>(release.Task);
+            });
+        await using var host = services.BuildServiceProvider();
+        var cache = host.GetRequiredKeyedService<LocalReadCache<string, string>>("test-shared-waiters");
+        var owner = cache.GetAsync("key", ct).AsTask();
+        await started.Task.WaitAsync(ct);
+
+        // Act
+        var firstWaiter = cache.GetAsync("key", ct).AsTask();
+        var rejectedWaiter = cache.GetAsync("key", ct).AsTask();
+        var rejectedBeforeRelease = rejectedWaiter.IsCompleted;
+        release.SetResult("value");
+        var results = await Task.WhenAll(owner, firstWaiter);
+        var rejection = await Record.ExceptionAsync(() => rejectedWaiter);
+
+        // Assert
+        Assert.True(rejectedBeforeRelease);
+        Assert.Equal(["value", "value"], results);
+        Assert.Equal("test-shared-waiters", Assert.IsType<LocalReadCacheCapacityException>(rejection).CacheName);
+        Assert.Equal(1, loads);
+        Assert.Equal(["miss", "shared-load", "capacity-rejected"], operations);
+    }
+
+    /// <summary>Application shutdown cancels an active shared load and releases its scoped resources.</summary>
+    [Fact]
+    public async Task ShouldCancelSharedLoadGivenApplicationShutdown()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var stopping = new CancellationTokenSource();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposed = 0;
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IHostApplicationLifetime>(new TestApplicationLifetime(stopping.Token));
+        _ = services.AddScoped(_ => new ScopedProbe(() => Interlocked.Increment(ref disposed)));
+        _ = services.AddPortia().AddLocalReadCache<string, string>("test-shutdown",
+            new LocalReadCacheOptions(1, 1, TimeSpan.Zero),
+            async (scope, _, token) =>
+            {
+                scope.GetRequiredService<ScopedProbe>();
+                started.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return null;
+            });
+        await using var host = services.BuildServiceProvider(validateScopes: true);
+        var cache = host.GetRequiredKeyedService<LocalReadCache<string, string>>("test-shutdown");
+        var pending = cache.GetAsync("key", ct).AsTask();
+        await started.Task.WaitAsync(ct);
+
+        // Act
+        await stopping.CancelAsync();
+        var shutdown = await Record.ExceptionAsync(() => pending);
+
+        // Assert
+        Assert.IsAssignableFrom<OperationCanceledException>(shutdown);
+        Assert.Equal(1, disposed);
+    }
+
+    /// <summary>Shutdown revokes a queued bypass before the running load returns its permit.</summary>
+    [Fact]
+    public async Task ShouldCancelOverflowBeforeAdmissionGivenHostShutdown()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var stopping = new CancellationTokenSource();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var loads = new ConcurrentQueue<string>();
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IHostApplicationLifetime>(new TestApplicationLifetime(stopping.Token));
+        _ = services.AddPortia().AddLocalReadCache<string, string>("test-overflow-stop",
+            new LocalReadCacheOptions(1, 1, TimeSpan.Zero), (_, key, _) =>
+            {
+                loads.Enqueue(key);
+                started.TrySetResult();
+                return new ValueTask<string?>(release.Task);
+            });
+        await using var host = services.BuildServiceProvider();
+        var cache = host.GetRequiredKeyedService<LocalReadCache<string, string>>("test-overflow-stop");
+        var pending = cache.GetAsync("pending", ct).AsTask();
+        await started.Task.WaitAsync(ct);
+        var queued = cache.GetAsync("queued", ct).AsTask();
+
+        // Act
+        await stopping.CancelAsync();
+        var failure = await Record.ExceptionAsync(() => queued.WaitAsync(TimeSpan.FromSeconds(2), ct));
+        release.SetResult("late");
+        var canceled = await Record.ExceptionAsync(() => pending);
+
+        // Assert
+        Assert.IsAssignableFrom<OperationCanceledException>(failure);
+        Assert.IsAssignableFrom<OperationCanceledException>(canceled);
+        Assert.Equal(["pending"], loads);
+    }
+
+    /// <summary>Disposing the provider must not destroy admission while an owned scope is still unwinding.</summary>
+    [Fact]
+    public async Task ShouldDrainActiveScopesGivenCacheDisposalDuringLoad()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disposed = 0;
+        var services = new ServiceCollection();
+        _ = services.AddScoped(_ => new ScopedProbe(() => Interlocked.Increment(ref disposed)));
+        _ = services.AddPortia().AddLocalReadCache<string, string>("test-drain",
+            new LocalReadCacheOptions(1, 1, TimeSpan.FromMinutes(1)), (scope, _, _) =>
+            {
+                _ = scope.GetRequiredService<ScopedProbe>();
+                started.TrySetResult();
+                return new ValueTask<string?>(release.Task);
+            });
+        var host = services.BuildServiceProvider(validateScopes: true);
+        var cache = host.GetRequiredKeyedService<LocalReadCache<string, string>>("test-drain");
+        var pending = cache.GetAsync("pending", ct).AsTask();
+        await started.Task.WaitAsync(ct);
+
+        // Act
+        var closing = host.DisposeAsync().AsTask();
+        var drainedBeforeRelease = closing.IsCompleted;
+        release.SetResult("late");
+        await closing.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        var failure = await Record.ExceptionAsync(() => pending);
+        var late = await Record.ExceptionAsync(() => cache.GetAsync("pending", ct).AsTask());
+
+        // Assert
+        Assert.False(drainedBeforeRelease);
+        Assert.IsAssignableFrom<OperationCanceledException>(failure);
+        Assert.IsType<ObjectDisposedException>(late);
+        Assert.Equal(1, disposed);
+    }
+
+    /// <summary>Host cancellation while releasing an asynchronous scope invalidates the load.</summary>
+    [Fact]
+    public async Task ShouldCancelReadGivenShutdownDuringScopeCleanup()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var stopping = new CancellationTokenSource();
+        var disposing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IHostApplicationLifetime>(new TestApplicationLifetime(stopping.Token));
+        _ = services.AddScoped(_ => new AsyncProbe(disposing, release.Task));
+        _ = services.AddPortia().AddLocalReadCache<string, string>("test-cleanup",
+            new LocalReadCacheOptions(1, 1, TimeSpan.FromMinutes(1)), (scope, key, _) =>
+            {
+                scope.GetRequiredService<AsyncProbe>();
+                return ValueTask.FromResult<string?>(key);
+            });
+        await using var host = services.BuildServiceProvider(validateScopes: true);
+        var cache = host.GetRequiredKeyedService<LocalReadCache<string, string>>("test-cleanup");
+        var pending = cache.GetAsync("pending", ct).AsTask();
+        await disposing.Task.WaitAsync(ct);
+
+        // Act
+        await stopping.CancelAsync();
+        release.SetResult();
+        var failure = await Record.ExceptionAsync(() => pending);
+
+        // Assert
+        Assert.IsAssignableFrom<OperationCanceledException>(failure);
     }
 
     /// <summary>Expiry starts with the first load and a read never extends the deadline.</summary>
@@ -230,5 +433,22 @@ public sealed class LocalReadCacheTests
     sealed class ScopedProbe(Action dispose) : IDisposable
     {
         public void Dispose() => dispose();
+    }
+
+    sealed class AsyncProbe(TaskCompletionSource disposing, Task release) : IAsyncDisposable
+    {
+        public ValueTask DisposeAsync()
+        {
+            disposing.SetResult();
+            return new ValueTask(release);
+        }
+    }
+
+    sealed class TestApplicationLifetime(CancellationToken stopping) : IHostApplicationLifetime
+    {
+        public CancellationToken ApplicationStarted => CancellationToken.None;
+        public CancellationToken ApplicationStopping => stopping;
+        public CancellationToken ApplicationStopped => CancellationToken.None;
+        public void StopApplication() { }
     }
 }

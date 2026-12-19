@@ -136,8 +136,7 @@ that product:
   It releases a slot when a callback returns its workload task, so tenant scopes and synchronous
   workload setup arrive in a bounded burst without tying up a slot for each workload's lifetime.
   This long-lived callback API keeps one runner task and cancellation source per tenant. Portia's
-  workload service uses the membership observer instead: one control task updates tenant identity
-  groups without a tenant runner task or cancellation source per tenant. Both runner paths retry
+  workload service uses one membership observer to update tenant identity groups. Both paths retry
   transient cursor creation and watch failures after the configured restart interval.
 - The single-process coordinator reuses its hash-based workload membership set while an immutable
   snapshot instance remains unchanged. It rebuilds the set when membership changes, so ordinary
@@ -146,42 +145,109 @@ that product:
   processor count capped at eight; configure `UseSingleProcessWorkloads(maximumConcurrentStarts: ...)`
   for a smaller or larger burst. Pending starts keep only their identities until a slot opens.
   Reconciliation continues while startup slots are busy so removed workloads leave the queue.
-- Per-tenant workload snapshots share each active tenant's identity array. A membership update copies
-  references to tenant arrays instead of flattening every workload identity into another large array.
+- A membership snapshot holds one group per active tenant and a shared set of processor names.
+  Fitz assigns each tenant to a shard before creating workload identities. Only owned shards need
+  those objects, and releasing a shard drops its bucket. A local coordinator that needs all the
+  identities creates each tenant's array on first enumeration and reuses it across membership changes.
 - Dispatch lookup stores registrations once and tracks active tenants once, so its additional entries
   scale with registrations plus tenants instead of duplicating one lookup entry per tenant workload.
 - Ownership uses `ShardCount` shard leases (256 by default), not one lease per workload, and new
   shard acquisitions are spread over reconciliations (`MaxAcquisitionsPerReconciliation`). Each
   worker keeps at most four acquisition requests in flight, leaving capacity for lease renewals.
-- Each worker builds shard workload buckets on demand and releases them when shard supervisors stop.
-  A worker retains buckets only for the shards it supervises. A membership change refreshes those
-  buckets in one scan of the snapshot. If a revoked workload reappears, it waits for its prior
-  callback to exit while other workloads on the shard can start.
+- A membership change refreshes active shard buckets in one scan of the snapshot. If a revoked
+  workload reappears, it waits for its prior callback to exit while other workloads on the
+  shard can start.
 - Each worker limits concurrent workload starts across its shards to its available processor count.
   A start returns its slot as soon as the workload enters asynchronous execution, keeping large
   ownership changes from queueing every workload callback ahead of lease renewal work.
-- Each worker holds one event subscription per owned tenant realm. A subscribed workload passes
-  only when woken, after a reconnect or overflow gap, or on its jittered `BackstopInterval` sweep
-  (10 minutes by default); `PollInterval` applies only without a subscription.
+- When a shard supervisor observes 256 queued passes, it leaves further starts in the shard
+  bucket. It checks again within 100 ms while continuing to process removals and failures.
+  Concurrent starts and existing workloads can still enqueue passes, so 256 is a threshold
+  for deferring starts. The worker's pass limit governs actual execution.
+- Each worker holds one event subscription per owned tenant realm. Readers of the same pattern
+  share the wait for a broker signal. A canceled reader leaves the others subscribed.
+  A subscribed workload runs when woken, after a reconnect or overflow gap, or on its jittered
+  `BackstopInterval` sweep (10 minutes by default). `PollInterval` applies only without a subscription.
+- Fitz's optional verified-position cache retains at most 256 routes, each at most 512 characters.
+  Least-recently-used eviction and longer routes fall back to a bounded progress probe, trading a
+  broker read for bounded retained route state.
 - A worker shares `PortiaWorkerOptions.MaxConcurrentPasses` (64 by default) across processor passes,
   journal acquisition, and bootstrap attempts. [Dependency targets](workload-execution-design.md#dependency-admission)
   adapt below the ceiling. Woken passes get priority for up to eight consecutive admissions
   when ordinary work is eligible.
-- Status RPC endpoints are registered per shard, not per workload.
+- Status RPC endpoints are registered per shard. The endpoint tracks active owners in a set,
+  checks ownership before dispatch, and releases the set's backing storage when the last owner
+  leaves. The worker also withdraws the shard's native endpoint.
 - With the operational journal, an idle healthy workload does not acquire its journal document;
   it acquires before its first batch, or at once when the journal records failures, a block, an
   interrupted attempt or a repair.
 
-Measured with the pattern-scale benchmark (`Portia.Benchmarks.dll pattern-scale`, 215 projectors
-and 258 reactors per tenant, one local broker): 1,000 tenants (473,000 workloads) on 8 workers
-become active in about 25 s, then idle at about 90 broker requests/s with append-to-all-handlers
-latency of p50 53 ms and p95 93 ms; killing a worker moves its shards in about 2 s. Cold start costs
-one pass per workload (about four requests, mostly the checkpoint's read-only KV transaction), so a
-large fleet's first minutes are bounded by broker throughput, and events for a workload whose first
-pass has not run yet wait for it. Every pass still gets a fresh dependency-injection scope.
-The fleet benchmark reports time to all workloads owned and time to all workloads ready. Its
-append-to-handler probes begin after readiness, and its lease expiration delta covers launch,
-catch-up, idle, and wakeups before worker shutdown or an intentional kill.
+Every workload needs an initial pass and each pass gets a fresh dependency-injection scope. A
+worker can own a workload before that pass finishes. An event awaiting the first pass stays in
+the durable stream until the processor catches up. The benchmark measures ownership and readiness
+separately and starts its append probes after readiness.
+
+### Qualify worker memory
+
+Build the Release benchmark from the repository root. The short run exercises Docker, probe
+verification and recovery. The full run uses the same paths at the merge gate's scale.
+
+```sh
+dotnet build bench/Portia.Benchmarks -c Release
+bench=bench/Portia.Benchmarks/bin/Release/net11.0/Portia.Benchmarks.dll
+dotnet "$bench" pattern-scale --smoke --containers --workers 2 --kill-worker
+dotnet "$bench" pattern-scale --qualify --probe 30
+```
+
+The coordinator starts a dedicated Compose broker on loopback ports 40902 and 40903. Use Docker
+with cgroup v2 and enough capacity for eight workers plus Fitz. To reproduce CI, set
+`FITZ_TEST_IMAGE` and `PORTIA_SCALE_WORKER_IMAGE` to the image digests in the
+[qualification job](../.github/workflows/ci.yml). Workers use a read-only mount of the build
+output. Keep that directory unchanged during the run. Stop the dedicated broker afterward with
+`docker compose -p portia-pattern-scale -f bench/fitz-performance.compose.yaml down`.
+
+The 512 MiB worker containers set `DOTNET_GCConserveMemory=9` and
+`DOTNET_GCHighMemPercent=0x46` (70%). These [.NET GC settings](https://learn.microsoft.com/en-us/dotnet/core/runtime-config/garbage-collector)
+favor compaction at lower memory pressure and can increase pause times. The launcher also sets
+[`MALLOC_ARENA_MAX=2`](https://sourceware.org/glibc/manual/latest/html_node/Memory-Allocation-Tunables.html)
+to limit the number of glibc allocation arenas on machines with many visible CPUs. The run records
+these settings in `options.workerEnvironment`. They apply only to the benchmark worker containers.
+Portia leaves application GC and allocator policies unchanged.
+
+- Each of 1,000 tenants has 215 projectors and 258 reactors across 40 areas. Each cold start
+  creates eight fresh containers with a 512 MiB memory limit, 0.5 CPU, no swap and no automatic
+  restart. Every start must reach 473,000 active and ready workloads.
+- The third fleet stays up for 30 minutes. The coordinator appends batches of probes at one-minute
+  intervals. Each probe has a unique event ID. The coordinator checks every matching processor's
+  durable cursor and effect after dispatch. Projectors commit their marker with their checkpoint.
+  Reactors commit a marker keyed by tenant, reactor and probe before checkpointing. Replaying the
+  same event writes the same marker.
+- Each worker must keep at least 10% of its memory limit free through the cold starts and ordinary
+  load. The gate checks the kernel's `memory.peak` against 460.8 MiB for each worker separately.
+  Missing readings or unverified limits fail qualification. The reserve is available during
+  recovery. OOM kills, restarts and unexpected exits fail the entire run.
+- Before killing the busiest worker, the coordinator commits a probe on one of its tenants. The
+  seven survivors must restore all workloads. A second probe must advance that tenant's pattern.
+  The coordinator tries the old reactor checkpoint and projection cursor, requires both stale
+  writes to be rejected, reads back the current checkpoints, and checks all earlier effects again.
+  Fresh post-recovery probes must also pass.
+
+Each phase is flushed to `artifacts/pattern-scale/*.jsonl`. Use the per-worker current and peak
+cgroup bytes for container memory, `managedHeapMegabytes` for approximate managed allocation
+and `managedCommittedMegabytes` for the GC's committed memory at the last collection.
+Compare successive `allocatedMegabytes` readings to measure allocation rates. A timeout, failed probe, missing effect, stale
+write or incomplete recovery returns a nonzero exit code. A successful run ends with `complete`.
+The full qualification allows 15 minutes for each startup and 100 minutes for the whole run.
+`--startup`, `--limit` and `--probe` take seconds. The qualification has no throughput target.
+
+In a local qualification with .NET 11.0.1 on Linux Arm64 containers, the three cold starts took
+89.7, 101.1 and 88.8 seconds. Over the starts and the 30-minute soak the highest worker peak was
+363.5 MiB (29.0% headroom). After the busiest worker lost its 78,518 workloads, the seven
+survivors restored readiness in 16.7 seconds. All 3,732 expected effects were present and the
+two stale writes were rejected. These measurements describe one run. Placement varies with the
+tenant namespace, and the same Docker Desktop broker was serving another run during startup.
+
+### Queue delivery and tenant membership
 
 Each queue runner reserves and dispatches one delivery at a time, acknowledging successful work
 and leaving failures unacknowledged for the transport. Scale queue throughput with additional

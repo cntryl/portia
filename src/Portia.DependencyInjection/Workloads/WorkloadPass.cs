@@ -22,8 +22,7 @@ sealed class WorkloadPass(
     readonly ProjectionVersionOwner? _versionOwner = registration.ProjectionIdentity?.Version is null
         ? null : new ProjectionVersionOwner();
 
-    internal ProcessorAdmissionStatus[] ObserveAdmission() => gate.Observe(_dependencies);
-    internal ProcessorWorkerAdmissionStatus ObserveWorkerAdmission() => gate.ObserveWorker();
+    internal void ConfigureObservation() => observation?.SetAdmission(gate, _dependencies);
 
     internal async ValueTask<Result> RunAsync(OperationalSession? session, bool woken, CancellationToken ct)
     {
