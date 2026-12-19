@@ -2,6 +2,7 @@ name: portia-integration
 
 services:
   cassie:
+    # Deliberately track latest: a provider regression must fail these tests.
     image: ${CASSIE_TEST_IMAGE:-ghcr.io/cntryl/cassie:latest}
     environment:
       CASSIE_STORAGE_MODE: memory
@@ -15,6 +16,7 @@ services:
       - no-new-privileges:true
 
   fitz:
+    # Deliberately track latest: a provider regression must fail these tests.
     image: ${FITZ_TEST_IMAGE:-ghcr.io/cntryl/fitz:latest}
     environment:
       OTEL_ENABLED: "false"
@@ -34,6 +36,7 @@ services:
       - /tmp/fitz:rw,noexec,nosuid,size=64m,mode=1777
 
   sqrzl:
+    # Deliberately track latest: a provider regression must fail these tests.
     image: ${SQRZL_TEST_IMAGE:-ghcr.io/sqrzl/sqrzl:latest}
     environment:
       SQRZL_BLOBS_PATH: /app/blobs

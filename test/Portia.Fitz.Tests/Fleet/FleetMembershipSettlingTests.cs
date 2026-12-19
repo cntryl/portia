@@ -57,6 +57,51 @@ public sealed class FleetMembershipSettlingTests
         Assert.False(leases.SecondStarted.Task.IsCompleted);
     }
 
+    /// <summary>A late grant cannot start work after confirmed membership loss excludes the worker.</summary>
+    [Fact]
+    public async Task ShouldRejectLateGrantGivenConfirmedMembershipLoss()
+    {
+        // Arrange
+        const string selector = "lease://fleet/members/*";
+        var ct = TestContext.Current.CancellationToken;
+        await using var membership = new MutableMembership(selector, "worker-a");
+        var leases = new FleetAcquisitionRateTests.ControlledLeaseCompetitor();
+        var runner = new FleetPartitionRunner(leases, membership);
+        var callbackStarted = 0;
+        using var lifetime = new CancellationTokenSource();
+        var options = new FleetRunOptions
+        {
+            MembershipSelector = selector,
+            WorkerId = "worker-a",
+            MembershipSettleIntervals = 0,
+            ReconciliationInterval = TimeSpan.FromMilliseconds(20)
+        };
+        var run = runner.RunAsync(["lease://fleet/work/a"], (_, _) =>
+        {
+            _ = Interlocked.Increment(ref callbackStarted);
+            return Task.CompletedTask;
+        }, options, lifetime.Token);
+
+        // Act
+        await leases.FirstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        try
+        {
+            membership.SetWorkers("worker-b");
+            leases.Grant.SetResult();
+            await leases.Granted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            await Task.Delay(TimeSpan.FromMilliseconds(100), ct);
+        }
+        finally
+        {
+            await lifetime.CancelAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+
+        // Assert
+        Assert.Equal(0, Volatile.Read(ref callbackStarted));
+    }
+
     /// <summary>Withdrawing work is mandatory even during membership settling or an inventory outage.</summary>
     [Theory]
     [InlineData(true)]

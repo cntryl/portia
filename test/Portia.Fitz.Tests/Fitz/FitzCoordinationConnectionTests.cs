@@ -5,6 +5,41 @@ public sealed class FitzCoordinationConnectionTests
 {
     static readonly Uri Endpoint = new("ws://127.0.0.1:1/ws");
 
+    /// <summary>An unavailable broker retries startup instead of becoming a permanent configuration failure.</summary>
+    [Fact]
+    public async Task ShouldRetryConnectionGivenBrokerUnavailable()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddPortia().AddFitz(new ClientConfig(Endpoint));
+        await using var provider = services.BuildServiceProvider();
+        var connection = provider.GetRequiredService<FitzApplicationConnection>();
+
+        // Act
+        var status = await connection.ConnectAsync(TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(StartupDependencyStatus.TemporarilyUnavailable, status);
+    }
+
+    /// <summary>A closed Fitz client remains retryable rather than becoming a permanent startup result.</summary>
+    [Fact]
+    public async Task ShouldReportTemporaryGivenClosedOwnedClient()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddPortia().AddFitz(new ClientConfig(Endpoint));
+        await using var provider = services.BuildServiceProvider();
+        var connection = provider.GetRequiredService<FitzApplicationConnection>();
+
+        // Act
+        await connection.Client.DisposeAsync();
+        var status = connection.Status;
+
+        // Assert
+        Assert.Equal(StartupDependencyStatus.TemporarilyUnavailable, status);
+    }
+
     /// <summary>An owned connection opens a separate client for membership, shard leases and owner probes.</summary>
     [Fact]
     public async Task ShouldUseDedicatedCoordinationClientGivenOwnedConnection()

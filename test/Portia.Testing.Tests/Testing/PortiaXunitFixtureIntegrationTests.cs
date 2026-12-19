@@ -106,6 +106,7 @@ public sealed class PortiaXunitFixtureIntegrationTests
         var ct = TestContext.Current.CancellationToken;
         await using var fixture = new PortiaXunitFixture();
         await using var cassie = new CassieTestFixture();
+        // Deliberately track latest: a Cassie regression must fail this test.
         var cassieImage = Environment.GetEnvironmentVariable("CASSIE_TEST_IMAGE") is { Length: > 0 } image
             ? image
             : "ghcr.io/cntryl/cassie:latest";

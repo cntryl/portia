@@ -2,6 +2,7 @@ name: portia-accounts-example
 
 services:
   cassie:
+    # Deliberately track latest: a provider regression must fail these tests.
     image: ${CASSIE_TEST_IMAGE:-ghcr.io/cntryl/cassie:latest}
     profiles: [cassie]
     environment:
@@ -15,6 +16,7 @@ services:
       - no-new-privileges:true
 
   fitz:
+    # Deliberately track latest: a provider regression must fail these tests.
     image: ${FITZ_TEST_IMAGE:-ghcr.io/cntryl/fitz:latest}
     environment:
       OTEL_ENABLED: "false"

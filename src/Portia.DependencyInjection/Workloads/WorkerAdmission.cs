@@ -98,7 +98,7 @@ sealed class WorkerAdmission(
         lock (_sync)
         {
             _lastHostSample = sample;
-            var memoryPaused = sample.MemoryLimitBytes > 0 && sample.MemoryPressure &&
+            var memoryPaused = sample.MemoryLimitBytes > 0 &&
                                sample.AvailableMemoryBytes <= sample.MemoryLimitBytes / (_memoryPaused ? 10 : 20);
 
             if (memoryPaused)

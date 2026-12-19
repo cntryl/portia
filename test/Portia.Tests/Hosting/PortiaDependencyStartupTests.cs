@@ -91,6 +91,30 @@ public sealed class PortiaDependencyStartupTests
         Assert.Equal(1, fixture.Disposed);
     }
 
+    /// <summary>A network-style exception from a provider check retries without failing startup permanently.</summary>
+    [Fact]
+    public async Task ShouldRetryTransientExceptionGivenDependencyThrowsIOException()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var fixture = new Checks
+        {
+            First = (attempt, _) => attempt == 1
+                ? throw new IOException("temporary provider outage")
+                : ValueTask.FromResult(StartupDependencyStatus.Ready)
+        };
+        using var host = CreateHost(TimeProvider.System, fixture, true, portia =>
+            portia.RequireDependency<FirstCheck>("provider"));
+        var startup = host.Services.GetRequiredService<PortiaDependencyStartup>();
+
+        // Act
+        await host.StartAsync(ct).WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // Assert
+        Assert.True(startup.IsAcceptingWork);
+        Assert.Equal(2, fixture.FirstCalls);
+    }
+
     /// <summary>The deadline names the hung dependency and retry never overlaps the original attempt.</summary>
     [Fact]
     public async Task ShouldNamePendingDependencyGivenAnAttemptIgnoresItsTimeout()
@@ -215,7 +239,7 @@ public sealed class PortiaDependencyStartupTests
         Assert.Equal(1, calls);
     }
 
-    static IHost CreateHost(ManualTestClock clock, Checks checks, bool concurrent, Action<PortiaBuilder> configure)
+    static IHost CreateHost(TimeProvider clock, Checks checks, bool concurrent, Action<PortiaBuilder> configure)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Services.AddSingleton<TimeProvider>(clock);
