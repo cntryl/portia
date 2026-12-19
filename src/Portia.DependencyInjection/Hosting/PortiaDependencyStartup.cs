@@ -274,6 +274,11 @@ sealed partial class PortiaDependencyStartup(
             {
                 return new Observation(StartupDependencyStatus.TemporarilyUnavailable, "Canceled.");
             }
+            catch (OperationCanceledException) when (unexpectedExceptionsTransient)
+            {
+                return new Observation(StartupDependencyStatus.TemporarilyUnavailable,
+                    "Provider-owned timeout.");
+            }
             catch (Exception ex) when (unexpectedExceptionsTransient && IsTransientStartupException(ex))
             {
                 return new Observation(StartupDependencyStatus.TemporarilyUnavailable,

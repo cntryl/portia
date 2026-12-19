@@ -115,6 +115,30 @@ public sealed class PortiaDependencyStartupTests
         Assert.Equal(2, fixture.FirstCalls);
     }
 
+    /// <summary>A provider-owned timeout remains transient when neither startup nor attempt tokens are canceled.</summary>
+    [Fact]
+    public async Task ShouldRetryTransientExceptionGivenDependencyThrowsTaskCanceledException()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var fixture = new Checks
+        {
+            First = (attempt, _) => attempt == 1
+                ? throw new TaskCanceledException("provider-owned timeout")
+                : ValueTask.FromResult(StartupDependencyStatus.Ready)
+        };
+        using var host = CreateHost(TimeProvider.System, fixture, true, portia =>
+            portia.RequireDependency<FirstCheck>("provider"));
+        var startup = host.Services.GetRequiredService<PortiaDependencyStartup>();
+
+        // Act
+        await host.StartAsync(ct).WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // Assert
+        Assert.True(startup.IsAcceptingWork);
+        Assert.Equal(2, fixture.FirstCalls);
+    }
+
     /// <summary>The deadline names the hung dependency and retry never overlaps the original attempt.</summary>
     [Fact]
     public async Task ShouldNamePendingDependencyGivenAnAttemptIgnoresItsTimeout()

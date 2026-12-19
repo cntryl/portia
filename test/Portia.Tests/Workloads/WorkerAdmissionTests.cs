@@ -643,15 +643,17 @@ public sealed class WorkerAdmissionTests
         var ct = TestContext.Current.CancellationToken;
         var held = await Task.WhenAll(
             Enumerable.Range(0, 8).Select(_ => gate.EnterAsync([], false, ct)));
-        var waiters = Enumerable.Range(0, 257)
-            .Select(_ => gate.EnterAsync([], true, ct))
+        var waiters = Enumerable.Range(0, 256)
+            .Select(_ => gate.TryEnterAsync([], true, ct))
             .ToArray();
 
         // Act
         var queued = gate.ObserveWorker().Queued;
+        var overflow = await gate.TryEnterAsync([], true, ct);
 
         // Assert
         Assert.Equal(256, queued);
+        Assert.Null(overflow);
 
         foreach (var permit in held)
             permit.Dispose();

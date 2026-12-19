@@ -70,7 +70,7 @@ sealed class ShardedWorkloadCoordinator(
                     _starts.SetMaximum(adjusted);
                 }
 
-                foreach (var (identity, current) in running)
+                foreach (var (identity, current) in running.ToArray())
                 {
                     if (desired.Contains(identity))
                         continue;
@@ -81,7 +81,7 @@ sealed class ShardedWorkloadCoordinator(
 
                 await CancelAsync([.. stopping.Values]).ConfigureAwait(false);
 
-                foreach (var (identity, stopped) in stopping)
+                foreach (var (identity, stopped) in stopping.ToArray())
                 {
                     if (!stopped.Execution.IsCompleted)
                         continue;

@@ -20,6 +20,10 @@ alerts are as breaking to change as an API.
   not the host's full visible processor count.
 - Apply the same effective cgroup CPU count to tenant, single-process, and Fitz sharded startup
   ceilings, so a half-CPU container does not fan out from its host processor count.
+- Defer reconnect and wakeup passes when worker admission is full instead of retaining an
+  unbounded queue of callers.
+- Keep shard removal, provider-owned startup timeouts, and Fitz reconnect recovery bounded and
+  retryable under resource and membership churn.
 
 ## 0.24.9
 

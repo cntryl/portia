@@ -601,6 +601,22 @@ sealed partial class PortiaWorkloadService(
                     continue;
                 }
 
+                if (result.Next == WorkloadPass.Disposition.AdmissionDeferred)
+                {
+                    observation?.Set("deferred", "admission", "worker_queue_full", "retry_processing");
+
+                    try
+                    {
+                        await Task.Delay(registration.PollInterval, _clock, ct).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        break;
+                    }
+
+                    continue;
+                }
+
                 WorkloadFailureException? terminalFailure = null;
 
                 if (passFailure is null)
