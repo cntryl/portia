@@ -114,7 +114,7 @@ runtime, broker, durability, workload count, and history size.
 
 ## Measure Accounts requests and projection catch-up
 
-Dispatch the `CI` workflow on the candidate branch with the `accounts_baseline` commit input.
+Dispatch the standalone `Accounts performance` workflow on the candidate branch with the `accounts_baseline` commit input.
 Each native Linux Arm64 job builds both revisions with the candidate's benchmark source, pins
 the provider image digests, and starts fresh providers for every independent process run. The app
 and providers have separate CPU cores. A warmup and six same-build observations precede
