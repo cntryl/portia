@@ -607,7 +607,9 @@ sealed partial class PortiaWorkloadService(
 
                     try
                     {
-                        await Task.Delay(registration.PollInterval, _clock, ct).ConfigureAwait(false);
+                        var ticks = TimeSpan.FromMilliseconds(100).Ticks;
+                        var retry = TimeSpan.FromTicks(ticks / 2 + Random.Shared.NextInt64(ticks / 2 + 1));
+                        await Task.Delay(retry, _clock, ct).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
                     {

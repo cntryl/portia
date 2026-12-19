@@ -646,14 +646,20 @@ public sealed class WorkerAdmissionTests
         var waiters = Enumerable.Range(0, 256)
             .Select(_ => gate.TryEnterAsync([], true, ct))
             .ToArray();
+        var overflowCount = 0;
 
         // Act
         var queued = gate.ObserveWorker().Queued;
-        var overflow = await gate.TryEnterAsync([], true, ct);
+
+        for (var index = 0; index < 10_000 - 256; index++)
+        {
+            if (await gate.TryEnterAsync([], true, ct) is null)
+                overflowCount++;
+        }
 
         // Assert
         Assert.Equal(256, queued);
-        Assert.Null(overflow);
+        Assert.Equal(10_000 - 256, overflowCount);
 
         foreach (var permit in held)
             permit.Dispose();
