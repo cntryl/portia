@@ -16,6 +16,7 @@ alerts are as breaking to change as an API.
   failures remain permanent.
 - Pause critical-memory admission from measured cgroup headroom and recover through a hysteresis
   band, so pressure-sample flapping cannot immediately resume capacity.
+- Run the long Arm64 pattern-scale qualification weekly and on manual dispatch instead of every pull request.
 - Size automatic worker admission from cgroup CPU quota and throttling plus memory headroom,
   not the host's full visible processor count.
 - Apply the same effective cgroup CPU count to tenant, single-process, and Fitz sharded startup
