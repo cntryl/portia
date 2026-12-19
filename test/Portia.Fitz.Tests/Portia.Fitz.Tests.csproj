@@ -17,6 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../../bench/Portia.Benchmarks/Portia.Benchmarks.csproj"/>
     <ProjectReference Include="../Portia.Core.Support/Portia.Core.Support.csproj"/>
     <ProjectReference Include="../Portia.Fitz.Support/Portia.Fitz.Support.csproj"/>
     <ProjectReference Include="../../src/Portia.Fitz/Portia.Fitz.csproj"/>

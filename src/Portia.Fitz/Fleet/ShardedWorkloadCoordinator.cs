@@ -22,6 +22,9 @@ sealed class ShardedWorkloadCoordinator(
     int? startConcurrency = null,
     WorkerAdmission? admission = null)
 {
+    // Waiting for a first pass retains its scope-independent notification, cancellation and
+    // admission state. Leave excess work in the shard bucket until the worker can make progress.
+    const int MaximumQueuedPassesForStartup = 256;
     readonly TimeProvider _clock = clock ?? TimeProvider.System;
     readonly int _startCeiling = startConcurrency ?? Environment.ProcessorCount;
     readonly PassGate _starts = new(startConcurrency ?? Environment.ProcessorCount);
@@ -67,7 +70,7 @@ sealed class ShardedWorkloadCoordinator(
                     _starts.SetMaximum(adjusted);
                 }
 
-                foreach (var (identity, current) in running.ToArray())
+                foreach (var (identity, current) in running)
                 {
                     if (desired.Contains(identity))
                         continue;
@@ -78,7 +81,7 @@ sealed class ShardedWorkloadCoordinator(
 
                 await CancelAsync([.. stopping.Values]).ConfigureAwait(false);
 
-                foreach (var (identity, stopped) in stopping.ToArray())
+                foreach (var (identity, stopped) in stopping)
                 {
                     if (!stopped.Execution.IsCompleted)
                         continue;
@@ -89,6 +92,7 @@ sealed class ShardedWorkloadCoordinator(
 
 
                 var now = _clock.GetUtcNow();
+                var deferred = false;
 
                 foreach (var identity in desired)
                 {
@@ -119,17 +123,29 @@ sealed class ShardedWorkloadCoordinator(
                         if (current.RestartAt > now)
                             continue;
 
-                        var restarted = await StartAsync(identity, run, current.Attempt + 1, ct).ConfigureAwait(false);
+                        if (deferred || await TryStartAsync(identity, run, current.Attempt + 1, ct).ConfigureAwait(false)
+                            is not { } restarted)
+                        {
+                            deferred = true;
+                            continue;
+                        }
+
                         current.Dispose();
                         running[identity] = restarted;
                         continue;
                     }
 
-                    running[identity] = await StartAsync(identity, run, 1, ct).ConfigureAwait(false);
+                    if (!deferred && await TryStartAsync(identity, run, 1, ct).ConfigureAwait(false) is { } started)
+                        running[identity] = started;
+                    else
+                        deferred = true;
                 }
 
-
-                await Task.Delay(options.ReconciliationInterval, _clock, ct).ConfigureAwait(false);
+                // Keep reconciling removals and observing failures while starts are deferred.
+                var interval = deferred && options.ReconciliationInterval > TimeSpan.FromMilliseconds(100)
+                    ? TimeSpan.FromMilliseconds(100)
+                    : options.ReconciliationInterval;
+                await Task.Delay(interval, _clock, ct).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -220,7 +236,7 @@ sealed class ShardedWorkloadCoordinator(
         }
     }
 
-    async ValueTask<Running> StartAsync(
+    async ValueTask<Running?> TryStartAsync(
         WorkloadIdentity identity,
         Func<WorkloadIdentity, CancellationToken, Task> run,
         int attempt,
@@ -230,6 +246,13 @@ sealed class ShardedWorkloadCoordinator(
         // Admit only a bounded number of startup callbacks per worker. The permit covers queueing
         // and the callback's synchronous portion, so lease renewals can run while shards fan out.
         await _starts.EnterAsync(priority: false, shard).ConfigureAwait(false);
+
+        if (admission?.ObserveWorker().Queued >= MaximumQueuedPassesForStartup)
+        {
+            _starts.Exit();
+            return null;
+        }
+
         var lifetime = CancellationTokenSource.CreateLinkedTokenSource(shard);
         var execution = Task.Run(() =>
         {
@@ -256,8 +279,8 @@ sealed class ShardedWorkloadCoordinator(
     sealed class Running : IDisposable
     {
         readonly CancellationTokenSource _lifetime;
-        readonly Lazy<Task> _stop;
-        readonly Lazy<Task> _stopping;
+        Task? _stop;
+        Task? _stopping;
 
         internal Running(
             WorkloadIdentity identity,
@@ -270,8 +293,6 @@ sealed class ShardedWorkloadCoordinator(
             Execution = execution;
             Attempt = attempt;
             _lifetime = lifetime;
-            _stopping = new(() => Task.Run(() => _lifetime.CancelAsync()));
-            _stop = new(() => Task.WhenAll(CancelAsync(), Observed));
         }
 
         internal WorkloadIdentity Identity { get; }
@@ -283,8 +304,10 @@ sealed class ShardedWorkloadCoordinator(
         internal Task Observed => Execution.ContinueWith(static _ => { }, CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
-        internal Task CancelAsync() => _stopping.Value;
-        internal Task StopAsync() => _stop.Value;
+        // Only the owning supervisor initiates cancellation and cleanup. Late observers reuse
+        // the same stop task after the supervisor's deadline.
+        internal Task CancelAsync() => _stopping ??= Task.Run(_lifetime.CancelAsync);
+        internal Task StopAsync() => _stop ??= Task.WhenAll(CancelAsync(), Observed);
 
         public void Dispose() => _lifetime.Dispose();
     }
@@ -350,10 +373,34 @@ sealed class ShardedWorkloadCoordinator(
 
         void Fill(IReadOnlyCollection<WorkloadIdentity> current, Dictionary<int, HashSet<WorkloadIdentity>> requested)
         {
+            if (current is WorkloadIdentitySnapshot compact)
+            {
+                foreach (var identity in compact.GlobalIdentities)
+                {
+                    var shard = FitzWorkloadShards.Shard(identity, shardCount);
+
+                    if (requested.TryGetValue(shard, out var globalBucket))
+                        _ = globalBucket.Add(identity);
+                }
+
+                foreach (var tenant in compact.ActiveTenants)
+                {
+                    var shard = TenantShard(tenant.Id);
+
+                    if (!requested.TryGetValue(shard, out var tenantBucket))
+                        continue;
+
+                    foreach (var name in compact.TenantWorkloadNames)
+                        _ = tenantBucket.Add(new WorkloadIdentity(name, tenant.Id));
+                }
+
+                return;
+            }
+
             foreach (var identity in current)
             {
                 var target = identity.Tenant is { } tenant
-                    ? TenantShard(tenant, identity)
+                    ? TenantShard(tenant)
                     : FitzWorkloadShards.Shard(identity, shardCount);
 
                 if (requested.TryGetValue(target, out var bucket))
@@ -361,12 +408,12 @@ sealed class ShardedWorkloadCoordinator(
             }
         }
 
-        int TenantShard(TenantId tenant, WorkloadIdentity identity)
+        int TenantShard(TenantId tenant)
         {
             if (_tenantShards.TryGetValue(tenant, out var shard))
                 return shard;
 
-            shard = FitzWorkloadShards.Shard(identity, shardCount);
+            shard = FitzWorkloadShards.Shard(tenant, shardCount);
             _tenantShards.Add(tenant, shard);
             return shard;
         }

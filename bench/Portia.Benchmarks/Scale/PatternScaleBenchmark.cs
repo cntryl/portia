@@ -41,7 +41,7 @@ static class PatternScaleBenchmark
         var broker = options.Endpoint is null ? await ScaleBroker.EnsureAsync(stop.Token) : null;
         var endpoint = options.Endpoint ?? broker!.Endpoint;
         var artifact = Path.Combine(options.Artifacts,
-            $"{DateTime.UtcNow:yyyyMMddTHHmmssZ}-t{options.Tenants}-w{options.Workers ?? 1}.jsonl");
+            $"{DateTime.UtcNow:yyyyMMddTHHmmssfffZ}-t{options.Tenants}-w{options.Workers ?? 1}.jsonl");
         Directory.CreateDirectory(options.Artifacts);
         await using var log = new PhaseLog(artifact);
 
@@ -71,7 +71,10 @@ static class PatternScaleBenchmark
             });
 
             await using var fitz = new FitzClient(config);
-            await fitz.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(15)), stop.Token);
+            // A recreated local broker may be waiting for the previous storage writer's lease.
+            // Give provisioning the startup budget before launching the cold worker processes.
+            var connectBudget = broker is null ? TimeSpan.FromSeconds(15) : options.Startup;
+            await fitz.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(connectBudget), stop.Token);
 
             if (options.Workers is not null)
             {
@@ -100,6 +103,11 @@ static class PatternScaleBenchmark
             await log.WriteAsync("stopped", new { reason = "time limit or interrupt", limitSeconds = options.Limit.TotalSeconds });
             return 1;
         }
+        catch (Exception ex)
+        {
+            await log.WriteAsync("failed", new { error = ex.ToString() });
+            return 1;
+        }
         finally
         {
             Console.CancelKeyPress -= onCancel;
@@ -124,7 +132,8 @@ static class PatternScaleBenchmark
         var counters = new ScaleCounters();
         var exceptions = new ExceptionCountingLoggerProvider();
         using var meters = new PortiaMeters();
-        await using var host = new ScaleHost(client, shape, observations, counters, exceptions);
+        await using var host = new ScaleHost(client, shape, observations, counters, exceptions, operations: options.Operations);
+        var durability = new PatternScaleDurability(client, shape, options.Operations, host.Events);
         var process = Process.GetCurrentProcess();
         await log.WriteAsync("row", new { shape.Tenants, shape.Projectors, shape.Reactors, shape.Areas, shape.Workloads });
 
@@ -163,6 +172,9 @@ static class PatternScaleBenchmark
             broker = broker is null ? null
                 : BrokerMetrics.Delta(startupBroker, await broker.ScrapeAsync(ct), Stopwatch.GetElapsedTime(started).TotalSeconds)
         });
+
+        if (meters.ActiveWorkloads != shape.Workloads)
+            throw new TimeoutException("The worker did not start every workload within the startup limit.");
 
         // Idle: no appends, so everything here is the pattern's standing cost.
         var before = Snapshot(process, meters, counters);
@@ -230,6 +242,7 @@ static class PatternScaleBenchmark
 
             if (outcome == "handled")
             {
+                await durability.VerifyAsync(tenant, area, id, options.Probe, ct);
                 first.Add(Stopwatch.GetElapsedTime(probe.Appended, probe.First).TotalMilliseconds);
                 all.Add(Stopwatch.GetElapsedTime(probe.Appended, probe.Last).TotalMilliseconds);
             }
@@ -255,6 +268,8 @@ static class PatternScaleBenchmark
             appendToFirstMs = Percentiles(first),
             appendToAllMs = Percentiles(all)
         });
+
+        PatternScaleQualification.RequireAllProbesHandled("wakeup", options.Samples, failures);
 
         var stopped = await host.StopAsync();
         await log.WriteAsync("shutdown", new
@@ -385,14 +400,16 @@ sealed record PatternScaleOptions(
     int? Workers,
     bool KillWorker,
     TimeSpan LeaseTtl,
-    bool Operations)
+    bool Operations,
+    bool Qualify,
+    bool Containers)
 {
     const string Usage = """
         pattern-scale [--smoke] [--tenants N] [--projectors N] [--reactors N] [--areas N]
                       [--limit S] [--startup S] [--idle S] [--samples N] [--probe S]
                       [--client-queue N] [--client-in-flight N] [--quota N]
                       [--endpoint ws://host:port/ws] [--metrics http://host:port/metrics] [--artifacts DIR]
-                      [--workers N] [--kill-worker] [--lease-ttl S] [--operations]
+                      [--workers N] [--kill-worker] [--lease-ttl S] [--operations] [--qualify] [--containers]
         """;
 
     internal static PatternScaleOptions Parse(string[] args)
@@ -401,6 +418,8 @@ sealed record PatternScaleOptions(
         var smoke = false;
         var kill = false;
         var operations = false;
+        var qualify = false;
+        var containers = false;
 
         for (var index = 0; index < args.Length; index++)
         {
@@ -410,6 +429,10 @@ sealed record PatternScaleOptions(
                 kill = true;
             else if (args[index] == "--operations")
                 operations = true;
+            else if (args[index] == "--qualify")
+                qualify = true;
+            else if (args[index] == "--containers")
+                containers = true;
             else if (args[index].StartsWith("--", StringComparison.Ordinal) && index + 1 < args.Length)
                 values[args[index][2..]] = args[++index];
             else
@@ -417,12 +440,12 @@ sealed record PatternScaleOptions(
         }
 
         var options = new PatternScaleOptions(
-            Tenants: Int("tenants", smoke ? 2 : 10),
+            Tenants: Int("tenants", smoke ? 2 : qualify ? 1000 : 10),
             Projectors: Int("projectors", smoke ? 4 : 215),
             Reactors: Int("reactors", smoke ? 4 : 258),
             Areas: Int("areas", smoke ? 2 : 40),
-            Limit: Seconds("limit", smoke ? 60 : 180),
-            Startup: Seconds("startup", smoke ? 30 : 90),
+            Limit: Seconds("limit", smoke ? 60 : qualify ? 6000 : 180),
+            Startup: Seconds("startup", smoke ? 30 : qualify ? 900 : 90),
             Idle: Seconds("idle", smoke ? 5 : 20),
             Samples: Int("samples", smoke ? 3 : 10),
             Probe: Seconds("probe", 10),
@@ -432,18 +455,42 @@ sealed record PatternScaleOptions(
             Endpoint: values.Remove("endpoint", out var endpoint) ? new Uri(endpoint) : null,
             Metrics: values.Remove("metrics", out var metricsUri) ? new Uri(metricsUri) : null,
             Artifacts: values.Remove("artifacts", out var artifacts) ? artifacts : Path.Combine("artifacts", "pattern-scale"),
-            Workers: Optional("workers"),
-            KillWorker: kill,
+            Workers: Optional("workers") ?? (qualify ? 8 : null),
+            KillWorker: kill || qualify,
             LeaseTtl: Seconds("lease-ttl", 10),
-            Operations: operations);
+            Operations: operations,
+            Qualify: qualify,
+            Containers: containers || qualify);
 
         if (values.Count > 0)
             throw new ArgumentException($"Unknown options: {string.Join(", ", values.Keys)}.{Environment.NewLine}{Usage}");
 
         if (options.Projectors is < 0 or > 1000 || options.Reactors is < 0 or > 1000 || options.Areas < 1 ||
-            options.Tenants < 1)
+            options.Areas > Math.Max(options.Projectors, options.Reactors) || options.Tenants < 1 ||
+            (long)options.Tenants * (options.Projectors + options.Reactors) > int.MaxValue)
         {
-            throw new ArgumentException("Use 0-1,000 projectors and reactors, at least one area and one tenant.");
+            throw new ArgumentException("Use 0-1,000 projectors and reactors, at least one processor per area and at least one tenant.");
+        }
+
+        if (options.Workers < 1 || options.Samples < 1 || options.Probe <= TimeSpan.Zero || options.Startup <= TimeSpan.Zero ||
+            options.Limit <= TimeSpan.Zero || options.LeaseTtl <= TimeSpan.Zero || options.Idle < TimeSpan.Zero)
+        {
+            throw new ArgumentException("Use positive worker and probe counts and timeouts, and a nonnegative idle period.");
+        }
+
+        if (options.KillWorker && options.Workers is null or < 2)
+            throw new ArgumentException("--kill-worker requires at least two workers.");
+
+        if (options.Workers is not null && options.Quota is not null)
+            throw new ArgumentException("--quota is a separate single-process measurement.");
+
+        if (options.Containers && (options.Workers is null || options.Endpoint is not null || options.Operations))
+            throw new ArgumentException("--containers requires --workers, the dedicated benchmark broker and KV checkpoints.");
+
+        if (options.Qualify && (smoke || options.Tenants != 1000 || options.Projectors != 215 || options.Reactors != 258 ||
+                                options.Areas != 40 || options.Workers != 8 || options.Limit <= TimeSpan.FromMinutes(30)))
+        {
+            throw new ArgumentException("--qualify requires 1,000 tenants, 215 projectors, 258 reactors, 40 areas, eight workers and time for startup, a 30-minute soak and recovery.");
         }
 
         return options;
@@ -456,6 +503,12 @@ sealed record PatternScaleOptions(
             ? int.Parse(value, CultureInfo.InvariantCulture)
             : null;
     }
+
+    // Favor earlier compaction and bound glibc arenas on a half-CPU worker. The host can
+    // expose many more CPUs than its quota would suggest.
+    internal string[] WorkerEnvironment => Containers
+        ? ["DOTNET_GCConserveMemory=9", "DOTNET_GCHighMemPercent=0x46", "MALLOC_ARENA_MAX=2"]
+        : [];
 
     internal object Describe() => new
     {
@@ -474,7 +527,10 @@ sealed record PatternScaleOptions(
         Workers,
         KillWorker,
         leaseTtlSeconds = LeaseTtl.TotalSeconds,
-        Operations
+        Operations,
+        Qualify,
+        Containers,
+        workerEnvironment = WorkerEnvironment
     };
 }
 
@@ -482,6 +538,7 @@ sealed record PatternScaleOptions(
 sealed record ScaleBroker(Uri Endpoint, Uri Metrics, string Container, string Image)
 {
     const string Project = "portia-pattern-scale";
+    internal const string Network = Project + "_default";
 
     internal static async Task<ScaleBroker> EnsureAsync(CancellationToken ct)
     {
@@ -511,7 +568,7 @@ sealed record ScaleBroker(Uri Endpoint, Uri Metrics, string Container, string Im
         throw new InvalidOperationException("bench/fitz-performance.compose.yaml was not found above the benchmark binaries.");
     }
 
-    static async Task<string> DockerAsync(CancellationToken ct, params string[] arguments)
+    internal static async Task<string> DockerAsync(CancellationToken ct, params string[] arguments)
     {
         using var docker = Process.Start(new ProcessStartInfo("docker", arguments)
         {

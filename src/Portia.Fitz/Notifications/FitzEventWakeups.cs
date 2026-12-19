@@ -486,7 +486,13 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
                 if (_pump is null)
                     _pump = start = NewSignal();
 
-                changed = Task.WhenAny(signal.Changed.Task, _pump.Task);
+                // All readers of this pattern race the same two signals. A caller timing out
+                // abandons only its own WaitAsync wrapper, never another race retained until
+                // the next broker commit. The caller still checks its own version on return.
+                if (signal.Waiting is not { IsCompleted: false })
+                    signal.Waiting = Task.WhenAny(signal.Changed.Task, _pump.Task);
+
+                changed = signal.Waiting;
             }
 
             if (start is not null)
@@ -504,6 +510,7 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
             internal int Subscribers { get; set; }
             internal bool Closed { get; set; }
             internal TaskCompletionSource Changed { get; set; } = NewSignal();
+            internal Task? Waiting { get; set; }
         }
 
         public sealed class Subscription : IDomainEventSubscription

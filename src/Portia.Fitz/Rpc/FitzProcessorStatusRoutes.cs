@@ -16,11 +16,13 @@ static class FitzProcessorStatusRoutes
         string application,
         WorkloadIdentity workload,
         int shardCount = FleetRunOptions.DefaultShardCount
-    ) => new(
+    ) => Values(application, FitzWorkloadShards.Shard(workload, shardCount));
+
+    static RequestRouteValues Values(string application, int shard) => new(
         Realm: "portia-processors",
         Area: Uuid.CreateVersion5(NamespaceId, application).ToString(),
         Resource: Uuid.CreateVersion5(NamespaceId,
-            $"shard\n{FitzWorkloadShards.Shard(workload, shardCount).ToString(CultureInfo.InvariantCulture)}").ToString());
+            $"shard\n{shard.ToString(CultureInfo.InvariantCulture)}").ToString());
 
     internal static RequestRouteValues ReaderValues(string application) =>
         new("portia-processors", Uuid.CreateVersion5(NamespaceId, application).ToString(), "reader");
@@ -32,6 +34,8 @@ static class FitzProcessorStatusRoutes
         WorkloadIdentity workload,
         int shardCount = FleetRunOptions.DefaultShardCount
     ) => Route(Values(application, workload, shardCount));
+
+    internal static string Route(string application, int shard) => Route(Values(application, shard));
 
     static string Route(RequestRouteValues values)
         => $"rpc://{values.Realm}/{values.Area}/{values.Resource}/status";

@@ -5,7 +5,7 @@ namespace Cntryl.Portia;
 // Status endpoint availability is independent of workload progress.
 static class ProcessorStatusEndpoint
 {
-    internal static async Task RunAsync(
+    internal static async ValueTask<IAsyncDisposable> RegisterAsync(
         IProcessorStatusRpcRegistrar registrar,
         WorkloadIdentity identity,
         Func<int, TimeSpan> retryDelay,
@@ -14,54 +14,53 @@ static class ProcessorStatusEndpoint
         CancellationToken ct
     )
     {
-        IAsyncDisposable? endpoint = null;
         var failures = 0;
+
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            try
+            {
+                return await registrar.RegisterAsync(identity, ct).ConfigureAwait(false)
+                       ?? throw new InvalidOperationException(
+                           "Processor status registration returned no endpoint.");
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                PortiaTelemetry.RecordRunnerFault(nameof(IProcessorStatusRpcRegistrar), RunnerFaultStage.Acquisition,
+                    exception, logger);
+                failures = Math.Min(failures, 30) + 1;
+                await Task.Delay(retryDelay(failures), clock, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    internal static async ValueTask DisposeAsync(ValueTask<IAsyncDisposable> registration, ILogger? logger, CancellationToken ct)
+    {
+        IAsyncDisposable endpoint;
 
         try
         {
-            while (endpoint is null)
-            {
-                ct.ThrowIfCancellationRequested();
-
-                try
-                {
-                    endpoint = await registrar.RegisterAsync(identity, ct).ConfigureAwait(false)
-                               ?? throw new InvalidOperationException(
-                                   "Processor status registration returned no endpoint.");
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception exception)
-                {
-                    PortiaTelemetry.RecordRunnerFault(nameof(IProcessorStatusRpcRegistrar),
-                        RunnerFaultStage.Acquisition,
-                        exception, logger);
-                    failures = Math.Min(failures, 30) + 1;
-                    await Task.Delay(retryDelay(failures), clock, ct).ConfigureAwait(false);
-                }
-            }
-
-            await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+            endpoint = await registration.ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            return;
         }
-        finally
+
+        try
         {
-            if (endpoint is not null)
-            {
-                try
-                {
-                    await endpoint.DisposeAsync().ConfigureAwait(false);
-                }
-                catch (Exception exception)
-                {
-                    PortiaTelemetry.RecordRunnerFault(nameof(IProcessorStatusRpcRegistrar), RunnerFaultStage.Cleanup,
-                        exception, logger);
-                }
-            }
+            await endpoint.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            PortiaTelemetry.RecordRunnerFault(nameof(IProcessorStatusRpcRegistrar), RunnerFaultStage.Cleanup,
+                exception, logger);
         }
     }
 }

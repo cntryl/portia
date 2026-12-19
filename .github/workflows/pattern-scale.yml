@@ -1,0 +1,51 @@
+name: Pattern scale qualification
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: pattern-scale-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qualify:
+    name: Qualify 473,000 workloads (Arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    env:
+      FITZ_TEST_IMAGE: ghcr.io/cntryl/fitz@sha256:c3dd5bc8e124e63273f6e988066b3d863cc166fb1bc8578e7df0a958820ab30d
+      PORTIA_SCALE_WORKER_IMAGE: mcr.microsoft.com/dotnet/aspnet@sha256:5cc5fe85eb117efd296c76547c44d24ff2aea1e90000a881f0a1c15748efda60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Authenticate Fitz image pull
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Prepare benchmark and record image digests
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p artifacts/pattern-scale
+          dotnet --info > artifacts/pattern-scale/dotnet.txt
+          docker pull "$FITZ_TEST_IMAGE"
+          docker pull "$PORTIA_SCALE_WORKER_IMAGE"
+          docker image inspect --format '{{.Id}} {{.Architecture}}' "$FITZ_TEST_IMAGE" "$PORTIA_SCALE_WORKER_IMAGE" > artifacts/pattern-scale/images.txt
+          dotnet build bench/Portia.Benchmarks --configuration Release
+      - name: Run cold starts, soak and recovery
+        run: >-
+          dotnet bench/Portia.Benchmarks/bin/Release/net11.0/Portia.Benchmarks.dll
+          pattern-scale --qualify --probe 30
+      - name: Upload qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: pattern-scale
+          path: artifacts/pattern-scale

@@ -6,6 +6,123 @@ namespace Cntryl.Portia;
 /// <summary>Workloads are owned through a fixed set of tenant-affine shard leases, not one lease per workload.</summary>
 public sealed class ShardedWorkloadCoordinatorTests
 {
+    /// <summary>Materializes identities only for the owned shard, given a compact fleet snapshot.</summary>
+    [Fact]
+    public void ShouldMaterializeOnlyOwnedShardGivenCompactFleetSnapshot()
+    {
+        // Arrange
+        const int tenantCount = 1_000;
+        const int processorCount = 473;
+        const int shardCount = 64;
+        var registrations = Enumerable.Range(0, processorCount)
+            .Select(index => new CoordinatedWorkload($"processor-{index}", WorkloadScope.PerTenant,
+                static (_, _) => Task.CompletedTask)).ToArray();
+        var registry = new ActiveWorkloadRegistry(registrations);
+        var tenants = Enumerable.Range(0, tenantCount).Select(index => new TenantId($"tenant-{index}")).ToArray();
+
+        foreach (var tenant in tenants)
+            registry.TenantStarted(tenant);
+
+        var snapshot = registry.Snapshot();
+        var shard = FitzWorkloadShards.Shard(tenants[0], shardCount);
+        var buckets = new ShardedWorkloadCoordinator.ShardBuckets(() => snapshot, shardCount);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        // Act
+        var selected = buckets.Get(shard);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        var expected = tenants.Where(tenant => FitzWorkloadShards.Shard(tenant, shardCount) == shard).ToHashSet();
+
+        // Assert
+        Assert.Equal(expected.Count * processorCount, selected.Count);
+        Assert.All(selected, identity => Assert.Contains(identity.Tenant!.Value, expected));
+        Assert.True(allocated < 2_000_000,
+            $"Expected under 2 MB allocated but observed {allocated:N0} bytes for one shard.");
+    }
+
+    /// <summary>Removes revoked tenant work, given a compact snapshot update.</summary>
+    [Fact]
+    public void ShouldRemoveRevokedTenantGivenCompactSnapshotUpdate()
+    {
+        // Arrange
+        const int shardCount = 16;
+        var registrations = new[]
+        {
+            new CoordinatedWorkload("processor", WorkloadScope.PerTenant, static (_, _) => Task.CompletedTask)
+        };
+        var registry = new ActiveWorkloadRegistry(registrations);
+        var revoked = new TenantId("revoked");
+        var retained = Enumerable.Range(0, 1_000).Select(index => new TenantId($"retained-{index}"))
+            .First(tenant => FitzWorkloadShards.Shard(tenant, shardCount) ==
+                             FitzWorkloadShards.Shard(revoked, shardCount));
+        registry.TenantStarted(revoked);
+        registry.TenantStarted(retained);
+        var snapshot = registry.Snapshot();
+        var buckets = new ShardedWorkloadCoordinator.ShardBuckets(() => snapshot, shardCount);
+        var shard = FitzWorkloadShards.Shard(revoked, shardCount);
+        var beforeRemoval = buckets.Get(shard);
+
+        // Act
+        registry.TenantStopped(revoked);
+        snapshot = registry.Snapshot();
+        var afterRemoval = buckets.Get(shard);
+
+        // Assert
+        Assert.Contains(new WorkloadIdentity("processor", revoked), beforeRemoval);
+        Assert.DoesNotContain(new WorkloadIdentity("processor", revoked), afterRemoval);
+        Assert.Contains(new WorkloadIdentity("processor", retained), afterRemoval);
+        Assert.NotSame(beforeRemoval, afterRemoval);
+    }
+
+    /// <summary>Waiting for initial pass capacity must not materialize a whole shard of callbacks.</summary>
+    [Fact]
+    public async Task ShouldDeferStartsUntilAdmissionDrainsGivenSaturatedWorker()
+    {
+        // Arrange
+        var options = SingleWorkerMembership.Options(TimeSpan.FromSeconds(30)) with
+        {
+            ShardCount = 1,
+            ReconciliationInterval = TimeSpan.FromMilliseconds(20)
+        };
+        var admission = new WorkerAdmission(1, TimeProvider.System);
+        var coordinator = new ShardedWorkloadCoordinator(new InMemoryLeaseClient(), new SingleWorkerMembership(), options,
+            startConcurrency: 1, admission: admission);
+        var workloads = Identities(tenants: 4, processors: 256);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var held = await admission.EnterAsync([], false, lifetime.Token);
+        var completed = 0;
+        var peak = 0;
+
+        // Act
+        var run = coordinator.RunAsync(() => workloads, async (_, token) =>
+        {
+            var entering = admission.EnterAsync([], false, token);
+            peak = Math.Max(peak, admission.ObserveWorker().Queued);
+            using (await entering)
+                Interlocked.Increment(ref completed);
+
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+        }, lifetime.Token);
+
+        try
+        {
+            await WaitUntilAsync(() => admission.ObserveWorker().Queued >= 256);
+            await Task.Delay(TimeSpan.FromMilliseconds(200), lifetime.Token);
+            held.Dispose();
+            await WaitUntilAsync(() => Volatile.Read(ref completed) == workloads.Length);
+        }
+        finally
+        {
+            await lifetime.CancelAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        }
+
+        // Assert
+        Assert.InRange(peak, 1, 256);
+        Assert.Equal(workloads.Length, completed);
+        Assert.Equal(0, admission.ObserveWorker().Queued);
+    }
+
     /// <summary>Starting one workload holds startup admission until its callback has yielded.</summary>
     [Fact]
     public async Task ShouldBoundSynchronousStartupGivenWorkloadsOnDifferentShards()

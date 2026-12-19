@@ -26,6 +26,64 @@ public sealed class FitzEventStoreIdleReadTests
         Assert.Equal(readsAfterFirst + 1, client.Reads.Count);
     }
 
+    /// <summary>A route churn cannot retain every previously verified tenant position.</summary>
+    [Fact]
+    public async Task ShouldRevalidateEvictedPositionGivenRouteChurn()
+    {
+        // Arrange
+        var routeCacheCapacity = FitzVerifiedPositionCache.MaximumRoutes;
+        var client = new AreaClient(head: 3);
+        var store = new FitzEventStore(client, new UnusedSerializer());
+        var firstPattern = EventStreamPattern.ForPattern("tenant-0000", "orders");
+        var firstCursor = FitzEventCursor.Encode(firstPattern.ToString(), 3);
+        _ = await store.ReadAsync(firstPattern, firstCursor, TestContext.Current.CancellationToken)
+            .ToListAsync(TestContext.Current.CancellationToken);
+
+        for (var index = 1; index <= routeCacheCapacity; index++)
+        {
+            var pattern = EventStreamPattern.ForPattern($"tenant-{index:D4}", "orders");
+            var cursor = FitzEventCursor.Encode(pattern.ToString(), 3);
+            _ = await store.ReadAsync(pattern, cursor, TestContext.Current.CancellationToken)
+                .ToListAsync(TestContext.Current.CancellationToken);
+        }
+
+        var readsBeforeRepeat = client.Reads.Count;
+
+        // Act
+        var records = await store.ReadAsync(firstPattern, firstCursor, TestContext.Current.CancellationToken)
+            .ToListAsync(TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Empty(records);
+        Assert.InRange(routeCacheCapacity, 1, 256);
+        Assert.Equal(readsBeforeRepeat + 3, client.Reads.Count);
+    }
+
+    /// <summary>A route too large for the cache is validated without being retained.</summary>
+    [Fact]
+    public async Task ShouldRevalidateGivenRouteTooLargeForPositionCache()
+    {
+        // Arrange
+        var client = new AreaClient(head: 3);
+        var store = new FitzEventStore(client, new UnusedSerializer());
+        var pattern = EventStreamPattern.ForPattern(
+            new string('t', FitzVerifiedPositionCache.MaximumRouteLength), "orders");
+        var cursor = FitzEventCursor.Encode(pattern.ToString(), 3);
+        _ = await store.ReadAsync(pattern, cursor, TestContext.Current.CancellationToken)
+            .ToListAsync(TestContext.Current.CancellationToken);
+        var readsAfterFirst = client.Reads.Count;
+
+        // Act
+        var records = await store.ReadAsync(pattern, cursor, TestContext.Current.CancellationToken)
+            .ToListAsync(TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Empty(records);
+        Assert.True(pattern.ToString().Length > FitzVerifiedPositionCache.MaximumRouteLength);
+        Assert.InRange(FitzVerifiedPositionCache.MaximumRouteLength, 1, 512);
+        Assert.Equal(readsAfterFirst + 3, client.Reads.Count);
+    }
+
     /// <summary>A position beyond the source is still rejected on every read.</summary>
     [Fact]
     public async Task ShouldRejectEveryReadGivenPositionBeyondTail()
@@ -62,11 +120,12 @@ public sealed class FitzEventStoreIdleReadTests
         {
             ct.ThrowIfCancellationRequested();
             Reads.Add(startOffset);
+            var resourceRoute = route[..route.LastIndexOf('/')] + "/one";
             var items = startOffset < head
                 ? new[]
                 {
-                    new StreamReadItem("stream://tenant/orders/one", StreamReadItemKind.Event,
-                        new StreamRecord("stream://tenant/orders/one", head - 1, head - 1, head - 1, null,
+                    new StreamReadItem(resourceRoute, StreamReadItemKind.Event,
+                        new StreamRecord(resourceRoute, head - 1, head - 1, head - 1, null,
                             new byte[] { 255 }, null, 0))
                 }
                 : [];

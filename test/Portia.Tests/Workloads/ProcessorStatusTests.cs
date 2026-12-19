@@ -46,8 +46,11 @@ public sealed class ProcessorStatusTests
         _ = services.AddPortia().AddReactor<GlobalStatusReactor>("processor", GlobalStatusReactor.Source);
         var live = runtime.Start(new WorkloadIdentity("processor"), 3, TimeProvider.System, CancellationToken.None);
         live.Set("idle");
-        var pressure = new ProcessorWorkerAdmissionStatus(2, 4, 1, 3, DateTimeOffset.UtcNow, "host_memory");
-        live.WorkerAdmission = () => pressure;
+        var admission = new WorkerAdmission(4, TimeProvider.System);
+        live.SetAdmission(admission, Array.Empty<string>());
+        var pressure = new WorkerHostPressureSample(1, 64, 512, true, false);
+        admission.ObserveHostPressure(pressure);
+        admission.ObserveHostPressure(pressure);
         await using var provider = services.BuildServiceProvider();
 
         // Act
@@ -55,7 +58,9 @@ public sealed class ProcessorStatusTests
 
         // Assert
         Assert.True(result.IsSuccess);
-        Assert.Equal(pressure, result.Value.Execution?.WorkerAdmission);
+        Assert.Equal(2, result.Value.Execution?.WorkerAdmission?.Target);
+        Assert.Equal(4, result.Value.Execution?.WorkerAdmission?.Maximum);
+        Assert.Equal("host_memory", result.Value.Execution?.WorkerAdmission?.Reason);
     }
 
     /// <summary>Bootstrap status exposes its assigned execution state without inventing a checkpoint.</summary>
@@ -72,8 +77,11 @@ public sealed class ProcessorStatusTests
         using var owner = new CancellationTokenSource();
         var live = runtime.Start(new WorkloadIdentity("bootstrap"), 1, TimeProvider.System, owner.Token);
         live.Set("pending", "prerequisite", "dependency_unavailable", "check_prerequisites");
-        live.WorkerAdmission = static () => new ProcessorWorkerAdmissionStatus(
-            3, 8, 1, 2, DateTimeOffset.UtcNow, "host_memory");
+        var admission = new WorkerAdmission(6, TimeProvider.System);
+        live.SetAdmission(admission, Array.Empty<string>());
+        var pressure = new WorkerHostPressureSample(1, 64, 512, true, false);
+        admission.ObserveHostPressure(pressure);
+        admission.ObserveHostPressure(pressure);
 
         await using var provider = services.BuildServiceProvider();
 

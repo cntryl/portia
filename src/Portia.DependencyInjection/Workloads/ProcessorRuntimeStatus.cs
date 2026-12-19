@@ -66,12 +66,18 @@ sealed class ProcessorRuntimeStatus(
     int attemptLimit, TimeProvider clock, bool isBootstrap, TimeSpan stallThreshold, CancellationToken ownership)
 {
     internal bool IsBootstrap { get; } = isBootstrap;
-    internal Func<ProcessorAdmissionStatus[]>? Admission { get; set; }
-    internal Func<ProcessorWorkerAdmissionStatus>? WorkerAdmission { get; set; }
+    WorkerAdmission? _admission;
+    string[] _dependencies = [];
 
     ProcessorExecutionStatus _status = new("starting", clock.GetUtcNow(), null, null, "start", null, null, attemptLimit);
     ProcessorExecutionStatus? _journal;
     int _permitHeld;
+
+    internal void SetAdmission(WorkerAdmission admission, string[] dependencies)
+    {
+        _dependencies = dependencies;
+        Volatile.Write(ref _admission, admission);
+    }
 
     internal void SetPermit(bool held) => Volatile.Write(ref _permitHeld, held ? 1 : 0);
 
@@ -180,9 +186,13 @@ sealed class ProcessorRuntimeStatus(
             };
         }
 
-        if (Admission is not null)
-            status = status with { Admission = Admission() };
+        var admission = Volatile.Read(ref _admission);
 
-        return status with { WorkerAdmission = WorkerAdmission?.Invoke(), HoldsPermit = Volatile.Read(ref _permitHeld) != 0 };
+        return status with
+        {
+            Admission = admission?.Observe(_dependencies) ?? status.Admission,
+            WorkerAdmission = admission?.ObserveWorker(),
+            HoldsPermit = Volatile.Read(ref _permitHeld) != 0
+        };
     }
 }
