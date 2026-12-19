@@ -202,7 +202,7 @@ dotnet "$bench" pattern-scale --qualify --probe 30
 The coordinator starts a dedicated Compose broker on loopback ports 40902 and 40903. Use Docker
 with cgroup v2 and enough capacity for eight workers plus Fitz. To reproduce CI, set
 `FITZ_TEST_IMAGE` and `PORTIA_SCALE_WORKER_IMAGE` to the image digests in the
-[qualification job](../.github/workflows/ci.yml). Workers use a read-only mount of the build
+[qualification workflow](../.github/workflows/pattern-scale.yml). Workers use a read-only mount of the build
 output. Keep that directory unchanged during the run. Stop the dedicated broker afterward with
 `docker compose -p portia-pattern-scale -f bench/fitz-performance.compose.yaml down`.
 
