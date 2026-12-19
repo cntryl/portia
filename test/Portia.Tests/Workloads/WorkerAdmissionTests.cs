@@ -153,6 +153,32 @@ public sealed class WorkerAdmissionTests
         Assert.True(sample.CpuThrottled);
     }
 
+    /// <summary>A growing leaf cgroup counter remains visible despite a larger ancestor counter.</summary>
+    [Fact]
+    public void ShouldDetectLeafCpuThrottlingGivenLargeAncestorCounter()
+    {
+        // Arrange
+        const long megabyte = 1024 * 1024;
+        var stats = new Dictionary<string, long>
+        {
+            ["ancestor"] = 1_000_000,
+            ["leaf"] = 0
+        };
+        var sampler = new RuntimeWorkerHostPressureSampler(
+            static () => (512 * megabyte, 128 * megabyte),
+            static () => (50000L, 100000L),
+            sampleCpuStats: () => stats);
+
+        // Act
+        var first = sampler.Sample();
+        stats["leaf"] = 20_000;
+        var second = sampler.Sample();
+
+        // Assert
+        Assert.False(first.CpuThrottled);
+        Assert.True(second.CpuThrottled);
+    }
+
     /// <summary>A small Cassie pool bounds concurrent projection passes before it starts refusing work.</summary>
     [Fact]
     public async Task ShouldBoundProjectionAdmissionGivenSmallCassiePool()
@@ -606,6 +632,34 @@ public sealed class WorkerAdmissionTests
             permit.Dispose();
 
         using var ordinaryPermit = await ordinary.WaitAsync(TimeSpan.FromSeconds(2), ct);
+    }
+
+    /// <summary>Reconnect or wakeup fan-out cannot grow the worker waiter table beyond the queue bound.</summary>
+    [Fact]
+    public async Task ShouldBoundReconnectWakeupWaitersGivenSaturatedAdmission()
+    {
+        // Arrange
+        var gate = new WorkerAdmission(8, new ManualTestClock());
+        var ct = TestContext.Current.CancellationToken;
+        var held = await Task.WhenAll(
+            Enumerable.Range(0, 8).Select(_ => gate.EnterAsync([], false, ct)));
+        var waiters = Enumerable.Range(0, 257)
+            .Select(_ => gate.EnterAsync([], true, ct))
+            .ToArray();
+
+        // Act
+        var queued = gate.ObserveWorker().Queued;
+
+        // Assert
+        Assert.Equal(256, queued);
+
+        foreach (var permit in held)
+            permit.Dispose();
+
+        foreach (var waiter in waiters)
+        {
+            using var permit = await waiter.WaitAsync(TimeSpan.FromSeconds(2), ct);
+        }
     }
 
     /// <summary>An explicit response from a declared provider affects only that provider.</summary>

@@ -87,12 +87,14 @@ public readonly struct WorkerHostPressureSample
 sealed class RuntimeWorkerHostPressureSampler(
     Func<(long Limit, long InUse)>? sampleContainer = null,
     Func<(long Quota, long Period)>? sampleCpu = null,
-    Func<bool>? sampleCpuThrottling = null)
+    Func<bool>? sampleCpuThrottling = null,
+    Func<IReadOnlyDictionary<string, long>>? sampleCpuStats = null)
     : IWorkerHostPressureSampler
 {
     static readonly Lazy<(string Usage, string Limit)[]> ContainerCounters = new(FindContainerCounters);
     static readonly Lazy<(string Path, string Field)[]> CpuStatCounters = new(FindCpuStatCounters);
-    long _lastThrottledValue = -1;
+    readonly Lock _cpuStatsGate = new();
+    readonly Dictionary<string, long> _lastThrottledValues = [];
 
     public WorkerHostPressureSample Sample()
     {
@@ -133,46 +135,63 @@ sealed class RuntimeWorkerHostPressureSampler(
 
     bool ReadContainerCpuThrottling()
     {
-        var throttled = 0L;
-        var found = false;
+        IReadOnlyDictionary<string, long> stats;
 
-        foreach (var (path, field) in CpuStatCounters.Value)
+        if (sampleCpuStats is not null)
         {
-            try
-            {
-                foreach (var line in File.ReadLines(path))
-                {
-                    var fields = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            stats = sampleCpuStats();
+        }
+        else
+        {
+            var actual = new Dictionary<string, long>(StringComparer.Ordinal);
 
-                    if (fields.Length == 2 &&
-                        fields[0].Equals(field, StringComparison.Ordinal) &&
-                        long.TryParse(fields[1], CultureInfo.InvariantCulture, out var value) &&
-                        value >= 0)
+            foreach (var (path, field) in CpuStatCounters.Value)
+            {
+                try
+                {
+                    foreach (var line in File.ReadLines(path))
                     {
-                        throttled = Math.Max(throttled, value);
-                        found = true;
-                        break;
+                        var fields = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+
+                        if (fields.Length == 2 &&
+                            fields[0].Equals(field, StringComparison.Ordinal) &&
+                            long.TryParse(fields[1], CultureInfo.InvariantCulture, out var value) &&
+                            value >= 0)
+                        {
+                            actual[$"{path}:{field}"] = value;
+                            break;
+                        }
                     }
                 }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Hosts can remove a group or restrict counters. The host processor sample remains available.
+                }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // Hosts can remove a group or restrict counters. The host processor sample remains available.
-            }
+
+            stats = actual;
         }
 
-        if (!found)
-            return false;
-
-        if (_lastThrottledValue < 0)
+        lock (_cpuStatsGate)
         {
-            _lastThrottledValue = throttled;
-            return false;
-        }
+            var increased = false;
 
-        var increased = throttled > _lastThrottledValue;
-        _lastThrottledValue = throttled;
-        return increased;
+            foreach (var (counter, value) in stats)
+            {
+                if (!_lastThrottledValues.TryGetValue(counter, out var previous))
+                {
+                    _lastThrottledValues.Add(counter, value);
+                    continue;
+                }
+
+                if (value > previous)
+                    increased = true;
+
+                _lastThrottledValues[counter] = value;
+            }
+
+            return increased;
+        }
     }
 
     static (string Path, string Field)[] FindCpuStatCounters()

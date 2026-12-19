@@ -23,6 +23,7 @@ sealed class WorkerAdmission(
     internal const string Events = "events";
     internal const string Projections = "projections";
     internal const string Operations = "operations";
+    const int MaximumQueuedWaiters = 256;
 
     readonly CapacityClassifier[] _classifiers = [.. classifiers ?? []];
     readonly WorkerDependencyCapacity[] _dependencyCapacities = [.. dependencyCapacities ?? []];
@@ -40,6 +41,7 @@ sealed class WorkerAdmission(
     DateTimeOffset _hostAdjustedAt = clock.GetUtcNow();
     string _hostReason = hostSized ? "host_capacity" : "configured";
     WorkerHostPressureSample? _lastHostSample;
+    TaskCompletionSource? _queueCapacityChanged;
 
     internal static WorkerAdmission Create(IServiceProvider services) =>
         Create(services.GetService<PortiaWorkerOptions>(), services.GetService<IWorkerHostPressureSampler>(),
@@ -260,33 +262,61 @@ sealed class WorkerAdmission(
         }
     }
 
-    internal Task<Permit> EnterAsync(string[] dependencies, bool priority, CancellationToken ct, Func<bool>? wake = null)
+    internal async Task<Permit> EnterAsync(
+        string[] dependencies,
+        bool priority,
+        CancellationToken ct,
+        Func<bool>? wake = null
+    )
     {
         ct.ThrowIfCancellationRequested();
         var started = clock.GetTimestamp();
-        LinkedListNode<Waiter> node;
 
-        lock (_sync)
+        while (true)
         {
-            var budgets = Array.ConvertAll(dependencies, GetBudget);
-            node = (priority ? _priority : _ordinary).AddLast(new Waiter(budgets, wake));
+            LinkedListNode<Waiter>? node = null;
+            Task? capacity = null;
 
-            foreach (var budget in budgets)
+            lock (_sync)
             {
-                budget.Waiting++;
+                if (_priority.Count + _ordinary.Count >= MaximumQueuedWaiters)
+                {
+                    _queueCapacityChanged ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    capacity = _queueCapacityChanged.Task;
+                }
+                else
+                {
+                    var budgets = Array.ConvertAll(dependencies, GetBudget);
+                    node = (priority ? _priority : _ordinary).AddLast(new Waiter(budgets, wake));
 
-                if (budget.Active >= budget.Target)
-                    budget.Saturated ??= clock.GetUtcNow();
+                    foreach (var budget in budgets)
+                    {
+                        budget.Waiting++;
+
+                        if (budget.Active >= budget.Target)
+                            budget.Saturated ??= clock.GetUtcNow();
+                    }
+
+                    Dispatch();
+                }
             }
 
-            Dispatch();
+            if (capacity is not null)
+            {
+                AdmissionMetrics.Record("saturation");
+                await capacity.WaitAsync(ct).ConfigureAwait(false);
+                continue;
+            }
+
+            if (node is null)
+                continue;
+
+            if (node.Value.Ready.Task.IsCompleted)
+                return await node.Value.Ready.Task.ConfigureAwait(false);
+
+            AdmissionMetrics.Record("saturation");
+            return await WaitAsync(node, started, ct).ConfigureAwait(false);
         }
-
-        if (node.Value.Ready.Task.IsCompleted)
-            return node.Value.Ready.Task;
-
-        AdmissionMetrics.Record("saturation");
-        return WaitAsync(node, started, ct);
     }
 
     IScheduledRequestPermit? IScheduledRequestAdmission.TryEnterSchedule()
@@ -349,7 +379,7 @@ sealed class WorkerAdmission(
         return permit;
     }
 
-    static void Remove(LinkedListNode<Waiter> node)
+    void Remove(LinkedListNode<Waiter> node)
     {
         node.List!.Remove(node);
 
@@ -357,6 +387,13 @@ sealed class WorkerAdmission(
         {
             if (--budget.Waiting == 0)
                 budget.Saturated = null;
+        }
+
+        if (_priority.Count + _ordinary.Count < MaximumQueuedWaiters &&
+            _queueCapacityChanged is { } capacity)
+        {
+            _queueCapacityChanged = null;
+            capacity.TrySetResult();
         }
     }
 
