@@ -16,15 +16,15 @@ Register only the fixtures your suite uses with xUnit v3
 You can also construct and dispose the provider fixtures directly in any test runner.
 
 Portia's integration environments track the latest provider images. To reproduce a failure or
-use a specific build, set an image reference, including its tag or digest, in the environment
-before starting Compose or the fixture. In GitHub Actions, set the same names as repository
-variables to configure service containers and fixture-launched providers together.
+use a candidate build, set an image reference in the environment before starting Compose or the
+fixture. GitHub Actions uses provider `:latest` tags directly. Local Compose and fixture overrides
+remain available when validating a candidate image.
 
 | Environment variable | Default image | Read by |
 | --- | --- | --- |
-| `CASSIE_TEST_IMAGE` | `ghcr.io/cntryl/cassie:latest` | `CassieTestFixture`, Compose, and CI |
-| `FITZ_TEST_IMAGE` | `ghcr.io/cntryl/fitz:latest` | `FitzTestFixture`, Compose, and CI |
-| `SQRZL_TEST_IMAGE` | `ghcr.io/sqrzl/sqrzl:latest` | Compose and CI storage integration |
+| `CASSIE_TEST_IMAGE` | `ghcr.io/cntryl/cassie:latest` | `CassieTestFixture` and Compose |
+| `FITZ_TEST_IMAGE` | `ghcr.io/cntryl/fitz:latest` | `FitzTestFixture` and Compose |
+| `SQRZL_TEST_IMAGE` | `ghcr.io/sqrzl/sqrzl:latest` | Compose |
 
 ## Repository tests
 

@@ -7,9 +7,10 @@ realm for each row. Use a dedicated, disposable broker with local disk storage.
 
 ## Build and run
 
-Use the same .NET 11 SDK, OS, hardware, and broker image digest for every run in a comparison.
+Use the same .NET 11 SDK, OS, hardware, and broker image tag for every run in a comparison.
 Use a fresh broker data directory for each process. Record the container image digest, storage
-mount type, and broker config along with the machine and SDK details; hold them constant. The
+mount type, and broker config along with the machine and SDK details; hold them constant. Run Fitz
+from `ghcr.io/cntryl/fitz:latest` so a new latest image can break the benchmark. The
 example uses Docker's local writable layer and disables Fitz authentication on a loopback port.
 
 ```sh
@@ -20,7 +21,7 @@ fitz_image="$(docker image inspect --format '{{index .RepoDigests 0}}' "$fitz_ta
 docker run --rm -d --name portia-journal-benchmark -p 127.0.0.1:40939:4090 \
   -e OTEL_ENABLED=false -e FITZ_ADMIN_AUTH_MODE=open -e FITZ_AUTH_REQUIRED=false -e FITZ_HTTP_PORT=4090 \
   -e FITZ_STORAGE_MODE=local -e FITZ_STORAGE_PATH=/data/fitz -e FITZ_TCP_ENABLED=false \
-  "$fitz_image"
+  "$fitz_tag"
 
 dotnet build bench/Portia.Benchmarks -c Release
 revision="$(git rev-parse HEAD)"
