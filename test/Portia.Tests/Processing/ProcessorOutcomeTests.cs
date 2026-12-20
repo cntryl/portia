@@ -224,7 +224,7 @@ public sealed partial class ProcessorOutcomeTests
         services.AddSingleton<IDomainEventReader>(events);
         var portia = services.AddPortia();
         _ = (projection
-                ? portia.AddProjector<GroupedProjection, ProcessorOutcomeFixture.State>(new CheckpointIdentity("outcomes", GroupedProjection.Source))
+                ? portia.AddProjector<GroupedProjection, ProcessorOutcomeFixture.State>(new ProjectorIdentity("outcomes", GroupedProjection.Source))
                 : portia.AddReactor<GroupedReaction>("outcomes", GroupedReaction.Source))
             .AddWorkers().UseSingleProcessWorkloads();
 
@@ -312,7 +312,7 @@ public sealed partial class ProcessorOutcomeTests
         services.AddSingleton<IDomainEventReader>(await SeedAsync());
         var portia = services.AddPortia();
         _ = (projection
-                ? portia.AddProjector<GroupedProjection, ProcessorOutcomeFixture.State>(new CheckpointIdentity("outcomes", GroupedProjection.Source),
+                ? portia.AddProjector<GroupedProjection, ProcessorOutcomeFixture.State>(new ProjectorIdentity("outcomes", GroupedProjection.Source),
                     options => options.FailureAttemptLimit = 2)
                 : portia.AddReactor<GroupedReaction>("outcomes", GroupedReaction.Source,
                     options => options.FailureAttemptLimit = 2))

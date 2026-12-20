@@ -14,25 +14,24 @@ public static class PostgresAccountHostingExtensions
     /// <summary>Registers the scoped repository, its ports, and schema initialization for workers.</summary>
     public static PortiaBuilder AddPostgresAccountRepositories(this PortiaBuilder builder, string connectionString)
     {
-        builder.Services.TryAddKeyedSingleton<DbDataSource>(AccountsPortiaExtensions.ProjectorName,
+        builder.Services.TryAddKeyedSingleton<DbDataSource>(AccountsPortiaExtensions.BalanceProjection,
             (_, _) => NpgsqlDataSource.Create(connectionString));
         builder.Services.TryAddScoped(static provider => new PostgresAccountRepository(
-            provider.GetRequiredKeyedService<DbDataSource>(AccountsPortiaExtensions.ProjectorName)));
+            provider.GetRequiredKeyedService<DbDataSource>(AccountsPortiaExtensions.BalanceProjection)));
 
         return builder.ConfigureWorker(SchemaDependency, _ =>
             builder.RequireDependency<PostgresProjectionDependency>(SchemaDependency,
                 static (scope, ct) => PostgresAccountRepository.InitializeAsync(
-                    scope.GetRequiredKeyedService<DbDataSource>(AccountsPortiaExtensions.ProjectorName), ct)));
+                    scope.GetRequiredKeyedService<DbDataSource>(AccountsPortiaExtensions.BalanceProjection), ct)));
     }
 
-    sealed class PostgresProjectionDependency(
-        [FromKeyedServices(AccountsPortiaExtensions.ProjectorName)] DbDataSource source
-    ) : IStartupDependency
+    sealed class PostgresProjectionDependency(IServiceProvider services) : IStartupDependency
     {
         public async ValueTask<StartupDependencyStatus> CheckAsync(CancellationToken ct)
         {
             try
             {
+                var source = services.GetRequiredKeyedService<DbDataSource>(AccountsPortiaExtensions.BalanceProjection);
                 await using var command = source.CreateCommand("SELECT 1");
                 _ = await command.ExecuteScalarAsync(ct).ConfigureAwait(false);
                 return StartupDependencyStatus.Ready;

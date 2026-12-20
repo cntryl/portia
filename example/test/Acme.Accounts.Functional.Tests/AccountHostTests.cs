@@ -385,8 +385,8 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         var live = liveScope.ServiceProvider.GetRequiredService<FitzAccountRepository>();
         var candidate = candidateScope.ServiceProvider.GetRequiredService<FitzAccountRepository>();
         var pattern = EventStreamPattern.ForPattern(Tenant, AccountsPortiaExtensions.StreamArea);
-        var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName, pattern);
-        var candidateIdentity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName, pattern, "candidate");
+        var identity = new CheckpointIdentity(AccountsPortiaExtensions.BalanceProjection.Name, pattern);
+        var candidateIdentity = new CheckpointIdentity(AccountsPortiaExtensions.BalanceProjection.Name, pattern, "candidate");
         var tail = await liveApi.Services.GetRequiredService<IDomainEventReader>().GetTailCursorAsync(pattern, ct);
 
         foreach (var id in new[] { account, other })
@@ -883,7 +883,7 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         await using var scope = candidate.Services.CreateAsyncScope();
         var bus = scope.ServiceProvider.GetRequiredService<IRequestBus>();
         var status = await PortiaTest.WaitForOutcomeAsync("the replacement tenant projection to catch up",
-            token => bus.SendAsync(new GetProcessorStatus(AccountsPortiaExtensions.ProjectorName, Tenant), actor, token),
+            token => bus.SendAsync(new GetProcessorStatus(AccountsPortiaExtensions.BalanceProjection.Name, Tenant), actor, token),
             result => result.IsSuccess && result.Value.Progress?.IsCaughtUp == true, ct: ct);
         var balance = await WaitForBalanceAsync(candidateClient, account, 500, ct);
 

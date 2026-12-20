@@ -34,7 +34,7 @@ public sealed class FitzBalanceReadTests
             return Task.CompletedTask;
         });
         var repository = new FitzAccountRepository(kv, "kv://portia/accounts/test");
-        var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
+        var identity = new CheckpointIdentity(AccountsPortiaExtensions.BalanceProjection.Name,
             EventStreamPattern.ForPattern("north", AccountsPortiaExtensions.StreamArea));
 
         // Act

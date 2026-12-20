@@ -170,7 +170,7 @@ public sealed partial class CassieProjectionIntegrationTests
                     await release.Task.WaitAsync(cancellation);
                 }));
             services.AddPortia().AddCassie(connectionString)
-                .AddProjector<ConcurrentPreparationProjector, ConcurrentPreparationRepository>(identities[index], configure: options =>
+                .AddProjector<ConcurrentPreparationProjector, ConcurrentPreparationRepository>(new ProjectorIdentity(identities[index]), configure: options =>
                 {
                     options.FailureAttemptLimit = 1;
                     options.PollInterval = TimeSpan.FromMilliseconds(25);

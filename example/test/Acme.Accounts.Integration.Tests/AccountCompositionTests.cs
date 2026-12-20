@@ -31,7 +31,7 @@ public sealed class AccountCompositionTests
         var registered = host.Services.GetRequiredService<IServiceProviderIsService>();
         Assert.True(registered.IsService(typeof(IAccountReadRepository)));
         var projection = Assert.Single(host.Services.GetServices<WorkloadRegistration>());
-        Assert.Equal(AccountsPortiaExtensions.ProjectorName, projection.Name);
+        Assert.Equal(AccountsPortiaExtensions.BalanceProjection.Name, projection.Name);
         Assert.Equal(worker, builder.Services.Any(descriptor => descriptor.IsKeyedService &&
             descriptor.ServiceType.DeclaringType == typeof(PostgresAccountHostingExtensions) &&
             typeof(IStartupDependency).IsAssignableFrom(descriptor.ServiceType)));
@@ -99,7 +99,7 @@ public sealed class AccountCompositionTests
 
         // Assert
         var error = Assert.IsType<InvalidOperationException>(exception);
-        Assert.Contains(AccountsPortiaExtensions.ProjectorName, error.Message, StringComparison.Ordinal);
+        Assert.Contains(AccountsPortiaExtensions.BalanceProjection.Name, error.Message, StringComparison.Ordinal);
         Assert.Equal(registrations, builder.Services.Count);
     }
 

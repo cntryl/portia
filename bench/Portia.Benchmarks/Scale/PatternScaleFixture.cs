@@ -152,8 +152,8 @@ interface IScaleProjection<TSlot>
     Task StoreAsync(ProjectionWriteBatch batch, Guid probe, CancellationToken ct);
 }
 
-sealed class ScaleProjection<TSlot>(IKvClient kv, ScaleCounters counters)
-    : FitzKvProjectionStore(kv, ScaleShape.Current.ProjectionRoute, $"scale-projector-{TSlot.Index}"),
+sealed class ScaleProjection<TSlot>(IKvClient kv, ScaleCounters counters, ProjectorIdentity identity)
+    : FitzKvProjectionStore(kv, ScaleShape.Current.ProjectionRoute, identity),
         IProjectionStore, IScaleProjection<TSlot>
     where TSlot : IScaleSlot
 {
@@ -244,9 +244,10 @@ static class ScaleRegistrar
         where TSlot : IScaleSlot
     {
         Install(typeof(ScaleProjector<TSlot>), ScaleProjector<TSlot>.RegisterDispatch);
-        _ = portia.Services.AddScoped<IScaleProjection<TSlot>, ScaleProjection<TSlot>>();
-        _ = portia.AddProjector<ScaleProjector<TSlot>, IScaleProjection<TSlot>>(
-            new CheckpointIdentity(name, EventStreamPattern.ForTenant(ScaleShape.Current.Area(TSlot.Index))));
+        var identity = new ProjectorIdentity(name, EventStreamPattern.ForTenant(ScaleShape.Current.Area(TSlot.Index)));
+        _ = portia.Services.AddScoped<IScaleProjection<TSlot>>(services =>
+            new ScaleProjection<TSlot>(services.GetRequiredService<IKvClient>(), services.GetRequiredService<ScaleCounters>(), identity));
+        _ = portia.AddProjector<ScaleProjector<TSlot>, IScaleProjection<TSlot>>(identity);
     }
 
     internal static void Reactor<TSlot>(PortiaBuilder portia, string name)

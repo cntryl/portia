@@ -145,7 +145,7 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
                     if (reader)
                         _ = fitz.AddProcessorStatusReader();
                 })
-                .AddProjector<StatusProjector, IProjectionStore>(new CheckpointIdentity(StatusControl.ProjectorName, StatusProjector.Source),
+                .AddProjector<StatusProjector, IProjectionStore>(new ProjectorIdentity(StatusControl.ProjectorName, StatusProjector.Source),
                     options => options.PollInterval = TimeSpan.FromMilliseconds(10))
                 .AddReactor<StatusReactor>(StatusControl.ReactorName, StatusReactor.Source,
                     options => options.PollInterval = TimeSpan.FromMilliseconds(10))
@@ -177,7 +177,7 @@ public sealed class ProcessorStatusRpcIntegrationTests(FitzBrokerFixture broker)
         _ = services.AddSingleton<IDomainEventProgressReader, WaitingStatusProbe>();
         _ = services.AddPortia()
             .AddFitz(connection, fitz => fitz.DisableRequestWorkers().UseProcessorStatusRpc(application))
-            .AddProjector<StatusProjector, IProjectionStore>(new CheckpointIdentity(StatusControl.ProjectorName, StatusProjector.Source));
+            .AddProjector<StatusProjector, IProjectionStore>(new ProjectorIdentity(StatusControl.ProjectorName, StatusProjector.Source));
         await using var provider = services.BuildServiceProvider();
         await using var endpoint = await provider.GetRequiredService<IProcessorStatusRpcRegistrar>()
             .RegisterAsync(new WorkloadIdentity(StatusControl.ProjectorName), ct);

@@ -48,7 +48,7 @@ public sealed class FitzKvProjectionStoreTenantReadTests
     }
 
     sealed class BalancesRepository(IKvClient client, string route)
-        : FitzKvProjectionStore(client, route, "balances")
+        : FitzKvProjectionStore(client, route, new ProjectorIdentity("balances", EventStreamPattern.ForTenant()))
     {
         public async Task<string?> ReadAsync(TenantId tenant, string name)
         {

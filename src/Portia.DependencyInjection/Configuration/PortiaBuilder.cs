@@ -376,7 +376,7 @@ public sealed partial class PortiaBuilder
     /// <returns>This builder.</returns>
     public PortiaBuilder AddProjector<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TProjector, TWritePort>(
-        CheckpointIdentity identity,
+        ProjectorIdentity identity,
         Action<WorkloadOptions>? configure = null
     )
         where TProjector : class, IProjector
@@ -387,15 +387,16 @@ public sealed partial class PortiaBuilder
         if (typeof(TProjector).IsAbstract)
             throw new ArgumentException("Register a concrete, closed component type.", nameof(TProjector));
 
-        var descriptor = new ProjectorRegistration(typeof(TProjector), typeof(TWritePort), identity,
+        var checkpoint = identity.Checkpoint;
+        var descriptor = new ProjectorRegistration(typeof(TProjector), typeof(TWritePort), checkpoint,
             static services => services.GetRequiredService<ScopedDispatch<TProjector>>().Projector,
             () => ProjectorConstructor<TProjector>.AcceptsPort(typeof(TWritePort)))
         {
             Subscriptions = ProjectorDispatch<TProjector>.Subscriptions
         };
         var registered = _catalog.Workloads.ContainsKey(typeof(TProjector));
-        _ = AddWorkload(new WorkloadRegistration(descriptor, identity.ComponentName,
-            identity.Pattern.IsTenantTemplate ? WorkloadScope.PerTenant : WorkloadScope.Global, configure));
+        _ = AddWorkload(new WorkloadRegistration(descriptor, identity.Name,
+            checkpoint.Pattern.IsTenantTemplate ? WorkloadScope.PerTenant : WorkloadScope.Global, configure));
 
         if (registered)
             return this;
@@ -410,7 +411,7 @@ public sealed partial class PortiaBuilder
                 throw descriptor.BindingError($"the adapter '{adapter.GetType()}' must implement {nameof(IProjectionStore)}.");
 
             return new(ProjectorDispatch<TProjector>.Create(
-                services.GetRequiredService<TProjector>(), store, identity));
+                services.GetRequiredService<TProjector>(), store, checkpoint));
         });
         return this;
     }

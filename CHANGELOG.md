@@ -31,6 +31,10 @@ alerts are as breaking to change as an API.
   Use `ToClaimsPrincipal()` when calling an API that needs a mutable copy.
   [Request actors](docs/request-pipeline.md#what-will-surprise-you)
 
+- Register projectors with a `ProjectorIdentity` and pass its `Checkpoint` to native readers.
+  The declaration preserves the existing checkpoint name, source, and generation.
+  [Projector composition](docs/projectors-and-reactors.md)
+
 ## 0.24.10
 
 - Run Fitz, Cassie, and Sqrzl test and qualification workflows from `:latest` instead of

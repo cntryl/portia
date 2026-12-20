@@ -162,3 +162,18 @@ Cntryl.Portia.RequestActorView.RequestActorView(System.Security.Claims.ClaimsPri
 Cntryl.Portia.RequestActorView.ToClaimsPrincipal() -> System.Security.Claims.ClaimsPrincipal!
 static Cntryl.Portia.RequestActor.IsSystem(Cntryl.Portia.RequestActorView! actor) -> bool
 static Cntryl.Portia.ActorAttribution.TryFromAuthenticatedActor(Cntryl.Portia.RequestActorView! actor, out Cntryl.Portia.ActorAttribution? attribution) -> bool
+Cntryl.Portia.ProjectorIdentity
+Cntryl.Portia.ProjectorIdentity.<Clone>$() -> Cntryl.Portia.ProjectorIdentity!
+Cntryl.Portia.ProjectorIdentity.BindTenant(Cntryl.Portia.TenantId tenant) -> Cntryl.Portia.ProjectorIdentity!
+Cntryl.Portia.ProjectorIdentity.Checkpoint.get -> Cntryl.Portia.CheckpointIdentity!
+Cntryl.Portia.ProjectorIdentity.Equals(Cntryl.Portia.ProjectorIdentity? other) -> bool
+Cntryl.Portia.ProjectorIdentity.ForGeneration(string? generation) -> Cntryl.Portia.ProjectorIdentity!
+Cntryl.Portia.ProjectorIdentity.ForVersion(long version) -> Cntryl.Portia.ProjectorIdentity!
+Cntryl.Portia.ProjectorIdentity.Name.get -> string!
+Cntryl.Portia.ProjectorIdentity.ProjectorIdentity(Cntryl.Portia.CheckpointIdentity! checkpoint) -> void
+Cntryl.Portia.ProjectorIdentity.ProjectorIdentity(string! name, Cntryl.Portia.EventStreamPattern! source, string? generation = null) -> void
+override Cntryl.Portia.ProjectorIdentity.Equals(object? obj) -> bool
+override Cntryl.Portia.ProjectorIdentity.GetHashCode() -> int
+override Cntryl.Portia.ProjectorIdentity.ToString() -> string!
+static Cntryl.Portia.ProjectorIdentity.operator !=(Cntryl.Portia.ProjectorIdentity? left, Cntryl.Portia.ProjectorIdentity? right) -> bool
+static Cntryl.Portia.ProjectorIdentity.operator ==(Cntryl.Portia.ProjectorIdentity? left, Cntryl.Portia.ProjectorIdentity? right) -> bool

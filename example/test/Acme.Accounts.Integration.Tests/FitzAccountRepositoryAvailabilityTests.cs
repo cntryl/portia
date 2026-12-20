@@ -19,7 +19,7 @@ public sealed class FitzAccountRepositoryAvailabilityTests
             ? new RequestTimeoutException("The broker did not answer in time.")
             : new ConnectionException("The broker connection closed.");
         var repository = new FitzAccountRepository(FailingKvClient.Create(error), "kv://portia/accounts/test");
-        var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName, EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea));
+        var identity = new CheckpointIdentity(AccountsPortiaExtensions.BalanceProjection.Name, EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea));
 
         // Act
         var result = await repository.ReadAsync(identity, Uuid.CreateVersion4(), ct);

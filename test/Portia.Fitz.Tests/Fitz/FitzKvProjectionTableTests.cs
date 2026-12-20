@@ -113,7 +113,8 @@ public sealed class FitzKvProjectionTableTests
         store, key => FitzKvProjectionKey.Text("balance", key), "balances-v1", FitzTableJsonContext.Default.FitzTableBalance,
         (key, row) => key == row.Key && row.Cents >= 0, limit);
 
-    sealed class SampleStore(IKvClient client) : FitzKvProjectionStore(client, "kv://table-tests/projections/accounts", "accounts");
+    sealed class SampleStore(IKvClient client)
+        : FitzKvProjectionStore(client, "kv://table-tests/projections/accounts", new ProjectorIdentity(Identity));
 }
 
 sealed record FitzTableBalance(string Key, int Cents);

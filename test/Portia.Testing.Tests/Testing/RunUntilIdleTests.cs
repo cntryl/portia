@@ -305,7 +305,7 @@ public sealed class RunUntilIdleTests
         {
             _ = builder.Services.AddSingleton<IEventStore>(store);
             _ = builder.Services.AddScoped<ITestProjectionRepository>(_ => target);
-            _ = builder.AddProjector<TestProjector, ITestProjectionRepository>(identity,
+            _ = builder.AddProjector<TestProjector, ITestProjectionRepository>(new ProjectorIdentity(identity),
                 options => options.Processing = new ProjectionRunOptions { MaxEventsPerPass = 1 });
         });
         var writer = app.Services.GetRequiredService<IDomainEventWriter>();
@@ -451,7 +451,7 @@ public sealed class RunUntilIdleTests
         _ = services.AddScoped<ITestProjectionRepository>(_ => first);
         _ = services.AddScoped<IEmptyVersionedPort>(_ => candidate);
         _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source)
-            .AddProjector<EmptyVersionedProjector, IEmptyVersionedPort>(identity);
+            .AddProjector<EmptyVersionedProjector, IEmptyVersionedPort>(new ProjectorIdentity(identity));
         await using var provider = services.BuildServiceProvider();
 
         // Act

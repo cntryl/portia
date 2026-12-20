@@ -24,18 +24,18 @@ namespace Cntryl.Portia;
 /// </remarks>
 /// <param name="client">The Fitz KV client to open transactions against.</param>
 /// <param name="route">The Fitz KV base route this repository's per-workload resources derive from.</param>
-/// <param name="componentName">
+/// <param name="projector">
 ///     The workload name of the projector this repository serves: the ID it is registered under with
 ///     <c>AddProjector</c>, which is also its checkpoint name.
 /// </param>
-public abstract class FitzKvProjectionStore(IKvClient client, string route, string componentName)
+public abstract class FitzKvProjectionStore(IKvClient client, string route, ProjectorIdentity projector)
     : IProjectionStore, IProjectorBoundStore
 {
     readonly IKvClient _client = client ?? throw new ArgumentNullException(nameof(client));
 
     readonly string _route = FitzKvCheckpoints.Route(route, nameof(route));
 
-    readonly string _componentName = IdentityText.Require(componentName, nameof(componentName));
+    readonly string _componentName = (projector ?? throw new ArgumentNullException(nameof(projector))).Name;
     readonly KvDurability _durability = KvDurability.Buffered;
     readonly object _writeOwner = new();
     int _batchActive;
@@ -43,10 +43,10 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, stri
     /// <summary>Creates a projection repository with an explicit KV persistence choice.</summary>
     /// <param name="client">The Fitz KV client.</param>
     /// <param name="route">The projection base route.</param>
-    /// <param name="componentName">The projector workload name.</param>
+    /// <param name="projector">The serving projector declaration.</param>
     /// <param name="durability">The persistence requested when committing a batch.</param>
-    protected FitzKvProjectionStore(IKvClient client, string route, string componentName, KvDurability durability)
-        : this(client, route, componentName) => _durability = FitzKvCheckpoints.RequireDurability(durability);
+    protected FitzKvProjectionStore(IKvClient client, string route, ProjectorIdentity projector, KvDurability durability)
+        : this(client, route, projector) => _durability = FitzKvCheckpoints.RequireDurability(durability);
 
     /// <summary>
     ///     Opens a read-only transaction on the resource this repository's projector writes for one

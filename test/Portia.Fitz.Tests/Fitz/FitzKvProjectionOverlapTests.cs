@@ -173,7 +173,7 @@ public sealed class FitzKvProjectionOverlapTests
     }
 
     sealed class OverlapRepository(IKvClient client)
-        : FitzKvProjectionStore(client, "kv://review/overlap/orders", "orders")
+        : FitzKvProjectionStore(client, "kv://review/overlap/orders", new ProjectorIdentity("orders", EventStreamPattern.ForTenant("orders")))
     {
         internal static ReadOnlyMemory<byte> DataKey => "value"u8.ToArray();
         internal string? WriteRoute { get; private set; }

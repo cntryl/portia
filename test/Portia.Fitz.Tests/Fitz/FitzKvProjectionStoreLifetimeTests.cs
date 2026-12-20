@@ -138,7 +138,7 @@ public sealed class FitzKvProjectionStoreLifetimeTests
     }
 
     sealed class StrayWriteRepository(IKvClient client, string route)
-        : FitzKvProjectionStore(client, route, "orders")
+        : FitzKvProjectionStore(client, route, new ProjectorIdentity(Identity))
     {
         public IKvTransaction NativeTransaction(ProjectionWriteBatch batch) => GetBatchTransaction(batch);
 

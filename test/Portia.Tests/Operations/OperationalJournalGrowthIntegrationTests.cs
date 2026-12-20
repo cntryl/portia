@@ -22,13 +22,14 @@ public sealed partial class OperationalJournalGrowthIntegrationTests(FitzBrokerF
         var target = new OperationalTarget("journal-growth", $"stream://{realm}/source/*", OperationalScope.Global);
         var serializer = TestJson.DomainSerializer(new DomainEventTypeCatalog().Register<ValueChanged>(1, "value-changed"));
         var events = new FitzEventStore(client.Stream, serializer);
-        var projections = new GrowthProjectionStore(client.Kv, $"kv://{realm}/portia/projections", target.Processor);
+        var identity = new ProjectorIdentity(target.Identity);
+        var projections = new GrowthProjectionStore(client.Kv, $"kv://{realm}/portia/projections", identity);
         var services = new ServiceCollection();
         _ = services.AddSingleton<IDomainEventSerializer>(serializer);
         _ = services.AddSingleton<IProjectionStore>(projections);
         services.AddPortia()
             .AddFitz(client, fitz => fitz.DisableRequestWorkers().UseOperations(route))
-            .AddProjector<GrowthProjector, IProjectionStore>(target.Identity,
+            .AddProjector<GrowthProjector, IProjectionStore>(identity,
                 options => options.PollInterval = TimeSpan.FromMilliseconds(25))
             .AddWorkers();
         await using var provider = services.BuildServiceProvider();
@@ -204,6 +205,6 @@ public sealed partial class OperationalJournalGrowthIntegrationTests(FitzBrokerF
             ValueTask.FromResult(Result.Success);
     }
 
-    sealed class GrowthProjectionStore(IKvClient kv, string route, string name)
-        : FitzKvProjectionStore(kv, route, name, KvDurability.Sync);
+    sealed class GrowthProjectionStore(IKvClient kv, string route, ProjectorIdentity identity)
+        : FitzKvProjectionStore(kv, route, identity, KvDurability.Sync);
 }

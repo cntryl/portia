@@ -110,7 +110,7 @@ sealed class ApplicationFixture(Dictionary<string, CSharpCompilation> inputs)
             for (var j = i; j < size.Processors; j += features)
             {
                 registration.AppendLine(CultureInfo.InvariantCulture,
-                    $"builder.AddProjector<Projectors.Projection{j}, IProjectionStore>(new CheckpointIdentity(\"projection{j}\", EventStreamPattern.ForPattern(\"events\")));");
+                    $"builder.AddProjector<Projectors.Projection{j}, IProjectionStore>(new ProjectorIdentity(\"projection{j}\", EventStreamPattern.ForPattern(\"events\")));");
                 registration.AppendLine(CultureInfo.InvariantCulture,
                     $"builder.AddReactor<Reactors.Reaction{j}>(\"reaction{j}\", EventStreamPattern.ForPattern(\"events\"));");
             }

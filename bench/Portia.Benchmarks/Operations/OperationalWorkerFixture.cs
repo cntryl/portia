@@ -94,7 +94,7 @@ interface IJournalBenchmarkProjection
 }
 
 sealed class JournalBenchmarkProjection(IKvClient kv, JournalBenchmarkWorkload workload) :
-    FitzKvProjectionStore(kv, workload.ProjectionRoute, workload.Name, KvDurability.Sync), IProjectionStore,
+    FitzKvProjectionStore(kv, workload.ProjectionRoute, new ProjectorIdentity(workload.Name, workload.Pattern), KvDurability.Sync), IProjectionStore,
     IJournalBenchmarkProjection
 {
     int _sequence;
@@ -236,7 +236,7 @@ sealed class JournalBenchmarkHost : IAsyncDisposable
                 {
                     MembershipSelector = $"lease://{workload.Pattern.Realm}/members-{workload.Name}/*"
                 }).UseOperations(route))
-            .AddProjector<JournalBenchmarkProjector, IJournalBenchmarkProjection>(new CheckpointIdentity(workload.Name, workload.Pattern), options =>
+            .AddProjector<JournalBenchmarkProjector, IJournalBenchmarkProjection>(new ProjectorIdentity(workload.Name, workload.Pattern), options =>
             {
                 options.PollInterval = TimeSpan.FromMilliseconds(25);
                 options.MaximumFailureDelay = TimeSpan.FromMilliseconds(200);

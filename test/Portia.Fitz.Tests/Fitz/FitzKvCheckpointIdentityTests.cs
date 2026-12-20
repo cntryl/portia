@@ -187,7 +187,7 @@ public sealed class FitzKvCheckpointIdentityTests
     }
 
     sealed class IdentityRepository(IKvClient client, string name)
-        : FitzKvProjectionStore(client, "kv://review/identity/checkpoints", name)
+        : FitzKvProjectionStore(client, "kv://review/identity/checkpoints", new ProjectorIdentity(name, EventStreamPattern.ForTenant("events")))
     {
         internal async ValueTask ReadAsync(string realm)
         {

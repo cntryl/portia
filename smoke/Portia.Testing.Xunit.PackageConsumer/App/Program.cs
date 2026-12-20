@@ -45,14 +45,14 @@ public sealed class Program
         if (graph)
         {
             builder.Services.AddScoped<IGraphRepository, GraphRepository>();
-            portia.AddProjector<GraphProjector, IGraphRepository>(new CheckpointIdentity("graph", GraphProjector.Source));
+            portia.AddProjector<GraphProjector, IGraphRepository>(new ProjectorIdentity("graph", GraphProjector.Source));
         }
         else
         {
             builder.Services.AddScoped<IGlobalRepository, GlobalRepository>();
             builder.Services.AddScoped<ITenantRepository, TenantRepository>();
-            portia.AddProjector<GlobalProjector, IGlobalRepository>(new CheckpointIdentity("global", GlobalProjector.Source));
-            portia.AddProjector<TenantProjector, ITenantRepository>(new CheckpointIdentity("tenant", TenantProjector.Source));
+            portia.AddProjector<GlobalProjector, IGlobalRepository>(new ProjectorIdentity("global", GlobalProjector.Source));
+            portia.AddProjector<TenantProjector, ITenantRepository>(new ProjectorIdentity("tenant", TenantProjector.Source));
         }
 
         portia.AddWorkers();

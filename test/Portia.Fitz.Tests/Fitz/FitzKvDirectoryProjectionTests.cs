@@ -95,7 +95,7 @@ public sealed class FitzKvDirectoryProjectionTests(FitzBrokerFixture broker)
         _ = services.AddSingleton<IDomainEventReader>(events);
         _ = services.AddScoped(_ => new TeamRepository(kv, _route));
         _ = services.AddScoped<ITeamDirectory>(sp => sp.GetRequiredService<TeamRepository>());
-        _ = services.AddPortia().AddProjector<TeamProjector, TeamRepository>(new CheckpointIdentity(TeamRepository.Projector, TeamProjector.TenantSource));
+        _ = services.AddPortia().AddProjector<TeamProjector, TeamRepository>(TeamRepository.Identity);
         return services.BuildServiceProvider();
     }
 
@@ -105,7 +105,7 @@ public sealed class FitzKvDirectoryProjectionTests(FitzBrokerFixture broker)
     {
         await using var scope = services.CreateAsyncScope();
         scope.ServiceProvider.GetRequiredService<WorkloadContext>()
-            .Initialize(new WorkloadIdentity(TeamRepository.Projector, tenant), TeamRepository.Projector);
+            .Initialize(new WorkloadIdentity(TeamRepository.Identity.Name, tenant), TeamRepository.Identity.Name);
         _ = await ((IWorkloadDescriptor)services.GetRequiredService<ProjectorRegistration>())
             .RunPass(scope.ServiceProvider, ProjectionRunOptions.Default, null, default);
     }
@@ -128,9 +128,9 @@ public sealed class FitzKvDirectoryProjectionTests(FitzBrokerFixture broker)
 
 // The repository from the guide, with the base route injected so each run writes its own resources.
 sealed class TeamRepository(IKvClient kv, string route)
-    : FitzKvProjectionStore(kv, route, Projector), ITeamDirectory
+    : FitzKvProjectionStore(kv, route, Identity), ITeamDirectory
 {
-    public const string Projector = "TeamProjector";
+    public static ProjectorIdentity Identity { get; } = new("TeamProjector", TeamProjector.TenantSource);
 
     static readonly KvDirectoryIndex<Team> ByName = new(
         "by_name", 1, static team => [team.Name.ToUpperInvariant()]);

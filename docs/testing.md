@@ -413,14 +413,13 @@ var accounts = new InMemoryAccountRepository(tenant, null);
 var scenario = new ProjectorScenario(tenant)
     .Given(accountId, new AccountOpened(owner))
     .Given(Uuid.CreateVersion4(), new TransactionPosted(accountId, 125));
-var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
-    EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea));
+var identity = AccountsPortiaExtensions.BalanceProjection.BindTenant(tenant).Checkpoint;
 
 // Act
 await scenario.RunAsync<AccountProjector>(portia =>
 {
     portia.Services.AddScoped<IAccountProjectionRepository>(_ => accounts);
-    portia.AddAccountProjection(AccountsPortiaExtensions.BalanceProjection());
+    portia.AddAccountProjection(AccountsPortiaExtensions.BalanceProjection);
 }, ct);
 
 // Assert
