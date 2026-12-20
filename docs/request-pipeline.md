@@ -59,6 +59,19 @@ return RequestError.Forbidden("The actor may not open accounts.");
 Pure formatting, normalization, reserved-value checks, and other synchronous domain policies stay
 in application value objects and aggregates. Portia adds no guard DSL or domain-policy API.
 
+## Dependency failures during unary dispatch
+
+When a database provider throws `DbException` with `IsTransient` set, the request bus returns
+transient `Unavailable`. HTTP maps that result to `503` and MCP returns a structured `Unavailable`
+error. The sampled request span retains the original exception and callers receive a fixed message.
+Caller cancellation still propagates as cancellation. Applications can return their own
+`Unavailable` result when a provider-specific read failure or preflight check calls for it.
+
+Each dispatch makes at most one handler attempt. The caller can retry with the original business operation ID
+when the application supports exact retries. Keep unresolved writes explicit. An
+`EventStreamCommitUnknownException` propagates through the bus even when its cause was transient,
+and the caller reconciles the original operation. [Unknown commits](aggregates.md#resolve-append-conflicts-and-unknown-commits)
+
 ## What will surprise you
 
 - **Behaviors never see an authorization denial.** Authorization runs outside the behavior chain, so

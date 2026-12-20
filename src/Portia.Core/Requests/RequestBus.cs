@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
@@ -96,6 +97,11 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
             outcome = PortiaTelemetry.Outcome(false, error);
             throw;
         }
+        catch (Exception ex) when (DependencyUnavailableError(ex) is { } error)
+        {
+            RecordUnavailable(activity, ex, error, ct, ref outcome);
+            return Result.Failure(error);
+        }
         catch (Exception ex)
         {
             PortiaTelemetry.RecordFault(activity, ex);
@@ -160,6 +166,11 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
             PortiaTelemetry.RecordOutcome(activity, false, error);
             outcome = PortiaTelemetry.Outcome(false, error);
             throw;
+        }
+        catch (Exception ex) when (DependencyUnavailableError(ex) is { } error)
+        {
+            RecordUnavailable(activity, ex, error, ct, ref outcome);
+            return Result<TOut>.Failure(error);
         }
         catch (Exception ex)
         {
@@ -708,6 +719,35 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
     static void ThrowNotHandledAs(RequestHandlerRegistration registration, string dispatchedAs) =>
         throw new InvalidOperationException(
             $"Request type '{registration.RequestType.FullName}' is handled as {registration.Shape}, so it cannot be dispatched as {dispatchedAs}.");
+
+    internal static RequestError? DependencyUnavailableError(Exception exception) => exception switch
+    {
+        DbException { IsTransient: true } when !FatalFailure.Contains(exception) =>
+            RequestError.Unavailable("A database dependency is temporarily unavailable."),
+        _ => null
+    };
+
+    static void RecordUnavailable(
+        Activity? activity,
+        Exception exception,
+        RequestError error,
+        CancellationToken ct,
+        ref string outcome
+    )
+    {
+        if (ct.IsCancellationRequested)
+        {
+            PortiaTelemetry.RecordCanceled(activity);
+            outcome = "canceled";
+            ct.ThrowIfCancellationRequested();
+        }
+
+        if (activity is { IsAllDataRequested: true })
+            _ = activity.AddException(exception);
+
+        PortiaTelemetry.RecordOutcome(activity, false, error);
+        outcome = PortiaTelemetry.Outcome(false, error);
+    }
 
     static void ObserveStarted(RequestHandlerRegistration registration, RequestDispatchContext context)
     {
