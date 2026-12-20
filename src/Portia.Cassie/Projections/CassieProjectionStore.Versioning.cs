@@ -514,10 +514,8 @@ public abstract partial class CassieProjectionStore
     {
         var state = _versionState ?? throw new InvalidOperationException("Prepare the projection version before activation.");
 
-        if (state.Row.Active == state.Row.Requested)
-            return;
-
-        if (state.Source.Compare(state.Identity.Pattern, checkpoint.Cursor, state.Row.Target) < 0)
+        if (state.Row.Active != state.Row.Requested &&
+            state.Source.Compare(state.Identity.Pattern, checkpoint.Cursor, state.Row.Target) < 0)
         {
             if (sourceDrained)
                 throw new InvalidOperationException($"Projection '{_componentName}' could not replay through its recorded source end.");
@@ -529,7 +527,8 @@ public abstract partial class CassieProjectionStore
         var current = await ReadVersionAsync(connection, state.Key, ct).ConfigureAwait(false);
         var activated = state.Row with { Active = state.Row.Requested, Prepared = state.Row.Requested };
 
-        // A previous publication may have committed before its acknowledgment was lost.
+        // Confirm the durable owner even on an idle pass. A previous publication may also
+        // have committed before its acknowledgment was lost.
         if (current == activated)
         {
             _versionState = state with { Row = activated };
