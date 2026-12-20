@@ -6,11 +6,17 @@ public sealed class Account : Aggregate
     /// <summary>Creates an account aggregate for the given tenant and account identity.</summary>
     public Account(TenantId tenant, Uuid id) : base(id, StreamFor(tenant, id))
     {
-        On<AccountOpened>(opened => Owner = opened.Owner);
+        On<AccountOpened>(opened =>
+        {
+            Owner = opened.Owner;
+            UsesBalancePeriods = opened.UsesBalancePeriods;
+        });
     }
 
     /// <summary>Gets the owner established by the opening event.</summary>
     public ActorAttribution? Owner { get; private set; }
+
+    internal bool UsesBalancePeriods { get; private set; }
 
     /// <summary>Gets the stream for the ownership record.</summary>
     public static EventStreamAddress StreamFor(TenantId tenant, Uuid id) =>
@@ -31,7 +37,7 @@ public sealed class Account : Aggregate
         if (!canWrite)
             return RequestError.Conflict("Account operations are paused.", isTransient: true);
 
-        RaiseEvent(new AccountOpened(owner));
+        RaiseEvent(new AccountOpened(owner, UsesBalancePeriods: true));
         return PortiaCreateOutcome.Created();
     }
 }

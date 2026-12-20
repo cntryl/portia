@@ -253,9 +253,9 @@ all have legitimate reasons to inspect event types.
    operation requires. Specify a visible pending state before issuing follow-up requests.
 2. Treat a lookup outside the write boundary as preflight. Even after the lookup succeeds,
    dispatch an authoritative participant command with a stable business operation ID.
-   For a business rule that permits overdrafts, the Accounts withdrawal uses freshness as a preflight
-   and commits one independent debit. Its race test projects the actual negative balance after both
-   debits commit. [Projection preflight] · [Ledger race]
+   Accounts withdrawals check freshness before asking the ledger owner for a decision. When two
+   withdrawals pass preflight and together exceed the available balance, the ledger commits one
+   acceptance and one refusal. [Projection preflight] · [Ledger race]
 3. Apply the committed outcome through the parent aggregate's command. Record a rejection,
    compensation request, or intervention outcome when a participant refuses. A missing response
    keeps the operation pending until its outcome can be reconciled. Use typed

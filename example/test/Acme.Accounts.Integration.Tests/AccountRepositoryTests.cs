@@ -123,11 +123,11 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
             EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea));
         var before = (await repository.ReadAsync(identity, account, ct)).Value;
         var otherBefore = (await repository.ReadAsync(identity, otherAccount, ct)).Value;
-        _ = await DepositAsync(account, 25);
-        _ = await DepositAsync(otherAccount, 40);
-        var source = await DepositAsync(account, 100);
+        _ = await DepositAsync(account, 25, 1);
+        _ = await DepositAsync(otherAccount, 40, 1);
+        var (source, _) = await DepositAsync(account, 100, 2);
         var history = before.Model!.History with { Latest = source };
-        var otherSource = await DepositAsync(otherAccount, 10);
+        var (otherSource, checkpointSource) = await DepositAsync(otherAccount, 10, 2);
         var otherHistory = otherBefore.Model!.History with { Latest = otherSource };
         var balance = new AccountReadModel(account, 125);
         var otherBalance = new AccountReadModel(otherAccount, 50);
@@ -138,7 +138,7 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
             await repository.SaveBatchAsync([
                 new AccountProjectionEntry(balance, history), new AccountProjectionEntry(otherBalance, otherHistory)
             ], ct);
-            await repository.StageCheckpointSourceAsync(otherSource, ct);
+            await repository.StageCheckpointSourceAsync(checkpointSource, ct);
         }
 
         var rolledBack = (await repository.ReadAsync(identity, account, ct)).Value;
@@ -154,17 +154,23 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         Assert.Equal(ProcessorFailureStage.Committing, failure.Stage);
         Assert.True(failure.CommitOutcomeUnknown);
         var checkpoint = new ProjectionCheckpoint(await events.GetTailCursorAsync(identity.Pattern, ct));
-        Assert.Equal(new ProjectionSnapshot<AccountProjectionEntry?>(new AccountProjectionEntry(balance, history), identity, checkpoint, otherSource),
+        Assert.Equal(new ProjectionSnapshot<AccountProjectionEntry?>(new AccountProjectionEntry(balance, history), identity, checkpoint, checkpointSource),
             (await repository.ReadAsync(identity, account, ct)).Value);
-        Assert.Equal(new ProjectionSnapshot<AccountProjectionEntry?>(new AccountProjectionEntry(otherBalance, otherHistory), identity, checkpoint, otherSource),
+        Assert.Equal(new ProjectionSnapshot<AccountProjectionEntry?>(new AccountProjectionEntry(otherBalance, otherHistory), identity, checkpoint, checkpointSource),
             (await repository.ReadAsync(identity, otherAccount, ct)).Value);
 
-        async ValueTask<DomainEventPosition> DepositAsync(Uuid recipient, long cents)
+        async ValueTask<(DomainEventPosition Settlement, DomainEventPosition Posting)> DepositAsync(
+            Uuid recipient,
+            long cents,
+            ulong settlementOffset
+        )
         {
             var booking = Uuid.CreateVersion4();
             Assert.True((await app.SendAsync(new DepositFunds(tenant, recipient, cents, booking), RequestActor.System, ct)).IsSuccess);
-            var posting = await events.ReadRecordAsync(Transaction.StreamFor(tenant, booking), 0, ct);
-            return DomainEventPosition.FromRecord(posting!);
+            var settled = await events.ReadRecordAsync(BalancePeriod.StreamFor(tenant, recipient, 0), settlementOffset, ct);
+            var posting = await events.ReadRecordAsync(Transaction.StreamFor(tenant, booking), 1, ct);
+            Assert.Equal(booking, Assert.IsType<BalanceSettled>(settled?.Event).TransactionId);
+            return (DomainEventPosition.FromRecord(settled!), DomainEventPosition.FromRecord(posting!));
         }
     }
 
@@ -355,7 +361,7 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         Assert.Equal(opening.Checkpoint.Cursor, Assert.Single(progress.Positions));
         Assert.Equal(new AccountReadModel(account, 500), observation.Value.Model);
         Assert.Equal(ProjectionFreshnessStatus.Behind, observation.Value.Freshness.Status);
-        Assert.Equal(1UL, observation.Value.Freshness.PendingEvents);
+        Assert.Equal(3UL, observation.Value.Freshness.PendingEvents);
     }
 
     sealed class ProgressAfterProjection(IDomainEventReader reader) : IDomainEventProgressReader

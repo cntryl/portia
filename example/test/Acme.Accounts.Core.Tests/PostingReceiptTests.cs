@@ -31,8 +31,8 @@ public sealed class PostingReceiptTests
         var checkpoint = await app.RunProcessorUntilIdleAsync<PostingReceiptReactor>(Tenant, ct);
 
         // Assert
-        Assert.Equal(0UL, posting.ResourceOffset);
-        Assert.Equal(1UL, posting.Event.Metadata.AggregateVersion);
+        Assert.Equal(1UL, posting.ResourceOffset);
+        Assert.Equal(2UL, posting.Event.Metadata.AggregateVersion);
         Assert.Equal(DomainEventPosition.FromRecord(posting), Assert.Single(store.Lookups));
         var transaction = Assert.IsType<TransactionPosted>(posting.Event);
         await EventAssert.StreamAsync(store, ReceiptStream(posting), [EventAssert.Expect<PostingReceiptRecorded>(receipt =>
@@ -177,8 +177,13 @@ public sealed class PostingReceiptTests
         var transaction = Uuid.CreateVersion4();
         Assert.True((await app.SendAsync(new OpenAccount(Tenant, account), RequestActor.System, ct)).IsSuccess);
         Assert.True((await app.SendAsync(new DepositFunds(Tenant, account, 125, transaction), RequestActor.System, ct)).IsSuccess);
-        var posting = await store.ReadStoredRecordAsync(Transaction.StreamFor(Tenant, transaction), 0, ct);
-        return Assert.IsType<DomainEventRecord>(posting);
+        await foreach (var record in store.ReadAsync(Identity.Pattern, EventCursor.Start, ct))
+        {
+            if (record.Event is TransactionPosted && record.Event.Metadata.AggregateId == transaction)
+                return record;
+        }
+
+        throw new InvalidOperationException("The deposit did not commit a posting.");
     }
 
     static EventStreamAddress ReceiptStream(DomainEventRecord posting) =>

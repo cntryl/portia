@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Acme.Accounts.Common.Features.Accounts.Queries;
 using Acme.Accounts.Common.Features.Transactions.Commands;
 using Acme.Accounts.Core.Features.Transactions;
+using Acme.Accounts.Core.Features.Transactions.Aggregates;
 using Acme.Accounts.Tests.Support;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -161,7 +162,8 @@ public sealed class PostgresProjectionTests
         Assert.True((await app.SendAsync(new OpenAccount(Tenant, id), RequestActor.System, ct)).IsSuccess);
         Assert.True((await app.SendAsync(new DepositFunds(Tenant, id, 500, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
         await app.RunUntilIdleAsync([Tenant], ct);
-        Assert.True((await app.SendAsync(new DepositFunds(Tenant, id, 125, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
+        var deposit = new DepositFunds(Tenant, id, 125, Uuid.CreateVersion4());
+        Assert.True((await app.SendAsync(deposit, RequestActor.System, ct)).IsSuccess);
         dropResponse.Armed = true;
 
         // Act
@@ -178,7 +180,10 @@ public sealed class PostgresProjectionTests
         var repository = app.Services.GetRequiredService<PostgresAccountRepository>();
         var snapshot = (await repository.ReadAsync(Identity, id, ct)).Value;
         Assert.Equal(await events.GetTailCursorAsync(Identity.Pattern, ct), snapshot.Checkpoint.Cursor);
-        Assert.Equal(snapshot.Model?.History.Latest, snapshot.Source);
+        var settlement = await events.ReadRecordAsync(BalancePeriod.StreamFor(Tenant, id, 0), 2, ct);
+        var posting = await events.ReadRecordAsync(Transaction.StreamFor(Tenant, deposit.RequestId), 1, ct);
+        Assert.Equal(DomainEventPosition.FromRecord(settlement!), snapshot.Model?.History.Latest);
+        Assert.Equal(DomainEventPosition.FromRecord(posting!), snapshot.Source);
     }
 
     /// <summary>The worker cannot advance a checkpoint whose source evidence is missing or different.</summary>
