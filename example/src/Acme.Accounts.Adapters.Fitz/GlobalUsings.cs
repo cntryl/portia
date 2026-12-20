@@ -2,7 +2,6 @@ global using System;
 global using System.Threading;
 global using System.Threading.Tasks;
 global using Acme.Accounts.Common.Features.Accounts.Models;
-global using Acme.Accounts.Core.Features.Accounts;
 global using Acme.Accounts.Core.Features.Accounts.Models;
 global using Acme.Accounts.Core.Features.Accounts.Repositories;
 global using Acme.Accounts.Core.Features.Accounts.Serialization;

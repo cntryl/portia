@@ -112,13 +112,22 @@ set `Accounts__CassieReadOnly=true` and grant read access to the provisioned mod
   requires the `accounts.balance-directory` role and tenant membership. It lists the committed
   projection and accepts an exact nonnegative `minimum_balance_cents` filter. Continue with the
   response's `nextCursor` and retain the same filter. [Paging](../docs/http.md#forward-paging)
-- **PostgreSQL or Fitz KV cutover.** Select PostgreSQL with `Accounts__ProjectionProvider=Postgres`
-  and `ConnectionStrings__AccountsProjection`. For either provider, replay the same retained
-  Fitz source with a separate worker fleet and `Accounts__ProjectionGeneration=candidate`.
-  Use `--no-launch-profile` and set `Fitz__ApplicationName` explicitly for the separate fleet.
-  Wait for the candidate processor to catch up, compare representative balances, and route
-  reads to the matching candidate configuration. Keep the original worker and read hosts
-  available for rollback. Use a fresh generation after changing source history.
+- **Fitz KV cutover.** Accounts declares its balance model version in the projector. When
+  replacing a deployment whose readers select a fixed generation, remove those readers from
+  routing and deploy the publication-aware API and MCP before starting a versioned worker.
+  Fixed-generation readers continue to serve their original resource. The first versioned worker
+  replays the retained Fitz source and publishes the initial generation. API and MCP return `503`
+  until there is a compatible published generation.
+  To rebuild the same shape, start a separate worker fleet with a higher numeric
+  `Accounts__ProjectionGeneration` and a distinct `Fitz__ApplicationName`. The existing API and
+  MCP hosts follow publication automatically. Keep retired resources while readers might still have
+  their snapshots pinned.
+  [Fitz KV publication](../docs/projectors-and-reactors.md#publish-a-side-by-side-generation)
+- **PostgreSQL cutover.** Select PostgreSQL with `Accounts__ProjectionProvider=Postgres`
+  and `ConnectionStrings__AccountsProjection`. Replay the same retained Fitz source with a separate
+  worker fleet and `Accounts__ProjectionGeneration=candidate`. Use `--no-launch-profile` and set
+  `Fitz__ApplicationName` explicitly for the separate fleet. Wait for the candidate processor to
+  catch up, compare representative balances, and route reads to the matching configuration.
   [Inspect processor progress](../docs/projectors-and-reactors.md#operator-inspection-of-a-projector-or-reactor)
 - **Withdrawals.** POST `{"withdrawal_id":"abcdefab-89ab-4cde-8fab-0123456789ac","amount_cents":125}`
   to `$account_url/withdrawals` with the same headers and JSON content type. The preflight returns

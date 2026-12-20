@@ -31,7 +31,7 @@ public sealed class FitzProjectionVersionTests(FitzBrokerFixture broker)
         Assert.Null(serving.Value);
     }
 
-    /// <summary>Readers continue to serve the predecessor during replay and pin its rows through activation.</summary>
+    /// <summary>Readers keep the predecessor snapshot open through publication and cleanup of its rows.</summary>
     [Fact]
     public async Task ShouldPinPredecessorGivenOverlappingPublication()
     {
@@ -72,6 +72,10 @@ public sealed class FitzProjectionVersionTests(FitzBrokerFixture broker)
         {
             replacement = await runner.RunAsync(Bind(candidate), ProjectionCheckpoint.Start,
                 new ProjectionRunOptions { VersionOwner = owner }, ct);
+            await using var cleanup = await client.Kv.BeginAsync(
+                FitzKvCheckpoints.ProjectionRoute(VersionedOrdersRepository.Route, v1.Checkpoint), KvMode.ReadWrite, ct);
+            await cleanup.DeleteAsync(VersionedOrdersRepository.Key, ct);
+            await cleanup.CommitAsync(KvDurability.Sync, ct);
         }
         finally
         {
@@ -374,7 +378,7 @@ public sealed class FitzProjectionVersionTests(FitzBrokerFixture broker)
         : FitzKvProjectionStore(kv, Route, identity), IVersionedOrdersWriter
     {
         internal const string Route = "kv://portia/state/versioned-orders";
-        static readonly ReadOnlyMemory<byte> Key = "balance"u8.ToArray();
+        internal static readonly ReadOnlyMemory<byte> Key = "balance"u8.ToArray();
 
         internal ProjectorIdentity Declaration { get; } = identity;
 

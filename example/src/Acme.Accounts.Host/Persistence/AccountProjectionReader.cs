@@ -8,7 +8,7 @@ sealed class AccountProjectionReader(
     IDomainEventReader events,
     Func<IAccountProjectionView> projection,
     ProjectionFreshnessObserver observer,
-    CheckpointIdentity identity,
+    ProjectorIdentity identity,
     LocalReadCache<AccountSnapshotKey, Result<AccountProjectionEntry?>>? cache,
     SemaphoreSlim? verificationSlots
 ) : IAccountReadRepository
@@ -19,28 +19,38 @@ sealed class AccountProjectionReader(
         CancellationToken ct
     )
     {
-        var bound = identity.BindTenant(tenant);
+        var bound = identity.Checkpoint.BindTenant(tenant);
         var read = await projection().ReadAsync(bound, accountId, ct).ConfigureAwait(false);
+
+        if (read.IsSuccess && read.Value.Identity != bound &&
+            (identity.ModelVersion is null || read.Value.Identity.Pattern != bound.Pattern ||
+                read.Value.Identity.ComponentName != bound.ComponentName))
+        {
+            return RequestError.Unavailable("The balance projection returned progress for a different source.");
+        }
+
         var observation = await observer.ObserveAsync(read, ct).ConfigureAwait(false);
         return observation.Map(static value => new ProjectionObservation<AccountReadModel?>(value.Model?.Balance, value.Freshness));
     }
 
     public async ValueTask<Result<AccountReadModel>> ReadCaughtUpAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
     {
-        var result = await observer.ReadCaughtUpAsync(identity, tenant,
-            (bound, token) => projection().ReadAsync(bound, accountId, token), ct).ConfigureAwait(false);
+        var result = await ReadWithFreshnessAsync(tenant, accountId, ct).ConfigureAwait(false);
 
         if (!result.IsSuccess)
             return result.Error;
 
-        return result.Value?.Balance is { } balance
+        if (result.Value.Freshness.Status != ProjectionFreshnessStatus.CaughtUp)
+            return RequestError.Unavailable("The balance projection could not be confirmed as caught up.");
+
+        return result.Value.Model is { } balance
             ? balance
             : RequestError.Unavailable("The balance projection does not contain this account.");
     }
 
     public async ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
     {
-        var bound = identity.BindTenant(tenant);
+        var bound = identity.Checkpoint.BindTenant(tenant);
         Result<AccountProjectionEntry?> snapshot;
 
         try
@@ -74,7 +84,7 @@ sealed class AccountProjectionReader(
 
     internal async ValueTask<Result<AccountReadModel>> GetDirectAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
     {
-        var bound = identity.BindTenant(tenant);
+        var bound = identity.Checkpoint.BindTenant(tenant);
         var snapshot = await projection().ReadAsync(bound, accountId, ct).ConfigureAwait(false);
 
         if (!snapshot.IsSuccess)

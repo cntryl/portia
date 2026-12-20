@@ -144,12 +144,13 @@ public sealed class FitzBalanceVerificationTests
             var posting = Record(Transaction.StreamFor(Tenant, postingId), new TransactionPosted(id, 25), postingId);
             var history = new AccountProjectionHistory(DomainEventPosition.FromRecord(opening), DomainEventPosition.FromRecord(posting));
             var accountKey = "account\0" + id;
-            var kv = FitzBalanceReadTests.ReadProbe.Create(new Dictionary<string, KvGetResult>(StringComparer.Ordinal)
+            var snapshot = new Dictionary<string, KvGetResult>(StringComparer.Ordinal)
             {
-                ["source"] = new KvFound(FitzBalanceReadTests.Encode(history.Latest, AccountsJsonContext.Default.DomainEventPosition)),
                 [accountKey] = new KvFound(FitzBalanceReadTests.Encode(new AccountProjectionEntry(Balance, history),
                     AccountsJsonContext.Default.AccountProjectionEntry))
-            }, key =>
+            };
+            FitzBalanceReadTests.AddPublication(snapshot);
+            var kv = FitzBalanceReadTests.ReadProbe.Create(snapshot, key =>
             {
                 if (key != accountKey)
                     return Task.CompletedTask;
@@ -160,7 +161,8 @@ public sealed class FitzBalanceVerificationTests
             Evidence = new EvidenceReader(opening, posting);
             var services = new ServiceCollection();
             _ = services.AddSingleton<IDomainEventReader>(Evidence);
-            _ = services.AddScoped(_ => new FitzAccountRepository(kv, "kv://portia/accounts/test"));
+            var declaration = AccountsPortiaExtensions.BalanceProjection.ForVersion(AccountsPortiaExtensions.BalanceVersion);
+            _ = services.AddScoped(_ => new FitzAccountRepository(kv, "kv://portia/accounts/test", declaration));
             var configuration = new ConfigurationBuilder()
                 .AddInMemoryCollection(new Dictionary<string, string?> { ["Accounts:ShareBalanceReads"] = shareSnapshots.ToString() })
                 .Build();

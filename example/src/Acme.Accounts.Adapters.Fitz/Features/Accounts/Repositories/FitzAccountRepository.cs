@@ -10,9 +10,9 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
     const string Format = "accounts-projection-v1";
     readonly FitzKvProjectionTable<Uuid, AccountProjectionEntry> _balances;
 
-    /// <summary>Creates the projection repository for one configured Fitz KV base route.</summary>
-    public FitzAccountRepository(IKvClient client, string route)
-        : base(client, route, AccountsPortiaExtensions.BalanceProjection)
+    /// <summary>Creates the versioned projection repository for one configured Fitz KV base route.</summary>
+    public FitzAccountRepository(IKvClient client, string route, ProjectorIdentity projection)
+        : base(client, route, projection)
     {
         _balances = new(this, static account => FitzKvProjectionKey.Text("account", account.ToString()),
             Format, AccountsJsonContext.Default.AccountProjectionEntry,
@@ -21,7 +21,7 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
             IAccountProjectionRepository.MaxBatchSize);
     }
 
-    /// <summary>Reads the account and its checkpoint from one committed projection snapshot.</summary>
+    /// <summary>Reads the account and its checkpoint from the compatible published generation.</summary>
     public async ValueTask<Result<ProjectionSnapshot<AccountProjectionEntry?>>> ReadAsync(
         CheckpointIdentity identity,
         Uuid account,
@@ -30,33 +30,13 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
     {
         try
         {
-            return await _balances.ReadSnapshotAsync(identity, account, ct).ConfigureAwait(false);
-        }
-        catch (Exception error) when (Retryability.IsRetryable(error) || error is TimeoutException)
-        {
-            ct.ThrowIfCancellationRequested();
-            return RequestError.Unavailable("The balance store is temporarily unavailable.");
-        }
-    }
-
-    /// <summary>Reads only the account evidence required for a verified balance.</summary>
-    public async ValueTask<Result<AccountProjectionEntry?>> ReadBalanceAsync(
-        CheckpointIdentity identity,
-        Uuid account,
-        CancellationToken ct
-    )
-    {
-        try
-        {
-            await using var transaction = await BeginReadAsync(identity, ct).ConfigureAwait(false);
-            var (checkpoint, source) = await ReadProgressAsync(transaction, identity, ct).ConfigureAwait(false);
-
-            if (source is null && checkpoint != ProjectionCheckpoint.Start)
-            {
-                return RequestError.Unavailable("The balance projection is missing source evidence. Rebuild into a new projection generation.");
-            }
-
-            return Result<AccountProjectionEntry?>.Success(await _balances.ReadAsync(transaction, account, ct).ConfigureAwait(false));
+            return await ReadServingAsync<ProjectionSnapshot<AccountProjectionEntry?>>(identity,
+                async (transaction, pinned, token) =>
+                {
+                    var (checkpoint, source) = await ReadProgressAsync(transaction, pinned, token).ConfigureAwait(false);
+                    var value = await _balances.ReadAsync(transaction, account, token).ConfigureAwait(false);
+                    return new ProjectionSnapshot<AccountProjectionEntry?>(value, pinned, checkpoint, source);
+                }, ct).ConfigureAwait(false);
         }
         catch (FitzKvProjectionFormatException failure)
         {
@@ -67,6 +47,31 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
             ct.ThrowIfCancellationRequested();
             return RequestError.Unavailable("The balance store is temporarily unavailable.");
         }
+    }
+
+    /// <summary>Inspects an exact generation without making it available to ordinary readers.</summary>
+    public ValueTask<Result<ProjectionSnapshot<AccountProjectionEntry?>>> ReadGenerationAsync(
+        CheckpointIdentity identity,
+        Uuid account,
+        CancellationToken ct
+    ) => _balances.ReadSnapshotAsync(identity, account, ct);
+
+    /// <summary>Reads the published account evidence required for a verified balance.</summary>
+    public async ValueTask<Result<AccountProjectionEntry?>> ReadBalanceAsync(
+        CheckpointIdentity identity,
+        Uuid account,
+        CancellationToken ct
+    )
+    {
+        var snapshot = await ReadAsync(identity, account, ct).ConfigureAwait(false);
+
+        if (!snapshot.IsSuccess)
+            return snapshot.Error;
+
+        if (snapshot.Value.Source is null && snapshot.Value.Checkpoint != ProjectionCheckpoint.Start)
+            return RequestError.Unavailable("The balance projection is missing source evidence. Rebuild into a new projection generation.");
+
+        return Result<AccountProjectionEntry?>.Success(snapshot.Value.Model);
     }
 
     /// <inheritdoc />
