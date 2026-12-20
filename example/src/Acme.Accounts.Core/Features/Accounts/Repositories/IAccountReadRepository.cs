@@ -10,6 +10,9 @@ public interface IAccountReadRepository
         CancellationToken ct
     );
 
+    /// <summary>Reads a caught-up balance for advisory validation or reports that the balance is unavailable.</summary>
+    ValueTask<Result<AccountReadModel>> ReadCaughtUpAsync(TenantId tenant, Uuid accountId, CancellationToken ct);
+
     /// <summary>Reads a projected account or reports why the read cannot be answered.</summary>
     ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct);
 }
