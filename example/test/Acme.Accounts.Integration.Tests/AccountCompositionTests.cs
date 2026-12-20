@@ -14,7 +14,7 @@ public sealed class AccountCompositionTests
 {
     static readonly TenantId Tenant = new("tenant-a");
 
-    /// <summary>Both host roles declare the projection, and only the worker initializes its schema.</summary>
+    /// <summary>Both host roles declare the workloads, and the worker initializes the projection schema.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -29,8 +29,10 @@ public sealed class AccountCompositionTests
         // Assert
         var registered = host.Services.GetRequiredService<IServiceProviderIsService>();
         Assert.True(registered.IsService(typeof(IAccountReadRepository)));
-        var projection = Assert.Single(host.Services.GetServices<WorkloadRegistration>());
-        Assert.Equal(AccountsPortiaExtensions.ProjectorName, projection.Name);
+        var workloads = host.Services.GetServices<WorkloadRegistration>().ToArray();
+        Assert.Equal(2, workloads.Length);
+        Assert.Contains(workloads, workload => workload.Name == AccountsPortiaExtensions.ProjectorName);
+        Assert.Contains(workloads, workload => workload.Name == "ReconcilePosting" && workload.Scope == WorkloadScope.PerTenant);
         Assert.Equal(worker, host.Services.GetServices<IHostedService>()
             .Any(service => service.GetType().DeclaringType == typeof(AccountsStorage)));
     }

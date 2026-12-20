@@ -1,6 +1,7 @@
 using System.Numerics;
 using Acme.Accounts.Common.Features.Transactions.Commands;
 using Acme.Accounts.Common.Features.Transactions.Events;
+using Acme.Accounts.Common.Features.Transactions.Models;
 using Acme.Accounts.Core.Features.Accounts;
 using Acme.Accounts.Core.Features.Transactions.Aggregates;
 
@@ -46,6 +47,39 @@ sealed class TransactionPosting(
         }
     }
 
+    internal async ValueTask<Result> ReconcileAsync(
+        TenantId tenant,
+        IReactorContext<TransactionRequested> context,
+        CancellationToken ct
+    )
+    {
+        var terms = context.Trigger;
+        var id = terms.Metadata.AggregateId;
+
+        if (context.Source.Stream != Transaction.StreamFor(tenant, id))
+            return RequestError.Conflict("The posting intent is outside its transaction stream.");
+
+        var transaction = await reader.HydrateAsync(new Transaction(tenant, id), ct).ConfigureAwait(false);
+        var status = transaction.ReadStatus(terms.AccountId);
+
+        if (!status.IsSuccess || status.Value.AmountCents != terms.AmountCents)
+            return RequestError.Unavailable("The committed posting terms cannot be confirmed.");
+
+        if (status.Value.State != PostingState.Pending)
+            return Result.Success;
+
+        try
+        {
+            var settled = await SettlePendingAsync(tenant, terms.AccountId, id, terms.AmountCents, null, context, ct)
+                .ConfigureAwait(false);
+            return settled.IsSuccess ? Result.Success : settled.Error;
+        }
+        catch (EventStreamConcurrencyException)
+        {
+            return RequestError.Unavailable("The posting ledger is contended.");
+        }
+    }
+
     async ValueTask<Result> SettleAsync(
         ITransactionRequest request,
         long amount,
@@ -79,8 +113,27 @@ sealed class TransactionPosting(
         if (started.Value)
             return Result.Success;
 
-        account ??= await reader.HydrateAsync(new Account(request.Tenant, request.AccountId), ct).ConfigureAwait(false);
-        var opening = await ReadOpeningBalanceAsync(request, account, ct).ConfigureAwait(false);
+        var settled = await SettlePendingAsync(request.Tenant, request.AccountId, request.RequestId, amount, account, context, ct)
+            .ConfigureAwait(false);
+
+        if (!settled.IsSuccess)
+            return settled.Error;
+
+        return settled.Value ? Result.Success : Transaction.Refusal(amount);
+    }
+
+    async ValueTask<Result<bool>> SettlePendingAsync(
+        TenantId tenant,
+        Uuid accountId,
+        Uuid transactionId,
+        long amount,
+        Account? account,
+        IExecutionContext context,
+        CancellationToken ct
+    )
+    {
+        account ??= await reader.HydrateAsync(new Account(tenant, accountId), ct).ConfigureAwait(false);
+        var opening = await ReadOpeningBalanceAsync(tenant, accountId, account, ct).ConfigureAwait(false);
 
         if (!opening.IsSuccess)
             return opening.Error;
@@ -89,9 +142,9 @@ sealed class TransactionPosting(
 
         for (long period = 0; ; period = checked(period + 1))
         {
-            var owner = new BalancePeriod(request.Tenant, request.AccountId, period);
+            var owner = new BalancePeriod(tenant, accountId, period);
             var decision = await aggregates.ExecuteAsync<BalancePeriod, BalancePeriod.Decision>(owner,
-                current => AggregateOutcome.CommitOnSuccess(current.Decide(request.RequestId, amount, carry)),
+                current => AggregateOutcome.CommitOnSuccess(current.Decide(transactionId, amount, carry)),
                 context, ct).ConfigureAwait(false);
 
             if (!decision.IsSuccess)
@@ -103,8 +156,8 @@ sealed class TransactionPosting(
                 continue;
             }
 
-            return await aggregates.ExecuteAsync(new Transaction(request.Tenant, request.RequestId),
-                current => AggregateOutcome.Commit(current.Resolve(outcome)), context, ct).ConfigureAwait(false);
+            return await aggregates.ExecuteAsync<Transaction, bool>(new Transaction(tenant, transactionId),
+                current => AggregateOutcome.Commit<bool>(current.Resolve(outcome)), context, ct).ConfigureAwait(false);
         }
     }
 
@@ -128,7 +181,8 @@ sealed class TransactionPosting(
     }
 
     async ValueTask<Result<long>> ReadOpeningBalanceAsync(
-        ITransactionRequest request,
+        TenantId tenant,
+        Uuid accountId,
         Account account,
         CancellationToken ct
     )
@@ -139,20 +193,20 @@ sealed class TransactionPosting(
         if (account.Owner is null)
             return RequestError.Unavailable("The transaction's account opening cannot be confirmed.");
 
-        var first = await reader.HydrateAsync(new BalancePeriod(request.Tenant, request.AccountId, 0), ct)
+        var first = await reader.HydrateAsync(new BalancePeriod(tenant, accountId, 0), ct)
             .ConfigureAwait(false);
 
         if (!first.IsNew)
             return 0L;
 
         // The previous Accounts writer must be stopped before this one-time adoption.
-        var pattern = EventStreamPattern.ForPattern(request.Tenant.Value, AccountsPortiaExtensions.StreamArea);
+        var pattern = EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea);
         var total = BigInteger.Zero;
 
         await foreach (var record in events.ReadAsync(pattern, EventCursor.Start, ct).ConfigureAwait(false))
         {
             if (record.Event is TransactionPosted posting && posting.Metadata.AggregateVersion == 1 &&
-                posting.AccountId == request.AccountId && record.Stream == Transaction.StreamFor(request.Tenant, posting.Metadata.AggregateId))
+                posting.AccountId == accountId && record.Stream == Transaction.StreamFor(tenant, posting.Metadata.AggregateId))
             {
                 total += posting.AmountCents;
             }
