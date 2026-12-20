@@ -131,7 +131,7 @@ A per-tenant registration creates one logical workload for every active tenant. 
 and `M` per-tenant processors there are `N x M` workloads, but the broker cost does not scale with
 that product:
 
-- `MultiTenantRunner.RunAsync` limits concurrent synchronous tenant-start callbacks to
+- Hosted coordination limits concurrent synchronous tenant-start callbacks to
   `MultiTenantRunnerOptions.MaximumConcurrentStarts` (effective cgroup processor count,
   capped at eight, by default).
   It releases a slot when a callback returns its workload task, so tenant scopes and synchronous
@@ -267,7 +267,7 @@ and leaving failures unacknowledged for the transport. Scale queue throughput wi
 processes and independently routed consumers. Portia does not expose in-process prefetch, delivery
 parallelism, or a hidden workload scheduler.
 
-`IResumableTenantDirectory` is an optional capability. `MultiTenantRunner` opens one cursor and
+`IResumableTenantDirectory` is an optional capability. Hosted coordination opens one cursor and
 reuses it across watch failures, so an `EventSourcedTenantDirectory` resumes at its next in-process
 offset and observes removals that occurred while disconnected. Separate cursors progress
 independently. Cursor progress is not persisted across process restarts. Snapshot/watch-only
@@ -300,9 +300,8 @@ faulting pass that repeatedly stops at the same event count points to an unreada
 lifecycle event. Successful catch-up passes while processor lag remains flat or rises instead point
 to processor checkpoint progress, not tenant discovery. No duration by itself proves a stalled
 checkpoint: confirm that event counts and processor lag fail to advance across repeated samples.
-For large tenant lifecycle histories, construct `EventSourcedTenantDirectory` through
-`TenantDirectorySnapshots.Create<TStartEvent,TStopEvent>` and pass a
-`FitzKvTenantDirectorySnapshotStore` backed by a dedicated `kv://` base route. The store commits
+For large tenant lifecycle histories, register `AddEventSourcedTenantDirectory<TStartEvent,TStopEvent>`
+and select `UseKvTenantSnapshots` with a dedicated `kv://` base route. The store commits
 the active roster as bounded chunks and publishes the lifecycle cursor in a manifest in the same
 conditional KV transaction. The Fitz adapter encodes and stages one chunk at a time, avoiding a
 second roster-sized buffer on the client. The reader fetches the manifest and chunks within one
@@ -318,8 +317,8 @@ after a crash. Each KV store exposes an explicit durability constructor for appl
 synchronous persistence; reactor registration also accepts `UseKvCheckpoints(route, KvDurability.Sync)`.
 
 Normal tenant removal has one `MultiTenantRunnerOptions.TenantStopTimeout` deadline shared by
-workload cancellation and the stop callback. Ignoring that deadline faults the runner with
-`TenantStopTimeoutException`; host shutdown continues to use the shared `ShutdownGrace` budget.
+workload cancellation and the stop callback. Cleanup that exceeds the deadline faults the tenant
+run. Host shutdown uses the shared `ShutdownGrace` budget.
 
 ## Persistence and delivery boundaries
 

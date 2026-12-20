@@ -73,6 +73,74 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         Assert.Equal(0, balance.BalanceCents);
     }
 
+    /// <summary>The posting status route checks tenant and account access before returning a committed posting.</summary>
+    [Fact]
+    public async Task ShouldAuthorizePostingStatusGivenCommittedDeposit()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var otherAccount = Uuid.CreateVersion4();
+        var posting = Uuid.CreateVersion4();
+        await using var test = await fixture.CreateTestAsync(fitz.AddBrokerAsync, ct);
+        await using var api = await test.StartWebHostAsync<AccountsApi>("api", Settings, ct);
+        using var owner = AuthenticatedClient(api, account);
+        using var other = AuthenticatedClient(api, otherAccount);
+        using var opened = await OpenAsync(owner, account, ct);
+        using var deposit = await owner.PostAsJsonAsync(Route(account) + "/deposits",
+            new { amount_cents = 125, deposit_id = posting.ToString() }, ct);
+        var path = Route(account) + $"/postings/{posting}";
+
+        // Act
+        using var found = await owner.GetAsync(path, ct);
+        using var forbidden = await other.GetAsync(path, ct);
+        using var missing = await other.GetAsync(Route(otherAccount) + $"/postings/{posting}", ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Created, opened.StatusCode);
+        Assert.True(deposit.IsSuccessStatusCode);
+        Assert.Equal(HttpStatusCode.OK, found.StatusCode);
+        using var body = JsonDocument.Parse(await found.Content.ReadAsStringAsync(ct));
+        Assert.Equal(125, body.RootElement.GetProperty("amount_cents").GetInt64());
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    /// <summary>The HTTP writer uses the projected period after confirming its opening in Fitz.</summary>
+    [Fact]
+    public async Task ShouldPersistLedgerRouteGivenProjectedSuccessorPeriod()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var posting = Uuid.CreateVersion4();
+        await using var test = await fixture.CreateTestAsync(fitz.AddBrokerAsync, ct);
+        await using var api = await test.StartWebHostAsync<AccountsApi>("api", Settings, ct);
+        using var client = AuthenticatedClient(api, account);
+        using var opened = await OpenAsync(client, account, ct);
+        _ = opened.EnsureSuccessStatusCode();
+
+        for (var i = 0; i <= BalancePeriod.DecisionsPerPeriod; i++)
+        {
+            using var seed = await DepositAsync(client, account, 1, ct);
+            _ = seed.EnsureSuccessStatusCode();
+        }
+
+        await using var worker = await test.StartHostAsync<AccountsWorker>("worker", Settings, ct);
+        _ = await WaitForBalanceAsync(client, account, BalancePeriod.DecisionsPerPeriod + 1, ct);
+
+        // Act
+        using var result = await client.PostAsJsonAsync(Route(account) + "/deposits",
+            new { amount_cents = 125, deposit_id = posting.ToString() }, ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.NoContent, result.StatusCode);
+        var events = api.Services.GetRequiredService<IDomainEventReader>();
+        await EventAssert.StreamAsync(events, Transaction.StreamFor(new TenantId(Tenant), posting),
+            [EventAssert.Expect<TransactionRequested>(intent => intent.StartPeriod == 1),
+                EventAssert.Expect<TransactionPosted>(posted => posted.AmountCents == 125)], ct);
+    }
+
     /// <summary>A conditional GET revalidates the balance and preserves request admission and errors.</summary>
     [Fact]
     public async Task ShouldReturnBodylessNotModifiedGivenMatchingVerifiedBalance()
@@ -542,6 +610,12 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
             ["tenant"] = Tenant,
             ["page"] = new { limit = 201 }
         }, cancellationToken: ct);
+        var invalidMinimum = await mcp.CallToolAsync("accounts.list_balances", new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["tenant"] = Tenant,
+            ["page"] = new { limit = 1 },
+            ["minimum_balance_cents"] = "-0.0000000000000000000000000001"
+        }, cancellationToken: ct);
         var tools = await mcp.ListToolsAsync(cancellationToken: ct);
         using var denied = await firstClient.GetAsync(path, ct);
         using var filtered = await directory.GetAsync(path + "?minimum_balance_cents=0.01&includeTotal=true", ct);
@@ -567,9 +641,14 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         Assert.False(rest.TryGetProperty("total", out _));
         var tool = Assert.Single(tools, tool => tool.Name == "accounts.list_balances");
         Assert.True(tool.ProtocolTool.Annotations?.ReadOnlyHint);
+        var threshold = tool.ProtocolTool.InputSchema.GetProperty("properties").GetProperty("minimum_balance_cents");
+        Assert.Contains("zero or greater", threshold.GetProperty("description").GetString(), StringComparison.Ordinal);
+        Assert.False(threshold.TryGetProperty("x-range", out _));
         Assert.Equal(200, tool.ProtocolTool.InputSchema.GetProperty("properties").GetProperty("page")
             .GetProperty("properties").GetProperty("limit").GetProperty("maximum").GetInt32());
         Assert.True(invalidPage.IsError);
+        Assert.True(invalidMinimum.IsError);
+        Assert.Equal("Validation", JsonSerializer.SerializeToElement(invalidMinimum.Meta?["portia/error"]).GetProperty("kind").GetString());
         Assert.Equal("Validation", JsonSerializer.SerializeToElement(invalidPage.Meta?["portia/error"]).GetProperty("kind").GetString());
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         Assert.Equal(HttpStatusCode.OK, filtered.StatusCode);
@@ -818,8 +897,10 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
     }
 
     /// <summary>Reports an unknown commit and recognizes the original deposit ID on retry.</summary>
-    [Fact]
-    public async Task ShouldExposeUnknownOutcomeAndCreditOnceGivenDepositRetryAfterCommit()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldExposeUnknownOutcomeAndCreditOnceGivenDepositRetryAfterCommit(bool workerRecovers)
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -844,9 +925,19 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         using var opened = await OpenFundedAsync(client, account, ct);
         _ = opened.EnsureSuccessStatusCode();
         var deposit = new { amount_cents = 125, deposit_id = depositId.ToString() };
+        var reader = api.Services.GetRequiredService<IDomainEventReader>();
+        var stream = Transaction.StreamFor(new TenantId(Tenant), depositId);
 
         // Act
         using var first = await client.PostAsJsonAsync(Route(account) + "/deposits", deposit, ct);
+
+        if (workerRecovers)
+        {
+            await using var worker = await test.StartHostAsync<AccountsWorker>("worker", Settings, ct);
+            _ = await PortiaTest.WaitForOutcomeAsync("the posting worker to reconcile the committed intent",
+                token => reader.ReadRecordAsync(stream, 1, token), record => record?.Event is TransactionPosted, ct: ct);
+        }
+
         using var replay = await client.PostAsJsonAsync(Route(account) + "/deposits", deposit, ct);
 
         // Assert
@@ -856,8 +947,6 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         Assert.Equal("urn:portia:problem:commit-outcome-unknown", problem.RootElement.GetProperty("type").GetString());
         Assert.DoesNotContain("secret stream address", problem.RootElement.GetRawText(), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.NoContent, replay.StatusCode);
-        var reader = api.Services.GetRequiredService<IDomainEventReader>();
-        var stream = Transaction.StreamFor(new TenantId(Tenant), depositId);
         await EventAssert.StreamAsync(reader, stream,
             [EventAssert.Expect<TransactionRequested>(),
                 EventAssert.Expect<TransactionPosted>(posting => posting.AccountId == account && posting.AmountCents == 125)], ct);

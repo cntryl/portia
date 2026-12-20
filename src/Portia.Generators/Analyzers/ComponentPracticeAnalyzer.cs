@@ -31,11 +31,6 @@ public sealed class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         "'{0}' takes concrete projection store '{1}'. Depend on an application port interface instead so the component does not bind to a provider's store or its commit contract.",
         "Portia", DiagnosticSeverity.Warning, true);
 
-    static readonly DiagnosticDescriptor CaughtExceptionAsResult = new("PORTIA104",
-        "Unexpected failure converted to a Result",
-        "'{0}' catches Exception and returns a failed Result. Result describes failures a handler anticipates; an unrecognized failure must stay an exception so transports can tell 'this request is invalid' from 'this call broke'.",
-        "Portia", DiagnosticSeverity.Warning, true);
-
     static readonly DiagnosticDescriptor GuardEffect = new("PORTIA105",
         "Request guard takes effect-capable dependency",
         "Request guard '{0}' takes effect-capable dependency '{1}'; {2}. Guards are preflight checks that rerun on every retry and redelivery and must not change state.",
@@ -52,7 +47,6 @@ public sealed class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         "Cntryl.Portia.IRequestBus",
         "Cntryl.Portia.IRemoteRequestSender",
         "Cntryl.Portia.IRequestQueuePublisher",
-        "Cntryl.Portia.INoticeRequestSender",
         "Cntryl.Portia.IRequestScheduler",
         "Cntryl.Portia.IAggregateWriter",
         "Cntryl.Portia.IAggregateExecutor",
@@ -93,7 +87,6 @@ public sealed class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         "Cntryl.Portia.IRequestBus",
         "Cntryl.Portia.IRemoteRequestSender",
         "Cntryl.Portia.IRequestQueuePublisher",
-        "Cntryl.Portia.INoticeRequestSender",
         "Cntryl.Portia.IRequestScheduler",
         "Cntryl.Portia.IAggregateWriter",
         "Cntryl.Portia.IAggregateExecutor",
@@ -120,7 +113,7 @@ public sealed class ComponentPracticeAnalyzer : DiagnosticAnalyzer
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
     [
-        ProjectorEffect, ServiceLocation, AggregateService, CaughtExceptionAsResult, GuardEffect,
+        ProjectorEffect, ServiceLocation, AggregateService, GuardEffect,
         AuthorizerEffect, ConcreteProjectionStore
     ];
 
@@ -179,7 +172,6 @@ public sealed class ComponentPracticeAnalyzer : DiagnosticAnalyzer
                                                                     || symbol.AllInterfaces.Any(iface => PortiaComponentRoles.Is(iface, PortiaComponentRoles.Handler)));
         ReportPreflightEffects(findings, symbol, parameters);
         ReportServiceLocation(findings, symbol, node, semanticModel, parameters, aggregate);
-        ReportCaughtExceptionAsResult(findings, symbol, node, semanticModel, ct);
         return [.. findings];
     }
 
@@ -297,135 +289,6 @@ public sealed class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    static void ReportCaughtExceptionAsResult(
-        List<Finding> findings,
-        INamedTypeSymbol symbol,
-        TypeDeclarationSyntax node,
-        SemanticModel semanticModel,
-        CancellationToken ct
-    )
-    {
-        // Type lookups search every referenced assembly, so they wait until this declaration is known to be a
-        // handler that catches something.
-        if (!node.DescendantNodes().OfType<CatchClauseSyntax>().Any()
-            || !symbol.AllInterfaces.Any(iface => PortiaComponentRoles.Is(iface, PortiaComponentRoles.Handler)))
-        {
-            return;
-        }
-
-        var compilation = semanticModel.Compilation;
-        var exceptionType = compilation.GetTypeByMetadataName("System.Exception");
-        var resultType = compilation.GetTypeByMetadataName("Cntryl.Portia.Result");
-        var genericResultType = compilation.GetTypeByMetadataName("Cntryl.Portia.Result`1");
-
-        if (exceptionType is null || resultType is null || genericResultType is null)
-            return;
-
-
-        var implementations = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
-
-        foreach (var handler in symbol.AllInterfaces.Where(iface =>
-                     PortiaComponentRoles.Is(iface, PortiaComponentRoles.Handler)))
-        {
-            foreach (var contractMethod in handler.GetMembers("HandleAsync").OfType<IMethodSymbol>())
-            {
-                var implementation = symbol.FindImplementationForInterfaceMember(contractMethod);
-
-                if (implementation is IMethodSymbol { IsAbstract: false } method &&
-                    SymbolEqualityComparer.Default.Equals(method.ContainingType, symbol))
-                {
-                    _ = implementations.Add(method);
-                }
-            }
-        }
-
-
-        foreach (var implementation in implementations.OfType<IMethodSymbol>())
-        {
-            foreach (var syntaxReference in implementation.DeclaringSyntaxReferences)
-            {
-                if (syntaxReference.GetSyntax(ct) is not MethodDeclarationSyntax method
-                    || method.SyntaxTree != node.SyntaxTree
-                    || !method.Ancestors().Contains(node))
-                {
-                    continue;
-                }
-
-                foreach (var clause in method.DescendantNodes(DescendIntoHandlerBody).OfType<CatchClauseSyntax>())
-                {
-                    // A filter explicitly narrows which System.Exception values this catch accepts. Treat it
-                    // like a specific catch: the handler has named the failure it anticipates.
-                    if (clause.Filter is not null)
-                        continue;
-
-                    // Syntax first: only a catch that returns a call named Failure can be this shape, so every
-                    // other catch is skipped before its body is bound.
-                    if (!clause.Block.Statements.OfType<ReturnStatementSyntax>().Any(statement =>
-                            statement.Expression?.DescendantNodesAndSelf(DescendIntoHandlerBody)
-                                .OfType<InvocationExpressionSyntax>().Any(IsNamedFailure) == true))
-                    {
-                        continue;
-                    }
-
-                    if (clause.Declaration?.Type is
-                        // A bare catch, or one naming System.Exception itself — a specific exception
-                        // type is a failure the handler genuinely anticipates, which is what Result is for.
-                        { } caught && !SymbolEqualityComparer.Default.Equals(
-                            semanticModel.GetTypeInfo(caught, ct).Type,
-                            exceptionType))
-                    {
-                        continue;
-                    }
-
-                    // Report only the shape named by the diagnostic: a failed Result returned directly from
-                    // the catch. Merely constructing a failure value, or returning one only from a narrowed
-                    // branch before rethrowing everything else, does not convert an unexpected exception.
-                    if (!clause.Block.Statements.OfType<ReturnStatementSyntax>().Any(statement =>
-                            statement.Expression is { } expression
-                            && !expression.DescendantNodesAndSelf().OfType<ThrowExpressionSyntax>().Any()
-                            && expression.DescendantNodesAndSelf(DescendIntoHandlerBody)
-                                .OfType<InvocationExpressionSyntax>()
-                                .Any(invocation => IsResultFailure(
-                                    semanticModel.GetSymbolInfo(invocation, ct).Symbol as IMethodSymbol,
-                                    resultType,
-                                    genericResultType))))
-                    {
-                        continue;
-                    }
-
-                    findings.Add(Finding.Create(Kind.CaughtExceptionAsResult, clause.GetLocation(), symbol.Name));
-                }
-            }
-        }
-
-        static bool IsNamedFailure(InvocationExpressionSyntax invocation) =>
-            (invocation.Expression switch
-            {
-                MemberAccessExpressionSyntax access => access.Name,
-                SimpleNameSyntax simple => simple,
-                _ => null
-            })?.Identifier.ValueText == "Failure";
-
-        static bool DescendIntoHandlerBody(SyntaxNode current)
-        {
-            return current is not (LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax);
-        }
-
-        static bool IsResultFailure(
-            IMethodSymbol? method,
-            INamedTypeSymbol result,
-            INamedTypeSymbol genericResult
-        )
-        {
-            if (method is not { Name: "Failure", IsStatic: true })
-                return false;
-
-            var containingType = method.ContainingType.OriginalDefinition;
-            return SymbolEqualityComparer.Default.Equals(containingType, result)
-                   || SymbolEqualityComparer.Default.Equals(containingType, genericResult);
-        }
-    }
-
     static bool DerivesFrom(INamedTypeSymbol symbol, string baseTypeName)
     {
         for (var current = symbol.BaseType; current is not null; current = current.BaseType)
@@ -493,7 +356,6 @@ public sealed class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         Kind.ProjectorEffect => ProjectorEffect,
         Kind.ServiceLocation => ServiceLocation,
         Kind.AggregateService => AggregateService,
-        Kind.CaughtExceptionAsResult => CaughtExceptionAsResult,
         Kind.GuardEffect => GuardEffect,
         Kind.AuthorizerEffect => AuthorizerEffect,
         Kind.ConcreteProjectionStore => ConcreteProjectionStore,
@@ -505,7 +367,6 @@ public sealed class ComponentPracticeAnalyzer : DiagnosticAnalyzer
         ProjectorEffect,
         ServiceLocation,
         AggregateService,
-        CaughtExceptionAsResult,
         GuardEffect,
         AuthorizerEffect,
         ConcreteProjectionStore

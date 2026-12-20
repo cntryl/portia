@@ -155,13 +155,26 @@ The transaction owns up to two facts, one pending request and one accepted posti
 The tenant and transaction ID identify the request. The account, signed amount, and authenticated
 actor must match on replay. Retry the same ID and terms if the response is lost. A pending
 posting stays pending until its ledger outcome is confirmed and the transaction records it.
-Exact retries can resume pending work even when new operations are paused.
+Use `GET $account_url/postings/{transaction_id}` with the same account authorization to read
+the committed posting state and signed amount. A missing posting returns 404.
+The Accounts worker reconciles pending intents from the durable ledger stream using the same
+transaction ID and terms. A ledger refusal becomes a terminal fact. An incomplete attempt leaves
+the reactor checkpoint available for retry. The worker saves that checkpoint synchronously to
+Fitz KV at `Accounts:ReconciliationCheckpointRoute` (default `kv://portia/accounts/reconciliation`).
+Exact caller retries can resume pending work even when new operations are paused.
 
 The tenant, account, and statement period identify the ledger owner. It commits one opening
 balance and at most 32 distinct decisions. A full period is immutable. Its closing balance opens
-the next period. A pending transaction checks earlier periods for a recorded decision before
-trying a successor. Independent credits and debits use the same owner because the withdrawal
-invariant depends on both. Balances project the ledger's committed decisions and remain advisory.
+the next period. A new posting can start at the period suggested by the balance projection
+after the ledger confirms that period opened. Opening a successor requires every predecessor
+to have sealed. The intent records the starting period so a pending posting checks the same
+history for its decision before moving to a successor. A lagging hint adds one bounded ledger
+read per sealed period it trails. A missing or unconfirmed hint starts at zero. Keep every
+period from the earliest unresolved starting point available. Intents recorded before period
+routing also start at zero.
+
+Independent credits and debits use the same owner because the withdrawal invariant depends on
+both. Balances project the ledger's committed decisions and remain advisory.
 An accepted terminal transaction event is evidence of posting completion.
 
 For existing sample data, stop every previous Accounts writer before enabling the new writer.

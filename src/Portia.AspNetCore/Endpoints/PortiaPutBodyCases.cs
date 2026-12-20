@@ -127,14 +127,11 @@ public abstract class PortiaPutBodyCasesBase : IEndpointConventionBuilder
 
     /// <summary>Resolves generated path, query and header binding for one case.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public PortiaHttpMemberSources ResolveSources<TRequest>(PortiaHttpMember[] members, bool hasConditional)
+    public PortiaHttpMemberSources ResolveSources<TRequest>(PortiaHttpMember[] members)
     {
         var sources = PortiaHttpMemberSources.Resolve(typeof(TRequest), members, _queryMembers,
             new Dictionary<string, string>(), _app.ServiceProvider.GetRequiredService<IOptions<PortiaHttpOptions>>()
                 .Value.HeaderBindings);
-
-        if (hasConditional)
-            PortiaHttpBinding.ValidateRequiredWhen<TRequest>(_app, members, sources, hasCustomBinder: false);
 
         return sources;
     }

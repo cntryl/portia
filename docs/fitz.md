@@ -21,7 +21,7 @@ managed request workers by transport when a host supplies a different inbound co
 | Streams | `IEventStore` provides ordered committed events, expected positions, and unknown commit outcomes. |
 | KV | Use the existing projection, checkpoint, tenant snapshot, and operations contracts. An application's repository owns native query semantics. Transactional projectors commit model writes and their checkpoint together. |
 | Queues | `IRequestQueuePublisher` and `IRequestQueueConsumer` expose typed work. Fitz acceptance is best effort across crashes. Use durable intent and stable operation IDs for required work. |
-| Notices | `INoticeRequestSender`, `IRequestNotificationConsumer`, and event wakeups provide live notification. Processors read committed events to recover after a missed wakeup. |
+| Notices | The managed Fitz client exposes native live signals. Processor wakeups still use the Fitz event-store adapter and recover from committed progress. |
 | RPC | `IRemoteRequestSender` distinguishes completed requests, confirmed non-dispatch, forwarded cancellation, and unknown outcomes. |
 | Schedules | `IRequestScheduler` ensures, schedules, and cancels definitions. Fitz persists definitions and delivers their firings live. |
 
@@ -39,9 +39,20 @@ timeout. Fitz builds with the earlier 300-second default need
 `FITZ_KV_IDLE_TRANSACTION_TTL_SECS=20` explicitly.
 
 `ApplicationFixture` provides broker-free outbound transports via `InMemoryRequestTransports`. Tests
-can inspect accepted queue and notice publications and current schedule definitions. Its remote sender
+can inspect accepted queue publications and current schedule definitions. Its remote sender
 enters a fresh receiver scope and runs the ordinary request pipeline. Use broker integration tests
 for notification delivery, reservations, schedule firings, and unknown transport outcomes.
+
+## Lease boundaries
+
+Portia owns projector, reactor, and bootstrap placement when a host configures `AddFitz` and
+`UseFleet`. Lease loss cancels the hosted assignment. A fresh grant allows work to resume,
+and the existing checkpoint and journal fences govern durable writes.
+
+The fleet runner, its membership and lease adapters, and the in-memory lease substitute are
+internal. In the Portia repository, direct callers are the framework and its tests. For
+application-owned leases, inject `IFitzClientAccessor` into an infrastructure adapter and
+use `Client.Lease`. Own the lease lifecycle and any durable write fencing in that adapter.
 
 ## Send RPC requests
 
@@ -84,15 +95,25 @@ state can be lost after a broker crash. Rebuild derived data from events and mak
 safe to replay.
 See [projectors and reactors](projectors-and-reactors.md#fitz-kv-persistence) for repository wiring.
 
-## Live notice publication
+## Migrate request notices
 
-Declare `[RequestTransport("notice")]` on the request contract and publish it through
-`INoticeRequestSender.PublishAsync`. Pass `RequestNoticeOptions`
-for route values, an explicit credential, or an existing logical identity. `PublishChildAsync`
-derives metadata from its parent and uses the parent's validated credential when the caller
-omits a credential. Each receiving worker checks the delivery route against the request declaration and revalidates
-the credential. A notice published
-without a connected subscriber is lost.
+Portia removed the generic Fitz request-notice sender and worker. Accounts and the packed sample
+consumers use no request-notice contracts. The repository's notice-only transport tests migrate
+to native signals. Request dispatch tests use the retained queue and schedule contracts.
+
+- For an optional signal such as cache invalidation, publish app-owned bytes through
+  `IFitzClientAccessor.Client.Notice.PublishAsync` and subscribe with `SubscribeAsync`.
+  An offline subscriber can miss a signal. The application owns the signal payload and
+  subscriber behavior.
+- For work that each subscriber must handle independently, give each subscriber a queue
+  contract and a concrete route. Publish one request per recipient through `IRequestQueuePublisher`.
+  Keep each recipient's logical request identity across retries and let the queue worker validate
+  the credential and authorize the request at execution. The application owns the durable fan-out
+  intent and reconciliation if it needs crash recovery.
+
+Replace the publisher and subscribers before removing the old request declaration and worker
+configuration. Fitz event-store wakeups still resume the processor from durable progress after
+reconnect or overflow.
 
 ## Queue publication options
 

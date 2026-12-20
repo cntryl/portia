@@ -54,12 +54,22 @@ static class ContractAttributeDiagnostics
             return null;
 
         if (context.SemanticModel.GetSymbolInfo(syntax, ct).Symbol is not IMethodSymbol constructor)
-            return null;
+        {
+            return syntax.Name.ToString() is "RequiredWhen" or "RequiredWhenAttribute"
+                or "Cntryl.Portia.RequiredWhen" or "Cntryl.Portia.RequiredWhenAttribute"
+                or "global::Cntryl.Portia.RequiredWhen" or "global::Cntryl.Portia.RequiredWhenAttribute"
+                && syntax.FirstAncestorOrSelf<TypeDeclarationSyntax>() is { } declaration
+                && context.SemanticModel.GetDeclaredSymbol(declaration, ct) is { } type
+                ? new Problem("RequiredWhen", "The attribute was removed. Use a typed request guard or a typed request case and describe the condition in the application schema.",
+                    type.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                    DiagnosticLocation.From(syntax.GetLocation()))
+                : null;
+        }
 
         var name = constructor.ContainingType.ToDisplayString();
 
         if (!JsonDescriptionEmission.IsValidationAttribute(name) &&
-            name != "System.ComponentModel.DefaultValueAttribute" && name != RequiredWhenShape.AttributeName)
+            name != "System.ComponentModel.DefaultValueAttribute")
         {
             return null;
         }
@@ -78,16 +88,6 @@ static class ContractAttributeDiagnostics
 
         var args = attribute.ConstructorArguments;
         string? reason = null;
-
-        if (name == RequiredWhenShape.AttributeName && symbol?.ContainingType is { } contract)
-        {
-            var property = symbol as IPropertySymbol ?? contract.GetMembers().OfType<IPropertySymbol>()
-                .FirstOrDefault(member => string.Equals(member.Name, symbol.Name, StringComparison.OrdinalIgnoreCase));
-
-            if (property is null || RequiredWhenShape.Resolve(contract, property, attribute) is null)
-                reason = "RequiredWhen needs a readable constructor-bound nullable member with a null omitted value and a separate readable string selector without a default.";
-        }
-
 
         if (name is "System.ComponentModel.DataAnnotations.RangeAttribute"
                 or "System.ComponentModel.DefaultValueAttribute" &&
@@ -174,20 +174,6 @@ static class ContractAttributeDiagnostics
             reason = "Length validation needs a string, array, ICollection<T> or IReadOnlyCollection<T>.";
         }
 
-        if (name == "Cntryl.Portia.DecimalStringRangeAttribute" && memberType is not null)
-        {
-            var scalar = memberType is INamedTypeSymbol
-            {
-                OriginalDefinition.SpecialType: SpecialType.System_Nullable_T
-            } nullable ? nullable.TypeArguments[0] : memberType;
-
-            if (scalar is not INamedTypeSymbol named || !SymbolNames.Is(named, "Cntryl.Portia.DecimalString"))
-                reason = "DecimalStringRange requires a DecimalString or nullable DecimalString member.";
-            else if (args.Length == 2 && args[0].IsNull && args[1].IsNull)
-                reason = "DecimalStringRange requires at least one bound.";
-        }
-
-
         var containingType = symbol as INamedTypeSymbol ?? symbol?.ContainingType;
         return reason is null || containingType is null
             ? null
@@ -207,7 +193,7 @@ static class ContractAttributeNames
     static readonly HashSet<string> Inspected =
     [
         "Required", "Range", "MinLength", "MaxLength", "StringLength", "RegularExpression", "EmailAddress", "Url",
-        "DecimalStringRange", "DefaultValue", "RequiredWhen"
+        "DefaultValue", "RequiredWhen"
     ];
 
     // Trees outlive the compilations of an edit session, so each file's aliases are read once.
@@ -219,7 +205,7 @@ static class ContractAttributeNames
     static readonly HashSet<string> Described =
     [
         "Description", "Display", "DisplayName", "Obsolete", "Discriminator", "Required", "Range", "MinLength", "MaxLength",
-        "StringLength", "RegularExpression", "EmailAddress", "Url", "DecimalStringRange", "DefaultValue", "RequiredWhen",
+        "StringLength", "RegularExpression", "EmailAddress", "Url", "DefaultValue",
         "AllowNull", "DisallowNull", "MaybeNull", "NotNull"
     ];
 

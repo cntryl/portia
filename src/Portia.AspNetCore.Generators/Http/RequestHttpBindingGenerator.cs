@@ -259,28 +259,11 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
                     createPayloadIsNullable, bodyCasesType), null);
         }
 
-        var conditionalMembers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var member in requestType.GetMembers().OfType<IPropertySymbol>())
-        {
-            foreach (var attribute in RequiredWhenShape.Attributes(member))
-            {
-                var condition = RequiredWhenShape.Resolve(requestType, member, attribute);
-
-                if (condition is null)
-                    return Invalid(invocation, "RequiredWhen needs readable constructor-bound members, a nullable target and an ordinal string selector without a default");
-
-                _ = conditionalMembers.Add(member.Name);
-                _ = conditionalMembers.Add(condition.Selector);
-            }
-        }
-
-
         var primaryConstructor = HttpBindingShape.SinglePublicConstructor(requestType);
 
         if (primaryConstructor is null)
         {
-            return configured && conditionalMembers.Count == 0
+            return configured
                 ? Mapping([], false)
                 : Invalid(invocation, "the request must expose exactly one public constructor");
         }
@@ -334,8 +317,7 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
                     jsonName,
                     underlying.TypeKind == TypeKind.Enum,
                     HttpBindingShape.GetTextParseKind(underlying),
-                    HttpBindingShape.IsSupportedParameter(parameter, true),
-                    conditionalMembers.Contains(parameter.Name));
+                    HttpBindingShape.IsSupportedParameter(parameter, true));
             })
             .ToArray();
 
@@ -350,9 +332,6 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
         for (var i = 0; i < parameters.Length; i++)
         {
             var parameter = primaryConstructor.Parameters[i];
-
-            if (parameters[i].JsonOnly && parameters[i].Source != ParameterSource.Body)
-                return Invalid(invocation, $"RequiredWhen member '{parameter.Name}' must bind from the JSON body");
 
             if (parameters[i].Source == ParameterSource.Page && parameters[i] is { Nullable: true } or { Default: not null })
                 return Invalid(invocation, "a GET PageRequest must be a non-nullable constructor parameter with no explicit default");
@@ -669,7 +648,6 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
             Add(parameter.IsEnum.ToString());
             Add(parameter.ParseKind.ToString());
             Add(parameter.FormBindable.ToString());
-            Add(parameter.JsonOnly.ToString());
         }
 
         return GeneratedSource.Identity(key.ToString());
@@ -691,9 +669,8 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
         var hasBody = bodyParameters.Length > 0;
         var checksRoutedBody = call.Verb is "Post" or "Put" or "Patch" or "Delete" &&
                                call.Parameters.Any(parameter => parameter.Source == ParameterSource.Route);
-        var hasConditional = call.Parameters.Any(parameter => parameter.JsonOnly);
-        var formBindable = !isBodyCase && hasBody && !hasConditional && bodyParameters.All(p => p.FormBindable);
-        var readsForm = !isBodyCase && !hasConditional && (formBindable || checksRoutedBody && !hasBody);
+        var formBindable = !isBodyCase && hasBody && bodyParameters.All(p => p.FormBindable);
+        var readsForm = !isBodyCase && (formBindable || checksRoutedBody && !hasBody);
         var configurationType = ConfigurationType(call);
 
 
@@ -746,18 +723,11 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
         if (call.HasDefaultBinder)
         {
             _ = source.Append("        var memberSources = ")
-                .Append(isBodyCase ? $"cases.ResolveSources<{call.RequestTypeFullName}>(httpMembers, {(hasConditional ? "true" : "false")})"
+                .Append(isBodyCase ? $"cases.ResolveSources<{call.RequestTypeFullName}>(httpMembers)"
                     : call.Configured
                         ? "configuration.ResolveMemberSources(app, httpMembers)"
                         : $"global::Cntryl.Portia.PortiaHttpBinding.ResolveMemberSources<{call.RequestTypeFullName}>(app, httpMembers)")
                 .AppendLine(";");
-        }
-
-        if (hasConditional && !isBodyCase)
-        {
-            _ = source.Append("        global::Cntryl.Portia.PortiaHttpBinding.ValidateRequiredWhen<")
-                .Append(call.RequestTypeFullName).Append(">(app, httpMembers, memberSources, ")
-                .Append(call.Configured ? "configuration.Binder is not null" : "false").AppendLine(");");
         }
 
         if (isBodyCase)
@@ -1119,7 +1089,7 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
                     var bodyRead = parameter.Source == ParameterSource.Body && !form;
                     // Binding cascades route, body, then query: a scalar member the body omits is
                     // looked up in the query string before its default or missing rule applies.
-                    var cascade = bodyRead && parameter.FormBindable && !parameter.JsonOnly;
+                    var cascade = bodyRead && parameter.FormBindable;
 
                     if (bodyRead)
                     {
@@ -1468,8 +1438,7 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
         string? JsonName,
         bool IsEnum,
         HttpBindingShape.TextParseKind ParseKind,
-        bool FormBindable,
-        bool JsonOnly);
+        bool FormBindable);
 
     sealed class CallModel(
         string requestTypeFullName,

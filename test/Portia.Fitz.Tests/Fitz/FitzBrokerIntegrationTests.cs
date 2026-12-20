@@ -905,36 +905,88 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         ], TestJson.Options());
     }
 
-    /// <summary>A real notice delivery starts a linked root and records one completed delivery.</summary>
+    /// <summary>Native notices carry optional app-owned signals directly between online subscribers.</summary>
     [Fact]
-    public async Task ShouldEmitLinkedNoticeTopologyGivenRealFitzBroker()
+    public async Task ShouldBroadcastOptionalSignalGivenNativeFitzSubscribers()
     {
         // Arrange
-        await using var workerClient = await _broker.CreateClientAsync();
-        await using var callerClient = await _broker.CreateClientAsync();
-        using var activityListener = ListenToRequests(out var activities);
-        using var meterListener = ListenToDeliveries(out var deliveries);
-        var serializer = TestJson.Serializer(RequestTransportId.Notice, typeof(UniversalAction));
-        var handler = new UniversalActionHandler();
-        using var busHost = TestRequestBus.Create(universalActionHandler: handler);
-        var signalingNotice = new SignalingNoticeClient(workerClient.Notice);
-        var consumer = new FitzNoticeRequestConsumer(signalingNotice, serializer, "notice://test/shared/action",
-            TestJson.Catalog(RequestTransportId.Notice, typeof(UniversalAction)));
-        var runner = new RequestNotificationRunner(new OneNotificationConsumer(consumer),
-            RequestDeliveryScopes.Fixed(busHost.Bus, new TestRequestActorValidator()));
-        var run = runner.RunAsync(TestContext.Current.CancellationToken);
-        await signalingNotice.Ready.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-
-        await new FitzNoticeRequestSender(callerClient.Notice, serializer)
-            .PublishAsync(new UniversalAction(75), new RequestNoticeOptions { ActorToken = "valid-token" }, TestContext.Current.CancellationToken);
+        var ct = TestContext.Current.CancellationToken;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        await using var first = await _broker.CreateClientAsync();
+        await using var second = await _broker.CreateClientAsync();
+        await using var publisher = await _broker.CreateClientAsync();
+        var route = $"notice://test/signals/{Uuid.CreateVersion4()}";
+        await using var firstSubscription = await first.Notice.SubscribeAsync(route, deadline.Token);
+        await using var secondSubscription = await second.Notice.SubscribeAsync(route, deadline.Token);
+        await using var firstMessage = firstSubscription.GetAsyncEnumerator(deadline.Token);
+        await using var secondMessage = secondSubscription.GetAsyncEnumerator(deadline.Token);
+        var body = "invalidate"u8.ToArray();
 
         // Act
-        await run.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await publisher.Notice.PublishWithAckAsync(route, body, deadline.Token);
+        var received = await Task.WhenAll(firstMessage.MoveNextAsync().AsTask(), secondMessage.MoveNextAsync().AsTask());
 
         // Assert
-        Assert.Contains(75, handler.HandledValues);
-        AssertLinkedFitzTopology(activities, "test.shared.universal-action", "notice");
-        AssertCompletedDelivery(deliveries, "test.shared.universal-action", "notice");
+        Assert.All(received, available => Assert.True(available));
+        Assert.Equal(route, firstMessage.Current.Route);
+        Assert.Equal(route, secondMessage.Current.Route);
+        Assert.Equal(body, firstMessage.Current.Body.ToArray());
+        Assert.Equal(body, secondMessage.Current.Body.ToArray());
+    }
+
+    /// <summary>Each queue recipient validates its credential and receives only its own operation.</summary>
+    [Fact]
+    public async Task ShouldAuthorizeEachRecipientGivenIndependentQueueDeliveries()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await _broker.CreateClientAsync();
+        var first = "recipient-" + Uuid.CreateVersion4();
+        var second = "recipient-" + Uuid.CreateVersion4();
+        var registration = new RequestTransportRegistration(typeof(UniversalAction), [RequestTransportId.Queue],
+            new RequestRouteAttribute("test", "recipient-migration", "*", "run"),
+            new DiscriminatorAttribute("test.shared.universal-action"));
+        var serializer = new JsonRequestSerializer([registration], TestJson.Options());
+        var publisher = new FitzRequestQueuePublisher(client.Queue, serializer);
+        var firstHandler = new UniversalActionHandler();
+        var secondHandler = new UniversalActionHandler();
+        using var firstHost = TestRequestBus.Create(universalActionHandler: firstHandler);
+        using var secondHost = TestRequestBus.Create(universalActionHandler: secondHandler);
+        var firstId = RequestMetadata.Create();
+        var secondId = RequestMetadata.Create();
+        RequestMetadata? firstObserved = null;
+        RequestMetadata? secondObserved = null;
+        var firstWorker = Worker(first, firstHost.Bus, request => firstObserved = request.Metadata);
+        var secondWorker = Worker(second, secondHost.Bus, request => secondObserved = request.Metadata);
+        await publisher.EnqueueAsync(new UniversalAction(1), new RequestQueueOptions
+        {
+            ActorToken = "valid-token",
+            RouteValues = new RequestRouteValues(Resource: first),
+            Metadata = firstId
+        }, ct);
+        await publisher.EnqueueAsync(new UniversalAction(2), new RequestQueueOptions
+        {
+            ActorToken = "invalid-token",
+            RouteValues = new RequestRouteValues(Resource: second),
+            Metadata = secondId
+        }, ct);
+
+        // Act
+        await firstWorker.RunAsync(ct);
+        await secondWorker.RunAsync(ct);
+
+        // Assert
+        Assert.Equal(1, Assert.Single(firstHandler.HandledValues));
+        Assert.Empty(secondHandler.HandledValues);
+        Assert.Equal(firstId, firstObserved);
+        Assert.Equal(secondId, secondObserved);
+
+        QueueRunner Worker(string resource, IRequestBus bus, Action<IQueuedRequest> observe) =>
+            new(new OneQueueConsumer(new FitzRequestQueueConsumer(client.Queue, serializer,
+                    $"queue://test/recipient-migration/{resource}", serializer.Catalog, visibilityTimeoutSeconds: 3,
+                    waitDuration: TimeSpan.FromMilliseconds(100)), observe),
+                RequestDeliveryScopes.FixedQueue(bus, new TestRequestActorValidator("invalid-token")));
     }
 
     /// <summary>The broker promptly reports a call that cannot complete without a registered worker.</summary>
@@ -1098,41 +1150,6 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
                 yield return item;
                 yield break;
             }
-        }
-    }
-
-    sealed class OneNotificationConsumer(IRequestNotificationConsumer inner) : IRequestNotificationConsumer
-    {
-        public async IAsyncEnumerable<RequestNotification> ReadAsync(
-            [EnumeratorCancellation] CancellationToken ct = default)
-        {
-            await foreach (var item in inner.ReadAsync(ct).WithCancellation(ct))
-            {
-                yield return item;
-                yield break;
-            }
-        }
-    }
-
-    sealed class SignalingNoticeClient(INoticeClient inner) : INoticeClient
-    {
-        readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public Task Ready => _ready.Task;
-
-        public Task UnsubscribeAllAsync(CancellationToken ct = default) => inner.UnsubscribeAllAsync(ct);
-
-        public Task PublishAsync(string route, ReadOnlyMemory<byte> body, CancellationToken ct = default) =>
-            inner.PublishAsync(route, body, ct);
-
-        public Task PublishWithAckAsync(string route, ReadOnlyMemory<byte> body, CancellationToken ct = default) =>
-            inner.PublishWithAckAsync(route, body, ct);
-
-        public async Task<NoticeSubscription> SubscribeAsync(string selector, CancellationToken ct = default)
-        {
-            var subscription = await inner.SubscribeAsync(selector, ct).ConfigureAwait(false);
-            _ready.TrySetResult();
-            return subscription;
         }
     }
 

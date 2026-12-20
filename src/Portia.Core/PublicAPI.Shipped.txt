@@ -22,8 +22,6 @@ Cntryl.Portia.JsonDomainEventSerializer
 Cntryl.Portia.JsonDomainEventSerializer.Deserialize(System.ReadOnlyMemory<byte> data) -> Cntryl.Portia.DomainEvent!
 Cntryl.Portia.JsonDomainEventSerializer.JsonDomainEventSerializer(Cntryl.Portia.DomainEventTypeCatalog! catalog, System.Collections.Generic.IEnumerable<Cntryl.Portia.IJsonDomainEventUpcaster!>? upcasters, System.Text.Json.JsonSerializerOptions! options) -> void
 Cntryl.Portia.JsonDomainEventSerializer.Serialize(Cntryl.Portia.DomainEvent! ev) -> System.ReadOnlyMemory<byte>
-Cntryl.Portia.MultiTenantRunner
-Cntryl.Portia.MultiTenantRunner.RunAsync(System.Func<Cntryl.Portia.TenantId, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! onTenantStarted, System.Func<Cntryl.Portia.TenantId, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! onTenantStopped, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 Cntryl.Portia.ProjectionRunOptions
 Cntryl.Portia.ProjectionRunOptions.<Clone>$() -> Cntryl.Portia.ProjectionRunOptions!
 Cntryl.Portia.ProjectionRunOptions.Equals(Cntryl.Portia.ProjectionRunOptions? other) -> bool
@@ -97,23 +95,9 @@ Cntryl.Portia.EventSourcedTenantDirectory<TStartEvent, TStopEvent>.OpenCursorAsy
 Cntryl.Portia.ProjectionRunOptions.MaxEventsPerPass.get -> int
 Cntryl.Portia.ProjectionRunOptions.MaxEventsPerPass.init -> void
 Cntryl.Portia.RequestBus.AuthorizeAsync(Cntryl.Portia.IRequestBase! request, Cntryl.Portia.RequestDispatchContext! context, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
-Cntryl.Portia.TenantStopTimeoutException
-Cntryl.Portia.TenantStopTimeoutException.TenantId.get -> Cntryl.Portia.TenantId
-Cntryl.Portia.TenantStopTimeoutException.TenantStopTimeoutException(Cntryl.Portia.TenantId tenantId, System.TimeSpan timeout) -> void
-Cntryl.Portia.TenantStopTimeoutException.Timeout.get -> System.TimeSpan
 Cntryl.Portia.AggregateExecutor
 Cntryl.Portia.AggregateExecutor.ExecuteAsync<TAggregate, TOut>(TAggregate! aggregate, System.Func<TAggregate!, Cntryl.Portia.AggregateOutcome<TOut>>! operation, Cntryl.Portia.IExecutionContext! context, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<TOut>>
 Cntryl.Portia.AggregateExecutor.ExecuteAsync<TAggregate>(TAggregate! aggregate, System.Func<TAggregate!, Cntryl.Portia.AggregateOutcome>! operation, Cntryl.Portia.IExecutionContext! context, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
-Cntryl.Portia.MultiTenantRunner.MultiTenantRunner(Cntryl.Portia.ITenantDirectory! tenantDirectory, Cntryl.Portia.MultiTenantRunnerOptions? options = null, Microsoft.Extensions.Logging.ILogger<Cntryl.Portia.MultiTenantRunner!>? logger = null, System.TimeProvider? timeProvider = null) -> void
-Cntryl.Portia.ITenantDirectorySnapshotStore
-Cntryl.Portia.ITenantDirectorySnapshotStore.LoadAsync(Cntryl.Portia.EventStreamPattern! pattern, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.TenantDirectorySnapshot?>
-Cntryl.Portia.ITenantDirectorySnapshotStore.TrySaveAsync(Cntryl.Portia.EventStreamPattern! pattern, Cntryl.Portia.EventCursor? expectedCursor, Cntryl.Portia.TenantDirectorySnapshot! snapshot, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
-Cntryl.Portia.TenantDirectorySnapshot
-Cntryl.Portia.TenantDirectorySnapshot.ActiveTenants.get -> System.Collections.Generic.IReadOnlyList<Cntryl.Portia.TenantId>!
-Cntryl.Portia.TenantDirectorySnapshot.Cursor.get -> Cntryl.Portia.EventCursor
-Cntryl.Portia.TenantDirectorySnapshot.TenantDirectorySnapshot(Cntryl.Portia.EventCursor cursor, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.TenantId>! activeTenants) -> void
-Cntryl.Portia.TenantDirectorySnapshots
-static Cntryl.Portia.TenantDirectorySnapshots.Create<TStartEvent, TStopEvent>(Cntryl.Portia.IDomainEventReader! reader, Cntryl.Portia.EventStreamPattern! pattern, System.Func<Cntryl.Portia.DomainEvent!, Cntryl.Portia.TenantId>! getTenantId, Cntryl.Portia.ITenantDirectorySnapshotStore! snapshotStore, System.TimeSpan? pollInterval = null, System.TimeProvider? timeProvider = null, Cntryl.Portia.IDomainEventNotifier? notifier = null) -> Cntryl.Portia.EventSourcedTenantDirectory<TStartEvent!, TStopEvent!>!
 static Cntryl.Portia.PortiaOperations.Create(Microsoft.Extensions.Configuration.IConfiguration? configuration, Cntryl.Portia.IOperationalStore! store, Cntryl.Portia.OperationalOptions! options, Cntryl.Portia.IApplicationTopology! topology, Cntryl.Portia.IOperationalAuthorizer? authorizer = null, System.TimeProvider? timeProvider = null) -> Cntryl.Portia.PortiaOperations!
 Cntryl.Portia.ClaimTenantResolver
 Cntryl.Portia.ClaimTenantResolver.ClaimTenantResolver(string! claimType) -> void

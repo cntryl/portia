@@ -136,25 +136,6 @@ public sealed class FitzRoutingTests
         Assert.Equal(expected, matches);
     }
 
-    /// <summary>A notice delivery matches its three declared route segments and tenant.</summary>
-    [Theory]
-    [InlineData("notice://tenant-a/routing/probe", true)]
-    [InlineData("notice://tenant-b/routing/probe", false)]
-    [InlineData("notice://tenant-a/routing/other", false)]
-    [InlineData("notice://tenant-a/routing/probe/run", false)]
-    public void ShouldValidateNoticeDeliveryGivenConcreteRoute(string route, bool expected)
-    {
-        // Arrange
-        var request = new TenantRoutingProbe(new TenantId("tenant-a"));
-        var declared = new RequestRouteAttribute("*", "routing", "probe", "run");
-
-        // Act
-        var matches = FitzRouting.MatchesNoticeDelivery(declared, route, request);
-
-        // Assert
-        Assert.Equal(expected, matches);
-    }
-
     /// <summary>The actual request type equals the one selected for the worker.</summary>
     [Theory]
     [InlineData(false)]

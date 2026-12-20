@@ -1,6 +1,8 @@
+using System.Globalization;
 using Acme.Accounts.Common.Features.Transactions.Events;
 using Acme.Accounts.Core.Features.Accounts.Aggregates;
 using Acme.Accounts.Core.Features.Transactions.Aggregates;
+using Acme.Accounts.Core.Features.Transactions.Ports;
 
 namespace Acme.Accounts.Host.Persistence;
 
@@ -11,7 +13,7 @@ sealed class AccountProjectionReader(
     ProjectorIdentity identity,
     LocalReadCache<AccountSnapshotKey, Result<AccountProjectionEntry?>>? cache,
     SemaphoreSlim? verificationSlots
-) : IAccountReadRepository
+) : IAccountReadRepository, IPostingPeriodHint
 {
     public async ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ReadWithFreshnessAsync(
         TenantId tenant,
@@ -48,6 +50,34 @@ sealed class AccountProjectionReader(
             : RequestError.Unavailable("The balance projection does not contain this account.");
     }
 
+    async ValueTask<long?> IPostingPeriodHint.ReadAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
+    {
+        var bound = identity.Checkpoint.BindTenant(tenant);
+        Result<AccountProjectionEntry?> snapshot;
+
+        try
+        {
+            snapshot = await ReadSnapshotAsync(bound, accountId, ct).ConfigureAwait(false);
+        }
+        catch (LocalReadCacheCapacityException)
+        {
+            ct.ThrowIfCancellationRequested();
+            return null;
+        }
+
+        if (!snapshot.IsSuccess || snapshot.Value is not { } entry)
+            return null;
+
+        var stream = entry.History.Latest.Stream;
+        var first = BalancePeriod.StreamFor(tenant, accountId, 0);
+        var prefix = first.Resource.AsSpan(0, first.Resource.Length - 1);
+
+        return stream.Realm == first.Realm && stream.Area == first.Area &&
+            stream.Resource.AsSpan().StartsWith(prefix, StringComparison.Ordinal) &&
+            long.TryParse(stream.Resource.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var period)
+            ? period : null;
+    }
+
     public async ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
     {
         var bound = identity.Checkpoint.BindTenant(tenant);
@@ -55,9 +85,7 @@ sealed class AccountProjectionReader(
 
         try
         {
-            snapshot = cache is null
-                ? await projection().ReadBalanceAsync(bound, accountId, ct).ConfigureAwait(false)
-                : await cache.GetAsync(new AccountSnapshotKey(bound, accountId), ct).ConfigureAwait(false);
+            snapshot = await ReadSnapshotAsync(bound, accountId, ct).ConfigureAwait(false);
         }
         catch (LocalReadCacheCapacityException)
         {
@@ -81,6 +109,11 @@ sealed class AccountProjectionReader(
             verificationSlots?.Release();
         }
     }
+
+    ValueTask<Result<AccountProjectionEntry?>> ReadSnapshotAsync(CheckpointIdentity bound, Uuid accountId, CancellationToken ct) =>
+        cache is null
+            ? projection().ReadBalanceAsync(bound, accountId, ct)
+            : cache.GetAsync(new AccountSnapshotKey(bound, accountId), ct);
 
     internal async ValueTask<Result<AccountReadModel>> GetDirectAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
     {

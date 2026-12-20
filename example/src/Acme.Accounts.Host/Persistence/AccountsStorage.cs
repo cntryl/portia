@@ -1,3 +1,4 @@
+using Acme.Accounts.Core.Features.Transactions.Ports;
 using System.Collections.Generic;
 using Acme.Accounts.Adapters.Cassie.Features.Accounts.Repositories;
 using Acme.Accounts.Adapters.Cassie.Hosting;
@@ -116,5 +117,6 @@ public static class AccountsStorage
             provider.GetKeyedService<LocalReadCache<AccountSnapshotKey, Result<AccountProjectionEntry?>>>(BalanceSnapshots),
             provider.GetKeyedService<SemaphoreSlim>(BalanceSnapshots)));
         services.AddScoped<IAccountReadRepository>(static provider => provider.GetRequiredService<AccountProjectionReader>());
+        services.AddScoped<IPostingPeriodHint>(static provider => provider.GetRequiredService<AccountProjectionReader>());
     }
 }

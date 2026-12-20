@@ -14,7 +14,6 @@ sealed record FitzWorkerHost(
     ScheduleRuntimeStatusRegistry? ScheduleStatus,
     string ScheduleQueueDependency,
     ILogger<FitzRequestQueueConsumer>? QueueLogger,
-    ILogger<FitzNoticeRequestConsumer>? NoticeLogger,
     ILogger<FitzScheduledRequestConsumer>? ScheduleLogger,
     ILogger<QueueRunner>? QueueRunnerLogger,
     ILogger<RequestNotificationRunner>? NotificationLogger);

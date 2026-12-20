@@ -10,7 +10,6 @@ public sealed record IdentifiedQuery(Uuid CommandId) : IRequest<Uuid>, IIdentifi
 [RequestRoute("test", "identity", "command", "apply")]
 [RequestTransport("callable")]
 [RequestTransport("queue")]
-[RequestTransport("notice")]
 [RequestTransport("schedule")]
 public sealed record IdentifiedCommand(Uuid CommandId) : IRequest, IIdentifiedRequest
 {

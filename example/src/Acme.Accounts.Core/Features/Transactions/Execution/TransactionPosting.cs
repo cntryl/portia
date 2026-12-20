@@ -1,8 +1,10 @@
 using System.Numerics;
 using Acme.Accounts.Common.Features.Transactions.Commands;
 using Acme.Accounts.Common.Features.Transactions.Events;
+using Acme.Accounts.Common.Features.Transactions.Models;
 using Acme.Accounts.Core.Features.Accounts;
 using Acme.Accounts.Core.Features.Transactions.Aggregates;
+using Acme.Accounts.Core.Features.Transactions.Ports;
 
 namespace Acme.Accounts.Core.Features.Transactions.Execution;
 
@@ -10,7 +12,8 @@ sealed class TransactionPosting(
     IAggregateReader reader,
     IAggregateExecutor aggregates,
     IAccountOperations operations,
-    IDomainEventReader events
+    IDomainEventReader events,
+    IPostingPeriodHint? periodHint = null
 )
 {
     internal async ValueTask<Result> PostAsync(
@@ -48,6 +51,39 @@ sealed class TransactionPosting(
         }
     }
 
+    internal async ValueTask<Result> ReconcileAsync(
+        TenantId tenant,
+        IReactorContext<TransactionRequested> context,
+        CancellationToken ct
+    )
+    {
+        var terms = context.Trigger;
+        var id = terms.Metadata.AggregateId;
+
+        if (context.Source.Stream != Transaction.StreamFor(tenant, id))
+            return RequestError.Conflict("The posting intent is outside its transaction stream.");
+
+        var transaction = await reader.HydrateAsync(new Transaction(tenant, id), ct).ConfigureAwait(false);
+        var status = transaction.ReadStatus(terms.AccountId);
+
+        if (!status.IsSuccess || status.Value.AmountCents != terms.AmountCents)
+            return RequestError.Unavailable("The committed posting terms cannot be confirmed.");
+
+        if (status.Value.State != PostingState.Pending)
+            return Result.Success;
+
+        try
+        {
+            var settled = await SettlePendingAsync(tenant, terms.AccountId, id, terms.AmountCents, transaction.StartPeriod, null, context, ct)
+                .ConfigureAwait(false);
+            return settled.IsSuccess ? Result.Success : settled.Error;
+        }
+        catch (EventStreamConcurrencyException)
+        {
+            return RequestError.Unavailable("The posting ledger is contended.");
+        }
+    }
+
     async ValueTask<Result> SettleAsync(
         ITransactionRequest request,
         long amount,
@@ -66,9 +102,10 @@ sealed class TransactionPosting(
         {
             var admission = await AdmitAsync(request, preflight, ct).ConfigureAwait(false);
             account = admission.IsSuccess ? admission.Value : null;
+            var startPeriod = account is null ? 0 : await FindStartPeriodAsync(request.Tenant, request.AccountId, ct).ConfigureAwait(false);
             started = await aggregates.ExecuteAsync<Transaction, bool>(transaction,
                 current => AggregateOutcome.CommitOnSuccess(current.IsNew && !admission.IsSuccess
-                    ? admission.Error! : current.Request(request.AccountId, amount, actor)), context, ct).ConfigureAwait(false);
+                    ? admission.Error! : current.Request(request.AccountId, amount, actor, startPeriod)), context, ct).ConfigureAwait(false);
         }
         else
         {
@@ -81,19 +118,46 @@ sealed class TransactionPosting(
         if (started.Value)
             return Result.Success;
 
-        account ??= await reader.HydrateAsync(new Account(request.Tenant, request.AccountId), ct).ConfigureAwait(false);
-        var opening = await ReadOpeningBalanceAsync(request, account, ct).ConfigureAwait(false);
+        var settled = await SettlePendingAsync(request.Tenant, request.AccountId, request.RequestId, amount, transaction.StartPeriod, account, context, ct)
+            .ConfigureAwait(false);
 
-        if (!opening.IsSuccess)
-            return opening.Error;
+        if (!settled.IsSuccess)
+            return settled.Error;
 
-        var carry = opening.Value;
+        return settled.Value ? Result.Success : Transaction.Refusal(amount);
+    }
 
-        for (long period = 0; ; period = checked(period + 1))
+    async ValueTask<Result<bool>> SettlePendingAsync(
+        TenantId tenant,
+        Uuid accountId,
+        Uuid transactionId,
+        long amount,
+        long startPeriod,
+        Account? account,
+        IExecutionContext context,
+        CancellationToken ct
+    )
+    {
+        var carry = 0L;
+
+        if (startPeriod == 0)
         {
-            var owner = new BalancePeriod(request.Tenant, request.AccountId, period);
+            account ??= await reader.HydrateAsync(new Account(tenant, accountId), ct).ConfigureAwait(false);
+            var opening = await ReadOpeningBalanceAsync(tenant, accountId, account, ct).ConfigureAwait(false);
+
+            if (!opening.IsSuccess)
+                return opening.Error;
+
+            carry = opening.Value;
+        }
+
+        for (var period = startPeriod; ; period = checked(period + 1))
+        {
+            var owner = new BalancePeriod(tenant, accountId, period);
             var decision = await aggregates.ExecuteAsync<BalancePeriod, BalancePeriod.Decision>(owner,
-                current => AggregateOutcome.CommitOnSuccess(current.Decide(request.RequestId, amount, carry)),
+                current => AggregateOutcome.CommitOnSuccess(current.IsNew && period == startPeriod && startPeriod > 0
+                    ? RequestError.Unavailable("The original posting period is missing from the ledger.")
+                    : current.Decide(transactionId, amount, carry)),
                 context, ct).ConfigureAwait(false);
 
             if (!decision.IsSuccess)
@@ -105,9 +169,26 @@ sealed class TransactionPosting(
                 continue;
             }
 
-            return await aggregates.ExecuteAsync(new Transaction(request.Tenant, request.RequestId),
-                current => AggregateOutcome.Commit(current.Resolve(outcome)), context, ct).ConfigureAwait(false);
+            return await aggregates.ExecuteAsync<Transaction, bool>(new Transaction(tenant, transactionId),
+                current => AggregateOutcome.Commit<bool>(current.Resolve(outcome)), context, ct).ConfigureAwait(false);
         }
+    }
+
+    async ValueTask<long> FindStartPeriodAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
+    {
+        if (periodHint is null)
+            return 0;
+
+        var candidate = await periodHint.ReadAsync(tenant, accountId, ct).ConfigureAwait(false);
+
+        if (candidate is not > 0)
+            return 0;
+
+        // A nonzero period can open only after its predecessor sealed and supplied its closing balance.
+        var owner = new BalancePeriod(tenant, accountId, candidate.Value);
+        var opening = await events.ReadRecordAsync(owner.Stream, 0, ct).ConfigureAwait(false);
+        return opening is { ResourceOffset: 0, Event: BalancePeriodOpened opened } &&
+            opening.Stream == owner.Stream && opened.Metadata.AggregateId == owner.Id ? candidate.Value : 0;
     }
 
     async ValueTask<Result<Account>> AdmitAsync(
@@ -130,7 +211,8 @@ sealed class TransactionPosting(
     }
 
     async ValueTask<Result<long>> ReadOpeningBalanceAsync(
-        ITransactionRequest request,
+        TenantId tenant,
+        Uuid accountId,
         Account account,
         CancellationToken ct
     )
@@ -141,20 +223,20 @@ sealed class TransactionPosting(
         if (account.Owner is null)
             return RequestError.Unavailable("The transaction's account opening cannot be confirmed.");
 
-        var first = await reader.HydrateAsync(new BalancePeriod(request.Tenant, request.AccountId, 0), ct)
+        var first = await reader.HydrateAsync(new BalancePeriod(tenant, accountId, 0), ct)
             .ConfigureAwait(false);
 
         if (!first.IsNew)
             return 0L;
 
         // The previous Accounts writer must be stopped before this one-time adoption.
-        var pattern = EventStreamPattern.ForPattern(request.Tenant.Value, AccountsPortiaExtensions.StreamArea);
+        var pattern = EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea);
         var total = BigInteger.Zero;
 
         await foreach (var record in events.ReadAsync(pattern, EventCursor.Start, ct).ConfigureAwait(false))
         {
             if (record.Event is TransactionPosted posting && posting.Metadata.AggregateVersion == 1 &&
-                posting.AccountId == request.AccountId && record.Stream == Transaction.StreamFor(request.Tenant, posting.Metadata.AggregateId))
+                posting.AccountId == accountId && record.Stream == Transaction.StreamFor(tenant, posting.Metadata.AggregateId))
             {
                 total += posting.AmountCents;
             }

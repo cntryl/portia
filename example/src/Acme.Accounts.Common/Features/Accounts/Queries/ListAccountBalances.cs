@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 namespace Acme.Accounts.Common.Features.Accounts.Queries;
 
 /// <summary>Lists projected account balances within the authorized tenant.</summary>
@@ -8,5 +10,6 @@ namespace Acme.Accounts.Common.Features.Accounts.Queries;
 public sealed record ListAccountBalances(
     TenantId Tenant,
     PageRequest Page,
-    [property: DecimalStringRange("0")] DecimalString? MinimumBalanceCents = null
+    [property: Description("Optional exact balance threshold in cents. When supplied, it must be zero or greater.")]
+    DecimalString? MinimumBalanceCents = null
 ) : IRequest<Page<AccountReadModel>>, IReadOnlyRequest, ITenantRequest;

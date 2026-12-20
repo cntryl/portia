@@ -2,6 +2,37 @@ namespace Cntryl.Portia.Consumer;
 
 public sealed class ContractAttributeDiagnosticTests
 {
+    [Fact]
+    public void ShouldExplainMigrationGivenRemovedConditionalAttribute()
+    {
+        // Arrange
+        const string source = """
+            using Cntryl.Portia;
+            public sealed record Contract(string Mode,
+                [property: RequiredWhen(nameof(Mode), "scheduled")] string? When = null) : IRequest;
+            """;
+
+        // Act
+        var diagnostics = GeneratorCompilation.Diagnostics(source, new PortiaJsonMetadataGenerator());
+
+        // Assert
+        Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PORTIA031" &&
+            diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("typed request guard", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ShouldRemoveRangeAttributeGivenExactDecimalContractAssembly()
+    {
+        // Arrange
+        var assembly = typeof(DecimalString).Assembly;
+
+        // Act
+        var attribute = assembly.GetType("Cntryl.Portia.DecimalStringRangeAttribute");
+
+        // Assert
+        Assert.Null(attribute);
+    }
+
     [Theory]
     [InlineData("[Range(typeof(decimal), \"1\", \"10\")] public decimal Amount { get; init; }")]
     [InlineData("[DefaultValue(typeof(int), \"5\")] public int Amount { get; init; }")]
@@ -11,8 +42,6 @@ public sealed class ContractAttributeDiagnosticTests
     [InlineData("[Required] public string? Name { private get; init; }")]
     [InlineData("[Range(typeof(decimal), \"1\", \"10\")] public decimal Amount;")]
     [InlineData("[RegularExpression(\"[\")] public string? Name { get; init; }")]
-    [InlineData("[DecimalStringRange(null, null)] public DecimalString Amount { get; init; }")]
-    [InlineData("[DecimalStringRange] public DecimalString? Amount { get; init; }")]
     public void ShouldRejectInvalidContractMetadataGivenUnsupportedDeclaration(string member)
     {
         // Arrange

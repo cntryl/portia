@@ -429,6 +429,31 @@ public sealed class AccountFeatureTests
         Assert.Equal(RequestErrorKind.Forbidden, denied.Error?.Kind);
     }
 
+    /// <summary>The application owns the exact bound and checks it after directory authorization.</summary>
+    [Fact]
+    public async Task ShouldApplyDirectoryPolicyGivenAnExactNegativeThreshold()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = CreateFixture(configure: builder =>
+        {
+            _ = builder.Services.AddScoped<IAccountBalanceDirectory>(_ => new SnapshotDirectory([]));
+            _ = builder.AddAccountBalanceDirectory();
+        });
+        var reader = AccountActor(AccountId);
+        ((ClaimsIdentity)reader.Identity!).AddClaim(new Claim(ClaimTypes.Role, AccountBalanceDirectoryAuthorizer.Role));
+        var request = new ListAccountBalances(Tenant, new PageRequest(), new DecimalString(-0.0000000000000000000000000001m));
+
+        // Act
+        var invalid = await app.SendAsync(request, reader, ct);
+        var denied = await app.SendAsync(request, AccountActor(AccountId), ct);
+
+        // Assert
+        Assert.Equal(RequestErrorKind.Validation, invalid.Error?.Kind);
+        Assert.Equal("The minimum balance must be zero or greater.", invalid.Error?.Message);
+        Assert.Equal(RequestErrorKind.Forbidden, denied.Error?.Kind);
+    }
+
     internal sealed class SnapshotPageLimit : IRequestPipelineBehavior<ListAccountBalances, Page<AccountReadModel>>
     {
         public ValueTask<Result<Page<AccountReadModel>>> HandleAsync(
