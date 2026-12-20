@@ -48,7 +48,7 @@ static class FitzRouting
         IRequestBase request,
         RequestRouteValues routeValues
     ) =>
-        ResolveRoute(catalog.Get(request.GetType()).Route, "queue", request, routeValues, false);
+        ResolveRoute(catalog.Require(request.GetType(), RequestTransportId.Queue).Route, "queue", request, routeValues, false);
 
     internal static bool MatchesQueueDelivery(RequestRouteAttribute declared, string route, IRequest request)
     {

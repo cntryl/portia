@@ -93,9 +93,9 @@ public sealed class GeneratorInvalidShapeTests
     }
 
     [Theory]
-    [InlineData("file sealed record CreateOrder : IRequest, IQueuable;")]
+    [InlineData("[RequestTransport(\"queue\")] file sealed record CreateOrder : IRequest;")]
     [InlineData(
-        "public static class Outer { [RequestRoute(\"app\", \"orders\", \"order\", \"create\")] [Discriminator(\"app.orders.create\")] private sealed record CreateOrder : IRequest, IQueuable; }")]
+        "public static class Outer { [RequestRoute(\"app\", \"orders\", \"order\", \"create\")] [Discriminator(\"app.orders.create\")] [RequestTransport(\"queue\")] private sealed record CreateOrder : IRequest; }")]
     public void ShouldReportPortia015GivenInaccessibleTransportedRequest(string declaration)
     {
         // Arrange
@@ -171,19 +171,22 @@ public sealed class GeneratorInvalidShapeTests
                               {
                                   [RequestRoute("app", "billing", "charge", "create")]
                                   [Discriminator("billing.charge")]
-                                  public sealed record Charge : IRequest, IQueuable;
+                                  [RequestTransport("queue")]
+                                  public sealed record Charge : IRequest;
                               }
                               namespace Sales
                               {
                                   [RequestRoute("app", "sales", "charge", "create")]
                                   [Discriminator("sales.charge")]
-                                  public sealed record Charge : IRequest, IQueuable;
+                                  [RequestTransport("queue")]
+                                  public sealed record Charge : IRequest;
                               }
                               namespace Other
                               {
                                   [RequestRoute("app", "other", "charge", "create")]
                                   [Discriminator("other.charge")]
-                                  public sealed record BillingCharge : IRequest, IQueuable;
+                                  [RequestTransport("queue")]
+                                  public sealed record BillingCharge : IRequest;
                               }
                               """;
 

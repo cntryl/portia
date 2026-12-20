@@ -86,7 +86,8 @@ public sealed class ExplicitRegistrationConsumerTests
                               public sealed record CallAccount(int Amount) : IRequest;
                               [RequestRoute("app", "accounts", "*", "queue")]
                               [Discriminator("app.accounts.queue")]
-                              public sealed record QueueAccount(int Amount) : IRequest, IQueuable;
+                              [RequestTransport("queue")]
+                              public sealed record QueueAccount(int Amount) : IRequest;
                               [RequestRoute("app", "accounts", "*", "notice")]
                               [Discriminator("app.accounts.notice")]
                               public sealed record NoticeAccount(int Amount) : IRequest, INotifiable;

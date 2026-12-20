@@ -3,4 +3,5 @@ namespace Cntryl.Portia.Consumer;
 [RequestRoute("consumer", "business", "*", "deposit")]
 [Discriminator("consumer.business.deposit-account")]
 [RequestTransport("callable")]
-public sealed record DepositAccount(Uuid Id, int Amount) : IRequest, IQueuable;
+[RequestTransport("queue")]
+public sealed record DepositAccount(Uuid Id, int Amount) : IRequest;

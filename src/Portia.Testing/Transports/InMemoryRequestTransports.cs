@@ -32,9 +32,11 @@ public sealed class InMemoryRequestTransports(
         TRequest request,
         RequestQueueOptions? options = null,
         CancellationToken ct = default
-    ) where TRequest : IRequest, IQueuable
+    ) where TRequest : IRequest
     {
+        ArgumentNullException.ThrowIfNull(request);
         options?.Validate();
+        _ = _catalog.Require(request.GetType(), RequestTransportId.Queue);
         var delivery = options is { Delay: not null } or { TtlHours: not null }
             ? new RequestQueueOptions(options.Delay, options.TtlHours)
             : null;
@@ -177,7 +179,7 @@ public sealed class InMemoryRequestTransports(
         ArgumentNullException.ThrowIfNull(options);
         var route = Route(request, options.RouteValues, "schedule");
         var spec = options.Spec;
-        spec.ValidateQueueHandoff(request);
+        spec.ValidateQueueHandoff();
 
         if (spec.EnqueueOnFiring)
             RequestScheduleSpec.RequireHandoffTransports(request, _catalog.Get(request.GetType()));

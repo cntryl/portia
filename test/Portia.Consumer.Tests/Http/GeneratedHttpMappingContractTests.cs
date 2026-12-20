@@ -82,15 +82,17 @@ public sealed class GeneratedHttpMappingContractTests
         Assert.Equal(400, status);
     }
 
-    [Fact]
-    public void ShouldReportActionableDiagnosticGivenResultBearingQueueHttpMapping()
+    [Theory]
+    [InlineData("[RequestTransport(\"queue\")] public sealed record Binding(int Value) : IRequest<string>;")]
+    [InlineData("[RequestTransport(\"queue\")] public interface IAppQueue; public sealed record Binding(int Value) : IRequest<string>, IAppQueue;")]
+    public void ShouldReportActionableDiagnosticGivenResultBearingQueueHttpMapping(string request)
     {
         // Arrange
-        const string source = """
+        var source = $$"""
                               using Cntryl.Portia;
                               using Cntryl.Portia.Testing;
                               using Microsoft.AspNetCore.Routing;
-                              public sealed record Binding(int Value) : IRequest<string>, IQueuable;
+                              {{request}}
                               public static class Scenario
                               {
                                   public static void Map(IEndpointRouteBuilder app) => app.MapPortiaPost<Binding, string>("/binding");

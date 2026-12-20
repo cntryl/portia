@@ -788,7 +788,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         await DrainQueueAsync(workerClient.Queue, route);
         using var activityListener = ListenToRequests(out var activities);
         using var meterListener = ListenToDeliveries(out var deliveries);
-        var serializer = TestJson.Serializer(typeof(UniversalAction));
+        var serializer = TestJson.Serializer(RequestTransportId.Queue, typeof(UniversalAction));
         var handler = new UniversalActionHandler();
         using var busHost = TestRequestBus.Create(universalActionHandler: handler);
         var consumer = new FitzRequestQueueConsumer(workerClient.Queue, serializer, route,

@@ -158,7 +158,8 @@ registration alive while serving the route.
 
 ## Declare queue exposure
 
-Use `AddQueueRoute<TRequest>()` in the Fitz worker composition and select an actor policy for the
+Declare `[RequestTransport("queue")]` on the request contract. Use `AddQueueRoute<TRequest>()`
+in the Fitz worker composition and select an actor policy for the
 request. The worker uses the request's declared route, generated contract, and configured
 serializer. A registered handler becomes callable from that queue only after the worker host
 selects it. Workers check the selected contract against each delivery's concrete route. A delivery
@@ -223,7 +224,7 @@ for other firings. Schedule metric labels omit raw routes and tenant IDs.
 ### Hand off single schedule firings to a queue
 
 Set `EnqueueOnFiring` on a schedule using `RequestScheduleDeliveryMode.One`, the default. The
-request must implement both `ISchedulable` and `IQueuable`. Register both transports in the request
+request must declare both schedule and queue delivery. Register both transports in the request
 catalog and the application's `IScheduledRequestQueueHandoff` on the schedule worker. Fitz and the
 in-memory scheduler check both capabilities before replacing an existing definition. Worker startup
 checks every declared handoff before saving any schedule.

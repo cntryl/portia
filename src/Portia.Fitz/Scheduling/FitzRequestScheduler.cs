@@ -53,7 +53,7 @@ public sealed class FitzRequestScheduler(
         ArgumentNullException.ThrowIfNull(options);
         var route = FitzRouting.ResolveScheduleRoute(_catalog, request, options.RouteValues);
         var spec = options.Spec;
-        spec.ValidateQueueHandoff(request);
+        spec.ValidateQueueHandoff();
         var registration = _catalog.Get(request.GetType());
 
         if (spec.EnqueueOnFiring)

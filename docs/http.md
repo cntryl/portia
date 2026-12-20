@@ -396,7 +396,7 @@ app.MapPortiaPost<SignIn, SessionToken>("/sign-in", endpoint => endpoint
 
 The request still dispatches through `IRequestBus`, so authorization, pipeline behaviors, and
 telemetry are unchanged; `OnResult` also sees failures. Because the hook shapes the response to the
-completed operation, an `IQueuable` endpoint with `OnResult` always runs synchronously: it does not
+completed operation, a queue-capable endpoint with `OnResult` always runs synchronously: it does not
 honor `Prefer: respond-async` or advertise a 202 in OpenAPI.
 Problem responses contain RFC 9457 `type`, `title`, `status`, `detail`, and `instance` members.
 Expected request failures also include a Boolean `transient` extension and matching
@@ -418,7 +418,7 @@ Route/query scalars use invariant parsing. Mapping routes must be compile-time
 constants; unsupported binding shapes produce `PORTIA016` diagnostics. Requests
 remain independent of ASP.NET attributes.
 
-For a no-result `IQueuable` request, the exact `Prefer: respond-async` token selects queue
+For a no-result request with `[RequestTransport("queue")]`, the exact `Prefer: respond-async` token selects queue
 publishing and returns 202 with `Preference-Applied: respond-async` and a JSON request-ID
 receipt. The request's declared authorization runs before it is accepted, so a caller who would
 receive 403 synchronously receives 403 here too and nothing reaches the queue. The worker

@@ -90,7 +90,7 @@ public sealed class GeneratorCacheModelTests
     {
         // Arrange
         var declarations = Enumerable.Range(0, 1000).Select(index =>
-                $"[RequestRoute(\"*\", \"orders\", \"order\", \"create{index}\")] [Discriminator(\"orders.create{index}\")] public sealed record Create{index} : IRequest, IQueuable;")
+                $"[RequestRoute(\"*\", \"orders\", \"order\", \"create{index}\")] [Discriminator(\"orders.create{index}\")] [RequestTransport(\"queue\")] public sealed record Create{index} : IRequest;")
             .ToArray();
 
         // Act
@@ -238,7 +238,8 @@ public sealed class GeneratorCacheModelTests
                                using Cntryl.Portia;
                                [RequestRoute("*", "orders", "order", "create")]
                                [Discriminator("orders.create")]
-                               public sealed record CreateOrder : IRequest, IQueuable;
+                               [RequestTransport("queue")]
+                               public sealed record CreateOrder : IRequest;
                                """;
         const string registration = """
                                     using Cntryl.Portia;

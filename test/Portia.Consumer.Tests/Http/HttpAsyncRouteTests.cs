@@ -37,7 +37,8 @@ public sealed class HttpAsyncRouteTests
 
             [RequestRoute("{{declaredRealm}}", "orders", "{{declaredResource}}", "create")]
             [Discriminator("orders.create")]
-            public sealed record Queued(TenantId Tenant, string Order, int Amount) : IRequest, IQueuable{{tenantContract}};
+            [RequestTransport("queue")]
+            public sealed record Queued(TenantId Tenant, string Order, int Amount) : IRequest{{tenantContract}};
 
             public sealed class Handler : IRequestHandler<Queued>
             {
@@ -51,7 +52,7 @@ public sealed class HttpAsyncRouteTests
                 public int? Amount;
 
                 public ValueTask EnqueueAsync<TRequest>(TRequest request, RequestQueueOptions? options = null, CancellationToken ct = default)
-                    where TRequest : IRequest, IQueuable
+                    where TRequest : IRequest
                 {
                     Options = options;
                     Amount = ((Queued)(object)request).Amount;

@@ -17,7 +17,8 @@ public sealed class GeneratorShapeTests
                        using Microsoft.Extensions.DependencyInjection;
                        [RequestRoute("app", "jobs", "requests", "run")]
                        [Discriminator("test.queued_options")]
-                       public sealed record Queued : IRequest, IQueuable;
+                       [RequestTransport("queue")]
+                       public sealed record Queued : IRequest;
                        public static class Scenario
                        {
                            public static void Run(IServiceCollection services, IRequestQueuePublisher publisher,

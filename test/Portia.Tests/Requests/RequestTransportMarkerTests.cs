@@ -206,7 +206,7 @@ public sealed class RequestTransportMarkerTests
             RequestQueueOptions? options = null,
             CancellationToken ct = default
         )
-            where TRequest : IRequest, IQueuable
+            where TRequest : IRequest
         {
             LastMetadata = options?.Metadata ?? RequestMetadata.FromRequest(request);
             return ValueTask.CompletedTask;

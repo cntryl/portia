@@ -9,7 +9,8 @@ public sealed record IdentifiedQuery(Uuid CommandId) : IRequest<Uuid>, IIdentifi
 [Discriminator("test.identity.command", 1)]
 [RequestRoute("test", "identity", "command", "apply")]
 [RequestTransport("callable")]
-public sealed record IdentifiedCommand(Uuid CommandId) : IRequest, IIdentifiedRequest, IQueuable,
+[RequestTransport("queue")]
+public sealed record IdentifiedCommand(Uuid CommandId) : IRequest, IIdentifiedRequest,
     ISchedulable, INotifiable
 {
     Uuid IIdentifiedRequest.RequestId => CommandId;

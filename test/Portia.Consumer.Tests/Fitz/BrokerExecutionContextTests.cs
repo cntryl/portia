@@ -96,7 +96,8 @@ public sealed class BrokerExecutionContextTests
     [RequestRoute("context", "work", "*", "execute")]
     [Discriminator("consumer.context.command")]
     [RequestTransport("callable")]
-    public sealed record Command(int Amount) : IRequest, IQueuable, INotifiable, ISchedulable;
+    [RequestTransport("queue")]
+    public sealed record Command(int Amount) : IRequest, INotifiable, ISchedulable;
 
     public sealed class Handler : IRequestHandler<Command>
     {

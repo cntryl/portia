@@ -52,7 +52,7 @@ public static class RequestSenderContextExtensions
         IExecutionContext parent,
         RequestQueueOptions? options = null,
         CancellationToken ct = default
-    ) where TRequest : IRequest, IQueuable
+    ) where TRequest : IRequest
     {
         if (options?.Metadata is not null)
             throw new ArgumentException("Use EnqueueAsync when supplying explicit request metadata.", nameof(options));

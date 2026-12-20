@@ -41,8 +41,9 @@ sealed record HttpTenantScopedList(TenantId Tenant) : IStreamRequest<string>, IR
 [RequestRoute("*", "http-binding-tests", "tenant-scoped", "run")]
 [Discriminator("test.http.tenant-scoped.run")]
 [RequestTransport("callable")]
+[RequestTransport("queue")]
 sealed record HttpTenantScopedCommand(TenantId Tenant, string Name)
-    : IRequest, IQueuable, IHttpTenantScoped;
+    : IRequest, IHttpTenantScoped;
 
 sealed class HttpTenantScopedGetHandler : IRequestHandler<HttpTenantScopedGet, string>
 {

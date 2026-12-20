@@ -21,7 +21,7 @@ public static partial class PortiaHttpBinding
         RequestDispatchContext context,
         Func<HttpContext, RequestRouteValues>? resolveWildcardValues,
         CancellationToken ct
-    ) where TRequest : IRequest, IQueuable
+    ) where TRequest : IRequest
     {
         var credential = RequestDispatchContext.GetTransportCredential(context)
                          ?? throw new BadHttpRequestException(
