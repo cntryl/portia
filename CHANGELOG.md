@@ -16,6 +16,9 @@ alerts are as breaking to change as an API.
 - Fitz filters known unrelated event versions for generated reactors and projectors on supported
   streams. Processors commit evidence for skipped progress alongside the existing cursor encoding.
   Older and untagged events remain readable. [Filtered processor reads](docs/fitz.md#filtered-processor-reads)
+- Compose Portia's OpenAPI operation, schema, and security metadata in named ASP.NET Core
+  documents. Declare names for Portia's cached JSON and YAML routes and export each document
+  by name. [Named OpenAPI documents](docs/http.md#split-an-api-into-named-documents)
 
 ## 0.24.10
 
