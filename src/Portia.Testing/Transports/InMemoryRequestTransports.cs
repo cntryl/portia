@@ -166,10 +166,7 @@ public sealed class InMemoryRequestTransports(
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(options);
         var spec = options.Spec;
-        spec.ValidateQueueHandoff();
-
-        if (spec.EnqueueOnFiring)
-            RequestScheduleSpec.RequireHandoffTransports(request, _catalog.Get(request.GetType()));
+        RequestScheduleSpec.RequireHandoffTransports(request, _catalog.Get(request.GetType()));
 
         var route = Route(request, options.RouteValues, "schedule");
         var metadata = options.ResolveMetadata(request, route, stable);

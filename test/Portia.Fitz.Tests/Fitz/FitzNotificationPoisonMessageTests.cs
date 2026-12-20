@@ -24,14 +24,14 @@ public sealed class FitzNotificationPoisonMessageTests
         var serializer = TestJson.Serializer(typeof(UniversalAction));
 
         // Act
-        var consumer = new FitzScheduledRequestConsumer(
+        var delivered = await DeliverAsync(
             new ScriptedScheduleClient([ScheduleEnvelope(serializer)]), serializer,
             "schedule://test/shared/action/run",
             TestJson.Catalog(RequestTransportId.Callable, typeof(UniversalAction)),
             new AllowScheduledRequestActorValidator());
 
         // Assert
-        Assert.Empty(await ReadAllAsync(consumer));
+        Assert.Empty(delivered);
     }
 
     /// <summary>
@@ -47,13 +47,13 @@ public sealed class FitzNotificationPoisonMessageTests
         using var meter = ListenToLost(out var lost);
 
         // Act
-        var consumer = new FitzScheduledRequestConsumer(
+        var delivered = await DeliverAsync(
             new ScriptedScheduleClient([ScheduleEnvelope(serializer)]), serializer,
             "schedule://test/billing/invoices/generate",
-            TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)), validator);
+            ScheduleCatalog(), validator);
 
         // Assert
-        Assert.Empty(await ReadAllAsync(consumer));
+        Assert.Empty(delivered);
         Assert.Equal(0, validator.Calls);
         Assert.Equal(["schedule"], lost);
     }
@@ -71,12 +71,12 @@ public sealed class FitzNotificationPoisonMessageTests
         using var meter = ListenToLost(out var lost);
 
         // Act
-        var consumer = new FitzScheduledRequestConsumer(
+        var delivered = await DeliverAsync(
             new ScriptedScheduleClient([ScheduleEnvelope(serializer)]), serializer,
             "schedule://t1/billing/action/run", WildcardRealmCatalog(), validator);
 
         // Assert
-        Assert.Empty(await ReadAllAsync(consumer));
+        Assert.Empty(delivered);
         Assert.Equal(0, validator.Calls);
         Assert.Equal(["schedule"], lost);
     }
@@ -91,13 +91,13 @@ public sealed class FitzNotificationPoisonMessageTests
         using var meter = ListenToLost(out var lost);
 
         // Act
-        var consumer = new FitzScheduledRequestConsumer(
+        var delivered = await DeliverAsync(
             new ScriptedScheduleClient([ScheduleEnvelope(serializer)]), serializer,
             "schedule://test/Shared/action/run",
-            TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)), validator);
+            ScheduleCatalog(), validator);
 
         // Assert
-        Assert.Empty(await ReadAllAsync(consumer));
+        Assert.Empty(delivered);
         Assert.Equal(0, validator.Calls);
         Assert.Equal(["schedule"], lost);
     }
@@ -111,14 +111,14 @@ public sealed class FitzNotificationPoisonMessageTests
         var logger = new CapturingLogger<FitzScheduledRequestConsumer>();
 
         // Act
-        var consumer = new FitzScheduledRequestConsumer(
+        var delivered = await DeliverAsync(
             new ScriptedScheduleClient([ScheduleEnvelope(serializer)]), serializer,
             "schedule://test/billing/invoices/generate",
-            TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
+            ScheduleCatalog(),
             new AllowScheduledRequestActorValidator(), logger);
 
         // Assert
-        Assert.Empty(await ReadAllAsync(consumer));
+        Assert.Empty(delivered);
         Assert.Equal([(1002, LogLevel.Error), (1004, LogLevel.Warning)], logger.Events);
     }
 
@@ -132,14 +132,12 @@ public sealed class FitzNotificationPoisonMessageTests
         // Arrange
         var serializer = TestJson.Serializer(typeof(UniversalAction));
         var logger = new CapturingLogger<FitzScheduledRequestConsumer>();
-        var consumer = new FitzScheduledRequestConsumer(
+        // Act
+        var delivered = await DeliverAsync(
             new ScriptedScheduleClient([Encoding.UTF8.GetBytes("{}"), ScheduleEnvelope(serializer)]),
             serializer, "schedule://test/shared/action/run",
-            TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
+            ScheduleCatalog(),
             new AllowScheduledRequestActorValidator(), logger);
-
-        // Act
-        var delivered = await ReadAllAsync(consumer);
 
         // Assert
         _ = Assert.Single(delivered);
@@ -155,13 +153,11 @@ public sealed class FitzNotificationPoisonMessageTests
         var serializer = TestJson.Serializer(typeof(UniversalAction));
         var validator = new CountingScheduledValidator();
         using var meter = ListenToLost(out var lost);
-        var consumer = new FitzScheduledRequestConsumer(new ScriptedScheduleClient([
+        // Act
+        var delivered = await DeliverAsync(new ScriptedScheduleClient([
                 ScheduleEnvelope(UnsupportedEnvelope(serializer)), ScheduleEnvelope(serializer)
             ]), serializer, "schedule://test/shared/action/run",
-            TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)), validator);
-
-        // Act
-        var delivered = await ReadAllAsync(consumer);
+            ScheduleCatalog(), validator);
 
         // Assert
         _ = Assert.Single(delivered);
@@ -169,18 +165,29 @@ public sealed class FitzNotificationPoisonMessageTests
         Assert.Equal(["schedule"], lost);
     }
 
-    static async Task<List<RequestNotification>> ReadAllAsync(FitzScheduledRequestConsumer consumer)
+    static async Task<IReadOnlyList<ScheduledRequestQueueDelivery>> DeliverAsync(
+        ScriptedScheduleClient source,
+        JsonRequestSerializer serializer,
+        string route,
+        RequestTransportCatalog catalog,
+        IScheduledRequestActorValidator validator,
+        ILogger<FitzScheduledRequestConsumer>? logger = null
+    )
     {
-        var delivered = new List<RequestNotification>();
-
-        await foreach (var notification in consumer.ReadAsync())
-            delivered.Add(notification);
-
-        return delivered;
+        var handoff = new RecordingScheduledHandoff();
+        await using var provider = RecordingScheduledHandoff.CreateProvider(validator, handoff);
+        var consumer = new FitzScheduledRequestConsumer(source, serializer, route, catalog,
+            provider.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, logger);
+        await consumer.RunAsync(TestContext.Current.CancellationToken);
+        return handoff.Deliveries;
     }
 
+    static RequestTransportCatalog ScheduleCatalog() =>
+        new([new RequestTransportRegistration(typeof(UniversalAction), [RequestTransportId.Schedule, RequestTransportId.Queue],
+            new RequestRouteAttribute("test", "shared", "action", "run"), new DiscriminatorAttribute("test.shared.universal-action"))]);
+
     static RequestTransportCatalog WildcardRealmCatalog() => new([
-        new RequestTransportRegistration(typeof(UniversalAction), [RequestTransportId.Schedule],
+        new RequestTransportRegistration(typeof(UniversalAction), [RequestTransportId.Schedule, RequestTransportId.Queue],
             new RequestRouteAttribute("*", "shared", "action", "run"),
             new DiscriminatorAttribute("test.shared.universal-action"))
     ]);
@@ -193,7 +200,10 @@ public sealed class FitzNotificationPoisonMessageTests
 
     static ReadOnlyMemory<byte> ScheduleEnvelope(ReadOnlyMemory<byte> envelope) =>
         JsonSerializer.SerializeToUtf8Bytes(
-            new FitzScheduledRequestEnvelope(1, "portia:system", "Portia", envelope.ToArray()),
+            new FitzScheduledRequestEnvelope(FitzScheduledRequestEnvelope.QueueVersion, "portia:system", "Portia", envelope.ToArray())
+            {
+                QueueDeliveryMode = FitzScheduledRequestEnvelope.SingleRecipient
+            },
             FitzJsonContext.Default.FitzScheduledRequestEnvelope);
 
     static ReadOnlyMemory<byte> UnsupportedEnvelope(JsonRequestSerializer serializer)

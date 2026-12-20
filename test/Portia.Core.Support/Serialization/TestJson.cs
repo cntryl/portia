@@ -44,13 +44,19 @@ public static class TestJson
     public static JsonRequestSerializer Serializer(params Type[] types) => Serializer(RequestTransportId.Callable, types);
 
     public static JsonRequestSerializer Serializer(RequestTransportId transport, params Type[] types) =>
-        new(Registrations(transport, types), Options());
+        new(Registrations([transport], types), Options());
 
     public static RequestTransportCatalog Catalog(RequestTransportId transport, params Type[] types) =>
-        new(Registrations(transport, types));
+        new(Registrations([transport], types));
 
-    static IEnumerable<RequestTransportRegistration> Registrations(RequestTransportId transport, IEnumerable<Type> types) =>
-        types.Select((type, index) => new RequestTransportRegistration(type, [transport], Route(type, index),
+    public static JsonRequestSerializer ScheduleSerializer(params Type[] types) =>
+        new(Registrations([RequestTransportId.Schedule, RequestTransportId.Queue], types), Options());
+
+    public static RequestTransportCatalog ScheduleCatalog(params Type[] types) =>
+        new(Registrations([RequestTransportId.Schedule, RequestTransportId.Queue], types));
+
+    static IEnumerable<RequestTransportRegistration> Registrations(IReadOnlyList<RequestTransportId> transports, IEnumerable<Type> types) =>
+        types.Select((type, index) => new RequestTransportRegistration(type, transports, Route(type, index),
             new DiscriminatorAttribute(Name(type))));
 
     static RequestRouteAttribute Route(Type type, int index) => type == typeof(UniversalAction)

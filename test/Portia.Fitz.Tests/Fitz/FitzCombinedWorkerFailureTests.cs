@@ -28,6 +28,7 @@ public sealed class FitzCombinedWorkerFailureTests(FitzBrokerFixture broker)
         _ = services.AddSingleton<IRequestActorValidator>(new TestRequestActorValidator());
         _ = services.AddSingleton<IRequestDeserializer>(serializer);
         _ = services.AddSingleton<IScheduledRequestActorValidator, AllowScheduledRequestActorValidator>();
+        _ = services.AddSingleton<IScheduledRequestQueueHandoff, RecordingScheduledHandoff>();
         _ = services.AddSingleton<IQueuedRequestTerminalHandler>(observer);
         // Supply exact test descriptors without adding compilation-wide inferred outbound routes.
         var application = new PortiaBuilder(services);
