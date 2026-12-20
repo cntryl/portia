@@ -1,4 +1,3 @@
-using System.Data.Common;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -29,8 +28,8 @@ public static partial class PortiaHttpBinding
     /// <param name="context">The current HTTP request.</param>
     /// <param name="exception">The unexpected failure, recorded through Portia's telemetry contract.</param>
     /// <returns>
-    ///     A retryable 503 problem for a transient database fault, or a 500 problem that identifies
-    ///     an unconfirmed event-stream commit when applicable.
+    ///     A retryable 503 problem for a classified unavailable dependency, or a 500 problem that
+    ///     identifies an unconfirmed event-stream commit when applicable.
     /// </returns>
     public static IResult Unexpected(HttpContext context, Exception exception)
     {
@@ -41,8 +40,8 @@ public static partial class PortiaHttpBinding
             EventStreamCommitUnknownException => new ProblemResult(StatusCodes.Status500InternalServerError,
                 "The commit outcome is unknown. Reconcile the original operation before retrying.",
                 "urn:portia:problem:commit-outcome-unknown"),
-            DbException { IsTransient: true } =>
-                Result.Failure(RequestError.Unavailable("A database dependency is temporarily unavailable.")).ToHttpResult(),
+            _ when RequestBus.DependencyUnavailableError(exception) is { } unavailable =>
+                Result.Failure(unavailable).ToHttpResult(),
             _ => Problem(StatusCodes.Status500InternalServerError, "An unexpected error occurred.")
         };
     }

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Runtime.CompilerServices;
@@ -357,6 +358,51 @@ public sealed class TelemetryCompletionTests
         }
     }
 
+    /// <summary>A mapped database fault retains its exception event and completes the request as unavailable.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldRecordUnavailableWithProviderExceptionGivenTransientDatabaseFault(bool returnsValue)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var measurements = new OutcomeMeasurements();
+        using var listener = ListenToActivities(out var stopped);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var exception = new TransientDatabaseFault();
+        using var services = new ServiceCollection()
+            .AddSingleton(new DispatchFailure(cancellation, false, false, "unary", exception))
+            .AddSingleton<FailureCommandHandler>()
+            .AddSingleton<FailureQueryHandler>()
+            .BuildServiceProvider();
+        var bus = new RequestBus(services, new RequestRegistry(
+            [
+                new RequestRegistration<FailureCommand, FailureCommandHandler>(),
+                new RequestRegistration<FailureQuery, FailureQueryHandler, int>()
+            ], [], [], []));
+        var context = bus.CreateContext(RequestActor.System);
+
+        // Act
+        var error = returnsValue
+            ? (await bus.DispatchAsync(new FailureQuery(), context, ct)).Error
+            : (await bus.DispatchAsync(new FailureCommand(), context, ct)).Error;
+
+        // Assert
+        Assert.Equal(RequestErrorKind.Unavailable, error?.Kind);
+        Assert.True(error?.IsTransient);
+        Assert.Equal("unavailable", measurements.SingleOutcome("portia.request.duration"));
+        var activity = Assert.Single(stopped, item => item.OperationName == PortiaTelemetry.ExecuteActivityName);
+        Assert.Equal("unavailable", activity.GetTagItem("portia.outcome"));
+        Assert.Equal(ActivityStatusCode.Error, activity.Status);
+        var recorded = Assert.Single(activity.Events, item => item.Name == "exception");
+        Assert.Contains(recorded.Tags, tag => tag.Key == "exception.message" && Equals(tag.Value, exception.Message));
+    }
+
+    sealed class TransientDatabaseFault() : DbException("Private provider detail")
+    {
+        public override bool IsTransient => true;
+    }
+
     internal sealed record FailureCommand : IRequest;
 
     internal sealed record FailureQuery : IRequest<int>;
@@ -367,13 +413,14 @@ public sealed class TelemetryCompletionTests
         CancellationTokenSource source,
         bool cancel,
         bool cancellationException,
-        string shape)
+        string shape,
+        Exception? exception = null)
     {
         public string Shape { get; } = shape;
 
-        public Exception Exception { get; } = cancellationException
+        public Exception Exception { get; } = exception ?? (cancellationException
             ? new OperationCanceledException("unrelated or requested cancellation")
-            : new IOException("sensitive fault detail");
+            : new IOException("sensitive fault detail"));
 
         public Exception Fail()
         {
