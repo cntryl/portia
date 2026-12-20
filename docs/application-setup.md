@@ -33,7 +33,7 @@ portia.AddWorkers(); // In the worker entry point.
 ```
 
 `AddFitz()` supplies one event store through `IEventStore`, `IDomainEventReader`,
-and `IDomainEventWriter`, plus processor status, outbound queue, and scheduling clients.
+and `IDomainEventWriter`, plus outbound RPC, queue, and scheduling clients.
 Portia's JSON event serializer is also available without Fitz.
 By default, `AddFitz()` declares listeners for every transport exposed by selected handlers;
 it does not start them in the API host. Multiple distinct queue routes create independent consumers.
@@ -167,7 +167,7 @@ app.Run();
 
 HTTP endpoints remain explicit and support the existing ASP.NET conventions. The API
 can execute a command directly or publish work. Merely sharing the application
-setup starts no queue, projector, or reactor worker. Configure HTTP authentication
+setup starts no queue, RPC, projector, or reactor worker. Configure HTTP authentication
 and authorization using the application's normal ASP.NET setup.
 
 For a create endpoint, opt into `Location` with a URI template and return a
@@ -224,7 +224,7 @@ on every request until it is resolved.
 Compose the API, MCP, and worker normally. Hosts can launch before Fitz or Cassie. HTTP listeners
 bind first so the load balancer can reach the probes while Portia waits. An otherwise-authorized
 request to a Portia API or MCP HTTP endpoint receives `503` before dispatch or session creation.
-Workers wait before ensuring schedules, acquiring leases, or starting workloads.
+Workers wait before registering RPC, ensuring schedules, acquiring leases, or starting workloads.
 MCP stdio waits before accepting protocol input and writes startup diagnostics to stderr.
 
 ```csharp
@@ -405,7 +405,7 @@ release, takeover follows the provider's normal lease expiry. A canceled wait le
 in progress. Calling again joins the same drain.
 
 The API deployment can scale with HTTP demand, while worker replicas compete for
-queue work and run processors. Infrastructure autoscaling configuration remains deployment-owned.
+queue work and serve RPC. Infrastructure autoscaling configuration remains deployment-owned.
 A scheduled firing uses one authorized queue handoff. Non-transient scheduled identity rejection drops the firing. A thrown validator
 failure or transient `RequestError` retries the live firing until validation succeeds or the host
 stops, with delay doubling from one second to a 30-second cap. Retries wait off the route's read loop, so later

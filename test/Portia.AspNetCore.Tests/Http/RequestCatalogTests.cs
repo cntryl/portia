@@ -64,7 +64,7 @@ public sealed class RequestCatalogTests
         var apiRead = Entry(apiCatalog, typeof(CatalogRead));
         Assert.Equal("test.catalog.read", apiRead["discriminator"]!.GetValue<string>());
         Assert.Equal(2, apiRead["schemaVersion"]!.GetValue<int>());
-        Assert.Null(apiRead["callable"]);
+        Assert.True(apiRead["callable"]!.GetValue<bool>());
         Assert.True(apiRead["handled"]!.GetValue<bool>());
         Assert.True(apiRead["readOnly"]!.GetValue<bool>());
         Assert.Equal(["/v1/other-records", "/v1/records"],
@@ -75,7 +75,7 @@ public sealed class RequestCatalogTests
         Assert.Empty(workerRead["http"]!.AsArray());
         var local = Entry(workerCatalog, typeof(CatalogLocal));
         Assert.True(local["handled"]!.GetValue<bool>());
-        Assert.Null(local["callable"]);
+        Assert.False(local["callable"]!.GetValue<bool>());
         Assert.Null(local["discriminator"]);
         Assert.Equal(workerCatalog.ToJsonString(), reverseWorker.CreatePortiaRequestCatalog().ToJsonString());
     }

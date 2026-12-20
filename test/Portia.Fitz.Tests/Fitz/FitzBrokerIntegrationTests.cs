@@ -827,7 +827,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         ReadOnlyMemory<byte> receivedRequest = default;
 
         // Act
-        await using (var registration = await server.RegisterAsync<RpcGetValue, int>(ct))
+        await using (var registration = await server.RegisterRequestsAsync([typeof(RpcGetValue)], ct))
         {
             await foreach (var reply in callerClient.Rpc.CallStreamingAsync(route, oldRequest, ct).WithCancellation(ct))
                 receivedReplies.Add(reply);

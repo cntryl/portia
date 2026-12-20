@@ -13,6 +13,8 @@ Cntryl.Portia.FitzKvProjectionStore
 Cntryl.Portia.FitzKvProjectionStore.BeginAsync(Cntryl.Portia.ProjectionBatchContext! context, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.IProjectionBatch!>
 Cntryl.Portia.FitzKvProjectionStore.BeginReadAsync(string! realm, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Fitz.IKvTransaction!>
 Cntryl.Portia.FitzKvProjectionStore.LoadCheckpointAsync(Cntryl.Portia.CheckpointIdentity! identity, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ProjectionCheckpoint>
+Cntryl.Portia.FitzRemoteRequestSender
+Cntryl.Portia.FitzRemoteRequestSender.FitzRemoteRequestSender(Cntryl.Fitz.IRpcClient! rpc, Cntryl.Portia.IRequestSerializer! requestSerializer, Cntryl.Portia.IRequestOutcomeDeserializer! outcomeDeserializer, Cntryl.Portia.RequestTransportCatalog? catalog = null) -> void
 Cntryl.Portia.FitzRequestQueueConsumer
 Cntryl.Portia.FitzRequestQueueConsumer.FitzRequestQueueConsumer(Cntryl.Fitz.IQueueClient! queue, Cntryl.Portia.IRequestDeserializer! serializer, string! route, Cntryl.Portia.RequestTransportCatalog! catalog, ulong visibilityTimeoutSeconds = 30, System.TimeSpan? waitDuration = null, System.TimeProvider? timeProvider = null, Microsoft.Extensions.Logging.ILogger<Cntryl.Portia.FitzRequestQueueConsumer!>? logger = null) -> void
 Cntryl.Portia.FitzRequestQueueConsumer.ReadAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<Cntryl.Portia.IQueuedRequest!>!
@@ -21,6 +23,10 @@ Cntryl.Portia.FitzRequestQueuePublisher.FitzRequestQueuePublisher(Cntryl.Fitz.IQ
 Cntryl.Portia.FitzRequestScheduler
 Cntryl.Portia.FitzRequestScheduler.CancelAsync(string! scheduleId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.FitzRequestScheduler.FitzRequestScheduler(Cntryl.Fitz.IScheduleClient! schedule, Cntryl.Portia.IRequestSerializer! serializer, Cntryl.Portia.RequestTransportCatalog? catalog = null) -> void
+Cntryl.Portia.FitzRpcRequestServer
+Cntryl.Portia.FitzRpcRequestServer.FitzRpcRequestServer(Cntryl.Fitz.IRpcClient! rpc, Microsoft.Extensions.DependencyInjection.IServiceScopeFactory! scopeFactory, Cntryl.Portia.RequestTransportCatalog? catalog = null) -> void
+Cntryl.Portia.FitzRpcRequestServer.RegisterAsync<TRequest, TOut>(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Fitz.RpcWorkerRegistration!>
+Cntryl.Portia.FitzRpcRequestServer.RegisterAsync<TRequest>(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Fitz.RpcWorkerRegistration!>
 Cntryl.Portia.FleetPartitionTerminationTimeoutException
 Cntryl.Portia.FleetPartitionTerminationTimeoutException.FleetPartitionTerminationTimeoutException(System.Collections.Generic.IReadOnlyCollection<string!>! partitions, System.TimeSpan timeout) -> void
 Cntryl.Portia.FleetPartitionTerminationTimeoutException.Partitions.get -> System.Collections.Generic.IReadOnlyList<string!>!
@@ -114,6 +120,8 @@ Cntryl.Portia.FleetRunOptions.MaxVoluntaryReleasesPerReconciliation.get -> int
 Cntryl.Portia.FleetRunOptions.MaxVoluntaryReleasesPerReconciliation.init -> void
 Cntryl.Portia.PortiaFitzBuilder.UseScheduleQueueDependency(string! dependency) -> Cntryl.Portia.PortiaFitzBuilder!
 Cntryl.Portia.FitzRequestQueuePublisher.EnqueueAsync<TRequest>(TRequest request, Cntryl.Portia.RequestQueueOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.FitzRemoteRequestSender.SendAsync<TRequest>(TRequest request, Cntryl.Portia.RemoteRequestOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RemoteRequestOutcome!>
+Cntryl.Portia.FitzRemoteRequestSender.SendForResultAsync<TRequest, TOut>(TRequest request, Cntryl.Portia.RemoteRequestOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RemoteRequestOutcome<TOut>!>
 Cntryl.Portia.FitzPortiaBuilderExtensions
 static Cntryl.Portia.FitzPortiaBuilderExtensions.AddFitz(this Cntryl.Portia.PortiaBuilder! application, Cntryl.Fitz.ClientConfig! configuration) -> Cntryl.Portia.PortiaBuilder!
 static Cntryl.Portia.FitzPortiaBuilderExtensions.AddFitz(this Cntryl.Portia.PortiaBuilder! application, Cntryl.Fitz.ClientConfig! configuration, System.Action<Cntryl.Portia.PortiaFitzBuilder!>! configure) -> Cntryl.Portia.PortiaBuilder!
@@ -137,5 +145,7 @@ Cntryl.Portia.FitzKvProjectionStore.FitzKvProjectionStore(Cntryl.Fitz.IKvClient!
 Cntryl.Portia.FitzKvProjectionStore.ReadServingAsync<T>(Cntryl.Portia.CheckpointIdentity! identity, System.Func<Cntryl.Fitz.IKvTransaction!, Cntryl.Portia.CheckpointIdentity!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<T>>>! query, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<T>>
 Cntryl.Portia.FitzKvProjectionStore.ReadProgressAsync(Cntryl.Fitz.IKvTransaction! transaction, Cntryl.Portia.CheckpointIdentity! identity, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<(Cntryl.Portia.ProjectionCheckpoint Checkpoint, Cntryl.Portia.DomainEventPosition? Source)>
 Cntryl.Portia.PortiaFitzBuilder.AddQueueRoute<TRequest>() -> Cntryl.Portia.PortiaFitzBuilder!
+Cntryl.Portia.PortiaFitzBuilder.AddRpcRoute<TRequest>() -> Cntryl.Portia.PortiaFitzBuilder!
+Cntryl.Portia.FitzRpcRequestServer.RegisterRequestsAsync(System.Collections.Generic.IReadOnlyCollection<System.Type!>! requests, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.IAsyncDisposable!>
 Cntryl.Portia.FitzRequestScheduler.EnsureAsync<TRequest>(TRequest request, Cntryl.Portia.RequestScheduleOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string!>
 Cntryl.Portia.FitzRequestScheduler.ScheduleAsync<TRequest>(TRequest request, Cntryl.Portia.RequestScheduleOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string!>

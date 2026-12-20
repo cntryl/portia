@@ -27,7 +27,7 @@ missing required route does not match an endpoint; malformed or empty typed
 identities fail validation. No missing client value becomes an accepted
 server-generated operation identity.
 
-Direct send helpers, HTTP and MCP dispatch, outgoing queue and schedule
+Direct send helpers, HTTP and MCP dispatch, outgoing queue/RPC/schedule
 helpers and child sends preserve the typed identity. Queue acceptance returns
 that same identity, and worker redelivery creates a fresh execution while
 preserving carried logical metadata. `RequestMetadata.FromRequest(request, parent)`

@@ -18,7 +18,7 @@ static class FitzRouting
     /// <summary>
     ///     Builds a 4-segment Fitz RPC route: <c>rpc://{realm}/{area}/{resource}/{operation}</c>.
     /// </summary>
-    internal static string ResolveRpcRoute(
+    public static string ResolveRpcRoute(
         RequestTransportCatalog catalog,
         IRequestBase request,
         RequestRouteValues routeValues

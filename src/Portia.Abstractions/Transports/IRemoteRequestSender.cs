@@ -1,7 +1,7 @@
 namespace Cntryl.Portia;
 
 /// <summary>Sends a request to an out-of-process handler through the ordinary request pipeline.</summary>
-interface IRemoteRequestSender
+public interface IRemoteRequestSender
 {
     /// <summary>Sends a request without a result payload and reports its transport outcome.</summary>
     /// <typeparam name="TRequest">The concrete request type.</typeparam>

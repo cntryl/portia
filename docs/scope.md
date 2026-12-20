@@ -72,16 +72,15 @@ This page records Portia's current boundaries and its decisions for later releas
 
 ## Request transport decisions
 
-The target request transports are an authorized queue and a schedule trigger that hands off work
-to that queue. The transition uses the breaking releases tracked in #582. Existing deployments
-continue to use their configured transports until they migrate.
+Portia supports typed application RPC, authorized queues, and schedule triggers that hand work
+off to a queue. The transport changes are tracked in #582.
 
 | Transport | Target | Execution and recovery boundary |
 | --- | --- | --- |
 | Queue | Keep typed queue submission and execution. | Bind the tenant and concrete route to the request, validate the carried identity on each delivery, and authorize execution through `IRequestBus`. Acknowledge completed work under its reservation. Retries preserve the logical operation identity. Fitz can lose accepted work during a broker crash. The application owns idempotency and durable recovery. [Queue delivery](fitz.md#queue-acceptance-and-crash-recovery) |
 | Schedule | Merge request execution into the queue path for single-recipient triggers. | Validate the stored scheduled actor and fired route before one bounded queue handoff. Preserve request metadata and let the queue path validate its own credential and authorize execution. A live firing can be missed before acceptance. A successful handoff establishes queue acceptance with Fitz's existing best-effort crash contract. [Schedule handoff](fitz.md#hand-off-single-schedule-firings-to-a-queue) |
 | Request notice | Retire the generic live request transport after migration. | Current notices can fan out and dispatch through the bus, with no delivery settlement or replay. Use native notices for optional signals or explicitly addressed queues for independently handled work. Internal event wakeups continue to recover from the durable source. [Fitz notifications](design-decisions.md#fitz-notifications-are-wakeups) |
-| Application RPC | Retire the generic Fitz request/reply transport after migration. | HTTP supplies a typed request/reply path with its own authentication and the same bus authorization. A lost reply can leave an operation's outcome unknown, so a migration must preserve the original operation identity and reconciliation. [Request identities](request-identities.md) |
+| Application RPC | Keep typed Fitz request/reply. | Validate the caller and route and authorize execution through the request bus. A lost reply can leave the outcome unknown. Preserve the logical operation ID and reconcile before retrying. [RPC requests](fitz.md#send-rpc-requests) |
 
 Processor-status RPC continues under the operations port. Bind each request to its exact
 workload and tenant, authenticate the operator, and apply the configured role and scoped read
@@ -104,9 +103,8 @@ When changing routes, stop the old schedule and account for any firing already i
 before enabling the replacement. Exercise a migration where the outgoing schedule has already
 issued a firing, and reconcile it under the original logical identity.
 
-The migration work is tracked in [scheduled request execution](https://github.com/cntryl/portia/issues/604),
-[request notices](https://github.com/cntryl/portia/issues/605), and
-[application RPC](https://github.com/cntryl/portia/issues/606).
+The migration work is tracked in [scheduled request execution](https://github.com/cntryl/portia/issues/604)
+and [request notices](https://github.com/cntryl/portia/issues/605).
 
 ## Optional deployment integrations
 

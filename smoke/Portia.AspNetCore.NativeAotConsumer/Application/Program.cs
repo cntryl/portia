@@ -619,6 +619,7 @@ sealed class SmokeReadiness : IHealthCheck
 
 [Discriminator("portia.smoke.native-aot.request")]
 [RequestRoute("portia-smoke", "requests", "native-aot", "get")]
+[RequestTransport("callable")]
 sealed record SmokeRequest([System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.StringLength(64, MinimumLength = 1)] string Name) : IRequest<SmokePayload>, IReadOnlyRequest, ISmokeRequest;
 
 sealed class SmokeAccountReads : IAccountReadRepository
@@ -721,6 +722,7 @@ sealed record SmokeTextVariant(string Description) : SmokeVariant;
 
 [Discriminator("portia.smoke.native-aot.upload")]
 [RequestRoute("portia-smoke", "requests", "native-aot", "upload")]
+[RequestTransport("callable")]
 sealed record SmokeUpload(int Length) : IRequest<int>, ISmokeRequest;
 
 sealed class SmokeUploadHandler : IRequestHandler<SmokeUpload, int>
@@ -731,6 +733,7 @@ sealed class SmokeUploadHandler : IRequestHandler<SmokeUpload, int>
 
 [Discriminator("portia.smoke.native-aot.quote")]
 [RequestRoute("portia-smoke", "requests", "native-aot", "quote")]
+[RequestTransport("callable")]
 sealed record SmokeQuote(
     [property: System.ComponentModel.Description("Exact decimal string greater than 1 and at most 2.")] DecimalString Amount,
     [property: System.ComponentModel.Description("Optional exact decimal string of at most 10.")] DecimalString? Limit = null
@@ -752,6 +755,7 @@ sealed class SmokeQuoteGuard : IRequestGuard<SmokeQuote>
 
 [Discriminator("portia.smoke.native-aot.page")]
 [RequestRoute("portia-smoke", "requests", "native-aot", "page")]
+[RequestTransport("callable")]
 sealed record SmokePage(PageRequest Page) : IRequest<Page<string>>, IReadOnlyRequest;
 
 sealed class SmokePageHandler : IRequestHandler<SmokePage, Page<string>>
@@ -764,6 +768,7 @@ sealed class SmokePageHandler : IRequestHandler<SmokePage, Page<string>>
 
 [Discriminator("portia.smoke.native-aot.schedule")]
 [RequestRoute("portia-smoke", "requests", "native-aot", "schedule")]
+[RequestTransport("callable")]
 sealed record SmokeSchedule(
     [property: JsonPropertyName("plan")] string Mode,
     string? Schedule = null) :
@@ -838,6 +843,7 @@ sealed class SmokeArchiveHandler : IRequestHandler<SmokeArchive>
 
 [Discriminator("portia.smoke.native-aot.create")]
 [RequestRoute("portia-smoke", "requests", "native-aot", "create")]
+[RequestTransport("callable")]
 sealed record SmokeCreate(bool Repeated) :
     IRequest<PortiaCreateOutcome<SmokeResource>>;
 
@@ -860,6 +866,7 @@ sealed class SmokeCreateHandler : IRequestHandler<SmokeCreate, PortiaCreateOutco
 
 [Discriminator("portia.smoke.native-aot.replace")]
 [RequestRoute("portia-smoke", "requests", "native-aot", "replace")]
+[RequestTransport("callable")]
 sealed record SmokeReplace(string Resource) : IRequest<PortiaCreateOutcome<SmokeResource>>;
 
 sealed class SmokeReplaceHandler : IRequestHandler<SmokeReplace, PortiaCreateOutcome<SmokeResource>>
@@ -900,6 +907,7 @@ sealed record SmokeCatalogConfirmed : DomainEvent;
 
 [Discriminator("smoke.binding")]
 [RequestRoute("public", "smoke", "binding", "read")]
+[RequestTransport("callable")]
 sealed class SmokeBinding(int a, int b) : IRequest<string>
 {
     public int B { get; } = b;

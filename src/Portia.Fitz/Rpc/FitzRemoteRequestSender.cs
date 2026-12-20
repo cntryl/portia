@@ -19,7 +19,7 @@ namespace Cntryl.Portia;
 /// <param name="requestSerializer">Serializes outbound requests.</param>
 /// <param name="outcomeDeserializer">Deserializes inbound outcomes.</param>
 /// <param name="catalog">Provides generated request routes.</param>
-sealed class FitzRemoteRequestSender(
+public sealed class FitzRemoteRequestSender(
     IRpcClient rpc,
     IRequestSerializer requestSerializer,
     IRequestOutcomeDeserializer outcomeDeserializer,

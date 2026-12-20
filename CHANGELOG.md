@@ -6,9 +6,6 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
-- Remove application RPC route hosting from Fitz. Keep processor status on its authorized
-  operations port. [Migrate request/reply applications to HTTP](docs/fitz.md#migrate-application-rpc-to-http)
-
 - Require one authorized queue handoff for every Fitz request schedule. Replace persisted
   direct and broadcast definitions before upgrading the schedule worker.
   [Schedule migration](docs/fitz.md#replace-direct-or-broadcast-definitions)
@@ -42,7 +39,7 @@ alerts are as breaking to change as an API.
 - Replace `ICallable` on RPC contracts with `[RequestTransport("callable")]`. Keep each request's
   route and discriminator and select the receiver with `AddRpcRoute<TRequest>()`.
   The typed sender and registrar reject a missing RPC capability before contacting Fitz.
-  [Fitz RPC](docs/fitz.md#migrate-application-rpc-to-http)
+  [Fitz RPC](docs/fitz.md#send-rpc-requests)
 
 - Fitz KV supports side-by-side projector versions. It publishes the ready generation against
   its predecessor and pins reads to a compatible published generation.
@@ -82,7 +79,7 @@ alerts are as breaking to change as an API.
   identities and on-disk formats. [Projection batches](docs/projectors-and-reactors.md)
 
 - Select each inbound Fitz RPC request with `AddRpcRoute<TRequest>()` and compose its actor policy.
-  Direct batch registration requires the exact request types. [Fitz RPC](docs/fitz.md#migrate-application-rpc-to-http)
+  Direct batch registration requires the exact request types. [Fitz RPC](docs/fitz.md#declare-rpc-exposure)
 
 - Declare queue capability with `[RequestTransport("queue")]`. Select each inbound Fitz
   queue request with `AddQueueRoute<TRequest>()` and compose
