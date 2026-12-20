@@ -266,6 +266,7 @@ public sealed class PortiaFitzBuilder
     {
         _workerTransports.Clear();
         _requiredWorkerTransports.Clear();
+        _rpcRequests.Clear();
         _queueRequests.Clear();
         _workerSelectionExplicit = true;
         return this;

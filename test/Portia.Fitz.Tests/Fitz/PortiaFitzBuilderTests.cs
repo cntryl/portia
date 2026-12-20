@@ -446,6 +446,28 @@ public sealed class PortiaFitzBuilderTests
         Assert.Empty(fitz.Workers);
     }
 
+    /// <summary>Re-enabling request workers starts with a fresh selection of RPC routes.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShouldForgetSelectedRpcRoutesGivenWorkersAreDisabledAndEnabledAgain(bool selectReplacement)
+    {
+        // Arrange
+        var application = new ServiceCollection().AddPortia()
+            .AddRequestHandler<NoWorkerRegisteredPingHandler>()
+            .AddRequestHandler<RpcChangeValueHandler>();
+        var fitz = new PortiaFitzBuilder(application).AddRpcRoute<NoWorkerRegisteredPing>();
+
+        // Act
+        _ = fitz.DisableRequestWorkers();
+        _ = selectReplacement ? fitz.AddRpcRoute<RpcChangeValue>() : fitz.AddRequestWorkers();
+        var workers = fitz.Workers;
+
+        // Assert
+        Assert.Equal<Type>(selectReplacement ? [typeof(RpcChangeValue)] : [],
+            workers.OfType<FitzRpcWorkerDefinition>().SelectMany(worker => worker.RequestTypes));
+    }
+
     /// <summary>A callable handler is available locally until the deployment selects its RPC route.</summary>
     [Fact]
     public void ShouldSkipRpcWorkerGivenCallableHandlerWithoutRouteExposure()
