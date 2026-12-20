@@ -6,6 +6,10 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+- Compose Portia's OpenAPI operation, schema, and security metadata in named ASP.NET Core
+  documents. Declare names for Portia's cached JSON and YAML routes and export each document
+  by name. [Named OpenAPI documents](docs/http.md#split-an-api-into-named-documents)
+
 ## 0.24.10
 
 - Run Fitz, Cassie, and Sqrzl test and qualification workflows from `:latest` instead of
