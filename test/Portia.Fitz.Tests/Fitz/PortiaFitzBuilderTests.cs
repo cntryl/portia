@@ -275,18 +275,18 @@ public sealed class PortiaFitzBuilderTests
         var application = services.AddPortia();
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
         _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
-        _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Callable]));
+        _ = application.AddGeneratedRequest(CallableTransport<FitzHostedRequest>());
         _ = application.AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")),
-            fitz => _ = fitz.AddRpcWorkers()).AddWorkers();
+            fitz => _ = fitz.AddRpcRoute<FitzHostedRequest>()).AddWorkers();
+        await using var provider = services.BuildServiceProvider();
+        var lifecycle = (IHostedLifecycleService)provider.GetServices<IHostedService>()
+            .Single(service => service is FitzApplicationWorkers);
 
         // Act
-        await using var provider = services.BuildServiceProvider();
+        var failure = await Record.ExceptionAsync(() => lifecycle.StartingAsync(TestContext.Current.CancellationToken));
 
         // Assert
-        var lifecycle = Assert.IsAssignableFrom<IHostedLifecycleService>(
-            Assert.Single(provider.GetServices<IHostedService>(), service => service is FitzApplicationWorkers));
-
-        await lifecycle.StartingAsync(TestContext.Current.CancellationToken);
+        Assert.Null(failure);
     }
 
     /// <summary>Fitz rejects terminal thresholds before connecting because attempts are unavailable.</summary>
@@ -417,14 +417,14 @@ public sealed class PortiaFitzBuilderTests
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
         _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedRequest(
-            Transport<FitzHostedRequest>([RequestTransportId.Callable, RequestTransportId.Queue]));
+            Transport<FitzHostedRequest>([RequestTransportId.Notice, RequestTransportId.Queue]));
         var fitz = new PortiaFitzBuilder(application);
 
         // Act
         _ = fitz.UseFleet(new FleetRunOptions { MembershipSelector = "lease://app/members/*" });
 
         // Assert
-        Assert.IsType<FitzRpcWorkerDefinition>(Assert.Single(fitz.Workers));
+        Assert.IsType<FitzNoticeWorkerDefinition>(Assert.Single(fitz.Workers));
     }
 
     /// <summary>A workload-only deployment can explicitly opt out of the default request listeners.</summary>
@@ -444,6 +444,75 @@ public sealed class PortiaFitzBuilderTests
 
         // Assert
         Assert.Empty(fitz.Workers);
+    }
+
+    /// <summary>A callable handler is available locally until the deployment selects its RPC route.</summary>
+    [Fact]
+    public void ShouldSkipRpcWorkerGivenCallableHandlerWithoutRouteExposure()
+    {
+        // Arrange
+        var application = new ServiceCollection().AddPortia();
+        _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
+        _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Callable]));
+        var fitz = new PortiaFitzBuilder(application).AddRequestWorkers();
+
+        // Act
+        var workers = fitz.Workers;
+
+        // Assert
+        Assert.Empty(workers);
+    }
+
+    /// <summary>Explicit exposure requires a local handler and a generated registration.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShouldRejectRpcRouteGivenIncompleteContract(bool hasHandler)
+    {
+        // Arrange
+        var application = new ServiceCollection().AddPortia();
+        _ = application.AddGeneratedRequest(hasHandler
+            ? Transport<FitzHostedRequest>([RequestTransportId.Callable])
+            : CallableTransport<FitzHostedRequest>());
+
+        if (hasHandler)
+            _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+
+        var fitz = new PortiaFitzBuilder(application).AddRpcRoute<FitzHostedRequest>();
+
+        // Act
+        var failure = Record.Exception(() => _ = fitz.Workers);
+
+        // Assert
+        var error = Assert.IsType<InvalidOperationException>(failure);
+        Assert.Contains("AddRpcRoute", error.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(FitzHostedRequest), error.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>RPC startup requires an actor policy for the exact selected contract.</summary>
+    [Fact]
+    public async Task ShouldRejectRpcStartupGivenNoActorPolicy()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IRequestActorValidator, TestRequestActorValidator>();
+        var application = services.AddPortia();
+        _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddGeneratedRequest(CallableTransport<FitzHostedRequest>());
+        _ = application.AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")),
+            fitz => _ = fitz.AddRpcRoute<FitzHostedRequest>()).AddWorkers();
+        await using var provider = services.BuildServiceProvider();
+        var lifecycle = (IHostedLifecycleService)provider.GetServices<IHostedService>()
+            .Single(service => service is FitzApplicationWorkers);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => lifecycle.StartingAsync(TestContext.Current.CancellationToken));
+
+        // Assert
+        var error = Assert.IsType<InvalidOperationException>(failure);
+        Assert.Contains("rpc://app/accounts/*/run", error.Message, StringComparison.Ordinal);
+        Assert.Contains("composed actor policy", error.Message, StringComparison.Ordinal);
     }
 
     /// <summary>A registered request contract does not publish a queue route by itself.</summary>
@@ -494,20 +563,19 @@ public sealed class PortiaFitzBuilderTests
         var application = services.AddPortia();
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
         _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
-        _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([
-            RequestTransportId.Callable, RequestTransportId.Queue, RequestTransportId.Notice,
-            RequestTransportId.Schedule
-        ]));
+        _ = application.AddGeneratedRequest(CallableTransport<FitzHostedRequest>(
+            RequestTransportId.Queue, RequestTransportId.Notice, RequestTransportId.Schedule));
         _ = application.AddGeneratedRequest(Transport<FitzOutboundOnlyRequest>([RequestTransportId.Queue]));
         var fitz = new PortiaFitzBuilder(application);
 
         // Act
-        _ = fitz.AddRequestWorkers().AddRequestWorkers().AddQueueRoute<FitzHostedRequest>();
+        _ = fitz.AddRequestWorkers().AddRequestWorkers().AddQueueRoute<FitzHostedRequest>()
+            .AddRpcRoute<FitzHostedRequest>().AddRpcRoute<FitzHostedRequest>();
 
         // Assert
         Assert.Equal(
             [
-                new FitzRpcWorkerDefinition().Key,
+                "rpc:",
                 "queue:queue://app/accounts/*",
                 new FitzNoticeWorkerDefinition("notice://app/accounts/*").Key,
                 new FitzScheduleWorkerDefinition("schedule://app/accounts/*/run").Key
@@ -612,41 +680,70 @@ public sealed class PortiaFitzBuilderTests
         Assert.Equal(typeof(FitzHostedRequest), Assert.Single(queue.ExposedContracts.Keys));
     }
 
-    /// <summary>The RPC server must not expose inferred requests that have no selected local handler.</summary>
-    [Fact]
-    public async Task ShouldExcludeOutboundRequestsGivenNoSelectedHandlerWhenRpcWorkersAreRegistered()
+    /// <summary>Batch registration completes preflight for the exact selection before opening any route.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldRegisterOnlySelectedRequestsGivenCallableDescriptors(bool includeOutbound)
     {
         // Arrange
-        var calls = 0;
+        var calls = new List<Type>();
         var services = new ServiceCollection();
         _ = services.AddSingleton<RequestHandlerRegistration>(
             new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
         _ = services.AddSingleton<FitzHostedHandler>();
+        _ = services.AddSingleton<RequestHandlerRegistration>(
+            new RequestRegistration<UniversalAction, UniversalActionHandler>());
         _ = services.AddSingleton(new RequestTransportRegistration(typeof(FitzHostedRequest),
             [RequestTransportId.Callable],
             new RequestRouteAttribute("app", "accounts", "*", "hosted"), new DiscriminatorAttribute("test.fitz.hosted"),
-            Register));
-        _ = services.AddSingleton(new RequestTransportRegistration(typeof(FitzOutboundCallableRequest),
+            (_, _) => Register(typeof(FitzHostedRequest))));
+        _ = services.AddSingleton(new RequestTransportRegistration(typeof(UniversalAction),
             [RequestTransportId.Callable],
             new RequestRouteAttribute("app", "accounts", "*", "outbound"),
-            new DiscriminatorAttribute("test.fitz.outbound-callable"), Register));
+            new DiscriminatorAttribute("test.fitz.outbound-callable"), (_, _) => Register(typeof(UniversalAction))));
+        _ = services.AddSingleton(CallableTransport<FitzOutboundCallableRequest>());
+        Type[] requests = includeOutbound
+            ? [typeof(FitzHostedRequest), typeof(FitzOutboundCallableRequest)]
+            : [typeof(FitzHostedRequest)];
         using var provider = services.BuildServiceProvider();
         var server =
             new FitzRpcRequestServer(new InMemoryRpcClient(), provider.GetRequiredService<IServiceScopeFactory>());
 
         // Act
-        await using var workers = await server.RegisterRequestsAsync(TestContext.Current.CancellationToken);
+        var failure = await Record.ExceptionAsync(async () =>
+        {
+            await using var workers = await server.RegisterRequestsAsync(requests, TestContext.Current.CancellationToken);
+        });
 
         // Assert
-        Assert.Equal(1, calls);
+        if (includeOutbound)
+        {
+            var error = Assert.IsType<InvalidOperationException>(failure);
+            Assert.Contains(nameof(FitzOutboundCallableRequest), error.Message, StringComparison.Ordinal);
+            Assert.Empty(calls);
+        }
+        else
+        {
+            Assert.Null(failure);
+            Assert.Equal(typeof(FitzHostedRequest), Assert.Single(calls));
+        }
+
         return;
 
-        ValueTask<IAsyncDisposable> Register(IRequestRpcRegistrar registrar, CancellationToken ct)
+        ValueTask<IAsyncDisposable> Register(Type request)
         {
-            calls++;
+            calls.Add(request);
             return ValueTask.FromResult<IAsyncDisposable>(new NoopAsyncDisposable());
         }
     }
+
+    static RequestTransportRegistration CallableTransport<TRequest>(params RequestTransportId[] transports)
+        where TRequest : IRequest, ICallable =>
+        new(typeof(TRequest), [RequestTransportId.Callable, .. transports],
+            new RequestRouteAttribute("app", "accounts", "*", "run"),
+            new DiscriminatorAttribute("test.fitz." + typeof(TRequest).Name),
+            (registrar, ct) => registrar.RegisterAsync<TRequest>(ct));
 
     static RequestTransportRegistration Transport<TRequest>(IEnumerable<RequestTransportId> transports)
         where TRequest : IRequestBase =>

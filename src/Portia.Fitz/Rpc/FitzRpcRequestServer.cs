@@ -41,36 +41,40 @@ public sealed class FitzRpcRequestServer(
         return new RequestTransportCatalog(scope.ServiceProvider.GetServices<RequestTransportRegistration>());
     }
 
-    /// <summary>Registers callable descriptors for explicitly registered Portia requests.</summary>
+    /// <summary>Registers the selected callable requests with generated RPC descriptors and local handlers.</summary>
+    /// <param name="requests">The exact request types to serve.</param>
     /// <param name="ct">Cancels registration.</param>
     /// <returns>Owns all worker registrations; dispose during host shutdown.</returns>
-    public async ValueTask<IAsyncDisposable> RegisterRequestsAsync(CancellationToken ct = default)
+    public async ValueTask<IAsyncDisposable> RegisterRequestsAsync(
+        IReadOnlyCollection<Type> requests,
+        CancellationToken ct = default
+    )
     {
+        ArgumentNullException.ThrowIfNull(requests);
         await using var scope = _scopeFactory.CreateAsyncScope();
+        var handled = scope.ServiceProvider.GetServices<RequestHandlerRegistration>()
+            .Select(registration => registration.RequestType)
+            .ToHashSet();
+
+        var registrations = requests.Distinct().Select(request =>
+        {
+            // Processor status routes belong to an exact workload ownership lifetime.
+            if (request == typeof(GetProcessorStatus) || !handled.Contains(request))
+                throw new InvalidOperationException($"RPC request '{request}' is not available as a local callable handler.");
+
+            var descriptor = Catalog().Get(request);
+
+            return descriptor.Transports.Contains(RequestTransportId.Callable) && descriptor.RegisterRpc is { } register
+                ? register
+                : throw new InvalidOperationException($"RPC request '{request}' has no generated RPC registration.");
+        }).ToArray();
+
         var workers = new Workers();
 
         try
         {
-            var handled = scope.ServiceProvider.GetServices<RequestHandlerRegistration>()
-                .Select(registration => registration.RequestType)
-                .ToHashSet();
-
-            foreach (var descriptor in scope.ServiceProvider.GetServices<RequestTransportRegistration>())
-            {
-                // Processor endpoints belong to their exact workload owner's lifetime rather than
-                // every replica's general callable listener.
-                if (descriptor.RequestType == typeof(GetProcessorStatus) ||
-                    !handled.Contains(descriptor.RequestType) ||
-                    !descriptor.Transports.Contains(RequestTransportId.Callable))
-                {
-                    continue;
-                }
-
-                var register = descriptor.RegisterRpc ?? throw new InvalidOperationException(
-                    $"Callable request '{descriptor.RequestType}' has no generated RPC registration.");
+            foreach (var register in registrations)
                 workers.Items.Add(await register(this, ct).ConfigureAwait(false));
-            }
-
 
             return workers;
         }

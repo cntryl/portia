@@ -138,28 +138,24 @@ public sealed class ProcessorStatusRpcTests
         Assert.DoesNotContain(workload.Name, route, StringComparison.Ordinal);
     }
 
-    /// <summary>The built-in status contract never creates a broad callable listener.</summary>
+    /// <summary>The built-in status contract is available only through its workload owner.</summary>
     [Fact]
-    public async Task ShouldLeaveStatusRpcDormantGivenNoWorkloadOwnership()
+    public async Task ShouldRejectGeneralStatusRegistrationGivenNoWorkloadOwnership()
     {
         // Arrange
         var services = new ServiceCollection();
-        _ = services.AddPortia();
         ProcessorStatusRegistration.Add(services.AddPortia());
         await using var provider = services.BuildServiceProvider();
-        var rpc = new InMemoryRpcClient();
-        var catalog = new RequestTransportCatalog(provider.GetServices<RequestTransportRegistration>());
-        var serializer = new JsonRequestSerializer(provider.GetServices<RequestTransportRegistration>(),
-            provider.GetRequiredKeyedService<JsonSerializerOptions>(PortiaServiceKeys.Json));
-        var server = new FitzRpcRequestServer(rpc, provider.GetRequiredService<IServiceScopeFactory>(), catalog);
-        await using var registrations = await server.RegisterRequestsAsync(TestContext.Current.CancellationToken);
-        var sender = new FitzRemoteRequestSender(rpc, serializer, serializer, catalog);
+        var server = new FitzRpcRequestServer(new InMemoryRpcClient(),
+            provider.GetRequiredService<IServiceScopeFactory>());
 
         // Act
-        var client = new FitzProcessorStatusClient(sender, () => "application");
+        var failure = await Record.ExceptionAsync(async () =>
+            await server.RegisterRequestsAsync([typeof(GetProcessorStatus)], TestContext.Current.CancellationToken));
 
         // Assert
-        await Assert.ThrowsAsync<InvalidOperationException>(async () => await client.GetAsync("balances", ct: TestContext.Current.CancellationToken));
+        var error = Assert.IsType<InvalidOperationException>(failure);
+        Assert.Contains(nameof(GetProcessorStatus), error.Message, StringComparison.Ordinal);
     }
 
     /// <summary>An owned endpoint rejects an invalid identity or a request intended for a different shard.</summary>

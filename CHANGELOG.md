@@ -36,6 +36,9 @@ alerts are as breaking to change as an API.
   transaction state. The runner owns commit and disposal. The migration preserves checkpoint
   identities and on-disk formats. [Projection batches](docs/projectors-and-reactors.md)
 
+- Select each inbound Fitz RPC request with `AddRpcRoute<TRequest>()` and compose its actor policy.
+  Direct batch registration requires the exact request types. [Fitz RPC](docs/fitz.md#declare-rpc-exposure)
+
 - Select each inbound Fitz queue request with `AddQueueRoute<TRequest>()` and compose
   its actor policy. A queue listener accepts only the contracts exposed on its route.
   [Fitz queues](docs/fitz.md)
