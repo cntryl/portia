@@ -5,11 +5,35 @@ using Microsoft.OpenApi;
 
 namespace Cntryl.Portia;
 
-/// <summary>Explicit descriptions for Portia's OpenAPI document. Configure before generating the document.</summary>
+/// <summary>Names and descriptions for Portia's OpenAPI documents. Configure before generating a document.</summary>
 public sealed partial class PortiaOpenApiOptions
 {
+    internal const string DefaultDocumentName = "v1";
+
     readonly Dictionary<Type, PortiaOpenApiSchemaDescription> _schemas = [];
     readonly Dictionary<string, string> _members = [with(StringComparer.Ordinal)];
+    readonly HashSet<string> _documentNames = [with(StringComparer.Ordinal), DefaultDocumentName];
+
+    internal IReadOnlyCollection<string> DocumentNames => _documentNames;
+
+    /// <summary>Declares an additional document for Portia's OpenAPI routes and YAML export.</summary>
+    /// <param name="name">A case-insensitive name using ASCII letters, digits, periods, hyphens, or underscores.</param>
+    /// <returns>These options.</returns>
+    /// <remarks>Use ASP.NET Core endpoint groups or named <c>OpenApiOptions</c> to select the document's endpoints.</remarks>
+    /// <exception cref="ArgumentException">The name is empty or contains an unsupported character.</exception>
+    /// <exception cref="InvalidOperationException">The document name is already declared.</exception>
+    public PortiaOpenApiOptions AddDocument(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+
+        if (name.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('.' or '-' or '_')))
+            throw new ArgumentException("OpenAPI document names can contain ASCII letters, digits, periods, hyphens, and underscores.", nameof(name));
+
+        if (!_documentNames.Add(name.ToLowerInvariant()))
+            throw new InvalidOperationException($"OpenAPI document '{name}' is already declared.");
+
+        return this;
+    }
 
     /// <summary>Gets or sets whether document generation rejects missing operation, parameter, response, object schema or property descriptions.</summary>
     public bool RequireDescriptions { get; set; }
@@ -17,7 +41,7 @@ public sealed partial class PortiaOpenApiOptions
     /// <summary>Includes selected request-bus authorization declarations in mapped OpenAPI operations.</summary>
     public bool IncludeRequestAuthorization { get; set; }
 
-    /// <summary>Customizes document information, servers, contact, license, terms, and external documentation.</summary>
+    /// <summary>Customizes information, servers, contact, license, terms, and external documentation for each document.</summary>
     public Action<OpenApiDocument>? ConfigureDocument { get; set; }
 
     /// <summary>Describes an exact contract type and, optionally, its direct CLR properties.</summary>

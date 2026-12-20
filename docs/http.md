@@ -212,16 +212,44 @@ if (app.Environment.IsDevelopment())
 app.MapOpenApi("/internal/openapi/{documentName}.json").RequireAuthorization("ops");
 ```
 
+## Split an API into named documents
+
+Declare additional documents through `AddHttp`. Use ASP.NET Core's `WithGroupName` to put an
+endpoint in its matching document. By default, ungrouped endpoints appear in every document.
+Use a named `OpenApiOptions.ShouldInclude` filter when you want stricter membership.
+[ASP.NET Core document grouping](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/openapi/aspnetcore-openapi?view=aspnetcore-11.0#generate-multiple-openapi-documents)
+
+```csharp
+builder.Services.AddPortia().AddHttp(options => options.OpenApi.AddDocument("partner"));
+var app = builder.Build();
+app.MapGet("/partner/health", () => Results.Ok()).WithGroupName("partner");
+app.MapPortiaOpenApi();
+```
+
+This serves `v1` and `partner` at `/openapi/{documentName}.json` and in YAML with either
+`.yml` or `.yaml`. Portia also enriches documents registered directly with ASP.NET Core when
+served by `MapOpenApi`, which uses the specification version selected in its matching ASP.NET
+Core options. Declare those names with Portia as well to use the cached routes and YAML export.
+Apply authorization to the document routes themselves when their descriptions are
+restricted to a particular audience.
+
+Each declared document uses Portia's descriptions and security schemes. Distinct operations
+need distinct operation IDs across the documents served or exported by Portia. The same endpoint
+can keep its ID in several documents. For changes to a finished document, use an
+[OpenAPI Overlay](https://spec.openapis.org/overlay/latest.html).
+
 ## Export YAML to disk
 
 To write the composed YAML document to disk without starting the web server, build the application,
 map all endpoints, then call `WritePortiaOpenApiYamlAsync`. The call uses the same cached `v1`
-document and YAML rendering as `MapPortiaOpenApi()`, so the OpenAPI route does not need to be mapped:
+document and YAML rendering as `MapPortiaOpenApi()`. Pass a declared name and path to export a
+different document. These exports work before the OpenAPI routes are mapped.
 
 ```csharp
 var app = builder.Build();
 app.MapGet("/health", () => Results.Ok()).WithName("health");
 await app.WritePortiaOpenApiYamlAsync();
+await app.WritePortiaOpenApiYamlAsync("partner", "partner-openapi.yml");
 ```
 
 The default output is `openapi.yml` in the current working directory. Pass a path for another
@@ -229,12 +257,9 @@ location; relative paths also resolve from the current working directory, and th
 parent directory must already exist. The first successful render captures the endpoint descriptions
 shared with the HTTP OpenAPI routes. An export replaces the destination after the file is written.
 
-Composing the document is not cheap: it walks every described endpoint and resolves a schema for
-each parameter and response. Portia composes it on the first export or HTTP OpenAPI request and
-reuses the rendered bytes.
-Composition happens on first use rather than during startup, which keeps the cost off the critical
-path of a host that never serves the document. A document that cannot be composed — a duplicated
-operation ID, say — fails every request rather than being cached as a failure.
+On the first export or request, Portia composes the declared documents to check operation IDs
+across them and caches the valid JSON and YAML per document. A document with a generation error
+fails its own requests and can be retried.
 
 `Cntryl.Portia.AspNetCore` supplies its HTTP-specific generator and interceptor namespace. Add
 `Cntryl.Portia.Analyzers` separately when the application also uses Portia's general diagnostics and
