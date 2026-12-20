@@ -27,7 +27,7 @@ This page records Portia's current boundaries and its decisions for later releas
   deliveries through native NACK with `QueueRunnerOptions.RetryDelay`, falling back to reservation
   expiry for the default delay when unsupported. An explicit retry delay requires provider support.
   Publication supports initial delay and per-message TTL through
-  `EnqueueWithOptionsAsync` and `RequestQueueOptions`; TTL includes that initial delay.
+  `RequestQueueOptions` on `EnqueueAsync`. TTL includes that initial delay.
   Portia scales queue throughput through
   additional processes and routes; it does not provide in-process prefetch or parallel-delivery
   controls. Persistence is provider-owned: Fitz queues persist in the background, and enqueue

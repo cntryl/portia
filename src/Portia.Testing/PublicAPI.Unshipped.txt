@@ -1,4 +1,7 @@
 #nullable enable
+*REMOVED*Cntryl.Portia.Testing.InMemoryRequestTransports.EnqueueAsync<TRequest>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.RequestMetadata! metadata, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+*REMOVED*Cntryl.Portia.Testing.InMemoryRequestTransports.EnqueueWithOptionsAsync<TRequest>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.RequestMetadata! metadata, Cntryl.Portia.RequestQueueOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.InMemoryRequestTransports.EnqueueAsync<TRequest>(TRequest request, Cntryl.Portia.RequestQueueOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.Testing.EventExpectation
 static Cntryl.Portia.Testing.EventAssert.Expect<TEvent>(System.Predicate<TEvent!>? predicate = null) -> Cntryl.Portia.Testing.EventExpectation!
 static Cntryl.Portia.Testing.EventAssert.StreamAsync(Cntryl.Portia.IDomainEventReader! reader, Cntryl.Portia.EventStreamAddress! stream, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.Testing.EventExpectation!>! expected, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask

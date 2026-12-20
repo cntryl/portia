@@ -51,7 +51,7 @@ public sealed class FitzCombinedWorkerFailureTests(FitzBrokerFixture broker)
         // Missing credentials exercise an ordinary terminal actor-validation failure. The observer's
         // exception must escape to the host, regardless of other listeners running alongside it.
         // Act
-        await publisher.EnqueueAsync(new UniversalAction(7), RequestRouteValues.None, null, TestContext.Current.CancellationToken);
+        await publisher.EnqueueAsync(new UniversalAction(7), ct: TestContext.Current.CancellationToken);
 
         // Assert
         try

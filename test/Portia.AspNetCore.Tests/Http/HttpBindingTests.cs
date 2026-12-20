@@ -2396,16 +2396,14 @@ public sealed class HttpBindingTests : IAsyncDisposable
 
         public ValueTask EnqueueAsync<TRequest>(
             TRequest request,
-            RequestRouteValues routeValues,
-            string? actorToken,
-            RequestMetadata metadata,
+            RequestQueueOptions? options = null,
             CancellationToken ct = default
         )
             where TRequest : IRequest, IQueuable
         {
             Enqueued.Add(request);
-            ActorTokens.Add(actorToken);
-            Metadata.Add(metadata);
+            ActorTokens.Add(options?.ActorToken);
+            Metadata.Add(options?.Metadata ?? RequestMetadata.FromRequest(request));
             return ValueTask.CompletedTask;
         }
     }

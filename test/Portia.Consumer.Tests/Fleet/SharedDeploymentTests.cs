@@ -31,8 +31,7 @@ public sealed class SharedDeploymentTests
         try
         {
             var publisher = api.Services.GetRequiredService<IRequestQueuePublisher>();
-            await publisher.EnqueueAsync(new DepositAccount(id, 3), new RequestRouteValues(Resource: id.ToString()),
-                null, TestContext.Current.CancellationToken);
+            await publisher.EnqueueAsync(new DepositAccount(id, 3), new RequestQueueOptions { RouteValues = new RequestRouteValues(Resource: id.ToString()) }, TestContext.Current.CancellationToken);
             Assert.Empty(effects.Items);
             var workerBuilder = Host.CreateApplicationBuilder();
             _ = Shared(workerBuilder.Services, client, effects, id).AddWorkers().AddWorkers();
@@ -43,8 +42,7 @@ public sealed class SharedDeploymentTests
             {
                 await effects.WaitForAsync("business", aggregateId: id);
                 await effects.WaitForAsync("first-projector", aggregateId: id);
-                await publisher.EnqueueAsync(new DepositAccount(secondId, 4),
-                    new RequestRouteValues(Resource: secondId.ToString()), null, TestContext.Current.CancellationToken);
+                await publisher.EnqueueAsync(new DepositAccount(secondId, 4), new RequestQueueOptions { RouteValues = new RequestRouteValues(Resource: secondId.ToString()) }, TestContext.Current.CancellationToken);
                 await effects.WaitForAsync("business", aggregateId: secondId);
                 var response = await api.Services.GetRequiredService<IRemoteRequestSender>().SendAsync(new DepositAccount(id, 5), new RemoteRequestOptions { RouteValues = new RequestRouteValues(Resource: id.ToString()) }, TestContext.Current.CancellationToken);
                 Assert.True(Assert.IsType<RemoteRequestOutcome.Completed>(response).Result.IsSuccess);

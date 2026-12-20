@@ -33,6 +33,23 @@ public sealed class RequestTransportMarkerTests
             method.ReturnType.GetGenericArguments()[0].GetGenericTypeDefinition() == typeof(RemoteRequestOutcome<>));
     }
 
+    /// <summary>Queued publications use one provider-implemented method for all delivery controls.</summary>
+    [Fact]
+    public void ShouldRequireSingleQueuePublicationGivenPublisherContract()
+    {
+        // Arrange
+        var queue = typeof(IRequestQueuePublisher);
+
+        // Act
+        var methods = queue.GetMethods();
+
+        // Assert
+        var enqueue = Assert.Single(methods);
+        Assert.True(enqueue.IsAbstract);
+        Assert.Equal("EnqueueAsync", enqueue.Name);
+        Assert.Equal(typeof(RequestQueueOptions), enqueue.GetParameters()[1].ParameterType);
+    }
+
     /// <summary>Default transport helpers carry the caller's typed operation identity.</summary>
     [Fact]
     public async Task ShouldPreserveTypedIdentityGivenDefaultTransportHelpers()
@@ -52,7 +69,7 @@ public sealed class RequestTransportMarkerTests
         _ = await ((IRemoteRequestSender)remote).SendForResultAsync<IdentifiedQuery, Uuid>(query,
             ct: TestContext.Current.CancellationToken);
         var querySendId = remote.LastMetadata!.RequestId;
-        await ((IRequestQueuePublisher)queue).EnqueueAsync(request, route, null, TestContext.Current.CancellationToken);
+        await ((IRequestQueuePublisher)queue).EnqueueAsync(request, new RequestQueueOptions { RouteValues = route }, TestContext.Current.CancellationToken);
         await ((INoticeRequestSender)notice).PublishAsync(request, route, null, TestContext.Current.CancellationToken);
         _ = await ((IRequestScheduler)scheduler).ScheduleAsync(request, new RequestScheduleSpec("* * * * *"),
             route, RequestActor.System, TestContext.Current.CancellationToken);
@@ -106,7 +123,7 @@ public sealed class RequestTransportMarkerTests
 
         var sendResult = await remoteSender.SendAsync(request, new RemoteRequestOptions { RouteValues = routeValues },
             TestContext.Current.CancellationToken);
-        await queuePublisher.EnqueueAsync(request, routeValues, null, TestContext.Current.CancellationToken);
+        await queuePublisher.EnqueueAsync(request, new RequestQueueOptions { RouteValues = routeValues }, TestContext.Current.CancellationToken);
         await noticeSender.PublishAsync(request, routeValues, null, TestContext.Current.CancellationToken);
 
         // Act
@@ -177,14 +194,12 @@ public sealed class RequestTransportMarkerTests
 
         public ValueTask EnqueueAsync<TRequest>(
             TRequest request,
-            RequestRouteValues routeValues,
-            string? actorToken,
-            RequestMetadata metadata,
+            RequestQueueOptions? options = null,
             CancellationToken ct = default
         )
             where TRequest : IRequest, IQueuable
         {
-            LastMetadata = metadata;
+            LastMetadata = options?.Metadata ?? RequestMetadata.FromRequest(request);
             return ValueTask.CompletedTask;
         }
     }

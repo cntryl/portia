@@ -5,72 +5,32 @@ namespace Cntryl.Portia;
 /// <summary>Starts child work using explicit causal context and separately supplied transport credentials.</summary>
 public static class RequestSenderContextExtensions
 {
-    /// <summary>Enqueues a request with publication controls and no caller cancellation token.</summary>
+    /// <summary>Enqueues child work using the parent's correlation and causation identities.</summary>
     /// <typeparam name="TRequest">The concrete request type.</typeparam>
     /// <param name="sender">The publisher that accepts the request.</param>
     /// <param name="request">The request to enqueue.</param>
-    /// <param name="routeValues">Values for wildcard route segments.</param>
-    /// <param name="actorToken">The actor credential to validate at delivery.</param>
-    /// <param name="options">Publication delay and lifetime.</param>
-    /// <returns>A task representing provider acceptance.</returns>
-    public static ValueTask EnqueueWithOptionsAsync<TRequest>(
+    /// <param name="parent">The execution that caused this request.</param>
+    /// <param name="options">Optional routing and delivery controls. An explicit credential overrides the parent's validated credential.</param>
+    /// <param name="ct">Cancels the publication.</param>
+    /// <returns>Provider acceptance under its delivery and durability guarantees.</returns>
+    public static ValueTask EnqueueChildAsync<TRequest>(
         this IRequestQueuePublisher sender,
         TRequest request,
-        RequestRouteValues routeValues,
-        string? actorToken,
-        RequestQueueOptions options
-    )
-        where TRequest : IRequest, IQueuable
-        => sender.EnqueueWithOptionsAsync(request, routeValues, actorToken, options, CancellationToken.None);
-
-    /// <summary>Enqueues a new child request.</summary>
-    /// <typeparam name="TRequest">The concrete request type.</typeparam>
-    /// <param name="sender">The publisher that accepts the request.</param>
-    /// <param name="request">The request to enqueue.</param>
-    /// <param name="routeValues">
-    ///     Values for any route segment the request's
-    ///     <see cref="RequestRouteAttribute" /> left as <see cref="RequestRouteAttribute.Wildcard" />.
-    /// </param>
-    /// <param name="actorToken">
-    ///     The enqueuing actor's raw bearer token, or <see langword="null" /> for
-    ///     an unauthenticated actor.
-    /// </param>
-    /// <param name="parent">The execution this request inherits correlation and causation from.</param>
-    /// <param name="ct">A token that can cancel the operation.</param>
-    /// <returns>A task representing the enqueue.</returns>
-    public static ValueTask EnqueueAsync<TRequest>(
-        this IRequestQueuePublisher sender,
-        TRequest request,
-        RequestRouteValues routeValues,
-        string? actorToken,
         IExecutionContext parent,
+        RequestQueueOptions? options = null,
         CancellationToken ct = default
-    )
-        where TRequest : IRequest, IQueuable
-        => sender.EnqueueAsync(request, routeValues, Credential(actorToken, parent), ChildMetadata(request, parent), ct);
+    ) where TRequest : IRequest, IQueuable
+    {
+        if (options?.Metadata is not null)
+            throw new ArgumentException("Use EnqueueAsync when supplying explicit request metadata.", nameof(options));
 
-    /// <summary>Enqueues child work with explicit publication delay or lifetime and parent causation.</summary>
-    /// <typeparam name="TRequest">The concrete request type.</typeparam>
-    /// <param name="sender">The publisher that accepts the request.</param>
-    /// <param name="request">The request to enqueue.</param>
-    /// <param name="routeValues">Values for wildcard route segments.</param>
-    /// <param name="actorToken">The actor credential to validate at delivery.</param>
-    /// <param name="parent">The execution this request inherits correlation and causation from.</param>
-    /// <param name="options">Publication delay and lifetime.</param>
-    /// <param name="ct">Cancels publication.</param>
-    /// <returns>A task representing provider acceptance.</returns>
-    public static ValueTask EnqueueWithOptionsAsync<TRequest>(
-        this IRequestQueuePublisher sender,
-        TRequest request,
-        RequestRouteValues routeValues,
-        string? actorToken,
-        IExecutionContext parent,
-        RequestQueueOptions options,
-        CancellationToken ct = default
-    )
-        where TRequest : IRequest, IQueuable
-        => sender.EnqueueWithOptionsAsync(request, routeValues, Credential(actorToken, parent), ChildMetadata(request, parent),
-            options, ct);
+        var publication = options ?? new RequestQueueOptions();
+        return sender.EnqueueAsync(request, publication with
+        {
+            Metadata = ChildMetadata(request, parent),
+            ActorToken = Credential(publication.ActorToken, parent)
+        }, ct);
+    }
 
     /// <summary>Publishes a new child notification.</summary>
     /// <typeparam name="TRequest">The concrete request type.</typeparam>

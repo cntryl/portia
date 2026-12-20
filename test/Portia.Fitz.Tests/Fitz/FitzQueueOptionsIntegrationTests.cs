@@ -21,7 +21,7 @@ public sealed class FitzQueueOptionsIntegrationTests(FitzBrokerFixture broker)
                 new DiscriminatorAttribute("test.shared.universal-action"))
         ]);
         var serializer = TestJson.Serializer(typeof(UniversalAction));
-        IRequestQueuePublisher publisher = new FitzRequestQueuePublisher(connection.Queue, serializer, catalog);
+        var publisher = new FitzRequestQueuePublisher(connection.Queue, serializer, catalog);
         var metadata = new RequestMetadata(Uuid.CreateVersion4(), Uuid.CreateVersion4(), Uuid.CreateVersion4());
         var request = new UniversalAction(174);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -30,8 +30,7 @@ public sealed class FitzQueueOptionsIntegrationTests(FitzBrokerFixture broker)
         await using var reader = consumer.ReadAsync(deadline.Token).GetAsyncEnumerator(deadline.Token);
 
         // Act
-        await publisher.EnqueueWithOptionsAsync(request, RequestRouteValues.None, "original-actor", metadata,
-            new RequestQueueOptions(Delay: TimeSpan.FromSeconds(3), TtlHours: 1), deadline.Token);
+        await publisher.EnqueueAsync(request, new RequestQueueOptions(Delay: TimeSpan.FromSeconds(3), TtlHours: 1) { ActorToken = "original-actor", Metadata = metadata }, deadline.Token);
         var reservedBeforeDelay = await connection.Queue.ReserveAsync(route, TimeSpan.FromSeconds(5),
             wait: TimeSpan.Zero, ct: deadline.Token);
         var readFirst = await reader.MoveNextAsync();

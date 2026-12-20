@@ -101,7 +101,7 @@ public sealed class CompleteWorkflowTests
                 new RemoteRequestOptions { RouteValues = route }, TestContext.Current.CancellationToken);
             Assert.True(Assert.IsType<RemoteRequestOutcome.Completed>(outcome).Result.IsSuccess);
             var publisher = app.Services.GetRequiredService<IRequestQueuePublisher>();
-            await publisher.EnqueueAsync(new DepositAccount(id, 13), route, null, TestContext.Current.CancellationToken);
+            await publisher.EnqueueAsync(new DepositAccount(id, 13), new RequestQueueOptions { RouteValues = route }, TestContext.Current.CancellationToken);
             await effects.WaitForAsync("business", 4, id);
             await using (var scope = app.Services.CreateAsyncScope())
             {

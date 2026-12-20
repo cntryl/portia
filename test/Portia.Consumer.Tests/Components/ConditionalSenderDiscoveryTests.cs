@@ -32,11 +32,11 @@ public sealed class ConditionalSenderDiscoveryTests
         var invocation = form switch
         {
             "conditional" =>
-                "if (publisher?.EnqueueWithOptionsAsync(new Queued(), RequestRouteValues.None, null, new RequestQueueOptions(TtlHours: 1)) is { } pending) await pending;",
+                "if (publisher?.EnqueueAsync(new Queued(), new RequestQueueOptions(TtlHours: 1)) is { } pending) await pending;",
             "conditional_legacy" =>
-                "if (publisher?.EnqueueAsync(new Queued(), RequestRouteValues.None, null) is { } pending) await pending;",
+                "if (publisher?.EnqueueAsync(new Queued()) is { } pending) await pending;",
             _ =>
-                "await publisher!.EnqueueWithOptionsAsync(new Queued(), RequestRouteValues.None, null, new RequestQueueOptions(TtlHours: 1));"
+                "await publisher!.EnqueueAsync(new Queued(), new RequestQueueOptions(TtlHours: 1));"
         };
         return $$"""
                  #nullable enable

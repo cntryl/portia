@@ -1,4 +1,19 @@
 #nullable enable
+*REMOVED*Cntryl.Portia.IRequestQueuePublisher.EnqueueAsync<TRequest>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.RequestMetadata! metadata, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+*REMOVED*Cntryl.Portia.IRequestQueuePublisher.EnqueueAsync<TRequest>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+*REMOVED*static Cntryl.Portia.RequestSenderContextExtensions.EnqueueAsync<TRequest>(this Cntryl.Portia.IRequestQueuePublisher! sender, TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.IExecutionContext! parent, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+*REMOVED*Cntryl.Portia.IRequestQueuePublisher.EnqueueWithOptionsAsync<TRequest>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.RequestQueueOptions! options, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask
+*REMOVED*Cntryl.Portia.IRequestQueuePublisher.EnqueueWithOptionsAsync<TRequest>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.RequestMetadata! metadata, Cntryl.Portia.RequestQueueOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+*REMOVED*static Cntryl.Portia.RequestSenderContextExtensions.EnqueueWithOptionsAsync<TRequest>(this Cntryl.Portia.IRequestQueuePublisher! sender, TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.IExecutionContext! parent, Cntryl.Portia.RequestQueueOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+*REMOVED*static Cntryl.Portia.RequestSenderContextExtensions.EnqueueWithOptionsAsync<TRequest>(this Cntryl.Portia.IRequestQueuePublisher! sender, TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.RequestQueueOptions! options) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.IRequestQueuePublisher.EnqueueAsync<TRequest>(TRequest request, Cntryl.Portia.RequestQueueOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+static Cntryl.Portia.RequestSenderContextExtensions.EnqueueChildAsync<TRequest>(this Cntryl.Portia.IRequestQueuePublisher! sender, TRequest request, Cntryl.Portia.IExecutionContext! parent, Cntryl.Portia.RequestQueueOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.RequestQueueOptions.ActorToken.get -> string?
+Cntryl.Portia.RequestQueueOptions.ActorToken.init -> void
+Cntryl.Portia.RequestQueueOptions.Metadata.get -> Cntryl.Portia.RequestMetadata?
+Cntryl.Portia.RequestQueueOptions.Metadata.init -> void
+Cntryl.Portia.RequestQueueOptions.RouteValues.get -> Cntryl.Portia.RequestRouteValues!
+Cntryl.Portia.RequestQueueOptions.RouteValues.init -> void
 Cntryl.Portia.MultiTenantRunnerOptions.MaximumConcurrentStarts.get -> int
 Cntryl.Portia.MultiTenantRunnerOptions.MaximumConcurrentStarts.set -> void
 *REMOVED*Cntryl.Portia.DecimalStringRangeAttribute.DecimalStringRangeAttribute(string! minimum, string! maximum) -> void

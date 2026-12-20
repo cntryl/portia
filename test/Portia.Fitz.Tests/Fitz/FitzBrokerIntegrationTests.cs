@@ -316,7 +316,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
     sealed class CommandHandoff(IRequestQueuePublisher publisher) : IScheduledRequestQueueHandoff
     {
         public ValueTask EnqueueAsync(ScheduledRequestQueueDelivery delivery, CancellationToken ct) =>
-            publisher.EnqueueAsync((IdentifiedCommand)delivery.Request, delivery.RouteValues, "queue-token", delivery.Metadata, ct);
+            publisher.EnqueueAsync((IdentifiedCommand)delivery.Request, new RequestQueueOptions { RouteValues = delivery.RouteValues, ActorToken = "queue-token", Metadata = delivery.Metadata }, ct);
     }
 
     /// <summary>A real persisted schedule carries the completed producer span as its future link.</summary>
@@ -742,7 +742,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
             RequestDeliveryScopes.FixedQueue(busHost.Bus, new TestRequestActorValidator()));
         var publisher = new FitzRequestQueuePublisher(callerClient.Queue, serializer);
 
-        await publisher.EnqueueAsync(new UniversalAction(74), RequestRouteValues.None, "valid-token", TestContext.Current.CancellationToken);
+        await publisher.EnqueueAsync(new UniversalAction(74), new RequestQueueOptions { ActorToken = "valid-token" }, TestContext.Current.CancellationToken);
 
         // Act
         await runner.RunAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
@@ -778,7 +778,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
             busHost.Bus, new TestRequestActorValidator("expired-token"),
             terminalHandler: new RecordingTerminalRequest(failures)));
 
-        await publisher.EnqueueAsync(new UniversalAction(76), RequestRouteValues.None, "expired-token", TestContext.Current.CancellationToken);
+        await publisher.EnqueueAsync(new UniversalAction(76), new RequestQueueOptions { ActorToken = "expired-token" }, TestContext.Current.CancellationToken);
 
         // Act
         await runner.RunAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
@@ -830,8 +830,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         var upgradedWorker = new QueueRunner(new OneQueueConsumer(upgradedConsumer, item => redelivered = item.Metadata),
             RequestDeliveryScopes.FixedQueue(upgradedHost.Bus, new TestRequestActorValidator()));
         var publisher = new FitzRequestQueuePublisher(upgradedClient.Queue, upgradedSerializer);
-        await publisher.EnqueueWithOptionsAsync(new UniversalAction(82), RequestRouteValues.None, "valid-token", metadata,
-            new RequestQueueOptions(TtlHours: 1), ct);
+        await publisher.EnqueueAsync(new UniversalAction(82), new RequestQueueOptions(TtlHours: 1) { ActorToken = "valid-token", Metadata = metadata }, ct);
 
         // Act
         await oldWorker.RunAsync(ct);

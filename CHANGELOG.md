@@ -102,6 +102,10 @@ alerts are as breaking to change as an API.
   value-returning requests. Pass optional route values, credentials, and metadata in
   `RemoteRequestOptions`. Both entry points report the transport outcome.
 
+- Queue publishers accept one `RequestQueueOptions` argument on `EnqueueAsync` for
+  routing, the credential, logical metadata, delay, and message lifetime. Use
+  `EnqueueChildAsync` to send work with inherited causation.
+
 ## 0.24.10
 
 - Run Fitz, Cassie, and Sqrzl test and qualification workflows from `:latest` instead of
