@@ -14,9 +14,9 @@ namespace Cntryl.Portia;
 ///     resource exclusively for a ReadWrite transaction's whole lifetime, so each workload — one
 ///     projector in one realm, and so each tenant of a per-tenant projector — gets its own derived
 ///     resource; two workloads can never contend for one lock however the routes are configured.
-///     A repository serves the one projector it names at construction, so its query-side reads
-///     derive that resource from the realm alone through <see cref="BeginReadAsync(string, CancellationToken)" />, and a
-///     projector registered under any other name is rejected rather than writing where no read looks.
+///     The projector declaration owns the source pattern. A tenant template can bind to individual realms
+///     while preserving its area and resource. Query-side reads derive the live resource from that declaration
+///     and the supplied realm through <see cref="BeginReadAsync(string, CancellationToken)" />.
 ///     Commits default to <see cref="KvDurability.Buffered" />. Data and checkpoint remain atomic,
 ///     but a crash can lose recent batches and cause replay. Derived repositories can explicitly
 ///     select <see cref="KvDurability.Sync" /> through the durability constructor.
@@ -24,10 +24,7 @@ namespace Cntryl.Portia;
 /// </remarks>
 /// <param name="client">The Fitz KV client to open transactions against.</param>
 /// <param name="route">The Fitz KV base route this repository's per-workload resources derive from.</param>
-/// <param name="projector">
-///     The workload name of the projector this repository serves: the ID it is registered under with
-///     <c>AddProjector</c>, which is also its checkpoint name.
-/// </param>
+/// <param name="projector">The declaration also registered with <c>AddProjector</c>.</param>
 public abstract partial class FitzKvProjectionStore(IKvClient client, string route, ProjectorIdentity projector)
     : IProjectionSourceStore, IProjectorBoundStore, IVersionedProjectionStore
 {
@@ -77,6 +74,12 @@ public abstract partial class FitzKvProjectionStore(IKvClient client, string rou
     {
         if (_projector.ModelVersion is not null)
             throw new InvalidOperationException("Use the serving generation or an explicit checkpoint identity to read a versioned Fitz projector.");
+
+        _ = IdentityText.Require(realm, nameof(realm));
+        var source = _projector.Checkpoint.Pattern;
+
+        if (!source.IsTenantTemplate && source.Realm != realm)
+            throw new InvalidOperationException($"Fitz projector '{_componentName}' serves source '{source}' and received read realm '{realm}'.");
 
         return OpenReadAsync(FitzKvCheckpoints.WorkloadRoute(_route, _componentName, realm), ct);
     }
@@ -248,24 +251,37 @@ public abstract partial class FitzKvProjectionStore(IKvClient client, string rou
         }
     }
 
-    void IProjectorBoundStore.EnsureServes(CheckpointIdentity identity) => EnsureServes(identity.ComponentName);
+    void IProjectorBoundStore.EnsureServes(CheckpointIdentity identity) => EnsureProjectorSource(identity);
 
-    void EnsureOwnProjector(CheckpointIdentity identity) => EnsureServes(identity.ComponentName);
-
-    // Reads derive their resource from this repository's projector name, so a batch for any other
-    // component would commit where no read ever looks: the cause is a projector registered under a
-    // different name from the one this repository was constructed with.
-    void EnsureServes(string componentName)
+    void EnsureOwnProjector(CheckpointIdentity identity)
     {
-        _ = IdentityText.Require(componentName, nameof(componentName));
+        EnsureProjectorSource(identity);
 
-        if (!string.Equals(componentName, _componentName, StringComparison.Ordinal))
+        if (identity.Pattern.IsTenantTemplate)
+            throw new InvalidOperationException($"Bind the source '{identity.Pattern}' to a tenant before accessing Fitz projector '{_componentName}'.");
+    }
+
+    void EnsureProjectorSource(CheckpointIdentity identity)
+    {
+        if (identity.ComponentName != _componentName)
         {
             throw new InvalidOperationException(
                 $"Repository '{GetType().FullName}' serves projector '{_componentName}' but was given workload "
-                + $"'{componentName}'. Register the projector under the name this repository is "
+                + $"'{identity.ComponentName}'. Register the projector under the name this repository is "
                 + "constructed with, so its query-side reads find the data it writes.");
         }
+
+        var source = _projector.Checkpoint.Pattern;
+        var pattern = identity.Pattern;
+
+        if (source == pattern || source.IsTenantTemplate && !pattern.IsTenantTemplate &&
+            source.Area == pattern.Area && source.Resource == pattern.Resource)
+        {
+            return;
+        }
+
+        throw new InvalidOperationException(
+            $"Repository '{GetType().FullName}' serves source '{source}' for projector '{_componentName}' and received source '{pattern}'.");
     }
 
     sealed class Batch : IProjectionBatch, IProjectionCommitEvidence

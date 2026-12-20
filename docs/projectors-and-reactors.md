@@ -545,6 +545,10 @@ stored key and value. The write batch binds the table to its owning repository. 
 The table checks the configured batch limit before performing a multi-row operation and validates
 all rows before staging a multi-row write.
 
+Use the same projector declaration for the Fitz store and hosted registration. The store validates
+the source area and resource when a tenant template binds to a realm. Live and candidate generations
+of this source keep their existing storage identities.
+
 `ReadSnapshotAsync` opens a committed read transaction for the exact checkpoint identity and captures
 the row and progress together. Supply a same-transaction source read when the projection retains
 source evidence in the same native transaction. The Fitz store writes that evidence with each

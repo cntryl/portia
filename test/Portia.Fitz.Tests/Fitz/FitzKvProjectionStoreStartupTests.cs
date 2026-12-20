@@ -34,6 +34,24 @@ public sealed class FitzKvProjectionStoreStartupTests
         Assert.Contains("'orders'", error.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>A matching checkpoint name does not allow a store declared for different streams.</summary>
+    [Fact]
+    public async Task ShouldRejectStartupGivenRepositoryBuiltForDifferentSource()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var other = EventStreamPattern.ForTenant("invoices");
+        using var host = Host(WorkloadScope.Global, registeredAs: "orders", repositoryServes: "orders", repositorySource: other);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => host.StartAsync(ct));
+
+        // Assert
+        var error = Assert.IsType<InvalidOperationException>(failure);
+        Assert.Contains(other.ToString(), error.Message, StringComparison.Ordinal);
+        Assert.Contains(EventStreamPattern.ForPattern("test", "orders").ToString(), error.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>A repository built for the registered name starts normally.</summary>
     [Fact]
     public async Task ShouldStartGivenRepositoryServingRegisteredProjector()
@@ -52,13 +70,13 @@ public sealed class FitzKvProjectionStoreStartupTests
         Assert.Null(exception);
     }
 
-    static IHost Host(WorkloadScope scope, string registeredAs, string repositoryServes)
+    static IHost Host(WorkloadScope scope, string registeredAs, string repositoryServes, EventStreamPattern? repositorySource = null)
     {
         var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
         _ = builder.Services.AddSingleton<IDomainEventReader, InMemoryEventStore>();
         _ = builder.Services.AddSingleton<ITenantDirectory>(new NoTenants());
         _ = builder.Services.AddScoped(_ => new OrdersRepository(new FakeKvClient(), new ProjectorIdentity(repositoryServes,
-            EventStreamPattern.ForTenant("orders"))));
+            repositorySource ?? EventStreamPattern.ForTenant("orders"))));
         _ = builder.Services.AddPortia()
             .AddTestProjector<OrdersProjector, OrdersRepository>(new ProjectorIdentity(registeredAs, scope == WorkloadScope.PerTenant
                 ? EventStreamPattern.ForTenant("orders")
