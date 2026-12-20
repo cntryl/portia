@@ -72,6 +72,8 @@ public static class AccountsApplication
             _ = application.AddBootstrap<OpenStartupAccount>($"accounts.open/{accountId}", WorkloadScope.PerTenant);
         }
 
-        return application.AddFitz(configuration.GetSection("Fitz"), fitz => fitz.DisableRequestWorkers());
+        var checkpoints = configuration["Accounts:ReconciliationCheckpointRoute"] ?? "kv://portia/accounts/reconciliation";
+        return application.AddFitz(configuration.GetSection("Fitz"),
+            fitz => fitz.DisableRequestWorkers().UseKvCheckpoints(checkpoints, KvDurability.Sync));
     }
 }
