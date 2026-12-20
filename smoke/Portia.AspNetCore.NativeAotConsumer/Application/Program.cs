@@ -75,6 +75,7 @@ _ = portia.ConfigureJson(options =>
     .AddExample("external", new App_A.FirstPayload("example"), use: PortiaContractUse.Output)
     .AddHttp(options =>
     {
+        _ = options.OpenApi.AddDocument("partner");
         options.OpenApiSchemaType = type => type == typeof(SmokeNames)
             ? typeof(string[])
             : type == typeof(SmokeCount) ? typeof(int) : null;
@@ -334,6 +335,15 @@ using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
         throw new InvalidOperationException($"Portia endpoint missing from OpenAPI document: {document}");
 
     using var openApi = JsonDocument.Parse(document);
+    using var partnerOpenApi = JsonDocument.Parse(await client.GetStringAsync("/openapi/partner.json"));
+
+    if (partnerOpenApi.RootElement.GetProperty("info").GetProperty("version").GetString() != "partner" ||
+        partnerOpenApi.RootElement.GetProperty("paths").GetProperty("/smoke").GetProperty("get")
+            .GetProperty("operationId").GetString() != "smokeRequest")
+    {
+        throw new InvalidOperationException("The named NativeAOT document did not include the shared operation.");
+    }
+
     var bindingProperties = openApi.RootElement.GetProperty("paths").GetProperty("/smoke-binding").GetProperty("post")
         .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema")
         .GetProperty("properties");

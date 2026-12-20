@@ -1,5 +1,7 @@
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.OpenApi;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -11,8 +13,6 @@ namespace Cntryl.Portia;
 /// <summary>Explicitly activates Portia's generated HTTP and OpenAPI integration.</summary>
 public static class HttpPortiaBuilderExtensions
 {
-    const string DocumentName = "v1";
-
     static readonly string[] Get = ["GET"];
 
     /// <summary>
@@ -36,8 +36,10 @@ public static class HttpPortiaBuilderExtensions
 
         _ = services.AddSingleton<PortiaOpenApiMarker>();
         PortiaCrossOrigin.AddCorsDecisions(services);
-        _ = services.AddSingleton(provider => new PortiaOpenApiDocumentCache(provider, DocumentName));
-        _ = services.AddOpenApi(DocumentName, options =>
+        _ = services.AddSingleton<PortiaOpenApiDocumentCache>();
+        _ = services.AddSingleton<IAdditionalOpenApiDocumentNameResolver, PortiaOpenApiDocumentNames>();
+        _ = services.AddOpenApi(PortiaOpenApiOptions.DefaultDocumentName);
+        _ = services.ConfigureAll<OpenApiOptions>(options =>
         {
             options.OpenApiVersion = OpenApiSpecVersion.OpenApi3_1;
             _ = options.AddSchemaTransformer<PortiaOpenApiSchemaTransformer>();
@@ -47,11 +49,10 @@ public static class HttpPortiaBuilderExtensions
                 _ = cancellationToken;
                 document.Info.Title =
                     context.ApplicationServices.GetRequiredService<IHostEnvironment>().ApplicationName;
-                document.Info.Version = DocumentName;
-                context.ApplicationServices.GetRequiredService<IOptions<PortiaHttpOptions>>().Value.OpenApi
-                    .ConfigureDocument?.Invoke(document);
-                context.ApplicationServices.GetRequiredService<IOptions<PortiaHttpOptions>>().Value.OpenApi
-                    .ApplySecuritySchemes(document);
+                document.Info.Version = context.DocumentName;
+                var portia = context.ApplicationServices.GetRequiredService<IOptions<PortiaHttpOptions>>().Value.OpenApi;
+                portia.ConfigureDocument?.Invoke(document);
+                portia.ApplySecuritySchemes(document);
                 var duplicate = document.Paths
                     .SelectMany(path => path.Value.Operations ?? [])
                     .Select(operation => operation.Value.OperationId)
@@ -63,8 +64,7 @@ public static class HttpPortiaBuilderExtensions
                     : throw new InvalidOperationException(
                         $"OpenAPI operationId '{duplicate.Key}' is duplicated; the document cannot be served.");
 
-                if (context.ApplicationServices.GetRequiredService<IOptions<PortiaHttpOptions>>().Value.OpenApi
-                    .RequireDescriptions)
+                if (portia.RequireDescriptions)
                 {
                     PortiaOpenApiDescriptionCoverage.Validate(document);
                 }
@@ -75,20 +75,25 @@ public static class HttpPortiaBuilderExtensions
         return builder;
     }
 
-    /// <summary>Maps Portia's OpenAPI 3.1 document as JSON and YAML.</summary>
+    /// <summary>Maps Portia's declared OpenAPI 3.1 documents as JSON and YAML.</summary>
     /// <param name="app">The endpoint route builder.</param>
     /// <returns>The same endpoint route builder, for chaining.</returns>
     public static IEndpointRouteBuilder MapPortiaOpenApi(this IEndpointRouteBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
 
-        // Mapped as request delegates, which keeps RequestDelegateFactory out of an AOT build and
-        // leaves these two routes out of the very document they serve.
+        // Request delegates keep RequestDelegateFactory out of an AOT build.
         var cache = app.ServiceProvider.GetRequiredService<PortiaOpenApiDocumentCache>();
-        _ = app.MapMethods($"/openapi/{DocumentName}.json", Get,
-            (RequestDelegate)(context => cache.WriteAsync(context, false)));
-        _ = app.MapMethods($"/openapi/{DocumentName}.yml", Get,
-            (RequestDelegate)(context => cache.WriteAsync(context, true)));
+
+        foreach (var name in cache.DocumentNames)
+        {
+            _ = app.MapMethods($"/openapi/{name}.json", Get,
+                (RequestDelegate)(context => cache.WriteAsync(context, name, false))).ExcludeFromDescription();
+            RequestDelegate yaml = context => cache.WriteAsync(context, name, true);
+            _ = app.MapMethods($"/openapi/{name}.yml", Get, yaml).ExcludeFromDescription();
+            _ = app.MapMethods($"/openapi/{name}.yaml", Get, yaml).ExcludeFromDescription();
+        }
+
         return app;
     }
 
@@ -98,9 +103,24 @@ public static class HttpPortiaBuilderExtensions
     /// <param name="cancellationToken">A token that cancels document generation or file writing.</param>
     /// <remarks>The first successful render fixes the document shared with the HTTP OpenAPI endpoints.</remarks>
     /// <exception cref="InvalidOperationException"><c>AddHttp()</c> was not called.</exception>
-    public static async Task WritePortiaOpenApiYamlAsync(
+    [SuppressMessage("ApiDesign", "RS0026", Justification = "The default overload accepts one path; named exports require both document name and path.")]
+    public static Task WritePortiaOpenApiYamlAsync(
         this WebApplication app,
         string path = "openapi.yml",
+        CancellationToken cancellationToken = default
+    ) => app.WritePortiaOpenApiYamlAsync(PortiaOpenApiOptions.DefaultDocumentName, path, cancellationToken);
+
+    /// <summary>Writes a declared OpenAPI 3.1 document as YAML without starting the app.</summary>
+    /// <param name="app">The built web application after all endpoints have been mapped.</param>
+    /// <param name="documentName">The case-insensitive name of a declared document.</param>
+    /// <param name="path">The output path, relative to the current working directory when not rooted.</param>
+    /// <param name="cancellationToken">A token that cancels document generation or file writing.</param>
+    /// <exception cref="InvalidOperationException"><c>AddHttp()</c> was not called or the document name was not declared.</exception>
+    [SuppressMessage("ApiDesign", "RS0026", Justification = "The named overload requires both document name and path.")]
+    public static async Task WritePortiaOpenApiYamlAsync(
+        this WebApplication app,
+        string documentName,
+        string path,
         CancellationToken cancellationToken = default
     )
     {
@@ -116,7 +136,7 @@ public static class HttpPortiaBuilderExtensions
         var destination = Path.GetFullPath(path);
         cancellationToken.ThrowIfCancellationRequested();
         var cache = app.Services.GetRequiredService<PortiaOpenApiDocumentCache>();
-        var yaml = await cache.GetYamlAsync(() => RegisterEndpointDataSources(app), cancellationToken)
+        var yaml = await cache.GetYamlAsync(documentName, () => RegisterEndpointDataSources(app), cancellationToken)
             .ConfigureAwait(false);
         var temporary = Path.Combine(Path.GetDirectoryName(destination)!, $".portia-openapi-{Guid.NewGuid():N}.tmp");
         var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096,
