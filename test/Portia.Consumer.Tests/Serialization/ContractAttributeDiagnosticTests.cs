@@ -3,6 +3,24 @@ namespace Cntryl.Portia.Consumer;
 public sealed class ContractAttributeDiagnosticTests
 {
     [Fact]
+    public void ShouldExplainMigrationGivenRemovedConditionalAttribute()
+    {
+        // Arrange
+        const string source = """
+            using Cntryl.Portia;
+            public sealed record Contract(string Mode,
+                [property: RequiredWhen(nameof(Mode), "scheduled")] string? When = null) : IRequest;
+            """;
+
+        // Act
+        var diagnostics = GeneratorCompilation.Diagnostics(source, new PortiaJsonMetadataGenerator());
+
+        // Assert
+        Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "PORTIA031" &&
+            diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("typed request guard", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void ShouldRemoveRangeAttributeGivenExactDecimalContractAssembly()
     {
         // Arrange

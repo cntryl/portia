@@ -13,6 +13,7 @@ using Cntryl.Portia;
 using Cntryl.Portia.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.OpenApi;
 using PortiaSmoke.Contracts;
 using PortiaSmoke.ExternalContracts;
 
@@ -78,6 +79,7 @@ _ = portia.ConfigureJson(options =>
     .AddHttp(options =>
     {
         _ = options.OpenApi.AddDocument("partner");
+        options.OpenApi.ConfigureDocument = SmokeScheduleGuard.Describe;
         options.OpenApiSchemaType = type => type == typeof(SmokeNames)
             ? typeof(string[])
             : type == typeof(SmokeCount) ? typeof(int) : null;
@@ -91,6 +93,7 @@ _ = portia.ConfigureJson(options =>
     .AddRequestGuard<SmokeQuoteGuard>()
     .AddRequestHandler<SmokePageHandler>()
     .AddRequestHandler<SmokeScheduleHandler>()
+    .AddRequestGuard<SmokeScheduleGuard>()
     .AddRequestHandler<SmokeRenameHandler>()
     .AddRequestHandler<SmokeArchiveHandler>()
     .AddRequestHandler<SmokeCreateHandler>()
@@ -292,6 +295,9 @@ using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
     if (scheduleFailure.StatusCode != HttpStatusCode.BadRequest)
         throw new InvalidOperationException("Native conditional validation accepted a missing value.");
 
+    if (!(await scheduleFailure.Content.ReadAsStringAsync()).Contains("Scheduled jobs require a nonblank schedule.", StringComparison.Ordinal))
+        throw new InvalidOperationException("Native conditional validation did not apply the application's schedule policy.");
+
     using var manual = new StringContent("""{"plan":"manual"}""", Encoding.UTF8, "application/json");
     using var scheduleSuccess = await client.PostAsync("/smoke-schedule", manual);
 
@@ -385,6 +391,14 @@ using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
         .GetProperty("schema");
     var schemaId = schema.GetProperty("$ref").GetString()!.Split('/')[^1];
     var properties = components.GetProperty(schemaId).GetProperty("properties");
+    var scheduleSchema = openApi.RootElement.GetProperty("paths").GetProperty("/smoke-schedule").GetProperty("post")
+        .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema");
+
+    if (scheduleSchema.GetProperty("if").GetProperty("properties").GetProperty("plan").GetProperty("const").GetString() != "scheduled" ||
+        scheduleSchema.GetProperty("then").GetProperty("required")[0].GetString() != "schedule")
+    {
+        throw new InvalidOperationException("Native schedule schema lost the application's conditional input rule.");
+    }
 
     if (components.GetProperty(schemaId).GetProperty("description").GetString() != "Native payload." ||
         properties.GetProperty("display_name").GetProperty("description").GetString() != "Display name." ||
@@ -757,13 +771,56 @@ sealed class SmokePageHandler : IRequestHandler<SmokePage, Page<string>>
 [RequestTransport("callable")]
 sealed record SmokeSchedule(
     [property: JsonPropertyName("plan")] string Mode,
-    [property: RequiredWhen(nameof(SmokeSchedule.Mode), "scheduled")] string? Schedule = null) :
+    string? Schedule = null) :
     IRequest<string>;
 
 sealed class SmokeScheduleHandler : IRequestHandler<SmokeSchedule, string>
 {
     public ValueTask<Result<string>> HandleAsync(IRequestContext<SmokeSchedule> context, CancellationToken ct) =>
         ValueTask.FromResult(Result<string>.Success(context.Request.Mode));
+}
+
+sealed class SmokeScheduleGuard : IRequestGuard<SmokeSchedule>
+{
+    const string Scheduled = "scheduled";
+    const string Nonblank = @"[^\u0009-\u000D\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]";
+
+    public ValueTask<Result> GuardAsync(IRequestContext<SmokeSchedule> context, CancellationToken ct) =>
+        ValueTask.FromResult(context.Request.Mode == Scheduled && string.IsNullOrWhiteSpace(context.Request.Schedule)
+            ? Result.Failure(RequestError.Validation("Scheduled jobs require a nonblank schedule."))
+            : Result.Success);
+
+    internal static void Describe(OpenApiDocument document)
+    {
+        if (!document.Paths.TryGetValue("/smoke-schedule", out var path) ||
+            path.Operations?.TryGetValue(HttpMethod.Post, out var operation) != true ||
+            operation?.RequestBody?.Content is not { } content ||
+            !content.TryGetValue("application/json", out var body) || body is not OpenApiMediaType { Schema: { } shape } media)
+        {
+            return;
+        }
+
+        media.Schema = new OpenApiSchema
+        {
+            AllOf = [shape],
+            If = new OpenApiSchema
+            {
+                Required = new HashSet<string>(StringComparer.Ordinal) { "plan" },
+                Properties = new Dictionary<string, IOpenApiSchema>(StringComparer.Ordinal)
+                {
+                    ["plan"] = new OpenApiSchema { Const = Scheduled }
+                }
+            },
+            Then = new OpenApiSchema
+            {
+                Required = new HashSet<string>(StringComparer.Ordinal) { "schedule" },
+                Properties = new Dictionary<string, IOpenApiSchema>(StringComparer.Ordinal)
+                {
+                    ["schedule"] = new OpenApiSchema { Type = JsonSchemaType.String, Pattern = Nonblank }
+                }
+            }
+        };
+    }
 }
 
 sealed record SmokeRename(int Id, string Name) : IRequest;

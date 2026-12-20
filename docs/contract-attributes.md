@@ -57,20 +57,14 @@ Every contract carries generated JSON metadata; no request needs a serializer ro
 
 ## Conditional input requirements
 
-Use `RequiredWhen` on a readable constructor-bound nullable input whose omitted value is null.
-The selector is a separate constructor-bound string with no default. The match is ordinal.
+Use a typed request guard when one value makes another input necessary. Leave the conditional
+member nullable with a null default so omission reaches the guard. The guard checks the
+effective deserialized values after authorization and returns a validation result.
 
-```csharp
-public sealed record ScheduleJob(
-    string Mode,
-    [RequiredWhen(nameof(ScheduleJob.Mode), "scheduled")] DateTimeOffset? SendAt = null)
-    : IRequest;
-```
-
-A scheduled job must supply `SendAt`. For strings, the requirement also rejects empty and
-whitespace-only values. Other selector values leave the property optional. HTTP keeps both members
-in the generated JSON body. The generated input schema uses each member's effective JSON name in
-`if` and `then`.
+Expose the corresponding input rule in the application's schema. The
+[HTTP smoke consumer](../smoke/Portia.AspNetCore.NativeAotConsumer/Application/Program.cs) uses
+OpenAPI `if` and `then` on the request body and an ordinal match in the guard. Use typed request
+cases when each variant has a distinct payload.
 
 ## Supported facts
 

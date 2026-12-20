@@ -111,11 +111,6 @@ static class JsonDescriptionEmission
     // The compilation whose facts are being written, so attributes are bound only when their names could matter.
     [ThreadStatic] static Compilation? CurrentCompilation;
 
-    static IEnumerable<AttributeData> RequiredWhen(ISymbol member) =>
-        CurrentCompilation is { } compilation && !ContractAttributeNames.MayDescribe(member, compilation)
-            ? []
-            : RequiredWhenShape.Attributes(member);
-
     static ImmutableArray<AttributeData> Bound(ISymbol symbol) =>
         CurrentCompilation is { } compilation && !ContractAttributeNames.MayDescribe(symbol, compilation)
             ? []
@@ -291,27 +286,7 @@ static class JsonDescriptionEmission
                 if (rules.Length > 0 && CountExpression(memberType) is { } count)
                     memberFacts.Append("Count = static value => ").Append(count).AppendLine(",");
 
-                var conditions = RequiredWhen(member)
-                    .Select(attribute => RequiredWhenShape.Resolve((INamedTypeSymbol)type, member, attribute))
-                    .Where(shape => shape is not null).ToArray();
-
-                if (conditions.Length > 0)
-                {
-                    memberFacts.AppendLine("RequiredWhen = new global::Cntryl.Portia.PortiaRequiredWhen[] {");
-
-                    foreach (var condition in conditions)
-                    {
-                        memberFacts.Append("new(").Append(Literal(condition!.Selector)).Append(", ")
-                            .Append(Literal(condition.Value)).Append(", static value => ((")
-                            .Append(Type(type)).Append(")value).@").Append(condition.Selector).AppendLine("),");
-                    }
-
-                    memberFacts.AppendLine("},");
-                }
-
-
-                var validates = rules.Length > 0 || conditions.Length > 0 ||
-                                reachesValidation(memberType);
+                var validates = rules.Length > 0 || reachesValidation(memberType);
 
                 if (validates)
                     memberFacts.AppendLine("HasValidation = true,");
@@ -374,7 +349,7 @@ static class JsonDescriptionEmission
         if (graph is not null && graph.OwnValidation.TryGetValue(node.Type, out var known))
             return known;
 
-        var own = node.Members.Any(member => ValidationRules(member).Any() || RequiredWhen(member).Any());
+        var own = node.Members.Any(member => ValidationRules(member).Any());
 
         graph?.OwnValidation[node.Type] = own;
 
