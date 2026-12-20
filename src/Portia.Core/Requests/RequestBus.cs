@@ -677,10 +677,15 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
         IRequestBase request,
         IRequestContext context,
         CancellationToken ct
-    ) =>
-        request is ITenantRequest tenant
+    )
+    {
+        if (policies.ActorPolicy is { } policy && ActorPolicyError(policy, context.Actor) is { } denial)
+            return ValueTask.FromResult(Result.Failure(denial));
+
+        return request is ITenantRequest tenant
             ? AuthorizeTenantAsync(policies, tenant, context, ct)
             : RequestCheckRunner.RunAsync(services, policies.Authorizers, request, context, ct);
+    }
 
     async ValueTask<Result> AuthorizeTenantAsync(
         RequestPolicies policies,
@@ -698,11 +703,31 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
             : authorization;
     }
 
+    static RequestError? ActorPolicyError(RequestActorPolicy policy, RequestActorView actor)
+    {
+        if (policy == RequestActorPolicy.Public)
+            return null;
+
+        if (!ActorAttribution.TryFromAuthenticatedActor(actor, out _))
+        {
+            return RequestError.Unauthorized(policy == RequestActorPolicy.System
+                ? "The request requires one unambiguous authenticated system actor."
+                : "The request requires one unambiguous authenticated actor.");
+        }
+
+        return policy == RequestActorPolicy.System && !RequestActor.IsSystem(actor)
+            ? RequestError.Forbidden("The request requires a system actor.")
+            : null;
+    }
+
     // An unprotected request under RequireAuthorization() is a composition mistake, not an access
     // decision: throwing names the fix, where a Forbidden result would pass for a real denial.
     [DoesNotReturn]
     void ThrowUnprotectedRequest(Type requestType)
     {
+        if (registry.ConflictingActorPolicyTypes.Contains(requestType))
+            throw new InvalidOperationException($"Request type '{requestType.FullName}' has conflicting actor policy declarations.");
+
         if (registry.InvalidActorClassificationTypes.Contains(requestType))
         {
             throw new InvalidOperationException(

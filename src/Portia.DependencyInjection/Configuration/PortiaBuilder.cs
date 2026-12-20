@@ -145,6 +145,23 @@ public sealed partial class PortiaBuilder
         return this;
     }
 
+    /// <summary>Sets the actor evidence required by a request contract or family.</summary>
+    /// <typeparam name="TRequest">The request contract or shared family.</typeparam>
+    /// <param name="policy">The required actor evidence.</param>
+    /// <returns>This builder.</returns>
+    public PortiaBuilder AddRequestActorPolicy<TRequest>(RequestActorPolicy policy) where TRequest : IRequestBase
+    {
+        if (!Enum.IsDefined(policy))
+            throw new ArgumentOutOfRangeException(nameof(policy), policy, "Choose a defined request actor policy.");
+
+        if (!_catalog.ActorPolicies.TryAdd(typeof(TRequest), policy) && _catalog.ActorPolicies[typeof(TRequest)] != policy)
+            throw new InvalidOperationException($"Request scope '{typeof(TRequest)}' has conflicting actor policies.");
+
+        return this;
+    }
+
+    internal IReadOnlyDictionary<Type, RequestActorPolicy> ActorPolicies => _catalog.ActorPolicies;
+
     internal RequestAuthorizationRequirement? AuthorizationRequirement() =>
         _catalog.AuthorizationRequired ? new RequestAuthorizationRequirement(_catalog.AnonymousRequests) : null;
 

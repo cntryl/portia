@@ -35,3 +35,4 @@ Cntryl.Portia.IRequestFeatureRegistration.AddRequestGuard<TGuard>() -> Cntryl.Po
 Cntryl.Portia.IRequestFeatureRegistration.AddRequestHandler<THandler>() -> Cntryl.Portia.IRequestFeatureRegistration!
 Cntryl.Portia.IRequestFeatureRegistration.AddRequestPipelineBehavior<TBehavior>(int order = 0) -> Cntryl.Portia.IRequestFeatureRegistration!
 Cntryl.Portia.PortiaBuilder.AddRequestFeature(System.Action<Cntryl.Portia.IRequestFeatureRegistration!>! configure) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.AddRequestActorPolicy<TRequest>(Cntryl.Portia.RequestActorPolicy policy) -> Cntryl.Portia.PortiaBuilder!

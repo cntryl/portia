@@ -22,13 +22,15 @@ namespace Cntryl.Portia;
 ///     Whether authorization is required but nothing protects this request, so dispatch must refuse it.
 /// </param>
 /// <param name="requiresTenantParticipation">Whether dispatch must confirm the request tenant with the directory.</param>
+/// <param name="actorPolicy">The explicit actor evidence required by the handler composition.</param>
 sealed class RequestPolicies(
     string name,
     RequestAuthorizerRegistration[] authorizers,
     RequestPipelineBehaviorRegistration[] behaviorsInnermostFirst,
     RequestGuardRegistration[] guards,
     bool isUnprotected,
-    bool requiresTenantParticipation)
+    bool requiresTenantParticipation,
+    RequestActorPolicy? actorPolicy)
 {
     readonly ConcurrentDictionary<Type, object> _results = new();
     readonly ConcurrentDictionary<Type, object> _streams = new();
@@ -39,7 +41,8 @@ sealed class RequestPolicies(
 
     internal string Name { get; } = name;
     internal RequestAuthorizerRegistration[] Authorizers { get; } = authorizers;
-    internal bool HasAdmissionChecks => Authorizers.Length != 0 || requiresTenantParticipation;
+    internal RequestActorPolicy? ActorPolicy => actorPolicy;
+    internal bool HasAdmissionChecks => Authorizers.Length != 0 || requiresTenantParticipation || actorPolicy.HasValue;
     internal bool HasGuards => guards.Length != 0;
     internal RequestGuardRegistration[] Guards => guards;
     internal RequestPipelineBehaviorRegistration[] Behaviors { get; } = behaviorsInnermostFirst;

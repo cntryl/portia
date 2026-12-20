@@ -144,6 +144,10 @@ Cntryl.Portia.RequestActorView.Identity.get -> Cntryl.Portia.RequestActorIdentit
 Cntryl.Portia.RequestActorView.IsInRole(string! role) -> bool
 Cntryl.Portia.RequestActorView.RequestActorView(System.Security.Claims.ClaimsPrincipal! principal) -> void
 Cntryl.Portia.RequestActorView.ToClaimsPrincipal() -> System.Security.Claims.ClaimsPrincipal!
+Cntryl.Portia.RequestActorPolicy
+Cntryl.Portia.RequestActorPolicy.Authenticated = 2 -> Cntryl.Portia.RequestActorPolicy
+Cntryl.Portia.RequestActorPolicy.Public = 1 -> Cntryl.Portia.RequestActorPolicy
+Cntryl.Portia.RequestActorPolicy.System = 3 -> Cntryl.Portia.RequestActorPolicy
 static Cntryl.Portia.RequestActor.IsSystem(Cntryl.Portia.RequestActorView! actor) -> bool
 static Cntryl.Portia.ActorAttribution.TryFromAuthenticatedActor(Cntryl.Portia.RequestActorView! actor, out Cntryl.Portia.ActorAttribution? attribution) -> bool
 Cntryl.Portia.ProjectorIdentity

@@ -330,6 +330,54 @@ public sealed class RequireAuthorizationTests
         Assert.Same(builder, returned);
     }
 
+    /// <summary>A composed actor policy is enforced for a request with an ordinary shape.</summary>
+    [Fact]
+    public async Task ShouldRequireAnIssuedActorGivenExplicitComposition()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<UnclassifiedActorHandler>();
+        _ = services.AddSingleton<RequestHandlerRegistration>(
+            new RequestRegistration<UnclassifiedActorCommand, UnclassifiedActorHandler>());
+        _ = services.AddPortia().RequireAuthorization()
+            .AddRequestActorPolicy<UnclassifiedActorCommand>(RequestActorPolicy.Authenticated);
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var bus = scope.ServiceProvider.GetRequiredService<IRequestBus>();
+        var ct = TestContext.Current.CancellationToken;
+
+        // Act
+        var anonymous = await bus.SendAsync(new UnclassifiedActorCommand(), RequestActor.Anonymous, ct);
+        var issued = await bus.SendAsync(new UnclassifiedActorCommand(), RequestActor.System, ct);
+
+        // Assert
+        Assert.Equal(RequestErrorKind.Unauthorized, anonymous.Error?.Kind);
+        Assert.True(issued.IsSuccess);
+    }
+
+    /// <summary>An old system marker and an explicit public policy cannot silently widen access.</summary>
+    [Fact]
+    public async Task ShouldFailClosedGivenConflictingActorDeclarations()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<RequestHandlerRegistration>(
+            new RequestRegistration<SystemActorCommand, SystemActorHandler>());
+        _ = services.AddPortia().AddRequestActorPolicy<SystemActorCommand>(RequestActorPolicy.Public);
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var bus = scope.ServiceProvider.GetRequiredService<IRequestBus>();
+
+        // Act
+        var error = await Record.ExceptionAsync(async () =>
+            await bus.SendAsync(new SystemActorCommand(), RequestActor.Anonymous, TestContext.Current.CancellationToken));
+
+        // Assert
+        var failure = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains(nameof(SystemActorCommand), failure.Message, StringComparison.Ordinal);
+        Assert.Contains("actor policy", failure.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>Request actor policy registration is idempotent and opts in to fail-closed dispatch.</summary>
     [Fact]
     public async Task ShouldRegisterRequestActorPoliciesGivenRepeatedOptIn()

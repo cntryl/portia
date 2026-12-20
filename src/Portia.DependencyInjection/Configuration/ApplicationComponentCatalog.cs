@@ -10,6 +10,7 @@ sealed class ApplicationComponentCatalog
     internal Dictionary<string, Type> WorkloadNames { get; } = [with(StringComparer.Ordinal)];
     internal Dictionary<string, BootstrapRegistration> Bootstraps { get; } = [with(StringComparer.Ordinal)];
     internal Dictionary<Type, RequestTransportRegistration> Requests { get; } = [];
+    internal Dictionary<Type, RequestActorPolicy> ActorPolicies { get; } = [];
     internal Dictionary<Type, Type> HandlerRequests { get; } = [];
     internal Dictionary<(Type ScopeType, Type AuthorizerType), AuthorizationStage> Authorizers { get; } = [];
     internal Dictionary<(Type ScopeType, Type BehaviorType), int> Behaviors { get; } = [];

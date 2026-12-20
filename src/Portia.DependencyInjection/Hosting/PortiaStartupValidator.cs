@@ -70,6 +70,12 @@ sealed class PortiaStartupValidator(
                 "RequireAuthorization() is enabled, but the registered RequestRegistry was not composed by AddPortia(), so dispatch would not enforce it. Remove the custom RequestRegistry registration.");
         }
 
+        if (requests.ConflictingActorPolicyTypes.Count > 0)
+        {
+            var types = requests.ConflictingActorPolicyTypes.Select(type => type.FullName).Order(StringComparer.Ordinal);
+            throw new InvalidOperationException($"Conflicting actor policy declarations: {string.Join(", ", types)}.");
+        }
+
         if (requests.InvalidActorClassificationTypes.Count > 0)
         {
             var invalidActors = requests.InvalidActorClassificationTypes.Select(type => type.FullName ?? type.Name)
