@@ -20,6 +20,7 @@ public static class EventAssert
     /// <param name="stream">The owning aggregate's stream.</param>
     /// <param name="expected">The events expected from offset zero, including any audits.</param>
     /// <param name="ct">Cancels the stream read.</param>
+    /// <exception cref="OperationCanceledException"><paramref name="ct" /> is canceled.</exception>
     /// <exception cref="InvalidOperationException">A record's stream, offset, type, payload, or the stream length differs.</exception>
     public static async ValueTask StreamAsync(
         IDomainEventReader reader,
@@ -34,8 +35,10 @@ public static class EventAssert
         ct.ThrowIfCancellationRequested();
         var offset = 0;
 
-        await foreach (var record in reader.ReadAsync(stream, 0, ct).WithCancellation(ct).ConfigureAwait(false))
+        await foreach (var record in reader.ReadAsync(stream, ct).WithCancellation(ct).ConfigureAwait(false))
         {
+            ct.ThrowIfCancellationRequested();
+
             if (record.Stream != stream)
                 throw new InvalidOperationException($"Stream '{stream}' received a record from '{record.Stream}' at offset {offset}.");
 

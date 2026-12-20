@@ -102,12 +102,37 @@ public sealed class EventAssertStreamTests
         Assert.Contains(detail, message, StringComparison.Ordinal);
     }
 
+    /// <summary>Cancellation takes precedence over a mismatch in a record already being read.</summary>
+    [Fact]
+    public async Task ShouldCancelGivenRecordArrivesAfterCancellation()
+    {
+        // Arrange
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var reader = new FixedStreamReader(ReadAfterCancellationAsync());
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => EventAssert.StreamAsync(reader, Stream,
+            [EventAssert.Expect<ValueChanged>()], cancellation.Token).AsTask());
+
+        // Assert
+        Assert.Equal(cancellation.Token, Assert.IsType<OperationCanceledException>(failure).CancellationToken);
+
+        async IAsyncEnumerable<DomainEventRecord> ReadAfterCancellationAsync()
+        {
+            await cancellation.CancelAsync();
+            yield return new DomainEventRecord(Stream, new Closed(), 0, EventCursor.Start);
+        }
+    }
+
     sealed record Closed : DomainEvent;
 
-    sealed class FixedStreamReader(params DomainEventRecord[] records) : IDomainEventReader
+    sealed class FixedStreamReader(IAsyncEnumerable<DomainEventRecord> records) : IDomainEventReader
     {
-        public IAsyncEnumerable<DomainEventRecord> ReadAsync(EventStreamAddress stream, ulong fromOffset, CancellationToken ct) =>
-            records.ToAsyncEnumerable();
+        internal FixedStreamReader(params DomainEventRecord[] records) : this(records.ToAsyncEnumerable())
+        {
+        }
+
+        public IAsyncEnumerable<DomainEventRecord> ReadAsync(EventStreamAddress stream, ulong fromOffset, CancellationToken ct) => records;
 
         public IAsyncEnumerable<DomainEventRecord> ReadAsync(EventStreamPattern pattern, EventCursor cursor, CancellationToken ct) =>
             throw new NotSupportedException();
