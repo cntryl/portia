@@ -1,7 +1,6 @@
 namespace Acme.Accounts.Core.Features.Accounts.Handlers;
 
 /// <summary>Reads one projected account.</summary>
-[RequestGroupMember<AccountsPortiaExtensions.AccountRequests>(RequestComponentRole.Handler)]
 public sealed class GetAccountHandler(IAccountReadRepository accounts) : IRequestHandler<GetAccount, AccountReadModel>
 {
     /// <inheritdoc />

@@ -67,18 +67,16 @@ public sealed class ApplicationBoundaryAnalyzerTests
     [InlineData("Features/Orders/OrdersPortiaExtensions.cs", true, false)]
     [InlineData("Features/Orders/OrdersPortiaExtensions.cs", false, false)]
     [InlineData("Features/Shipping/ShippingPortiaExtensions.cs", true, true)]
-    public void ShouldRequireActivationGivenGroupedSystemHandler(string path, bool activate, bool misplaced)
+    public void ShouldRequireActivationGivenFeatureSystemHandler(string path, bool activate, bool misplaced)
     {
         // Arrange
-        var selection = activate ? "builder.AddRequestGroup<InternalOrders>();" : ";";
+        var selection = activate ? "builder.AddRequestFeature(static feature => feature.AddRequestHandler<RefreshHandler>());" : ";";
         var source = $$"""
             using Cntryl.Portia;
             using System.Threading;
             using System.Threading.Tasks;
             namespace Shop.Core.Features.Orders;
-            public sealed class InternalOrders;
             public sealed record Refresh : IRequest, ISystemRequest;
-            [RequestGroupMember<InternalOrders>(RequestComponentRole.Handler)]
             public sealed class RefreshHandler : IRequestHandler<Refresh>
             {
                 public ValueTask<Result> HandleAsync(IRequestContext<Refresh> context, CancellationToken ct) => default;

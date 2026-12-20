@@ -16,7 +16,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 
     static readonly DiagnosticDescriptor InternalRequestRegistration = new("PORTIA214",
         "System request handler is not registered",
-        "System request handler '{0}' is not registered. Register it in the owning feature with AddRequestHandler<{0}> or activate a request group that declares its handler role.",
+        "System request handler '{0}' is not registered. Select AddRequestHandler<{0}> in the owning feature.",
         "PortiaRequests", DiagnosticSeverity.Warning, true, customTags: [WellKnownDiagnosticTags.CompilationEnd]);
 
     /// <inheritdoc />
@@ -34,13 +34,12 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                 return;
 
             var registeredHandlers = new ConcurrentBag<INamedTypeSymbol>();
-            var registeredGroups = new ConcurrentBag<INamedTypeSymbol>();
             var hydrationCalls = project.Role == "Core"
                 ? new HydrationCallGraph(start.Compilation.Assembly)
                 : null;
             start.RegisterCompilationEndAction(end =>
             {
-                ReportInternalRequestRegistrations(end, registeredHandlers, registeredGroups);
+                ReportInternalRequestRegistrations(end, registeredHandlers);
                 hydrationCalls?.Report(end);
             });
             start.RegisterOperationAction(operation =>
@@ -52,7 +51,8 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                     hydrationCalls.Add(caller.OriginalDefinition, method.OriginalDefinition, invocation.Syntax, Hydrates(method));
 
                 if (project.Role is not ("Core" or "Adapter") ||
-                    !SymbolNames.Is(method.ContainingType, "Cntryl.Portia.PortiaBuilder") ||
+                    !(SymbolNames.Is(method.ContainingType, "Cntryl.Portia.PortiaBuilder") ||
+                      SymbolNames.Is(method.ContainingType, "Cntryl.Portia.IRequestFeatureRegistration")) ||
                     method.TypeArguments.FirstOrDefault() is not INamedTypeSymbol member)
                 {
                     return;
@@ -60,12 +60,6 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 
                 if (method.Name == "AddRequestHandler")
                     registeredHandlers.Add(member);
-
-                if (method.Name == "AddRequestGroup" &&
-                    SymbolEqualityComparer.Default.Equals(member.ContainingAssembly, operation.Compilation.Assembly))
-                {
-                    registeredGroups.Add(member);
-                }
             }, OperationKind.Invocation);
         });
     }
@@ -174,12 +168,10 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 
     static void ReportInternalRequestRegistrations(
         CompilationAnalysisContext context,
-        ConcurrentBag<INamedTypeSymbol> registeredHandlers,
-        ConcurrentBag<INamedTypeSymbol> registeredGroups
+        ConcurrentBag<INamedTypeSymbol> registeredHandlers
     )
     {
         var registered = new HashSet<ISymbol>(registeredHandlers, SymbolEqualityComparer.Default);
-        var groups = new HashSet<ISymbol>(registeredGroups, SymbolEqualityComparer.Default);
 
         foreach (var handler in context.Compilation.GetSymbolsWithName(_ => true, SymbolFilter.Type)
                      .OfType<INamedTypeSymbol>()
@@ -189,8 +181,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                                         && requestType.AllInterfaces.Any(iface =>
                                             SymbolNames.Is(iface, "Cntryl.Portia.ISystemRequest")))))
         {
-            if (!registered.Contains(handler) && !handler.GetAttributes().Any(attribute =>
-                    RegistrationCallInterceptorGenerator.IsActivatedGroupHandler(handler, attribute, groups, context.CancellationToken)))
+            if (!registered.Contains(handler))
             {
                 context.ReportDiagnostic(Diagnostic.Create(InternalRequestRegistration,
                     handler.Locations.FirstOrDefault(), handler.Name));

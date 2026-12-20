@@ -3,7 +3,6 @@ using Acme.Accounts.Core.Features.Transactions.Execution;
 
 namespace Acme.Accounts.Core.Features.Transactions.Handlers;
 
-[RequestGroupMember<TransactionsPortiaExtensions.TransactionRequests>(RequestComponentRole.Handler)]
 sealed class WithdrawFundsHandler(IAccountReadRepository accounts, TransactionPosting postings)
     : IRequestHandler<WithdrawFunds>
 {

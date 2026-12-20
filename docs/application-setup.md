@@ -103,20 +103,15 @@ membership that must run before permission and resource access checks. Applicabl
 guards must all succeed before the handler runs. Register behaviors with
 `AddRequestPipelineBehavior<TBehavior>(order)`; lower orders wrap higher orders.
 
-When a feature always enables a set of roles together, nest a marker class in its `PortiaExtensions` and
-annotate each member with `[RequestGroupMember<Marker>(RequestComponentRole.Handler)]` or its
-`Authorizer`, `Guard`, or `Behavior` role. Use `Stage` for an authorizer to override `ResourceAccess`
-and `Order` for a behavior to override zero. Activate the marker with `AddRequestGroup<Marker>()`
-in the feature's `PortiaExtensions` method. Adding a member then requires changing only the feature
-source. Accounts selects its balance directory separately because only hosts with its read port can
-serve it. Individual component registrations can be combined with group selection.
+Use `AddRequestFeature` when a feature selects several components together. Declare its handlers,
+authorizers, guards, and behaviors in the feature's `PortiaExtensions` method. Accounts selects
+its balance directory separately because only hosts with its read port can serve it.
 [Accounts composition](../example/src/Acme.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs)
 
-The compiler reports invalid concrete role selections and permission tokens it can see.
-Portia validates the whole group before adding its services, including conflicting handlers,
-authorizer stages, and behavior orders. Identical selections compose once. The generated metadata
-supplies typed dispatch, scoped activation, and permission expressions. HTTP mappings, MCP tools,
-and Fitz listener configuration still belong in the host's transport setup.
+Portia validates the complete selection before adding services. It checks conflicting handlers,
+authorizer stages, behavior orders, and dual authorizer and guard roles. Identical selections
+compose once. Generated metadata supplies typed dispatch, scoped activation, and permission
+expressions. HTTP mappings, MCP tools, and Fitz listener configuration belong in host composition.
 
 In a trimmed or NativeAOT host, an assembly's module initializer retains its generated request
 components and their public constructors. That lets the host select roles through generic helpers

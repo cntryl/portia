@@ -48,6 +48,11 @@ alerts are as breaking to change as an API.
   synchronous handler failures, and `WithoutValue` to retain a typed request's outcome.
   [Request pipeline](docs/request-pipeline.md#what-will-surprise-you)
 
+- Select feature handlers, authorizers, guards, and behaviors in `AddRequestFeature`.
+  Feature registration validates the complete selection before adding services, replacing marker
+  classes, `RequestGroupMember` attributes, and `AddRequestGroup`.
+  [Application setup](docs/application-setup.md)
+
 ## 0.24.10
 
 - Run Fitz, Cassie, and Sqrzl test and qualification workflows from `:latest` instead of

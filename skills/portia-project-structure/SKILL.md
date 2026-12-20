@@ -133,8 +133,9 @@ and expose them without implementing handlers or business decisions.
 public static class AccountsPortiaExtensions
 {
     public static PortiaBuilder AddAccountsFeature(this PortiaBuilder builder, ProjectorIdentity checkpoint) =>
-        builder.AddRequestGroup<AccountRequests>()
-            .AddRequestAuthorizer<AccountRequestAuthorizer>()
+        builder.AddRequestFeature(static feature => feature
+                .AddRequestHandler<OpenAccountHandler>()
+                .AddRequestAuthorizer<AccountRequestAuthorizer>())
             .AddProjector<AccountProjector, IAccountProjectionRepository>(checkpoint);
 }
 ```

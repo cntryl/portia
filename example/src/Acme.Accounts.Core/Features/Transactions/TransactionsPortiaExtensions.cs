@@ -1,14 +1,13 @@
 using Acme.Accounts.Common.Features.Transactions.Events;
 using Acme.Accounts.Core.Features.Accounts;
 using Acme.Accounts.Core.Features.Transactions.Execution;
+using Acme.Accounts.Core.Features.Transactions.Handlers;
 
 namespace Acme.Accounts.Core.Features.Transactions;
 
 /// <summary>Registers the ledger's individual debit and credit commands.</summary>
 public static class TransactionsPortiaExtensions
 {
-    internal sealed class TransactionRequests;
-
     /// <summary>Adds postings to an application that composes the Accounts feature.</summary>
     public static PortiaBuilder AddTransactionsFeature(this PortiaBuilder builder)
     {
@@ -16,6 +15,8 @@ public static class TransactionsPortiaExtensions
         var ledger = EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea);
         return builder.AddEventStreamSource<TransactionPosted>(ledger)
             .AddEventStreamSource<BalanceSettled>(ledger)
-            .AddRequestGroup<TransactionRequests>();
+            .AddRequestFeature(static feature => feature
+                .AddRequestHandler<DepositFundsHandler>()
+                .AddRequestHandler<WithdrawFundsHandler>());
     }
 }

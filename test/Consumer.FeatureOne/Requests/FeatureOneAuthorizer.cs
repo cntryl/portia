@@ -1,6 +1,5 @@
 namespace Cntryl.Portia.Consumer;
 
-[RequestGroupMember<FeatureOneRequests>(RequestComponentRole.Authorizer, Stage = AuthorizationStage.Principal)]
 public sealed class FeatureOneAuthorizer : IRequestAuthorizer<FeatureOneRequest>, IRequestGuard<FeatureOneRequest>
 {
     public ValueTask<Result> AuthorizeAsync(IRequestContext<FeatureOneRequest> context, CancellationToken ct)
@@ -10,7 +9,6 @@ public sealed class FeatureOneAuthorizer : IRequestAuthorizer<FeatureOneRequest>
         => ValueTask.FromResult(Result.Success);
 }
 
-[RequestGroupMember<FeatureOneRequests>(RequestComponentRole.Guard)]
 sealed class FeatureOneGuard : IRequestGuard<FeatureOneRequest>
 {
     public ValueTask<Result> GuardAsync(IRequestContext<FeatureOneRequest> context, CancellationToken ct) =>

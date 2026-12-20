@@ -1,8 +1,11 @@
 namespace Cntryl.Portia.Consumer;
 
-public sealed class FeatureTwoRequests;
+public static class FeatureTwoPortiaExtensions
+{
+    public static PortiaBuilder AddFeatureTwoRequests(this PortiaBuilder builder) =>
+        builder.AddRequestFeature(static feature => feature.AddRequestHandler<FeatureTwoHandler>());
+}
 
-[RequestGroupMember<FeatureTwoRequests>(RequestComponentRole.Handler)]
 public sealed class FeatureTwoHandler : IRequestHandler<FeatureTwoRequest, int>
 {
     public ValueTask<Result<int>> HandleAsync(IRequestContext<FeatureTwoRequest> context, CancellationToken ct)
