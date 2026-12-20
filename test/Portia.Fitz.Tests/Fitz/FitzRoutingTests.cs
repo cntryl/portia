@@ -13,6 +13,43 @@ public sealed class FitzRoutingTests
             new DiscriminatorAttribute("test.routing.probe"))
     ]);
 
+    static readonly RequestTransportCatalog TenantCatalog = new([
+        new RequestTransportRegistration(typeof(TenantRoutingProbe), [RequestTransportId.Queue],
+            new RequestRouteAttribute("*", "routing", "probe", "run"),
+            new DiscriminatorAttribute("test.routing.tenant"))
+    ]);
+
+    /// <summary>The request's target tenant supplies the queue realm.</summary>
+    [Fact]
+    public void ShouldResolveQueueRealmGivenTenantWithoutOverride()
+    {
+        // Arrange
+        var request = new TenantRoutingProbe(new TenantId("tenant-a"));
+
+        // Act
+        var route = FitzRouting.ResolveQueueRoute(TenantCatalog, request, RequestRouteValues.None);
+
+        // Assert
+        Assert.Equal("queue://tenant-a/routing/probe", route);
+    }
+
+    /// <summary>Explicit segment values cannot change the request's resolved route.</summary>
+    [Theory]
+    [InlineData("tenant-b", "routing")]
+    [InlineData("tenant-a", "elsewhere")]
+    public void ShouldRejectQueueRouteGivenConflictingOverride(string realm, string area)
+    {
+        // Arrange
+        var request = new TenantRoutingProbe(new TenantId("tenant-a"));
+        var values = new RequestRouteValues(realm, area);
+
+        // Act
+        var error = Record.Exception(() => FitzRouting.ResolveQueueRoute(TenantCatalog, request, values));
+
+        // Assert
+        Assert.Contains("does not match", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+    }
+
     /// <summary>An ordinary ASCII realm resolves into the wire route unchanged.</summary>
     [Fact]
     public void ShouldResolveWildcardRealmGivenSuppliedRouteValues()
@@ -60,4 +97,6 @@ public sealed class FitzRoutingTests
         var exception = Assert.IsType<InvalidOperationException>(thrown);
         Assert.Contains("too long", exception.Message, StringComparison.Ordinal);
     }
+
+    sealed record TenantRoutingProbe(TenantId Tenant) : IRequest, ITenantRequest;
 }

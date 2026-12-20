@@ -27,6 +27,9 @@ alerts are as breaking to change as an API.
   transaction state. The runner owns commit and disposal. The migration preserves checkpoint
   identities and on-disk formats. [Projection batches](docs/projectors-and-reactors.md)
 
+- Fitz derives the realm from `ITenantRequest.Tenant`. Supplied values must agree with the
+  request tenant and fixed route segments. [HTTP handoff](docs/http.md)
+
 - Compose Portia's OpenAPI operation, schema, and security metadata in named ASP.NET Core
   documents. Declare names for Portia's cached JSON and YAML routes and export each document
   by name. [Named OpenAPI documents](docs/http.md#split-an-api-into-named-documents)

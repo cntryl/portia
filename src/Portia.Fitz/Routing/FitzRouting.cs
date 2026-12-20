@@ -80,7 +80,20 @@ static class FitzRouting
     )
     {
         var route = catalog.Get(request.GetType()).Route;
-        var resolved = $"{scheme}://{Segment(route.Realm, routeValues.Realm, nameof(route.Realm))}"
+        var realm = routeValues.Realm;
+
+        if (request is ITenantRequest tenantRequest)
+        {
+            var tenantRealm = tenantRequest.Tenant.Value
+                              ?? throw new InvalidOperationException("A tenant request requires a tenant to resolve its route.");
+
+            if (realm is not null && !string.Equals(realm, tenantRealm, StringComparison.Ordinal))
+                throw new InvalidOperationException("The supplied route realm does not match the request's tenant.");
+
+            realm = tenantRealm;
+        }
+
+        var resolved = $"{scheme}://{Segment(route.Realm, realm, nameof(route.Realm))}"
                        + $"/{Segment(route.Area, routeValues.Area, nameof(route.Area))}"
                        + $"/{Segment(route.Resource, routeValues.Resource, nameof(route.Resource))}";
 
@@ -91,6 +104,12 @@ static class FitzRouting
 
     static string Segment(string declared, string? suppliedValue, string segmentName)
     {
+        if (declared != RequestRouteAttribute.Wildcard && suppliedValue is not null &&
+            !string.Equals(declared, suppliedValue, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"The supplied route segment '{segmentName}' does not match its declaration.");
+        }
+
         var value = declared != RequestRouteAttribute.Wildcard
             ? declared
             : suppliedValue ?? throw new InvalidOperationException(
