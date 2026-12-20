@@ -100,7 +100,7 @@ public static class RequestBusExtensions
             return ValueTask.FromResult(Result.Failure(error));
 
         return bus.DispatchAsync(request,
-            bus.CreateContext(parent.Actor.ToClaimsPrincipal(), RequestMetadata.FromRequest(request, parent)), ct);
+            CreateChildContext(bus, request, parent), ct);
     }
 
     /// <summary>Dispatches a new result-bearing child request with explicit causal inheritance.</summary>
@@ -123,7 +123,7 @@ public static class RequestBusExtensions
         if (RequestMetadata.IdentityError(request) is { } error)
             return ValueTask.FromResult(Result<TOut>.Failure(error));
 
-        return bus.DispatchAsync(request, bus.CreateContext(parent.Actor.ToClaimsPrincipal(), RequestMetadata.FromRequest(request, parent)),
+        return bus.DispatchAsync(request, CreateChildContext(bus, request, parent),
             ct);
     }
 
@@ -144,7 +144,11 @@ public static class RequestBusExtensions
         ArgumentNullException.ThrowIfNull(bus);
         ArgumentNullException.ThrowIfNull(parent);
         return bus.DispatchStreamAsync(request,
-            bus.CreateContext(parent.Actor.ToClaimsPrincipal(), RequestMetadata.FromRequest(request, parent)),
+            CreateChildContext(bus, request, parent),
             ct);
     }
+
+    static RequestDispatchContext CreateChildContext(IRequestBus bus, IRequestBase request, IExecutionContext parent) =>
+        bus.CreateContext(parent.Actor.ToClaimsPrincipal(), RequestMetadata.FromRequest(request, parent))
+            .WithValidatedTransportCredential(RequestDispatchContext.GetTransportCredential(parent));
 }

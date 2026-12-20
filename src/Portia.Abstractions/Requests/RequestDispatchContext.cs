@@ -6,6 +6,7 @@ namespace Cntryl.Portia;
 public class RequestDispatchContext : IRequestContext
 {
     readonly IdentityState _identity;
+    string? _transportCredential;
 
     /// <summary>Creates a new receiver execution with optional propagated logical identity.</summary>
     /// <param name="actor">
@@ -48,6 +49,7 @@ public class RequestDispatchContext : IRequestContext
         Invocation = context.Invocation;
         ExecutionId = context.ExecutionId;
         StartedAt = context.StartedAt;
+        _transportCredential = context._transportCredential;
     }
 
     RequestDispatchContext(RequestDispatchContext context, RequestMetadata metadata) : this(context)
@@ -96,6 +98,16 @@ public class RequestDispatchContext : IRequestContext
 
     /// <inheritdoc />
     public RequestInvocation Invocation { get; }
+
+    // A credential belongs to the receiver execution, separate from actor evidence and durable metadata.
+    internal RequestDispatchContext WithValidatedTransportCredential(string? credential)
+    {
+        _transportCredential = Actor.Identity?.IsAuthenticated == true ? credential : null;
+        return this;
+    }
+
+    internal static string? GetTransportCredential(IExecutionContext parent) =>
+        (parent as RequestDispatchContext)?._transportCredential;
 
     // Typed views share this immutable state; provenance must not enlarge every per-dispatch view.
     sealed record IdentityState(RequestActorView Actor, RequestMetadata Metadata, bool IsPropagated);

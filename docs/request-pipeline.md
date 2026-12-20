@@ -290,6 +290,12 @@ Authentication still validates the credential at the ingress boundary. This auth
 resulting principal only as identity and obtains the permission decision from current application
 state.
 
+A handler that enqueues a child request or publishes a notice can pass its request context as
+the parent. Without a separately supplied token, Portia uses the credential kept by the
+validated ingress and carries the parent's correlation and cause. An in-process child keeps
+that credential within its execution context. Actor claims and durable request metadata never
+contain this credential. The receiving worker checks it again before dispatching the child.
+
 ## One permission authorizer for many request types
 
 The permission itself can be part of an application-owned request-family contract. Declare it as

@@ -47,7 +47,7 @@ public static class RequestSenderContextExtensions
         CancellationToken ct = default
     )
         where TRequest : IRequest, IQueuable
-        => sender.EnqueueAsync(request, routeValues, actorToken, ChildMetadata(request, parent), ct);
+        => sender.EnqueueAsync(request, routeValues, Credential(actorToken, parent), ChildMetadata(request, parent), ct);
 
     /// <summary>Enqueues child work with explicit publication delay or lifetime and parent causation.</summary>
     /// <typeparam name="TRequest">The concrete request type.</typeparam>
@@ -69,8 +69,8 @@ public static class RequestSenderContextExtensions
         CancellationToken ct = default
     )
         where TRequest : IRequest, IQueuable
-        => sender.EnqueueWithOptionsAsync(request, routeValues, actorToken, ChildMetadata(request, parent), options,
-            ct);
+        => sender.EnqueueWithOptionsAsync(request, routeValues, Credential(actorToken, parent), ChildMetadata(request, parent),
+            options, ct);
 
     /// <summary>Calls a new child request remotely.</summary>
     /// <typeparam name="TRequest">The concrete request type.</typeparam>
@@ -191,7 +191,7 @@ public static class RequestSenderContextExtensions
         CancellationToken ct = default
     )
         where TRequest : IRequest, INotifiable
-        => sender.PublishAsync(request, routeValues, actorToken, ChildMetadata(request, parent), ct);
+        => sender.PublishAsync(request, routeValues, Credential(actorToken, parent), ChildMetadata(request, parent), ct);
 
     /// <summary>Creates a schedule template caused by the current execution.</summary>
     /// <typeparam name="TRequest">The concrete request type.</typeparam>
@@ -220,6 +220,9 @@ public static class RequestSenderContextExtensions
     )
         where TRequest : IRequest, ISchedulable
         => sender.ScheduleAsync(request, spec, routeValues, actor, ChildMetadata(request, parent), ct);
+
+    static string? Credential(string? supplied, IExecutionContext parent) =>
+        supplied ?? RequestDispatchContext.GetTransportCredential(parent);
 
     static RequestMetadata ChildMetadata(IRequestBase request, IExecutionContext parent)
     {
