@@ -406,7 +406,7 @@ in progress. Calling again joins the same drain.
 
 The API deployment can scale with HTTP demand, while worker replicas compete for
 queue work and serve RPC. Infrastructure autoscaling configuration remains deployment-owned.
-Scheduled delivery follows the schedule's one/broadcast policy. Non-transient scheduled identity rejection drops the firing. A thrown validator
+A scheduled firing uses one authorized queue handoff. Non-transient scheduled identity rejection drops the firing. A thrown validator
 failure or transient `RequestError` retries the live firing until validation succeeds or the host
 stops, with delay doubling from one second to a 30-second cap. Retries wait off the route's read loop, so later
 firings are validated and delivered meanwhile, and a retried firing can arrive after firings that fired

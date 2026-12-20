@@ -8,9 +8,9 @@ sealed record FitzScheduledRequestEnvelope(
     string SystemIssuer,
     byte[] RequestEnvelope)
 {
-    internal const int DirectVersion = 1;
     internal const int QueueVersion = 2;
+    internal const int SingleRecipient = 0;
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public RequestScheduleDeliveryMode? QueueDeliveryMode { get; init; }
+    public int? QueueDeliveryMode { get; init; }
 }

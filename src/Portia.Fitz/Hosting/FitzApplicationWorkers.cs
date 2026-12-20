@@ -19,12 +19,10 @@ sealed class FitzApplicationWorkers(
     ILogger<FitzRequestQueueConsumer>? queueLogger = null,
     ILogger<FitzScheduledRequestConsumer>? scheduleLogger = null,
     ILogger<QueueRunner>? runnerLogger = null,
-    ILogger<RequestNotificationRunner>? notificationLogger = null,
     PortiaDependencyStartup? startup = null,
     IEnumerable<BootstrapRegistration>? bootstraps = null,
     WorkerAdmission? admission = null,
-    ScheduleRuntimeStatusRegistry? scheduleStatus = null,
-    IEnumerable<IRequestScheduleDeclaration>? schedules = null)
+    ScheduleRuntimeStatusRegistry? scheduleStatus = null)
     : BackgroundService, IHostedLifecycleService, IAsyncDisposable
 {
     readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
@@ -97,12 +95,8 @@ sealed class FitzApplicationWorkers(
         {
             _ = required.Add(typeof(IScheduledRequestActorValidator));
 
-            if (schedules?.Any(declaration => declaration.EnqueueOnFiring) == true)
-                _ = required.Add(typeof(IScheduledRequestQueueHandoff));
-
-            // Register before the fleet samples peers, including for dynamically created schedules.
-            if (available.IsService(typeof(IScheduledRequestQueueHandoff)))
-                admission?.Register([configuration.ScheduleQueueDependency]);
+            _ = required.Add(typeof(IScheduledRequestQueueHandoff));
+            admission?.Register([configuration.ScheduleQueueDependency]);
         }
 
         foreach (var registration in _workloads)
@@ -207,7 +201,7 @@ sealed class FitzApplicationWorkers(
         // without an arm to add — and cannot silently fall into another kind's branch.
         var host = new FitzWorkerHost(connection.Client, scopes, serializer, catalog, _clock,
             admission, scheduleStatus, configuration.ScheduleQueueDependency, queueLogger, scheduleLogger,
-            runnerLogger, notificationLogger);
+            runnerLogger);
         var listeners = new List<Func<CancellationToken, Task>>();
 
         foreach (var worker in _workers)

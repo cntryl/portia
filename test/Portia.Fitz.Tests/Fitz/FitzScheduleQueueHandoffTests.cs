@@ -4,25 +4,6 @@ namespace Cntryl.Portia;
 [Collection(TelemetryTestGroup.Name)]
 public sealed class FitzScheduleQueueHandoffTests
 {
-    /// <summary>Queue handoff applies exclusively to schedules with one recipient.</summary>
-    [Fact]
-    public async Task ShouldRejectQueueHandoffGivenBroadcastSchedule()
-    {
-        // Arrange
-        var serializer = TestJson.Serializer(RequestTransportId.Schedule, typeof(UniversalAction));
-        var client = new TestScheduleClient();
-        var scheduler = new FitzRequestScheduler(client, serializer);
-        var spec = new RequestScheduleSpec("* * * * *", RequestScheduleDeliveryMode.Broadcast) { EnqueueOnFiring = true };
-
-        // Act
-        var error = await Record.ExceptionAsync(() => scheduler.EnsureAsync(new UniversalAction(1),
-            new RequestScheduleOptions(spec, RequestActor.System), TestContext.Current.CancellationToken).AsTask());
-
-        // Assert
-        Assert.IsType<ArgumentException>(error);
-        Assert.True(client.CreatedBody.IsEmpty);
-    }
-
     /// <summary>Both capabilities must be registered before the broker can replace a definition.</summary>
     [Theory]
     [InlineData(true)]
@@ -36,7 +17,7 @@ public sealed class FitzScheduleQueueHandoffTests
         var missing = queueOnly ? RequestTransportId.Schedule : RequestTransportId.Queue;
         var catalog = TestJson.Catalog(registered, typeof(UniversalAction));
         var scheduler = new FitzRequestScheduler(client, serializer, catalog);
-        var spec = new RequestScheduleSpec("* * * * *") { EnqueueOnFiring = true };
+        var spec = new RequestScheduleSpec("* * * * *");
 
         // Act
         var error = await Record.ExceptionAsync(() => scheduler.EnsureAsync(new UniversalAction(1),
@@ -79,7 +60,7 @@ public sealed class FitzScheduleQueueHandoffTests
         var catalog = QueueHandoffCatalog();
         var definition = new TestScheduleClient();
         _ = await new FitzRequestScheduler(definition, serializer, catalog).EnsureAsync(new UniversalAction(1),
-            new RequestScheduleOptions(new RequestScheduleSpec("* * * * *") { EnqueueOnFiring = true }, RequestActor.System), ct);
+            new RequestScheduleOptions(new RequestScheduleSpec("* * * * *"), RequestActor.System), ct);
         var publisher = new PausedQueueHandoff(activeLimit);
         var services = new ServiceCollection();
         _ = services.AddSingleton<IScheduledRequestQueueHandoff>(publisher);
@@ -92,7 +73,7 @@ public sealed class FitzScheduleQueueHandoffTests
             admission: admission);
 
         // Act
-        var drain = DrainAsync();
+        var drain = consumer.RunAsync(ct);
         var readWhilePaused = 0;
 
         try
@@ -106,12 +87,11 @@ public sealed class FitzScheduleQueueHandoffTests
             publisher.Release.TrySetResult();
         }
 
-        var direct = await drain.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        await drain.WaitAsync(TimeSpan.FromSeconds(5), ct);
 
         // Assert
         Assert.Equal(bufferedLimit, readWhilePaused);
         Assert.Equal(activeLimit, publisher.Peak);
-        Assert.Equal(0, direct);
         Assert.Equal(burst, publisher.Deliveries.Count);
         Assert.Equal(burst, publisher.Deliveries.Select(delivery => delivery.Metadata.RequestId).Distinct().Count());
         Assert.All(publisher.Deliveries, delivery =>
@@ -121,16 +101,6 @@ public sealed class FitzScheduleQueueHandoffTests
             Assert.True(RequestActor.IsSystem(delivery.Actor));
         });
         Assert.Equal(burst, status.Observe(route)!.CompletedFirings);
-
-        async Task<int> DrainAsync()
-        {
-            var count = 0;
-
-            await foreach (var _ in consumer.ReadAsync(ct))
-                count++;
-
-            return count;
-        }
     }
 
     /// <summary>Reconnects preserve active publications and those still waiting for admission.</summary>
@@ -146,7 +116,7 @@ public sealed class FitzScheduleQueueHandoffTests
         var catalog = QueueHandoffCatalog();
         var definition = new TestScheduleClient();
         var scheduler = new FitzRequestScheduler(definition, serializer, catalog);
-        var spec = new RequestScheduleSpec("* * * * *") { EnqueueOnFiring = true };
+        var spec = new RequestScheduleSpec("* * * * *");
         var route = await scheduler.EnsureAsync(new UniversalAction(1),
             new RequestScheduleOptions(spec, RequestActor.System), ct);
         var original = definition.CreatedBody;
@@ -171,10 +141,9 @@ public sealed class FitzScheduleQueueHandoffTests
             MaintainSubscription = true
         };
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var direct = new List<RequestNotification>();
 
         // Act
-        var run = FitzApplicationWorkers.RetryAsync("schedule", DrainAsync, TimeSpan.FromSeconds(1), clock, null, stop.Token);
+        var run = FitzApplicationWorkers.RetryAsync("schedule", consumer.RunAsync, TimeSpan.FromSeconds(1), clock, null, stop.Token);
         int queued;
 
         try
@@ -198,19 +167,12 @@ public sealed class FitzScheduleQueueHandoffTests
 
         // Assert
         Assert.Equal(1, queued);
-        Assert.Empty(direct);
         Assert.Equal(1, publisher.Peak);
         Assert.Equal([1, 1, 2, 2], publisher.Deliveries.Select(item => ((UniversalAction)item.Request).Value).Order());
         Assert.Equal(4, publisher.Deliveries.Select(item => item.Metadata.RequestId).Distinct().Count());
         Assert.Equal(4, status.Observe(route)!.CompletedFirings);
         Assert.Equal(0, status.Observe(route)!.LostFirings);
         Assert.Equal(0, gate.ObserveWorker().Queued);
-
-        async Task DrainAsync(CancellationToken token)
-        {
-            await foreach (var item in consumer.ReadAsync(token))
-                direct.Add(item);
-        }
     }
 
     /// <summary>Host shutdown cancels both an active publication and the next firing waiting for a slot.</summary>
@@ -224,7 +186,7 @@ public sealed class FitzScheduleQueueHandoffTests
         var catalog = QueueHandoffCatalog();
         var definition = new TestScheduleClient();
         var route = await new FitzRequestScheduler(definition, serializer, catalog).EnsureAsync(new UniversalAction(1),
-            new RequestScheduleOptions(new RequestScheduleSpec("* * * * *") { EnqueueOnFiring = true }, RequestActor.System), ct);
+            new RequestScheduleOptions(new RequestScheduleSpec("* * * * *"), RequestActor.System), ct);
         var source = new TestScheduleClient(definition.CreatedBody, 3) { SignalAt = 2 };
         var publisher = new PausedQueueHandoff(1);
         var services = new ServiceCollection();
@@ -238,8 +200,7 @@ public sealed class FitzScheduleQueueHandoffTests
         {
             MaintainSubscription = true
         };
-        await using var reader = consumer.ReadAsync(stop.Token).GetAsyncEnumerator(ct);
-        var read = reader.MoveNextAsync().AsTask();
+        var read = consumer.RunAsync(stop.Token);
         await publisher.Full.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
         await source.ReadReached.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
 
@@ -267,7 +228,7 @@ public sealed class FitzScheduleQueueHandoffTests
         var catalog = QueueHandoffCatalog();
         var definition = new TestScheduleClient();
         _ = await new FitzRequestScheduler(definition, serializer, catalog).EnsureAsync(new UniversalAction(1),
-            new RequestScheduleOptions(new RequestScheduleSpec("* * * * *") { EnqueueOnFiring = true }, RequestActor.System), ct);
+            new RequestScheduleOptions(new RequestScheduleSpec("* * * * *"), RequestActor.System), ct);
         var services = new ServiceCollection();
         await using var client = new FitzClient(new ClientConfig(new Uri("ws://localhost:4090/ws")));
         _ = services.AddPortia().AddFitz(client);
@@ -280,14 +241,11 @@ public sealed class FitzScheduleQueueHandoffTests
         var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(definition.CreatedBody),
             serializer, route, catalog, provider.GetRequiredService<IServiceScopeFactory>(),
             TimeProvider.System, scheduleStatus: status, admission: gate);
-        var direct = new List<RequestNotification>();
 
         // Act
-        await foreach (var item in consumer.ReadAsync(ct))
-            direct.Add(item);
+        await consumer.RunAsync(ct);
 
         // Assert
-        Assert.Empty(direct);
         Assert.Equal(1, status.Observe(route)!.LostFirings);
         Assert.Equal(2, gate.Observe(["fitz.queue"]).Single().Target);
         Assert.Equal(4, gate.ObserveWorker().Target);
@@ -305,7 +263,7 @@ public sealed class FitzScheduleQueueHandoffTests
         var catalog = QueueHandoffCatalog();
         var definition = new TestScheduleClient();
         _ = await new FitzRequestScheduler(definition, serializer, catalog).EnsureAsync(new UniversalAction(1),
-            new RequestScheduleOptions(new RequestScheduleSpec("* * * * *") { EnqueueOnFiring = true }, RequestActor.System), ct);
+            new RequestScheduleOptions(new RequestScheduleSpec("* * * * *"), RequestActor.System), ct);
         var publisher = new UncertainFirstHandoff();
         var services = new ServiceCollection();
         _ = services.AddSingleton<IScheduledRequestQueueHandoff>(publisher);
@@ -315,14 +273,11 @@ public sealed class FitzScheduleQueueHandoffTests
         var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(definition.CreatedBody, 2),
             serializer, route, catalog, provider.GetRequiredService<IServiceScopeFactory>(),
             TimeProvider.System, scheduleStatus: status);
-        var direct = new List<RequestNotification>();
 
         // Act
-        await foreach (var notification in consumer.ReadAsync(ct))
-            direct.Add(notification);
+        await consumer.RunAsync(ct);
 
         // Assert
-        Assert.Empty(direct);
         Assert.Equal(2, publisher.Attempts);
         var observed = Assert.IsType<ProcessorScheduleStatus>(status.Observe(route));
         Assert.Equal(1, observed.CompletedFirings);

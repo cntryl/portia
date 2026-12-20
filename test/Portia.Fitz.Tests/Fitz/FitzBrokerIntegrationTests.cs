@@ -200,7 +200,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         // Arrange
         await using var firstClient = await _broker.CreateClientAsync();
         await using var secondClient = await _broker.CreateClientAsync();
-        var serializer = TestJson.Serializer(RequestTransportId.Schedule, typeof(UniversalAction));
+        var serializer = TestJson.ScheduleSerializer(typeof(UniversalAction));
         var first = new FitzRequestScheduler(firstClient.Schedule, serializer);
         var second = new FitzRequestScheduler(secondClient.Schedule, serializer);
 
@@ -253,7 +253,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         var request = new IdentifiedCommand(Uuid.CreateVersion4());
         var metadata = new RequestMetadata(request.CommandId, Uuid.CreateVersion4(), Uuid.CreateVersion4());
         var route = await scheduler.ScheduleAsync(request,
-            new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *") { EnqueueOnFiring = true }, RequestActor.CreateSystem("scheduler"))
+            new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.CreateSystem("scheduler"))
             {
                 RouteValues = new RequestRouteValues(realm),
                 Metadata = metadata
@@ -286,17 +286,14 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         var runner = new QueueRunner(new OneQueueConsumer(queue), RequestDeliveryScopes.FixedQueue(
             bus.Bus, new TestRequestActorValidator(expired ? "queue-token" : null),
             terminalHandler: new RecordingTerminalRequest(failures)));
-        var direct = new List<RequestNotification>();
 
         // Act
-        await foreach (var item in consumer.ReadAsync(ct))
-            direct.Add(item);
+        await consumer.RunAsync(ct);
 
         var beforeExecution = status.Observe(route);
         await runner.RunAsync(ct);
 
         // Assert
-        Assert.Empty(direct);
         Assert.Equal(1, beforeExecution!.CompletedFirings);
         Assert.Equal(beforeExecution, status.Observe(route));
 
@@ -315,6 +312,83 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         }
     }
 
+    /// <summary>Replacing a stored direct schedule preserves an already issued operation on the authorized queue.</summary>
+    [Fact]
+    public async Task ShouldReconcileIssuedFiringGivenStoredScheduleReplacement()
+    {
+        // Arrange
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(85));
+        var ct = deadline.Token;
+        await using var client = await _broker.CreateClientAsync();
+        var realm = "migration-" + Guid.NewGuid().ToString("N");
+        var oldRoute = $"schedule://{realm}/jobs/old/run";
+        var newRoute = $"schedule://{realm}/jobs/new/run";
+        var registration = new RequestTransportRegistration(typeof(IdentifiedCommand),
+            [RequestTransportId.Schedule, RequestTransportId.Queue], new RequestRouteAttribute("*", "jobs", "*", "run"),
+            new DiscriminatorAttribute("test.identity.command"));
+        var catalog = new RequestTransportCatalog([registration]);
+        var serializer = TestJson.Serializer(typeof(IdentifiedCommand));
+        var scheduler = new FitzRequestScheduler(client.Schedule, serializer, catalog);
+        var request = new IdentifiedCommand(Uuid.CreateVersion4());
+        var metadata = new RequestMetadata(request.CommandId, Uuid.CreateVersion4(), Uuid.CreateVersion4());
+        var oldEnvelope = serializer.Serialize(request, null, metadata, null);
+        var legacy = JsonSerializer.SerializeToUtf8Bytes(
+            new FitzScheduledRequestEnvelope(1, "migration-worker", "Portia", oldEnvelope.ToArray()),
+            FitzJsonContext.Default.FitzScheduledRequestEnvelope);
+        await using var subscription = await client.Schedule.SubscribeAsync(oldRoute, ct);
+        await using var delivery = subscription.GetAsyncEnumerator(ct);
+        _ = await client.Schedule.CreateAsync(oldRoute, "* * * * *", ScheduleDeliveryMode.Once, legacy, ct);
+        var validator = new AllowScheduledRequestActorValidator();
+        var handoff = new CommandHandoff(new FitzRequestQueuePublisher(client.Queue, serializer, catalog));
+        var handler = new IdentifiedCommandHandler();
+        using var host = TestRequestBus.Create(register: builder => builder.AddRequestHandler<IdentifiedCommandHandler>(),
+            configure: collection => collection.AddSingleton(handler));
+        var queue = new FitzRequestQueueConsumer(client.Queue, serializer, $"queue://{realm}/jobs/new", catalog, 2);
+        var runner = new QueueRunner(new OneQueueConsumer(queue), RequestDeliveryScopes.FixedQueue(
+            host.Bus, new TestRequestActorValidator()));
+        IReadOnlyList<ScheduleEntry> replacements;
+        bool issuedBeforeReplacement;
+
+        // Act
+        try
+        {
+            issuedBeforeReplacement = await delivery.MoveNextAsync();
+            var issued = JsonSerializer.Deserialize(delivery.Current.Payload.Span,
+                FitzJsonContext.Default.FitzScheduledRequestEnvelope)!;
+            var approval = await validator.ValidateAsync(oldRoute, issued.SystemSubject, issued.SystemIssuer, ct);
+            var envelope = serializer.DeserializeEnvelope(issued.RequestEnvelope);
+            await scheduler.CancelAsync(oldRoute, ct);
+            await handoff.EnqueueAsync(new ScheduledRequestQueueDelivery((IRequest)envelope.Request, oldRoute,
+                new RequestRouteValues(realm, Resource: "new"), approval.Value, envelope.Metadata), ct);
+            await runner.RunAsync(ct);
+            _ = await scheduler.EnsureAsync(request,
+                new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), approval.Value)
+                {
+                    RouteValues = new RequestRouteValues(realm, Resource: "new"),
+                    Metadata = metadata
+                }, ct);
+            replacements = await client.Schedule.ListBySelectorAsync(newRoute, ct);
+        }
+        finally
+        {
+            await scheduler.CancelAsync(oldRoute, CancellationToken.None);
+            await scheduler.CancelAsync(newRoute, CancellationToken.None);
+        }
+
+        // Assert
+        Assert.True(issuedBeforeReplacement);
+        var settled = Assert.Single(handler.Contexts);
+        Assert.IsType<QueueInvocation>(settled.Invocation);
+        Assert.Equal(metadata, new RequestMetadata(settled.RequestId, settled.CorrelationId, settled.CausationId));
+        var replacement = Assert.Single(replacements);
+        Assert.Equal(ScheduleDeliveryMode.Once, replacement.DeliveryMode);
+        var stored = JsonSerializer.Deserialize(replacement.Payload.Span, FitzJsonContext.Default.FitzScheduledRequestEnvelope)!;
+        Assert.Equal(FitzScheduledRequestEnvelope.QueueVersion, stored.Version);
+        Assert.Equal(metadata, serializer.DeserializeEnvelope(stored.RequestEnvelope).Metadata);
+        Assert.Empty(await client.Schedule.ListBySelectorAsync(oldRoute, ct));
+    }
+
     sealed class CommandHandoff(IRequestQueuePublisher publisher) : IScheduledRequestQueueHandoff
     {
         public ValueTask EnqueueAsync(ScheduledRequestQueueDelivery delivery, CancellationToken ct) =>
@@ -328,7 +402,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         // Arrange
         using var listener = ListenToRequests(out var activities);
         await using var client = await _broker.CreateClientAsync();
-        var serializer = TestJson.Serializer(RequestTransportId.Schedule, typeof(UniversalAction));
+        var serializer = TestJson.ScheduleSerializer(typeof(UniversalAction));
         var scheduler = new FitzRequestScheduler(client.Schedule, serializer);
         const string route = "schedule://test/shared/action/run";
 
