@@ -248,17 +248,34 @@ public sealed partial class ReactorScenarioTests
         Assert.Equal(expected, result.Value);
     }
 
-    /// <summary>A type-erased unary send still uses the typed request path and preserves failure.</summary>
+    /// <summary>The two unary shapes expose only their shared request base for constraints.</summary>
+    [Theory]
+    [InlineData(typeof(IRequest))]
+    [InlineData(typeof(IRequest<int>))]
+    public void ShouldExposeOnlySharedRequestBaseGivenUnaryShapes(Type shape)
+    {
+        // Arrange
+        var requestShape = shape;
+
+        // Act
+        var contracts = requestShape.GetInterfaces();
+
+        // Assert
+        Assert.Equal([typeof(IRequestBase)], contracts);
+    }
+
+    /// <summary>Discarding a typed result preserves the same failure and dispatch evidence.</summary>
     [Fact]
-    public async Task ShouldPreserveFailureGivenTypeErasedUnaryRequest()
+    public async Task ShouldPreserveDispatchEvidenceGivenTypedFailureWithoutValue()
     {
         // Arrange
         var error = RequestError.Conflict("Participant unavailable.");
         var scenario = new ReactorScenario().RespondTo<GetValue, int>(Result<int>.Failure(error));
-        IUnaryRequest request = new GetValue();
+        var request = new GetValue();
 
         // Act
-        var result = await scenario.Requests.SendAsync(request, RequestActor.System, ct: TestContext.Current.CancellationToken);
+        var result = (await scenario.Requests.SendAsync(request, RequestActor.System, ct: TestContext.Current.CancellationToken))
+            .WithoutValue();
 
         // Assert
         Assert.Same(error, result.Error);

@@ -506,8 +506,7 @@ using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
 await using (var scope = app.Services.CreateAsyncScope())
 {
     var bus = scope.ServiceProvider.GetRequiredService<IRequestBus>();
-    IUnaryRequest unary = new SmokeRequest("unary");
-    var unaryOutcome = await bus.SendAsync(unary, RequestActor.System);
+    var unaryOutcome = (await bus.SendAsync(new SmokeRequest("unary"), RequestActor.System)).WithoutValue();
 
     if (!unaryOutcome.IsSuccess)
         throw new InvalidOperationException("Native unary dispatch failed.");

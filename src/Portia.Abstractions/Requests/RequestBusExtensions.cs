@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Claims;
 
 namespace Cntryl.Portia;
@@ -19,9 +20,10 @@ public static class RequestBusExtensions
     /// </param>
     /// <param name="ct">A token that can cancel the operation.</param>
     /// <returns>The outcome of handling the request.</returns>
+    [SuppressMessage("ApiDesign", "RS0026", Justification = "The distinct request shapes select the typed overload.")]
     public static ValueTask<Result> SendAsync(
         this IRequestBus bus,
-        IUnaryRequest request,
+        IRequest request,
         ClaimsPrincipal actor,
         CancellationToken ct = default
     )
@@ -31,18 +33,9 @@ public static class RequestBusExtensions
         if (RequestMetadata.IdentityError(request) is { } error)
             return ValueTask.FromResult(Result.Failure(error));
 
-        return DispatchUnaryAsync(bus, request,
+        return bus.DispatchAsync(request,
             bus.CreateContext(actor, request is IIdentifiedRequest ? RequestMetadata.FromRequest(request) : null), ct);
     }
-
-    static ValueTask<Result> DispatchUnaryAsync(
-        IRequestBus bus,
-        IUnaryRequest request,
-        RequestDispatchContext context,
-        CancellationToken ct
-    ) =>
-        request is IRequest noValue ? bus.DispatchAsync(noValue, context, ct) :
-        request.DispatchWithoutValueAsync(bus, context, ct);
 
     /// <summary>Dispatches a request that produces a result to its handler.</summary>
     /// <typeparam name="TOut">The type of the value produced on success.</typeparam>
@@ -92,9 +85,10 @@ public static class RequestBusExtensions
     /// <param name="parent">The execution causing this request.</param>
     /// <param name="ct">A token that can cancel the operation.</param>
     /// <returns>The outcome of handling the request.</returns>
+    [SuppressMessage("ApiDesign", "RS0026", Justification = "The distinct request shapes select the typed overload.")]
     public static ValueTask<Result> SendAsync(
         this IRequestBus bus,
-        IUnaryRequest request,
+        IRequest request,
         IExecutionContext parent,
         CancellationToken ct = default
     )
@@ -105,7 +99,7 @@ public static class RequestBusExtensions
         if (RequestMetadata.IdentityError(request) is { } error)
             return ValueTask.FromResult(Result.Failure(error));
 
-        return DispatchUnaryAsync(bus, request,
+        return bus.DispatchAsync(request,
             bus.CreateContext(parent.Actor.ToClaimsPrincipal(), RequestMetadata.FromRequest(request, parent)), ct);
     }
 
