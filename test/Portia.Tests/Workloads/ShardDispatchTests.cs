@@ -3,6 +3,148 @@ namespace Cntryl.Portia;
 /// <summary>Checks scheduling within one held shard.</summary>
 public sealed class ShardDispatchTests
 {
+    /// <summary>Synchronous application work must not prevent its shard from reconciling membership.</summary>
+    [Fact]
+    public async Task ShouldReconcileGivenASynchronousPassThatWaitsForRevocation()
+    {
+        // Arrange
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var ct = lifetime.Token;
+        using var release = new ManualResetEventSlim();
+        var identity = new WorkloadIdentity("work", new TenantId("removed"));
+        WorkloadPartition membership = new([identity], key => key == identity);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var revoked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatcher = new ShardDispatch(new PassGate(1), TimeProvider.System, TimeSpan.FromMilliseconds(10));
+
+        // Act
+        var run = Task.Run(() => dispatcher.RunAsync(() => Volatile.Read(ref membership),
+            (_, _, _) => new ShardDispatch.Assignment((_, token) =>
+            {
+                _ = started.TrySetResult();
+
+                try
+                {
+                    release.Wait(token);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    _ = revoked.TrySetResult();
+                }
+
+                return ValueTask.FromResult(new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan));
+            }, static () => ValueTask.CompletedTask), ct), CancellationToken.None);
+
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Volatile.Write(ref membership, new WorkloadPartition([], static _ => false));
+            await revoked.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+        }
+        finally
+        {
+            release.Set();
+            await lifetime.CancelAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        }
+
+        // Assert
+        Assert.True(revoked.Task.IsCompletedSuccessfully);
+    }
+
+    /// <summary>A reappearing key has to wait for the revoked assignment to finish cleanup.</summary>
+    [Fact]
+    public async Task ShouldWaitForCleanupGivenTenantRejoiningItsShard()
+    {
+        // Arrange
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var ct = lifetime.Token;
+        var identity = new WorkloadIdentity("work", new TenantId("tenant"));
+        var initial = new WorkloadPartition([identity], key => key == identity);
+        var departed = new WorkloadPartition([], static _ => false);
+        var rejoined = new WorkloadPartition([identity], key => key == identity);
+        var membership = initial;
+        var started = Signal();
+        var revoked = Signal();
+        var allowCleanup = Signal();
+        var observedRejoin = Signal();
+        var restarted = Signal();
+        var assignments = 0;
+        var cleaned = 0;
+        var dispatcher = new ShardDispatch(new PassGate(2), TimeProvider.System, TimeSpan.FromMilliseconds(10));
+
+        // Act
+        var run = dispatcher.RunAsync(Snapshot, Create, ct);
+        int whileCleaning;
+
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Volatile.Write(ref membership, departed);
+            await revoked.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Volatile.Write(ref membership, rejoined);
+            await observedRejoin.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            whileCleaning = Volatile.Read(ref assignments);
+            _ = allowCleanup.TrySetResult();
+            await restarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+        finally
+        {
+            _ = allowCleanup.TrySetResult();
+            await lifetime.CancelAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        }
+
+        // Assert
+        Assert.Equal(1, whileCleaning);
+        Assert.Equal(2, assignments);
+        Assert.Equal(2, cleaned);
+
+        WorkloadPartition Snapshot()
+        {
+            var current = Volatile.Read(ref membership);
+
+            if (ReferenceEquals(current, rejoined))
+                _ = observedRejoin.TrySetResult();
+
+            return current;
+        }
+
+        ShardDispatch.Assignment Create(WorkloadIdentity key, Action wake, CancellationToken ownership)
+        {
+            var first = Interlocked.Increment(ref assignments) == 1;
+            return new ShardDispatch.Assignment(async (_, token) =>
+            {
+                if (first)
+                {
+                    _ = started.TrySetResult();
+
+                    try
+                    {
+                        await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                    }
+                    finally
+                    {
+                        _ = revoked.TrySetResult();
+                        await allowCleanup.Task;
+                    }
+                }
+                else if (Volatile.Read(ref cleaned) == 1)
+                {
+                    _ = restarted.TrySetResult();
+                }
+
+                return new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan);
+            }, () =>
+            {
+                _ = Interlocked.Increment(ref cleaned);
+                return ValueTask.CompletedTask;
+            });
+        }
+
+        static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
     /// <summary>A coordinator can supply a membership test without materializing its keys.</summary>
     [Fact]
     public void ShouldCheckMembershipGivenALazyPartitionSnapshot()
@@ -73,6 +215,7 @@ public sealed class ShardDispatchTests
                 }
                 else
                 {
+                    await entered.Task.WaitAsync(token);
                     _ = ran.TrySetResult(entered.Task.IsCompletedSuccessfully);
                 }
 
@@ -104,10 +247,6 @@ public sealed class ShardDispatchTests
 
         try
         {
-            _ = await clock.WaitForDelayAsync(ct).WaitAsync(TimeSpan.FromSeconds(5), ct);
-
-            // Offer the burst inside one hot pass so the cold key always exceeds inbox capacity.
-            signals[hot]();
             hotBeforeCold = await coldScanned.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
         }
         finally
@@ -123,15 +262,22 @@ public sealed class ShardDispatchTests
         ShardDispatch.Assignment Create(WorkloadIdentity identity, Action wake, CancellationToken ownership)
         {
             signals.Add(identity, wake);
+
+            // Creation runs on the driver, so it cannot drain the inbox halfway through this burst.
+            if (identity == cold)
+            {
+                signals[hot]();
+
+                foreach (var key in keys)
+                    signals[key]();
+            }
+
             return new ShardDispatch.Assignment((woken, token) =>
             {
-                if (identity == hot && ++hotPasses == 2)
-                {
-                    foreach (var key in keys)
-                        signals[key]();
-                }
+                if (identity == hot)
+                    hotPasses++;
 
-                if (identity == cold && ++coldPasses == 2 && !woken)
+                if (identity == cold && ++coldPasses == 2)
                     _ = coldScanned.TrySetResult(hotPasses);
 
                 return ValueTask.FromResult(new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan, WakeOnCommit: true));
@@ -226,7 +372,12 @@ public sealed class ShardDispatchTests
 
         try
         {
-            await clock.WaitForDelayAsync(lifetime.Token).WaitAsync(TimeSpan.FromSeconds(5), lifetime.Token);
+            while (await clock.WaitForDelayAsync(lifetime.Token).WaitAsync(TimeSpan.FromSeconds(5), lifetime.Token)
+                   != TimeSpan.FromSeconds(5))
+            {
+                // The driver can also schedule membership reconciliation while a pass is active.
+            }
+
             clock.Advance(TimeSpan.FromSeconds(5));
             await completed.Task.WaitAsync(TimeSpan.FromSeconds(5), lifetime.Token);
         }

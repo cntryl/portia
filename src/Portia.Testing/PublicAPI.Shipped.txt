@@ -47,7 +47,7 @@ Cntryl.Portia.Testing.IWorkloadCoordinatorConformanceProbe.OpenWorkerAsync(Syste
 Cntryl.Portia.Testing.IWorkloadCoordinatorConformanceProbe.ResetAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.Testing.IWorkloadCoordinatorConformanceProbe.StabilityWindow.get -> System.TimeSpan
 Cntryl.Portia.Testing.IWorkloadCoordinatorConformanceWorker
-Cntryl.Portia.Testing.IWorkloadCoordinatorConformanceWorker.Coordinator.get -> Cntryl.Portia.IWorkloadCoordinator!
+Cntryl.Portia.Testing.IWorkloadCoordinatorConformanceWorker.Coordinator.get -> Cntryl.Portia.IWorkloadPartitionCoordinator!
 Cntryl.Portia.Testing.InMemoryEventStore
 Cntryl.Portia.Testing.InMemoryEventStore.AppendAsync(Cntryl.Portia.EventStreamAddress! stream, ulong expectedStreamPosition, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.DomainEvent!>! events, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.Testing.InMemoryEventStore.InMemoryEventStore() -> void

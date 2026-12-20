@@ -152,7 +152,11 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                         entries.Add(key, entry);
                         StartPass(entry, false);
                     }
-                    else if (entry.WakeOnCommit && !active.ContainsKey(entry))
+                    else if (active.ContainsKey(entry))
+                    {
+                        entry.WokenDuringPass = true;
+                    }
+                    else if (entry.WakeOnCommit)
                     {
                         StartPass(entry, false);
                     }
@@ -249,27 +253,18 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
             }
 
             var waiting = !admission.IsCompleted;
-            var execution = RunPassAsync(entry, woken, admission, waiting, lifetime.Token);
+            var result = RunPassAsync(entry, woken, admission, waiting, lifetime.Token);
+            var running = new ActivePass(entry, lifetime, admission, result);
+            active.Add(entry, running);
 
-            if (!execution.IsCompletedSuccessfully)
-            {
-                var result = execution.AsTask();
-                var running = new ActivePass(entry, lifetime, admission, result);
-                active.Add(entry, running);
+            if (waiting)
+                queued = running;
 
-                if (waiting)
-                    queued = running;
-
-                _ = result.ContinueWith(static (_, state) => ((ShardWakeups)state!).Pulse(), wakeups,
-                    CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-                return;
-            }
-
-            using (lifetime)
-                Park(entry, execution.Result);
+            _ = result.ContinueWith(static (_, state) => ((ShardWakeups)state!).Pulse(), wakeups,
+                CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
 
-        async ValueTask<Schedule> RunPassAsync(
+        async Task<Schedule> RunPassAsync(
             Entry entry,
             bool woken,
             Task admission,
@@ -284,6 +279,8 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
                 if (waiting)
                     wakeups.Pulse();
 
+                // A synchronous handler must leave its partition driver available to reconcile and revoke it.
+                await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
                 passToken.ThrowIfCancellationRequested();
                 return await entry.Assignment.Step(woken, passToken).ConfigureAwait(false);
             }

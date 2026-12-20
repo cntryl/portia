@@ -8,6 +8,7 @@ alerts are as breaking to change as an API.
 
 - Fitz workers schedule bounded passes beneath existing shard leases. Custom partition
   coordinators can register `IWorkloadPartitionCoordinator` and provide lazy membership snapshots.
+  `IWorkloadCoordinatorConformanceWorker.Coordinator` now supplies that partition contract.
   [Workload coordination](docs/application-setup.md#workload-coordination)
 
 ## 0.25.0
