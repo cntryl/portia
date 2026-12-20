@@ -253,12 +253,30 @@ dotnet "$bench" pattern-scale --smoke --tenants 24 --workers 2 --kill-worker \
   --prior-worker "$prior_bench" --victim 0
 ```
 
-In a local qualification with .NET 11.0.1 on Linux Arm64 containers, the three cold starts took
-89.7, 101.1 and 88.8 seconds. Over the starts and the 30-minute soak the highest worker peak was
-363.5 MiB (29.0% headroom). After the busiest worker lost its 78,518 workloads, the seven
-survivors restored readiness in 16.7 seconds. All 3,732 expected effects were present and the
-two stale writes were rejected. These measurements describe one run. Placement varies with the
-tenant namespace, and the same Docker Desktop broker was serving another run during startup.
+A matched Linux Arm64 run compared the callback scheduler at `49ce42f0` with bounded
+shard dispatch at `f059dfc4`. Both used the same corrected verifier, Fitz image
+`sha256:c3dd5bc8e124e63273f6e988066b3d863cc166fb1bc8578e7df0a958820ab30d`, and
+.NET 11.0.1 runtime image
+`sha256:5cc5fe85eb117efd296c76547c44d24ff2aea1e90000a881f0a1c15748efda60`.
+The two runs used eight workers with 0.5 CPU, 512 MiB and no swap per worker, a ten-second
+shard lease, and a 30-minute soak. Startup advanced all 473,000 workloads to ready in each
+round. The matched profile used standalone checkpoints.
+
+| Measurement | Callback scheduler | Bounded shard dispatch |
+|---|---:|---:|
+| Cold start to ready, three rounds | 74.4 s, 71.4 s, 71.9 s | 56.2 s, 62.3 s, 67.3 s |
+| Highest worker peak across cold starts | 313 MiB | 211 MiB |
+| Highest worker peak during the soak | 363 MiB | 255 MiB |
+| Lost shard owner's active workloads | 77,572 | 65,274 |
+| Readiness restored after owner loss | 15.6 s | 12.7 s |
+| Highest worker peak during takeover | 363 MiB | 262 MiB |
+| Total elapsed | 2,082.7 s | 2,087.0 s |
+
+Each run verified all 3,732 expected durable effects after recovery with no duplicate handling
+observed. Stale projector and reactor checkpoint writes were rejected. No worker hit its
+memory limit. Shard placement differed between the two runs, so the reported peak and takeover
+measurements include that variation. Mixed-host smoke separately exercises operational journal
+fencing in both takeover directions.
 
 ### Queue delivery and tenant membership
 
