@@ -6,6 +6,10 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+- Remove `DecimalStringRange`. Check exact bounds in an application guard and describe them
+  with `Description` for OpenAPI and MCP. `DecimalString` still uses the same invariant parser
+  and quoted JSON format. [Exact decimal strings](docs/contract-attributes.md#exact-decimal-strings)
+
 - Retire analyzer warning `PORTIA104`. Request handlers still translate precise transient failures
   at the request boundary and propagate cancellation and unknown commit outcomes.
   [Request failure handling](docs/request-pipeline.md)

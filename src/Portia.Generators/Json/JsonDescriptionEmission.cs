@@ -718,8 +718,7 @@ static class JsonDescriptionEmission
         "System.ComponentModel.DataAnnotations.StringLengthAttribute" or
         "System.ComponentModel.DataAnnotations.RegularExpressionAttribute" or
         "System.ComponentModel.DataAnnotations.EmailAddressAttribute" or
-        "System.ComponentModel.DataAnnotations.UrlAttribute" or
-        "Cntryl.Portia.DecimalStringRangeAttribute";
+        "System.ComponentModel.DataAnnotations.UrlAttribute";
 
     static readonly string[] ValidationAttributes =
     [
@@ -730,8 +729,7 @@ static class JsonDescriptionEmission
         "System.ComponentModel.DataAnnotations.StringLengthAttribute",
         "System.ComponentModel.DataAnnotations.RegularExpressionAttribute",
         "System.ComponentModel.DataAnnotations.EmailAddressAttribute",
-        "System.ComponentModel.DataAnnotations.UrlAttribute",
-        "Cntryl.Portia.DecimalStringRangeAttribute"
+        "System.ComponentModel.DataAnnotations.UrlAttribute"
     ];
 
     // The validation attribute this is, compared in place: a contract graph has an attribute on nearly every

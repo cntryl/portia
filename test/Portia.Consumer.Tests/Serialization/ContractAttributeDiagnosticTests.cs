@@ -2,6 +2,19 @@ namespace Cntryl.Portia.Consumer;
 
 public sealed class ContractAttributeDiagnosticTests
 {
+    [Fact]
+    public void ShouldRemoveRangeAttributeGivenExactDecimalContractAssembly()
+    {
+        // Arrange
+        var assembly = typeof(DecimalString).Assembly;
+
+        // Act
+        var attribute = assembly.GetType("Cntryl.Portia.DecimalStringRangeAttribute");
+
+        // Assert
+        Assert.Null(attribute);
+    }
+
     [Theory]
     [InlineData("[Range(typeof(decimal), \"1\", \"10\")] public decimal Amount { get; init; }")]
     [InlineData("[DefaultValue(typeof(int), \"5\")] public int Amount { get; init; }")]
@@ -11,8 +24,6 @@ public sealed class ContractAttributeDiagnosticTests
     [InlineData("[Required] public string? Name { private get; init; }")]
     [InlineData("[Range(typeof(decimal), \"1\", \"10\")] public decimal Amount;")]
     [InlineData("[RegularExpression(\"[\")] public string? Name { get; init; }")]
-    [InlineData("[DecimalStringRange(null, null)] public DecimalString Amount { get; init; }")]
-    [InlineData("[DecimalStringRange] public DecimalString? Amount { get; init; }")]
     public void ShouldRejectInvalidContractMetadataGivenUnsupportedDeclaration(string member)
     {
         // Arrange
