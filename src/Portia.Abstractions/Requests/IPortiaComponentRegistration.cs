@@ -36,11 +36,6 @@ public interface IPortiaComponentRegistration
         where TRequest : IRequestBase
         where TAuthorizer : class, IRequestAuthorizer<TRequest>;
 
-    /// <summary>Contributes a request or request-family permission authorizer.</summary>
-    void AddPermissionAuthorizer<TRequest, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TAuthorizer>()
-        where TRequest : IRequestBase
-        where TAuthorizer : class, IRequestPermissionAuthorizer<TRequest>;
-
     /// <summary>Contributes a request or request-family guard.</summary>
     void AddRequestGuard<TRequest, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TGuard>()
         where TRequest : IRequestBase

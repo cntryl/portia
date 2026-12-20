@@ -32,5 +32,5 @@ Cntryl.Portia.FixedTenantDirectory.GetParticipationAsync(Cntryl.Portia.TenantId 
 *REMOVED*Cntryl.Portia.RequestAuthorizerRegistration<TRequest, TAuthorizer>.RequestAuthorizerRegistration(Cntryl.Portia.AuthorizationStage stage = Cntryl.Portia.AuthorizationStage.ResourceAccess) -> void
 *REMOVED*Cntryl.Portia.RequestPermissionAuthorizerRegistration<TRequest, TAuthorizer>.RequestPermissionAuthorizerRegistration(Cntryl.Portia.AuthorizationStage stage) -> void
 Cntryl.Portia.RequestAuthorizerRegistration.RequestAuthorizerRegistration(System.Type! requestType, System.Type! authorizerType) -> void
-Cntryl.Portia.RequestPermissionAuthorizerRegistration<TRequest, TAuthorizer>.RequestPermissionAuthorizerRegistration() -> void
 Cntryl.Portia.RequestAuthorizerRegistration<TRequest, TAuthorizer>.RequestAuthorizerRegistration() -> void
+*REMOVED*Cntryl.Portia.RequestPermissionAuthorizerRegistration<TRequest, TAuthorizer>

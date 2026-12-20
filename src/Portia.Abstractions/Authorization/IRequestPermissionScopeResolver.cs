@@ -1,13 +1,10 @@
 namespace Cntryl.Portia;
 
-/// <summary>Declares application permissions and resolves the scopes at which Portia enforces them.</summary>
-/// <typeparam name="TRequest">The concrete request or request family authorized.</typeparam>
-public interface IRequestPermissionAuthorizer<TRequest>
+/// <summary>Resolves the resource scope used by a composed request permission policy.</summary>
+/// <typeparam name="TRequest">The request or request family whose scope is resolved.</typeparam>
+public interface IRequestPermissionScopeResolver<TRequest>
     where TRequest : IRequestBase
 {
-    /// <summary>Gets the permission declarations selected for this request type.</summary>
-    static abstract RequestPermissionPolicy<TRequest> Permissions { get; }
-
     /// <summary>Resolves the scope for the request.</summary>
     /// <param name="context">The request and the actor whose access is checked.</param>
     /// <param name="scopeKind">The fixed kind to resolve, or null to read the scope from the requested record.</param>

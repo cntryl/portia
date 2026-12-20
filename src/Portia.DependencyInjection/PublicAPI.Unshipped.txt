@@ -38,3 +38,5 @@ Cntryl.Portia.PortiaBuilder.AddRequestFeature(System.Action<Cntryl.Portia.IReque
 Cntryl.Portia.PortiaBuilder.AddRequestActorPolicy<TRequest>(Cntryl.Portia.RequestActorPolicy policy) -> Cntryl.Portia.PortiaBuilder!
 *REMOVED*Cntryl.Portia.PortiaBuilder.AddRequestAuthorizer<TAuthorizer>(Cntryl.Portia.AuthorizationStage stage = Cntryl.Portia.AuthorizationStage.ResourceAccess) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddRequestAuthorizer<TAuthorizer>() -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.IRequestFeatureRegistration.AddScopedPermissionPolicy<TRequest, TResolver>(Cntryl.Portia.RequestPermissionPolicy<TRequest>! permissions) -> Cntryl.Portia.IRequestFeatureRegistration!
+Cntryl.Portia.PortiaBuilder.AddScopedPermissionPolicy<TRequest, TResolver>(Cntryl.Portia.RequestPermissionPolicy<TRequest>! permissions) -> Cntryl.Portia.PortiaBuilder!
