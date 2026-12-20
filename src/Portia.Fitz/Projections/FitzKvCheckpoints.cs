@@ -159,6 +159,9 @@ static class FitzKvCheckpoints
             ? DerivedRoute(route, [identity.ComponentName, identity.Pattern.ToString(), candidate])
             : WorkloadRoute(route, identity);
 
+    public static string VersionRoute(string route, CheckpointIdentity identity) =>
+        DerivedRoute(route, ["portia", "projection-versions", identity.ComponentName, identity.Pattern.ToString()]);
+
     /// <summary>
     ///     Builds the shared conflict failure, so BEGIN and COMMIT conflicts read alike. It names the
     ///     component and stream area but not the pattern: a per-tenant pattern's realm is the tenant,
