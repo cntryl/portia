@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Diagnostics;
 using System.Net;
 using System.Security.Claims;
@@ -990,15 +991,22 @@ public sealed class McpRegistrationTests
                                              && Equals(activity.GetTagItem("portia.outcome"), "conflict"));
     }
 
-    [Fact]
-    public async Task ShouldExposeUnknownOutcomeWithoutRetryGivenUnconfirmedCommit()
+    [Theory]
+    [InlineData(true, "CommitOutcomeUnknown")]
+    [InlineData(false, "Unavailable")]
+    public async Task ShouldExposeDependencyOutcomeWithoutRetryGivenDatabaseFault(bool commitUnknown, string kind)
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         var probe = new InvocationProbe();
+        var database = new GreetingDatabaseFault();
+        Exception fault = commitUnknown
+            ? new EventStreamCommitUnknownException("secret stream address", database)
+            : database;
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Services.AddSingleton(probe);
+        builder.Services.AddSingleton(fault);
         _ = builder.Services.AddPortia()
             .AddRequestHandler<UnconfirmedGreetingHandler>()
             .AddMcpTool<UnconfirmedGreeting>()
@@ -1016,8 +1024,9 @@ public sealed class McpRegistrationTests
         Assert.True(result.IsError);
         Assert.Null(result.StructuredContent);
         var failure = PortiaFailure(result);
-        Assert.Equal("CommitOutcomeUnknown", failure.GetProperty("kind").GetString());
-        Assert.False(failure.GetProperty("isTransient").GetBoolean());
+        Assert.Equal(kind, failure.GetProperty("kind").GetString());
+        Assert.Equal(!commitUnknown, failure.GetProperty("isTransient").GetBoolean());
+        Assert.DoesNotContain(database.Message, failure.GetRawText(), StringComparison.Ordinal);
         Assert.DoesNotContain("secret stream address", failure.GetRawText(), StringComparison.Ordinal);
         Assert.DoesNotContain("secret stream address", Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text,
             StringComparison.Ordinal);
@@ -1560,13 +1569,18 @@ public sealed class McpRegistrationTests
     [Discriminator("greetings.unconfirmed")]
     public sealed record UnconfirmedGreeting : IRequest, ICallable;
 
-    public sealed class UnconfirmedGreetingHandler(InvocationProbe probe) : IRequestHandler<UnconfirmedGreeting>
+    public sealed class UnconfirmedGreetingHandler(InvocationProbe probe, Exception fault) : IRequestHandler<UnconfirmedGreeting>
     {
         public ValueTask<Result> HandleAsync(IRequestContext<UnconfirmedGreeting> context, CancellationToken ct)
         {
             probe.Invoked();
-            throw new EventStreamCommitUnknownException("secret stream address", new IOException());
+            throw fault;
         }
+    }
+
+    sealed class GreetingDatabaseFault() : DbException("Private database failure")
+    {
+        public override bool IsTransient => true;
     }
 
     public sealed class CommitGreetingHandler(ConcurrencyProbe probe) : IRequestHandler<CommitGreeting>
