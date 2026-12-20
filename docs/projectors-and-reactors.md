@@ -757,6 +757,29 @@ key. The caller-owned `QueryAsync` overload needs `Cntryl.Fitz.Extensions` 1.4.0
 `Cntryl.Fitz.Core` 1.4.0 or later. `Cntryl.Portia.Fitz` supplies the core package but not the
 extensions, so reference `Cntryl.Fitz.Extensions` 1.4.0 or later directly.
 
+### Publish a side-by-side generation
+
+Configure the projector and its Fitz KV store with the same `ProjectorIdentity` and
+`ForVersion(modelVersion, generation: generation)`. Omit the generation to start with the
+model version. To rebuild an unchanged model or roll back to an earlier model shape, declare
+the shape under a higher generation.
+
+Fitz opens a separate KV resource for each build. Projection batches commit rows, checkpoints,
+and source evidence synchronously. Portia captures a replay target, checks the retained source,
+and publishes the exact ready build against its predecessor. When retiring the predecessor's
+writer, Portia verifies its latest checkpoint against the candidate's event source under the
+same native transaction that seals the fence. The predecessor stays available to reads during replay.
+A publication interrupted after fencing the predecessor leaves it readable until the replacement
+finishes publication.
+
+Use `ReadServingAsync` in a derived repository's ordinary read methods. The callback receives the
+native read transaction and the identity of the compatible serving generation. Materialize the
+result inside that callback. The original generation stays available to readers that already pinned
+it. A host with an incompatible shape receives retryable unavailability. Inspect a candidate by
+requesting its exact checkpoint identity explicitly. Keep retired resources while readers may
+still have them pinned.
+
+
 ## Storage implementations
 
 Start with one read model, one port, one store adapter, and one projector. Pick the backend by the

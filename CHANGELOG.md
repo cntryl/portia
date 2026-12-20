@@ -6,6 +6,10 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+- Fitz KV supports side-by-side projector versions. It publishes the ready generation against
+  its predecessor and pins reads to a compatible published generation.
+  [Fitz KV projections](docs/projectors-and-reactors.md#publish-a-side-by-side-generation)
+
 - Fitz KV projectors commit source evidence with their data and checkpoints. Rebuild existing
   projections into a fresh generation when their checkpoints lack this evidence.
   [Fitz KV projections](docs/projectors-and-reactors.md#fitz-kv-persistence)

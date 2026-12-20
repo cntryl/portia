@@ -29,14 +29,15 @@ namespace Cntryl.Portia;
 ///     <c>AddProjector</c>, which is also its checkpoint name.
 /// </param>
 public abstract partial class FitzKvProjectionStore(IKvClient client, string route, ProjectorIdentity projector)
-    : IProjectionSourceStore, IProjectorBoundStore
+    : IProjectionSourceStore, IProjectorBoundStore, IVersionedProjectionStore
 {
     readonly IKvClient _client = client ?? throw new ArgumentNullException(nameof(client));
 
     readonly string _route = FitzKvCheckpoints.Route(route, nameof(route));
 
-    readonly string _componentName = (projector ?? throw new ArgumentNullException(nameof(projector))).Name;
-    readonly KvDurability _durability = KvDurability.Buffered;
+    readonly ProjectorIdentity _projector = projector ?? throw new ArgumentNullException(nameof(projector));
+    readonly string _componentName = projector.Name;
+    readonly KvDurability _durability = projector.Checkpoint.Version is null ? KvDurability.Buffered : KvDurability.Sync;
     readonly object _writeOwner = new();
     int _batchActive;
 
@@ -46,7 +47,13 @@ public abstract partial class FitzKvProjectionStore(IKvClient client, string rou
     /// <param name="projector">The serving projector declaration.</param>
     /// <param name="durability">The persistence requested when committing a batch.</param>
     protected FitzKvProjectionStore(IKvClient client, string route, ProjectorIdentity projector, KvDurability durability)
-        : this(client, route, projector) => _durability = FitzKvCheckpoints.RequireDurability(durability);
+        : this(client, route, projector)
+    {
+        if (projector.Checkpoint.Version is not null && durability != KvDurability.Sync)
+            throw new ArgumentException("Versioned Fitz projections require synchronous commit durability.", nameof(durability));
+
+        _durability = FitzKvCheckpoints.RequireDurability(durability);
+    }
 
     /// <summary>
     ///     Opens a read-only transaction on the resource this repository's projector writes for one
@@ -66,8 +73,13 @@ public abstract partial class FitzKvProjectionStore(IKvClient client, string rou
     ///     batch go through <see cref="GetBatchTransaction" />.
     /// </exception>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0027", Justification = "Realm and checkpoint identity select distinct read targets.")]
-    protected ValueTask<IKvTransaction> BeginReadAsync(string realm, CancellationToken ct = default) =>
-        OpenReadAsync(FitzKvCheckpoints.WorkloadRoute(_route, _componentName, realm), ct);
+    protected ValueTask<IKvTransaction> BeginReadAsync(string realm, CancellationToken ct = default)
+    {
+        if (_projector.ModelVersion is not null)
+            throw new InvalidOperationException("Use the serving generation or an explicit checkpoint identity to read a versioned Fitz projector.");
+
+        return OpenReadAsync(FitzKvCheckpoints.WorkloadRoute(_route, _componentName, realm), ct);
+    }
 
     /// <summary>Opens the committed projection resource for a bound live or candidate identity.</summary>
     /// <param name="identity">The checkpoint identity to query.</param>
@@ -198,6 +210,10 @@ public abstract partial class FitzKvProjectionStore(IKvClient client, string rou
                 .BeginAsync(_client, FitzKvCheckpoints.ProjectionRoute(_route, context.Identity), KvMode.ReadWrite,
                     "Projection batch", context.Identity, ct)
                 .ConfigureAwait(false);
+
+            if (_projector.ModelVersion is not null || context.Identity.Version is not null)
+                await ValidateWriteFenceAsync(transaction, context.Identity, ct).ConfigureAwait(false);
+
             var checkpoint = await transaction.GetAsync(FitzKvCheckpoints.Key(context.Identity), ct)
                 .ConfigureAwait(false);
             var current = DecodeProgress(checkpoint, context.Identity).Checkpoint;
