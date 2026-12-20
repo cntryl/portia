@@ -60,8 +60,9 @@ var outcome = await sender.SendForResultAsync<TRequest, TResult>(request, ct: ct
 Fitz resolves the route from the request contract and uses the request tenant when the
 contract has one. Supply undetermined route segments through `RemoteRequestOptions.RouteValues`.
 The same options object can carry a credential for the receiver to validate and logical
-`Metadata` for a retry or child request. Use `RequestMetadata.FromRequest(request, parent)`
-to carry a parent's causation and correlation.
+`Metadata` for a retry. Use `SendChildAsync` or `SendChildForResultAsync` with the parent
+execution to derive causation and correlation and forward its validated credential. An explicit
+credential overrides it, and the receiver validates either credential before dispatch.
 
 A confirmed non-dispatch means the handler did not run for that send. A forwarded cancellation
 signal and an unknown outcome both leave the business effect unresolved. Reconcile the effect

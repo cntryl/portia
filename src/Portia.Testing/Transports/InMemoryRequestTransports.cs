@@ -79,7 +79,7 @@ public sealed class InMemoryRequestTransports(
                 return new RemoteRequestOutcome.NotDispatched();
 
             var bus = services.GetRequiredService<IRequestBus>();
-            var context = bus.CreateContext(actor.Value, metadata);
+            var context = bus.CreateContext(actor.Value, metadata).WithValidatedTransportCredential(options?.ActorToken);
             dispatched = true;
             var result = await bus.DispatchAsync(request, context, ct).ConfigureAwait(false);
             return new RemoteRequestOutcome.Completed(result);
@@ -118,7 +118,7 @@ public sealed class InMemoryRequestTransports(
                 return new RemoteRequestOutcome<TOut>.NotDispatched();
 
             var bus = services.GetRequiredService<IRequestBus>();
-            var context = bus.CreateContext(actor.Value, metadata);
+            var context = bus.CreateContext(actor.Value, metadata).WithValidatedTransportCredential(options?.ActorToken);
             dispatched = true;
             var result = await bus.DispatchAsync(request, context, ct).ConfigureAwait(false);
             return new RemoteRequestOutcome<TOut>.Completed(result);
