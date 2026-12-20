@@ -28,6 +28,7 @@
     <ProjectReference Include="../../src/Portia.Mcp/Portia.Mcp.csproj"/>
     <ProjectReference Include="../../src/Portia.CodeFixes/Portia.CodeFixes.csproj"/>
     <ProjectReference Include="../../src/Portia.Generators/Portia.Generators.csproj"/>
+    <ProjectReference Include="../../smoke/Portia.Json.Contracts/Portia.Json.Contracts.csproj"/>
     <ProjectReference Include="../../src/Portia.AspNetCore.Generators/Portia.AspNetCore.Generators.csproj"/>
   </ItemGroup>
 </Project>
