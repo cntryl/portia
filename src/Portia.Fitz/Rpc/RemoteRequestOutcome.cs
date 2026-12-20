@@ -1,7 +1,7 @@
 namespace Cntryl.Portia;
 
 /// <summary>Identifies how an out-of-process request send ended.</summary>
-public enum RemoteRequestOutcomeKind
+enum RemoteRequestOutcomeKind
 {
     /// <summary>A final response was received and decoded.</summary>
     Completed,
@@ -22,7 +22,7 @@ public enum RemoteRequestOutcomeKind
 ///     not confirm that the remote handler received it, stopped, or had its effects rolled back. Reconcile effects
 ///     when the outcome is <see cref="OutcomeUnknown" />.
 /// </remarks>
-public closed class RemoteRequestOutcome
+closed class RemoteRequestOutcome
 {
     private protected RemoteRequestOutcome()
     {
@@ -72,7 +72,7 @@ public closed class RemoteRequestOutcome
 ///     not confirm that the remote handler received it, stopped, or had its effects rolled back. Reconcile effects
 ///     when the outcome is <see cref="OutcomeUnknown" />.
 /// </remarks>
-public closed class RemoteRequestOutcome<TOut>
+closed class RemoteRequestOutcome<TOut>
 {
     private protected RemoteRequestOutcome()
     {

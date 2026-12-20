@@ -251,9 +251,9 @@ public sealed class RegistrationInterceptorIncrementalTests
                     < firstDescriptions.IndexOf("DescribeProperty(\"Zulu\"", StringComparison.Ordinal));
     }
 
-    /// <summary>A request sent only through the outcome-aware API still enters the generated transport catalog.</summary>
+    /// <summary>A request sent only through the queue API still enters the generated transport catalog.</summary>
     [Fact]
-    public void ShouldRegisterRequestGivenDispatchThroughOutcomeAwareSender()
+    public void ShouldRegisterRequestGivenQueuePublication()
     {
         // Arrange
         const string source = """
@@ -261,13 +261,13 @@ public sealed class RegistrationInterceptorIncrementalTests
                               using Microsoft.Extensions.DependencyInjection;
                               [RequestRoute("test", "generators", "outcome", "only")]
                               [Discriminator("outcome.only", 1)]
-                              [RequestTransport("callable")]
-                              public sealed record OutcomeOnlyRequest : IRequest<int>;
+                              [RequestTransport("queue")]
+                              public sealed record OutcomeOnlyRequest : IRequest;
                               public static class Composition
                               {
                                   public static PortiaBuilder Compose(IServiceCollection services) => services.AddPortia();
-                                  public static void Dispatch(IRemoteRequestSender sender) => _ =
-                                      sender.SendForResultAsync<OutcomeOnlyRequest, int>(new OutcomeOnlyRequest());
+                                  public static void Dispatch(IRequestQueuePublisher sender) => _ =
+                                      sender.EnqueueAsync(new OutcomeOnlyRequest());
                               }
                               """;
         var assembly = GeneratorCompilation.Compile(source, new RegistrationCallInterceptorGenerator());
@@ -330,7 +330,7 @@ public sealed class RegistrationInterceptorIncrementalTests
     static IEnumerable<MetadataReference> References() =>
         ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
         .Append(typeof(Aggregate).Assembly.Location)
-        .Append(typeof(IRemoteRequestSender).Assembly.Location)
+        .Append(typeof(IRequestQueuePublisher).Assembly.Location)
         .Append(typeof(PortiaBuilder).Assembly.Location)
         .Distinct(StringComparer.Ordinal)
         .Select(path => TestReferences.For(path));

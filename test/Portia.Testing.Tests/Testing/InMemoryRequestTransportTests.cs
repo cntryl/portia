@@ -13,8 +13,7 @@ public sealed class InMemoryRequestTransportTests
         var registered = queueOnly ? RequestTransportId.Queue : RequestTransportId.Schedule;
         var missing = queueOnly ? RequestTransportId.Schedule : RequestTransportId.Queue;
         var route = new RequestRouteAttribute("test", "shared", "action", "run");
-        await using var provider = new ServiceCollection().BuildServiceProvider();
-        var scheduler = new InMemoryRequestTransports(provider.GetRequiredService<IServiceScopeFactory>(), [
+        var scheduler = new InMemoryRequestTransports([
             new(typeof(IdentifiedCommand), [RequestTransportId.Schedule, RequestTransportId.Queue], route,
                 new DiscriminatorAttribute("test.shared.existing-schedule")),
             new(typeof(UniversalAction), [registered], route, new DiscriminatorAttribute("test.shared.action"))

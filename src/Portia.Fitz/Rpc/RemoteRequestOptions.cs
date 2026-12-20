@@ -1,7 +1,7 @@
 namespace Cntryl.Portia;
 
 /// <summary>Specifies routing, credentials, and logical identity for a remote request.</summary>
-public sealed class RemoteRequestOptions
+sealed class RemoteRequestOptions
 {
     /// <summary>Supplies route segments that the request contract leaves open.</summary>
     public RequestRouteValues RouteValues { get; init; } = RequestRouteValues.None;

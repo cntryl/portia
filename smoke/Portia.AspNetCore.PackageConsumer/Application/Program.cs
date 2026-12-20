@@ -70,7 +70,6 @@ await app.StopAsync();
 
 [Discriminator("portia.smoke.request")]
 [RequestRoute("portia-smoke", "requests", "package", "get")]
-[RequestTransport("callable")]
 sealed record SmokeRequest(string Name) : IRequest<SmokePayload>, IReadOnlyRequest;
 
 sealed class SmokeRequestHandler : IRequestHandler<SmokeRequest, SmokePayload>

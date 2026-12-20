@@ -1,7 +1,7 @@
 namespace Cntryl.Portia;
 
 sealed class FitzProcessorStatusClient(
-    IRemoteRequestSender sender,
+    Func<GetProcessorStatus, RemoteRequestOptions, CancellationToken, ValueTask<RemoteRequestOutcome<ProcessorStatus>>> sendStatus,
     Func<string> application,
     TimeProvider? clock = null,
     Func<int>? shardCount = null) : IProcessorStatusClient
@@ -20,7 +20,7 @@ sealed class FitzProcessorStatusClient(
             clock ?? TimeProvider.System);
         using var ownerDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
 
-        var owner = await sender.SendForResultAsync<GetProcessorStatus, ProcessorStatus>(request, new RemoteRequestOptions
+        var owner = await sendStatus(request, new RemoteRequestOptions
         {
             RouteValues = FitzProcessorStatusRoutes.Values(statusNamespace, workload,
                 shardCount?.Invoke() ?? FleetRunOptions.DefaultShardCount),
@@ -38,7 +38,7 @@ sealed class FitzProcessorStatusClient(
 
         // The fallback is a read-only status query. No handler outcome is inferred from a transport outcome.
         ct.ThrowIfCancellationRequested();
-        var reader = await sender.SendForResultAsync<GetProcessorStatus, ProcessorStatus>(request, new RemoteRequestOptions
+        var reader = await sendStatus(request, new RemoteRequestOptions
         {
             RouteValues = FitzProcessorStatusRoutes.ReaderValues(statusNamespace),
             ActorToken = actorToken

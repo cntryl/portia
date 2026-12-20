@@ -29,7 +29,7 @@ static class GeneratorCompilation
         var parseOptions = new CSharpParseOptions(LanguageVersion.Latest);
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Aggregate).Assembly.Location)
-            .Append(typeof(IRemoteRequestSender).Assembly.Location)
+            .Append(typeof(IRequestQueuePublisher).Assembly.Location)
             .Distinct(StringComparer.Ordinal)
             .Select(path => TestReferences.For(path));
         var compilation = CSharpCompilation.Create(
@@ -56,7 +56,7 @@ static class GeneratorCompilation
             [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Aggregate).Assembly.Location)
-            .Append(typeof(IRemoteRequestSender).Assembly.Location)
+            .Append(typeof(IRequestQueuePublisher).Assembly.Location)
             .Distinct(StringComparer.Ordinal)
             .Select(path => TestReferences.For(path))
             .Concat(additionalReferences);
@@ -84,7 +84,7 @@ static class GeneratorCompilation
             [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Aggregate).Assembly.Location)
-            .Append(typeof(IRemoteRequestSender).Assembly.Location)
+            .Append(typeof(IRequestQueuePublisher).Assembly.Location)
             .Distinct(StringComparer.Ordinal)
             .Select(path => TestReferences.For(path));
         var compilationOptions = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
@@ -106,7 +106,7 @@ static class GeneratorCompilation
             [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Aggregate).Assembly.Location)
-            .Append(typeof(IRemoteRequestSender).Assembly.Location)
+            .Append(typeof(IRequestQueuePublisher).Assembly.Location)
             .Distinct(StringComparer.Ordinal)
             .Select(path => TestReferences.For(path));
         var compilationOptions = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
@@ -130,7 +130,7 @@ static class GeneratorCompilation
             [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Aggregate).Assembly.Location)
-            .Append(typeof(IRemoteRequestSender).Assembly.Location)
+            .Append(typeof(IRequestQueuePublisher).Assembly.Location)
             .Distinct(StringComparer.Ordinal)
             .Select(path => TestReferences.For(path))
             .Concat(additionalReferences);
@@ -156,7 +156,7 @@ static class GeneratorCompilation
             [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Aggregate).Assembly.Location)
-            .Append(typeof(IRemoteRequestSender).Assembly.Location)
+            .Append(typeof(IRequestQueuePublisher).Assembly.Location)
             .Distinct(StringComparer.Ordinal)
             .Select(path => TestReferences.For(path))
             .Concat(additionalReferences);
@@ -238,7 +238,7 @@ static class GeneratorCompilation
             [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Aggregate).Assembly.Location)
-            .Append(typeof(IRemoteRequestSender).Assembly.Location)
+            .Append(typeof(IRequestQueuePublisher).Assembly.Location)
             .Distinct(StringComparer.Ordinal)
             .Select(path => TestReferences.For(path))
             .Concat(additionalReferences);
@@ -273,7 +273,7 @@ static class GeneratorCompilation
             [new KeyValuePair<string, string>("InterceptorsNamespaces", "Cntryl.Portia.Generated")]);
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Append(typeof(Aggregate).Assembly.Location)
-            .Append(typeof(IRemoteRequestSender).Assembly.Location)
+            .Append(typeof(IRequestQueuePublisher).Assembly.Location)
             .Distinct(StringComparer.Ordinal)
             .Select(path => TestReferences.For(path))
             .Concat(additionalReferences);

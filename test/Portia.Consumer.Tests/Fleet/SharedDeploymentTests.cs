@@ -44,9 +44,10 @@ public sealed class SharedDeploymentTests
                 await effects.WaitForAsync("first-projector", aggregateId: id);
                 await publisher.EnqueueAsync(new DepositAccount(secondId, 4), new RequestQueueOptions { RouteValues = new RequestRouteValues(Resource: secondId.ToString()) }, TestContext.Current.CancellationToken);
                 await effects.WaitForAsync("business", aggregateId: secondId);
-                var response = await api.Services.GetRequiredService<IRemoteRequestSender>().SendAsync(new DepositAccount(id, 5), new RemoteRequestOptions { RouteValues = new RequestRouteValues(Resource: id.ToString()) }, TestContext.Current.CancellationToken);
-                Assert.True(Assert.IsType<RemoteRequestOutcome.Completed>(response).Result.IsSuccess);
                 await using var scope = api.Services.CreateAsyncScope();
+                var response = await scope.ServiceProvider.GetRequiredService<IRequestBus>()
+                    .SendAsync(new DepositAccount(id, 5), RequestActor.System, TestContext.Current.CancellationToken);
+                Assert.True(response.IsSuccess);
                 var repository = scope.ServiceProvider.Aggregates();
                 Assert.Equal(8, (await repository.HydrateAsync(new Account(id), TestContext.Current.CancellationToken)).Balance);
                 var store = api.Services.GetRequiredService<IEventStore>();
@@ -104,14 +105,14 @@ public sealed class SharedDeploymentTests
     }
 
     [Fact]
-    public async Task ShouldFailBeforeConnectingGivenMissingActorValidatorForExplicitRpcRoute()
+    public async Task ShouldFailBeforeConnectingGivenMissingActorValidatorForExplicitQueueRoute()
     {
         // Arrange
         var builder = Host.CreateApplicationBuilder();
         _ = builder.Services.AddAccounts();
         _ = builder.Services.AddPortia()
             .AddRequestActorPolicy<DepositAccount>(RequestActorPolicy.Authenticated)
-            .AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")), fitz => fitz.AddRpcRoute<DepositAccount>())
+            .AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")), fitz => fitz.AddQueueRoute<DepositAccount>())
             .AddWorkers();
         using var host = builder.Build();
 
@@ -171,7 +172,7 @@ public sealed class SharedDeploymentTests
             {
                 _ = fitz.UseFleet(new FleetRunOptions { MembershipSelector = $"lease://app-{first}/members/*" });
 
-                _ = fitz.AddRequestWorkers().AddQueueRoute<DepositAccount>().AddRpcRoute<DepositAccount>();
+                _ = fitz.AddRequestWorkers().AddQueueRoute<DepositAccount>();
             });
     }
 
