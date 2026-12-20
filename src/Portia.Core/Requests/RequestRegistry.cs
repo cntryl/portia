@@ -109,30 +109,7 @@ public sealed class RequestRegistry
             _handlers[registration.RequestType] = registration;
         }
 
-        var policies = authorizers.ToArray();
-
-        if (policies.FirstOrDefault(registration => !Enum.IsDefined(registration.Stage)) is { } invalid)
-        {
-            throw new ArgumentOutOfRangeException(nameof(authorizers), invalid.Stage,
-                "Choose a defined authorization stage.");
-        }
-
-
-        foreach (var group in policies.GroupBy(registration => (registration.ScopeType, registration.AuthorizerType)))
-        {
-            if (group.Select(registration => registration.Stage).Distinct().Skip(1).Any())
-            {
-                throw new InvalidOperationException($"Authorizer '{group.Key.AuthorizerType}' has conflicting stages.");
-            }
-        }
-
-        // Dispatch runs this list as given, so the stage order is established here once.
-        _authorizers =
-        [
-            .. policies
-                .DistinctBy(registration => (registration.ScopeType, registration.AuthorizerType))
-                .OrderBy(registration => registration.Stage)
-        ];
+        _authorizers = [.. authorizers.DistinctBy(registration => (registration.ScopeType, registration.AuthorizerType))];
         var extensions = behaviors.ToArray();
 
         foreach (var group in extensions.GroupBy(registration => (registration.ScopeType, registration.BehaviorType)))
@@ -257,17 +234,11 @@ public sealed class RequestRegistry
                 registry.ActorPolicy(type)),
         this);
 
-    // A declared permission joins the list at its own stage. The sort is stable, so the declared check
-    // precedes authorizers registered at that stage and registration order holds within every stage.
     RequestAuthorizerRegistration[] Authorizers(Type requestType)
     {
         var applicable = _authorizers.Where(registration => registration.ScopeType.IsAssignableFrom(requestType));
         return _handlers.TryGetValue(requestType, out var handler) && handler.Permission is { } permission
-            ?
-            [
-                .. applicable.Prepend(new PermissionAuthorizerRegistration(requestType, permission))
-                    .OrderBy(registration => registration.Stage)
-            ]
+            ? [new PermissionAuthorizerRegistration(requestType, permission), .. applicable]
             : [.. applicable];
     }
 }

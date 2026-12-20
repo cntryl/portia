@@ -33,7 +33,7 @@ public static class AccountsPortiaExtensions
         return builder.AddEventStreamSource<AccountOpened>(EventStreamPattern.ForTenant(StreamArea))
             .RequireRequestActors()
             .AddRequestActorPolicy<IAccountRequest>(RequestActorPolicy.Authenticated)
-            .AddRequestAuthorizer<TenantRequestAuthorizer>(AuthorizationStage.Principal)
+            .AddRequestAuthorizer<TenantRequestAuthorizer>()
             .AddRequestFeature(static feature => feature
                 .AddRequestHandler<OpenAccountHandler>()
                 .AddRequestHandler<GetAccountHandler>()

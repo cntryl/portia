@@ -12,7 +12,7 @@ sealed class ApplicationComponentCatalog
     internal Dictionary<Type, RequestTransportRegistration> Requests { get; } = [];
     internal Dictionary<Type, RequestActorPolicy> ActorPolicies { get; } = [];
     internal Dictionary<Type, Type> HandlerRequests { get; } = [];
-    internal Dictionary<(Type ScopeType, Type AuthorizerType), AuthorizationStage> Authorizers { get; } = [];
+    internal HashSet<(Type ScopeType, Type AuthorizerType)> Authorizers { get; } = [];
     internal Dictionary<(Type ScopeType, Type BehaviorType), int> Behaviors { get; } = [];
     internal HashSet<(Type ScopeType, Type GuardType)> Guards { get; } = [];
     internal bool WorkersActivated { get; set; }

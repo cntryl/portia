@@ -5,7 +5,7 @@ namespace Cntryl.Portia.Consumer;
 public sealed class RequestFeatureTests
 {
     [Fact]
-    public void ShouldRejectEntireFeatureGivenConflictingAuthorizerStage()
+    public void ShouldRejectEntireFeatureGivenConflictingAuthorizerRole()
     {
         // Arrange
         var services = new ServiceCollection();
@@ -15,10 +15,10 @@ public sealed class RequestFeatureTests
         // Act
         var error = Record.Exception(() => portia.AddRequestFeature(feature => feature
             .AddRequestHandler<FeatureOneHandler>()
-            .AddRequestAuthorizer<FeatureOneAuthorizer>(AuthorizationStage.Principal)));
+            .AddRequestGuard<FeatureOneAuthorizer>()));
 
         // Assert
-        Assert.Contains("conflicting stages", Assert.IsType<InvalidOperationException>(error).Message);
+        Assert.Contains("both a request authorizer and a request guard", Assert.IsType<InvalidOperationException>(error).Message);
         Assert.Equal(before, services.ToArray());
     }
 
@@ -30,7 +30,7 @@ public sealed class RequestFeatureTests
         await using var first = new ApplicationFixture(builder => builder.AddFeatureOneRequests()
             .AddFeatureOneRequests()
             .AddRequestHandler<FeatureOneHandler>()
-            .AddRequestAuthorizer<FeatureOneAuthorizer>(AuthorizationStage.Principal)
+            .AddRequestAuthorizer<FeatureOneAuthorizer>()
             .AddRequestPipelineBehavior<FeatureOneBehavior>(-20));
         await using var second = new ApplicationFixture(builder => builder.AddFeatureTwoRequests());
 
@@ -50,7 +50,7 @@ public sealed class RequestFeatureTests
         Assert.Contains(nameof(FeatureTwoRequest), Assert.IsType<InvalidOperationException>(unavailableFirst).Message);
         Assert.Contains(nameof(FeatureOneExtraRequest), Assert.IsType<InvalidOperationException>(unavailableSecond).Message);
         var authorizer = Assert.Single(first.Services.GetServices<RequestAuthorizerRegistration>());
-        Assert.Equal(AuthorizationStage.Principal, authorizer.Stage);
+        Assert.Equal(typeof(FeatureOneAuthorizer), authorizer.AuthorizerType);
         Assert.Equal(typeof(FeatureOneRequest), authorizer.ScopeType);
         Assert.Single(first.Services.GetServices<RequestGuardRegistration>());
         Assert.Equal(-20, Assert.Single(first.Services.GetServices<RequestPipelineBehaviorRegistration>()).Order);
@@ -76,22 +76,19 @@ public sealed class RequestFeatureTests
         Assert.Equal(("FeatureTwoObserved", 1), second);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ShouldRejectEntireFeatureGivenConflictingExplicitSelection(bool authorizer)
+    [Fact]
+    public void ShouldRejectEntireFeatureGivenConflictingBehaviorOrder()
     {
         // Arrange
         var services = new ServiceCollection();
-        var portia = services.AddPortia();
-        _ = authorizer ? portia.AddRequestAuthorizer<FeatureOneAuthorizer>() : portia.AddRequestPipelineBehavior<FeatureOneBehavior>();
+        var portia = services.AddPortia().AddRequestPipelineBehavior<FeatureOneBehavior>();
         var before = services.ToArray();
 
         // Act
         var error = Record.Exception(() => portia.AddFeatureOneRequests());
 
         // Assert
-        Assert.Contains(authorizer ? "conflicting stages" : "conflicting orders", Assert.IsType<InvalidOperationException>(error).Message);
+        Assert.Contains("conflicting orders", Assert.IsType<InvalidOperationException>(error).Message);
         Assert.Equal(before, services.ToArray());
     }
 

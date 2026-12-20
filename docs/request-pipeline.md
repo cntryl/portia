@@ -41,9 +41,9 @@ Result, back out through the behaviors
 
 Three rules cover every stage:
 
-- **Authorizers and guards run in the order you register them.** Authorizers are first grouped by
-  `AuthorizationStage`, which defaults to `ResourceAccess`; most applications never pass a stage.
-  Behaviors run by the `order` you give them, lowest outermost.
+- **Authorizers and guards run in the order you register them.** Portia checks the configured
+  actor policy and the declared permission before application authorizers. Behaviors run by the
+  `order` you give them, lowest outermost.
 - **The first failure wins** and nothing after it runs.
 - **Business validation reads are advisory.** An authorizer or guard may read stale state.
   The aggregate and its commit enforce local invariants. When work proceeds on a requirement
@@ -493,7 +493,7 @@ public static class ApplicationPortiaExtensions
     public static PortiaBuilder AddApplicationFeature(this PortiaBuilder builder) =>
         builder
             .AddRequestHandler<RunApplicationCommandHandler>()
-            .AddRequestAuthorizer<ApplicationAuthorizer>(AuthorizationStage.ResourceAccess)
+            .AddRequestAuthorizer<ApplicationAuthorizer>()
             .AddRequestPipelineBehavior<ApplicationTransactionBehavior>(order: 0)
             .AddRequestGuard<ApplicationGuard>();
 }
@@ -589,7 +589,7 @@ public static class TransactionsPortiaExtensions
 
         return builder.RequireAuthorization()
             .AddRequestHandler<DepositFundsHandler>()
-            .AddRequestAuthorizer<TenantRequestAuthorizer>(AuthorizationStage.Principal)
+            .AddRequestAuthorizer<TenantRequestAuthorizer>()
             .AddRequestAuthorizer<AccountRequestAuthorizer>();
     }
 }

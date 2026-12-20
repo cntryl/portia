@@ -4,7 +4,6 @@ namespace Cntryl.Portia;
 
 sealed class RequestComponentRegistration : IPortiaComponentRegistration, IRequestFeatureRegistration
 {
-    AuthorizationStage _stage;
     int _order;
 
     public List<RequestHandlerRegistration> Handlers { get; } = [];
@@ -15,7 +14,7 @@ sealed class RequestComponentRegistration : IPortiaComponentRegistration, IReque
     public List<Action<PortiaBuilder>> Events { get; } = [];
     public List<Action<IPortiaComponentRegistration>> SharedEvents { get; } = [];
 
-    public void Add<TComponent>(RequestComponentRole role, AuthorizationStage stage, int order) where TComponent : class
+    public void Add<TComponent>(RequestComponentRole role, int order) where TComponent : class
     {
         var metadata = GeneratedRequestComponent<TComponent>.Load();
         var (register, name) = role switch
@@ -33,7 +32,6 @@ sealed class RequestComponentRegistration : IPortiaComponentRegistration, IReque
                 $"No generated {name} metadata exists for '{typeof(TComponent)}'. Enable Portia.Generators in the declaring assembly and implement the corresponding Portia interface.");
         }
 
-        _stage = stage;
         _order = order;
         register(this);
 
@@ -44,13 +42,8 @@ sealed class RequestComponentRegistration : IPortiaComponentRegistration, IReque
     IRequestFeatureRegistration IRequestFeatureRegistration.AddRequestHandler<T>() =>
         Select<T>(RequestComponentRole.Handler);
 
-    IRequestFeatureRegistration IRequestFeatureRegistration.AddRequestAuthorizer<T>(AuthorizationStage stage)
-    {
-        if (!Enum.IsDefined(stage))
-            throw new ArgumentOutOfRangeException(nameof(stage), stage, "Choose a defined authorization stage.");
-
-        return Select<T>(RequestComponentRole.Authorizer, stage);
-    }
+    IRequestFeatureRegistration IRequestFeatureRegistration.AddRequestAuthorizer<T>() =>
+        Select<T>(RequestComponentRole.Authorizer);
 
     IRequestFeatureRegistration IRequestFeatureRegistration.AddRequestPipelineBehavior<T>(int order) =>
         Select<T>(RequestComponentRole.Behavior, order: order);
@@ -60,11 +53,10 @@ sealed class RequestComponentRegistration : IPortiaComponentRegistration, IReque
 
     RequestComponentRegistration Select<T>(
         RequestComponentRole role,
-        AuthorizationStage stage = AuthorizationStage.ResourceAccess,
         int order = 0
     ) where T : class
     {
-        Add<T>(role, stage, order);
+        Add<T>(role, order);
         return this;
     }
 
@@ -87,10 +79,10 @@ sealed class RequestComponentRegistration : IPortiaComponentRegistration, IReque
         Handlers.Add(new StreamRequestRegistration<TRequest, THandler, TResult>(permission) { StaticPermission = staticPermission });
 
     void IPortiaComponentRegistration.AddRequestAuthorizer<TRequest, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TAuthorizer>() =>
-        Authorizers.Add(new RequestAuthorizerRegistration<TRequest, TAuthorizer>(_stage));
+        Authorizers.Add(new RequestAuthorizerRegistration<TRequest, TAuthorizer>());
 
     void IPortiaComponentRegistration.AddPermissionAuthorizer<TRequest, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TAuthorizer>() =>
-        Authorizers.Add(new RequestPermissionAuthorizerRegistration<TRequest, TAuthorizer>(_stage));
+        Authorizers.Add(new RequestPermissionAuthorizerRegistration<TRequest, TAuthorizer>());
 
     void IPortiaComponentRegistration.AddRequestGuard<TRequest, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TGuard>() =>
         Guards.Add(new RequestGuardRegistration<TRequest, TGuard>());

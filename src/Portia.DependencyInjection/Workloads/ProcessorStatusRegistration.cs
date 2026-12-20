@@ -16,8 +16,7 @@ static class ProcessorStatusRegistration
             new RequestRegistration<GetProcessorStatus, ProcessorStatusHandler, ProcessorStatus>());
         _ = application.AddRequestActorPolicy<IProcessorStatusRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedAuthorizer(
-            new RequestAuthorizerRegistration<IProcessorStatusRequest, ProcessorStatusAuthorizer>(AuthorizationStage
-                .Principal));
+            new RequestAuthorizerRegistration<IProcessorStatusRequest, ProcessorStatusAuthorizer>());
         _ = application.AddGeneratedRequest(new RequestTransportRegistration(typeof(GetProcessorStatus),
             [RequestTransportId.Callable], new RequestRouteAttribute("*", "*", "*", "status"),
             new DiscriminatorAttribute("portia.processor_status", 1),

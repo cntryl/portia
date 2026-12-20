@@ -17,9 +17,8 @@ TAuthorizer> : RequestAuthorizerRegistration
     readonly RequestPermissionPolicy<TRequest> _policy;
 
     /// <summary>Captures the static permission declaration for both dispatch and export.</summary>
-    /// <param name="stage">The application authorizer's pipeline stage.</param>
-    public RequestPermissionAuthorizerRegistration(AuthorizationStage stage)
-        : base(typeof(TRequest), typeof(TAuthorizer), stage)
+    public RequestPermissionAuthorizerRegistration()
+        : base(typeof(TRequest), typeof(TAuthorizer))
     {
         _policy = TAuthorizer.Permissions
                   ?? throw new InvalidOperationException($"Authorizer '{typeof(TAuthorizer)}' must declare its permissions.");

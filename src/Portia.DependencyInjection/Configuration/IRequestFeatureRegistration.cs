@@ -6,8 +6,8 @@ public interface IRequestFeatureRegistration
     /// <summary>Selects a generated request handler.</summary>
     IRequestFeatureRegistration AddRequestHandler<THandler>() where THandler : class;
 
-    /// <summary>Selects a generated authorizer at its authorization stage.</summary>
-    IRequestFeatureRegistration AddRequestAuthorizer<TAuthorizer>(AuthorizationStage stage = AuthorizationStage.ResourceAccess)
+    /// <summary>Selects a generated authorizer in application registration order.</summary>
+    IRequestFeatureRegistration AddRequestAuthorizer<TAuthorizer>()
         where TAuthorizer : class;
 
     /// <summary>Selects a generated pipeline behavior. Lower orders execute outermost.</summary>

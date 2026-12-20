@@ -249,7 +249,7 @@ public sealed class RequestAuthorizationTests
         Assert.Equal([1, 2, 3], items);
     }
 
-    /// <summary>Every matching request-family policy runs by semantic stage before the handler.</summary>
+    /// <summary>Every matching request-family policy runs after the declared permission and before the handler.</summary>
     [Fact]
     public async Task ShouldComposeAuthorizersGivenTieredRequestFamily()
     {
@@ -265,12 +265,11 @@ public sealed class RequestAuthorizationTests
         _ = services.AddSingleton<RequestHandlerRegistration>(
             new RequestRegistration<TieredRequest, TieredHandler>(static _ => "accounts:close"));
         _ = services.AddSingleton<RequestAuthorizerRegistration>(
-            new RequestAuthorizerRegistration<IRequestBase, PrincipalAuthorizer>(AuthorizationStage.Principal));
+            new RequestAuthorizerRegistration<IRequestBase, PrincipalAuthorizer>());
         _ = services.AddSingleton<RequestAuthorizerRegistration>(
             new RequestAuthorizerRegistration<IAccountRequest, AccountRoleAuthorizer>());
         _ = services.AddSingleton<RequestAuthorizerRegistration>(
-            new RequestAuthorizerRegistration<IMfaConfirmedRequest, MfaConfirmationAuthorizer>(
-                AuthorizationStage.StepUp));
+            new RequestAuthorizerRegistration<IMfaConfirmedRequest, MfaConfirmationAuthorizer>());
         _ = services.AddScoped<IRequestBus, RequestBus>();
         _ = services.AddSingleton<RequestRegistry>();
         using var provider = services.BuildServiceProvider();
@@ -282,15 +281,12 @@ public sealed class RequestAuthorizationTests
 
         // Assert
         Assert.True(result.IsSuccess);
-        Assert.Equal(["principal", "permission", "account-role", "mfa", "handler"], calls);
+        Assert.Equal(["permission", "principal", "account-role", "mfa", "handler"], calls);
     }
 
-    /// <summary>
-    ///     The declared permission is the <see cref="AuthorizationStage.Permission" /> stage: an authorizer
-    ///     registered there runs after the declared check and before resource access.
-    /// </summary>
+    /// <summary>Application checks run in composition order after the declared permission.</summary>
     [Fact]
-    public async Task ShouldRunAfterDeclaredPermissionGivenAuthorizerAtPermissionStage()
+    public async Task ShouldKeepRegistrationOrderGivenPermissionAndApplicationAuthorizers()
     {
         // Arrange
         var calls = new List<string>();
@@ -298,7 +294,7 @@ public sealed class RequestAuthorizationTests
         _ = services.AddSingleton(calls);
         _ = services.AddSingleton<TieredHandler>();
         _ = services.AddSingleton<PrincipalAuthorizer>();
-        _ = services.AddSingleton<PermissionStageAuthorizer>();
+        _ = services.AddSingleton<AdditionalPermissionAuthorizer>();
         _ = services.AddSingleton<AccountRoleAuthorizer>();
         _ = services.AddSingleton<IPermissionEvaluator>(new RecordingPermissionEvaluator(calls));
         _ = services.AddSingleton<RequestHandlerRegistration>(
@@ -306,10 +302,9 @@ public sealed class RequestAuthorizationTests
         _ = services.AddSingleton<RequestAuthorizerRegistration>(
             new RequestAuthorizerRegistration<IAccountRequest, AccountRoleAuthorizer>());
         _ = services.AddSingleton<RequestAuthorizerRegistration>(
-            new RequestAuthorizerRegistration<IAccountRequest, PermissionStageAuthorizer>(
-                AuthorizationStage.Permission));
+            new RequestAuthorizerRegistration<IAccountRequest, AdditionalPermissionAuthorizer>());
         _ = services.AddSingleton<RequestAuthorizerRegistration>(
-            new RequestAuthorizerRegistration<IRequestBase, PrincipalAuthorizer>(AuthorizationStage.Principal));
+            new RequestAuthorizerRegistration<IRequestBase, PrincipalAuthorizer>());
         _ = services.AddScoped<IRequestBus, RequestBus>();
         _ = services.AddSingleton<RequestRegistry>();
         using var provider = services.BuildServiceProvider();
@@ -321,7 +316,7 @@ public sealed class RequestAuthorizationTests
 
         // Assert
         Assert.True(result.IsSuccess);
-        Assert.Equal(["principal", "permission", "permission-stage", "account-role", "handler"], calls);
+        Assert.Equal(["permission", "account-role", "additional-permission", "principal", "handler"], calls);
     }
 
     /// <summary>An uninitialized permission result fails loudly and names the application's evaluator.</summary>

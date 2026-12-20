@@ -177,6 +177,11 @@ static Cntryl.Portia.RequestBusExtensions.SendAsync(this Cntryl.Portia.IRequestB
 *REMOVED*Cntryl.Portia.IAuthenticatedRequest
 *REMOVED*Cntryl.Portia.IPublicRequest
 *REMOVED*Cntryl.Portia.ISystemRequest
+*REMOVED*Cntryl.Portia.AuthorizationStage
+*REMOVED*Cntryl.Portia.AuthorizationStage.Principal = 100 -> Cntryl.Portia.AuthorizationStage
+*REMOVED*Cntryl.Portia.AuthorizationStage.ResourceAccess = 200 -> Cntryl.Portia.AuthorizationStage
+*REMOVED*Cntryl.Portia.AuthorizationStage.StepUp = 300 -> Cntryl.Portia.AuthorizationStage
+*REMOVED*Cntryl.Portia.AuthorizationStage.Permission = 150 -> Cntryl.Portia.AuthorizationStage
 Cntryl.Portia.RequestActorView.RequireIssuedIdentity(string! denialMessage) -> Cntryl.Portia.Result<Cntryl.Portia.ActorAttribution!>
 Cntryl.Portia.RequestError.ToValueTask<T>() -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<T>>
 Cntryl.Portia.Result<T>.WithoutValue() -> Cntryl.Portia.Result

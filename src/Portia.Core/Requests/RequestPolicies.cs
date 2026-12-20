@@ -10,8 +10,7 @@ namespace Cntryl.Portia;
 ///     discriminator because it is never transported.
 /// </param>
 /// <param name="authorizers">
-///     Applicable authorizers ascending by stage, including the request's declared permission at
-///     <see cref="AuthorizationStage.Permission" />.
+///     The declared permission, if any, followed by applicable app authorizers in registration order.
 /// </param>
 /// <param name="behaviorsInnermostFirst">
 ///     Applicable behaviors, descending by order, so wrapping

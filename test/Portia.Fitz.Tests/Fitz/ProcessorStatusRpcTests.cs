@@ -215,7 +215,7 @@ public sealed class ProcessorStatusRpcTests
         _ = readerServices.AddSingleton(TestOperationalAuthorizer.Configuration());
         _ = readerServices.AddSingleton<IOperationalAuthorizer, TestOperationalAuthorizer>();
         _ = readerServices.AddPortia().AddGeneratedAuthorizer(
-            new RequestAuthorizerRegistration<IProcessorStatusRequest, ProcessorStatusAuthorizer>(AuthorizationStage.Principal));
+            new RequestAuthorizerRegistration<IProcessorStatusRequest, ProcessorStatusAuthorizer>());
         await using var ownerProvider = ownerServices.BuildServiceProvider();
         await using var readerProvider = readerServices.BuildServiceProvider();
         await using var rpc = new RetainedRpcClient();

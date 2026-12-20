@@ -30,9 +30,11 @@ Cntryl.Portia.PortiaBuilder.RequireDependency<TCheck>(string! name, System.Func<
 Cntryl.Portia.PortiaBuilder.ExposeProjectionStore<TStore>(params System.Type![]! ports) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddEventStreamSource<TEvent>(Cntryl.Portia.EventStreamPattern! source) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.IRequestFeatureRegistration
-Cntryl.Portia.IRequestFeatureRegistration.AddRequestAuthorizer<TAuthorizer>(Cntryl.Portia.AuthorizationStage stage = Cntryl.Portia.AuthorizationStage.ResourceAccess) -> Cntryl.Portia.IRequestFeatureRegistration!
+Cntryl.Portia.IRequestFeatureRegistration.AddRequestAuthorizer<TAuthorizer>() -> Cntryl.Portia.IRequestFeatureRegistration!
 Cntryl.Portia.IRequestFeatureRegistration.AddRequestGuard<TGuard>() -> Cntryl.Portia.IRequestFeatureRegistration!
 Cntryl.Portia.IRequestFeatureRegistration.AddRequestHandler<THandler>() -> Cntryl.Portia.IRequestFeatureRegistration!
 Cntryl.Portia.IRequestFeatureRegistration.AddRequestPipelineBehavior<TBehavior>(int order = 0) -> Cntryl.Portia.IRequestFeatureRegistration!
 Cntryl.Portia.PortiaBuilder.AddRequestFeature(System.Action<Cntryl.Portia.IRequestFeatureRegistration!>! configure) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddRequestActorPolicy<TRequest>(Cntryl.Portia.RequestActorPolicy policy) -> Cntryl.Portia.PortiaBuilder!
+*REMOVED*Cntryl.Portia.PortiaBuilder.AddRequestAuthorizer<TAuthorizer>(Cntryl.Portia.AuthorizationStage stage = Cntryl.Portia.AuthorizationStage.ResourceAccess) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.AddRequestAuthorizer<TAuthorizer>() -> Cntryl.Portia.PortiaBuilder!

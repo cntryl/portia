@@ -168,56 +168,9 @@ public sealed class RegistrationConflictTests
         Assert.Contains(nameof(TransportConflictRequest), error.Message, StringComparison.Ordinal);
     }
 
-    /// <summary>
-    ///     Verifies that an authorization stage outside the defined set is refused at composition. An
-    ///     undefined stage would sort into an arbitrary position around the declarative permission check,
-    ///     which is the one ordering the request pipeline actually depends on.
-    /// </summary>
+    /// <summary>Repeated registration keeps the first position in the authorization policy.</summary>
     [Fact]
-    public void ShouldRejectRegistryCompositionGivenUndefinedAuthorizationStage()
-    {
-        // Arrange
-        RequestAuthorizerRegistration[] authorizers =
-            [new RequestAuthorizerRegistration<UniversalAction, UniversalActionAuthorizer>((AuthorizationStage)42)];
-
-        // Act
-        var error = Record.Exception(() => new RequestRegistry([], authorizers, [], []));
-
-        // Assert
-        _ = Assert.IsType<ArgumentOutOfRangeException>(error);
-        Assert.Contains("defined authorization stage", error.Message, StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    ///     Verifies that the builder refuses an undefined stage at the point of registration too, so the
-    ///     mistake is reported where it was made rather than at startup.
-    /// </summary>
-    [Fact]
-    public void ShouldRejectRegistrationGivenUndefinedAuthorizationStage()
-    {
-        // Arrange
-        var services = new ServiceCollection();
-        var builder = services.AddPortia();
-
-        // Act
-        var count = services.Count;
-
-        // Assert
-        _ = Assert.Throws<ArgumentOutOfRangeException>(() => builder.AddGeneratedAuthorizer(
-            new RequestAuthorizerRegistration<UniversalAction, UniversalActionAuthorizer>((AuthorizationStage)42)));
-
-        Assert.Equal(count, services.Count);
-    }
-
-    /// <summary>
-    ///     Verifies that one authorizer cannot be registered at two different stages, and that
-    ///     re-registering it at the same stage is accepted.
-    /// </summary>
-    /// <param name="conflicting">Whether the second registration names a different stage.</param>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ShouldRejectOnlyConflictingStagesGivenAuthorizerRegistrations(bool conflicting)
+    public void ShouldRegisterOneAuthorizerGivenRepeatedRegistration()
     {
         // Arrange
         var services = new ServiceCollection();
@@ -225,44 +178,10 @@ public sealed class RegistrationConflictTests
             .AddGeneratedAuthorizer(new RequestAuthorizerRegistration<UniversalAction, UniversalActionAuthorizer>());
 
         // Act
-        var second = new RequestAuthorizerRegistration<UniversalAction, UniversalActionAuthorizer>(
-            conflicting ? AuthorizationStage.Principal : AuthorizationStage.ResourceAccess);
+        _ = builder.AddGeneratedAuthorizer(new RequestAuthorizerRegistration<UniversalAction, UniversalActionAuthorizer>());
 
         // Assert
-        if (conflicting)
-        {
-            var error = Assert.Throws<InvalidOperationException>(() => builder.AddGeneratedAuthorizer(second));
-            Assert.Contains("conflicting stages", error.Message, StringComparison.Ordinal);
-        }
-        else
-        {
-            _ = builder.AddGeneratedAuthorizer(second);
-            _ = Assert.Single(services, item => item.ServiceType == typeof(RequestAuthorizerRegistration));
-        }
-    }
-
-    /// <summary>
-    ///     Verifies the same rule for the registry, which composes whatever reached the container: one
-    ///     authorizer at two stages is refused there too, naming the authorizer.
-    /// </summary>
-    [Fact]
-    public void ShouldRejectRegistryCompositionGivenConflictingAuthorizerStages()
-    {
-        // Arrange
-        RequestAuthorizerRegistration[] authorizers =
-        [
-            new RequestAuthorizerRegistration<UniversalAction, UniversalActionAuthorizer>(
-                AuthorizationStage.Principal),
-            new RequestAuthorizerRegistration<UniversalAction, UniversalActionAuthorizer>()
-        ];
-
-        // Act
-        var error = Record.Exception(() => new RequestRegistry([], authorizers, [], []));
-
-        // Assert
-        _ = Assert.IsType<InvalidOperationException>(error);
-        Assert.Contains("conflicting stages", error.Message, StringComparison.Ordinal);
-        Assert.Contains(nameof(UniversalActionAuthorizer), error.Message, StringComparison.Ordinal);
+        _ = Assert.Single(services, item => item.ServiceType == typeof(RequestAuthorizerRegistration));
     }
 
     /// <summary>

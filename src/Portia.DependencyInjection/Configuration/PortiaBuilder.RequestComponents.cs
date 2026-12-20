@@ -10,18 +10,11 @@ public sealed partial class PortiaBuilder
     public PortiaBuilder AddRequestHandler<THandler>() where THandler : class =>
         AddRequestComponent<THandler>(RequestComponentRole.Handler);
 
-    /// <summary>Registers the authorizers declared by a component at the selected pipeline stage.</summary>
+    /// <summary>Registers the authorizers declared by a component in application registration order.</summary>
     /// <typeparam name="TAuthorizer">The component whose authorizer role to activate.</typeparam>
-    /// <param name="stage">The pipeline stage at which its policies run.</param>
     /// <returns>This builder, for chaining.</returns>
-    public PortiaBuilder AddRequestAuthorizer<TAuthorizer>(AuthorizationStage stage = AuthorizationStage.ResourceAccess)
-        where TAuthorizer : class
-    {
-        if (!Enum.IsDefined(stage))
-            throw new ArgumentOutOfRangeException(nameof(stage), stage, "Choose a defined authorization stage.");
-
-        return AddRequestComponent<TAuthorizer>(RequestComponentRole.Authorizer, stage);
-    }
+    public PortiaBuilder AddRequestAuthorizer<TAuthorizer>() where TAuthorizer : class =>
+        AddRequestComponent<TAuthorizer>(RequestComponentRole.Authorizer);
 
     /// <summary>Registers the declared pipeline behaviors at the given order. Lower orders execute outermost.</summary>
     /// <typeparam name="TBehavior">The component whose behavior role to activate.</typeparam>
@@ -73,14 +66,13 @@ public sealed partial class PortiaBuilder
 
     PortiaBuilder AddRequestComponent<TComponent>(
         RequestComponentRole role,
-        AuthorizationStage stage = AuthorizationStage.ResourceAccess,
         int order = 0
     ) where TComponent : class
     {
         lock (_generatedRegistrationGate)
         {
             var registrations = new RequestComponentRegistration();
-            registrations.Add<TComponent>(role, stage, order);
+            registrations.Add<TComponent>(role, order);
             ApplyRequestComponents(registrations);
         }
 
@@ -116,7 +108,7 @@ public sealed partial class PortiaBuilder
         {
             var guards = registrations.Guards.Select(guard => guard.GuardType).ToHashSet();
             var authorizers = registrations.Authorizers.Select(authorizer => authorizer.AuthorizerType)
-                .Concat(_catalog.Authorizers.Keys.Select(key => key.AuthorizerType));
+                .Concat(_catalog.Authorizers.Select(key => key.AuthorizerType));
 
             if (authorizers.FirstOrDefault(guards.Contains) is { } conflict)
                 throw RequestRegistry.ConflictingAuthorizationRole(conflict);
@@ -135,7 +127,6 @@ public sealed partial class PortiaBuilder
     {
         // Check the host catalog and conflicts within this selection before registering services or events.
         var handlers = registrations.Handlers.Count > 1 ? new Dictionary<Type, Type>() : null;
-        var authorizers = registrations.Authorizers.Count > 1 ? new Dictionary<(Type, Type), AuthorizationStage>() : null;
         var behaviors = registrations.Behaviors.Count > 1 ? new Dictionary<(Type, Type), int>() : null;
         var requests = registrations.Requests.Count > 1 ? new Dictionary<Type, RequestTransportRegistration>() : null;
 
@@ -147,17 +138,6 @@ public sealed partial class PortiaBuilder
             {
                 ValidateHandler(handler, handlers);
                 handlers[handler.RequestType] = handler.HandlerType;
-            }
-        }
-
-        foreach (var authorizer in registrations.Authorizers)
-        {
-            ValidateAuthorizer(authorizer, _catalog.Authorizers);
-
-            if (authorizers is not null)
-            {
-                ValidateAuthorizer(authorizer, authorizers);
-                authorizers[(authorizer.ScopeType, authorizer.AuthorizerType)] = authorizer.Stage;
             }
         }
 
