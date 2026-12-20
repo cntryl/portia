@@ -643,6 +643,51 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
             });
     }
 
+    /// <summary>All-filtered pages carry physical progress and source identity across concrete streams.</summary>
+    [Fact]
+    public async Task ShouldReadScannedPositionGivenAllEventsAreExcluded()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await _broker.CreateClientAsync();
+        var serializer = TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueChanged>(1, "test.value.changed").Register<WidgetNamed>(1, "test.widget.named"));
+        var store = new FitzEventStore(client.Stream, serializer);
+        var area = $"filter-proof-{Uuid.CreateVersion4()}";
+        var pattern = EventStreamPattern.ForPattern("portia-integration", area);
+        var positions = new List<DomainEventPosition>();
+
+        foreach (var value in Enumerable.Range(1, 3))
+        {
+            var id = Uuid.CreateVersion4();
+            var stream = new EventStreamAddress(pattern.Realm, area, id.ToString());
+            var source = DomainEventSeed.Attach(new ValueChanged(value), id, 1);
+            await store.AppendAsync(stream, 0, [source], ct);
+            positions.Add(new DomainEventPosition(stream, 0, source.Metadata.EventId));
+        }
+
+        var tail = await store.GetTailCursorAsync(pattern, ct);
+
+        // Act
+        var first = await store.ReadProcessorPageAsync(pattern, EventCursor.Start, [typeof(WidgetNamed)], 2, ct);
+        var last = first is null ? null
+            : await store.ReadProcessorPageAsync(pattern, first.NextCursor, [typeof(WidgetNamed)], 2, ct);
+
+        // Assert
+        Assert.NotNull(first);
+        Assert.NotNull(last);
+        Assert.Empty(first.Events);
+        Assert.Empty(last.Events);
+        Assert.Equal(2, first.Scanned);
+        Assert.Equal(1, last.Scanned);
+        Assert.Equal(positions[1], first.Source);
+        Assert.Equal(positions[2], last.Source);
+        Assert.NotEqual(tail, first.NextCursor);
+        Assert.Equal(tail, last.NextCursor);
+        Assert.False(first.CaughtUp);
+        Assert.True(last.CaughtUp);
+    }
+
     /// <summary>
     ///     Verifies schema evolution against real, persisted bytes rather than an in-memory JSON
     ///     round trip: an event written by an old serializer configuration (only the old CLR type

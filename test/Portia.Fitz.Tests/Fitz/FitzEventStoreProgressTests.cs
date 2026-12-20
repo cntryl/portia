@@ -324,6 +324,36 @@ public sealed class FitzEventStoreProgressTests
         Assert.NotEqual(typeof(InvalidEventCursorException), error?.GetType());
     }
 
+    /// <summary>Withheld entries that cannot prove contiguous server filtering never advance a page.</summary>
+    [Theory]
+    [InlineData(null, 0UL, "stream://tenant/orders/one")]
+    [InlineData(StreamFilteredReason.Permission, 0UL, "stream://tenant/orders/one")]
+    [InlineData(StreamFilteredReason.Projection, 0UL, "stream://tenant/orders/one")]
+    [InlineData(StreamFilteredReason.ServerFilter, 1UL, "stream://tenant/orders/one")]
+    [InlineData(StreamFilteredReason.ServerFilter, 0UL, "stream://tenant/other/one")]
+    public async Task ShouldRejectUnprovenProgressGivenWithheldEvent(
+        StreamFilteredReason? reason,
+        ulong offset,
+        string route
+    )
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var item = new StreamReadItem(route, StreamReadItemKind.Filtered, Offset: offset, Reason: reason);
+        var client = new ProgressClient(new StreamReadBatch([item], 0, offset + 1, true));
+        var serializer = TestJson.DomainSerializer(new DomainEventTypeCatalog().Register<ValueChanged>(1, "test.value.changed"));
+        var store = new FitzEventStore(client, serializer);
+        var pattern = EventStreamPattern.ForPattern("tenant", "orders");
+
+        // Act
+        var error = await Record.ExceptionAsync(() =>
+            store.ReadProcessorPageAsync(pattern, EventCursor.Start, [typeof(WidgetNamed)], 8, ct).AsTask());
+
+        // Assert
+        Assert.IsType<InvalidEventCursorException>(error);
+        Assert.Single(client.Reads);
+    }
+
     /// <summary>Generated JSON preserves opaque cursor values, start positions, and absent source positions.</summary>
     [Theory]
     [InlineData("7", "12")]
