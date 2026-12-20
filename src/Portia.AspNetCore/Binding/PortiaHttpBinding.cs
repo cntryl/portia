@@ -152,21 +152,6 @@ public static partial class PortiaHttpBinding
         return false;
     }
 
-    /// <summary>Resolves contextual queue route values configured on the selected endpoint.</summary>
-    /// <param name="context">The current HTTP request.</param>
-    /// <returns>
-    ///     The values supplied by <see cref="PortiaEndpointRouteBuilderExtensions.WithPortiaRouteValues" />,
-    ///     or <see cref="RequestRouteValues.None" /> when the endpoint configured none.
-    /// </returns>
-    public static RequestRouteValues ResolveRouteValues(HttpContext context)
-    {
-        var metadata = context.GetEndpoint()?.Metadata.GetMetadata<PortiaHttpRouteValues>();
-        return metadata is null
-            ? RequestRouteValues.None
-            : metadata.Resolve(context) ??
-              throw new InvalidOperationException("The endpoint route-values resolver returned null.");
-    }
-
     /// <summary>Reads one query value, distinguishing omission from an empty string.</summary>
     /// <param name="context">The current HTTP request.</param>
     /// <param name="name">The query parameter to read.</param>

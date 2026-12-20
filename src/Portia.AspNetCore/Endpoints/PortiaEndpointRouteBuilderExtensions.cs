@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 
 namespace Cntryl.Portia;
@@ -33,21 +32,6 @@ namespace Cntryl.Portia;
 /// </summary>
 public static class PortiaEndpointRouteBuilderExtensions
 {
-    /// <summary>Supplies explicit contextual route values for asynchronous HTTP dispatch.</summary>
-    /// <param name="builder">The endpoint the route values apply to.</param>
-    /// <param name="resolver">Reads the wildcard route segments from each incoming request.</param>
-    /// <returns>The same builder, for chaining.</returns>
-    public static IEndpointConventionBuilder WithPortiaRouteValues(
-        this IEndpointConventionBuilder builder,
-        Func<HttpContext, RequestRouteValues> resolver
-    )
-    {
-        ArgumentNullException.ThrowIfNull(builder);
-        ArgumentNullException.ThrowIfNull(resolver);
-        builder.Add(endpoint => endpoint.Metadata.Add(new PortiaHttpRouteValues(resolver)));
-        return builder;
-    }
-
     /// <summary>
     ///     Maps a no-result request to a GET endpoint dispatched through <see cref="IRequestBus" />.
     /// </summary>

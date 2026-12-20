@@ -429,20 +429,24 @@ principal. A caller who sends an authorization header or authenticates by anothe
 synchronously. The receipt confirms enqueue acceptance and supplies a
 correlation ID. Crash recovery depends on the queue provider. Fitz can lose an accepted request on
 broker crash because it persists queue changes in the background. See [choosing Fitz queue
-delivery](fitz.md#queue-acceptance-and-crash-recovery). To publish, register `IRequestQueuePublisher`
-and supply wildcard values the request and its contract leave unresolved. For Fitz, an
-`ITenantRequest` supplies the realm after normal request authorization.
+delivery](fitz.md#queue-acceptance-and-crash-recovery).
+
+Register an `IRequestQueuePublisher` and declare the request's `RequestRoute`. Portia uses the
+declared route and derives a wildcard realm from the authorized `ITenantRequest.Tenant`.
+When the declaration and tenant determine the route, map the endpoint with no routing options.
+Use `QueueRouteValues` on a no-result endpoint to supply wildcard segments that remain open.
 
 ```csharp
-app.MapPortiaPost<DepositFunds>("/tenants/{tenant}/accounts/{account_id}/deposits")
-    .WithPortiaRouteValues(context => new RequestRouteValues(
-        Resource: context.Request.RouteValues["account_id"]!.ToString()));
+app.MapPortiaPost<QueueOrder>("/tenants/{tenant}/orders/{order_id}", endpoint => endpoint
+    .QueueRouteValues(http => new RequestRouteValues(
+        Resource: http.Request.RouteValues["order_id"]!.ToString())));
 ```
 
-Fitz rejects values that disagree with the declared route or the target tenant. For requests that
-have a wildcard realm and carry no tenant, derive the realm from the authenticated principal in the
-resolver. A missing wildcard value fails the mapping. Authentication schemes and token
-validation remain application-owned.
+Here `QueueOrder` implements `ITenantRequest` and declares a wildcard resource. HTTP publication
+returns 400 before enqueueing if the resolver supplies a tenant realm or a fixed segment, or if
+the declared realm conflicts with the tenant. For a wildcard realm on a request without a tenant,
+derive the realm from the authenticated principal in the resolver. The queue provider validates
+the concrete route it uses. Authentication schemes and token validation remain application-owned.
 
 Code that publishes directly can select an initial delay and per-message TTL:
 

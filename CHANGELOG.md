@@ -58,6 +58,11 @@ alerts are as breaking to change as an API.
 - Fitz derives the realm from `ITenantRequest.Tenant`. Supplied values must agree with the
   request tenant and fixed route segments. [HTTP handoff](docs/http.md)
 
+- HTTP queue publishing derives the tenant realm after authorization. Replace
+  `WithPortiaRouteValues` with endpoint configuration's `QueueRouteValues` for wildcard
+  segments still unresolved. Omit fixed segments and the tenant realm.
+  [HTTP handoff](docs/http.md)
+
 - Compose Portia's OpenAPI operation, schema, and security metadata in named ASP.NET Core
   documents. Declare names for Portia's cached JSON and YAML routes and export each document
   by name. [Named OpenAPI documents](docs/http.md#split-an-api-into-named-documents)
