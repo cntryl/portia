@@ -94,6 +94,12 @@ its realm to the active tenant ID before checkpoints or reads; `EventStreamPatte
 creates one global workload and requires an exact realm. Hosted workloads require an explicit stable ID in
 `AddProjector` or `AddReactor`; that ID is also their checkpoint component name.
 
+A processor name identifies its checkpoint and workload ownership. A duplicate name is rejected
+during composition with both component types in the error. On startup, Portia also validates
+the configured store's supported identity. Event contract registration identifies serialized
+types, while the producer chooses the stream address when writing an event. Use an integration
+test against that address to verify that the hosted stream selector includes the intended events.
+
 `IProjectionStore` exposes `LoadCheckpointAsync(identity, ct)` and
 `BeginAsync(ProjectionBatchContext, ct)`. The latter returns `IProjectionBatch`, a lifecycle
 handle with `CommitAsync(checkpoint, ct)` and `DisposeAsync()`. The adapter itself

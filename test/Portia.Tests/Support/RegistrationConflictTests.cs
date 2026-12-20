@@ -329,17 +329,18 @@ public sealed class RegistrationConflictTests
     {
         // Arrange
         var services = new ServiceCollection();
-
-        // Act
         var builder = services.AddPortia()
             .AddTestProjector<WelcomeProjector>("shared", WelcomeProjector.Source);
 
-        // Assert
-        var error = Assert.Throws<InvalidOperationException>(() =>
-            builder.AddTestProjector<TestProjector>("shared", TestProjector.Source));
+        // Act
+        var failure = Record.Exception(() => builder.AddTestProjector<TestProjector>("shared", TestProjector.Source));
 
+        // Assert
+        var error = Assert.IsType<InvalidOperationException>(failure);
         Assert.Contains("Conflicting workload registration", error.Message, StringComparison.Ordinal);
         Assert.Contains("shared", error.Message, StringComparison.Ordinal);
+        Assert.Contains(typeof(WelcomeProjector).FullName!, error.Message, StringComparison.Ordinal);
+        Assert.Contains(typeof(TestProjector).FullName!, error.Message, StringComparison.Ordinal);
         _ = Assert.Single(services, item => item.ServiceType == typeof(WorkloadRegistration));
     }
 

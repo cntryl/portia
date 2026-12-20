@@ -440,11 +440,14 @@ public sealed partial class PortiaBuilder
                 : throw new InvalidOperationException($"Conflicting workload registration '{registration.Name}'.");
         }
 
-        if (_catalog.Bootstraps.ContainsKey(registration.Name) ||
-            (_catalog.WorkloadNames.TryGetValue(registration.Name, out var owner) && owner != registration.ComponentType))
+        if (_catalog.WorkloadNames.TryGetValue(registration.Name, out var owner))
         {
-            throw new InvalidOperationException($"Conflicting workload registration '{registration.Name}'.");
+            throw new InvalidOperationException(
+                $"Conflicting workload registration '{registration.Name}': '{owner}' already owns the checkpoint requested by '{registration.ComponentType}'.");
         }
+
+        if (_catalog.Bootstraps.ContainsKey(registration.Name))
+            throw new InvalidOperationException($"Conflicting workload registration '{registration.Name}'.");
 
         registration.Descriptor.Register(Services);
 
