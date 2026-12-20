@@ -1,6 +1,6 @@
 # Scope
 
-This page records Portia's current boundaries and its decisions for future transport releases.
+This page records Portia's current boundaries and its decisions for later releases.
 
 - Portia's own runtime code avoids reflection: JSON uses source-generated contexts and
   component registration uses compile-time generated descriptors. Runtime packages set
@@ -107,6 +107,37 @@ issued a firing, and reconcile it under the original logical identity.
 The migration work is tracked in [scheduled request execution](https://github.com/cntryl/portia/issues/604),
 [request notices](https://github.com/cntryl/portia/issues/605), and
 [application RPC](https://github.com/cntryl/portia/issues/606).
+
+## Optional deployment integrations
+
+Move each of these families to a separately released integration repository in **001.000**.
+The repository dependency audit found no runtime dependency from Portia's core packages.
+The names below describe packages and consumers present in this repository. External use
+requires a separate inventory before moving the packages.
+
+| Family | Repository users and dependency boundary | Decision |
+| --- | --- | --- |
+| Communications (SES, Azure Communication Services, Twilio) | Provider test projects and the testing package's mail and SMS fakes. Providers use internal correlation helpers in their own abstractions assembly and public Portia primitives. | Move the provider packages, their contracts, tests and matching fakes together. The application continues to own send IDs, retry, and delivery outcome tracking. |
+| Object storage (S3, Azure Blob, GCS) | Provider tests and the testing package's object storage fake. Providers use their abstraction assembly's internal rules; their Portia dependency is through public primitives. | Move the object-storage providers, contracts, tests and fake together. Preserve tenant isolation and the supported native upload and download operations. |
+| Data protection (including AWS) | Shop sample and the packed consumer, plus integration tests. The family shares internal key-management helpers among its own assemblies and uses the Secrets AWS adapter. | Move its contracts, runtime and AWS adapter together. Preserve interoperability, existing key ownership and recovery. Qualify the Shop path and keep supported protected data readable. |
+| Secrets (AWS) | The AWS data-protection adapter and provider tests. The Secrets AWS adapter depends on the public Secrets interface. | Move both packages with their tests and coordinate their release with the data-protection adapter. |
+| JWT request actor validation | Request and OpenTelemetry tests. The adapter implements Portia's public actor validation contract. | Move the optional validator and its tests. Keep the actor-validation contract in Portia and preserve issuer, audience, lifetime, service identity, and telemetry behavior. |
+
+The testing package's external-service fakes should follow their corresponding contracts.
+The provider moves must preserve published package identity where feasible, document package
+ownership and version compatibility, and test packed consumers before the core release drops
+the implementations. Restore and run a packed consumer for each family against the companion
+feed and the selected Portia version. Restore the packed core and testing consumers without
+the companion feed to confirm their transitive packages contain no adapter SDKs. Cloud SDK
+upgrades can then follow each integration's release cadence.
+
+## Processor operations
+
+Portia keeps processor execution evidence, scoped observation, and fenced actions over
+progress and replay. The operator application or an optional package owns approvals and
+administrative workflows. The transition preserves existing authorization, unknown outcomes,
+stable reactor effect identities, and authoritative native checkpoints.
+[Operations primitives](operations-primitive-design.md)
 
 See [design decisions](design-decisions.md) for the reasoning and enforcement behind these
 boundaries. See [performance and scaling](performance-and-scaling.md) for measured hot paths,
