@@ -1372,14 +1372,7 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
                 .AppendLine("                }")
                 .AppendLine()
                 .AppendLine(
-                    "                var actorToken = global::Cntryl.Portia.PortiaHttpBinding.ReadPortableBearerCredential(httpContext);")
-                .AppendLine(
-                    "                await queue.EnqueueAsync(request, new global::Cntryl.Portia.RequestQueueOptions")
-                .AppendLine("                {")
-                .AppendLine("                    RouteValues = global::Cntryl.Portia.PortiaHttpBinding.ResolveRouteValues(httpContext),")
-                .AppendLine("                    ActorToken = actorToken,")
-                .AppendLine("                    Metadata = context.Metadata")
-                .AppendLine("                }, ct).ConfigureAwait(false);")
+                    "                await global::Cntryl.Portia.PortiaHttpBinding.EnqueueAuthenticatedAsync(queue, request, httpContext, context, ct).ConfigureAwait(false);")
                 .AppendLine(
                     "                return global::Cntryl.Portia.PortiaHttpBinding.Accepted(httpContext, context.Metadata.RequestId);")
                 .AppendLine("            }")
