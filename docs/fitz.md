@@ -43,6 +43,17 @@ can inspect accepted queue and notice publications and current schedule definiti
 enters a fresh receiver scope and runs the ordinary request pipeline. Use broker integration tests
 for notification delivery, reservations, schedule firings, and unknown transport outcomes.
 
+## Lease boundaries
+
+Portia owns projector, reactor, and bootstrap placement when a host configures `AddFitz` and
+`UseFleet`. Lease loss cancels the hosted assignment. A fresh grant allows work to resume,
+and the existing checkpoint and journal fences govern durable writes.
+
+The fleet runner, its membership and lease adapters, and the in-memory lease substitute are
+internal. In the Portia repository, direct callers are the framework and its tests. For
+application-owned leases, inject `IFitzClientAccessor` into an infrastructure adapter and
+use `Client.Lease`. Own the lease lifecycle and any durable write fencing in that adapter.
+
 ## Send RPC requests
 
 Declare `[RequestTransport("callable")]`, `RequestRoute`, and the stable `Discriminator`

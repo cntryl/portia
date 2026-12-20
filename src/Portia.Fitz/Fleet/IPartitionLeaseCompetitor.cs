@@ -10,7 +10,7 @@ namespace Cntryl.Portia;
 ///     operation actually used to be a fully honest, substitutable stand-in — see
 ///     <see cref="Testing.InMemoryLeaseClient" />.
 /// </summary>
-public interface IPartitionLeaseCompetitor
+interface IPartitionLeaseCompetitor
 {
     /// <summary>
     ///     Competes for <paramref name="route" />'s lease and, once acquired, runs
