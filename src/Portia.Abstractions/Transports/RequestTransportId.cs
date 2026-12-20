@@ -22,10 +22,13 @@ public readonly record struct RequestTransportId
     public string Value { get; }
 
     /// <summary>Gets the built-in callable capability.</summary>
-    internal static RequestTransportId Callable => new("callable");
+    public static RequestTransportId Callable => new("callable");
 
     /// <summary>Gets the built-in queue capability.</summary>
     public static RequestTransportId Queue => new("queue");
+
+    /// <summary>Gets the built-in notification capability.</summary>
+    public static RequestTransportId Notice => new("notice");
 
     /// <summary>Gets the built-in scheduling capability.</summary>
     public static RequestTransportId Schedule => new("schedule");

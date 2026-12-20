@@ -20,6 +20,7 @@ static class ProcessorStatusRegistration
         _ = application.AddGeneratedRequest(new RequestTransportRegistration(typeof(GetProcessorStatus),
             [RequestTransportId.Callable], new RequestRouteAttribute("*", "*", "*", "status"),
             new DiscriminatorAttribute("portia.processor_status", 1),
+            static (registrar, ct) => registrar.RegisterAsync<GetProcessorStatus, ProcessorStatus>(ct),
             typeof(ProcessorStatus)));
         _ = application.AddJsonContext(static options => new ProcessorStatusJsonContext(options));
     });

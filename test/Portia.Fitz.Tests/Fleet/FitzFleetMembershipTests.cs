@@ -3,21 +3,6 @@ namespace Cntryl.Portia;
 /// <summary>Verifies direct Fitz fleet membership.</summary>
 public sealed class FitzFleetMembershipTests
 {
-    /// <summary>Hosted coordination keeps its Fitz lease plumbing out of the package API.</summary>
-    [Fact]
-    public void ShouldHideLeasePlumbingGivenFitzPackageAssembly()
-    {
-        // Arrange
-        Type[] coordination = [typeof(FitzPartitionLeaseCompetitor), typeof(IPartitionLeaseCompetitor),
-            typeof(FitzFleetMembership), typeof(IFleetMembership), typeof(InMemoryLeaseClient), typeof(FleetPartitionRunner)];
-
-        // Act
-        var publicTypes = coordination.Where(type => type.IsVisible).ToArray();
-
-        // Assert
-        Assert.Empty(publicTypes);
-    }
-
     /// <summary>
     ///     Membership without a worker ID is refused: registering under an ID generated here would leave
     ///     the caller unable to find itself in the inventory it is handed.

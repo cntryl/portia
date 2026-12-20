@@ -1,7 +1,7 @@
 namespace Cntryl.Portia;
 
 /// <summary>Creates lifecycle directories backed by durable roster snapshots.</summary>
-static class TenantDirectorySnapshots
+public static class TenantDirectorySnapshots
 {
     /// <summary>Creates a directory that resumes from a durable roster and lifecycle cursor.</summary>
     public static EventSourcedTenantDirectory<TStartEvent, TStopEvent> Create<TStartEvent, TStopEvent>(

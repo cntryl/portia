@@ -18,7 +18,7 @@ Select RPC and queue exposure at route composition. RPC contracts declare their
 `RequestTransport("callable")` capability directly. Each route binds one request contract and validates its serializability and shape
 before publishing the route. In-process requests run through the same authorization policy.
 Worker routes use the current delivery contracts and keep their sender, actor validation, and
-terminal handling semantics. Schedule-to-queue and the later RPC migration follow
+terminal handling semantics. Schedule-to-queue handoff follows
 [the transport decision](design-decisions.md#portia-wraps-fitz-when-it-adds-a-framework-guarantee).
 
 Replace `IAuthenticatedRequest`, `IPublicRequest`, and `ISystemRequest` with one actor policy

@@ -15,8 +15,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Portia.Tests"/>
     <InternalsVisibleTo Include="Portia.Fitz.Tests"/>
-    <InternalsVisibleTo Include="Portia.Fitz.Support"/>
-    <InternalsVisibleTo Include="Portia.Consumer.Tests"/>
     <InternalsVisibleTo Include="Portia.OpenTelemetry.Tests"/>
     <InternalsVisibleTo Include="Portia.Benchmarks"/>
   </ItemGroup>

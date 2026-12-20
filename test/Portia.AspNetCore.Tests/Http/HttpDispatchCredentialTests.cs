@@ -52,15 +52,15 @@ public sealed class HttpDispatchCredentialTests
             });
         }
 
-        var queue = new CapturingQueue();
+        var notice = new CapturingNotice();
         var parent = PortiaHttpBinding.CreateDispatchContext(http);
         var ct = TestContext.Current.CancellationToken;
 
         // Act
-        await queue.EnqueueChildAsync(new UniversalAction(1), parent, ct: ct);
+        await notice.PublishChildAsync(new UniversalAction(1), parent, ct: ct);
 
         // Assert
-        Assert.Equal(forwarded ? credential : null, queue.Token);
+        Assert.Equal(forwarded ? credential : null, notice.Token);
     }
 
     sealed class ResultFeature : IAuthenticateResultFeature
@@ -68,13 +68,13 @@ public sealed class HttpDispatchCredentialTests
         public AuthenticateResult? AuthenticateResult { get; set; }
     }
 
-    sealed class CapturingQueue : IRequestQueuePublisher
+    sealed class CapturingNotice : INoticeRequestSender
     {
         internal string? Token { get; private set; }
 
-        public ValueTask EnqueueAsync<TRequest>(
+        public ValueTask PublishAsync<TRequest>(
             TRequest request,
-            RequestQueueOptions? options = null,
+            RequestNoticeOptions? options = null,
             CancellationToken ct = default
         ) where TRequest : IRequest
         {

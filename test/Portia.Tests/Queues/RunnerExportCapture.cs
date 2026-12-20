@@ -77,7 +77,7 @@ sealed class RunnerExportCapture : IDisposable
                 Assert.Contains(log.Attributes!,
                     attribute => attribute.Key == "RequestName" && attribute.Value is string);
                 Assert.Contains(log.Attributes!,
-                    attribute => attribute.Key == "Transport" && attribute.Value is "queue" or "test-notification" or "schedule");
+                    attribute => attribute.Key == "Transport" && attribute.Value is "queue" or "notice" or "schedule");
             }
         }
 

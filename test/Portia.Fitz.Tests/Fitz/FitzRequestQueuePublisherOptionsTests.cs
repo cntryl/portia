@@ -45,7 +45,7 @@ public sealed class FitzRequestQueuePublisherOptionsTests
         // Arrange
         var queue = new PublicationQueue();
         var serializer = TestJson.Serializer(RequestTransportId.Queue, typeof(UniversalAction));
-        var registration = new RequestTransportRegistration(typeof(UniversalAction), [RequestTransportId.Callable],
+        var registration = new RequestTransportRegistration(typeof(UniversalAction), [RequestTransportId.Notice],
             new RequestRouteAttribute("test", "shared", "action", "run"), new DiscriminatorAttribute("test.shared.universal-action"));
         var publisher = new FitzRequestQueuePublisher(queue, serializer, new RequestTransportCatalog([registration]));
         var request = new UniversalAction(1);

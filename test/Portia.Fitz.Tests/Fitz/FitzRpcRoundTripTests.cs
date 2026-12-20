@@ -308,7 +308,8 @@ public sealed class FitzRpcRoundTripTests
             _ = application.AddRequestActorPolicy<RpcGetValue>(RequestActorPolicy.Public));
         var server = new FitzRpcRequestServer(rpc, busHost.ScopeFactory);
 
-        await using var registration = await server.RegisterAsync<RpcGetValue, int>(TestContext.Current.CancellationToken);
+        // No server.RegisterAsync<RpcGetValue, int>() call anywhere — this alone must cover it.
+        await using var registration = await server.RegisterRequestsAsync([typeof(RpcGetValue)], TestContext.Current.CancellationToken);
 
         var sender = new FitzRemoteRequestSender(rpc, serializer, serializer);
 

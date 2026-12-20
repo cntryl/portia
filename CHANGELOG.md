@@ -11,33 +11,6 @@ alerts are as breaking to change as an API.
   `IWorkloadCoordinatorConformanceWorker.Coordinator` now supplies that partition contract.
   [Workload coordination](docs/application-setup.md#workload-coordination)
 
-- Remove application RPC route hosting from Fitz. Keep processor status on its authorized
-  operations port. [Migrate request/reply applications to HTTP](docs/fitz.md#migrate-application-rpc-to-http)
-
-- Require one authorized queue handoff for every Fitz request schedule. Replace persisted
-  direct and broadcast definitions before upgrading the schedule worker.
-  [Schedule migration](docs/fitz.md#replace-direct-or-broadcast-definitions)
-
-- Remove the generic Fitz request-notice sender, worker, and routing API. Use native Fitz
-  notices for optional signals or one addressed Portia queue per recipient.
-  [Request notice migration](docs/fitz.md#migrate-request-notices)
-
-- Internalize `MultiTenantRunner`, `TenantDirectorySnapshots`, and `TenantStopTimeoutException`.
-  Use hosted worker coordination and register a tenant directory through
-  `AddEventSourcedTenantDirectory` or `ITenantDirectory`. The snapshot store and roster contract
-  types move to Abstractions. [Tenant lifecycle](docs/performance-and-scaling.md#queue-delivery-and-tenant-membership)
-
-- Internalize the Fitz fleet runner, membership and lease adapters, and in-memory lease substitute.
-  Use hosted Portia coordination for processor and bootstrap workloads. Use the managed Fitz
-  client for application-owned leases. [Fitz lease boundaries](docs/fitz.md#lease-boundaries)
-
-- Remove `RequiredWhen`. Use a typed request guard or typed request cases and publish the condition
-  in the application schema. [Conditional input requirements](docs/contract-attributes.md#conditional-input-requirements)
-
-- Remove `DecimalStringRange`. Check exact bounds in an application guard and describe them
-  with `Description` for OpenAPI and MCP. `DecimalString` still uses the same invariant parser
-  and quoted JSON format. [Exact decimal strings](docs/contract-attributes.md#exact-decimal-strings)
-
 - Retire analyzer warning `PORTIA104`. Request handlers still translate precise transient failures
   at the request boundary and propagate cancellation and unknown commit outcomes.
   [Request failure handling](docs/request-pipeline.md)
@@ -47,7 +20,7 @@ alerts are as breaking to change as an API.
 - Replace `ICallable` on RPC contracts with `[RequestTransport("callable")]`. Keep each request's
   route and discriminator and select the receiver with `AddRpcRoute<TRequest>()`.
   The typed sender and registrar reject a missing RPC capability before contacting Fitz.
-  [Fitz RPC](docs/fitz.md#migrate-application-rpc-to-http)
+  [Fitz RPC](docs/fitz.md#send-rpc-requests)
 
 - Fitz KV supports side-by-side projector versions. It publishes the ready generation against
   its predecessor and pins reads to a compatible published generation.
@@ -87,7 +60,7 @@ alerts are as breaking to change as an API.
   identities and on-disk formats. [Projection batches](docs/projectors-and-reactors.md)
 
 - Select each inbound Fitz RPC request with `AddRpcRoute<TRequest>()` and compose its actor policy.
-  Direct batch registration requires the exact request types. [Fitz RPC](docs/fitz.md#migrate-application-rpc-to-http)
+  Direct batch registration requires the exact request types. [Fitz RPC](docs/fitz.md#declare-rpc-exposure)
 
 - Declare queue capability with `[RequestTransport("queue")]`. Select each inbound Fitz
   queue request with `AddQueueRoute<TRequest>()` and compose

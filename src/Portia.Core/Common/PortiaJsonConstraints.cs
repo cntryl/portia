@@ -43,6 +43,23 @@ static class PortiaJsonConstraints
                     }
 
                     break;
+                case DecimalStringRangeAttribute decimalRange:
+                    var decimalBounds = new JsonObject { ["operandType"] = typeof(DecimalString).FullName };
+
+                    if (decimalRange.Minimum is { } exactMinimum)
+                    {
+                        decimalBounds["minimum"] = exactMinimum;
+                        decimalBounds["minimumIsExclusive"] = decimalRange.MinimumIsExclusive;
+                    }
+
+                    if (decimalRange.Maximum is { } exactMaximum)
+                    {
+                        decimalBounds["maximum"] = exactMaximum;
+                        decimalBounds["maximumIsExclusive"] = decimalRange.MaximumIsExclusive;
+                    }
+
+                    schema["x-range"] = decimalBounds;
+                    break;
                 case RangeAttribute range:
                     var valueType = Nullable.GetUnderlyingType(member.Type) ?? member.Type;
                     if (valueType.IsEnum)

@@ -3,7 +3,7 @@ namespace Cntryl.Portia;
 /// <summary>Thrown when normal removal cannot stop one tenant within its configured budget.</summary>
 /// <param name="tenantId">The tenant whose cleanup exceeded the budget.</param>
 /// <param name="timeout">The configured total cleanup budget.</param>
-sealed class TenantStopTimeoutException(TenantId tenantId, TimeSpan timeout)
+public sealed class TenantStopTimeoutException(TenantId tenantId, TimeSpan timeout)
     // The tenant stays in the TenantId property; the message reaches logs and traces.
     : TimeoutException($"A tenant did not stop within {timeout}.")
 {

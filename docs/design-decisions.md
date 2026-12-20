@@ -82,13 +82,13 @@ direction in #400. Existing public surfaces migrate in the planned breaking rele
 
 | Fitz primitive | Portia's current boundary | Direction |
 | --- | --- | --- |
-| Leases | `IPartitionLeaseCompetitor` adapts lease execution for hosted work. The workload coordinator and bootstrap add ownership, fencing, and scoped execution. | Keep the workload and bootstrap guarantees. Narrow the primitive adapter to its hosting callers and use the managed client for application-owned leases. |
+| Leases | `IPartitionLeaseCompetitor` adapts lease execution for hosted work. The workload coordinator and bootstrap add ownership, fencing, and scoped execution. | Keep the workload and bootstrap guarantees, the public fleet and lease adapters, and the in-memory lease client. |
 | Queues | The typed publisher and runner preserve the request identity, bind tenant routing, validate actors and authorize at execution, and settle each reservation. | Keep the request queue contract and its conformance coverage. |
-| Notices | The request notice wrapper authenticates and dispatches transient fan-out. The event-store notifier wakes processors that recover from committed progress. | Retire the request notice wrapper through migration. Keep event wakeups with the event-store adapter. |
-| RPC | The generic sender distinguishes completed requests, confirmed non-dispatch, and unknown outcomes. The processor-status client uses authenticated RPC to reach a shard owner. | Keep processor status behind its operations port. Retire the generic application sender after migration. |
+| Notices | The request notice wrapper authenticates and dispatches transient fan-out. The event-store notifier wakes processors that recover from committed progress. | Keep typed request notices and event wakeups. |
+| RPC | The generic sender distinguishes completed requests, confirmed non-dispatch, and unknown outcomes. The processor-status client uses authenticated RPC to reach a shard owner. | Keep the typed application sender and worker routes. Keep processor status behind its operations port. |
 | KV | `FitzKvProjectionStore` commits model writes with progress. `FitzKvCheckpointStore` and the operational store preserve their checkpoint or journal contracts. | Keep those guarantees. Use the managed KV client for application-owned storage and key formats. |
 | Streams | `FitzEventStore` adds typed event metadata, conditional stream appends, and checkpoint-compatible reads at physical positions. | Keep event storage and replay abstractions. Use the managed stream client for application-owned streams. |
-| Schedules | The typed scheduler binds the route and schedule definition. The worker can validate a firing and hand it off to a queue with the original request metadata. | Keep the authorized queue trigger. Use the managed schedule client for administration and application-owned live signals. |
+| Schedules | The typed scheduler binds the route and schedule definition. The worker can validate a firing and hand it off to a queue with the original request metadata. | Keep direct execution, broadcast, and authorized queue handoff. Use the managed schedule client for administration and application-owned live signals. |
 
 Use focused doubles at the application port or the framework rule being tested. Provider
 integration tests exercise the native transport contracts. [Request transport decisions](scope.md#request-transport-decisions)

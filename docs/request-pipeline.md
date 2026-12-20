@@ -290,7 +290,7 @@ Authentication still validates the credential at the ingress boundary. This auth
 resulting principal only as identity and obtains the permission decision from current application
 state.
 
-A handler can pass its execution context as the explicit parent of an outbound queue or
+A handler can pass its execution context as the explicit parent of an outbound queue, notice, or
 RPC request. Portia derives the child's correlation and cause from the parent. If the caller omits
 a credential, Portia carries the opaque bearer credential established at ingress. An in-process
 child retains that credential in its execution context. Actor claims and durable request metadata

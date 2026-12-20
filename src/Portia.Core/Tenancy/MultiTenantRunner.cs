@@ -16,7 +16,7 @@ namespace Cntryl.Portia;
 ///     component; this decides which tenants that component runs for, on whichever worker it's
 ///     already running on. Every worker runs the same code, so the two concerns compose freely.
 /// </summary>
-sealed class MultiTenantRunner
+public sealed class MultiTenantRunner
 {
     static readonly TimeSpan MaximumTenantRestartInterval = TimeSpan.FromSeconds(30);
 
