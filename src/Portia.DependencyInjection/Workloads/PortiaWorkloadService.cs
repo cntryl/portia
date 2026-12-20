@@ -30,11 +30,6 @@ sealed partial class PortiaWorkloadService(
     IEnumerable<ITransientExceptionClassifier>? transientExceptionClassifiers = null,
     PortiaWorkerDrain? drain = null) : BackgroundService, IHostedLifecycleService
 {
-    [LoggerMessage(EventId = 2001, Level = LogLevel.Error,
-        Message = "Workload {Component} failed during {Stage} on attempt {Attempt}; decision {Decision}, retry delay {Delay}, failure kind {FailureKind}, exception type {ExceptionType}, provider code {ProviderCode}")]
-    static partial void LogFailureDecision(ILogger logger, string component, string stage, int attempt,
-        string decision, TimeSpan delay, string failureKind, string exceptionType, string? providerCode);
-
     [LoggerMessage(Level = LogLevel.Error,
         Message = "Workload {Component} stopped because the operational journal cannot fit its required control state. Check the Fitz client and broker frame limits")]
     static partial void LogJournalConfigurationFailure(ILogger logger, string component, Exception exception);
@@ -42,10 +37,6 @@ sealed partial class PortiaWorkloadService(
     [LoggerMessage(Level = LogLevel.Warning,
         Message = "Worker host pressure sampling failed; admission remains at its current target")]
     static partial void LogPressureSamplingFailure(ILogger logger, Exception exception);
-
-    [LoggerMessage(Level = LogLevel.Warning,
-        Message = "Workload {Component} is waiting for a reader for event {EventName} schema version {Version}")]
-    static partial void LogNewerSchemaWait(ILogger logger, string component, string eventName, int version);
 
     static readonly Action<ILogger, string, string, string, string, DateTimeOffset, Exception?> LogJournalWait =
         LoggerMessage.Define<string, string, string, string, DateTimeOffset>(LogLevel.Warning, new EventId(2002),
@@ -513,8 +504,6 @@ sealed partial class PortiaWorkloadService(
         var observation = processorRuntime?.Start(identity, registration.FailureAttemptLimit, _clock,
             stallThreshold: workerOptions?.StallThreshold, ownership: ct);
         PortiaTelemetry.RecordWorkload(registration.Name, telemetryScope, true, _logger);
-        var consecutiveFailures = 0;
-        OperationalSession? operationalSession = null;
         OperationalJournalWait? journalWait = null;
         DateTimeOffset? handoffSince = null;
         var handoffReported = false;
@@ -525,11 +514,15 @@ sealed partial class PortiaWorkloadService(
             observation, _logger, operationalOptions is null ? null : state =>
                 !ReferenceEquals(state, OperationalSession.Retain(state, operationalOptions, _clock.GetUtcNow())));
 
+        var transition = new WorkloadPassTransition(pass, registration, identity, _clock, observation, _logger,
+            operationalStore is null ? null : () => new OperationalSession(operationalStore, operationalOptions!,
+                topology!, _clock, ObserveJournalWait, failureRedactor),
+            (attempt, token) => RunAcquisitionAttemptAsync(attempt, observation, token));
+
         pass.ConfigureObservation();
 
         Exception? failure = null;
         var ready = false;
-        (OperationalTarget Target, OperationalSession Session)? pendingJournal = null;
         // Whether the next pass was woken by events (or continues a full pass) rather than polling. The
         // initial poll can also be promoted while queued by its own notification.
         var woken = false;
@@ -544,236 +537,26 @@ sealed partial class PortiaWorkloadService(
 
             while (!ct.IsCancellationRequested)
             {
-                WorkloadPass.Result result;
-                var completedInline = false;
+                var decision = await transition.StepAsync(woken, ct).ConfigureAwait(false);
+                woken = decision.Woken;
 
-                if (pendingJournal is { } acquisition)
-                {
-                    try
-                    {
-                        var processing = registration.Processing;
-                        await acquisition.Session.AcquireAsync(acquisition.Target, registration.Descriptor.Kind,
-                            new OperationalProcessingSettings(processing.MaxBatchSize, processing.MaxEventsPerPass,
-                                registration.FailureAttemptLimit, registration.PollInterval.Ticks,
-                                registration.MaximumFailureDelay.Ticks),
-                            null, ct, (attempt, token) => RunAcquisitionAttemptAsync(attempt, observation, token))
-                            .ConfigureAwait(false);
-                        operationalSession = acquisition.Session;
-                        pendingJournal = null;
-                        // The fresh pass retains the priority that brought the probe into the gate.
-                        continue;
-                    }
-                    catch (Exception exception)
-                    {
-                        result = new WorkloadPass.Result(WorkloadPass.Disposition.Failed, Failure: exception);
-                    }
-                }
-                else
-                {
-                    try
-                    {
-                        var execution = pass.RunAsync(operationalSession, woken, ct);
-                        completedInline = execution.IsCompletedSuccessfully;
-                        result = await execution.ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                    {
-                        break;
-                    }
-
-                    if (result.JournalTarget is { } target)
-                    {
-                        // Demand survives probe cleanup failures, and retries keep the same owner ID.
-                        pendingJournal = (target, new OperationalSession(operationalStore!, operationalOptions!,
-                            topology!, _clock, ObserveJournalWait, failureRedactor));
-                    }
-
-                    if (result.Next == WorkloadPass.Disposition.AcquireJournal)
-                        continue;
-                }
-
-                var passFailure = result.Failure;
-
-                if (passFailure is OperationCanceledException && ct.IsCancellationRequested)
+                if (decision.Next == WorkloadPassTransition.Action.Stop)
                     break;
 
-                if (passFailure is ProcessorFailureException
-                    {
-                        Stage: ProcessorFailureStage.Reading,
-                        InnerException: NewerEventSchemaVersionException schema,
-                        CleanupException: null
-                    } && !FatalFailure.Contains(passFailure))
+                if (decision.Next == WorkloadPassTransition.Action.Continue)
                 {
-                    observation?.Set("waiting_for_event_schema", nameof(ProcessorFailureStage.Reading), schema.Message,
-                        "deploy_compatible_reader_and_drain", failures: consecutiveFailures);
-
-                    if (_logger is not null)
-                        LogNewerSchemaWait(_logger, registration.Name, schema.EventName, schema.Version);
-
-                    try
-                    {
-                        await Task.Delay(Timeout.InfiniteTimeSpan, _clock, ct).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                    {
-                    }
-
-                    break;
-                }
-
-                if (passFailure is OperationalJournalConfigurationException configuration)
-                    throw configuration;
-
-                if (operationalSession is null)
-                {
-                    var size = passFailure as OperationalJournalSizeException
-                               ?? (passFailure as ProcessorFailureException)?.InnerException as OperationalJournalSizeException;
-
-                    if (size is not null)
-                        throw new OperationalJournalConfigurationException("reading operational ownership state", size);
-                }
-
-                if (result.Next == WorkloadPass.Disposition.Deferred)
-                {
-                    if (operationalSession!.RetryAt is { } retryAt)
-                    {
-                        observation?.Set("retry_wait", next: "retry_processing", retryAt: retryAt,
-                            failures: operationalSession.State.ConsecutiveFailures);
-                    }
-                    else
-                    {
-                        observation?.Set("blocked", next: "wait_for_repair");
-                    }
-
-                    woken = false;
-
-                    try
-                    {
-                        await Task.Delay(registration.PollInterval, _clock, ct).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                    {
-                        break;
-                    }
-
-                    continue;
-                }
-
-                if (result.Next == WorkloadPass.Disposition.AdmissionDeferred)
-                {
-                    observation?.Set("deferred", "admission", "worker_queue_full", "retry_processing");
-
-                    try
-                    {
-                        var ticks = TimeSpan.FromMilliseconds(100).Ticks;
-                        var retry = TimeSpan.FromTicks(ticks / 2 + Random.Shared.NextInt64(ticks / 2 + 1));
-                        await Task.Delay(retry, _clock, ct).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                    {
-                        break;
-                    }
-
-                    continue;
-                }
-
-                WorkloadFailureException? terminalFailure = null;
-
-                if (passFailure is null)
-                {
-                    consecutiveFailures = 0;
-                }
-                else
-                {
-                    if (operationalSession is not null)
-                    {
-                        await operationalSession.RecordFailureAsync(passFailure,
-                            result.ConfirmedCheckpoint, ct).ConfigureAwait(false);
-                        consecutiveFailures = operationalSession.State.ConsecutiveFailures;
-                    }
-                    else
-                    {
-                        consecutiveFailures++;
-                    }
-
-                    PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Workload);
-
-                    if (IsTerminal(passFailure, consecutiveFailures, registration, operationalSession))
-                    {
-                        terminalFailure = new WorkloadFailureException(identity, consecutiveFailures, passFailure);
-                    }
-
-
-                    var reason = passFailure switch
-                    {
-                        ProcessorFailureException { InnerException: OperationalJournalSizeException }
-                            or OperationalJournalSizeException => OperationalJournalSizeException.Reason,
-                        ProcessorFailureException { CommitOutcomeUnknown: true } => "commit_outcome_unknown",
-                        ProcessorFailureException { Error: { } error } => error.Kind.ToString(),
-                        ProcessorFailureException { InnerException: { } inner } => inner.GetType().Name,
-                        _ => passFailure.GetType().Name
-                    };
-                    var stage = passFailure is ProcessorFailureException processorFailure
-                        ? processorFailure.Stage.ToString() : "Pass";
-
-                    if (terminalFailure is null)
-                    {
-                        observation?.Set("retry_wait", stage, reason, "retry_processing",
-                            _clock.GetUtcNow() + registration.GetFailureDelay(consecutiveFailures), consecutiveFailures);
-                    }
-                    else
-                    {
-                        observation?.Set("blocked", stage, reason,
-                            operationalSession is null ? "inspect_and_restart_worker" : "preview_and_approve_repair",
-                            failures: consecutiveFailures);
-                    }
-
-                    if (_logger is not null)
-                    {
-                        var detail = operationalSession?.LatestFailureDetail ?? OperationalFailureDetail.Capture(passFailure);
-                        LogFailureDecision(_logger, registration.Name,
-                            passFailure is ProcessorFailureException diagnostic ? diagnostic.Stage.ToString() : "Pass",
-                            consecutiveFailures, terminalFailure is null ? "retry" : "stop",
-                            terminalFailure is null
-                                ? registration.GetFailureDelay(consecutiveFailures)
-                                : TimeSpan.Zero,
-                            passFailure is ProcessorFailureException { Error: { } error }
-                                ? error.Kind.ToString()
-                                : passFailure.GetType().Name,
-                            detail.ExceptionType, detail.ProviderCode);
-                    }
-                }
-
-                // Delays below re-enter as polls; a full pass and a notification re-enter as woken.
-                woken = false;
-
-                if (result.Next == WorkloadPass.Disposition.Continue)
-                {
-                    woken = !result.Yielded;
-
-                    // A synchronous backlog can keep the coordinator's startup slot indefinitely.
-                    // Yield outside the pass scope and permit, without capturing a caller's scheduler.
-                    if (completedInline)
+                    // Return synchronous catch-up to the coordinator before acquiring another pass.
+                    if (decision.Yield)
                         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
 
                     continue;
                 }
 
-                if (terminalFailure is not null)
-                {
-                    if (operationalSession is null)
-                        throw terminalFailure;
-
-                    await Task.Delay(registration.PollInterval, _clock, ct).ConfigureAwait(false);
-                    continue;
-                }
-
-                if (passFailure is not null)
+                if (decision.Next is WorkloadPassTransition.Action.Delay or WorkloadPassTransition.Action.WaitForSchema)
                 {
                     try
                     {
-                        await Task.Delay(registration.GetFailureDelay(consecutiveFailures), _clock, ct)
-                            .ConfigureAwait(false);
+                        await Task.Delay(decision.Delay, _clock, ct).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
                     {
@@ -959,19 +742,6 @@ sealed partial class PortiaWorkloadService(
             journalWait = wait;
         }
     }
-
-    // Retrying ends when the failure is permanent, when the attempt budget is spent, or when the journal has
-    // blocked the processor on the attempt that just failed.
-    static bool IsTerminal(
-        Exception failure,
-        int consecutiveFailures,
-        WorkloadRegistration registration,
-        OperationalSession? session
-    ) =>
-        FatalFailure.Contains(failure)
-        || failure is ProcessorFailureException { IsTransient: false }
-        || consecutiveFailures >= registration.FailureAttemptLimit
-        || session is { State.Block: { } block } && session.State.Attempts[^1].Id == block.AttemptId;
 
     async ValueTask<bool> RunAcquisitionAttemptAsync(
         Func<ValueTask<bool>> attempt,
