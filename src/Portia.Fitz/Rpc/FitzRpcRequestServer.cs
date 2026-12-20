@@ -12,7 +12,7 @@ namespace Cntryl.Portia;
 /// <param name="rpc">The Fitz RPC client.</param>
 /// <param name="scopeFactory">Owns application dependencies for each RPC invocation.</param>
 /// <param name="catalog">Provides generated request routes.</param>
-public sealed class FitzRpcRequestServer(
+sealed class FitzRpcRequestServer(
     IRpcClient rpc,
     IServiceScopeFactory scopeFactory,
     RequestTransportCatalog? catalog = null) : IRequestRpcRegistrar

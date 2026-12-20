@@ -22,7 +22,7 @@ managed request workers by transport when a host supplies a different inbound co
 | KV | Use the existing projection, checkpoint, tenant snapshot, and operations contracts. An application's repository owns native query semantics. Transactional projectors commit model writes and their checkpoint together. |
 | Queues | `IRequestQueuePublisher` and `IRequestQueueConsumer` expose typed work. Fitz acceptance is best effort across crashes. Use durable intent and stable operation IDs for required work. |
 | Notices | The managed Fitz client exposes native live signals. Processor wakeups still use the Fitz event-store adapter and recover from committed progress. |
-| RPC | `IRemoteRequestSender` distinguishes completed requests, confirmed non-dispatch, forwarded cancellation, and unknown outcomes. |
+| Processor status | `IProcessorStatusClient` reads authorized status from the exact owner or the durable-reader fallback. |
 | Schedules | `IRequestScheduler` ensures, schedules, and cancels definitions. Fitz persists definitions and delivers their firings live. |
 
 Fitz-specific adapters take `IFitzClientAccessor` explicitly. Use `Client.Kv`, `Client.Stream`, or
@@ -54,34 +54,23 @@ internal. In the Portia repository, direct callers are the framework and its tes
 application-owned leases, inject `IFitzClientAccessor` into an infrastructure adapter and
 use `Client.Lease`. Own the lease lifecycle and any durable write fencing in that adapter.
 
-## Send RPC requests
+## Migrate application RPC to HTTP
 
-Declare `[RequestTransport("callable")]`, `RequestRoute`, and the stable `Discriminator`
-on the unary request contract. A receiving host chooses that contract with
-`AddRpcRoute<TRequest>()`. Portia checks the handler, composed actor policy, and serializers
-before opening the configured routes. Direct consumers can pass the exact request types to
-`FitzRpcRequestServer.RegisterRequestsAsync` for the same batch validation. Custom serializers
-own the request and outcome formats they implement. The typed sender checks the generated RPC
-capability before sending.
+Expose the existing request handler through an authenticated HTTP route. Put the logical
+operation ID in the request contract and use the same value when changing transports.
+With Accounts, the caller can read `GET /tenants/{tenant}/accounts/{account_id}/postings/{transaction_id}`
+after a lost reply. Pending means the terminal transaction fact has not yet committed.
+Retry the original terms and operation ID if recovery is still needed. Route access and
+posting status are subject to the application's tenant and account policy.
 
-Use `SendAsync` for requests without a value and `SendForResultAsync` for requests
-that return one. Both operations return a transport outcome. A completed outcome
-contains the handler's result, including business refusals.
+Update clients before removing the old worker exposure. The Accounts hosts have no
+application RPC routes. Indexed organization uses of the old sender and worker selector
+were Portia test fixtures. HTTP smoke request contracts do not require an RPC capability
+to expose a route.
 
-```csharp
-var outcome = await sender.SendForResultAsync<TRequest, TResult>(request, ct: ct);
-```
-
-Fitz resolves the route from the request contract and uses the request tenant when the
-contract has one. Supply undetermined route segments through `RemoteRequestOptions.RouteValues`.
-The same options object can carry a credential for the receiver to validate and logical
-`Metadata` for a retry. Use `SendChildAsync` or `SendChildForResultAsync` with the parent
-execution to derive causation and correlation and forward its validated credential. An explicit
-credential overrides it, and the receiver validates either credential before dispatch.
-
-A confirmed non-dispatch means the handler did not run for that send. A forwarded cancellation
-signal and an unknown outcome both leave the business effect unresolved. Reconcile the effect
-before retrying a request that can commit changes.
+Processor status continues through `IProcessorStatusClient`. The worker verifies exact
+shard ownership and tenant/workload binding before returning status. A missing owner can
+fall back to the authenticated durable reader. A denied request remains denied.
 
 ## Events and KV durability
 
@@ -170,19 +159,6 @@ The .NET reserved-item contract exposes no durable attempt count. Fitz deliverie
 `TerminalAttempt` for Fitz workers.
 Use the broker setting to select broker retry policy; Portia adds no duplicate attempt counter.
 See the [broker queue contract](https://github.com/cntryl/fitz/blob/main/docs/clients/spec/queue-rpc.md#retry-limit-and-dead-letters).
-
-## Declare RPC exposure
-
-Call `AddRpcRoute<TRequest>()` from the Fitz worker composition for each request to serve.
-The host requires a local handler, a generated callable descriptor, and a composed actor policy.
-The route, discriminator, and result shape come from the request contract. Each worker checks
-the decoded request's exact type and the concrete delivery route before dispatch. Other callable
-handlers stay available to the local bus. Fitz connection setup also registers the outbound sender.
-
-Replace `AddRpcWorkers()` with the explicit route selections. If you host a
-`FitzRpcRequestServer` directly, pass the exact request types to `RegisterRequestsAsync` or
-register each request through the typed `RegisterAsync` method. Keep the returned
-registration alive while serving the route.
 
 ## Declare queue exposure
 

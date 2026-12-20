@@ -6,6 +6,9 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+- Remove application RPC route hosting from Fitz. Keep processor status on its authorized
+  operations port. [Migrate request/reply applications to HTTP](docs/fitz.md#migrate-application-rpc-to-http)
+
 - Require one authorized queue handoff for every Fitz request schedule. Replace persisted
   direct and broadcast definitions before upgrading the schedule worker.
   [Schedule migration](docs/fitz.md#replace-direct-or-broadcast-definitions)

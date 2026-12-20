@@ -29,7 +29,6 @@ sealed class FitzApplicationWorkers(
     readonly ILogger<FitzApplicationWorkers>? _logger = logger;
     readonly IReadOnlyList<FitzWorkerDefinition> _workers = configuration.Workers;
     readonly WorkloadRegistration[] _workloads = [.. workloads];
-    IAsyncDisposable? _rpc;
     int _stopRequested;
 
     public async ValueTask DisposeAsync()
@@ -39,7 +38,7 @@ sealed class FitzApplicationWorkers(
         GC.SuppressFinalize(this);
     }
 
-    public async Task StartingAsync(CancellationToken cancellationToken)
+    public Task StartingAsync(CancellationToken cancellationToken)
     {
         if (_workloads.Length != 0 || bootstraps?.Any() == true)
         {
@@ -83,12 +82,6 @@ sealed class FitzApplicationWorkers(
             }
         }
 
-        if (_workers.OfType<FitzRpcWorkerDefinition>().SingleOrDefault() is { } rpc)
-        {
-            await using var scope = scopes.CreateAsyncScope();
-            _ = FitzRpcRequestServer.ValidateExposure(scope.ServiceProvider, rpc.RequestTypes, catalog);
-        }
-
         var required = _workers.SelectMany(worker => worker.Requirements).ToHashSet();
 
         if (_workers.OfType<FitzScheduleWorkerDefinition>().Any())
@@ -117,6 +110,8 @@ sealed class FitzApplicationWorkers(
             throw new InvalidOperationException(
                 $"Portia worker setup requires: {string.Join(", ", missing.Select(type => type.FullName))}. Register them in the shared application setup.");
         }
+
+        return Task.CompletedTask;
     }
 
     public override async Task StartAsync(CancellationToken cancellationToken)
@@ -128,20 +123,10 @@ sealed class FitzApplicationWorkers(
             await StartWorkersAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public override async Task StopAsync(CancellationToken cancellationToken)
+    public override Task StopAsync(CancellationToken cancellationToken)
     {
-        // Published before anything is released, so a start still in flight either sees it or
-        // has already stored what this stop releases.
         Volatile.Write(ref _stopRequested, 1);
-
-        try
-        {
-            await base.StopAsync(cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            await ReleaseRpcAsync().ConfigureAwait(false);
-        }
+        return base.StopAsync(cancellationToken);
     }
 
     public async Task StartedAsync(CancellationToken cancellationToken)
@@ -164,35 +149,10 @@ sealed class FitzApplicationWorkers(
         if (Volatile.Read(ref _stopRequested) != 0)
             return;
 
-        try
-        {
-            if (_workers.OfType<FitzRpcWorkerDefinition>().SingleOrDefault() is { } rpc)
-            {
-                _rpc = await new FitzRpcRequestServer(connection.Client.Rpc, scopes, catalog)
-                    .RegisterRequestsAsync(rpc.RequestTypes, cancellationToken).ConfigureAwait(false);
-            }
+        await base.StartAsync(cancellationToken).ConfigureAwait(false);
 
-            if (Volatile.Read(ref _stopRequested) != 0)
-            {
-                // The stop may have run before the registrations were stored, so it released nothing.
-                await ReleaseRpcAsync().ConfigureAwait(false);
-                return;
-            }
-
-            await base.StartAsync(cancellationToken).ConfigureAwait(false);
-
-            if (Volatile.Read(ref _stopRequested) != 0)
-            {
-                // The stop may have run before the executing task existed, so it stopped nothing.
-                await base.StopAsync(CancellationToken.None).ConfigureAwait(false);
-                await ReleaseRpcAsync().ConfigureAwait(false);
-            }
-        }
-        catch
-        {
-            await ReleaseRpcAsync().ConfigureAwait(false);
-            throw;
-        }
+        if (Volatile.Read(ref _stopRequested) != 0)
+            await base.StopAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
@@ -320,16 +280,6 @@ sealed class FitzApplicationWorkers(
             {
                 break;
             }
-        }
-    }
-
-    async ValueTask ReleaseRpcAsync()
-    {
-        var rpc = Interlocked.Exchange(ref _rpc, null);
-
-        if (rpc is not null)
-        {
-            await rpc.DisposeAsync().ConfigureAwait(false);
         }
     }
 }

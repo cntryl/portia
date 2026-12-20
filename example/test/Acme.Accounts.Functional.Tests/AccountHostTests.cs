@@ -922,6 +922,7 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         await using var test = await fixture.CreateTestAsync(fitz.AddBrokerAsync, ct);
         await using var api = await test.StartWebHostAsync<AccountsApi>("api", options, ct);
         using var client = AuthenticatedClient(api, account);
+        using var other = AuthenticatedClient(api, Uuid.CreateVersion4());
         using var opened = await OpenFundedAsync(client, account, ct);
         _ = opened.EnsureSuccessStatusCode();
         var deposit = new { amount_cents = 125, deposit_id = depositId.ToString() };
@@ -930,6 +931,9 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
 
         // Act
         using var first = await client.PostAsJsonAsync(Route(account) + "/deposits", deposit, ct);
+        var postingRoute = Route(account) + $"/postings/{depositId}";
+        using var observed = await client.GetAsync(postingRoute, ct);
+        using var forbidden = await other.GetAsync(postingRoute, ct);
 
         if (workerRecovers)
         {
@@ -942,6 +946,10 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
 
         // Assert
         Assert.Equal(HttpStatusCode.InternalServerError, first.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, observed.StatusCode);
+        using var status = JsonDocument.Parse(await observed.Content.ReadAsStringAsync(ct));
+        Assert.Equal(0, status.RootElement.GetProperty("state").GetInt32());
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
         Assert.False(first.Headers.Contains(ResultHttpExtensions.TransientHeaderName));
         using var problem = JsonDocument.Parse(await first.Content.ReadAsStringAsync(ct));
         Assert.Equal("urn:portia:problem:commit-outcome-unknown", problem.RootElement.GetProperty("type").GetString());

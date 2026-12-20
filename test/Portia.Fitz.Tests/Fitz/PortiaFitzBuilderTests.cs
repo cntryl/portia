@@ -5,6 +5,22 @@ namespace Cntryl.Portia;
 /// <summary>Verifies deployment-level Fitz listener discovery from selected request handlers.</summary>
 public sealed class PortiaFitzBuilderTests
 {
+    /// <summary>Fitz exposes processor status without installing an application RPC sender.</summary>
+    [Fact]
+    public void ShouldRetainProcessorStatusGivenApplicationRpcRetirement()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+
+        // Act
+        _ = services.AddPortia().AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")));
+
+        // Assert
+        Assert.Contains(services, entry => entry.ServiceType == typeof(IProcessorStatusClient));
+        Assert.DoesNotContain(services, entry => entry.ServiceType.Name == "IRemoteRequestSender");
+        Assert.Null(typeof(PortiaFitzBuilder).GetMethod("AddRpcRoute"));
+    }
+
     /// <summary>Fitz composition keeps native notices separate from the request worker surface.</summary>
     [Fact]
     public void ShouldOmitRequestNoticeTransportGivenFitzComposition()
@@ -330,9 +346,9 @@ public sealed class PortiaFitzBuilderTests
         var application = services.AddPortia();
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
         _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
-        _ = application.AddGeneratedRequest(CallableTransport<FitzHostedRequest>());
+        _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Queue]));
         _ = application.AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")),
-            fitz => _ = fitz.AddRpcRoute<FitzHostedRequest>()).AddWorkers();
+            fitz => _ = fitz.AddQueueRoute<FitzHostedRequest>()).AddWorkers();
         await using var provider = services.BuildServiceProvider();
         var lifecycle = (IHostedLifecycleService)provider.GetServices<IHostedService>()
             .Single(service => service is FitzApplicationWorkers);
@@ -501,28 +517,6 @@ public sealed class PortiaFitzBuilderTests
         Assert.Empty(fitz.Workers);
     }
 
-    /// <summary>Re-enabling request workers starts with a fresh selection of RPC routes.</summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ShouldForgetSelectedRpcRoutesGivenWorkersAreDisabledAndEnabledAgain(bool selectReplacement)
-    {
-        // Arrange
-        var application = new ServiceCollection().AddPortia()
-            .AddRequestHandler<NoWorkerRegisteredPingHandler>()
-            .AddRequestHandler<RpcChangeValueHandler>();
-        var fitz = new PortiaFitzBuilder(application).AddRpcRoute<NoWorkerRegisteredPing>();
-
-        // Act
-        _ = fitz.DisableRequestWorkers();
-        _ = selectReplacement ? fitz.AddRpcRoute<RpcChangeValue>() : fitz.AddRequestWorkers();
-        var workers = fitz.Workers;
-
-        // Assert
-        Assert.Equal<Type>(selectReplacement ? [typeof(RpcChangeValue)] : [],
-            workers.OfType<FitzRpcWorkerDefinition>().SelectMany(worker => worker.RequestTypes));
-    }
-
     /// <summary>A callable handler is available locally until the deployment selects its RPC route.</summary>
     [Fact]
     public void ShouldSkipRpcWorkerGivenCallableHandlerWithoutRouteExposure()
@@ -539,57 +533,6 @@ public sealed class PortiaFitzBuilderTests
 
         // Assert
         Assert.Empty(workers);
-    }
-
-    /// <summary>Explicit exposure requires a local handler and a generated registration.</summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ShouldRejectRpcRouteGivenIncompleteContract(bool hasHandler)
-    {
-        // Arrange
-        var application = new ServiceCollection().AddPortia();
-        _ = application.AddGeneratedRequest(hasHandler
-            ? Transport<FitzHostedRequest>([RequestTransportId.Callable])
-            : CallableTransport<FitzHostedRequest>());
-
-        if (hasHandler)
-            _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
-
-        var fitz = new PortiaFitzBuilder(application).AddRpcRoute<FitzHostedRequest>();
-
-        // Act
-        var failure = Record.Exception(() => _ = fitz.Workers);
-
-        // Assert
-        var error = Assert.IsType<InvalidOperationException>(failure);
-        Assert.Contains("AddRpcRoute", error.Message, StringComparison.Ordinal);
-        Assert.Contains(nameof(FitzHostedRequest), error.Message, StringComparison.Ordinal);
-    }
-
-    /// <summary>RPC startup requires an actor policy for the exact selected contract.</summary>
-    [Fact]
-    public async Task ShouldRejectRpcStartupGivenNoActorPolicy()
-    {
-        // Arrange
-        var services = new ServiceCollection();
-        _ = services.AddSingleton<IRequestActorValidator, TestRequestActorValidator>();
-        var application = services.AddPortia();
-        _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
-        _ = application.AddGeneratedRequest(CallableTransport<FitzHostedRequest>());
-        _ = application.AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")),
-            fitz => _ = fitz.AddRpcRoute<FitzHostedRequest>()).AddWorkers();
-        await using var provider = services.BuildServiceProvider();
-        var lifecycle = (IHostedLifecycleService)provider.GetServices<IHostedService>()
-            .Single(service => service is FitzApplicationWorkers);
-
-        // Act
-        var failure = await Record.ExceptionAsync(() => lifecycle.StartingAsync(TestContext.Current.CancellationToken));
-
-        // Assert
-        var error = Assert.IsType<InvalidOperationException>(failure);
-        Assert.Contains("rpc://app/accounts/*/run", error.Message, StringComparison.Ordinal);
-        Assert.Contains("composed actor policy", error.Message, StringComparison.Ordinal);
     }
 
     /// <summary>A registered request contract does not publish a queue route by itself.</summary>
@@ -646,13 +589,11 @@ public sealed class PortiaFitzBuilderTests
         var fitz = new PortiaFitzBuilder(application);
 
         // Act
-        _ = fitz.AddRequestWorkers().AddRequestWorkers().AddQueueRoute<FitzHostedRequest>()
-            .AddRpcRoute<FitzHostedRequest>().AddRpcRoute<FitzHostedRequest>();
+        _ = fitz.AddRequestWorkers().AddRequestWorkers().AddQueueRoute<FitzHostedRequest>().AddQueueRoute<FitzHostedRequest>();
 
         // Assert
         Assert.Equal(
             [
-                "rpc:",
                 "queue:queue://app/accounts/*",
                 new FitzScheduleWorkerDefinition("schedule://app/accounts/*/run").Key
             ],
