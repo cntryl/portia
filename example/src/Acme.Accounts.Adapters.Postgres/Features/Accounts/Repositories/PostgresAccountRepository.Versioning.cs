@@ -48,13 +48,17 @@ public sealed partial class PostgresAccountRepository
 
         if (build is null)
         {
-            if (publication.Latest >= version || owner.Fence is not null)
+            const long initialFence = 1;
+
+            // A rolled-back first claim left no durable build. The same owner can retry its
+            // original fence only while no successor has claimed this generation.
+            if (publication.Latest >= version || owner.Fence is not (null or initialFence))
                 throw VersionChanged();
 
             var target = await source.CaptureRebuildTargetAsync(identity.Pattern, ct).ConfigureAwait(false);
             var evidence = await source.ReadRebuildTargetAsync(identity.Pattern, target, ct).ConfigureAwait(false);
             await VerifyPredecessorAsync(transaction, identity, publication, target, source, reader, ct).ConfigureAwait(false);
-            build = new GenerationBuild(modelVersion, publication.Active, target, evidence, owner.Id, 1);
+            build = new GenerationBuild(modelVersion, publication.Active, target, evidence, owner.Id, initialFence);
             owner.Fence = build.Fence;
             await using var insert = Command(connection, transaction, """
                 INSERT INTO account_ledger_projection_generation
