@@ -46,13 +46,12 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
     /// <param name="batch">The projection batch that owns the transaction.</param>
     /// <param name="sql">Application-owned SQL.</param>
     /// <returns>A command the application must dispose.</returns>
+    /// <remarks>Portia retains the connection and transaction. The command can execute only while its batch is open.</remarks>
     protected DbCommand CreateCommand(ProjectionWriteBatch batch, string sql)
     {
         var session = batch.GetState<Session>(_writeOwner);
-        var command = session.Connection.CreateCommand();
-        command.CommandText = sql;
-        command.Transaction = session.Transaction;
-        return command;
+        var command = Command(session.Connection, session.Transaction, sql);
+        return new BatchCommand(command, batch, _writeOwner);
     }
 
     /// <summary>Copies typed rows into a native table within the active projection transaction.</summary>
@@ -410,7 +409,7 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
 
         public ProjectionCommitOutcome CommitOutcome => Transaction.Outcome switch
         {
-            CassieTransactionOutcome.Committed => ProjectionCommitOutcome.Committed,
+            CassieTransactionOutcome.Committed when _commitStarted => ProjectionCommitOutcome.Committed,
             CassieTransactionOutcome.Unconfirmed when _commitStarted => ProjectionCommitOutcome.Unconfirmed,
             _ => ProjectionCommitOutcome.NotCommitted
         };
