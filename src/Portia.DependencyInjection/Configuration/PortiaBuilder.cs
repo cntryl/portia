@@ -219,12 +219,28 @@ public sealed partial class PortiaBuilder
     {
         ArgumentNullException.ThrowIfNull(registration);
 
-        if (!_catalog.Authorizers.Add((registration.ScopeType, registration.AuthorizerType)))
+        if (!AddAuthorizerDeclaration(registration, _catalog.Authorizers))
             return this;
 
         _ = Services.AddSingleton(registration);
         registration.Register(Services);
         return this;
+    }
+
+    static bool AddAuthorizerDeclaration(
+        RequestAuthorizerRegistration registration,
+        Dictionary<(Type ScopeType, Type AuthorizerType), RequestAuthorizerRegistration> declarations
+    )
+    {
+        var key = (registration.ScopeType, registration.AuthorizerType);
+
+        if (declarations.TryAdd(key, registration))
+            return true;
+
+        if (!declarations[key].HasSameConfiguration(registration))
+            throw RequestRegistry.ConflictingAuthorizationDeclaration(registration);
+
+        return false;
     }
 
     /// <summary>

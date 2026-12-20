@@ -13,6 +13,28 @@ namespace Cntryl.Portia;
 /// <summary>Checks inventory and authorization metadata for selected host registrations.</summary>
 public sealed class RequestCatalogTests
 {
+    /// <summary>Reusing a resolver cannot silently replace the permissions already selected for a request.</summary>
+    [Fact]
+    public void ShouldRejectDifferentPermissionPolicyGivenSameResolverAndRequest()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        var builder = services.AddPortia()
+            .AddScopedPermissionPolicy<CatalogChangeStatus, CatalogStatusScopeResolver>(CatalogStatusScopeResolver.Permissions);
+        var before = services.ToArray();
+        var conflicting = new RequestPermissionPolicy<CatalogChangeStatus>(new RequestPermissionCheck("records:edit", "account"));
+
+        // Act
+        var error = Record.Exception(() =>
+        {
+            _ = builder.AddScopedPermissionPolicy<CatalogChangeStatus, CatalogStatusScopeResolver>(conflicting);
+        });
+
+        // Assert
+        Assert.Contains("conflicting authorization declarations", Assert.IsType<InvalidOperationException>(error).Message);
+        Assert.Equal(before, services.ToArray());
+    }
+
     /// <summary>The inventory uses final routes and distinguishes local and send-only contracts.</summary>
     [Fact]
     public async Task ShouldDescribeSelectedRequestsGivenApiAndWorkerCompositions()
@@ -120,7 +142,8 @@ public sealed class RequestCatalogTests
             .AddRequestHandler<CatalogPublicPutHandler>()
             .AddRequestActorPolicy<CatalogPublicPut>(RequestActorPolicy.Public).AddRequestHandler<CatalogInternalPutHandler>()
             .AddRequestActorPolicy<CatalogInternalPut>(RequestActorPolicy.System)
-            .AddRequestAuthorizer<CatalogPutAuthorizer>();
+            .AddScopedPermissionPolicy<CatalogPublicPut, CatalogPutScopeResolver>(CatalogPutScopeResolver.PublicPermissions)
+            .AddScopedPermissionPolicy<CatalogInternalPut, CatalogPutScopeResolver>(CatalogPutScopeResolver.InternalPermissions);
         await using var app = builder.Build();
         _ = app.MapPortiaPutByBody("/choices", "selectCatalogCase", "mode")
             .Case<CatalogPublicPut>("public").Case<CatalogInternalPut>("internal");
@@ -173,7 +196,7 @@ public sealed class RequestCatalogTests
         _ = builder.Services.AddSingleton<IScopedPermissionEvaluator, CatalogScopedPermissionEvaluator>();
         _ = builder.Services.AddPortia().AddHttp(options => options.OpenApi.IncludeRequestAuthorization = true)
             .AddRequestHandler<CatalogChangeStatusHandler>()
-            .AddRequestActorPolicy<CatalogChangeStatus>(RequestActorPolicy.Public).AddRequestAuthorizer<CatalogStatusAuthorizer>();
+            .AddRequestActorPolicy<CatalogChangeStatus>(RequestActorPolicy.Public).AddScopedPermissionPolicy<CatalogChangeStatus, CatalogStatusScopeResolver>(CatalogStatusScopeResolver.Permissions);
         await using var app = builder.Build();
         MapStatus(app, "SetCatalogStatus");
         MapStatus(app.MapGroup("/other"), "SetOtherCatalogStatus");
@@ -211,8 +234,8 @@ public sealed class RequestCatalogTests
             .Concat(DeclaredPermissions("published").Select(permission => (permission.Name, new RequestPermissionScope("account", "account-1")))),
             trace.Checks);
         Assert.Equal(DeclaredPermissions("published"),
-            CatalogStatusAuthorizer.Permissions.Select(new CatalogChangeStatus("published")));
-        Assert.Null(CatalogStatusAuthorizer.Permissions.Select(new CatalogChangeStatus("other")));
+            CatalogStatusScopeResolver.Permissions.Select(new CatalogChangeStatus("published")));
+        Assert.Null(CatalogStatusScopeResolver.Permissions.Select(new CatalogChangeStatus("other")));
 
         JsonElement AuthorizationAt(string path) =>
             paths.GetProperty(path).GetProperty("post").GetProperty("x-authorization");
@@ -240,7 +263,7 @@ public sealed class RequestCatalogTests
         // Act
         using var doc = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json", ct));
         var catalog = app.CreatePortiaRequestCatalog();
-        var selected = CatalogCardAuthorizer.Permissions.Select(request);
+        var selected = CatalogCardScopeResolver.Permissions.Select(request);
 
         // Assert
         var authorization = doc.RootElement.GetProperty("paths").GetProperty("/cards/edit")
@@ -370,7 +393,7 @@ public sealed class RequestCatalogTests
         _ = builder.Services.AddSingleton<IScopedPermissionEvaluator, CatalogCardEvaluator>();
         _ = builder.Services.AddPortia().AddHttp(options => options.OpenApi.IncludeRequestAuthorization = true)
             .AddRequestHandler<CatalogEditCardHandler>()
-            .AddRequestActorPolicy<CatalogEditCard>(RequestActorPolicy.Public).AddRequestAuthorizer<CatalogCardAuthorizer>();
+            .AddRequestActorPolicy<CatalogEditCard>(RequestActorPolicy.Public).AddScopedPermissionPolicy<CatalogEditCard, CatalogCardScopeResolver>(CatalogCardScopeResolver.Permissions);
         var app = builder.Build();
         _ = app.MapPortiaPost<CatalogEditCard>("/cards/edit");
         _ = app.MapPortiaOpenApi();
@@ -391,7 +414,7 @@ public sealed class RequestCatalogTests
         _ = builder.Services.AddSingleton(new CatalogScopeTrace());
         _ = builder.Services.AddPortia()
             .AddRequestHandler<CatalogChangeStatusHandler>()
-            .AddRequestActorPolicy<CatalogChangeStatus>(RequestActorPolicy.Public).AddRequestAuthorizer<CatalogStatusAuthorizer>();
+            .AddRequestActorPolicy<CatalogChangeStatus>(RequestActorPolicy.Public).AddScopedPermissionPolicy<CatalogChangeStatus, CatalogStatusScopeResolver>(CatalogStatusScopeResolver.Permissions);
         await using var app = builder.Build();
 
         // Act
@@ -459,14 +482,14 @@ sealed class CatalogInternalPutHandler : IRequestHandler<CatalogInternalPut>
         ValueTask.FromResult(Result.Success);
 }
 
-sealed class CatalogPutAuthorizer :
-    IRequestPermissionAuthorizer<CatalogPublicPut>,
-    IRequestPermissionAuthorizer<CatalogInternalPut>
+sealed class CatalogPutScopeResolver :
+    IRequestPermissionScopeResolver<CatalogPublicPut>,
+    IRequestPermissionScopeResolver<CatalogInternalPut>
 {
-    static RequestPermissionPolicy<CatalogPublicPut> IRequestPermissionAuthorizer<CatalogPublicPut>.Permissions { get; } =
+    internal static RequestPermissionPolicy<CatalogPublicPut> PublicPermissions { get; } =
         new(new RequestPermissionCheck("records:publish", "account"));
 
-    static RequestPermissionPolicy<CatalogInternalPut> IRequestPermissionAuthorizer<CatalogInternalPut>.Permissions { get; } =
+    internal static RequestPermissionPolicy<CatalogInternalPut> InternalPermissions { get; } =
         new(new RequestPermissionCheck("records:review", "system"));
 
     public ValueTask<Result<RequestPermissionScope>> ResolveScopeAsync(
@@ -490,7 +513,7 @@ sealed class CatalogChangeStatusHandler : IRequestHandler<CatalogChangeStatus>
         ValueTask.FromResult(Result.Success);
 }
 
-sealed class CatalogStatusAuthorizer(CatalogScopeTrace trace) : IRequestPermissionAuthorizer<CatalogChangeStatus>
+sealed class CatalogStatusScopeResolver(CatalogScopeTrace trace) : IRequestPermissionScopeResolver<CatalogChangeStatus>
 {
     public static RequestPermissionPolicy<CatalogChangeStatus> Permissions { get; } =
         new("status", request => request.Status,
@@ -575,11 +598,11 @@ sealed class CatalogCardTrace(RequestPermissionScope? scope, bool grantEdit)
     }
 }
 
-sealed class CatalogCardAuthorizer : IRequestPermissionAuthorizer<CatalogEditCard>
+sealed class CatalogCardScopeResolver : IRequestPermissionScopeResolver<CatalogEditCard>
 {
     readonly CatalogCardTrace _trace;
 
-    public CatalogCardAuthorizer(CatalogCardTrace trace)
+    public CatalogCardScopeResolver(CatalogCardTrace trace)
     {
         trace.AuthorizersCreated++;
         _trace = trace;

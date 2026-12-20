@@ -182,6 +182,12 @@ static Cntryl.Portia.RequestBusExtensions.SendAsync(this Cntryl.Portia.IRequestB
 *REMOVED*Cntryl.Portia.AuthorizationStage.ResourceAccess = 200 -> Cntryl.Portia.AuthorizationStage
 *REMOVED*Cntryl.Portia.AuthorizationStage.StepUp = 300 -> Cntryl.Portia.AuthorizationStage
 *REMOVED*Cntryl.Portia.AuthorizationStage.Permission = 150 -> Cntryl.Portia.AuthorizationStage
+*REMOVED*Cntryl.Portia.IRequestPermissionAuthorizer<TRequest>
+Cntryl.Portia.IRequestPermissionScopeResolver<TRequest>
+*REMOVED*Cntryl.Portia.IRequestPermissionAuthorizer<TRequest>.Permissions.get -> Cntryl.Portia.RequestPermissionPolicy<TRequest>!
+*REMOVED*Cntryl.Portia.IPortiaComponentRegistration.AddPermissionAuthorizer<TRequest, TAuthorizer>() -> void
+*REMOVED*Cntryl.Portia.IRequestPermissionAuthorizer<TRequest>.ResolveScopeAsync(Cntryl.Portia.IRequestContext<TRequest>! context, string? scopeKind, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.RequestPermissionScope>>
+Cntryl.Portia.IRequestPermissionScopeResolver<TRequest>.ResolveScopeAsync(Cntryl.Portia.IRequestContext<TRequest>! context, string? scopeKind, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.RequestPermissionScope>>
 Cntryl.Portia.RequestActorView.RequireIssuedIdentity(string! denialMessage) -> Cntryl.Portia.Result<Cntryl.Portia.ActorAttribution!>
 Cntryl.Portia.RequestError.ToValueTask<T>() -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<T>>
 Cntryl.Portia.Result<T>.WithoutValue() -> Cntryl.Portia.Result

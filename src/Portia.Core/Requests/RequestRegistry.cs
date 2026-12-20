@@ -109,7 +109,20 @@ public sealed class RequestRegistry
             _handlers[registration.RequestType] = registration;
         }
 
-        _authorizers = [.. authorizers.DistinctBy(registration => (registration.ScopeType, registration.AuthorizerType))];
+        var policies = new Dictionary<(Type ScopeType, Type AuthorizerType), RequestAuthorizerRegistration>();
+        var ordered = new List<RequestAuthorizerRegistration>();
+
+        foreach (var declaration in authorizers)
+        {
+            var key = (declaration.ScopeType, declaration.AuthorizerType);
+
+            if (policies.TryAdd(key, declaration))
+                ordered.Add(declaration);
+            else if (!policies[key].HasSameConfiguration(declaration))
+                throw ConflictingAuthorizationDeclaration(declaration);
+        }
+
+        _authorizers = [.. ordered];
         var extensions = behaviors.ToArray();
 
         foreach (var group in extensions.GroupBy(registration => (registration.ScopeType, registration.BehaviorType)))
@@ -190,6 +203,9 @@ public sealed class RequestRegistry
             : FrozenSet<Type>.Empty;
         UnprotectedRequestTypes = unprotected.Concat(MissingActorPolicyTypes).Concat(ConflictingActorPolicyTypes).ToFrozenSet();
     }
+
+    internal static InvalidOperationException ConflictingAuthorizationDeclaration(RequestAuthorizerRegistration declaration) => new(
+        $"'{declaration.AuthorizerType}' has conflicting authorization declarations for '{declaration.ScopeType}'.");
 
     internal static InvalidOperationException ConflictingAuthorizationRole(Type type) => new(
         $"'{type}' is registered as both a request authorizer and a request guard. Authorization and preflight run at different lifecycle phases; split it into two types.");

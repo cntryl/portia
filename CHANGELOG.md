@@ -59,6 +59,10 @@ alerts are as breaking to change as an API.
   when its pattern matches no registered producer for the events it handles.
   [Projector composition](docs/projectors-and-reactors.md)
 
+- Select scoped permission checks explicitly with `AddScopedPermissionPolicy<TRequest, TResolver>()`.
+  The scope resolver is infrastructure for the ordered application authorization policy.
+  [Scoped permissions](docs/http.md)
+
 - Register application authorizers in the order they must run. Configured actor policy and the
   declared permission still have fixed positions before application checks. The
   `portia.stage` tag on the authorization duration metric is now `application` for application authorizers.

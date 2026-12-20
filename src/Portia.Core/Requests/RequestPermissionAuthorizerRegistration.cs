@@ -7,26 +7,28 @@ namespace Cntryl.Portia;
 
 /// <summary>Resolves an application permission authorizer and shares its declarations with tooling.</summary>
 /// <typeparam name="TRequest">The request.</typeparam>
-/// <typeparam name="TAuthorizer">The application authorizer.</typeparam>
-public sealed class RequestPermissionAuthorizerRegistration<TRequest,
+/// <typeparam name="TResolver">The application scope resolver.</typeparam>
+sealed class RequestPermissionAuthorizerRegistration<TRequest,
     [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
-TAuthorizer> : RequestAuthorizerRegistration
+TResolver> : RequestAuthorizerRegistration
     where TRequest : IRequestBase
-    where TAuthorizer : class, IRequestPermissionAuthorizer<TRequest>
+    where TResolver : class, IRequestPermissionScopeResolver<TRequest>
 {
     readonly RequestPermissionPolicy<TRequest> _policy;
 
     /// <summary>Captures the static permission declaration for both dispatch and export.</summary>
-    public RequestPermissionAuthorizerRegistration()
-        : base(typeof(TRequest), typeof(TAuthorizer))
+    internal RequestPermissionAuthorizerRegistration(RequestPermissionPolicy<TRequest> policy)
+        : base(typeof(TRequest), typeof(TResolver))
     {
-        _policy = TAuthorizer.Permissions
-                  ?? throw new InvalidOperationException($"Authorizer '{typeof(TAuthorizer)}' must declare its permissions.");
+        _policy = policy ?? throw new ArgumentNullException(nameof(policy));
     }
 
-    internal override void Register(IServiceCollection services) => services.TryAddScoped<TAuthorizer>();
+    internal override void Register(IServiceCollection services) => services.TryAddScoped<TResolver>();
 
     internal override bool RequiresScopedPermissionEvaluator => true;
+
+    internal override bool HasSameConfiguration(RequestAuthorizerRegistration other) =>
+        other is RequestPermissionAuthorizerRegistration<TRequest, TResolver> scoped && ReferenceEquals(_policy, scoped._policy);
 
     internal override async ValueTask<Result> AuthorizeAsync(
         IServiceProvider services,
@@ -42,7 +44,7 @@ TAuthorizer> : RequestAuthorizerRegistration
             return RequestError.Validation($"Unsupported value for the '{_policy.Selector}' authorization selector.");
         }
 
-        var authorizer = services.GetRequiredService<TAuthorizer>();
+        var resolver = services.GetRequiredService<TResolver>();
         var typedContext = (IRequestContext<TRequest>)context;
         IScopedPermissionEvaluator? evaluator = null;
         var firstRecordCheck = permissions.Count;
@@ -72,7 +74,7 @@ TAuthorizer> : RequestAuthorizerRegistration
             {
                 ct.ThrowIfCancellationRequested();
                 var resolved = ValidateScope(
-                    await authorizer.ResolveScopeAsync(typedContext, scopeKind, ct).ConfigureAwait(false), scopeKind);
+                    await resolver.ResolveScopeAsync(typedContext, scopeKind, ct).ConfigureAwait(false), scopeKind);
 
                 if (!resolved.IsSuccess)
                     return resolved.Error;
@@ -99,7 +101,7 @@ TAuthorizer> : RequestAuthorizerRegistration
 
         // Every fixed gate has passed. Resolve the record once and validate all of its kind constraints before evaluating grants.
         ct.ThrowIfCancellationRequested();
-        var record = ValidateScope(await authorizer.ResolveScopeAsync(typedContext, null, ct).ConfigureAwait(false), null);
+        var record = ValidateScope(await resolver.ResolveScopeAsync(typedContext, null, ct).ConfigureAwait(false), null);
 
         if (!record.IsSuccess)
             return record.Error;
@@ -139,7 +141,7 @@ TAuthorizer> : RequestAuthorizerRegistration
         string? scopeKind
     )
     {
-        RequestResults.Validate(resolved, typeof(TAuthorizer), "permission scope resolver");
+        RequestResults.Validate(resolved, typeof(TResolver), "permission scope resolver");
 
         if (!resolved.IsSuccess)
             return resolved;
@@ -147,7 +149,7 @@ TAuthorizer> : RequestAuthorizerRegistration
         var scope = resolved.Value;
 
         if (string.IsNullOrWhiteSpace(scope.Kind) || string.IsNullOrWhiteSpace(scope.Id))
-            throw new InvalidOperationException($"Authorizer '{typeof(TAuthorizer)}' resolved a blank scope kind or identity.");
+            throw new InvalidOperationException($"Authorizer '{typeof(TResolver)}' resolved a blank scope kind or identity.");
 
         return scopeKind is null || scopeKind == scope.Kind ? resolved : ScopeKindForbidden();
     }

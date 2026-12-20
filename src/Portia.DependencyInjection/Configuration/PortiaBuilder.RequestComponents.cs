@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Cntryl.Portia;
 
@@ -15,6 +16,15 @@ public sealed partial class PortiaBuilder
     /// <returns>This builder, for chaining.</returns>
     public PortiaBuilder AddRequestAuthorizer<TAuthorizer>() where TAuthorizer : class =>
         AddRequestComponent<TAuthorizer>(RequestComponentRole.Authorizer);
+
+    /// <summary>Registers named permissions and a scope resolver in application registration order.</summary>
+    public PortiaBuilder AddScopedPermissionPolicy<TRequest,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TResolver>(
+        RequestPermissionPolicy<TRequest> permissions
+    )
+        where TRequest : IRequestBase
+        where TResolver : class, IRequestPermissionScopeResolver<TRequest> =>
+        AddRequestFeature(feature => feature.AddScopedPermissionPolicy<TRequest, TResolver>(permissions));
 
     /// <summary>Registers the declared pipeline behaviors at the given order. Lower orders execute outermost.</summary>
     /// <typeparam name="TBehavior">The component whose behavior role to activate.</typeparam>
@@ -108,7 +118,7 @@ public sealed partial class PortiaBuilder
         {
             var guards = registrations.Guards.Select(guard => guard.GuardType).ToHashSet();
             var authorizers = registrations.Authorizers.Select(authorizer => authorizer.AuthorizerType)
-                .Concat(_catalog.Authorizers.Select(key => key.AuthorizerType));
+                .Concat(_catalog.Authorizers.Keys.Select(key => key.AuthorizerType));
 
             if (authorizers.FirstOrDefault(guards.Contains) is { } conflict)
                 throw RequestRegistry.ConflictingAuthorizationRole(conflict);
@@ -139,6 +149,20 @@ public sealed partial class PortiaBuilder
                 ValidateHandler(handler, handlers);
                 handlers[handler.RequestType] = handler.HandlerType;
             }
+        }
+
+        var authorizers = registrations.Authorizers.Count > 1
+            ? new Dictionary<(Type, Type), RequestAuthorizerRegistration>() : null;
+
+        foreach (var authorizer in registrations.Authorizers)
+        {
+            var key = (authorizer.ScopeType, authorizer.AuthorizerType);
+
+            if (_catalog.Authorizers.TryGetValue(key, out var existing) && !existing.HasSameConfiguration(authorizer))
+                throw RequestRegistry.ConflictingAuthorizationDeclaration(authorizer);
+
+            if (authorizers is not null)
+                _ = AddAuthorizerDeclaration(authorizer, authorizers);
         }
 
         foreach (var behavior in registrations.Behaviors)

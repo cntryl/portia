@@ -62,8 +62,9 @@ composed there. If a step-up check depends on another authorizer, register the c
 under the same feature policy. The outer boundary remains fail-closed even when assemblies
 compose it independently. Portia checks the configured actor policy and declared permission before application authorizers.
 
-Applications can use the declared-permission shortcut to call the same policy with permission
-and scope. Move reusable permission, resource and step-up checks behind that abstraction.
+Applications can compose `AddScopedPermissionPolicy<TRequest, TResolver>(permissions)` in the
+same ordered application policy as resource and step-up checks. The resolver supplies the target
+scope and the application evaluator checks the named grant.
 Preserve the ability to resolve a permission outside the token and to add tenant and resource
 conditions. Missing configuration, indeterminate results, and denial each keep the handler
 closed. An infrastructure dependency failure may return retryable unavailability.

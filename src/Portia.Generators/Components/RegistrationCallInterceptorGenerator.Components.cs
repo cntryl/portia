@@ -112,7 +112,6 @@ public sealed partial class RegistrationCallInterceptorGenerator
             {
                 "IStreamRequestHandler`2" => "AddStreamHandler",
                 "IRequestAuthorizer`1" => "AddRequestAuthorizer",
-                "IRequestPermissionAuthorizer`1" => "AddPermissionAuthorizer",
                 "IRequestGuard`1" => "AddRequestGuard",
                 "IRequestPipelineBehavior`1" or "IRequestPipelineBehavior`2" => "AddRequestBehavior",
                 "IStreamRequestPipelineBehavior`2" => "AddStreamBehavior",

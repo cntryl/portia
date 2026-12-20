@@ -45,6 +45,15 @@ sealed class RequestComponentRegistration : IPortiaComponentRegistration, IReque
     IRequestFeatureRegistration IRequestFeatureRegistration.AddRequestAuthorizer<T>() =>
         Select<T>(RequestComponentRole.Authorizer);
 
+    IRequestFeatureRegistration IRequestFeatureRegistration.AddScopedPermissionPolicy<TRequest,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TResolver>(
+        RequestPermissionPolicy<TRequest> permissions
+    )
+    {
+        Authorizers.Add(new RequestPermissionAuthorizerRegistration<TRequest, TResolver>(permissions));
+        return this;
+    }
+
     IRequestFeatureRegistration IRequestFeatureRegistration.AddRequestPipelineBehavior<T>(int order) =>
         Select<T>(RequestComponentRole.Behavior, order: order);
 
@@ -80,9 +89,6 @@ sealed class RequestComponentRegistration : IPortiaComponentRegistration, IReque
 
     void IPortiaComponentRegistration.AddRequestAuthorizer<TRequest, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TAuthorizer>() =>
         Authorizers.Add(new RequestAuthorizerRegistration<TRequest, TAuthorizer>());
-
-    void IPortiaComponentRegistration.AddPermissionAuthorizer<TRequest, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TAuthorizer>() =>
-        Authorizers.Add(new RequestPermissionAuthorizerRegistration<TRequest, TAuthorizer>());
 
     void IPortiaComponentRegistration.AddRequestGuard<TRequest, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TGuard>() =>
         Guards.Add(new RequestGuardRegistration<TRequest, TGuard>());

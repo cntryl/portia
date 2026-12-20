@@ -143,14 +143,14 @@ standard Portia actor policy applies, a static permission or a dynamic permissio
 and whether an application authorizer applies. ASP.NET supplies the OpenAPI credential
 `security` requirements.
 
-Implement `IRequestPermissionAuthorizer<TRequest>` and register it with `AddRequestAuthorizer`
-to declare and enforce application permission checks. The authorizer's `ResolveScopeAsync`
-returns a `RequestPermissionScope` with the resolved kind and identity. A fixed check supplies
+Use `AddScopedPermissionPolicy<TRequest, TResolver>(permissions)` to select named checks in the
+same order as the other application authorization rules. Implement `IRequestPermissionScopeResolver<TRequest>`
+to resolve a `RequestPermissionScope` with the kind and identity for the current request. A fixed check supplies
 the kind, such as `system` or `account`, and Portia verifies that the returned kind matches it.
 Register the application's `IScopedPermissionEvaluator` to evaluate each declared permission
 against the request actor and the resolved scope. Portia requires every selected check to succeed
 before running the handler. The request catalog and OpenAPI publish the same declarations under
-`authorizerPermissions` without constructing the authorizer or reading a resource.
+`authorizerPermissions` without constructing the scope resolver or reading a resource.
 
 ```csharp
 public static RequestPermissionPolicy<ChangeStatus> Permissions { get; } =

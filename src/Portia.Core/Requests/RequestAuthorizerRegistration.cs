@@ -26,6 +26,7 @@ public abstract class RequestAuthorizerRegistration(
 
     internal virtual JsonObject? DescribePermissions() => null;
     internal virtual bool RequiresScopedPermissionEvaluator => false;
+    internal virtual bool HasSameConfiguration(RequestAuthorizerRegistration other) => GetType() == other.GetType();
 
     internal virtual string StageName => "application";
 
