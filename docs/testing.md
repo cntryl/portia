@@ -404,7 +404,8 @@ A projector writes through the application's repository. Derive a test repositor
 `InMemoryProjectionStore` and declare `InMemoryProjectionTable<TKey, TValue>` with the type's JSON
 metadata. Obtain its writer with `batch.Writer(table)` just as in the Fitz adapter. Staged values
 and committed snapshots are independent of mutable objects held by the test. The store commits the
-rows and checkpoint together, and the table enforces the configured bulk limit. Use the application's
+rows and checkpoint together, and the table enforces the configured bulk limit. As with Fitz, use
+the batch writer for reads on the writing store until the batch is disposed. Use the application's
 projector registration and assert the resulting read model.
 
 ```csharp

@@ -10,6 +10,7 @@ public class InMemoryProjectionStore : IProjectionStore
     readonly Dictionary<CheckpointIdentity, ProjectionCheckpoint> _checkpoints = [];
     readonly Lock _gate = new();
     readonly object _writeOwner = new();
+    int _openBatches;
 
     internal Lock BatchGate => _gate;
 
@@ -51,6 +52,12 @@ public class InMemoryProjectionStore : IProjectionStore
     {
         lock (_gate)
         {
+            if (_openBatches != 0)
+            {
+                throw new InvalidOperationException(
+                    "A projection batch is open on this store. Read through the projection write batch while it is open.");
+            }
+
             return new ProjectionSnapshot<TValue?>(read(), identity,
                 _checkpoints.GetValueOrDefault(identity, ProjectionCheckpoint.Start), null);
         }
@@ -71,7 +78,14 @@ public class InMemoryProjectionStore : IProjectionStore
     {
         ArgumentNullException.ThrowIfNull(context);
         ct.ThrowIfCancellationRequested();
-        return ValueTask.FromResult<IProjectionBatch>(new Batch(this, context, ct));
+
+        lock (_gate)
+        {
+            ct.ThrowIfCancellationRequested();
+            var batch = new Batch(this, context, ct);
+            _openBatches++;
+            return ValueTask.FromResult<IProjectionBatch>(batch);
+        }
     }
 
     sealed class Batch : IProjectionBatch
@@ -155,9 +169,13 @@ public class InMemoryProjectionStore : IProjectionStore
         {
             lock (_store._gate)
             {
+                if (_disposed)
+                    return ValueTask.CompletedTask;
+
                 _disposed = true;
                 Writes.Close();
                 Clear();
+                _store._openBatches--;
             }
 
             return ValueTask.CompletedTask;
