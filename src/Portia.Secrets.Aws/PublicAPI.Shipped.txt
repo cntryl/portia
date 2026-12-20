@@ -2,5 +2,8 @@
 Cntryl.Portia.Secrets.Aws.AwsSecretReader
 Cntryl.Portia.Secrets.Aws.AwsSecretReader.AwsSecretReader(Amazon.SecretsManager.IAmazonSecretsManager! client) -> void
 Cntryl.Portia.Secrets.Aws.AwsSecretReader.ReadCurrentAsync(string! secretId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Secrets.SecretValue!>
-Cntryl.Portia.Secrets.Aws.AwsSecretsManagerServiceCollectionExtensions
-static Cntryl.Portia.Secrets.Aws.AwsSecretsManagerServiceCollectionExtensions.AddAwsSecretsManager(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Amazon.SecretsManager.IAmazonSecretsManager! client) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+Cntryl.Portia.Secrets.Aws.AwsSecretsBuilder
+Cntryl.Portia.Secrets.Aws.AwsSecretsBuilder.AwsSecretsBuilder() -> void
+Cntryl.Portia.Secrets.Aws.AwsSecretsBuilder.UseClient(Amazon.SecretsManager.IAmazonSecretsManager! client) -> Cntryl.Portia.Secrets.Aws.AwsSecretsBuilder!
+Cntryl.Portia.Secrets.Aws.AwsSecretsServiceCollectionExtensions
+static Cntryl.Portia.Secrets.Aws.AwsSecretsServiceCollectionExtensions.AddAwsSecrets(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Cntryl.Portia.Secrets.Aws.AwsSecretsBuilder!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

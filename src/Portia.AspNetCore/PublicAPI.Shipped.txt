@@ -3,7 +3,6 @@ Cntryl.Portia.HttpPayloadTooLargeException
 Cntryl.Portia.HttpPayloadTooLargeException.HttpPayloadTooLargeException() -> void
 Cntryl.Portia.PortiaEndpointRouteBuilderExtensions
 Cntryl.Portia.PortiaHttpBinding
-Cntryl.Portia.PortiaHttpExtensions
 Cntryl.Portia.PortiaHttpOptions
 Cntryl.Portia.PortiaHttpOptions.MaxJsonBodyBytes.get -> long
 Cntryl.Portia.PortiaHttpOptions.MaxJsonBodyBytes.set -> void
@@ -72,21 +71,15 @@ static Cntryl.Portia.PortiaEndpointRouteBuilderExtensions.MapPortiaPost<TRequest
 static Cntryl.Portia.PortiaEndpointRouteBuilderExtensions.MapPortiaPost<TRequest>(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! app, string! pattern) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
 static Cntryl.Portia.PortiaEndpointRouteBuilderExtensions.MapPortiaPut<TRequest, TOut>(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! app, string! pattern) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
 static Cntryl.Portia.PortiaEndpointRouteBuilderExtensions.MapPortiaPut<TRequest>(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! app, string! pattern) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
-static Cntryl.Portia.PortiaEndpointRouteBuilderExtensions.WithPortiaRouteValues(this Microsoft.AspNetCore.Builder.IEndpointConventionBuilder! builder, System.Func<Microsoft.AspNetCore.Http.HttpContext!, Cntryl.Portia.RequestRouteValues!>! resolver) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
-static Cntryl.Portia.PortiaHttpExtensions.AddHttp(this Cntryl.Portia.PortiaBuilder! builder, System.Action<Cntryl.Portia.PortiaHttpOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
-static Cntryl.Portia.PortiaHttpExtensions.MapPortiaOpenApi(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! app) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!
 static Cntryl.Portia.PortiaHttpBinding.Accepted(Microsoft.AspNetCore.Http.HttpContext! context, Cntryl.Portia.Uuid requestId) -> Microsoft.AspNetCore.Http.IResult!
 static Cntryl.Portia.PortiaHttpBinding.CreateDispatchContext(Microsoft.AspNetCore.Http.HttpContext! context) -> Cntryl.Portia.RequestDispatchContext!
 static Cntryl.Portia.PortiaHttpBinding.GetJsonOptions(Microsoft.AspNetCore.Http.HttpContext! context) -> System.Text.Json.JsonSerializerOptions!
 static Cntryl.Portia.PortiaHttpBinding.PrefersRespondAsync(Microsoft.AspNetCore.Http.HttpContext! context) -> bool
 static Cntryl.Portia.PortiaHttpBinding.Problem(int statusCode, string! message) -> Microsoft.AspNetCore.Http.IResult!
-static Cntryl.Portia.PortiaHttpBinding.ReadBearerCredential(Microsoft.AspNetCore.Http.HttpContext! context) -> string?
-static Cntryl.Portia.PortiaHttpBinding.ReadPortableBearerCredential(Microsoft.AspNetCore.Http.HttpContext! context) -> string?
 static Cntryl.Portia.PortiaHttpBinding.ReadBody<T>(System.Text.Json.JsonElement body, System.Text.Json.JsonSerializerOptions! options, string! name, bool nullable, bool hasDefault, T defaultValue) -> T
 static Cntryl.Portia.PortiaHttpBinding.ReadBody<TRequest, TValue>(System.Text.Json.JsonElement body, System.Text.Json.JsonSerializerOptions! options, int memberIndex, string! memberName, string! fallbackName, bool nullable, bool hasDefault, TValue defaultValue) -> TValue
 static Cntryl.Portia.PortiaHttpBinding.ReadJsonBodyAsync(Microsoft.AspNetCore.Http.HttpContext! context, bool bodyRequired, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<System.Text.Json.JsonDocument!>
 static Cntryl.Portia.PortiaHttpBinding.ReadQuery(Microsoft.AspNetCore.Http.HttpContext! context, string! name) -> string?
-static Cntryl.Portia.PortiaHttpBinding.ResolveRouteValues(Microsoft.AspNetCore.Http.HttpContext! context) -> Cntryl.Portia.RequestRouteValues!
 static Cntryl.Portia.PortiaHttpBinding.Unexpected(Microsoft.AspNetCore.Http.HttpContext! context, System.Exception! exception) -> Microsoft.AspNetCore.Http.IResult!
 static Cntryl.Portia.PortiaOpenApiOperation.operator !=(Cntryl.Portia.PortiaOpenApiOperation? left, Cntryl.Portia.PortiaOpenApiOperation? right) -> bool
 static Cntryl.Portia.PortiaOpenApiOperation.operator ==(Cntryl.Portia.PortiaOpenApiOperation? left, Cntryl.Portia.PortiaOpenApiOperation? right) -> bool
@@ -220,7 +213,6 @@ Cntryl.Portia.PortiaPutBodyCasesBase.Add(System.Action<Microsoft.AspNetCore.Buil
 Cntryl.Portia.PortiaPutBodyCasesBase.Finally(System.Action<Microsoft.AspNetCore.Builder.EndpointBuilder!>! finallyConvention) -> void
 Cntryl.Portia.PortiaPutBodyCasesBase.ResolveSources<TRequest>(Cntryl.Portia.PortiaHttpMember![]! members, bool hasConditional) -> Cntryl.Portia.PortiaHttpMemberSources!
 Cntryl.Portia.PortiaPutBodyCasesBase.AddGeneratedCase<TRequest>(string! value, Cntryl.Portia.PortiaOpenApiParameter![]! parameters, Cntryl.Portia.PortiaHttpMemberSources! sources, bool resultIsNullable, System.Func<Microsoft.AspNetCore.Http.HttpContext!, Cntryl.Portia.IRequestBus!, System.Text.Json.JsonElement, System.Threading.CancellationToken, System.Threading.Tasks.Task<Microsoft.AspNetCore.Http.IResult!>!>! handle) -> void
-static Cntryl.Portia.PortiaHttpExtensions.WritePortiaOpenApiYamlAsync(this Microsoft.AspNetCore.Builder.WebApplication! app, string! path = "openapi.yml", System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 Cntryl.Portia.PortiaProbeEndpointExtensions
 static Cntryl.Portia.PortiaProbeEndpointExtensions.MapPortiaProbes(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! readinessPath = "/readyz") -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
 static Cntryl.Portia.PortiaHttpBinding.ApplyStartupAdmission(Microsoft.AspNetCore.Builder.IEndpointConventionBuilder! builder) -> void
@@ -228,3 +220,13 @@ Cntryl.Portia.PortiaHttpRequestCatalogExtensions
 Cntryl.Portia.PortiaOpenApiOptions.IncludeRequestAuthorization.get -> bool
 Cntryl.Portia.PortiaOpenApiOptions.IncludeRequestAuthorization.set -> void
 static Cntryl.Portia.PortiaHttpRequestCatalogExtensions.CreatePortiaRequestCatalog(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! app) -> System.Text.Json.Nodes.JsonObject!
+Cntryl.Portia.PortiaOpenApiOptions.AddDocument(string! name) -> Cntryl.Portia.PortiaOpenApiOptions!
+static Cntryl.Portia.HttpPortiaBuilderExtensions.WritePortiaOpenApiYamlAsync(this Microsoft.AspNetCore.Builder.WebApplication! app, string! documentName, string! path, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static Cntryl.Portia.PortiaHttpBinding.ReadPageQuery(Microsoft.AspNetCore.Http.HttpContext! context) -> Cntryl.Portia.PageRequest!
+Cntryl.Portia.HttpPortiaBuilderExtensions
+static Cntryl.Portia.HttpPortiaBuilderExtensions.AddHttp(this Cntryl.Portia.PortiaBuilder! builder, System.Action<Cntryl.Portia.PortiaHttpOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
+static Cntryl.Portia.HttpPortiaBuilderExtensions.MapPortiaOpenApi(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! app) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!
+static Cntryl.Portia.HttpPortiaBuilderExtensions.WritePortiaOpenApiYamlAsync(this Microsoft.AspNetCore.Builder.WebApplication! app, string! path = "openapi.yml", System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static Cntryl.Portia.PortiaHttpBinding.EnqueueAuthenticatedAsync<TRequest>(Cntryl.Portia.IRequestQueuePublisher! queue, TRequest request, Microsoft.AspNetCore.Http.HttpContext! httpContext, Cntryl.Portia.RequestDispatchContext! context, System.Func<Microsoft.AspNetCore.Http.HttpContext!, Cntryl.Portia.RequestRouteValues!>? resolveWildcardValues, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.PortiaEndpointConfiguration<TRequest>.QueueRouteResolver.get -> System.Func<Microsoft.AspNetCore.Http.HttpContext!, Cntryl.Portia.RequestRouteValues!>?
+Cntryl.Portia.PortiaEndpointConfiguration<TRequest>.QueueRouteValues(System.Func<Microsoft.AspNetCore.Http.HttpContext!, Cntryl.Portia.RequestRouteValues!>! resolver) -> Cntryl.Portia.PortiaEndpointConfiguration<TRequest>!

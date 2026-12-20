@@ -5,18 +5,13 @@ Cntryl.Portia.PortiaApplicationServiceCollectionExtensions
 Cntryl.Portia.PortiaBuilder
 Cntryl.Portia.PortiaBuilder.AddEvent<TEvent>() -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddGeneratedAuthorizer(Cntryl.Portia.RequestAuthorizerRegistration! registration) -> Cntryl.Portia.PortiaBuilder!
-Cntryl.Portia.PortiaBuilder.AddGeneratedBehavior(Cntryl.Portia.RequestPipelineBehaviorRegistration! registration) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddGeneratedEvent<TEvent>(int version, string! name) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddGeneratedGuard(Cntryl.Portia.RequestGuardRegistration! registration) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddGeneratedHandler(Cntryl.Portia.RequestHandlerRegistration! registration) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddGeneratedRequest(Cntryl.Portia.RequestTransportRegistration! registration) -> Cntryl.Portia.PortiaBuilder!
-Cntryl.Portia.PortiaBuilder.AddProjector<TProjector>(string! name, Cntryl.Portia.WorkloadScope scope, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
-Cntryl.Portia.PortiaBuilder.AddReactor<TReactor>(string! name, Cntryl.Portia.WorkloadScope scope, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
-Cntryl.Portia.PortiaBuilder.AddRequestAuthorizer<TAuthorizer>(Cntryl.Portia.AuthorizationStage stage = Cntryl.Portia.AuthorizationStage.ResourceAccess) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddRequestGuard<TGuard>() -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddRequestHandler<THandler>() -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddRequestPipelineBehavior<TBehavior>(int order = 0) -> Cntryl.Portia.PortiaBuilder!
-Cntryl.Portia.PortiaBuilder.AddRequestSchedule<TRequest>(TRequest request, Cntryl.Portia.RequestScheduleSpec! spec, Cntryl.Portia.RequestRouteValues! routeValues, System.Security.Claims.ClaimsPrincipal! actor) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddWorkers() -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.ConfigureJson(System.Action<System.Text.Json.JsonSerializerOptions!>! configure) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.RequireAuthorization(System.Action<Cntryl.Portia.PortiaAuthorizationOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
@@ -24,8 +19,6 @@ Cntryl.Portia.PortiaBuilder.ConfigureWorker(string! name, System.Action<Microsof
 Cntryl.Portia.PortiaBuilder.RegisterDynamicRequest<TRequest>() -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.RequireRequestActors() -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.Services.get -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-Cntryl.Portia.PortiaEventServiceCollectionExtensions
-Cntryl.Portia.PortiaHostingServiceCollectionExtensions
 Cntryl.Portia.WorkloadFailureException
 Cntryl.Portia.WorkloadFailureException.Attempts.get -> int
 Cntryl.Portia.WorkloadFailureException.Identity.get -> Cntryl.Portia.WorkloadIdentity!
@@ -57,10 +50,6 @@ override Cntryl.Portia.WorkloadRegistration.Equals(object? obj) -> bool
 override Cntryl.Portia.WorkloadRegistration.GetHashCode() -> int
 override Cntryl.Portia.WorkloadRegistration.ToString() -> string!
 static Cntryl.Portia.PortiaApplicationServiceCollectionExtensions.AddPortia(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Cntryl.Portia.PortiaBuilder!
-static Cntryl.Portia.PortiaEventServiceCollectionExtensions.AddPortiaEvent<TEvent>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, int version, string! name) -> void
-static Cntryl.Portia.PortiaHostingServiceCollectionExtensions.AddPortiaMultiTenantRunner<TWorkload>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static Cntryl.Portia.PortiaHostingServiceCollectionExtensions.AddPortiaQueueRunner(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static Cntryl.Portia.PortiaHostingServiceCollectionExtensions.AddPortiaRequestNotificationRunner(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Cntryl.Portia.WorkloadRegistration.operator !=(Cntryl.Portia.WorkloadRegistration? left, Cntryl.Portia.WorkloadRegistration? right) -> bool
 static Cntryl.Portia.WorkloadRegistration.operator ==(Cntryl.Portia.WorkloadRegistration? left, Cntryl.Portia.WorkloadRegistration? right) -> bool
 Cntryl.Portia.PortiaAuthorizationOptions
@@ -97,7 +86,6 @@ Cntryl.Portia.PortiaRetryOptions.MaxDelay.init -> void
 Cntryl.Portia.PortiaRetryOptions.PortiaRetryOptions() -> void
 static Cntryl.Portia.PortiaRetry.RunAsync(System.IServiceProvider! services, System.Func<System.IServiceProvider!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! work, Cntryl.Portia.PortiaRetryOptions? options = null, System.TimeProvider? timeProvider = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
 static Cntryl.Portia.PortiaRetry.RunAsync<T>(System.IServiceProvider! services, System.Func<System.IServiceProvider!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<T>>>! work, Cntryl.Portia.PortiaRetryOptions? options = null, System.TimeProvider? timeProvider = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<T>>
-Cntryl.Portia.PortiaBuilder.AddBootstrap<THandler>(string! name, Cntryl.Portia.WorkloadScope scope = Cntryl.Portia.WorkloadScope.Global) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.IStartupDependency
 Cntryl.Portia.IStartupDependency.CheckAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.StartupDependencyStatus>
 Cntryl.Portia.PortiaBuilder.RemoveRequiredDependency(string! name) -> Cntryl.Portia.PortiaBuilder!
@@ -123,9 +111,6 @@ Cntryl.Portia.LocalReadCacheOptions.PendingLimit.get -> int
 Cntryl.Portia.LocalReadCacheOptions.SizeLimit.get -> int
 Cntryl.Portia.PortiaBuilder.AddLocalReadCache<TKey, TValue>(string! name, Cntryl.Portia.LocalReadCacheOptions! options, System.Func<System.IServiceProvider!, TKey, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<TValue?>>! load) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddReactor<TReactor>(string! name, Cntryl.Portia.EventStreamPattern! source, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
-Cntryl.Portia.PortiaBuilder.AddProjectionStore<TPort, TStore>(string! name) -> Cntryl.Portia.PortiaBuilder!
-Cntryl.Portia.PortiaBuilder.AddProjectionStore<TPort, TStore>(string! name, object! storeKey) -> Cntryl.Portia.PortiaBuilder!
-Cntryl.Portia.PortiaBuilder.AddProjector<TProjector>(string! name, Cntryl.Portia.EventStreamPattern! source, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.AddGeneratedComponentEvents(System.Action<Cntryl.Portia.IPortiaComponentRegistration!>! events) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.WorkloadOptions.Dependencies.get -> System.Collections.Generic.ICollection<string!>!
 Cntryl.Portia.IWorkerHostPressureSampler
@@ -147,3 +132,31 @@ Cntryl.Portia.PortiaBuilder.AddBootstrap<THandler>(string! name) -> Cntryl.Porti
 Cntryl.Portia.PortiaBuilder.AddBootstrap<THandler>(string! name, Cntryl.Portia.WorkloadScope scope) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaWorkerOptions.StallThreshold.get -> System.TimeSpan
 Cntryl.Portia.PortiaWorkerOptions.StallThreshold.set -> void
+Cntryl.Portia.PortiaWorkerDrain
+Cntryl.Portia.PortiaWorkerDrain.Dispose() -> void
+Cntryl.Portia.PortiaWorkerDrain.DrainAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+Cntryl.Portia.PortiaBuilder.AddProjector<TProjector, TWritePort>(Cntryl.Portia.ProjectorIdentity! identity, System.Action<Cntryl.Portia.WorkloadOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.WorkerDependencyCapacity
+Cntryl.Portia.WorkerDependencyCapacity.Dependency.get -> string!
+Cntryl.Portia.WorkerDependencyCapacity.DuringHandling.get -> bool
+Cntryl.Portia.WorkerDependencyCapacity.IsCapacityFailure.get -> System.Func<System.Exception!, bool>?
+Cntryl.Portia.WorkerDependencyCapacity.MaximumConcurrency.get -> int?
+Cntryl.Portia.WorkerDependencyCapacity.WorkerDependencyCapacity(string! dependency, int? maximumConcurrency = null, System.Func<System.Exception!, bool>? isCapacityFailure = null, bool duringHandling = false) -> void
+Cntryl.Portia.LocalReadCacheCapacityException
+Cntryl.Portia.LocalReadCacheCapacityException.CacheName.get -> string!
+Cntryl.Portia.PortiaBuilder.AddProjectionStore<TStore>(System.Func<System.IServiceProvider!, TStore!>! factory, params System.Type![]! ports) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.HasPort<TPort>() -> bool
+Cntryl.Portia.PortiaBuilder.RequireDependency<TCheck>(string! name, System.Func<System.IServiceProvider!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! initialize) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.ExposeProjectionStore<TStore>(params System.Type![]! ports) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.AddEventStreamSource<TEvent>(Cntryl.Portia.EventStreamPattern! source) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.IRequestFeatureRegistration
+Cntryl.Portia.IRequestFeatureRegistration.AddRequestAuthorizer<TAuthorizer>() -> Cntryl.Portia.IRequestFeatureRegistration!
+Cntryl.Portia.IRequestFeatureRegistration.AddRequestGuard<TGuard>() -> Cntryl.Portia.IRequestFeatureRegistration!
+Cntryl.Portia.IRequestFeatureRegistration.AddRequestHandler<THandler>() -> Cntryl.Portia.IRequestFeatureRegistration!
+Cntryl.Portia.IRequestFeatureRegistration.AddRequestPipelineBehavior<TBehavior>(int order = 0) -> Cntryl.Portia.IRequestFeatureRegistration!
+Cntryl.Portia.PortiaBuilder.AddRequestFeature(System.Action<Cntryl.Portia.IRequestFeatureRegistration!>! configure) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.AddRequestActorPolicy<TRequest>(Cntryl.Portia.RequestActorPolicy policy) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.AddRequestAuthorizer<TAuthorizer>() -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.IRequestFeatureRegistration.AddScopedPermissionPolicy<TRequest, TResolver>(Cntryl.Portia.RequestPermissionPolicy<TRequest>! permissions) -> Cntryl.Portia.IRequestFeatureRegistration!
+Cntryl.Portia.PortiaBuilder.AddScopedPermissionPolicy<TRequest, TResolver>(Cntryl.Portia.RequestPermissionPolicy<TRequest>! permissions) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.AddRequestSchedule<TRequest>(TRequest request, Cntryl.Portia.RequestScheduleOptions! options) -> Cntryl.Portia.PortiaBuilder!

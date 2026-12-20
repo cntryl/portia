@@ -17,14 +17,6 @@ Cntryl.Portia.Aggregate.On<TEvent>(System.Action<TEvent!>! handler) -> void
 Cntryl.Portia.Aggregate.RaiseEvent(Cntryl.Portia.DomainEvent! ev) -> void
 Cntryl.Portia.Aggregate.Stream.get -> Cntryl.Portia.EventStreamAddress!
 Cntryl.Portia.Aggregate.Version.get -> ulong
-Cntryl.Portia.AuthorizationStage
-Cntryl.Portia.AuthorizationStage.Principal = 100 -> Cntryl.Portia.AuthorizationStage
-Cntryl.Portia.AuthorizationStage.ResourceAccess = 200 -> Cntryl.Portia.AuthorizationStage
-Cntryl.Portia.AuthorizationStage.StepUp = 300 -> Cntryl.Portia.AuthorizationStage
-Cntryl.Portia.BatchProjector
-Cntryl.Portia.BatchProjector.BatchProjector(Cntryl.Portia.IProjectionStore! store, Cntryl.Portia.EventStreamPattern! pattern, string? name = null) -> void
-Cntryl.Portia.BatchReactor
-Cntryl.Portia.BatchReactor.BatchReactor(Cntryl.Portia.IProjectionCheckpointStore! checkpoints, Cntryl.Portia.EventStreamPattern! pattern, string? name = null) -> void
 Cntryl.Portia.CheckpointIdentity
 Cntryl.Portia.CheckpointIdentity.<Clone>$() -> Cntryl.Portia.CheckpointIdentity!
 Cntryl.Portia.CheckpointIdentity.CheckpointIdentity(string! componentName, Cntryl.Portia.EventStreamPattern! pattern, string? rebuildId = null) -> void
@@ -139,10 +131,8 @@ Cntryl.Portia.IAggregateReader
 Cntryl.Portia.IAggregateReader.HydrateAsync<TAggregate>(TAggregate! aggregate, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<TAggregate!>
 Cntryl.Portia.IAggregateWriter
 Cntryl.Portia.IAggregateWriter.SaveAsync<TAggregate>(TAggregate! aggregate, Cntryl.Portia.IExecutionContext! context, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.IAuthenticatedRequest
 Cntryl.Portia.IBatchProjectorHandler<TEvent>
 Cntryl.Portia.IBatchReactorHandler<TEvent>
-Cntryl.Portia.ICallable
 Cntryl.Portia.IDomainEventMetadataFactory
 Cntryl.Portia.IDomainEventMetadataFactory.Create(Cntryl.Portia.Uuid aggregateId, ulong aggregateVersion) -> Cntryl.Portia.DomainEventMetadata!
 Cntryl.Portia.IDomainEventNotifier
@@ -159,15 +149,11 @@ Cntryl.Portia.IDomainEventWriter
 Cntryl.Portia.IDomainEventWriter.AppendAsync(Cntryl.Portia.EventStreamAddress! stream, ulong expectedStreamPosition, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.DomainEvent!>! events, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.IEventStore
 Cntryl.Portia.IExecutionContext
-Cntryl.Portia.IExecutionContext.Actor.get -> System.Security.Claims.ClaimsPrincipal!
 Cntryl.Portia.IExecutionContext.CauseId.get -> Cntryl.Portia.Uuid
 Cntryl.Portia.IExecutionContext.CorrelationId.get -> Cntryl.Portia.Uuid
 Cntryl.Portia.IExecutionContext.ExecutionId.get -> Cntryl.Portia.Uuid
 Cntryl.Portia.IExecutionContext.StartedAt.get -> System.DateTimeOffset
 Cntryl.Portia.INoticeRequestSender
-Cntryl.Portia.INoticeRequestSender.PublishAsync<TRequest>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.RequestMetadata! metadata, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.INoticeRequestSender.PublishAsync<TRequest>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.INotifiable
 Cntryl.Portia.IPermissionEvaluator
 Cntryl.Portia.IPermissionEvaluator.EvaluateAsync(System.Security.Claims.ClaimsPrincipal! actor, string! permission, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
 Cntryl.Portia.IProjectionBatch
@@ -178,12 +164,7 @@ Cntryl.Portia.IProjectionCheckpointStore.SaveAsync(Cntryl.Portia.CheckpointIdent
 Cntryl.Portia.IProjectionStore
 Cntryl.Portia.IProjectionStore.BeginAsync(Cntryl.Portia.ProjectionBatchContext! context, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.IProjectionBatch!>
 Cntryl.Portia.IProjectionStore.LoadCheckpointAsync(Cntryl.Portia.CheckpointIdentity! identity, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ProjectionCheckpoint>
-Cntryl.Portia.IProjectorContext
-Cntryl.Portia.IProjectorContext.Identity.get -> Cntryl.Portia.CheckpointIdentity!
-Cntryl.Portia.IProjectorContext.IsRebuild.get -> bool
 Cntryl.Portia.IProjectorHandler<TEvent>
-Cntryl.Portia.IPublicRequest
-Cntryl.Portia.IQueuable
 Cntryl.Portia.IQueuedRequest
 Cntryl.Portia.IQueuedRequest.AbandonAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.IQueuedRequest.ActorToken.get -> string?
@@ -204,12 +185,7 @@ Cntryl.Portia.IReactorContext<TEvent>
 Cntryl.Portia.IReactorContext<TEvent>.Trigger.get -> TEvent!
 Cntryl.Portia.IReactorHandler<TEvent>
 Cntryl.Portia.IReactorPrincipalProvider
-Cntryl.Portia.IReactorPrincipalProvider.GetPrincipal(Cntryl.Portia.Reactor! reactor) -> System.Security.Claims.ClaimsPrincipal!
 Cntryl.Portia.IRemoteRequestSender
-Cntryl.Portia.IRemoteRequestSender.SendAsync<TRequest, TOut>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.RequestMetadata! metadata, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<TOut>>
-Cntryl.Portia.IRemoteRequestSender.SendAsync<TRequest, TOut>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<TOut>>
-Cntryl.Portia.IRemoteRequestSender.SendAsync<TRequest>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.RequestMetadata! metadata, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
-Cntryl.Portia.IRemoteRequestSender.SendAsync<TRequest>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
 Cntryl.Portia.IRequest
 Cntryl.Portia.IRequest<TOut>
 Cntryl.Portia.IRequestActorValidator
@@ -254,27 +230,20 @@ Cntryl.Portia.IRequestPipelineBehavior<TRequest>.HandleAsync(Cntryl.Portia.IRequ
 Cntryl.Portia.IRequestQueueConsumer
 Cntryl.Portia.IRequestQueueConsumer.ReadAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<Cntryl.Portia.IQueuedRequest!>!
 Cntryl.Portia.IRequestQueuePublisher
-Cntryl.Portia.IRequestQueuePublisher.EnqueueAsync<TRequest>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.RequestMetadata! metadata, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.IRequestQueuePublisher.EnqueueAsync<TRequest>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.IRequestRpcRegistrar
 Cntryl.Portia.IRequestRpcRegistrar.RegisterAsync<TRequest, TOut>(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.IAsyncDisposable!>
 Cntryl.Portia.IRequestRpcRegistrar.RegisterAsync<TRequest>(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.IAsyncDisposable!>
 Cntryl.Portia.IRequestScheduler
 Cntryl.Portia.IRequestScheduler.CancelAsync(string! scheduleId, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.IRequestScheduler.EnsureAsync<TRequest>(TRequest request, Cntryl.Portia.RequestScheduleSpec! spec, Cntryl.Portia.RequestRouteValues! routeValues, System.Security.Claims.ClaimsPrincipal! actor, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string!>
-Cntryl.Portia.IRequestScheduler.ScheduleAsync<TRequest>(TRequest request, Cntryl.Portia.RequestScheduleSpec! spec, Cntryl.Portia.RequestRouteValues! routeValues, System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.RequestMetadata! metadata, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string!>
-Cntryl.Portia.IRequestScheduler.ScheduleAsync<TRequest>(TRequest request, Cntryl.Portia.RequestScheduleSpec! spec, Cntryl.Portia.RequestRouteValues! routeValues, System.Security.Claims.ClaimsPrincipal! actor, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string!>
 Cntryl.Portia.IRequestSerializer
 Cntryl.Portia.IRequestSerializer.Serialize(Cntryl.Portia.IRequestBase! request, string? actorToken, Cntryl.Portia.RequestMetadata! metadata, Cntryl.Portia.RequestTraceContext? traceContext) -> System.ReadOnlyMemory<byte>
 Cntryl.Portia.IResumableTenantDirectory
 Cntryl.Portia.IResumableTenantDirectory.OpenCursorAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ITenantDirectoryCursor!>
-Cntryl.Portia.ISchedulable
 Cntryl.Portia.IStreamRequest<TOut>
 Cntryl.Portia.IStreamRequestHandler<TRequest, TOut>
 Cntryl.Portia.IStreamRequestHandler<TRequest, TOut>.HandleAsync(Cntryl.Portia.IRequestContext<TRequest>! context, System.Threading.CancellationToken ct) -> System.Collections.Generic.IAsyncEnumerable<TOut>!
 Cntryl.Portia.IStreamRequestPipelineBehavior<TRequest, TOut>
 Cntryl.Portia.IStreamRequestPipelineBehavior<TRequest, TOut>.HandleAsync(Cntryl.Portia.IRequestContext<TRequest>! context, Cntryl.Portia.StreamRequestPipelineNext<TOut>! continuation, System.Threading.CancellationToken ct) -> System.Collections.Generic.IAsyncEnumerable<TOut>!
-Cntryl.Portia.ISystemRequest
 Cntryl.Portia.ITenantDirectory
 Cntryl.Portia.ITenantDirectory.GetActiveTenantsAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<Cntryl.Portia.TenantId>!
 Cntryl.Portia.ITenantDirectory.WatchAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<Cntryl.Portia.TenantLifecycleChange>!
@@ -320,10 +289,6 @@ Cntryl.Portia.ProjectionCheckpoint.ProjectionCheckpoint() -> void
 Cntryl.Portia.ProjectionCheckpoint.ProjectionCheckpoint(Cntryl.Portia.EventCursor Cursor) -> void
 Cntryl.Portia.ProjectionConcurrencyException
 Cntryl.Portia.ProjectionConcurrencyException.ProjectionConcurrencyException(string! message, System.Exception? innerException = null) -> void
-Cntryl.Portia.Projector
-Cntryl.Portia.Projector.Name.get -> string!
-Cntryl.Portia.Projector.Pattern.get -> Cntryl.Portia.EventStreamPattern!
-Cntryl.Portia.Projector.Projector(Cntryl.Portia.IProjectionStore! store, Cntryl.Portia.EventStreamPattern! pattern, string? name = null) -> void
 Cntryl.Portia.QueueInvocation
 Cntryl.Portia.QueueInvocation.Attempt.get -> uint
 Cntryl.Portia.QueueInvocation.Attempt.init -> void
@@ -362,19 +327,13 @@ Cntryl.Portia.QueuedRequestTerminalReason.InvalidTransport = 3 -> Cntryl.Portia.
 Cntryl.Portia.QueuedRequestTerminalReason.PermanentFailure = 1 -> Cntryl.Portia.QueuedRequestTerminalReason
 Cntryl.Portia.QueuedRequestTerminalReason.RetryLimitReached = 0 -> Cntryl.Portia.QueuedRequestTerminalReason
 Cntryl.Portia.ReactionExecutionContext
-Cntryl.Portia.ReactionExecutionContext.Actor.get -> System.Security.Claims.ClaimsPrincipal!
 Cntryl.Portia.ReactionExecutionContext.CauseId.get -> Cntryl.Portia.Uuid
 Cntryl.Portia.ReactionExecutionContext.CorrelationId.get -> Cntryl.Portia.Uuid
 Cntryl.Portia.ReactionExecutionContext.ExecutionId.get -> Cntryl.Portia.Uuid
 Cntryl.Portia.ReactionExecutionContext.ReactionExecutionContext(Cntryl.Portia.DomainEventRecord! source, System.Security.Claims.ClaimsPrincipal! actor, System.TimeProvider? timeProvider = null) -> void
 Cntryl.Portia.ReactionExecutionContext.Source.get -> Cntryl.Portia.DomainEventRecord!
 Cntryl.Portia.ReactionExecutionContext.StartedAt.get -> System.DateTimeOffset
-Cntryl.Portia.Reactor
-Cntryl.Portia.Reactor.Name.get -> string!
-Cntryl.Portia.Reactor.Pattern.get -> Cntryl.Portia.EventStreamPattern!
-Cntryl.Portia.Reactor.Reactor(Cntryl.Portia.IProjectionCheckpointStore! checkpoints, Cntryl.Portia.EventStreamPattern! pattern, string? name = null) -> void
 Cntryl.Portia.ReactorContext<TEvent>
-Cntryl.Portia.ReactorContext<TEvent>.Actor.get -> System.Security.Claims.ClaimsPrincipal!
 Cntryl.Portia.ReactorContext<TEvent>.CauseId.get -> Cntryl.Portia.Uuid
 Cntryl.Portia.ReactorContext<TEvent>.CorrelationId.get -> Cntryl.Portia.Uuid
 Cntryl.Portia.ReactorContext<TEvent>.ExecutionId.get -> Cntryl.Portia.Uuid
@@ -418,7 +377,6 @@ Cntryl.Portia.RequestDeliveryOutcome.Lost = 3 -> Cntryl.Portia.RequestDeliveryOu
 Cntryl.Portia.RequestDeliveryOutcome.Terminal = 2 -> Cntryl.Portia.RequestDeliveryOutcome
 Cntryl.Portia.RequestDispatch
 Cntryl.Portia.RequestDispatchContext
-Cntryl.Portia.RequestDispatchContext.Actor.get -> System.Security.Claims.ClaimsPrincipal!
 Cntryl.Portia.RequestDispatchContext.CausationId.get -> Cntryl.Portia.Uuid?
 Cntryl.Portia.RequestDispatchContext.CauseId.get -> Cntryl.Portia.Uuid
 Cntryl.Portia.RequestDispatchContext.CorrelationId.get -> Cntryl.Portia.Uuid
@@ -594,7 +552,6 @@ Cntryl.Portia.ScheduleInvocation.Route.init -> void
 Cntryl.Portia.ScheduleInvocation.ScheduleInvocation(string! Route) -> void
 Cntryl.Portia.StreamRequestPipelineNext<TOut>
 Cntryl.Portia.SystemReactorPrincipalProvider
-Cntryl.Portia.SystemReactorPrincipalProvider.GetPrincipal(Cntryl.Portia.Reactor! reactor) -> System.Security.Claims.ClaimsPrincipal!
 Cntryl.Portia.SystemReactorPrincipalProvider.SystemReactorPrincipalProvider() -> void
 Cntryl.Portia.TenantId
 Cntryl.Portia.TenantId.Deconstruct(out string! Value) -> void
@@ -806,8 +763,6 @@ static Cntryl.Portia.RequestActor.IsSystem(System.Security.Claims.ClaimsPrincipa
 static Cntryl.Portia.RequestActor.System.get -> System.Security.Claims.ClaimsPrincipal!
 static Cntryl.Portia.RequestBusExtensions.SendAsync<TOut>(this Cntryl.Portia.IRequestBus! bus, Cntryl.Portia.IRequest<TOut>! request, Cntryl.Portia.IExecutionContext! parent, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<TOut>>
 static Cntryl.Portia.RequestBusExtensions.SendAsync<TOut>(this Cntryl.Portia.IRequestBus! bus, Cntryl.Portia.IRequest<TOut>! request, System.Security.Claims.ClaimsPrincipal! actor, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<TOut>>
-static Cntryl.Portia.RequestBusExtensions.SendAsync(this Cntryl.Portia.IRequestBus! bus, Cntryl.Portia.IUnaryRequest! request, Cntryl.Portia.IExecutionContext! parent, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
-static Cntryl.Portia.RequestBusExtensions.SendAsync(this Cntryl.Portia.IRequestBus! bus, Cntryl.Portia.IUnaryRequest! request, System.Security.Claims.ClaimsPrincipal! actor, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
 static Cntryl.Portia.RequestBusExtensions.StreamAsync<TOut>(this Cntryl.Portia.IRequestBus! bus, Cntryl.Portia.IStreamRequest<TOut>! request, Cntryl.Portia.IExecutionContext! parent, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<TOut>!
 static Cntryl.Portia.RequestBusExtensions.StreamAsync<TOut>(this Cntryl.Portia.IRequestBus! bus, Cntryl.Portia.IStreamRequest<TOut>! request, System.Security.Claims.ClaimsPrincipal! actor, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<TOut>!
 static Cntryl.Portia.RequestDelivery.For(Cntryl.Portia.IRequestBase! request, string? name, Cntryl.Portia.RequestInvocation! invocation, Cntryl.Portia.RequestMetadata! metadata, string? actorToken = null, Cntryl.Portia.RequestTraceContext? traceContext = null, System.TimeProvider? timeProvider = null) -> Cntryl.Portia.RequestDelivery!
@@ -832,13 +787,6 @@ static Cntryl.Portia.RequestRouteValues.operator !=(Cntryl.Portia.RequestRouteVa
 static Cntryl.Portia.RequestRouteValues.operator ==(Cntryl.Portia.RequestRouteValues? left, Cntryl.Portia.RequestRouteValues? right) -> bool
 static Cntryl.Portia.RequestScheduleSpec.operator !=(Cntryl.Portia.RequestScheduleSpec? left, Cntryl.Portia.RequestScheduleSpec? right) -> bool
 static Cntryl.Portia.RequestScheduleSpec.operator ==(Cntryl.Portia.RequestScheduleSpec? left, Cntryl.Portia.RequestScheduleSpec? right) -> bool
-static Cntryl.Portia.RequestSenderContextExtensions.EnqueueAsync<TRequest>(this Cntryl.Portia.IRequestQueuePublisher! sender, TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.IExecutionContext! parent, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-static Cntryl.Portia.RequestSenderContextExtensions.PublishAsync<TRequest>(this Cntryl.Portia.INoticeRequestSender! sender, TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.IExecutionContext! parent, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-static Cntryl.Portia.RequestSenderContextExtensions.ScheduleAsync<TRequest>(this Cntryl.Portia.IRequestScheduler! sender, TRequest request, Cntryl.Portia.RequestScheduleSpec! spec, Cntryl.Portia.RequestRouteValues! routeValues, System.Security.Claims.ClaimsPrincipal! actor, Cntryl.Portia.IExecutionContext! parent, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string!>
-static Cntryl.Portia.RequestSenderContextExtensions.SendAsync<TRequest, TOut>(this Cntryl.Portia.IRemoteRequestSender! sender, TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.IExecutionContext! parent, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<TOut>>
-static Cntryl.Portia.RequestSenderContextExtensions.SendAsync<TRequest>(this Cntryl.Portia.IRemoteRequestSender! sender, TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.IExecutionContext! parent, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
-static Cntryl.Portia.RequestSenderContextExtensions.SendWithOutcomeAsync<TRequest, TOut>(this Cntryl.Portia.IRemoteRequestSender! sender, TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.IExecutionContext! parent, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RemoteRequestOutcome<TOut>!>
-static Cntryl.Portia.RequestSenderContextExtensions.SendWithOutcomeAsync<TRequest>(this Cntryl.Portia.IRemoteRequestSender! sender, TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.IExecutionContext! parent, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RemoteRequestOutcome!>
 static Cntryl.Portia.RequestTraceContext.operator !=(Cntryl.Portia.RequestTraceContext? left, Cntryl.Portia.RequestTraceContext? right) -> bool
 static Cntryl.Portia.RequestTraceContext.operator ==(Cntryl.Portia.RequestTraceContext? left, Cntryl.Portia.RequestTraceContext? right) -> bool
 static Cntryl.Portia.RequestTransportId.Callable.get -> Cntryl.Portia.RequestTransportId
@@ -929,10 +877,6 @@ override Cntryl.Portia.UuidJsonConverter.ReadAsPropertyName(ref System.Text.Json
 override Cntryl.Portia.UuidJsonConverter.WriteAsPropertyName(System.Text.Json.Utf8JsonWriter! writer, Cntryl.Portia.Uuid value, System.Text.Json.JsonSerializerOptions! options) -> void
 Cntryl.Portia.PortiaServiceKeys
 const Cntryl.Portia.PortiaServiceKeys.Json = "Cntryl.Portia.Json" -> string!
-Cntryl.Portia.IRemoteRequestSender.SendWithOutcomeAsync<TRequest, TOut>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.RequestMetadata! metadata, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RemoteRequestOutcome<TOut>!>
-Cntryl.Portia.IRemoteRequestSender.SendWithOutcomeAsync<TRequest, TOut>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RemoteRequestOutcome<TOut>!>
-Cntryl.Portia.IRemoteRequestSender.SendWithOutcomeAsync<TRequest>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.RequestMetadata! metadata, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RemoteRequestOutcome!>
-Cntryl.Portia.IRemoteRequestSender.SendWithOutcomeAsync<TRequest>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RemoteRequestOutcome!>
 Cntryl.Portia.RemoteRequestOutcome
 Cntryl.Portia.RemoteRequestOutcome.CancellationForwarded
 Cntryl.Portia.RemoteRequestOutcome.CancellationForwarded.CancellationForwarded() -> void
@@ -1028,26 +972,16 @@ Cntryl.Portia.ITenantRequest.Tenant.get -> Cntryl.Portia.TenantId
 Cntryl.Portia.IProjectorContext<TEvent>
 Cntryl.Portia.IProjectorContext<TEvent>.Trigger.get -> TEvent!
 Cntryl.Portia.IProjectorContext<TEvent>.Source.get -> Cntryl.Portia.DomainEventRecord!
-Cntryl.Portia.IProjectorContext<TEvent>.Batch.get -> Cntryl.Portia.IProjectorContext!
 Cntryl.Portia.ProjectorContext<TEvent>
-Cntryl.Portia.ProjectorContext<TEvent>.ProjectorContext(TEvent! ev, Cntryl.Portia.DomainEventRecord! source, Cntryl.Portia.IProjectorContext! batch) -> void
 Cntryl.Portia.ProjectorContext<TEvent>.Trigger.get -> TEvent!
 Cntryl.Portia.ProjectorContext<TEvent>.Source.get -> Cntryl.Portia.DomainEventRecord!
-Cntryl.Portia.ProjectorContext<TEvent>.Batch.get -> Cntryl.Portia.IProjectorContext!
 Cntryl.Portia.ProjectorContext<TEvent>.Identity.get -> Cntryl.Portia.CheckpointIdentity!
 Cntryl.Portia.ProjectorContext<TEvent>.IsRebuild.get -> bool
 Cntryl.Portia.IProjectorHandler<TEvent>.HandleAsync(Cntryl.Portia.IProjectorContext<TEvent!>! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
 Cntryl.Portia.IBatchProjectorHandler<TEvent>.HandleAsync(System.Collections.Generic.IReadOnlyList<Cntryl.Portia.IProjectorContext<TEvent!>!>! contexts, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
-virtual Cntryl.Portia.Projector.ProjectEventAsync(Cntryl.Portia.DomainEventRecord! record, Cntryl.Portia.IProjectorContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
 Cntryl.Portia.IBatchReactorHandler<TEvent>.HandleAsync(System.Collections.Generic.IReadOnlyList<Cntryl.Portia.IReactorContext<TEvent!>!>! contexts, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
 Cntryl.Portia.IReactorHandler<TEvent>.HandleAsync(Cntryl.Portia.IReactorContext<TEvent!>! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
-virtual Cntryl.Portia.Projector.ProjectBatchAsync(System.Collections.Generic.IReadOnlyList<Cntryl.Portia.DomainEventRecord!>! records, Cntryl.Portia.IProjectorContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
-virtual Cntryl.Portia.Reactor.ReactBatchAsync(System.Collections.Generic.IReadOnlyList<Cntryl.Portia.IReactorContext!>! contexts, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
-virtual Cntryl.Portia.Reactor.ReactToEventAsync(Cntryl.Portia.DomainEventRecord! record, Cntryl.Portia.IExecutionContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
 Cntryl.Portia.ProcessingObservation
-Cntryl.Portia.ProcessorTopologyAttribute
-Cntryl.Portia.ProcessorTopologyAttribute.Subscriptions.get -> System.Collections.Generic.IReadOnlyList<string!>!
-Cntryl.Portia.ProcessorTopologyAttribute.ProcessorTopologyAttribute(params string![]! subscriptions) -> void
 static Cntryl.Portia.ProcessingObservation.InvokeAsync<TEvent>(string! handlerName, Cntryl.Portia.IProjectorHandler<TEvent!>! handler, Cntryl.Portia.IProjectorContext<TEvent!>! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
 static Cntryl.Portia.ProcessingObservation.InvokeAsync<TEvent>(string! handlerName, Cntryl.Portia.IReactorHandler<TEvent!>! handler, Cntryl.Portia.IReactorContext<TEvent!>! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
 static Cntryl.Portia.ProcessingObservation.InvokeAsync<TEvent>(string! handlerName, Cntryl.Portia.IBatchProjectorHandler<TEvent!>! handler, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.IProjectorContext<TEvent!>!>! contexts, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
@@ -1068,13 +1002,8 @@ Cntryl.Portia.RequestQueueOptions.Equals(Cntryl.Portia.RequestQueueOptions? othe
 Cntryl.Portia.RequestQueueOptions.<Clone>$() -> Cntryl.Portia.RequestQueueOptions!
 Cntryl.Portia.RequestQueueOptions.Deconstruct(out System.TimeSpan? Delay, out uint? TtlHours) -> void
 Cntryl.Portia.RequestQueueOptions.Delay.init -> void
-Cntryl.Portia.IRequestQueuePublisher.EnqueueWithOptionsAsync<TRequest>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.RequestQueueOptions! options, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.IRequestQueuePublisher.EnqueueWithOptionsAsync<TRequest>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.RequestMetadata! metadata, Cntryl.Portia.RequestQueueOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.RequestQueueOptions.RequestQueueOptions(System.TimeSpan? Delay = null, uint? TtlHours = null) -> void
-static Cntryl.Portia.RequestSenderContextExtensions.EnqueueWithOptionsAsync<TRequest>(this Cntryl.Portia.IRequestQueuePublisher! sender, TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.IExecutionContext! parent, Cntryl.Portia.RequestQueueOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-static Cntryl.Portia.RequestSenderContextExtensions.EnqueueWithOptionsAsync<TRequest>(this Cntryl.Portia.IRequestQueuePublisher! sender, TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.RequestQueueOptions! options) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.DomainEventTypeCatalog.AddPortiaGeneratedDomainEvents() -> Cntryl.Portia.DomainEventTypeCatalog!
-Cntryl.Portia.AuthorizationStage.Permission = 150 -> Cntryl.Portia.AuthorizationStage
 Cntryl.Portia.PortiaContractMemberMetadata
 Cntryl.Portia.PortiaContractMemberMetadata.BindingDefaultValue.get -> object?
 Cntryl.Portia.PortiaContractMemberMetadata.BindingDefaultValue.init -> void
@@ -1159,7 +1088,6 @@ Cntryl.Portia.PortiaCreateOutcomeKind.Repeated = 2 -> Cntryl.Portia.PortiaCreate
 Cntryl.Portia.PortiaCreateOutcomeKind.Replaced = 3 -> Cntryl.Portia.PortiaCreateOutcomeKind
 static Cntryl.Portia.PortiaCreateOutcome.Replaced() -> Cntryl.Portia.PortiaCreateOutcome!
 static Cntryl.Portia.PortiaCreateOutcome<T>.Replaced(T value) -> Cntryl.Portia.PortiaCreateOutcome<T>!
-Cntryl.Portia.IUnaryRequest
 Cntryl.Portia.DecimalString
 Cntryl.Portia.DecimalString.DecimalString(decimal Value) -> void
 Cntryl.Portia.DecimalString.Value.get -> decimal
@@ -1171,11 +1099,8 @@ Cntryl.Portia.DecimalStringJsonConverter.DecimalStringJsonConverter() -> void
 override Cntryl.Portia.DecimalStringJsonConverter.Read(ref System.Text.Json.Utf8JsonReader reader, System.Type! typeToConvert, System.Text.Json.JsonSerializerOptions! options) -> Cntryl.Portia.DecimalString
 override Cntryl.Portia.DecimalStringJsonConverter.Write(System.Text.Json.Utf8JsonWriter! writer, Cntryl.Portia.DecimalString value, System.Text.Json.JsonSerializerOptions! options) -> void
 Cntryl.Portia.DecimalStringRangeAttribute
-Cntryl.Portia.DecimalStringRangeAttribute.DecimalStringRangeAttribute(string! minimum, string! maximum) -> void
-Cntryl.Portia.DecimalStringRangeAttribute.Maximum.get -> string!
 Cntryl.Portia.DecimalStringRangeAttribute.MaximumIsExclusive.get -> bool
 Cntryl.Portia.DecimalStringRangeAttribute.MaximumIsExclusive.init -> void
-Cntryl.Portia.DecimalStringRangeAttribute.Minimum.get -> string!
 Cntryl.Portia.DecimalStringRangeAttribute.MinimumIsExclusive.get -> bool
 Cntryl.Portia.DecimalStringRangeAttribute.MinimumIsExclusive.init -> void
 override Cntryl.Portia.DecimalStringRangeAttribute.IsValid(object? value) -> bool
@@ -1258,7 +1183,6 @@ Cntryl.Portia.AllowGetSideEffectsAttribute.AllowGetSideEffectsAttribute() -> voi
 Cntryl.Portia.IReadOnlyRequest
 Cntryl.Portia.IDomainEventCursorComparer
 Cntryl.Portia.IDomainEventCursorComparer.Compare(Cntryl.Portia.EventStreamPattern! pattern, Cntryl.Portia.EventCursor left, Cntryl.Portia.EventCursor right) -> int
-static Cntryl.Portia.ProjectorDispatch<T>.Register(System.Func<T!, Cntryl.Portia.IProjectionStore!, string!, Cntryl.Portia.EventStreamPattern!, Cntryl.Portia.Projector!>! factory, params string![]! subscriptions) -> void
 Cntryl.Portia.IProjectionCommitEvidence
 Cntryl.Portia.IProjectionCommitEvidence.CommitOutcome.get -> Cntryl.Portia.ProjectionCommitOutcome
 Cntryl.Portia.ProjectionCommitOutcome
@@ -1286,7 +1210,6 @@ static Cntryl.Portia.DomainEventPosition.operator ==(Cntryl.Portia.DomainEventPo
 Cntryl.Portia.IDomainEventReader.ReadRecordAsync(Cntryl.Portia.EventStreamAddress! stream, ulong offset, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.DomainEventRecord?>
 Cntryl.Portia.IProjectionSourceStore
 Cntryl.Portia.IProjectionSourceStore.ReadCheckpointSourceAsync(Cntryl.Portia.ProjectionBatchContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.DomainEventPosition?>
-Cntryl.Portia.IProjectionSourceStore.StageCheckpointSourceAsync(Cntryl.Portia.DomainEventPosition! source, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.IBootstrapHandler
 Cntryl.Portia.IBootstrapHandler.HandleAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
 Cntryl.Portia.ProjectionFreshness
@@ -1325,8 +1248,6 @@ static Cntryl.Portia.ProjectionFreshness.operator !=(Cntryl.Portia.ProjectionFre
 static Cntryl.Portia.ProjectionFreshness.operator ==(Cntryl.Portia.ProjectionFreshness? left, Cntryl.Portia.ProjectionFreshness? right) -> bool
 static Cntryl.Portia.ProjectionObservation<TModel>.operator !=(Cntryl.Portia.ProjectionObservation<TModel>? left, Cntryl.Portia.ProjectionObservation<TModel>? right) -> bool
 static Cntryl.Portia.ProjectionObservation<TModel>.operator ==(Cntryl.Portia.ProjectionObservation<TModel>? left, Cntryl.Portia.ProjectionObservation<TModel>? right) -> bool
-Cntryl.Portia.IRequestPermissionAuthorizer<TRequest>
-Cntryl.Portia.IRequestPermissionAuthorizer<TRequest>.Permissions.get -> Cntryl.Portia.RequestPermissionPolicy<TRequest>!
 Cntryl.Portia.RequestPermissionCheck
 Cntryl.Portia.RequestPermissionCheck.<Clone>$() -> Cntryl.Portia.RequestPermissionCheck!
 Cntryl.Portia.RequestPermissionCheck.Equals(Cntryl.Portia.RequestPermissionCheck? other) -> bool
@@ -1349,7 +1270,6 @@ Cntryl.Portia.IReactorContext.CreateEffectId(string! effectName) -> Cntryl.Porti
 Cntryl.Portia.ReactionExecutionContext.CreateEffectId(string! effectName) -> Cntryl.Portia.Uuid
 Cntryl.Portia.ReactorContext<TEvent>.CreateEffectId(string! effectName) -> Cntryl.Portia.Uuid
 Cntryl.Portia.ReactorDispatch<T>
-static Cntryl.Portia.ReactorDispatch<T>.Register(System.Func<T!, Cntryl.Portia.IProjectionCheckpointStore!, string!, Cntryl.Portia.EventStreamPattern!, Cntryl.Portia.Reactor!>! factory, params string![]! subscriptions) -> void
 Cntryl.Portia.ProjectionFreshness.Diagnostic.get -> Cntryl.Portia.ProjectionFreshnessDiagnostic
 Cntryl.Portia.ProjectionFreshness.Diagnostic.init -> void
 Cntryl.Portia.ProjectionFreshnessDiagnostic
@@ -1378,17 +1298,12 @@ static Cntryl.Portia.ProjectionSnapshot<TModel>.operator !=(Cntryl.Portia.Projec
 static Cntryl.Portia.ProjectionSnapshot<TModel>.operator ==(Cntryl.Portia.ProjectionSnapshot<TModel>? left, Cntryl.Portia.ProjectionSnapshot<TModel>? right) -> bool
 Cntryl.Portia.GeneratedRequestComponent<T>
 Cntryl.Portia.IPortiaComponentRegistration
-Cntryl.Portia.IPortiaComponentRegistration.AddAuthorizer<TRequest, TAuthorizer>() -> void
 Cntryl.Portia.IPortiaComponentRegistration.AddEvent<TEvent>(int version, string! name) -> void
-Cntryl.Portia.IPortiaComponentRegistration.AddGuard<TRequest, TGuard>() -> void
-Cntryl.Portia.IPortiaComponentRegistration.AddPermissionAuthorizer<TRequest, TAuthorizer>() -> void
 Cntryl.Portia.IPortiaComponentRegistration.AddRequest(Cntryl.Portia.RequestTransportRegistration! registration) -> void
 Cntryl.Portia.IPortiaComponentRegistration.AddRequestHandler<TRequest, THandler, TResult>(System.Func<TRequest, string!>? permission, string? staticPermission) -> void
 Cntryl.Portia.IPortiaComponentRegistration.AddRequestHandler<TRequest, THandler>(System.Func<TRequest, string!>? permission, string? staticPermission) -> void
 Cntryl.Portia.IPortiaComponentRegistration.AddStreamHandler<TRequest, THandler, TResult>(System.Func<TRequest, string!>? permission, string? staticPermission) -> void
-static Cntryl.Portia.GeneratedRequestComponent<T>.Register(System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? handler, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? authorizer, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? guard, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? events) -> void
 Cntryl.Portia.CheckpointIdentity.BindTenant(Cntryl.Portia.TenantId tenant) -> Cntryl.Portia.CheckpointIdentity!
-Cntryl.Portia.IRequestPermissionAuthorizer<TRequest>.ResolveScopeAsync(Cntryl.Portia.IRequestContext<TRequest>! context, string? scopeKind, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.RequestPermissionScope>>
 Cntryl.Portia.IScopedPermissionEvaluator.EvaluateAsync(System.Security.Claims.ClaimsPrincipal! actor, string! permission, Cntryl.Portia.RequestPermissionScope scope, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
 Cntryl.Portia.RequestPermissionCheck.AllowedScopeKinds.get -> System.Collections.Generic.IReadOnlyList<string!>!
 Cntryl.Portia.RequestPermissionCheck.Scope.get -> string?
@@ -1446,3 +1361,214 @@ override Cntryl.Portia.ScheduledRequestQueueDelivery.GetHashCode() -> int
 override Cntryl.Portia.ScheduledRequestQueueDelivery.ToString() -> string!
 static Cntryl.Portia.ScheduledRequestQueueDelivery.operator !=(Cntryl.Portia.ScheduledRequestQueueDelivery? left, Cntryl.Portia.ScheduledRequestQueueDelivery? right) -> bool
 static Cntryl.Portia.ScheduledRequestQueueDelivery.operator ==(Cntryl.Portia.ScheduledRequestQueueDelivery? left, Cntryl.Portia.ScheduledRequestQueueDelivery? right) -> bool
+Cntryl.Portia.IRequestQueuePublisher.EnqueueAsync<TRequest>(TRequest request, Cntryl.Portia.RequestQueueOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+static Cntryl.Portia.RequestSenderContextExtensions.EnqueueChildAsync<TRequest>(this Cntryl.Portia.IRequestQueuePublisher! sender, TRequest request, Cntryl.Portia.IExecutionContext! parent, Cntryl.Portia.RequestQueueOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.RequestQueueOptions.ActorToken.get -> string?
+Cntryl.Portia.RequestQueueOptions.ActorToken.init -> void
+Cntryl.Portia.RequestQueueOptions.Metadata.get -> Cntryl.Portia.RequestMetadata?
+Cntryl.Portia.RequestQueueOptions.Metadata.init -> void
+Cntryl.Portia.RequestQueueOptions.RouteValues.get -> Cntryl.Portia.RequestRouteValues!
+Cntryl.Portia.RequestQueueOptions.RouteValues.init -> void
+Cntryl.Portia.MultiTenantRunnerOptions.MaximumConcurrentStarts.get -> int
+Cntryl.Portia.MultiTenantRunnerOptions.MaximumConcurrentStarts.set -> void
+Cntryl.Portia.DecimalStringRangeAttribute.DecimalStringRangeAttribute(string? minimum = null, string? maximum = null) -> void
+Cntryl.Portia.DecimalStringRangeAttribute.Maximum.get -> string?
+Cntryl.Portia.DecimalStringRangeAttribute.Minimum.get -> string?
+Cntryl.Portia.IPortiaComponentRegistration.AddRequestAuthorizer<TRequest, TAuthorizer>() -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddRequestGuard<TRequest, TGuard>() -> void
+Cntryl.Portia.IReactorPrincipalProvider.GetPrincipal(string! reactorName) -> System.Security.Claims.ClaimsPrincipal!
+Cntryl.Portia.SystemReactorPrincipalProvider.GetPrincipal(string! reactorName) -> System.Security.Claims.ClaimsPrincipal!
+static Cntryl.Portia.ReactorDispatch<T>.Register(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.IReactorContext!>!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, bool batch, params string![]! subscriptions) -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddRequestBehavior<TRequest, TBehavior>() -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddRequestBehavior<TRequest, TBehavior, TResult>() -> void
+Cntryl.Portia.IPortiaComponentRegistration.AddStreamBehavior<TRequest, TBehavior, TResult>() -> void
+static Cntryl.Portia.GeneratedRequestComponent<T>.Register(System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? handler, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? authorizer, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? guard, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? behavior, System.Action<Cntryl.Portia.IPortiaComponentRegistration!>? events) -> void
+Cntryl.Portia.Page<T>
+Cntryl.Portia.Page<T>.<Clone>$() -> Cntryl.Portia.Page<T>!
+Cntryl.Portia.Page<T>.Deconstruct(out System.Collections.Immutable.ImmutableArray<T> Items, out string? NextCursor, out long? Total) -> void
+Cntryl.Portia.Page<T>.Equals(Cntryl.Portia.Page<T>? other) -> bool
+Cntryl.Portia.Page<T>.Items.get -> System.Collections.Immutable.ImmutableArray<T>
+Cntryl.Portia.Page<T>.Items.init -> void
+Cntryl.Portia.Page<T>.NextCursor.get -> string?
+Cntryl.Portia.Page<T>.NextCursor.init -> void
+Cntryl.Portia.Page<T>.Page(System.Collections.Immutable.ImmutableArray<T> Items, string? NextCursor = null, long? Total = null) -> void
+Cntryl.Portia.Page<T>.Total.get -> long?
+Cntryl.Portia.Page<T>.Total.init -> void
+Cntryl.Portia.PageRequest
+Cntryl.Portia.PageRequest.<Clone>$() -> Cntryl.Portia.PageRequest!
+Cntryl.Portia.PageRequest.Cursor.get -> string?
+Cntryl.Portia.PageRequest.Cursor.init -> void
+Cntryl.Portia.PageRequest.Deconstruct(out string? Cursor, out int Limit, out bool IncludeTotal) -> void
+Cntryl.Portia.PageRequest.Equals(Cntryl.Portia.PageRequest? other) -> bool
+Cntryl.Portia.PageRequest.IncludeTotal.get -> bool
+Cntryl.Portia.PageRequest.IncludeTotal.init -> void
+Cntryl.Portia.PageRequest.Limit.get -> int
+Cntryl.Portia.PageRequest.Limit.init -> void
+Cntryl.Portia.PageRequest.PageRequest(string? Cursor = null, int Limit = 50, bool IncludeTotal = false) -> void
+Cntryl.Portia.SnapshotPaging
+const Cntryl.Portia.PageRequest.DefaultLimit = 50 -> int
+const Cntryl.Portia.PageRequest.MaximumCursorLength = 65536 -> int
+const Cntryl.Portia.PageRequest.MaximumLimit = 200 -> int
+override Cntryl.Portia.Page<T>.Equals(object? obj) -> bool
+override Cntryl.Portia.Page<T>.GetHashCode() -> int
+override Cntryl.Portia.Page<T>.ToString() -> string!
+override Cntryl.Portia.PageRequest.Equals(object? obj) -> bool
+override Cntryl.Portia.PageRequest.GetHashCode() -> int
+override Cntryl.Portia.PageRequest.ToString() -> string!
+static Cntryl.Portia.Page<T>.operator !=(Cntryl.Portia.Page<T>? left, Cntryl.Portia.Page<T>? right) -> bool
+static Cntryl.Portia.Page<T>.operator ==(Cntryl.Portia.Page<T>? left, Cntryl.Portia.Page<T>? right) -> bool
+static Cntryl.Portia.PageRequest.operator !=(Cntryl.Portia.PageRequest? left, Cntryl.Portia.PageRequest? right) -> bool
+static Cntryl.Portia.PageRequest.operator ==(Cntryl.Portia.PageRequest? left, Cntryl.Portia.PageRequest? right) -> bool
+static Cntryl.Portia.SnapshotPaging.ReadPage<T>(string! snapshotId, System.Collections.Generic.IReadOnlyList<T>! items, Cntryl.Portia.PageRequest! request) -> Cntryl.Portia.Result<Cntryl.Portia.Page<T>!>
+Cntryl.Portia.IProjectorContext<TEvent>.Batch.get -> Cntryl.Portia.ProjectionWriteBatch!
+Cntryl.Portia.ProjectorContext<TEvent>.ProjectorContext(TEvent! ev, Cntryl.Portia.DomainEventRecord! source, Cntryl.Portia.ProjectionWriteBatch! batch) -> void
+Cntryl.Portia.ProjectorContext<TEvent>.Batch.get -> Cntryl.Portia.ProjectionWriteBatch!
+static Cntryl.Portia.ProjectorDispatch<T>.Register(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.DomainEventRecord!>!, Cntryl.Portia.ProjectionWriteBatch!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, params (System.Type! EventType, string! Description)[]! subscriptions) -> void
+Cntryl.Portia.IProjectionBatch.Writes.get -> Cntryl.Portia.ProjectionWriteBatch?
+Cntryl.Portia.IProjectorContext<TEvent>.Identity.get -> Cntryl.Portia.CheckpointIdentity!
+Cntryl.Portia.IProjectorContext<TEvent>.IsRebuild.get -> bool
+Cntryl.Portia.ProjectionWriteBatch
+Cntryl.Portia.ProjectionWriteBatch.ProjectionWriteBatch(Cntryl.Portia.CheckpointIdentity! identity, object! owner, object! state, System.Threading.CancellationToken cancellation = default(System.Threading.CancellationToken)) -> void
+Cntryl.Portia.ProjectionWriteBatch.Identity.get -> Cntryl.Portia.CheckpointIdentity!
+Cntryl.Portia.ProjectionWriteBatch.IsRebuild.get -> bool
+Cntryl.Portia.ProjectionWriteBatch.GetState<TState>(object! owner) -> TState!
+Cntryl.Portia.ProjectionWriteBatch.Close(object! owner) -> void
+Cntryl.Portia.IProjectionSourceStore.StageCheckpointSourceAsync(Cntryl.Portia.ProjectionWriteBatch! batch, Cntryl.Portia.DomainEventPosition! source, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.IProjectionTable<TKey, TValue>
+Cntryl.Portia.IProjectionTable<TKey, TValue>.Bind(Cntryl.Portia.ProjectionWriteBatch! batch) -> Cntryl.Portia.IProjectionTableWriter<TKey, TValue!>!
+Cntryl.Portia.IProjectionTable<TKey, TValue>.ReadSnapshotAsync(Cntryl.Portia.CheckpointIdentity! identity, TKey key, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.ProjectionSnapshot<TValue?>!>>
+Cntryl.Portia.IProjectionTableWriter<TKey, TValue>
+Cntryl.Portia.IProjectionTableWriter<TKey, TValue>.GetAsync(TKey key, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<TValue?>
+Cntryl.Portia.IProjectionTableWriter<TKey, TValue>.GetManyAsync(System.Collections.Generic.IReadOnlyCollection<TKey>! keys, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyDictionary<TKey, TValue!>!>
+Cntryl.Portia.IProjectionTableWriter<TKey, TValue>.PutAsync(TKey key, TValue! value, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.IProjectionTableWriter<TKey, TValue>.PutManyAsync(System.Collections.Generic.IReadOnlyCollection<System.Collections.Generic.KeyValuePair<TKey, TValue!>>! values, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.ProjectionWriteBatch.Writer<TKey, TValue>(Cntryl.Portia.IProjectionTable<TKey, TValue!>! table) -> Cntryl.Portia.IProjectionTableWriter<TKey, TValue!>!
+Cntryl.Portia.IExecutionContext.Actor.get -> Cntryl.Portia.RequestActorView!
+Cntryl.Portia.ReactionExecutionContext.Actor.get -> Cntryl.Portia.RequestActorView!
+Cntryl.Portia.ReactorContext<TEvent>.Actor.get -> Cntryl.Portia.RequestActorView!
+Cntryl.Portia.RequestDispatchContext.Actor.get -> Cntryl.Portia.RequestActorView!
+Cntryl.Portia.RequestActorClaim
+Cntryl.Portia.RequestActorClaim.Issuer.get -> string!
+Cntryl.Portia.RequestActorClaim.OriginalIssuer.get -> string!
+Cntryl.Portia.RequestActorClaim.Properties.get -> System.Collections.Immutable.ImmutableDictionary<string!, string!>!
+Cntryl.Portia.RequestActorClaim.Type.get -> string!
+Cntryl.Portia.RequestActorClaim.Value.get -> string!
+Cntryl.Portia.RequestActorClaim.ValueType.get -> string!
+Cntryl.Portia.RequestActorIdentity
+Cntryl.Portia.RequestActorIdentity.AuthenticationType.get -> string?
+Cntryl.Portia.RequestActorIdentity.Claims.get -> System.Collections.Immutable.ImmutableArray<Cntryl.Portia.RequestActorClaim!>
+Cntryl.Portia.RequestActorIdentity.IsAuthenticated.get -> bool
+Cntryl.Portia.RequestActorIdentity.Label.get -> string?
+Cntryl.Portia.RequestActorIdentity.Name.get -> string?
+Cntryl.Portia.RequestActorIdentity.NameClaimType.get -> string!
+Cntryl.Portia.RequestActorIdentity.RoleClaimType.get -> string!
+Cntryl.Portia.RequestActorView
+Cntryl.Portia.RequestActorView.Claims.get -> System.Collections.Immutable.ImmutableArray<Cntryl.Portia.RequestActorClaim!>
+Cntryl.Portia.RequestActorView.FindFirst(string! type) -> Cntryl.Portia.RequestActorClaim?
+Cntryl.Portia.RequestActorView.HasClaim(string! type, string! value) -> bool
+Cntryl.Portia.RequestActorView.Identities.get -> System.Collections.Immutable.ImmutableArray<Cntryl.Portia.RequestActorIdentity!>
+Cntryl.Portia.RequestActorView.Identity.get -> Cntryl.Portia.RequestActorIdentity?
+Cntryl.Portia.RequestActorView.IsInRole(string! role) -> bool
+Cntryl.Portia.RequestActorView.RequestActorView(System.Security.Claims.ClaimsPrincipal! principal) -> void
+Cntryl.Portia.RequestActorView.ToClaimsPrincipal() -> System.Security.Claims.ClaimsPrincipal!
+Cntryl.Portia.RequestActorPolicy
+Cntryl.Portia.RequestActorPolicy.Authenticated = 2 -> Cntryl.Portia.RequestActorPolicy
+Cntryl.Portia.RequestActorPolicy.Public = 1 -> Cntryl.Portia.RequestActorPolicy
+Cntryl.Portia.RequestActorPolicy.System = 3 -> Cntryl.Portia.RequestActorPolicy
+static Cntryl.Portia.RequestActor.IsSystem(Cntryl.Portia.RequestActorView! actor) -> bool
+static Cntryl.Portia.ActorAttribution.TryFromAuthenticatedActor(Cntryl.Portia.RequestActorView! actor, out Cntryl.Portia.ActorAttribution? attribution) -> bool
+Cntryl.Portia.ProjectorIdentity
+Cntryl.Portia.ProjectorIdentity.<Clone>$() -> Cntryl.Portia.ProjectorIdentity!
+Cntryl.Portia.ProjectorIdentity.BindTenant(Cntryl.Portia.TenantId tenant) -> Cntryl.Portia.ProjectorIdentity!
+Cntryl.Portia.ProjectorIdentity.Checkpoint.get -> Cntryl.Portia.CheckpointIdentity!
+Cntryl.Portia.ProjectorIdentity.Equals(Cntryl.Portia.ProjectorIdentity? other) -> bool
+Cntryl.Portia.ProjectorIdentity.ForGeneration(string? generation) -> Cntryl.Portia.ProjectorIdentity!
+Cntryl.Portia.ProjectorIdentity.Name.get -> string!
+Cntryl.Portia.ProjectorIdentity.ProjectorIdentity(Cntryl.Portia.CheckpointIdentity! checkpoint) -> void
+Cntryl.Portia.ProjectorIdentity.ProjectorIdentity(string! name, Cntryl.Portia.EventStreamPattern! source, string? generation = null) -> void
+override Cntryl.Portia.ProjectorIdentity.Equals(object? obj) -> bool
+override Cntryl.Portia.ProjectorIdentity.GetHashCode() -> int
+override Cntryl.Portia.ProjectorIdentity.ToString() -> string!
+static Cntryl.Portia.ProjectorIdentity.operator !=(Cntryl.Portia.ProjectorIdentity? left, Cntryl.Portia.ProjectorIdentity? right) -> bool
+static Cntryl.Portia.ProjectorIdentity.operator ==(Cntryl.Portia.ProjectorIdentity? left, Cntryl.Portia.ProjectorIdentity? right) -> bool
+Cntryl.Portia.ITenantDirectory.GetParticipationAsync(Cntryl.Portia.TenantId tenant, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.TenantParticipation>
+Cntryl.Portia.TenantParticipation
+Cntryl.Portia.TenantParticipation.Active = 2 -> Cntryl.Portia.TenantParticipation
+Cntryl.Portia.TenantParticipation.Inactive = 1 -> Cntryl.Portia.TenantParticipation
+Cntryl.Portia.TenantParticipation.Unknown = 0 -> Cntryl.Portia.TenantParticipation
+static Cntryl.Portia.RequestBusExtensions.SendAsync(this Cntryl.Portia.IRequestBus! bus, Cntryl.Portia.IRequest! request, Cntryl.Portia.IExecutionContext! parent, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
+static Cntryl.Portia.RequestBusExtensions.SendAsync(this Cntryl.Portia.IRequestBus! bus, Cntryl.Portia.IRequest! request, System.Security.Claims.ClaimsPrincipal! actor, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
+Cntryl.Portia.IRequestPermissionScopeResolver<TRequest>
+Cntryl.Portia.IRequestPermissionScopeResolver<TRequest>.ResolveScopeAsync(Cntryl.Portia.IRequestContext<TRequest>! context, string? scopeKind, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.RequestPermissionScope>>
+Cntryl.Portia.RequestActorView.RequireIssuedIdentity(string! denialMessage) -> Cntryl.Portia.Result<Cntryl.Portia.ActorAttribution!>
+Cntryl.Portia.RequestError.ToValueTask<T>() -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<T>>
+Cntryl.Portia.Result<T>.WithoutValue() -> Cntryl.Portia.Result
+Cntryl.Portia.CheckpointIdentity.Version.get -> long?
+Cntryl.Portia.IProjectionRebuildSource
+Cntryl.Portia.IProjectionRebuildSource.CaptureRebuildTargetAsync(Cntryl.Portia.EventStreamPattern! pattern, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.EventCursor>
+Cntryl.Portia.IProjectionRebuildSource.ReadRebuildTargetAsync(Cntryl.Portia.EventStreamPattern! pattern, Cntryl.Portia.EventCursor target, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.DomainEventPosition?>
+Cntryl.Portia.IVersionedProjectionStore
+Cntryl.Portia.IVersionedProjectionStore.ActivateVersionAsync(Cntryl.Portia.ProjectionCheckpoint checkpoint, bool sourceDrained, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.IVersionedProjectionStore.ModelVersion.get -> long?
+Cntryl.Portia.IVersionedProjectionStore.PrepareVersionAsync(Cntryl.Portia.CheckpointIdentity! identity, long version, Cntryl.Portia.ProjectionVersionOwner! owner, Cntryl.Portia.IDomainEventReader! source, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.IVersionedProjectionStore.RebuildStrategy.get -> Cntryl.Portia.ProjectionRebuildStrategy
+Cntryl.Portia.IVersionedProjectionStore.ValidateVersion(long? version) -> void
+Cntryl.Portia.ProjectionVersionOwner
+Cntryl.Portia.ProjectionVersionOwner.Fence.get -> long?
+Cntryl.Portia.ProjectionVersionOwner.Fence.set -> void
+Cntryl.Portia.ProjectionVersionOwner.Id.get -> string!
+Cntryl.Portia.ProjectionVersionOwner.ProjectionVersionOwner() -> void
+Cntryl.Portia.ProjectionRebuildStrategy
+Cntryl.Portia.ProjectionRebuildStrategy.InPlace = 1 -> Cntryl.Portia.ProjectionRebuildStrategy
+Cntryl.Portia.ProjectionRebuildStrategy.SideBySide = 0 -> Cntryl.Portia.ProjectionRebuildStrategy
+Cntryl.Portia.ProjectorIdentity.ForVersion(long version, Cntryl.Portia.ProjectionRebuildStrategy strategy = Cntryl.Portia.ProjectionRebuildStrategy.SideBySide, long? generation = null) -> Cntryl.Portia.ProjectorIdentity!
+Cntryl.Portia.ProjectorIdentity.ProjectorIdentity(Cntryl.Portia.CheckpointIdentity! checkpoint, Cntryl.Portia.ProjectionRebuildStrategy? rebuildStrategy) -> void
+Cntryl.Portia.ProjectorIdentity.RebuildStrategy.get -> Cntryl.Portia.ProjectionRebuildStrategy?
+Cntryl.Portia.ProjectorIdentity.ModelVersion.get -> long?
+Cntryl.Portia.IRemoteRequestSender.SendAsync<TRequest>(TRequest request, Cntryl.Portia.RemoteRequestOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RemoteRequestOutcome!>
+Cntryl.Portia.IRemoteRequestSender.SendForResultAsync<TRequest, TOut>(TRequest request, Cntryl.Portia.RemoteRequestOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RemoteRequestOutcome<TOut>!>
+Cntryl.Portia.RemoteRequestOptions
+Cntryl.Portia.RemoteRequestOptions.RemoteRequestOptions() -> void
+Cntryl.Portia.RemoteRequestOptions.ActorToken.get -> string?
+Cntryl.Portia.RemoteRequestOptions.ActorToken.init -> void
+Cntryl.Portia.RemoteRequestOptions.Metadata.get -> Cntryl.Portia.RequestMetadata?
+Cntryl.Portia.RemoteRequestOptions.Metadata.init -> void
+Cntryl.Portia.RemoteRequestOptions.RouteValues.get -> Cntryl.Portia.RequestRouteValues!
+Cntryl.Portia.RemoteRequestOptions.RouteValues.init -> void
+Cntryl.Portia.IRequestScheduler.EnsureAsync<TRequest>(TRequest request, Cntryl.Portia.RequestScheduleOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string!>
+Cntryl.Portia.IRequestScheduler.ScheduleAsync<TRequest>(TRequest request, Cntryl.Portia.RequestScheduleOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string!>
+Cntryl.Portia.RequestScheduleOptions
+Cntryl.Portia.RequestScheduleOptions.<Clone>$() -> Cntryl.Portia.RequestScheduleOptions!
+Cntryl.Portia.RequestScheduleOptions.Equals(Cntryl.Portia.RequestScheduleOptions? other) -> bool
+Cntryl.Portia.RequestScheduleOptions.RequestScheduleOptions(Cntryl.Portia.RequestScheduleSpec! spec, System.Security.Claims.ClaimsPrincipal! systemActor) -> void
+Cntryl.Portia.RequestScheduleOptions.Spec.get -> Cntryl.Portia.RequestScheduleSpec!
+Cntryl.Portia.RequestScheduleOptions.SystemActor.get -> Cntryl.Portia.RequestActorView!
+Cntryl.Portia.RequestScheduleOptions.Metadata.get -> Cntryl.Portia.RequestMetadata?
+Cntryl.Portia.RequestScheduleOptions.Metadata.init -> void
+Cntryl.Portia.RequestScheduleOptions.RouteValues.get -> Cntryl.Portia.RequestRouteValues!
+Cntryl.Portia.RequestScheduleOptions.RouteValues.init -> void
+override Cntryl.Portia.RequestScheduleOptions.Equals(object? obj) -> bool
+override Cntryl.Portia.RequestScheduleOptions.GetHashCode() -> int
+override Cntryl.Portia.RequestScheduleOptions.ToString() -> string!
+static Cntryl.Portia.RequestScheduleOptions.operator !=(Cntryl.Portia.RequestScheduleOptions? left, Cntryl.Portia.RequestScheduleOptions? right) -> bool
+static Cntryl.Portia.RequestScheduleOptions.operator ==(Cntryl.Portia.RequestScheduleOptions? left, Cntryl.Portia.RequestScheduleOptions? right) -> bool
+static Cntryl.Portia.RequestSenderContextExtensions.ScheduleChildAsync<TRequest>(this Cntryl.Portia.IRequestScheduler! sender, TRequest request, Cntryl.Portia.IExecutionContext! parent, Cntryl.Portia.RequestScheduleOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string!>
+Cntryl.Portia.INoticeRequestSender.PublishAsync<TRequest>(TRequest request, Cntryl.Portia.RequestNoticeOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.RequestNoticeOptions
+Cntryl.Portia.RequestNoticeOptions.RequestNoticeOptions() -> void
+Cntryl.Portia.RequestNoticeOptions.ActorToken.get -> string?
+Cntryl.Portia.RequestNoticeOptions.ActorToken.init -> void
+Cntryl.Portia.RequestNoticeOptions.Metadata.get -> Cntryl.Portia.RequestMetadata?
+Cntryl.Portia.RequestNoticeOptions.Metadata.init -> void
+Cntryl.Portia.RequestNoticeOptions.RouteValues.get -> Cntryl.Portia.RequestRouteValues!
+Cntryl.Portia.RequestNoticeOptions.RouteValues.init -> void
+static Cntryl.Portia.RequestSenderContextExtensions.PublishChildAsync<TRequest>(this Cntryl.Portia.INoticeRequestSender! sender, TRequest request, Cntryl.Portia.IExecutionContext! parent, Cntryl.Portia.RequestNoticeOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.RequestNoticeOptions.<Clone>$() -> Cntryl.Portia.RequestNoticeOptions!
+Cntryl.Portia.RequestNoticeOptions.Equals(Cntryl.Portia.RequestNoticeOptions? other) -> bool
+override Cntryl.Portia.RequestNoticeOptions.Equals(object? obj) -> bool
+override Cntryl.Portia.RequestNoticeOptions.GetHashCode() -> int
+override Cntryl.Portia.RequestNoticeOptions.ToString() -> string!
+static Cntryl.Portia.RequestNoticeOptions.operator !=(Cntryl.Portia.RequestNoticeOptions? left, Cntryl.Portia.RequestNoticeOptions? right) -> bool
+static Cntryl.Portia.RequestNoticeOptions.operator ==(Cntryl.Portia.RequestNoticeOptions? left, Cntryl.Portia.RequestNoticeOptions? right) -> bool
+static Cntryl.Portia.RequestSenderContextExtensions.SendChildAsync<TRequest>(this Cntryl.Portia.IRemoteRequestSender! sender, TRequest request, Cntryl.Portia.IExecutionContext! parent, Cntryl.Portia.RemoteRequestOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RemoteRequestOutcome!>
+static Cntryl.Portia.RequestSenderContextExtensions.SendChildForResultAsync<TRequest, TOut>(this Cntryl.Portia.IRemoteRequestSender! sender, TRequest request, Cntryl.Portia.IExecutionContext! parent, Cntryl.Portia.RemoteRequestOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RemoteRequestOutcome<TOut>!>
