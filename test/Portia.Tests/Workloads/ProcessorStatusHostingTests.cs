@@ -7,6 +7,80 @@ namespace Cntryl.Portia;
 /// <summary>Status endpoint availability must not gate healthy event processing.</summary>
 public sealed class ProcessorStatusHostingTests
 {
+    /// <summary>A processor parks on a future source schema without using up its failure budget.</summary>
+    [Fact]
+    public async Task ShouldWaitForUpgradedReaderGivenNewerSourceEvent()
+    {
+        // Arrange
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        var ct = deadline.Token;
+        await using var provider = WorkloadLifecycleTestHost.Create();
+        var pattern = EventStreamPattern.ForPattern("test", "events");
+        var identity = new CheckpointIdentity("schema-reader", pattern);
+        var newer = new NewerEventSchemaVersionException("test.data_recorded", 2, 1);
+        var failure = new ProcessorFailureException(identity, ProjectionCheckpoint.Start,
+            ProcessorFailureStage.Reading, innerException: newer);
+        var descriptor = new WorkloadLifecycleDescriptor(_ => ValueTask.FromException<ProjectionPassResult>(failure));
+        var registration = new WorkloadRegistration(descriptor, identity.ComponentName, WorkloadScope.Global,
+            options => options.FailureAttemptLimit = 1);
+        var runtime = new ProcessorRuntimeStatusRegistry();
+        using var worker = new PortiaWorkloadService(provider.GetRequiredService<IServiceScopeFactory>(), [registration],
+            provider.GetRequiredService<IServiceProviderIsService>(), [new WorkloadLifecycleCoordinator()],
+            processorRuntime: runtime);
+        await worker.StartAsync(ct);
+
+        // Act
+        var workload = new WorkloadIdentity(identity.ComponentName);
+        var observed = runtime.Observe(workload);
+
+        while (observed?.Phase != "waiting_for_event_schema" && !worker.ExecuteTask!.IsCompleted)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(10), ct);
+            observed = runtime.Observe(workload);
+        }
+
+        var stopped = worker.ExecuteTask!.IsCompleted;
+        await worker.StopAsync(ct);
+
+        // Assert
+        Assert.Equal("waiting_for_event_schema", observed?.Phase);
+        Assert.Contains("test.data_recorded", observed!.Reason, StringComparison.Ordinal);
+        Assert.Contains("version 2", observed.Reason, StringComparison.Ordinal);
+        Assert.Equal(0, observed.Failures);
+        Assert.False(observed.HoldsPermit);
+        Assert.False(stopped);
+    }
+
+    /// <summary>Only a source read can put a processor into a schema wait.</summary>
+    [Fact]
+    public async Task ShouldFaultGivenNewerSchemaErrorFromHandler()
+    {
+        // Arrange
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        var ct = deadline.Token;
+        await using var provider = WorkloadLifecycleTestHost.Create();
+        var identity = new CheckpointIdentity("schema-handler", EventStreamPattern.ForPattern("test", "events"));
+        var newer = new NewerEventSchemaVersionException("test.data_recorded", 2, 1);
+        var failure = new ProcessorFailureException(identity, ProjectionCheckpoint.Start,
+            ProcessorFailureStage.Handling, innerException: newer);
+        var descriptor = new WorkloadLifecycleDescriptor(_ => ValueTask.FromException<ProjectionPassResult>(failure));
+        var registration = new WorkloadRegistration(descriptor, identity.ComponentName, WorkloadScope.Global,
+            options => options.FailureAttemptLimit = 1);
+        using var worker = new PortiaWorkloadService(provider.GetRequiredService<IServiceScopeFactory>(), [registration],
+            provider.GetRequiredService<IServiceProviderIsService>(), [new WorkloadLifecycleCoordinator()]);
+        await worker.StartAsync(ct);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => worker.ExecuteTask!.WaitAsync(ct));
+
+        // Assert
+        var stopped = Assert.IsType<WorkloadFailureException>(error);
+        Assert.Equal(1, stopped.Attempts);
+        Assert.Same(failure, stopped.InnerException);
+    }
+
     /// <summary>A queued processor reports its current wait even after a previous pass.</summary>
     [Fact]
     public async Task ShouldReportAdmissionWaitGivenPreviousProcessingPhase()
