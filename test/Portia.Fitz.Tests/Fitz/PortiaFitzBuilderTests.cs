@@ -98,6 +98,46 @@ public sealed class PortiaFitzBuilderTests
         Assert.Contains(nameof(FitzHostedRequest), failure.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>Queue startup checks the configured deserializer's selected transport contract.</summary>
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public async Task ShouldRequireSelectedContractGivenConfiguredQueueJsonDeserializer(int? jsonVersion, bool supported)
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        var contract = Transport<FitzHostedRequest>([RequestTransportId.Queue]);
+        RequestTransportRegistration[] registrations = jsonVersion is { } version
+            ? [new(typeof(FitzHostedRequest), contract.Transports, contract.Route,
+                new DiscriminatorAttribute(contract.Discriminator.Name, version))]
+            : [];
+        _ = services.AddSingleton<IRequestDeserializer>(new JsonRequestSerializer(registrations, TestJson.Options()));
+        _ = services.AddSingleton<IRequestActorValidator, TestRequestActorValidator>();
+        var application = services.AddPortia()
+            .AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>())
+            .AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated)
+            .AddGeneratedRequest(contract);
+        _ = application.AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")),
+            fitz => _ = fitz.AddQueueRoute<FitzHostedRequest>()).AddWorkers();
+        await using var provider = services.BuildServiceProvider();
+        var worker = provider.GetServices<IHostedService>().OfType<FitzApplicationWorkers>().Single();
+
+        // Act
+        var error = await Record.ExceptionAsync(() => worker.StartingAsync(TestContext.Current.CancellationToken));
+
+        // Assert
+        if (supported)
+        {
+            Assert.Null(error);
+        }
+        else
+        {
+            Assert.Contains(contract.Discriminator.Name, Assert.IsType<InvalidOperationException>(error).Message,
+                StringComparison.Ordinal);
+        }
+    }
+
     /// <summary>A scoped terminal observer remains available to queue workers.</summary>
     [Fact]
     public async Task ShouldAllowQueueWorkerStartupGivenScopedTerminalHandler()

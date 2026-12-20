@@ -80,6 +80,9 @@ sealed class FitzApplicationWorkers(
                     var pattern = FitzRoutedWorkerDefinition.Format(FitzQueueWorkerDefinition.QueueScheme, route, false);
                     throw new InvalidOperationException($"Fitz queue route '{pattern}' requires a composed actor policy for '{request.FullName}'.");
                 }
+
+                if (serializer is JsonRequestSerializer json)
+                    json.RequireRequestContract(catalog.Require(request, RequestTransportId.Queue));
             }
         }
 
