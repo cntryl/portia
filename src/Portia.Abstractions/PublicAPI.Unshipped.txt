@@ -182,3 +182,6 @@ Cntryl.Portia.TenantParticipation
 Cntryl.Portia.TenantParticipation.Active = 2 -> Cntryl.Portia.TenantParticipation
 Cntryl.Portia.TenantParticipation.Inactive = 1 -> Cntryl.Portia.TenantParticipation
 Cntryl.Portia.TenantParticipation.Unknown = 0 -> Cntryl.Portia.TenantParticipation
+Cntryl.Portia.RequestActorView.RequireIssuedIdentity(string! denialMessage) -> Cntryl.Portia.Result<Cntryl.Portia.ActorAttribution!>
+Cntryl.Portia.RequestError.ToValueTask<T>() -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<T>>
+Cntryl.Portia.Result<T>.WithoutValue() -> Cntryl.Portia.Result

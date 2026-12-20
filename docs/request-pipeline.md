@@ -84,6 +84,12 @@ and the caller reconciles the original operation. [Unknown commits](aggregates.m
   and a handler need the same loaded data, inject one scoped service into both; they resolve from the
   same dependency-injection scope.
 
+Handlers that need an issued identity for a business decision can call
+`context.Actor.RequireIssuedIdentity(message)`. It returns the same subject and issuer used for
+event attribution and gives the handler an expected forbidden result when the actor cannot be
+attributed. Synchronous handlers can return `error.ToValueTask<T>()`. When the caller needs only
+the outcome of a typed dispatch, `result.WithoutValue()` preserves its success or original error.
+
 ## One request, authorizer, guard, and handler
 
 Accounts registers the command handler and the tenant and account authorizers in Core. An

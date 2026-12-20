@@ -88,6 +88,40 @@ public sealed class ResultConversionTests
         Assert.Same(error, result.Error);
     }
 
+    /// <summary>A synchronous handler can return an already completed failure through its async contract.</summary>
+    [Fact]
+    public async Task ShouldCompleteValueTaskGivenExpectedFailure()
+    {
+        // Arrange
+        var error = RequestError.Unavailable("The projection is rebuilding.");
+
+        // Act
+        var task = error.ToValueTask<int>();
+        var result = await task;
+
+        // Assert
+        Assert.True(task.IsCompletedSuccessfully);
+        Assert.Same(error, result.Error);
+    }
+
+    /// <summary>A caller may drop a typed value while preserving the operation's outcome.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShouldRetainOutcomeGivenTypedResult(bool accepted)
+    {
+        // Arrange
+        var denial = RequestError.Conflict("The account already exists.");
+        var result = accepted ? Result<int>.Success(12) : Result<int>.Failure(denial);
+
+        // Act
+        var outcome = result.WithoutValue();
+
+        // Assert
+        Assert.Equal(accepted, outcome.IsSuccess);
+        Assert.Same(accepted ? null : denial, outcome.Error);
+    }
+
     /// <summary>A value converts to a successful value result.</summary>
     [Fact]
     public void ShouldConvertToSuccessfulResultGivenValue()

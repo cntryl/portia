@@ -21,8 +21,10 @@ sealed class TransactionPosting(
         Func<CancellationToken, ValueTask<Result>>? preflight = null
     )
     {
-        if (!ActorAttribution.TryFromAuthenticatedActor(context.Actor, out var actor))
-            return RequestError.Forbidden("A transaction requires an issued actor identity.");
+        var actor = context.Actor.RequireIssuedIdentity("A transaction requires an issued actor identity.");
+
+        if (!actor.IsSuccess)
+            return actor.Error;
 
         if (request.AmountCents is <= 0 or > Transaction.MaximumAmountCents)
             return RequestError.Validation("The amount must be positive and within the posting limit.");
@@ -33,7 +35,7 @@ sealed class TransactionPosting(
         {
             try
             {
-                return await SettleAsync(request, signedAmount, context, actor, preflight, ct).ConfigureAwait(false);
+                return await SettleAsync(request, signedAmount, context, actor.Value, preflight, ct).ConfigureAwait(false);
             }
             catch (EventStreamConcurrencyException) when (attempt < 4)
             {

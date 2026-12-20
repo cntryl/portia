@@ -133,6 +133,9 @@ public readonly struct Result<T>
         ResultState.Uninitialized or _ => throw UninitializedResult.Exception()
     };
 
+    /// <summary>Returns the same success or failure without a produced value.</summary>
+    public Result WithoutValue() => IsSuccess ? Result.Success : Result.Failure(Error);
+
     /// <summary>Maps a successful value while preserving the original failure.</summary>
     /// <typeparam name="TOut">The mapped value type.</typeparam>
     /// <param name="map">The transformation to apply on success.</param>

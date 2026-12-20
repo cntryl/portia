@@ -28,6 +28,6 @@ public interface IRequest<TOut> : IUnaryRequest
     )
     {
         var result = await bus.DispatchAsync(this, context, ct).ConfigureAwait(false);
-        return result.IsSuccess ? Result.Success : Result.Failure(result.Error);
+        return result.WithoutValue();
     }
 }
