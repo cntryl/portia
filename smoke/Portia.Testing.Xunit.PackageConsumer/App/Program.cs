@@ -37,7 +37,7 @@ public sealed class Program
         builder.Services.AddSingleton<IDomainEventSerializer>(new JsonDomainEventSerializer(catalog, null, options));
         builder.Services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(new TenantId("tenant-a"), new TenantId("tenant-b")));
         var portia = builder.Services.AddPortia().AddCassie(cassie)
-            .AddCassieSchema("example", ExampleSchema.InitializeAsync)
+            .AddCassieSchema("example", 1, ExampleSchema.InitializeAsync)
             .RequireCassieSchema("example")
             .AddFitz(new ClientConfig(fitz), options =>
                 options.DisableRequestWorkers().UseFleet(new FleetRunOptions { MembershipSelector = "lease://example/members/*" }));
@@ -116,14 +116,11 @@ public static class ExampleEvents
 public static class ExampleSchema
 {
     /// <summary>Creates the example tables and graph.</summary>
-    /// <param name="services">A scoped service provider.</param>
+    /// <param name="schema">The native schema transaction.</param>
     /// <param name="ct">Cancels initialization.</param>
     /// <returns>A task that completes when the schema exists.</returns>
-    public static async ValueTask InitializeAsync(IServiceProvider services, CancellationToken ct)
+    public static async ValueTask InitializeAsync(CassieProjectionSchema schema, CancellationToken ct)
     {
-        var source = services.GetRequiredService<CassieDataSource>();
-        await using var connection = await source.OpenConnectionAsync(ct);
-        await using var command = connection.CreateCommand();
         string[] definitions =
         [
             "CREATE TABLE example_rows (id TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -134,7 +131,7 @@ public static class ExampleSchema
 
         foreach (var definition in definitions)
         {
-            command.CommandText = definition;
+            await using var command = schema.CreateCommand(definition);
             await command.ExecuteNonQueryAsync(ct);
         }
     }

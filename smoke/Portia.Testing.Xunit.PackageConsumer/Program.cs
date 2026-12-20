@@ -175,5 +175,5 @@ static class Examples
         });
 
     static void ConfigureSchema(PortiaBuilder builder) =>
-        builder.AddCassieSchema("example", ExampleSchema.InitializeAsync);
+        builder.AddCassieSchema("example", 1, ExampleSchema.InitializeAsync);
 }

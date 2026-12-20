@@ -56,12 +56,20 @@ sealed class CassieSchemaInitializationCoordinator : IDisposable, IAsyncDisposab
                     services.GetServices<CassieSchemaRequirement>().Select(static requirement => requirement.Name));
                 await database.InitializeAsync(linked.Token).ConfigureAwait(false);
 
-                if (!database.ReadOnly)
-                {
-                    await using var scope = services.CreateAsyncScope();
+                await using var scope = services.CreateAsyncScope();
+                var clock = scope.ServiceProvider.GetService<TimeProvider>() ?? TimeProvider.System;
 
-                    foreach (var schema in plan)
-                        await schema.Initialize(scope.ServiceProvider, linked.Token).ConfigureAwait(false);
+                foreach (var schema in plan)
+                {
+                    if (schema.Managed is { } managed)
+                    {
+                        await CassieManagedSchemaPreparation.PrepareAsync(database, schema.Name, managed, clock, linked.Token)
+                            .ConfigureAwait(false);
+                    }
+                    else if (!database.ReadOnly)
+                    {
+                        await schema.Initialize!(scope.ServiceProvider, linked.Token).ConfigureAwait(false);
+                    }
                 }
 
                 _initialized = true;

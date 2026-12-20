@@ -26,12 +26,14 @@ sealed class CassieStartupDependency(CassieDataSource source) : IStartupDependen
 
     internal static async ValueTask<StartupDependencyStatus> PrepareAsync(IServiceProvider services, CancellationToken ct)
     {
+        var database = services.GetRequiredService<CassieProjectionDatabase>();
+
         try
         {
-            await services.GetRequiredService<CassieProjectionDatabase>().InitializeAsync(ct).ConfigureAwait(false);
+            await database.InitializeAsync(ct).ConfigureAwait(false);
             return StartupDependencyStatus.Ready;
         }
-        catch (Exception ex) when (IsTransient(ex))
+        catch (Exception ex) when (IsTransient(ex) || database.ReadOnly && ex is CassieException { SqlState: "42P01" })
         {
             return StartupDependencyStatus.TemporarilyUnavailable;
         }
