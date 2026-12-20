@@ -278,7 +278,7 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
                                                  """, CompilerHost.ParseOptions,
             "/benchmark/Bench." + role + "/Features/Work/Models/Controls.cs", cancellationToken: ct);
         var command = CSharpSyntaxTree.ParseText(
-            "using Cntryl.Portia; namespace Bench.Core.Features.Work.Commands; public sealed record StubRequest : IRequest;",
+            "using Cntryl.Portia; namespace Bench.Core.Features.Work.Commands; public sealed record StubRequest : IRequest, ISystemRequest;",
             CompilerHost.ParseOptions, "/benchmark/Bench.Core/Features/Work/Commands/StubRequest.cs",
             cancellationToken: ct);
         var compilation = generated.AddSyntaxTrees(control, command);
@@ -319,7 +319,8 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
             var expected = spec.Component switch
             {
                 nameof(ApplicationContractAnalyzer) => "PORTIA209",
-                nameof(ApplicationBoundaryAnalyzer) => "PORTIA211",
+                nameof(ApplicationBoundaryAnalyzer) => "PORTIA214",
+                nameof(ApplicationLayoutBoundaryAnalyzer) => "PORTIA211",
                 nameof(RequestActorAnalyzer) => "PORTIA033",
                 nameof(ReadOnlyRequestAnalyzer) => "PORTIA034",
                 nameof(ComponentPracticeAnalyzer) => "PORTIA102",

@@ -13,6 +13,7 @@
  PORTIA206 | PortiaStructure | Warning  | Application projects respect application and infrastructure dependency boundaries; Api and Worker do not reference each other
  PORTIA207 | PortiaStructure | Warning  | Core component registrations belong in one feature registration file
  PORTIA209 | PortiaStructure | Warning  | Common contracts do not declare executable behavior
+ PORTIA211 | PortiaStructure | Warning | Command handlers must implement their operation or remove its surface.
  PORTIA213 | PortiaStructure | Warning  | Application projects use Common, Core, Api, or Worker roles
  PORTIA215 | PortiaStructure | Warning | A host calls the hosting extensions of every Core layer it references.
  PORTIA216 | PortiaStructure | Warning | A feature belongs to one Core project; layers do not split a feature.

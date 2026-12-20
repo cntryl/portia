@@ -46,6 +46,7 @@
  PORTIA206 | PortiaStructure | Warning  | Application projects respect application and infrastructure dependency boundaries; Api and Worker do not reference each other
  PORTIA207 | PortiaStructure | Warning  | Core component registrations belong in one feature registration file
  PORTIA209 | PortiaStructure | Warning  | Common contracts do not declare executable behavior
+ PORTIA211 | PortiaStructure | Warning  | The command-stub convention moved to the optional layout analyzer.
  PORTIA213 | PortiaStructure | Warning  | Application projects use Common, Core, Api, or Worker roles
  PORTIA215 | PortiaStructure | Warning | A host calls the hosting extensions of every Core layer it references.
  PORTIA216 | PortiaStructure | Warning | A feature belongs to one Core project; layers do not split a feature.
@@ -55,7 +56,7 @@
 
  Rule ID   | New Category | New Severity | Old Category | Old Severity | Notes
 -----------|--------------|--------------|--------------|--------------|------
+ PORTIA108 | Portia | Info | Portia | Warning | Reports throws and Result calls in replay handler bodies.
  PORTIA210 | PortiaContracts | Warning | PortiaStructure | Warning | The discriminator stays in the core analyzer.
- PORTIA211 | PortiaRequests | Warning | PortiaStructure | Warning | Request handler diagnostics stay in the core analyzer.
- PORTIA212 | PortiaRequests | Warning | PortiaStructure | Warning | Request handler diagnostics stay in the core analyzer.
+ PORTIA212 | PortiaRequests | Info | PortiaStructure | Warning | Reports statically reachable aggregate access in query and reactor handlers.
  PORTIA214 | PortiaRequests | Warning | PortiaStructure | Warning | Registration stays in the core analyzer.

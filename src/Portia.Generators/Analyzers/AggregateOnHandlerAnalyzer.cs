@@ -7,13 +7,13 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace Cntryl.Portia;
 
-/// <summary>Warns when event handlers contain business decisions that can invalidate replay.</summary>
+/// <summary>Reports explicit throws and Result-returning calls in registered event-handler bodies.</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class AggregateOnHandlerAnalyzer : DiagnosticAnalyzer
 {
-    static readonly DiagnosticDescriptor BusinessLogic = new("PORTIA108", "Aggregate event handler contains business logic",
-        "On<TEvent> handler contains a throw or Result-returning call. Move business validation and failure decisions to the command that raises the event.",
-        "Portia", DiagnosticSeverity.Warning, true, customTags: [WellKnownDiagnosticTags.CompilationEnd]);
+    static readonly DiagnosticDescriptor BusinessLogic = new("PORTIA108", "Aggregate event handler contains a throw or Result call",
+        "On<TEvent> handler contains a throw or Result-returning call. Replay may validate recorded data. Make new business decisions in the command that raises the event.",
+        "Portia", DiagnosticSeverity.Info, true, customTags: [WellKnownDiagnosticTags.CompilationEnd]);
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = [BusinessLogic];

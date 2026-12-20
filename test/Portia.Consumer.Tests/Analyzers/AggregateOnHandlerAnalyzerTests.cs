@@ -4,14 +4,14 @@ using Microsoft.CodeAnalysis;
 
 namespace Cntryl.Portia.Consumer;
 
-/// <summary>Checks analyzer warnings are limited to registered aggregate event handlers.</summary>
+/// <summary>Checks analyzer diagnostics are limited to registered aggregate event handlers.</summary>
 public sealed class AggregateOnHandlerAnalyzerTests
 {
     const string Prefix = "using Cntryl.Portia; namespace Shop.Core; public sealed record Changed(int Amount) : DomainEvent; ";
 
     /// <summary>A direct throw in a registered inline handler points business decisions to the command.</summary>
     [Fact]
-    public void ShouldWarnAboutThrowGivenRegisteredInlineHandler()
+    public void ShouldReportThrowGivenRegisteredInlineHandler()
     {
         // Arrange
         const string source = Prefix + """
@@ -30,12 +30,13 @@ public sealed class AggregateOnHandlerAnalyzerTests
 
         // Assert
         var diagnostic = Assert.Single(diagnostics.Where(static item => item.Id == "PORTIA108"));
+        Assert.Equal(DiagnosticSeverity.Info, diagnostic.Severity);
         Assert.Contains("command", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>A throw expression in an inline event handler is reported.</summary>
     [Fact]
-    public void ShouldWarnAboutThrowExpressionGivenRegisteredInlineHandler()
+    public void ShouldReportThrowExpressionGivenRegisteredInlineHandler()
     {
         // Arrange
         const string source = Prefix + """
@@ -57,7 +58,7 @@ public sealed class AggregateOnHandlerAnalyzerTests
 
     /// <summary>A direct anonymous-method handler is analyzed as registered event application.</summary>
     [Fact]
-    public void ShouldWarnAboutAnonymousMethodGivenRegisteredHandler()
+    public void ShouldReportAnonymousMethodGivenRegisteredHandler()
     {
         // Arrange
         const string source = Prefix + """
@@ -79,7 +80,7 @@ public sealed class AggregateOnHandlerAnalyzerTests
 
     /// <summary>A named method-group handler is analyzed when that method returns a Portia Result.</summary>
     [Fact]
-    public void ShouldWarnAboutResultCallGivenRegisteredMethodGroup()
+    public void ShouldReportResultCallGivenRegisteredMethodGroup()
     {
         // Arrange
         const string source = Prefix + """
@@ -103,7 +104,7 @@ public sealed class AggregateOnHandlerAnalyzerTests
 
     /// <summary>A broader event parameter remains a valid contravariant method-group handler.</summary>
     [Fact]
-    public void ShouldWarnAboutContravariantMethodGroupGivenRegisteredHandler()
+    public void ShouldReportContravariantMethodGroupGivenRegisteredHandler()
     {
         // Arrange
         const string source = Prefix + """
@@ -127,7 +128,7 @@ public sealed class AggregateOnHandlerAnalyzerTests
 
     /// <summary>A constructed generic handler method group is matched to its declaration.</summary>
     [Fact]
-    public void ShouldWarnAboutConstructedGenericMethodGroupGivenRegisteredHandler()
+    public void ShouldReportConstructedGenericMethodGroupGivenRegisteredHandler()
     {
         // Arrange
         const string source = Prefix + """
@@ -153,7 +154,7 @@ public sealed class AggregateOnHandlerAnalyzerTests
 
     /// <summary>A generic Result-returning invocation in a registered handler is also reported.</summary>
     [Fact]
-    public void ShouldWarnAboutGenericResultCallGivenRegisteredInlineHandler()
+    public void ShouldReportGenericResultCallGivenRegisteredInlineHandler()
     {
         // Arrange
         const string source = Prefix + """
@@ -176,7 +177,7 @@ public sealed class AggregateOnHandlerAnalyzerTests
 
     /// <summary>A handler method declared in a separate partial type file is analyzed with its own semantic model.</summary>
     [Fact]
-    public void ShouldWarnAboutMethodGroupDeclaredInOtherFileGivenRegisteredHandler()
+    public void ShouldReportMethodGroupDeclaredInOtherFileGivenRegisteredHandler()
     {
         // Arrange
         var files = new (string Path, string Source)[]
