@@ -28,6 +28,7 @@ public sealed class FitzSchemaRolloutTests(FitzBrokerFixture broker)
         var blockedOwner = new WorkloadIdentity(Name, blocked);
         var blockedAggregate = Uuid.CreateVersion4();
         var blockedStream = new EventStreamAddress(blocked.Value, Name, blockedAggregate.ToString());
+        var healthyIdentity = new CheckpointIdentity(Name, EventStreamPattern.ForPattern(healthy.Value, Name));
         var healthyAggregate = Uuid.CreateVersion4();
         var healthyStream = new EventStreamAddress(healthy.Value, Name, healthyAggregate.ToString());
         var fleet = new FleetRunOptions
@@ -63,8 +64,9 @@ public sealed class FitzSchemaRolloutTests(FitzBrokerFixture broker)
         await WaitUntilAsync(() => ValueTask.FromResult(status.Observe(blockedOwner)?.Phase == "waiting_for_event_schema"));
         var paused = status.Observe(blockedOwner);
         var parked = await checkpoint.LoadAsync(blockedIdentity, ct);
+        var healthyBefore = await checkpoint.LoadAsync(healthyIdentity, ct);
         await writer.AppendAsync(healthyStream, 0, [DomainEventSeed.Attach(new ValueChanged(9), healthyAggregate, 1)], ct);
-        await WaitUntilAsync(() => ValueTask.FromResult(oldEffects.Contains((healthy.Value, 9))));
+        await WaitUntilAsync(async () => await checkpoint.LoadAsync(healthyIdentity, ct) != healthyBefore);
         var beforeDrain = await checkpoint.LoadAsync(blockedIdentity, ct);
         var successorStartedBeforeDrain = !newEffects.IsEmpty;
         var drain = oldHost.Services.GetRequiredService<PortiaWorkerDrain>();
