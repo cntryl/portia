@@ -274,8 +274,7 @@ sealed class ArchiveAssetHandler(HandlingProbe probe) : IRequestHandler<ArchiveA
 }
 
 sealed record ReadRevision(int Id) : IRequest<int>;
-sealed record PreviewRevision(int Id, string Mode,
-    [RequiredWhen(nameof(PreviewRevision.Mode), "preview")] int? Additional = null) : IRequest<int>;
+sealed record PreviewRevision(int Id, string Mode, int Additional) : IRequest<int>;
 
 sealed class ReadRevisionHandler : IRequestHandler<ReadRevision, int>
 {
@@ -286,7 +285,7 @@ sealed class ReadRevisionHandler : IRequestHandler<ReadRevision, int>
 sealed class PreviewRevisionHandler : IRequestHandler<PreviewRevision, int>
 {
     public ValueTask<Result<int>> HandleAsync(IRequestContext<PreviewRevision> context, CancellationToken ct) =>
-        ValueTask.FromResult(Result<int>.Success(context.Request.Id + context.Request.Additional.GetValueOrDefault()));
+        ValueTask.FromResult(Result<int>.Success(context.Request.Id + context.Request.Additional));
 }
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]

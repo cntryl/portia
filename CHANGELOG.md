@@ -6,6 +6,9 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+- Remove `RequiredWhen`. Use a typed request guard or typed request cases and publish the condition
+  in the application schema. [Conditional input requirements](docs/contract-attributes.md#conditional-input-requirements)
+
 - Remove `DecimalStringRange`. Check exact bounds in an application guard and describe them
   with `Description` for OpenAPI and MCP. `DecimalString` still uses the same invariant parser
   and quoted JSON format. [Exact decimal strings](docs/contract-attributes.md#exact-decimal-strings)
