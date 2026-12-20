@@ -1098,12 +1098,6 @@ Cntryl.Portia.DecimalStringJsonConverter
 Cntryl.Portia.DecimalStringJsonConverter.DecimalStringJsonConverter() -> void
 override Cntryl.Portia.DecimalStringJsonConverter.Read(ref System.Text.Json.Utf8JsonReader reader, System.Type! typeToConvert, System.Text.Json.JsonSerializerOptions! options) -> Cntryl.Portia.DecimalString
 override Cntryl.Portia.DecimalStringJsonConverter.Write(System.Text.Json.Utf8JsonWriter! writer, Cntryl.Portia.DecimalString value, System.Text.Json.JsonSerializerOptions! options) -> void
-Cntryl.Portia.DecimalStringRangeAttribute
-Cntryl.Portia.DecimalStringRangeAttribute.MaximumIsExclusive.get -> bool
-Cntryl.Portia.DecimalStringRangeAttribute.MaximumIsExclusive.init -> void
-Cntryl.Portia.DecimalStringRangeAttribute.MinimumIsExclusive.get -> bool
-Cntryl.Portia.DecimalStringRangeAttribute.MinimumIsExclusive.init -> void
-override Cntryl.Portia.DecimalStringRangeAttribute.IsValid(object? value) -> bool
 Cntryl.Portia.DecimalString.DecimalString() -> void
 static Cntryl.Portia.DecimalString.operator !=(Cntryl.Portia.DecimalString left, Cntryl.Portia.DecimalString right) -> bool
 static Cntryl.Portia.DecimalString.operator ==(Cntryl.Portia.DecimalString left, Cntryl.Portia.DecimalString right) -> bool
@@ -1371,9 +1365,6 @@ Cntryl.Portia.RequestQueueOptions.RouteValues.get -> Cntryl.Portia.RequestRouteV
 Cntryl.Portia.RequestQueueOptions.RouteValues.init -> void
 Cntryl.Portia.MultiTenantRunnerOptions.MaximumConcurrentStarts.get -> int
 Cntryl.Portia.MultiTenantRunnerOptions.MaximumConcurrentStarts.set -> void
-Cntryl.Portia.DecimalStringRangeAttribute.DecimalStringRangeAttribute(string? minimum = null, string? maximum = null) -> void
-Cntryl.Portia.DecimalStringRangeAttribute.Maximum.get -> string?
-Cntryl.Portia.DecimalStringRangeAttribute.Minimum.get -> string?
 Cntryl.Portia.IPortiaComponentRegistration.AddRequestAuthorizer<TRequest, TAuthorizer>() -> void
 Cntryl.Portia.IPortiaComponentRegistration.AddRequestGuard<TRequest, TGuard>() -> void
 Cntryl.Portia.IReactorPrincipalProvider.GetPrincipal(string! reactorName) -> System.Security.Claims.ClaimsPrincipal!
