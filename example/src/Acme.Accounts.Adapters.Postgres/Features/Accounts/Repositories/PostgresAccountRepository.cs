@@ -138,12 +138,13 @@ public sealed class PostgresAccountRepository(DbDataSource source)
 
     /// <inheritdoc />
     public ValueTask<(AccountReadModel? Balance, AccountProjectionHistory? History)> GetForUpdateAsync(
+        ProjectionWriteBatch batch,
         Uuid accountId,
         CancellationToken ct
     )
     {
-        var identity = BatchIdentity;
-        return QueryBatchAsync("""
+        var identity = batch.Identity;
+        return QueryBatchAsync(batch, """
             SELECT balance.balance_cents, history.history FROM account_ledger_balance AS balance
             LEFT JOIN account_ledger_history AS history USING (pattern, generation, account_id)
             WHERE balance.pattern = @pattern AND balance.generation = @generation AND balance.account_id = @account
@@ -184,10 +185,10 @@ public sealed class PostgresAccountRepository(DbDataSource source)
         JsonSerializer.Deserialize(json, AccountsJsonContext.Default.AccountProjectionHistory);
 
     /// <inheritdoc />
-    public async ValueTask StageCheckpointSourceAsync(DomainEventPosition source, CancellationToken ct)
+    public async ValueTask StageCheckpointSourceAsync(ProjectionWriteBatch batch, DomainEventPosition source, CancellationToken ct)
     {
-        var identity = BatchIdentity;
-        _ = await ExecuteBatchAsync("""
+        var identity = batch.Identity;
+        _ = await ExecuteBatchAsync(batch, """
             INSERT INTO account_ledger_source (pattern, generation, event)
             VALUES (@pattern, @generation, @event)
             ON CONFLICT (pattern, generation) DO UPDATE SET event = EXCLUDED.event
@@ -197,12 +198,12 @@ public sealed class PostgresAccountRepository(DbDataSource source)
     }
 
     /// <inheritdoc />
-    public async ValueTask SaveAsync(AccountReadModel account, AccountProjectionHistory history, CancellationToken ct)
+    public async ValueTask SaveAsync(ProjectionWriteBatch batch, AccountReadModel account, AccountProjectionHistory history, CancellationToken ct)
     {
-        var identity = BatchIdentity;
+        var identity = batch.Identity;
         var pattern = identity.Pattern.ToString();
         var generation = identity.RebuildId ?? "";
-        _ = await ExecuteBatchAsync("""
+        _ = await ExecuteBatchAsync(batch, """
             INSERT INTO account_ledger_balance (pattern, generation, account_id, balance_cents)
             VALUES (@pattern, @generation, @account, @balance)
             ON CONFLICT (pattern, generation, account_id) DO UPDATE SET balance_cents = EXCLUDED.balance_cents;
@@ -215,11 +216,11 @@ public sealed class PostgresAccountRepository(DbDataSource source)
     }
 
     /// <inheritdoc />
-    public ValueTask<Dictionary<Uuid, AccountProjectionEntry>> LoadBatchAsync(IReadOnlySet<Uuid> accountIds, CancellationToken ct)
+    public ValueTask<Dictionary<Uuid, AccountProjectionEntry>> LoadBatchAsync(ProjectionWriteBatch batch, IReadOnlySet<Uuid> accountIds, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(accountIds.Count, IAccountProjectionRepository.MaxBatchSize);
-        var identity = BatchIdentity;
-        return QueryBatchAsync("""
+        var identity = batch.Identity;
+        return QueryBatchAsync(batch, """
             SELECT balance.account_id, balance.balance_cents, history.history
             FROM account_ledger_balance AS balance
             JOIN account_ledger_history AS history USING (pattern, generation, account_id)
@@ -243,10 +244,10 @@ public sealed class PostgresAccountRepository(DbDataSource source)
     }
 
     /// <inheritdoc />
-    public async ValueTask SaveBatchAsync(IReadOnlyCollection<AccountProjectionEntry> updates, CancellationToken ct)
+    public async ValueTask SaveBatchAsync(ProjectionWriteBatch batch, IReadOnlyCollection<AccountProjectionEntry> updates, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(updates.Count, IAccountProjectionRepository.MaxBatchSize);
-        var identity = BatchIdentity;
+        var identity = batch.Identity;
         var accounts = new Guid[updates.Count];
         var balances = new decimal[updates.Count];
         var histories = new string[updates.Count];
@@ -260,7 +261,7 @@ public sealed class PostgresAccountRepository(DbDataSource source)
             index++;
         }
 
-        _ = await ExecuteBatchAsync("""
+        _ = await ExecuteBatchAsync(batch, """
             WITH staged AS (
                 SELECT * FROM unnest(@accounts, @balances, @histories) AS model(account_id, balance_cents, history)
             ), upsert_balances AS (

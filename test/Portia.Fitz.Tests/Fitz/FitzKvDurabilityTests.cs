@@ -45,7 +45,7 @@ public sealed class FitzKvDurabilityTests
         await using (var batch =
                      await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken))
         {
-            await store.WriteAsync();
+            await store.WriteAsync(batch.Writes!);
             Assert.Empty(client.Committed);
             await batch.CommitAsync(checkpoint, TestContext.Current.CancellationToken);
         }
@@ -174,7 +174,7 @@ public sealed class FitzKvDurabilityTests
     sealed class Projection(IKvClient client, KvDurability durability)
         : FitzKvProjectionStore(client, Route, "orders", durability)
     {
-        public Task WriteAsync() => Transaction.PutAsync("value"u8.ToArray(), new byte[] { 42 });
+        public Task WriteAsync(ProjectionWriteBatch batch) => GetBatchTransaction(batch).PutAsync("value"u8.ToArray(), new byte[] { 42 });
     }
 
     sealed class KvTestAccessor(IKvClient kv) : IFitzClientAccessor

@@ -28,19 +28,21 @@ sealed class InMemoryAccountRepository(
         ValueTask.FromResult<Result<AccountReadModel>>(RequestError.Unavailable("This test has no source progress reader."));
 
     public ValueTask<(AccountReadModel? Balance, AccountProjectionHistory? History)> GetForUpdateAsync(
+        ProjectionWriteBatch batch,
         Uuid accountId,
         CancellationToken ct
-    ) => ValueTask.FromResult(ReadForUpdate(PendingWrites(), accountId));
+    ) => ValueTask.FromResult(ReadForUpdate(PendingWrites(batch), accountId));
 
-    public ValueTask SaveAsync(AccountReadModel account, AccountProjectionHistory history, CancellationToken ct)
+    public ValueTask SaveAsync(ProjectionWriteBatch batch, AccountReadModel account, AccountProjectionHistory history, CancellationToken ct)
     {
         var id = account.AccountId;
-        var pending = PendingWrites();
+        var pending = PendingWrites(batch);
         AccountReadModel? previousAccount = null;
         AccountProjectionHistory? previousHistory = null;
         var previousWriteCount = 0;
 
         StageWrite(
+            batch,
             () =>
             {
                 previousAccount = _accounts.GetValueOrDefault(id);
@@ -77,9 +79,9 @@ sealed class InMemoryAccountRepository(
         return ValueTask.CompletedTask;
     }
 
-    public ValueTask<Dictionary<Uuid, AccountProjectionEntry>> LoadBatchAsync(IReadOnlySet<Uuid> accountIds, CancellationToken ct)
+    public ValueTask<Dictionary<Uuid, AccountProjectionEntry>> LoadBatchAsync(ProjectionWriteBatch batch, IReadOnlySet<Uuid> accountIds, CancellationToken ct)
     {
-        var pending = PendingWrites();
+        var pending = PendingWrites(batch);
         var loaded = new Dictionary<Uuid, AccountProjectionEntry>();
 
         foreach (var id in accountIds)
@@ -93,14 +95,14 @@ sealed class InMemoryAccountRepository(
         return ValueTask.FromResult(loaded);
     }
 
-    public async ValueTask SaveBatchAsync(IReadOnlyCollection<AccountProjectionEntry> updates, CancellationToken ct)
+    public async ValueTask SaveBatchAsync(ProjectionWriteBatch batch, IReadOnlyCollection<AccountProjectionEntry> updates, CancellationToken ct)
     {
         foreach (var entry in updates)
-            await SaveAsync(entry.Balance, entry.History, ct);
+            await SaveAsync(batch, entry.Balance, entry.History, ct);
     }
 
-    Dictionary<Uuid, AccountProjectionEntry> PendingWrites() =>
-        GetBatchState(static () => new Dictionary<Uuid, AccountProjectionEntry>());
+    Dictionary<Uuid, AccountProjectionEntry> PendingWrites(ProjectionWriteBatch batch) =>
+        GetBatchState(batch, static () => new Dictionary<Uuid, AccountProjectionEntry>());
 
     (AccountReadModel? Balance, AccountProjectionHistory? History) ReadForUpdate(
         Dictionary<Uuid, AccountProjectionEntry> pending,

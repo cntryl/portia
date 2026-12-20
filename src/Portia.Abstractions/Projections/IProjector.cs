@@ -8,7 +8,7 @@ public interface IProjector;
 public static class ProjectorDispatch<T> where T : class, IProjector
 {
     sealed record Dispatch(
-        Func<T, IReadOnlyList<DomainEventRecord>, IProjectorContext, CancellationToken, ValueTask<Result>> Invoke,
+        Func<T, IReadOnlyList<DomainEventRecord>, ProjectionWriteBatch, CancellationToken, ValueTask<Result>> Invoke,
         IReadOnlyList<string> Subscriptions);
 
     static Dispatch? Registered;
@@ -23,7 +23,7 @@ public static class ProjectorDispatch<T> where T : class, IProjector
     /// <param name="subscriptions">The event types selected by the dispatch.</param>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1000", Justification = "The generated dispatch is stored per closed projector type.")]
     public static void Register(
-        Func<T, IReadOnlyList<DomainEventRecord>, IProjectorContext, CancellationToken, ValueTask<Result>> dispatch,
+        Func<T, IReadOnlyList<DomainEventRecord>, ProjectionWriteBatch, CancellationToken, ValueTask<Result>> dispatch,
         params string[] subscriptions
     )
     {
@@ -42,11 +42,11 @@ public static class ProjectorDispatch<T> where T : class, IProjector
 sealed class DispatchedProjector<T> : Projector where T : class, IProjector
 {
     readonly T _target;
-    readonly Func<T, IReadOnlyList<DomainEventRecord>, IProjectorContext, CancellationToken, ValueTask<Result>> _dispatch;
+    readonly Func<T, IReadOnlyList<DomainEventRecord>, ProjectionWriteBatch, CancellationToken, ValueTask<Result>> _dispatch;
 
     internal DispatchedProjector(
         T target,
-        Func<T, IReadOnlyList<DomainEventRecord>, IProjectorContext, CancellationToken, ValueTask<Result>> dispatch,
+        Func<T, IReadOnlyList<DomainEventRecord>, ProjectionWriteBatch, CancellationToken, ValueTask<Result>> dispatch,
         IProjectionStore store,
         CheckpointIdentity identity
     )
@@ -59,7 +59,7 @@ sealed class DispatchedProjector<T> : Projector where T : class, IProjector
 
     internal override ValueTask<Result> ProjectAsync(
         IReadOnlyList<DomainEventRecord> records,
-        IProjectorContext context,
+        ProjectionWriteBatch context,
         CancellationToken ct
     )
         => _dispatch(_target, records, context, ct);

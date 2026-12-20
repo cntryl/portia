@@ -13,7 +13,7 @@ namespace Cntryl.Portia;
 /// <summary>Shares a native Cassie transaction between application projection writes and Portia checkpoints.</summary>
 /// <remarks>
 ///     Derive an application repository from this class. Its updates use <see cref="CreateCommand" />
-///     and include <see cref="CurrentProjectionKey" /> in their keys or predicates. Query methods return
+///     and include <see cref="GetBatchProjectionKey" /> in their keys or predicates. Query methods return
 ///     application data contracts through <see cref="OpenReadAsync" />. A batch waits for reads already
 ///     opened by this repository to be disposed. Each repository serves one explicitly named projector,
 ///     and each batch has an independent tenant, pattern, and generation key.
@@ -24,6 +24,7 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
     readonly CassieProjectionDatabase _database;
     readonly string _componentName;
     readonly CassieProjectionActivityGate _activity = new();
+    readonly object _writeOwner = new();
     Session? _active;
     bool _disposed;
 
@@ -38,18 +39,16 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
         _componentName = componentName;
     }
 
-    /// <summary>Gets the active batch's tenant, pattern, and rebuild identity.</summary>
-    protected CheckpointIdentity Identity => Active.Identity;
+    /// <summary>Gets the stable key for the identity owned by the supplied batch.</summary>
+    protected string GetBatchProjectionKey(ProjectionWriteBatch batch) => batch.GetState<Session>(_writeOwner).Key;
 
-    /// <summary>Gets the stable full identity key to include in application writes for the active batch.</summary>
-    protected string CurrentProjectionKey => GetProjectionKey(Active.Identity);
-
-    /// <summary>Creates an ADO.NET command enlisted in the active projection transaction.</summary>
+    /// <summary>Creates an ADO.NET command enlisted in the supplied projection transaction.</summary>
+    /// <param name="batch">The projection batch that owns the transaction.</param>
     /// <param name="sql">Application-owned SQL.</param>
     /// <returns>A command the application must dispose.</returns>
-    protected DbCommand CreateCommand(string sql)
+    protected DbCommand CreateCommand(ProjectionWriteBatch batch, string sql)
     {
-        var session = Active;
+        var session = batch.GetState<Session>(_writeOwner);
         var command = session.Connection.CreateCommand();
         command.CommandText = sql;
         command.Transaction = session.Transaction;
@@ -57,38 +56,43 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
     }
 
     /// <summary>Copies typed rows into a native table within the active projection transaction.</summary>
+    /// <param name="batch">The projection batch that owns the transaction.</param>
     /// <param name="table">The destination table name, optionally qualified by schema.</param>
     /// <param name="rows">The rows to copy.</param>
     /// <param name="columns">Destination columns and value selectors. Include the projection key in scoped rows.</param>
     /// <param name="ct">Cancels row enumeration and COPY.</param>
     /// <returns>The number of rows Cassie reports copied.</returns>
     protected Task<int> BulkCopyAsync<T>(
+        ProjectionWriteBatch batch,
         string table,
         IEnumerable<T> rows,
         IReadOnlyList<(string ColumnName, Func<T, object?> Value)> columns,
         CancellationToken ct
-    ) => Active.Connection.BulkCopyAsync(table, rows, columns, ct);
+    ) => batch.GetState<Session>(_writeOwner).Connection.BulkCopyAsync(table, rows, columns, ct);
 
     /// <summary>Copies asynchronously supplied typed rows within the active projection transaction.</summary>
+    /// <param name="batch">The projection batch that owns the transaction.</param>
     /// <param name="table">The destination table name, optionally qualified by schema.</param>
     /// <param name="rows">The rows to copy.</param>
     /// <param name="columns">Destination columns and value selectors. Include the projection key in scoped rows.</param>
     /// <param name="ct">Cancels row enumeration and COPY.</param>
     /// <returns>The number of rows Cassie reports copied.</returns>
     protected Task<int> BulkCopyAsync<T>(
+        ProjectionWriteBatch batch,
         string table,
         IAsyncEnumerable<T> rows,
         IReadOnlyList<(string ColumnName, Func<T, object?> Value)> columns,
         CancellationToken ct
-    ) => Active.Connection.BulkCopyAsync(table, rows, columns, ct);
+    ) => batch.GetState<Session>(_writeOwner).Connection.BulkCopyAsync(table, rows, columns, ct);
 
     /// <summary>Copies the current rows of a data table within the active projection transaction.</summary>
+    /// <param name="batch">The projection batch that owns the transaction.</param>
     /// <param name="table">The destination table name, optionally qualified by schema.</param>
     /// <param name="rows">The rows with destination column names and any required projection keys.</param>
     /// <param name="ct">Cancels row iteration and COPY.</param>
     /// <returns>The number of rows Cassie reports copied.</returns>
-    protected Task<int> BulkCopyAsync(string table, DataTable rows, CancellationToken ct) =>
-        Active.Connection.BulkCopyAsync(table, rows, ct);
+    protected Task<int> BulkCopyAsync(ProjectionWriteBatch batch, string table, DataTable rows, CancellationToken ct) =>
+        batch.GetState<Session>(_writeOwner).Connection.BulkCopyAsync(table, rows, ct);
 
     /// <summary>Starts a committed query-side read outside an active batch.</summary>
     /// <param name="ct">Cancels opening the read's connection.</param>
@@ -219,7 +223,7 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
             if (checkpoint.Value.Cursor != (context.Checkpoint.Cursor.Value ?? ""))
                 throw new ProjectionConcurrencyException("The Cassie projection checkpoint changed; reload progress.");
 
-            var session = new Session(this, connection, transaction, context.Identity, key, checkpoint.Value.Revision);
+            var session = new Session(this, connection, transaction, context.Identity, key, checkpoint.Value.Revision, ct);
             ObjectDisposedException.ThrowIf(_disposed, this);
             _active = session;
             return session;
@@ -271,10 +275,6 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
 
         GC.SuppressFinalize(this);
     }
-
-    Session Active => !_disposed && _active is { Finished: false } session
-        ? session
-        : throw new NotSupportedException("Write through this repository only while its projection batch is open.");
 
     void IProjectorBoundStore.EnsureServes(CheckpointIdentity identity) => EnsureBoundIdentity(identity);
 
@@ -372,21 +372,38 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
             ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
-    sealed class Session(
-        CassieProjectionStore owner,
-        CassieConnection connection,
-        CassieTransaction transaction,
-        CheckpointIdentity identity,
-        string key,
-        long revision) : IProjectionBatch, IProjectionCommitEvidence
+    sealed class Session : IProjectionBatch, IProjectionCommitEvidence
     {
+        readonly CassieProjectionStore _owner;
+        readonly long _revision;
         int _disposed;
+        int _finished;
         bool _commitStarted;
-        public CassieConnection Connection { get; } = connection;
-        public CassieTransaction Transaction { get; } = transaction;
-        public CheckpointIdentity Identity { get; } = identity;
+
+        public Session(
+            CassieProjectionStore owner,
+            CassieConnection connection,
+            CassieTransaction transaction,
+            CheckpointIdentity identity,
+            string key,
+            long revision,
+            CancellationToken ct
+        )
+        {
+            _owner = owner;
+            Connection = connection;
+            Transaction = transaction;
+            Key = key;
+            _revision = revision;
+            Writes = new ProjectionWriteBatch(identity, owner._writeOwner, this, ct);
+        }
+
+        public CassieConnection Connection { get; }
+        public CassieTransaction Transaction { get; }
+        public string Key { get; }
+        public ProjectionWriteBatch Writes { get; }
         public DomainEventPosition? Source { get; set; }
-        public bool Finished { get; private set; }
+
         public ProjectionCommitOutcome CommitOutcome => Transaction.Outcome switch
         {
             CassieTransactionOutcome.Committed => ProjectionCommitOutcome.Committed,
@@ -396,17 +413,19 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
 
         public async ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
         {
-            if (Finished || Volatile.Read(ref _disposed) != 0)
+            if (Volatile.Read(ref _disposed) != 0 || Interlocked.Exchange(ref _finished, 1) != 0)
                 throw new InvalidOperationException("This projection batch has already finished.");
+
+            Writes.Close();
 
             try
             {
-                await owner.FenceVersionWriteAsync(Connection, Transaction, checkpoint, ct).ConfigureAwait(false);
+                await _owner.FenceVersionWriteAsync(Connection, Transaction, checkpoint, ct).ConfigureAwait(false);
                 await using var command = Command(Connection, Transaction,
-                    $"UPDATE {owner._database.CheckpointTable} SET cursor = @cursor, revision = revision + 1, source_event = @source "
+                    $"UPDATE {_owner._database.CheckpointTable} SET cursor = @cursor, revision = revision + 1, source_event = @source "
                     + "WHERE identity = @identity AND revision = @revision",
                     ("cursor", checkpoint.Cursor.Value ?? ""), ("source", EncodeSource(Source) ?? (object)DBNull.Value),
-                    ("identity", key), ("revision", revision));
+                    ("identity", Key), ("revision", _revision));
 
                 if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1)
                 {
@@ -422,10 +441,6 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
             {
                 throw new ProjectionConcurrencyException("Cassie rejected a concurrent projection commit.", ex);
             }
-            finally
-            {
-                Finished = true;
-            }
         }
 
         public async ValueTask DisposeAsync()
@@ -433,7 +448,7 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
                 return;
 
-            Finished = true;
+            Writes.Close();
 
             try
             {
@@ -441,8 +456,8 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
             }
             finally
             {
-                owner._active = null;
-                owner._activity.ExitBatch();
+                _owner._active = null;
+                _owner._activity.ExitBatch();
             }
         }
     }

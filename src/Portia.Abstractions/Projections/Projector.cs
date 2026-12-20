@@ -72,7 +72,7 @@ abstract class Projector
     /// <returns>A task that completes once every event has been projected.</returns>
     internal abstract ValueTask<Result> ProjectAsync(
         IReadOnlyList<DomainEventRecord> records,
-        IProjectorContext context,
+        ProjectionWriteBatch context,
         CancellationToken ct
     );
 }

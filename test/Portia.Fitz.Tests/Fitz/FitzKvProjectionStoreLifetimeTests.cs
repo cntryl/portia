@@ -23,17 +23,21 @@ public sealed class FitzKvProjectionStoreLifetimeTests
         var client = new FakeKvClient();
         var store = new StrayWriteRepository(client, "kv://portia/state/orders");
 
+        var ct = TestContext.Current.CancellationToken;
+        var checkpoint = new ProjectionCheckpoint(new EventCursor("1"));
+        var first = await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct);
+        var saved = first.Writes!;
+        await using (first)
+            await first.CommitAsync(checkpoint, ct);
+
+        await using var later = await store.BeginAsync(new ProjectionBatchContext(Identity, checkpoint), ct);
+
         // Act
-        await using (var batch =
-                     await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken))
-        {
-            await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("1")), TestContext.Current.CancellationToken);
-        }
+        var error = await Record.ExceptionAsync(() => store.AddAsync(saved, "total", 12));
 
         // Assert
-        var stray = await Assert.ThrowsAsync<InvalidOperationException>(() => store.AddAsync("total", 12));
-
-        Assert.Contains("batch", stray.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("closed", Assert.IsType<ObjectDisposedException>(error).Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(checkpoint, await store.LoadCheckpointAsync(Identity, ct));
     }
 
     /// <summary>
@@ -47,10 +51,10 @@ public sealed class FitzKvProjectionStoreLifetimeTests
         var store = new StrayWriteRepository(new FakeKvClient(), "kv://portia/state/orders");
 
         // Act
-        var exception = await Record.ExceptionAsync(() => store.AddAsync("total", 12));
+        var exception = await Record.ExceptionAsync(() => store.AddAsync(new ProjectionWriteBatch(Identity), "total", 12));
 
         // Assert
-        _ = Assert.IsType<InvalidOperationException>(exception);
+        _ = Assert.IsType<ArgumentException>(exception);
     }
 
     /// <summary>
@@ -104,10 +108,10 @@ public sealed class FitzKvProjectionStoreLifetimeTests
         var client = new FakeKvClient();
         var store = new StrayWriteRepository(client, "kv://portia/state/orders");
         await using var batch = await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct);
-        await store.AddAsync("total", 12);
+        await store.AddAsync(batch.Writes!, "total", 12);
 
         // Act
-        var error = await Record.ExceptionAsync(() => store.NativeTransaction.CommitAsync(KvDurability.Sync, ct));
+        var error = await Record.ExceptionAsync(() => store.NativeTransaction(batch.Writes!).CommitAsync(KvDurability.Sync, ct));
 
         // Assert
         Assert.Contains("Portia", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
@@ -123,23 +127,23 @@ public sealed class FitzKvProjectionStoreLifetimeTests
         var ct = TestContext.Current.CancellationToken;
         var store = new StrayWriteRepository(new FakeKvClient(), "kv://portia/state/orders");
         await using var batch = await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct);
-        var borrowed = store.NativeTransaction;
+        var borrowed = store.NativeTransaction(batch.Writes!);
         await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("1")), ct);
 
         // Act
         var error = await Record.ExceptionAsync(() => borrowed.PutAsync(new byte[] { 1 }, new byte[] { 2 }, ct));
 
         // Assert
-        Assert.Contains("batch", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+        Assert.Contains("closed", Assert.IsType<ObjectDisposedException>(error).Message, StringComparison.Ordinal);
     }
 
     sealed class StrayWriteRepository(IKvClient client, string route)
         : FitzKvProjectionStore(client, route, "orders")
     {
-        public IKvTransaction NativeTransaction => Transaction;
+        public IKvTransaction NativeTransaction(ProjectionWriteBatch batch) => GetBatchTransaction(batch);
 
-        public Task AddAsync(string name, int amount) =>
-            Transaction.PutAsync(Encoding.UTF8.GetBytes("total\0" + name),
+        public Task AddAsync(ProjectionWriteBatch batch, string name, int amount) =>
+            GetBatchTransaction(batch).PutAsync(Encoding.UTF8.GetBytes("total\0" + name),
                 Encoding.UTF8.GetBytes(amount.ToString(CultureInfo.InvariantCulture)));
     }
 }

@@ -36,59 +36,64 @@ public abstract partial class CassieProjectionStore
 
     /// <summary>Inserts or replaces a typed row inside the active batch's projection scope.</summary>
     protected ValueTask UpsertRowAsync<TRow, TKey>(
+        ProjectionWriteBatch batch,
         CassieProjectionTable<TRow, TKey> table,
         TRow row,
         CancellationToken ct = default
     ) where TRow : class where TKey : notnull
     {
         ArgumentNullException.ThrowIfNull(table);
-        return table.UpsertAsync(CreateCommand, CurrentProjectionKey, row, ct);
+        return table.UpsertAsync(sql => CreateCommand(batch, sql), GetBatchProjectionKey(batch), row, ct);
     }
 
     /// <summary>Inserts or replaces rows in the active projection transaction.</summary>
     /// <remarks>When rows share a stored key, the last row replaces the earlier rows.</remarks>
     protected ValueTask UpsertRowsAsync<TRow, TKey>(
+        ProjectionWriteBatch batch,
         CassieProjectionTable<TRow, TKey> table,
         IReadOnlyCollection<TRow> rows,
         CancellationToken ct = default
     ) where TRow : class where TKey : notnull
     {
         ArgumentNullException.ThrowIfNull(table);
-        return table.UpsertManyAsync(CreateCommand, CurrentProjectionKey, rows, ct);
+        return table.UpsertManyAsync(sql => CreateCommand(batch, sql), GetBatchProjectionKey(batch), rows, ct);
     }
 
     /// <summary>Removes the given key inside the active batch's projection scope.</summary>
     protected ValueTask DeleteRowAsync<TRow, TKey>(
+        ProjectionWriteBatch batch,
         CassieProjectionTable<TRow, TKey> table,
         TKey key,
         CancellationToken ct = default
     ) where TRow : class where TKey : notnull
     {
         ArgumentNullException.ThrowIfNull(table);
-        return table.DeleteAsync(CreateCommand, CurrentProjectionKey, key, ct);
+        return table.DeleteAsync(sql => CreateCommand(batch, sql), GetBatchProjectionKey(batch), key, ct);
     }
 
     /// <summary>Finds a typed row inside the active batch, including its staged writes.</summary>
     protected ValueTask<TRow?> ReadStagedRowAsync<TRow, TKey>(
+        ProjectionWriteBatch batch,
         CassieProjectionTable<TRow, TKey> table,
         TKey key,
         CancellationToken ct = default
     ) where TRow : class where TKey : notnull
     {
         ArgumentNullException.ThrowIfNull(table);
-        return table.ReadAsync(CreateCommand, CurrentProjectionKey, key, ct);
+        return table.ReadAsync(sql => CreateCommand(batch, sql), GetBatchProjectionKey(batch), key, ct);
     }
 
     /// <summary>Finds existing rows for distinct stored keys, including staged writes in the active transaction.</summary>
     /// <remarks>Results have no ordering guarantee.</remarks>
     protected ValueTask<IReadOnlyList<TRow>> ReadStagedRowsAsync<TRow, TKey>(
+        ProjectionWriteBatch batch,
         CassieProjectionTable<TRow, TKey> table,
         IReadOnlyCollection<TKey> keys,
         CancellationToken ct = default
     ) where TRow : class where TKey : notnull
     {
         ArgumentNullException.ThrowIfNull(table);
-        return table.ReadManyAsync(CreateCommand, CurrentProjectionKey, keys, ct);
+        return table.ReadManyAsync(sql => CreateCommand(batch, sql), GetBatchProjectionKey(batch), keys, ct);
     }
 
     /// <summary>Finds a typed row in the explicitly selected projection scope.</summary>

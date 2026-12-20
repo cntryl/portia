@@ -19,7 +19,7 @@ public sealed class ProjectorTests
         var stream = new EventStreamAddress("test", "projectors", "one");
         var first = Committed(new ValueChanged(40), 1);
         var second = Committed(new ValueIncremented(2), 2);
-        var context = new ProjectorContext(new CheckpointIdentity(projector.Name, projector.Pattern));
+        var context = new ProjectionWriteBatch(new CheckpointIdentity(projector.Name, projector.Pattern));
 
         await projector.ProjectAsync([new DomainEventRecord(stream, first, 0, new EventCursor("1"))], context, TestContext.Current.CancellationToken);
 
@@ -178,11 +178,58 @@ public sealed class ProjectorTests
 
         // Act
         await projector.ProjectAsync([new DomainEventRecord(stream, ev, 0, new EventCursor("1"))],
-            new ProjectorContext(new CheckpointIdentity(projector.Name, projector.Pattern)), TestContext.Current.CancellationToken);
+            new ProjectionWriteBatch(new CheckpointIdentity(projector.Name, projector.Pattern)), TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal(0, projection.Value);
         Assert.Equal(0, projection.HandlerCount);
+    }
+
+    /// <summary>A canceled handler cannot commit its staged model or checkpoint.</summary>
+    [Fact]
+    public async Task ShouldDiscardModelAndCheckpointGivenHandlerCancelsDuringBatch()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var stream = new EventStreamAddress("test", "projectors", "cancel");
+        var events = new InMemoryEventStore();
+        await events.AppendAsync(stream, 0, [Committed(new ValueChanged(12), 1)], ct);
+        var identity = new CheckpointIdentity("cancel", EventStreamPattern.ForPattern(stream.Realm, stream.Area));
+        var store = new CancelableProjectionStore();
+        var handler = new CancelingProjector(store.Set, cancel);
+        var projector = ProjectorDispatch<CancelingProjector>.Create(handler, store, identity);
+        var runner = new ProjectorRunner(events);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() =>
+            runner.RunAsync(projector, ProjectionCheckpoint.Start, ct: cancel.Token).AsTask());
+
+        // Assert
+        Assert.IsAssignableFrom<OperationCanceledException>(failure);
+        Assert.Equal(0, store.Value);
+        Assert.Equal(ProjectionCheckpoint.Start, await store.LoadCheckpointAsync(identity, ct));
+    }
+
+    sealed class CancelableProjectionStore : InMemoryProjectionStore
+    {
+        public int Value { get; private set; }
+
+        internal void Set(ProjectionWriteBatch batch, int value)
+        {
+            var previous = Value;
+            StageWrite(batch, () => Value = value, () => Value = previous);
+        }
+    }
+
+    internal sealed class CancelingProjector(Action<ProjectionWriteBatch, int> stage, CancellationTokenSource cancel) : IProjectorHandler<ValueChanged>
+    {
+        public ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)
+        {
+            stage(context.Batch, context.Trigger.Value);
+            cancel.Cancel();
+            return ValueTask.FromResult(Result.Success);
+        }
     }
 
     static T Committed<T>(T ev, ulong aggregateVersion)

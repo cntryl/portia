@@ -128,7 +128,7 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
     static void AppendDispatchOne(StringBuilder source, Processor processor, string target, CancellationToken ct)
     {
         Line(source, 1, processor.Projector
-            ? $"static global::System.Threading.Tasks.ValueTask<global::Cntryl.Portia.Result> DispatchOne({target} target, global::Cntryl.Portia.DomainEventRecord record, global::Cntryl.Portia.IProjectorContext context, global::System.Threading.CancellationToken ct)"
+            ? $"static global::System.Threading.Tasks.ValueTask<global::Cntryl.Portia.Result> DispatchOne({target} target, global::Cntryl.Portia.DomainEventRecord record, global::Cntryl.Portia.ProjectionWriteBatch context, global::System.Threading.CancellationToken ct)"
             : $"static global::System.Threading.Tasks.ValueTask<global::Cntryl.Portia.Result> DispatchOne({target} target, global::Cntryl.Portia.DomainEventRecord record, global::Cntryl.Portia.IExecutionContext execution, global::System.Threading.CancellationToken ct)");
         Line(source, 1, "{");
         Line(source, 2, "switch (record.Event)");
@@ -170,7 +170,7 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
         var records = processor.Projector
             ? "global::System.Collections.Generic.IReadOnlyList<global::Cntryl.Portia.DomainEventRecord> records"
             : "global::System.Collections.Generic.IReadOnlyList<global::Cntryl.Portia.IReactorContext> records";
-        var context = processor.Projector ? ", global::Cntryl.Portia.IProjectorContext context" : "";
+        var context = processor.Projector ? ", global::Cntryl.Portia.ProjectionWriteBatch context" : "";
         Line(source, 1,
             $"static async global::System.Threading.Tasks.ValueTask<global::Cntryl.Portia.Result> Dispatch({target} target, {records}{context}, global::System.Threading.CancellationToken ct)");
         Line(source, 1, "{");

@@ -5,3 +5,9 @@ static Cntryl.Portia.Testing.EventAssert.StreamAsync(Cntryl.Portia.IDomainEventR
 Cntryl.Portia.Testing.ProjectorScenario.GivenRecords(params Cntryl.Portia.DomainEventRecord![]! records) -> Cntryl.Portia.Testing.ProjectorScenario!
 Cntryl.Portia.Testing.ReactorScenario.GivenRecords(params Cntryl.Portia.DomainEventRecord![]! records) -> Cntryl.Portia.Testing.ReactorScenario!
 Cntryl.Portia.Testing.ApplicationFixture.RunProcessorUntilIdleAsync<TProcessor>(Cntryl.Portia.TenantId? tenant = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ProjectionCheckpoint>
+*REMOVED*Cntryl.Portia.Testing.InMemoryProjectionStore.GetBatchState<TState>(System.Func<TState!>! create) -> TState!
+Cntryl.Portia.Testing.InMemoryProjectionStore.GetBatchState<TState>(Cntryl.Portia.ProjectionWriteBatch! batch, System.Func<TState!>! create) -> TState!
+*REMOVED*Cntryl.Portia.Testing.InMemoryProjectionStore.StageWrite(System.Action! apply, System.Action! rollback) -> void
+Cntryl.Portia.Testing.InMemoryProjectionStore.StageWrite(Cntryl.Portia.ProjectionWriteBatch! batch, System.Action! apply, System.Action! rollback) -> void
+*REMOVED*Cntryl.Portia.Testing.IProjectionStoreConformanceSession.StageValueAsync(string! value, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.IProjectionStoreConformanceSession.StageValueAsync(Cntryl.Portia.ProjectionWriteBatch! batch, string! value, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask

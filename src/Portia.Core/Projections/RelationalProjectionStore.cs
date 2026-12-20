@@ -13,7 +13,7 @@ public abstract class RelationalProjectionStore : IProjectionStore, IProjectorBo
 {
     readonly string _componentName;
     readonly IsolationLevel _isolationLevel;
-    Batch? _active;
+    readonly object _writeOwner = new();
     int _batchOpen;
 
     /// <summary>Creates a store for one projector and its transaction isolation level.</summary>
@@ -27,24 +27,22 @@ public abstract class RelationalProjectionStore : IProjectionStore, IProjectorBo
     /// <summary>Gets the configured source of ADO.NET connections.</summary>
     protected DbDataSource DataSource { get; }
 
-    /// <summary>Gets the identity whose data and progress the current batch can write.</summary>
-    protected CheckpointIdentity BatchIdentity => Active.Identity;
-
     /// <summary>Executes an application command inside the active projection batch.</summary>
     protected async ValueTask<int> ExecuteBatchAsync(
+        ProjectionWriteBatch batch,
         string sql,
         IReadOnlyList<(string Name, object? Value)> parameters,
         CancellationToken ct
     )
     {
-        await using var command = CreateBatchCommand();
-        Bind(command, sql, parameters);
+        await using var command = CreateBatchCommand(batch, sql, parameters);
         return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     /// <summary>Reads application data inside the active projection batch.</summary>
     /// <remarks>The callback consumes results before Portia closes the reader.</remarks>
     protected async ValueTask<T> QueryBatchAsync<T>(
+        ProjectionWriteBatch batch,
         string sql,
         IReadOnlyList<(string Name, object? Value)> parameters,
         Func<DbDataReader, CancellationToken, ValueTask<T>> read,
@@ -52,36 +50,38 @@ public abstract class RelationalProjectionStore : IProjectionStore, IProjectorBo
     )
     {
         ArgumentNullException.ThrowIfNull(read);
-        await using var command = CreateBatchCommand();
-        Bind(command, sql, parameters);
+        await using var command = CreateBatchCommand(batch, sql, parameters);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         return await read(reader, ct).ConfigureAwait(false);
     }
 
-    DbCommand CreateBatchCommand()
+    DbCommand CreateBatchCommand(ProjectionWriteBatch batch, string sql, IReadOnlyList<(string Name, object? Value)> parameters)
     {
-        var transaction = Active.Transaction;
+        var transaction = batch.GetState<DbTransaction>(_writeOwner);
         var connection = transaction.Connection ?? throw new InvalidOperationException("The projection transaction has no connection.");
-        return connection.CreateCommand();
-    }
+        var command = connection.CreateCommand();
 
-    void Bind(DbCommand command, string sql, IReadOnlyList<(string Name, object? Value)> parameters)
-    {
-        command.Transaction = Active.Transaction;
-        command.CommandText = sql;
-
-        foreach (var (name, value) in parameters)
+        try
         {
-            var parameter = command.CreateParameter();
-            parameter.ParameterName = name;
-            parameter.Value = value ?? DBNull.Value;
-            _ = command.Parameters.Add(parameter);
+            command.Transaction = transaction;
+            command.CommandText = sql;
+
+            foreach (var (name, value) in parameters)
+            {
+                var parameter = command.CreateParameter();
+                parameter.ParameterName = name;
+                parameter.Value = value ?? DBNull.Value;
+                _ = command.Parameters.Add(parameter);
+            }
+
+            return command;
+        }
+        catch
+        {
+            command.Dispose();
+            throw;
         }
     }
-
-    Batch Active => _active is { Finished: false } batch
-        ? batch
-        : throw new InvalidOperationException("A projection batch must be open to stage writes.");
 
     /// <summary>Reads committed progress, returning the origin if the checkpoint is absent.</summary>
     protected abstract ValueTask<ProjectionCheckpoint> ReadCheckpointAsync(
@@ -138,9 +138,7 @@ public abstract class RelationalProjectionStore : IProjectionStore, IProjectorBo
             if (current != context.Checkpoint)
                 throw new ProjectionConcurrencyException("The projection checkpoint changed. Reload progress before replay.");
 
-            var batch = new Batch(this, connection, transaction, context.Identity);
-            _active = batch;
-            return batch;
+            return new Batch(this, connection, transaction, context.Identity, ct);
         }
         catch (Exception error)
         {
@@ -192,21 +190,26 @@ public abstract class RelationalProjectionStore : IProjectionStore, IProjectorBo
         }
     }
 
-    sealed class Batch(RelationalProjectionStore store, DbConnection connection, DbTransaction transaction, CheckpointIdentity identity)
-        : IProjectionBatch, IProjectionCommitEvidence
+    sealed class Batch(
+        RelationalProjectionStore store,
+        DbConnection connection,
+        DbTransaction transaction,
+        CheckpointIdentity identity,
+        CancellationToken cancellation
+    ) : IProjectionBatch, IProjectionCommitEvidence
     {
         int _finished;
         int _disposed;
 
-        public DbTransaction Transaction => transaction;
-        public CheckpointIdentity Identity => identity;
-        public bool Finished => Volatile.Read(ref _finished) != 0;
+        public ProjectionWriteBatch Writes { get; } = new(identity, store._writeOwner, transaction, cancellation);
         public ProjectionCommitOutcome CommitOutcome { get; private set; }
 
         public async ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
         {
             if (Interlocked.Exchange(ref _finished, 1) != 0)
                 throw new InvalidOperationException("This projection batch has already finished.");
+
+            Writes.Close();
 
             if (!await store.WriteCheckpointAsync(transaction, identity, checkpoint, ct).ConfigureAwait(false))
                 throw new ProjectionConcurrencyException("The locked projection checkpoint is missing.");
@@ -222,7 +225,7 @@ public abstract class RelationalProjectionStore : IProjectionStore, IProjectorBo
                 return;
 
             Volatile.Write(ref _finished, 1);
-            store._active = null;
+            Writes.Close();
 
             try
             {

@@ -303,16 +303,16 @@ static partial class Program
 
     internal interface IFleetProjection
     {
-        ValueTask UpdateAsync(int value, CancellationToken ct);
+        ValueTask UpdateAsync(ProjectionWriteBatch batch, int value, CancellationToken ct);
     }
 
     internal sealed class FleetProjectionStore(CassieProjectionDatabase database, string table)
         : CassieProjectionStore(database, CheckpointIdentity.ForVersion(table, FleetSource, 1), 1, [table],
             (schema, ct) => PrepareAsync(schema, table, ct)), IFleetProjection
     {
-        public async ValueTask UpdateAsync(int value, CancellationToken ct)
+        public async ValueTask UpdateAsync(ProjectionWriteBatch batch, int value, CancellationToken ct)
         {
-            await using var command = CreateCommand($"UPDATE {table} SET value = value + @amount WHERE id = 1");
+            await using var command = CreateCommand(batch, $"UPDATE {table} SET value = value + @amount WHERE id = 1");
             _ = command.Parameters.Add(new CassieParameter { ParameterName = "amount", Value = (long)value });
             _ = await command.ExecuteNonQueryAsync(ct);
         }
@@ -330,7 +330,7 @@ static partial class Program
     {
         public async ValueTask<Result> HandleAsync(IProjectorContext<Changed> context, CancellationToken ct)
         {
-            await store.UpdateAsync(context.Trigger.Value, ct);
+            await store.UpdateAsync(context.Batch, context.Trigger.Value, ct);
             return Result.Success;
         }
     }

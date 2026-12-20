@@ -56,7 +56,7 @@ with other tenants cannot use this table-level rebuild. For simultaneous serving
 register a parallel projector with its own name, tables, and checkpoint. It can use the
 same database or a separate one. [Choose a Cassie database per read model](cassie-projections.md#choose-a-database-per-read-model)
 
-Use `CurrentProjectionKey` in model writes and `GetProjectionKey(VersionedIdentity)`
+Use `GetBatchProjectionKey(batch)` in model writes and `GetProjectionKey(VersionedIdentity)`
 in query predicates. Run model queries through `ReadVersionedAsync` and return its
 result to the caller. Materialize the query result
 inside that callback. Portia checks readiness before the query and again before returning

@@ -903,7 +903,7 @@ public sealed class ConformanceRejectionTests
                     throw new ProjectionConcurrencyException("stale checkpoint");
                 }
 
-                _batch = new Batch(this, context, locked);
+                _batch = new Batch(this, context, locked, new StrongBox<string?>());
 
                 if (overlapping)
                 {
@@ -917,9 +917,9 @@ public sealed class ConformanceRejectionTests
 
             public IProjectionStore Store => this;
 
-            public ValueTask StageValueAsync(string value, CancellationToken ct = default)
+            public ValueTask StageValueAsync(ProjectionWriteBatch batch, string value, CancellationToken ct = default)
             {
-                _batch!.Value = value;
+                batch.GetState<StrongBox<string?>>(this).Value = value;
 
                 if (_probe.Shape == ProjectionStoreShape.ChecksCheckpointOnlyAtBegin && value == "winner")
                     _probe._winnerStaged = true;
@@ -941,16 +941,19 @@ public sealed class ConformanceRejectionTests
 
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-            sealed class Batch(Session session, ProjectionBatchContext context, bool locked) : IProjectionBatch
+            sealed class Batch(Session session, ProjectionBatchContext context, bool locked, StrongBox<string?> staged) : IProjectionBatch
             {
                 bool _locked = locked;
 
-                public string? Value { get; set; }
+                public ProjectionWriteBatch Writes { get; } = new(context.Identity, session, staged);
+
+                string? Value => staged.Value;
 
                 public bool FailNext { get; set; }
 
                 public async ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
                 {
+                    Writes.Close(session);
                     // Like a database transaction, a locking batch ends at commit whether or not it succeeds.
                     try
                     {
@@ -972,6 +975,7 @@ public sealed class ConformanceRejectionTests
 
                 public ValueTask DisposeAsync()
                 {
+                    Writes.Close(session);
                     Unlock();
                     return ValueTask.CompletedTask;
                 }

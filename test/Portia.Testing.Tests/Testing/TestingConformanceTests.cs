@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 
 namespace Cntryl.Portia;
 
@@ -286,15 +287,15 @@ public sealed class TestingConformanceTests
                 throw new InvalidOperationException("batch already active");
             }
 
-            _batch = new ProjectionBatch(this, context, leakOnDispose);
+            _batch = new ProjectionBatch(this, context, leakOnDispose, new StrongBox<string?>());
             return ValueTask.FromResult<IProjectionBatch>(_batch);
         }
 
         public IProjectionStore Store => this;
 
-        public ValueTask StageValueAsync(string value, CancellationToken ct = default)
+        public ValueTask StageValueAsync(ProjectionWriteBatch batch, string value, CancellationToken ct = default)
         {
-            (_batch ?? throw new InvalidOperationException("no active batch")).Value = value;
+            batch.GetState<StrongBox<string?>>(this).Value = value;
             return ValueTask.CompletedTask;
         }
 
@@ -313,14 +314,18 @@ public sealed class TestingConformanceTests
             return ValueTask.CompletedTask;
         }
 
-        sealed class ProjectionBatch(ProjectionSession session, ProjectionBatchContext context, bool leakOnDispose)
+        sealed class ProjectionBatch(ProjectionSession session, ProjectionBatchContext context, bool leakOnDispose, StrongBox<string?> staged)
             : IProjectionBatch
         {
             bool _committed;
-            public string? Value { get; set; }
+            public ProjectionWriteBatch Writes { get; } = new(context.Identity, session, staged);
+
+            string? Value => staged.Value;
 
             public ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
             {
+                Writes.Close(session);
+
                 if (session._failNextCommit)
                 {
                     session._failNextCommit = false;
@@ -334,6 +339,8 @@ public sealed class TestingConformanceTests
 
             public ValueTask DisposeAsync()
             {
+                Writes.Close(session);
+
                 if (!_committed && leakOnDispose)
                 {
                     session._probe.Leak(context, Value);

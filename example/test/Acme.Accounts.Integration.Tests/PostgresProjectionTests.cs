@@ -35,8 +35,8 @@ public sealed class PostgresProjectionTests
         var writer = new PostgresAccountRepository(source);
         await using (var batch = await writer.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct))
         {
-            await writer.SaveAsync(balance, history, ct);
-            await writer.StageCheckpointSourceAsync(history.Latest, ct);
+            await writer.SaveAsync(batch.Writes!, balance, history, ct);
+            await writer.StageCheckpointSourceAsync(batch.Writes!, history.Latest, ct);
             await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("seen")), ct);
         }
 
@@ -99,11 +99,11 @@ public sealed class PostgresProjectionTests
 
         await using (batch)
         {
-            await repository.SaveBatchAsync([
+            await repository.SaveBatchAsync(batch.Writes!, [
                 new AccountProjectionEntry(new AccountReadModel(id, 500), HistoryFor(id)),
                 new AccountProjectionEntry(new AccountReadModel(other, 250), HistoryFor(other))
             ], ct);
-            await repository.StageCheckpointSourceAsync(SourceFor(id), ct);
+            await repository.StageCheckpointSourceAsync(batch.Writes!, SourceFor(id), ct);
 
             // Act
             error = await Record.ExceptionAsync(() => batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("reject")), ct).AsTask());
@@ -211,10 +211,10 @@ public sealed class PostgresProjectionTests
         var repository = new PostgresAccountRepository(source);
         await using (var batch = await repository.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct))
         {
-            await repository.SaveAsync(new AccountReadModel(id, 900), history, ct);
+            await repository.SaveAsync(batch.Writes!, new AccountReadModel(id, 900), history, ct);
 
             if (hasEvidence)
-                await repository.StageCheckpointSourceAsync(wrongSource, ct);
+                await repository.StageCheckpointSourceAsync(batch.Writes!, wrongSource, ct);
 
             await batch.CommitAsync(checkpoint, ct);
         }
@@ -249,7 +249,7 @@ public sealed class PostgresProjectionTests
 
         await using (var batch = await repository.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct))
         {
-            await repository.SaveAsync(new AccountReadModel(id, 500), HistoryFor(id), ct);
+            await repository.SaveAsync(batch.Writes!, new AccountReadModel(id, 500), HistoryFor(id), ct);
             await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("7")), ct);
         }
 
@@ -306,10 +306,10 @@ public sealed class PostgresProjectionTests
             public async ValueTask<IProjectionBatch> BeginAsync(ProjectionBatchContext context, CancellationToken ct = default) =>
                 new ProbeBatch(await _repository.BeginAsync(context, ct), this);
 
-            public ValueTask StageValueAsync(string value, CancellationToken ct = default)
+            public ValueTask StageValueAsync(ProjectionWriteBatch batch, string value, CancellationToken ct = default)
             {
                 labels.Add(value);
-                return _repository.SaveAsync(new AccountReadModel(account, labels.Count - 1), HistoryFor(account), ct);
+                return _repository.SaveAsync(batch, new AccountReadModel(account, labels.Count - 1), HistoryFor(account), ct);
             }
 
             public async ValueTask<string?> ReadValueAsync(CheckpointIdentity identity, CancellationToken ct = default)
@@ -334,6 +334,8 @@ public sealed class PostgresProjectionTests
 
             sealed class ProbeBatch(IProjectionBatch inner, ProbeSession session) : IProjectionBatch
             {
+                public ProjectionWriteBatch? Writes => inner.Writes;
+
                 public ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
                 {
                     if (session._rejectCheckpoint)

@@ -28,12 +28,12 @@ public abstract partial class CassieProjectionStore
         return found ? DecodeSource(reader, 1) : null;
     }
 
-    ValueTask IProjectionSourceStore.StageCheckpointSourceAsync(DomainEventPosition source, CancellationToken ct)
+    ValueTask IProjectionSourceStore.StageCheckpointSourceAsync(ProjectionWriteBatch batch, DomainEventPosition source, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(source.Stream);
         ct.ThrowIfCancellationRequested();
-        var batch = Active;
+        var session = batch.GetState<Session>(_writeOwner);
         var pattern = batch.Identity.Pattern;
 
         if (source.Stream.Realm != pattern.Realm || pattern.Area is { } area && source.Stream.Area != area ||
@@ -42,7 +42,7 @@ public abstract partial class CassieProjectionStore
             throw new ArgumentException("The source event must belong to the active projection's stream pattern.", nameof(source));
         }
 
-        batch.Source = source;
+        session.Source = source;
         return ValueTask.CompletedTask;
     }
 

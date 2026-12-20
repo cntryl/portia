@@ -26,7 +26,7 @@ public sealed class FitzKvDocumentedRebuildSafetyProof(FitzBrokerFixture broker)
         await using (var batch =
                      await repository.BeginAsync(new ProjectionBatchContext(live, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken))
         {
-            await repository.IncrementBalanceAsync(account, 625);
+            await repository.IncrementBalanceAsync(batch.Writes!, account, 625);
             await batch.CommitAsync(checkpoint, TestContext.Current.CancellationToken);
         }
 
@@ -36,7 +36,7 @@ public sealed class FitzKvDocumentedRebuildSafetyProof(FitzBrokerFixture broker)
         await using (var batch =
                      await repository.BeginAsync(new ProjectionBatchContext(candidate, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken))
         {
-            await repository.IncrementBalanceAsync(account, 500);
+            await repository.IncrementBalanceAsync(batch.Writes!, account, 500);
             await batch.CommitAsync(checkpoint, TestContext.Current.CancellationToken);
         }
 
@@ -66,7 +66,7 @@ public sealed class FitzKvDocumentedRebuildSafetyProof(FitzBrokerFixture broker)
         foreach (var identity in new[] { live, candidate })
         {
             await using var seed = await repository.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken);
-            await repository.IncrementBalanceAsync(account, 1);
+            await repository.IncrementBalanceAsync(seed.Writes!, account, 1);
             await seed.CommitAsync(first, TestContext.Current.CancellationToken);
         }
 
@@ -75,7 +75,7 @@ public sealed class FitzKvDocumentedRebuildSafetyProof(FitzBrokerFixture broker)
         var context = new ProjectionBatchContext(candidate, first);
         await using var batch = await repository.BeginAsync(context, TestContext.Current.CancellationToken);
         var conflict = await Record.ExceptionAsync(async () => await contender.BeginAsync(context, TestContext.Current.CancellationToken));
-        var removed = await repository.DeleteBalancesAsync();
+        var removed = await repository.DeleteBalancesAsync(batch.Writes!);
         await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("2")), TestContext.Current.CancellationToken);
 
         // Assert
@@ -91,25 +91,27 @@ public sealed class FitzKvDocumentedRebuildSafetyProof(FitzBrokerFixture broker)
         internal List<string> WriteRoutes { get; } = [];
 
         // The key and delta calculation intentionally follow docs/projectors-and-reactors.md.
-        internal async Task IncrementBalanceAsync(Uuid accountId, int amount)
+        internal async Task IncrementBalanceAsync(ProjectionWriteBatch batch, Uuid accountId, int amount)
         {
-            WriteRoutes.Add(Transaction.Route);
+            var transaction = GetBatchTransaction(batch);
+            WriteRoutes.Add(transaction.Route);
             var key = BalanceKey(accountId);
-            var current = await Transaction.GetAsync(key);
+            var current = await transaction.GetAsync(key);
             var balance = current is KvFound { Value: var currentBytes }
                 ? BinaryPrimitives.ReadInt64BigEndian(currentBytes.Span)
                 : 0;
             var next = new byte[sizeof(long)];
             BinaryPrimitives.WriteInt64BigEndian(next, balance + amount);
-            await Transaction.PutAsync(key, next);
+            await transaction.PutAsync(key, next);
         }
 
-        internal async Task<int> DeleteBalancesAsync()
+        internal async Task<int> DeleteBalancesAsync(ProjectionWriteBatch batch)
         {
-            var page = await Transaction.ScanAsync(new KvScanQuery("balance"u8.ToArray(), "balancf"u8.ToArray()));
+            var transaction = GetBatchTransaction(batch);
+            var page = await transaction.ScanAsync(new KvScanQuery("balance"u8.ToArray(), "balancf"u8.ToArray()));
 
             foreach (var pair in page.Pairs)
-                await Transaction.DeleteAsync(pair.Key);
+                await transaction.DeleteAsync(pair.Key);
 
             return page.Pairs.Count;
         }

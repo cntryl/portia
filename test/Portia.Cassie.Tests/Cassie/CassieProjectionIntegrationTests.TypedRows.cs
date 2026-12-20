@@ -74,17 +74,17 @@ public sealed partial class CassieProjectionIntegrationTests
         AccountRow? staged;
         await using (var batch = await writer.BeginAsync(new ProjectionBatchContext(live, ProjectionCheckpoint.Start), ct))
         {
-            await writer.PutAsync(new AccountRow(dollar, 1), ct);
-            await writer.PutAsync(closed, ct);
-            await writer.PutAsync(new AccountRow(euro, 75), ct);
-            staged = await writer.GetStagedAsync(dollar, ct);
+            await writer.PutAsync(batch.Writes!, new AccountRow(dollar, 1), ct);
+            await writer.PutAsync(batch.Writes!, closed, ct);
+            await writer.PutAsync(batch.Writes!, new AccountRow(euro, 75), ct);
+            staged = await writer.GetStagedAsync(batch.Writes!, dollar, ct);
             await batch.CommitAsync(checkpoint, ct);
         }
 
-        await using (await writer.BeginAsync(new ProjectionBatchContext(live, checkpoint), ct))
+        await using (var batch = await writer.BeginAsync(new ProjectionBatchContext(live, checkpoint), ct))
         {
-            await writer.RemoveAsync(dollar, ct);
-            await writer.PutAsync(new AccountRow(euro, 0), ct);
+            await writer.RemoveAsync(batch.Writes!, dollar, ct);
+            await writer.PutAsync(batch.Writes!, new AccountRow(euro, 0), ct);
         }
 
         var rows = await reader.GetAsync(live, [dollar, euro, dollar, missing], ct);
@@ -94,7 +94,7 @@ public sealed partial class CassieProjectionIntegrationTests
         var emptyOther = await reader.GetAsync(other, dollar, ct);
         await using (var batch = await writer.BeginAsync(new ProjectionBatchContext(live, checkpoint), ct))
         {
-            await writer.RemoveAsync(dollar, ct);
+            await writer.RemoveAsync(batch.Writes!, dollar, ct);
             await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("2")), ct);
         }
 
@@ -155,16 +155,16 @@ public sealed partial class CassieProjectionIntegrationTests
 
         // Act
         var beforeCommands = Volatile.Read(ref commands);
-        await writer.PutManyAsync([.. rows, updated], ct);
-        var staged = await writer.GetStagedManyAsync(keys, ct);
+        await writer.PutManyAsync(batch.Writes!, [.. rows, updated], ct);
+        var staged = await writer.GetStagedManyAsync(batch.Writes!, keys, ct);
         var batchCommands = Volatile.Read(ref commands) - beforeCommands;
-        var empty = await writer.GetStagedManyAsync([], ct);
+        var empty = await writer.GetStagedManyAsync(batch.Writes!, [], ct);
         var uncommitted = await reader.GetAsync(identity, updated.Key, ct);
         await batch.CommitAsync(checkpoint, ct);
         await batch.DisposeAsync();
-        await using (await writer.BeginAsync(new ProjectionBatchContext(identity, checkpoint), ct))
+        await using (var discarded = await writer.BeginAsync(new ProjectionBatchContext(identity, checkpoint), ct))
         {
-            await writer.PutManyAsync([updated with { Balance = 0 }], ct);
+            await writer.PutManyAsync(discarded.Writes!, [updated with { Balance = 0 }], ct);
         }
 
         // Assert
@@ -200,10 +200,10 @@ public sealed partial class CassieProjectionIntegrationTests
         var high = new AccountRow(new AccountKey("primary", "CAD"), 50);
         await using (var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), ct))
         {
-            await repository.PutAsync(dollar, ct);
-            await repository.PutAsync(euro, ct);
-            await repository.PutAsync(high, ct);
-            await repository.PutAsync(new AccountRow(new AccountKey("excluded", "EUR"), 10), ct);
+            await repository.PutAsync(batch.Writes!, dollar, ct);
+            await repository.PutAsync(batch.Writes!, euro, ct);
+            await repository.PutAsync(batch.Writes!, high, ct);
+            await repository.PutAsync(batch.Writes!, new AccountRow(new AccountKey("excluded", "EUR"), 10), ct);
             await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("1")), ct);
         }
 
@@ -212,7 +212,7 @@ public sealed partial class CassieProjectionIntegrationTests
         await using (var batch = await repository.BeginAsync(
             new ProjectionBatchContext(identity, new ProjectionCheckpoint(new EventCursor("1"))), ct))
         {
-            await repository.PutAsync(new AccountRow(new AccountKey("earlier", "USD"), 100), ct);
+            await repository.PutAsync(batch.Writes!, new AccountRow(new AccountKey("earlier", "USD"), 100), ct);
             await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("2")), ct);
         }
 
@@ -301,7 +301,7 @@ public sealed partial class CassieProjectionIntegrationTests
     {
         public async ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)
         {
-            await repository.SetAsync(new VersionedTypedRow(context.Trigger.Metadata.AggregateId.ToGuid(), context.Trigger.Value), ct);
+            await repository.SetAsync(context.Batch, new VersionedTypedRow(context.Trigger.Metadata.AggregateId.ToGuid(), context.Trigger.Value), ct);
             return Result.Success;
         }
     }
@@ -332,7 +332,7 @@ public sealed partial class CassieProjectionIntegrationTests
             });
         }
 
-        internal ValueTask SetAsync(VersionedTypedRow row, CancellationToken ct) => UpsertRowAsync(_table, row, ct);
+        internal ValueTask SetAsync(ProjectionWriteBatch batch, VersionedTypedRow row, CancellationToken ct) => UpsertRowAsync(batch, _table, row, ct);
 
         internal ValueTask<Result<VersionedTypedRow?>> FindAsync(Guid account, CancellationToken ct) =>
             ReadVersionedRowAsync(_table, account, ct);
@@ -349,11 +349,11 @@ public sealed partial class CassieProjectionIntegrationTests
         CassieProjectionTable<AccountRow, AccountKey> table
     ) : CassieProjectionStore(database, "AccountProjector")
     {
-        internal ValueTask PutAsync(AccountRow row, CancellationToken ct) => UpsertRowAsync(table, row, ct);
+        internal ValueTask PutAsync(ProjectionWriteBatch batch, AccountRow row, CancellationToken ct) => UpsertRowAsync(batch, table, row, ct);
 
-        internal ValueTask PutManyAsync(IReadOnlyCollection<AccountRow> rows, CancellationToken ct) => UpsertRowsAsync(table, rows, ct);
+        internal ValueTask PutManyAsync(ProjectionWriteBatch batch, IReadOnlyCollection<AccountRow> rows, CancellationToken ct) => UpsertRowsAsync(batch, table, rows, ct);
 
-        internal ValueTask RemoveAsync(AccountKey key, CancellationToken ct) => DeleteRowAsync(table, key, ct);
+        internal ValueTask RemoveAsync(ProjectionWriteBatch batch, AccountKey key, CancellationToken ct) => DeleteRowAsync(batch, table, key, ct);
 
         internal async ValueTask<Result<CassieProjectionPage<AccountRow>>> GetPageAsync(
             CheckpointIdentity identity,
@@ -365,10 +365,10 @@ public sealed partial class CassieProjectionIntegrationTests
             return await ReadPageAsync(read, table, identity, options, ct);
         }
 
-        internal ValueTask<AccountRow?> GetStagedAsync(AccountKey key, CancellationToken ct) => ReadStagedRowAsync(table, key, ct);
+        internal ValueTask<AccountRow?> GetStagedAsync(ProjectionWriteBatch batch, AccountKey key, CancellationToken ct) => ReadStagedRowAsync(batch, table, key, ct);
 
-        internal ValueTask<IReadOnlyList<AccountRow>> GetStagedManyAsync(IReadOnlyCollection<AccountKey> keys, CancellationToken ct) =>
-            ReadStagedRowsAsync(table, keys, ct);
+        internal ValueTask<IReadOnlyList<AccountRow>> GetStagedManyAsync(ProjectionWriteBatch batch, IReadOnlyCollection<AccountKey> keys, CancellationToken ct) =>
+            ReadStagedRowsAsync(batch, table, keys, ct);
 
         internal ValueTask<CassieProjectionReadSession> StartReadAsync(CancellationToken ct) => OpenReadAsync(ct);
 

@@ -475,7 +475,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         await using (var batch = await store.BeginAsync(
                          new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken))
         {
-            await store.StageAsync(identity, "reused", CancellationToken.None);
+            await store.StageAsync(batch.Writes!, "reused", CancellationToken.None);
             await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("1")), TestContext.Current.CancellationToken);
         }
 
@@ -1212,7 +1212,6 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         : IProjectionStoreConformanceSession, IProjectionStore
     {
         bool _failNextCommit;
-        CheckpointIdentity? _identity;
 
         public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(
             CheckpointIdentity identity,
@@ -1225,14 +1224,13 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         )
         {
             ArgumentNullException.ThrowIfNull(context);
-            _identity = context.Identity;
             return new FailableBatch(this, await repository.BeginAsync(context, ct));
         }
 
         public IProjectionStore Store => this;
 
-        public ValueTask StageValueAsync(string value, CancellationToken ct = default) =>
-            new(repository.StageAsync(_identity!, value, ct));
+        public ValueTask StageValueAsync(ProjectionWriteBatch batch, string value, CancellationToken ct = default) =>
+            new(repository.StageAsync(batch, value, ct));
 
         public ValueTask<string?> ReadValueAsync(CheckpointIdentity identity, CancellationToken ct = default) =>
             repository.ReadAsync(identity, ct);
@@ -1250,6 +1248,8 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         // still runs when the suite disposes the batch, which is the behavior under test.
         sealed class FailableBatch(FitzKvProjectionSession session, IProjectionBatch inner) : IProjectionBatch
         {
+            public ProjectionWriteBatch? Writes => inner.Writes;
+
             public ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
             {
                 if (session._failNextCommit)
@@ -1270,8 +1270,8 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
     sealed class FitzKvValueRepository(IKvClient kv, string route, string componentName)
         : FitzKvProjectionStore(kv, route, componentName)
     {
-        public Task StageAsync(CheckpointIdentity identity, string value, CancellationToken ct) =>
-            Transaction.PutAsync(ValueKey(identity), Encoding.UTF8.GetBytes(value), ct);
+        public Task StageAsync(ProjectionWriteBatch batch, string value, CancellationToken ct) =>
+            GetBatchTransaction(batch).PutAsync(ValueKey(batch.Identity), Encoding.UTF8.GetBytes(value), ct);
 
         // A query-side read runs outside any batch, so it finds the workload's resource the same way
         // an application's read model would: through the store's own read transaction for that realm.

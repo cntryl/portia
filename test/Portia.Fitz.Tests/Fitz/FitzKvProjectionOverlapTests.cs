@@ -27,7 +27,7 @@ public sealed class FitzKvProjectionOverlapTests
             _ = await Assert.ThrowsAsync<InvalidOperationException>(async () => await secondOpen);
             client.ReleaseFirst.TrySetResult();
             await using var accepted = await firstOpen.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-            await repository.StageAsync("first-batch-value");
+            await repository.StageAsync(accepted.Writes!, "first-batch-value");
             var acceptedNext = new ProjectionCheckpoint(new EventCursor("1"));
             await accepted.CommitAsync(acceptedNext, TestContext.Current.CancellationToken);
             Assert.Equal(acceptedNext.Cursor,
@@ -43,8 +43,8 @@ public sealed class FitzKvProjectionOverlapTests
         client.ReleaseSecond.TrySetResult();
         await using var secondBatch = await secondOpen.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-        await repository.StageAsync("first-batch-value");
-        Assert.Equal(client.Inner.Transactions[1].Route, repository.WriteRoute);
+        await repository.StageAsync(firstBatch.Writes!, "first-batch-value");
+        Assert.Equal(client.Inner.Transactions[0].Route, repository.WriteRoute);
         var next = new ProjectionCheckpoint(new EventCursor("1"));
         await firstBatch.CommitAsync(next, TestContext.Current.CancellationToken);
 
@@ -99,7 +99,7 @@ public sealed class FitzKvProjectionOverlapTests
         _ = await Assert.ThrowsAsync<IOException>(async () => await repository.BeginAsync(context, TestContext.Current.CancellationToken));
 
         await using var batch = await repository.BeginAsync(context, TestContext.Current.CancellationToken);
-        await repository.StageAsync("reused");
+        await repository.StageAsync(batch.Writes!, "reused");
         await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("1")), TestContext.Current.CancellationToken);
 
         Assert.Equal("reused", Encoding.UTF8.GetString(client.Inner.Read(OverlapRepository.DataKey)!));
@@ -123,7 +123,7 @@ public sealed class FitzKvProjectionOverlapTests
         client.DisposeFailure = null;
 
         await using var batch = await repository.BeginAsync(context, TestContext.Current.CancellationToken);
-        await repository.StageAsync("reused");
+        await repository.StageAsync(batch.Writes!, "reused");
         await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("1")), TestContext.Current.CancellationToken);
 
         Assert.Equal("reused", Encoding.UTF8.GetString(client.Read(OverlapRepository.DataKey)!));
@@ -146,7 +146,7 @@ public sealed class FitzKvProjectionOverlapTests
 
         // Assert
         _ = await Assert.ThrowsAsync<InvalidOperationException>(async () => await repository.BeginAsync(context, TestContext.Current.CancellationToken));
-        await repository.StageAsync("current");
+        await repository.StageAsync(current.Writes!, "current");
         await current.CommitAsync(new ProjectionCheckpoint(new EventCursor("1")), TestContext.Current.CancellationToken);
     }
 
@@ -183,10 +183,11 @@ public sealed class FitzKvProjectionOverlapTests
             await using var transaction = await BeginReadAsync(realm);
         }
 
-        internal Task StageAsync(string value)
+        internal Task StageAsync(ProjectionWriteBatch batch, string value)
         {
-            WriteRoute = Transaction.Route;
-            return Transaction.PutAsync(DataKey, Encoding.UTF8.GetBytes(value));
+            var transaction = GetBatchTransaction(batch);
+            WriteRoute = transaction.Route;
+            return transaction.PutAsync(DataKey, Encoding.UTF8.GetBytes(value));
         }
     }
 

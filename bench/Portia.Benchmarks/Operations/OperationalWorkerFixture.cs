@@ -90,7 +90,7 @@ sealed class JournalBenchmarkWorkload(string realm, int index, JournalBenchmarkO
 /// <summary>The application port the journal benchmark projector stores through.</summary>
 interface IJournalBenchmarkProjection
 {
-    ValueTask StoreAsync(int sequence, CancellationToken ct);
+    ValueTask StoreAsync(ProjectionWriteBatch batch, int sequence, CancellationToken ct);
 }
 
 sealed class JournalBenchmarkProjection(IKvClient kv, JournalBenchmarkWorkload workload) :
@@ -113,10 +113,10 @@ sealed class JournalBenchmarkProjection(IKvClient kv, JournalBenchmarkWorkload w
         return new MeasuredBatch(await BeginAsync(context, ct), this);
     }
 
-    public async ValueTask StoreAsync(int sequence, CancellationToken ct)
+    public async ValueTask StoreAsync(ProjectionWriteBatch batch, int sequence, CancellationToken ct)
     {
         _sequence = sequence;
-        await Transaction.PutAsync(EventKey(sequence), "applied"u8.ToArray(), ct);
+        await GetBatchTransaction(batch).PutAsync(EventKey(sequence), "applied"u8.ToArray(), ct);
     }
 
     internal async ValueTask<bool> HasAppliedAsync(int sequence, CancellationToken ct)
@@ -129,6 +129,8 @@ sealed class JournalBenchmarkProjection(IKvClient kv, JournalBenchmarkWorkload w
 
     sealed class MeasuredBatch(IProjectionBatch batch, JournalBenchmarkProjection projection) : IProjectionBatch
     {
+        public ProjectionWriteBatch? Writes => batch.Writes;
+
         public async ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
         {
             await batch.CommitAsync(checkpoint, ct);
@@ -149,7 +151,7 @@ sealed class JournalBenchmarkProjector(IJournalBenchmarkProjection store, Journa
         if (workload.OutageActive)
             return Result.Failure(RequestError.Validation("shared application dependency closed", isTransient: true));
 
-        await store.StoreAsync(context.Trigger.Sequence, ct);
+        await store.StoreAsync(context.Batch, context.Trigger.Sequence, ct);
         return Result.Success;
     }
 }

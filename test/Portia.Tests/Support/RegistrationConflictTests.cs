@@ -574,7 +574,7 @@ sealed class RepeatedProjector(IProjectionStore store) : IProjectorHandler<Repea
 
 interface IBalanceProjection
 {
-    void Record(int balance);
+    void Record(ProjectionWriteBatch batch, int balance);
 }
 
 interface IOpeningBalance
@@ -591,7 +591,7 @@ sealed class SeparateBalance : IBalanceProjection
 {
     public int Balance { get; private set; }
 
-    public void Record(int balance) => Balance = balance;
+    public void Record(ProjectionWriteBatch batch, int balance) => Balance = balance;
 }
 
 sealed class BalanceProjectionStore : InMemoryProjectionStore, IOpeningBalance, IBalanceProjection
@@ -599,10 +599,10 @@ sealed class BalanceProjectionStore : InMemoryProjectionStore, IOpeningBalance, 
     public int Balance { get; private set; }
     public int Opening => -1;
 
-    public void Record(int balance)
+    public void Record(ProjectionWriteBatch batch, int balance)
     {
         var previous = Balance;
-        StageWrite(() => Balance = balance, () => Balance = previous);
+        StageWrite(batch, () => Balance = balance, () => Balance = previous);
     }
 }
 
@@ -610,7 +610,7 @@ sealed class BalanceProjector(IOpeningBalance opening, IBalanceProjection balanc
 {
     public ValueTask<Result> HandleAsync(IProjectorContext<RepeatedEvent> context, CancellationToken ct)
     {
-        balance.Record(opening.Opening);
+        balance.Record(context.Batch, opening.Opening);
         return ValueTask.FromResult(Result.Success);
     }
 }

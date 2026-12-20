@@ -201,6 +201,7 @@ sealed class ProjectorRunner(IDomainEventReader reader)
         var committed = false;
         var outcomeUnknown = false;
         IProjectionBatch? batch = null;
+        ProjectionWriteBatch? writes = null;
         Exception? failure = null;
 
         try
@@ -210,10 +211,15 @@ sealed class ProjectorRunner(IDomainEventReader reader)
 
             var context = new ProjectionBatchContext(identity, checkpoint);
             batch = await projector.Store.BeginAsync(context, ct).ConfigureAwait(false);
+            writes = batch.Writes ?? new ProjectionWriteBatch(identity, ct);
+
+            if (writes.Identity != identity)
+                throw new NotSupportedException("The projection store returned write access for a different checkpoint identity.");
+
             stage = ProcessorFailureStage.Handling;
             ct.ThrowIfCancellationRequested();
             using var observation = session?.Observe();
-            var result = await projector.ProjectAsync(records, new ProjectorContext(identity), ct)
+            var result = await projector.ProjectAsync(records, writes, ct)
                 .ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
 
@@ -221,8 +227,9 @@ sealed class ProjectorRunner(IDomainEventReader reader)
                 throw new ProcessorFailureException(identity, checkpoint, stage, first, last, error: result.Error);
 
             if (projector.Store is IProjectionSourceStore sourceStore)
-                await sourceStore.StageCheckpointSourceAsync(DomainEventPosition.FromRecord(last), ct).ConfigureAwait(false);
+                await sourceStore.StageCheckpointSourceAsync(writes, DomainEventPosition.FromRecord(last), ct).ConfigureAwait(false);
 
+            writes.Close();
             stage = ProcessorFailureStage.Committing;
             await batch.CommitAsync(nextCheckpoint, ct).ConfigureAwait(false);
             committed = true;
@@ -261,7 +268,10 @@ sealed class ProjectorRunner(IDomainEventReader reader)
                 failure = diagnostic;
             }
         }
-
+        finally
+        {
+            writes?.Close();
+        }
 
         try
         {

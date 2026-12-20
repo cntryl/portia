@@ -17,31 +17,32 @@ public sealed class CassieAccountRepository(CassieProjectionDatabase database, C
 
     /// <inheritdoc />
     public async ValueTask<(AccountReadModel? Balance, AccountProjectionHistory? History)> GetForUpdateAsync(
+        ProjectionWriteBatch batch,
         Uuid accountId,
         CancellationToken ct
     )
     {
-        var row = await ReadStagedRowAsync(Balances, accountId, ct).ConfigureAwait(false);
+        var row = await ReadStagedRowAsync(batch, Balances, accountId, ct).ConfigureAwait(false);
         return (row?.Balance, row?.History);
     }
 
     /// <inheritdoc />
-    public ValueTask SaveAsync(AccountReadModel account, AccountProjectionHistory history, CancellationToken ct) =>
-        UpsertRowAsync(Balances, new AccountProjectionEntry(account, history), ct);
+    public ValueTask SaveAsync(ProjectionWriteBatch batch, AccountReadModel account, AccountProjectionHistory history, CancellationToken ct) =>
+        UpsertRowAsync(batch, Balances, new AccountProjectionEntry(account, history), ct);
 
     /// <inheritdoc />
-    public async ValueTask<Dictionary<Uuid, AccountProjectionEntry>> LoadBatchAsync(IReadOnlySet<Uuid> accountIds, CancellationToken ct)
+    public async ValueTask<Dictionary<Uuid, AccountProjectionEntry>> LoadBatchAsync(ProjectionWriteBatch batch, IReadOnlySet<Uuid> accountIds, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(accountIds.Count, IAccountProjectionRepository.MaxBatchSize);
-        var rows = await ReadStagedRowsAsync(Balances, accountIds, ct).ConfigureAwait(false);
+        var rows = await ReadStagedRowsAsync(batch, Balances, accountIds, ct).ConfigureAwait(false);
         return rows.ToDictionary(static row => row.Balance.AccountId);
     }
 
     /// <inheritdoc />
-    public ValueTask SaveBatchAsync(IReadOnlyCollection<AccountProjectionEntry> updates, CancellationToken ct)
+    public ValueTask SaveBatchAsync(ProjectionWriteBatch batch, IReadOnlyCollection<AccountProjectionEntry> updates, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(updates.Count, IAccountProjectionRepository.MaxBatchSize);
-        return UpsertRowsAsync(Balances, updates, ct);
+        return UpsertRowsAsync(batch, Balances, updates, ct);
     }
 
     ValueTask<Result<ProjectionSnapshot<AccountProjectionEntry?>>> IAccountProjectionView.ReadAsync(

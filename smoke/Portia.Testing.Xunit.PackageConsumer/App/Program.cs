@@ -138,33 +138,33 @@ public static class ExampleSchema
 }
 abstract class ExampleRepository(CassieProjectionDatabase database, string name) : CassieProjectionStore(database, name)
 {
-    public async ValueTask AddRowAsync(string value, CancellationToken ct)
+    public async ValueTask AddRowAsync(ProjectionWriteBatch batch, string value, CancellationToken ct)
     {
-        await using var command = CreateCommand("INSERT INTO example_rows (id, value) VALUES (@id, @value)");
-        command.Parameters.Add(new CassieParameter { ParameterName = "id", Value = CurrentProjectionKey + value });
+        await using var command = CreateCommand(batch, "INSERT INTO example_rows (id, value) VALUES (@id, @value)");
+        command.Parameters.Add(new CassieParameter { ParameterName = "id", Value = GetBatchProjectionKey(batch) + value });
         command.Parameters.Add(new CassieParameter { ParameterName = "value", Value = value });
         await command.ExecuteNonQueryAsync(ct);
     }
 }
 interface IGlobalRepository
 {
-    ValueTask AddRowAsync(string value, CancellationToken ct);
+    ValueTask AddRowAsync(ProjectionWriteBatch batch, string value, CancellationToken ct);
 }
 interface ITenantRepository
 {
-    ValueTask AddRowAsync(string value, CancellationToken ct);
+    ValueTask AddRowAsync(ProjectionWriteBatch batch, string value, CancellationToken ct);
 }
 interface IGraphRepository
 {
-    ValueTask AddGraphAsync(CancellationToken ct);
+    ValueTask AddGraphAsync(ProjectionWriteBatch batch, CancellationToken ct);
 }
 sealed class GlobalRepository(CassieProjectionDatabase db) : ExampleRepository(db, "global"), IGlobalRepository;
 sealed class TenantRepository(CassieProjectionDatabase db) : ExampleRepository(db, "tenant"), ITenantRepository;
 sealed class GraphRepository(CassieProjectionDatabase db) : ExampleRepository(db, "graph"), IGraphRepository
 {
-    public async ValueTask AddGraphAsync(CancellationToken ct)
+    public async ValueTask AddGraphAsync(ProjectionWriteBatch batch, CancellationToken ct)
     {
-        await using var command = CreateCommand("INSERT INTO example_people (id, name) VALUES (1, 'a'), (2, 'b')");
+        await using var command = CreateCommand(batch, "INSERT INTO example_people (id, name) VALUES (1, 'a'), (2, 'b')");
         await command.ExecuteNonQueryAsync(ct);
         command.CommandText = "INSERT INTO example_links (id, source_id, target_id) VALUES (1, 1, 2)";
         await command.ExecuteNonQueryAsync(ct);
@@ -177,7 +177,9 @@ sealed class GraphProjector(IGraphRepository repository) : IBatchProjectorHandle
 
     public async ValueTask<Result> HandleAsync(System.Collections.Generic.IReadOnlyList<IProjectorContext<ExampleEvent>> contexts, CancellationToken ct)
     {
-        await repository.AddGraphAsync(ct);
+        if (contexts.Count > 0)
+            await repository.AddGraphAsync(contexts[0].Batch, ct);
+
         return Result.Success;
     }
 }
@@ -188,7 +190,7 @@ sealed class GlobalProjector(IGlobalRepository repository) : IBatchProjectorHand
     public async ValueTask<Result> HandleAsync(System.Collections.Generic.IReadOnlyList<IProjectorContext<ExampleEvent>> contexts, CancellationToken ct)
     {
         foreach (var context in contexts)
-            await repository.AddRowAsync(context.Trigger.Value, ct);
+            await repository.AddRowAsync(context.Batch, context.Trigger.Value, ct);
 
         return Result.Success;
     }
@@ -200,7 +202,7 @@ sealed class TenantProjector(ITenantRepository repository) : IBatchProjectorHand
     public async ValueTask<Result> HandleAsync(System.Collections.Generic.IReadOnlyList<IProjectorContext<ExampleEvent>> contexts, CancellationToken ct)
     {
         foreach (var context in contexts)
-            await repository.AddRowAsync(context.Trigger.Value, ct);
+            await repository.AddRowAsync(context.Batch, context.Trigger.Value, ct);
 
         return Result.Success;
     }
