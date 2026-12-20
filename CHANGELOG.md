@@ -6,6 +6,10 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+- Fitz KV projectors commit source evidence with their data and checkpoints. Rebuild existing
+  projections into a fresh generation when their checkpoints lack this evidence.
+  [Fitz KV projections](docs/projectors-and-reactors.md#fitz-kv-persistence)
+
 - Cassie versions declare model shape separately from generation. Compatible readers pin the
   active generation, and rollback rebuilds the earlier shape under a fresh generation. Version
   metadata now includes model and source evidence. Rebuild in a fresh database namespace when replacing the

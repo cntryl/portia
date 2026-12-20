@@ -468,7 +468,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
 
         await using (var repair = await repairClient.Kv.BeginAsync(resource, ct: TestContext.Current.CancellationToken))
         {
-            await repair.PutAsync(key, FitzKvCheckpoints.Encode(EventCursor.Start), TestContext.Current.CancellationToken);
+            await repair.PutAsync(key, FitzKvProjectionStore.EncodeProgress(ProjectionCheckpoint.Start), TestContext.Current.CancellationToken);
             await repair.CommitAsync(KvDurability.Sync, TestContext.Current.CancellationToken);
         }
 

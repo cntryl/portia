@@ -5,9 +5,8 @@ using System.Text.Json;
 namespace Cntryl.Portia;
 
 /// <summary>
-///     Encodes a <see cref="CheckpointIdentity" /> and <see cref="ProjectionCheckpoint" /> as Fitz KV
-///     key/value bytes, shared by <see cref="FitzKvCheckpointStore" /> and <see cref="FitzKvProjectionStore" />
-///     so both encode identically and can be pointed at the same base route.
+///     Encodes Fitz KV checkpoint keys and the standalone checkpoint store's values. Projection stores
+///     share the key encoding and commit their source evidence with the cursor.
 /// </summary>
 static class FitzKvCheckpoints
 {
@@ -69,9 +68,13 @@ static class FitzKvCheckpoints
     )
     {
         var result = await GetAsync(client, route, Key(identity), ct).ConfigureAwait(false);
-        return result is KvFound { Value: var resultBytes }
-            ? new ProjectionCheckpoint(Decode(resultBytes.Span))
-            : ProjectionCheckpoint.Start;
+        return result switch
+        {
+            KvFound { Value: var bytes } when FitzKvProjectionStore.IsProjectionProgress(bytes.Span) =>
+                FitzKvProjectionStore.DecodeProgress(result, identity).Checkpoint,
+            KvFound { Value: var bytes } => new ProjectionCheckpoint(Decode(bytes.Span)),
+            _ => ProjectionCheckpoint.Start
+        };
     }
 
     /// <summary>Reads one committed KV value in a batched call.</summary>

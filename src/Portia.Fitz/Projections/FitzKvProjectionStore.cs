@@ -28,8 +28,8 @@ namespace Cntryl.Portia;
 ///     The workload name of the projector this repository serves: the ID it is registered under with
 ///     <c>AddProjector</c>, which is also its checkpoint name.
 /// </param>
-public abstract class FitzKvProjectionStore(IKvClient client, string route, ProjectorIdentity projector)
-    : IProjectionStore, IProjectorBoundStore
+public abstract partial class FitzKvProjectionStore(IKvClient client, string route, ProjectorIdentity projector)
+    : IProjectionSourceStore, IProjectorBoundStore
 {
     readonly IKvClient _client = client ?? throw new ArgumentNullException(nameof(client));
 
@@ -78,23 +78,6 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, Proj
         ArgumentNullException.ThrowIfNull(identity);
         EnsureOwnProjector(identity);
         return OpenReadAsync(FitzKvCheckpoints.ProjectionRoute(_route, identity), ct);
-    }
-
-    /// <summary>Reads progress in the same read transaction as projection data.</summary>
-    /// <remarks>Open the transaction with <see cref="BeginReadAsync(CheckpointIdentity, CancellationToken)" /> for this identity.</remarks>
-    protected internal async ValueTask<ProjectionCheckpoint> ReadCheckpointAsync(
-        IKvTransaction transaction,
-        CheckpointIdentity identity,
-        CancellationToken ct
-    )
-    {
-        ArgumentNullException.ThrowIfNull(transaction);
-        ArgumentNullException.ThrowIfNull(identity);
-        EnsureOwnProjector(identity);
-        var checkpoint = await transaction.GetAsync(FitzKvCheckpoints.Key(identity), ct).ConfigureAwait(false);
-        return checkpoint is KvFound { Value: var bytes }
-            ? new ProjectionCheckpoint(FitzKvCheckpoints.Decode(bytes.Span))
-            : ProjectionCheckpoint.Start;
     }
 
     async ValueTask<IKvTransaction> OpenReadAsync(string route, CancellationToken ct)
@@ -183,14 +166,16 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, Proj
     }
 
     /// <inheritdoc />
-    public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(
+    public async ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(
         CheckpointIdentity identity,
         CancellationToken ct = default
     )
     {
         ArgumentNullException.ThrowIfNull(identity);
         EnsureOwnProjector(identity);
-        return FitzKvCheckpoints.LoadAsync(_client, FitzKvCheckpoints.ProjectionRoute(_route, identity), identity, ct);
+        var stored = await FitzKvCheckpoints.GetAsync(_client, FitzKvCheckpoints.ProjectionRoute(_route, identity),
+            FitzKvCheckpoints.Key(identity), ct).ConfigureAwait(false);
+        return DecodeProgress(stored, identity).Checkpoint;
     }
 
     /// <inheritdoc />
@@ -215,9 +200,7 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, Proj
                 .ConfigureAwait(false);
             var checkpoint = await transaction.GetAsync(FitzKvCheckpoints.Key(context.Identity), ct)
                 .ConfigureAwait(false);
-            var current = checkpoint is KvFound { Value: var checkpointBytes }
-                ? new ProjectionCheckpoint(FitzKvCheckpoints.Decode(checkpointBytes.Span))
-                : ProjectionCheckpoint.Start;
+            var current = DecodeProgress(checkpoint, context.Identity).Checkpoint;
 
             if (current != context.Checkpoint)
             {
@@ -301,6 +284,7 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, Proj
             return _borrowed ??= new BorrowedTransaction(this);
         }
 
+        public DomainEventPosition? Source { get; set; }
         public ProjectionCommitOutcome CommitOutcome { get; private set; }
 
         public async ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
@@ -313,8 +297,9 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, Proj
 
             try
             {
-                await tx.PutAsync(FitzKvCheckpoints.Key(Writes.Identity), FitzKvCheckpoints.Encode(checkpoint.Cursor), ct)
+                await tx.PutAsync(FitzKvCheckpoints.Key(Writes.Identity), EncodeProgress(checkpoint, Source), ct)
                     .ConfigureAwait(false);
+
                 CommitOutcome = ProjectionCommitOutcome.Unconfirmed;
                 await tx.CommitAsync(_store._durability, ct).ConfigureAwait(false);
                 CommitOutcome = ProjectionCommitOutcome.Committed;

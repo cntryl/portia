@@ -138,7 +138,7 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
             await repository.SaveBatchAsync(batch.Writes!, [
                 new AccountProjectionEntry(balance, history), new AccountProjectionEntry(otherBalance, otherHistory)
             ], ct);
-            await repository.StageCheckpointSourceAsync(batch.Writes!, checkpointSource, ct);
+            await ((IProjectionSourceStore)repository).StageCheckpointSourceAsync(batch.Writes!, checkpointSource, ct);
         }
 
         var rolledBack = (await repository.ReadAsync(identity, account, ct)).Value;

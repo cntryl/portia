@@ -10,6 +10,11 @@ namespace Acme.Accounts.Integration.Tests;
 /// <summary>A verified balance only needs its own history and the persisted generation format.</summary>
 public sealed class FitzBalanceReadTests
 {
+    static readonly JsonSerializerOptions ProgressJson = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
+    };
+
     /// <summary>Once a generation is initialized, the balance snapshot needs two reads in one transaction.</summary>
     [Theory]
     [InlineData(false)]
@@ -23,10 +28,15 @@ public sealed class FitzBalanceReadTests
             0, Uuid.CreateVersion4());
         var entry = new AccountProjectionEntry(new AccountReadModel(wrongAccount ? Uuid.CreateVersion4() : account, 25), new AccountProjectionHistory(position, position));
         var key = "account\0" + account;
+        var identity = new CheckpointIdentity(AccountsPortiaExtensions.BalanceProjection.Name,
+            EventStreamPattern.ForPattern("north", AccountsPortiaExtensions.StreamArea));
+        var checkpointKey = string.Join('\0', "checkpoint", identity.ComponentName, identity.Pattern, "");
         var reads = new List<string>();
+        var progress = JsonSerializer.SerializeToUtf8Bytes(
+            new { cursor = "current", position }, ProgressJson);
         var kv = ReadProbe.Create(new Dictionary<string, KvGetResult>(StringComparer.Ordinal)
         {
-            ["source"] = new KvFound(Encode(position, AccountsJsonContext.Default.DomainEventPosition)),
+            [checkpointKey] = new KvFound((byte[])[.. "portia-projection-progress-v1\0"u8, .. progress]),
             [key] = new KvFound(Encode(entry, AccountsJsonContext.Default.AccountProjectionEntry))
         }, key =>
         {
@@ -34,8 +44,6 @@ public sealed class FitzBalanceReadTests
             return Task.CompletedTask;
         });
         var repository = new FitzAccountRepository(kv, "kv://portia/accounts/test");
-        var identity = new CheckpointIdentity(AccountsPortiaExtensions.BalanceProjection.Name,
-            EventStreamPattern.ForPattern("north", AccountsPortiaExtensions.StreamArea));
 
         // Act
         var result = await repository.ReadBalanceAsync(identity, account, ct);
@@ -46,7 +54,7 @@ public sealed class FitzBalanceReadTests
         else
             Assert.Equal(entry, result.Value);
 
-        Assert.Equal(["source", key], reads);
+        Assert.Equal([checkpointKey, key], reads);
     }
 
     internal static byte[] Encode<T>(T value, JsonTypeInfo<T> type) =>

@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 namespace Cntryl.Portia;
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
+[JsonSerializable(typeof(FitzProjectionSourceReceipt))]
 [JsonSerializable(typeof(AdmissionHint))]
 [JsonSerializable(typeof(RequestMetadata))]
 [JsonSerializable(typeof(RequestError))]

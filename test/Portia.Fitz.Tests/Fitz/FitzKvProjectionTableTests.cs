@@ -38,6 +38,62 @@ public sealed class FitzKvProjectionTableTests
         Assert.Equal(Identity, snapshot.Value.Identity);
     }
 
+    /// <summary>The provider persists source evidence in the same committed snapshot as data and progress.</summary>
+    [Fact]
+    public async Task ShouldCaptureSourceEvidenceGivenCommittedTypedBatch()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var store = new SampleStore(client);
+        var checkpoint = new ProjectionCheckpoint(new EventCursor("committed"));
+        var proof = new DomainEventPosition(new EventStreamAddress("tenant", "ledger", "one"), 7, Uuid.CreateVersion4());
+        var table = Table(store);
+        await using var batch = await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct);
+
+        // Act
+        await batch.Writes!.Writer(table).PutAsync("account", new FitzTableBalance("account", 42), ct);
+        await ((IProjectionSourceStore)store).StageCheckpointSourceAsync(batch.Writes, proof, ct);
+        await batch.CommitAsync(checkpoint, ct);
+        var snapshot = await Table(new SampleStore(client)).ReadSnapshotAsync(Identity, "account", ct);
+
+        // Assert
+        Assert.Equal(checkpoint, snapshot.Value.Checkpoint);
+        Assert.Equal(proof, snapshot.Value.Source);
+        Assert.Equal(42, snapshot.Value.Model?.Cents);
+    }
+
+    /// <summary>Checkpoint evidence from an earlier commit cannot validate a newer cursor.</summary>
+    [Fact]
+    public async Task ShouldDiscardStaleSourceGivenCheckpointAdvancedWithoutNewEvidence()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var writer = new SampleStore(client);
+        var first = new ProjectionCheckpoint(new EventCursor("first"));
+        var next = new ProjectionCheckpoint(new EventCursor("next"));
+        var proof = new DomainEventPosition(new EventStreamAddress("tenant", "ledger", "one"), 7, Uuid.CreateVersion4());
+
+        await using (var initial = await writer.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct))
+        {
+            await ((IProjectionSourceStore)writer).StageCheckpointSourceAsync(initial.Writes!, proof, ct);
+            await initial.CommitAsync(first, ct);
+        }
+
+        await using (var legacy = await writer.BeginAsync(new ProjectionBatchContext(Identity, first), ct))
+            await legacy.CommitAsync(next, ct);
+
+        var table = Table(new SampleStore(client));
+
+        // Act
+        var snapshot = await table.ReadSnapshotAsync(Identity, "account", ct);
+
+        // Assert
+        Assert.Equal(next, snapshot.Value.Checkpoint);
+        Assert.Null(snapshot.Value.Source);
+    }
+
     /// <summary>Corrupt rows and incompatible formats stop serving the read model.</summary>
     [Theory]
     [InlineData("old\0{\"Key\":\"account\",\"Cents\":42}")]
