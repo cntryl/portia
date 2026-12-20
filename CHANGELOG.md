@@ -9,6 +9,9 @@ alerts are as breaking to change as an API.
 - Generated single-event reactors with standalone checkpoints save once per successful bounded
   batch. Handling remains ordered. On failure, retry starts at the prior checkpoint and reuses
   the same effect IDs. Journaled single-event attempts retain one event per attempt.
+- Fitz workers schedule bounded passes beneath existing shard leases. Custom partition
+  coordinators can register `IWorkloadPartitionCoordinator` and provide lazy membership snapshots.
+  [Workload coordination](docs/application-setup.md#workload-coordination)
 
 ## 0.24.10
 

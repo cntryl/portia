@@ -226,10 +226,17 @@ static class PatternScaleFleet
 
                 // Recovery: the survivors must re-own the killed worker's shards and catch them up.
                 // Kill the worker owning the most work, so recovery moves real shards.
-                var victim = workers.OrderByDescending(worker => worker.Active).First();
+                var victim = options.Victim is { } index
+                    ? workers[index] : workers.OrderByDescending(worker => worker.Active).First();
+                var verifyTakeover = options.Containers || options.PriorWorkerAssembly is not null;
 
-                if (options.Containers)
+                if (verifyTakeover)
+                {
+                    if (victim.Active == 0)
+                        throw new InvalidOperationException("The selected worker has no workloads to hand off.");
+
                     await durability.PrepareTakeoverAsync(victim.Index, workers.Count, options.Probe, ct);
+                }
 
                 if (options.Qualify)
                 {
@@ -293,14 +300,15 @@ static class PatternScaleFleet
 
                 PatternScaleQualification.RequireRecovery(recovered, Ready(survivors), shape.Workloads);
 
-                if (options.Containers)
+                if (verifyTakeover)
                 {
                     await durability.VerifyTakeoverAsync(options.Probe, ct);
                     await log.WriteAsync("takeover", new
                     {
                         verifiedEffects = durability.EffectCount,
                         staleProjectionRejected = shape.Projectors > 0,
-                        staleCheckpointRejected = shape.Reactors > 0
+                        staleCheckpointRejected = shape.Reactors > 0 && !options.Operations,
+                        staleJournalRejected = shape.Reactors > 0 && options.Operations
                     });
                 }
 
@@ -620,7 +628,8 @@ static class PatternScaleFleet
             ConcurrentDictionary<Guid, ProbeState> probes
         )
         {
-            var assembly = typeof(PatternScaleFleet).Assembly.Location;
+            var assembly = index == 0 && options.PriorWorkerAssembly is { } prior
+                ? prior : typeof(PatternScaleFleet).Assembly.Location;
             var containerName = $"portia-scale-{shape.Run}-{index}";
             var info = new ProcessStartInfo(options.Containers ? "docker" : "dotnet")
             {

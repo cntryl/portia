@@ -162,3 +162,87 @@ dotnet test --project test/Portia.Tests/Portia.Tests.csproj -c Release \
   --filter-class '*OperationalStartAcknowledgementTests' --filter-class '*OperationalValidationAuthorityTests' \
   --filter-class '*RetryAuditTests'
 ```
+
+## Bounded shard scheduling
+
+Freeze new admission and pressure heuristics while this design is qualified. Correctness fixes and
+maintained resource limits continue to apply to the shipping worker.
+
+Prototype a bounded ready queue for each owned shard, with a shared worker concurrency budget.
+Keep tenant-affine shard leases and each processor's logical workload identity. Enumerate tenant
+and processor keys lazily. A fresh pass scope binds the same pattern, establishes durable
+authority, processes a bounded batch, and releases its resources. A key with remaining work
+rejoins behind the other eligible keys. Wakeups can promote due work within a bounded burst.
+A sweep uses membership, processor registrations, and authoritative checkpoints to recover after
+reconnect or overflow.
+
+Fitz supplies the driver with a membership snapshot function scoped to each owned shard. A
+snapshot indexes tenants and shares the registration names. It constructs a tenant workload
+identity when the driver enumerates it. Ownership acquisition performs one journal attempt per
+step. A retry reports its next due time and retains the same owner session so a lost reply can
+be reconciled by reading back the committed owner.
+
+Eligible passes from the same shard can use multiple worker slots. A shard queues at most one
+additional pass while the shared dispatch budget is full. Tenant removal cancels the active pass
+for the removed key. The driver keeps that key assigned until the pass and its cleanup finish,
+so a tenant that reappears cannot begin another pass on the same key during cleanup.
+
+Live tasks and scopes grow with owned shards and active pass slots. Tenant membership and
+processor descriptors remain indexed. Retain sparse progress and retry state for unfinished keys.
+A design that frees a slot by dropping the failure attempt counter changes retry behavior.
+Deduplicate pending wakeups per admitted key and set one rescan flag when a shard's ready set
+fills. Measure the separate memory cost of delayed retry records, terminal outcomes, wakeup
+keys, and checkpoint caches with every workload failing or waiting. If that retained state
+exhausts the worker budget, qualify a lossless bounded representation before using the candidate.
+
+One runner per processor and shard would create up to 121,088 logical lanes at 256 shards and
+473 processors. The shared scheduler lets busy and idle processors use the same finite set of
+slots. Keep the current scheduler as the comparison baseline. Worker limits, provider pool
+ceilings, scope cleanup, and revocation fences apply in both designs.
+
+### Measured comparison
+
+| Evidence | Resource profile | Result |
+| --- | --- | --- |
+| Reviewed current worker in [PR #562](https://github.com/cntryl/portia/pull/562) | Eight Linux Arm64 containers, each at 0.5 CPU and 512 MiB with no swap, 1,000 tenants and 473 processors | Three cold starts reached 473,000 ready workloads in 89.7, 101.1 and 88.8 seconds. The 30-minute soak peaked at 363.5 MiB. The seven survivors recovered in 16.7 seconds after the busiest worker lost its 78,518 workloads. The gate verified 3,732 committed effects and both stale-write refusals. |
+| Older constrained deployment in [#541](https://github.com/cntryl/portia/issues/541) | Three, six, and nine workers at 0.5 CPU and a reported 512 MB limit, with several hundred global workloads | No observed deployment completed its first bootstrap in about 15 minutes. This used an older build and a different workload from the scale qualification. |
+| Current constrained regressions | [Constrained fleet tests](../test/Portia.Tests/Operations/ConstrainedFleetIntegrationTests.cs) and [startup and recovery fixes](https://github.com/cntryl/portia/pull/564) | Constrained fleet cases passed at three, six, and nine workers in PR #562. Comparable elapsed times were not published. |
+| Bounded shard prototype | Repeat the scale and constrained profiles | Startup, soak, takeover, and memory improvements require measurements on both implementations with equivalent inputs. |
+
+Run both implementations with the same broker, SDK and container images, cgroup settings,
+worker count, workload definitions, and probe schedule. Record startup and recovery times,
+per-worker kernel memory peaks, and the committed effects and cursors. Use the existing 10%
+ordinary-load memory reserve. An unexpected restart, OOM, or missing probe fails the gate.
+Compare constrained cold starts separately from the large pattern gate.
+[Pattern scale qualification](performance-and-scaling.md#qualify-worker-memory)
+
+### Release gates
+
+| Boundary | Required observation |
+| --- | --- |
+| Fairness under skew | A repeatedly woken key cannot keep passing a key eligible for the same resource. In a deterministic clock test, measure admissions from the first pass slot with capacity for the cold key's required dependencies. Admit it within one ordinary scan plus the bounded priority burst, including after wakeup overflow. Include global work and tenant additions, and measure tail wait under skew in both qualification profiles. |
+| Failure isolation | One tenant's transient retries return the permit and retain the next due time. Permanent failure settles that workload's status. Verify another tenant progresses before the failed workload's next retry. Exercise a newer-schema wait when that policy lands, retaining its checkpoint and keeping peer progress observable. |
+| Fenced handoff and replay | Suspend a pass after it reads progress, revoke its shard, then let a successor advance the checkpoint. Reject a late old model write, journal write, or reactor checkpoint. Repeat with both old-to-new and new-to-old handoffs. If a pass committed before losing its reply, the successor reconciles the recorded progress before running handlers. Drop and duplicate wakeups during handoff and verify checkpoint, projection rows, and replay-safe effects. |
+| Logical visibility | Replica readiness and processor status report catch-up, retry, blocked execution, and ownership for the same logical workload. An idle key and a failed key remain distinguishable outside a live pass. Exercise operator inspection after owner movement. |
+| Bounded work | Saturate the runnable set and provider pool, then release capacity. Scope counts remain at the admitted limit. Polling recovers coalesced signals, and the constrained fleet continues bootstrapping and making durable progress. |
+
+First extract and exercise one scheduling transition with the existing `WorkloadPass`.
+Next replace per-workload callback loops with bounded dispatch under the existing shard leases
+and add mixed-host parity and failure qualification. Finally remove admission machinery made
+unnecessary by the measured design. Keep resource limits in effect through the rollout.
+[Pass transition](https://github.com/cntryl/portia/issues/609) ·
+[Shard dispatch](https://github.com/cntryl/portia/issues/610) ·
+[Admission cleanup](https://github.com/cntryl/portia/issues/611)
+
+Third-party implementations of `IWorkloadCoordinator` migrate from a lifetime callback per
+workload to owned partitions and bounded pass dispatch. Keep worker and provider ceilings and
+the current component and bootstrap identities. When measurement supports removal of fleet hint
+exchange, remove `FleetRunOptions.ShareAdmissionHints` and hint-specific status fields. Keep
+ordinary admission counts. Retire pressure-only callbacks on `WorkerDependencyCapacity` if tests
+show fixed ceilings and explicit provider refusal handling cover the same limits. Publish the
+exact API and diagnostic changes with the migration, including Accounts and smoke consumers.
+
+Keep checkpoint names, canonical stream patterns, rebuild generations, shard placement, and
+operational journal keys. Reconstruct scheduling state from existing authority. Old and new
+hosts may own different shards during rollout, with the same lease revocation and durable write
+fences. Test a successor from either build resuming a checkpoint created by the other.

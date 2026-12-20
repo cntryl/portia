@@ -6,7 +6,8 @@ namespace Cntryl.Portia;
 sealed record CoordinatedWorkload(
     string Name,
     WorkloadScope Scope,
-    Func<WorkloadIdentity, CancellationToken, Task> Run);
+    Func<WorkloadIdentity, CancellationToken, Task> Run,
+    Func<WorkloadIdentity, Action, CancellationToken, ShardDispatch.Assignment>? Assign = null);
 
 /// <summary>Resolves active workload identities without storing a dispatch entry for each tenant workload.</summary>
 sealed class ActiveWorkloadRegistry
@@ -14,6 +15,7 @@ sealed class ActiveWorkloadRegistry
     readonly ConcurrentDictionary<TenantId, WorkloadIdentitySnapshot.TenantGroup> _activeTenants = new();
     readonly WorkloadIdentity[] _globalIdentities;
     readonly string[] _perTenantNames;
+    readonly HashSet<string> _perTenantNameIndex;
     readonly Dictionary<string, CoordinatedWorkload> _registrations;
     readonly Lock _snapshotGate = new();
     long _version;
@@ -26,6 +28,7 @@ sealed class ActiveWorkloadRegistry
             .Select(static item => new WorkloadIdentity(item.Name)).ToArray();
         _perTenantNames = declared.Where(static item => item.Scope == WorkloadScope.PerTenant)
             .Select(static item => item.Name).ToArray();
+        _perTenantNameIndex = new HashSet<string>(_perTenantNames, StringComparer.Ordinal);
     }
 
     /// <summary>Counts retained dispatch lookup entries: one per declaration plus one per active tenant.</summary>
@@ -38,7 +41,8 @@ sealed class ActiveWorkloadRegistry
             if (_snapshot is { } cached && cached.Version == _version)
                 return cached.Items;
 
-            WorkloadIdentitySnapshot built = new(_globalIdentities, _perTenantNames, [.. _activeTenants.Values]);
+            WorkloadIdentitySnapshot built = new(_globalIdentities, _perTenantNames, _perTenantNameIndex,
+                [.. _activeTenants.Values]);
             _snapshot = (_version, built);
             return built;
         }

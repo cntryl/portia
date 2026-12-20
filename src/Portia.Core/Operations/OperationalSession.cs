@@ -17,6 +17,7 @@ sealed class OperationalSession(
     Guid? _attempt;
     Guid? _repairPlan;
     bool _failureRecorded;
+    OperationalJournalWait? _ownershipWait;
 
     internal OperationalProcessorState State => _state;
     internal OperationalFailureDetail? LatestFailureDetail { get; private set; }
@@ -104,6 +105,29 @@ sealed class OperationalSession(
         string kind,
         OperationalProcessingSettings settings,
         ProjectionCheckpoint? checkpoint,
+        CancellationToken ct
+    )
+    {
+        try
+        {
+            while (await TryAcquireAsync(target, kind, settings, checkpoint, ct).ConfigureAwait(false) is { } wait)
+            {
+                var remaining = wait.NextRetryAt - clock.GetUtcNow();
+                await Task.Delay(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero, clock, ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            EndOwnershipWait();
+        }
+    }
+
+    // Hosted dispatch owns the delay so an ownership conflict does not occupy a dispatch slot.
+    internal async ValueTask<OperationalJournalWait?> TryAcquireAsync(
+        OperationalTarget target,
+        string kind,
+        OperationalProcessingSettings settings,
+        ProjectionCheckpoint? checkpoint,
         CancellationToken ct,
         Func<Func<ValueTask<bool>>, CancellationToken, ValueTask<bool>>? runAttempt = null
     )
@@ -113,12 +137,30 @@ sealed class OperationalSession(
 
         try
         {
-            await RequiredAsync("ownership-acquisition", runAttempt is null ? attempt : () => runAttempt(attempt, ct), ct)
-                .ConfigureAwait(false);
+            var next = await TryRequiredAsync("ownership-acquisition",
+                runAttempt is null ? attempt : () => runAttempt(attempt, ct), _ownershipWait, ct).ConfigureAwait(false);
+
+            if (next is null)
+            {
+                EndOwnershipWait();
+            }
+            else
+            {
+                _ownershipWait = next;
+                observeWait?.Invoke(next);
+            }
+
+            return next;
         }
         catch (OperationalJournalSizeException exception)
         {
+            EndOwnershipWait();
             throw new OperationalJournalConfigurationException("operational ownership acquisition", exception);
+        }
+        catch
+        {
+            EndOwnershipWait();
+            throw;
         }
 
         async ValueTask<bool> AcquireOnceAsync()
@@ -193,6 +235,15 @@ sealed class OperationalSession(
             _state = next;
             return true;
         }
+    }
+
+    internal void EndOwnershipWait()
+    {
+        if (_ownershipWait is null)
+            return;
+
+        _ownershipWait = null;
+        observeWait?.Invoke(null);
     }
 
     // Always reload native progress, including after commit acknowledgement or confirmation loss.
@@ -734,36 +785,15 @@ sealed class OperationalSession(
         {
             while (true)
             {
-                ct.ThrowIfCancellationRequested();
-                string reason;
+                var next = await TryRequiredAsync(transition, operation, wait, ct).ConfigureAwait(false);
 
-                try
-                {
-                    if (await operation().ConfigureAwait(false))
-                        return;
+                if (next is null)
+                    return;
 
-                    reason = "stale-revision";
-                }
-                catch (Exception ex) when (!ct.IsCancellationRequested && OperationalJournalRetry.IsRetryable(ex))
-                {
-                    reason = ex switch
-                    {
-                        OperationalJournalIndexConflictException => "index-conflict",
-                        OperationalJournalWorkloadLockException => "workload-lock-conflict",
-                        ProjectionConcurrencyException => "projection-contention",
-                        OperationalJournalTransientException { InnerException: { } cause } => cause.GetType().Name,
-                        _ => ex.GetType().Name
-                    };
-                }
-
-
-                var now = clock.GetUtcNow();
-                var failures = wait?.Failures ?? 0;
-                var delay = JournalRetryDelay(transition, reason, failures);
-                wait = new OperationalJournalWait(transition, reason, wait?.Since ?? now,
-                    now + delay, failures == int.MaxValue ? failures : failures + 1);
+                wait = next;
                 observeWait?.Invoke(wait);
-                await Task.Delay(delay, clock, ct).ConfigureAwait(false);
+                var remaining = wait.NextRetryAt - clock.GetUtcNow();
+                await Task.Delay(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero, clock, ct).ConfigureAwait(false);
             }
         }
         finally
@@ -771,6 +801,42 @@ sealed class OperationalSession(
             if (wait is not null)
                 observeWait?.Invoke(null);
         }
+    }
+
+    async ValueTask<OperationalJournalWait?> TryRequiredAsync(
+        string transition,
+        Func<ValueTask<bool>> operation,
+        OperationalJournalWait? previous,
+        CancellationToken ct
+    )
+    {
+        ct.ThrowIfCancellationRequested();
+        string reason;
+
+        try
+        {
+            if (await operation().ConfigureAwait(false))
+                return null;
+
+            reason = "stale-revision";
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && OperationalJournalRetry.IsRetryable(ex))
+        {
+            reason = ex switch
+            {
+                OperationalJournalIndexConflictException => "index-conflict",
+                OperationalJournalWorkloadLockException => "workload-lock-conflict",
+                ProjectionConcurrencyException => "projection-contention",
+                OperationalJournalTransientException { InnerException: { } cause } => cause.GetType().Name,
+                _ => ex.GetType().Name
+            };
+        }
+
+        var now = clock.GetUtcNow();
+        var failures = previous?.Failures ?? 0;
+        var delay = JournalRetryDelay(transition, reason, failures);
+        return new OperationalJournalWait(transition, reason, previous?.Since ?? now, now + delay,
+            failures == int.MaxValue ? failures : failures + 1);
     }
 
     TimeSpan JournalRetryDelay(string transition, string reason, int failures)

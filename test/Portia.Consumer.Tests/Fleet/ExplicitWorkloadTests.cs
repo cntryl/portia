@@ -7,6 +7,57 @@ namespace Cntryl.Portia.Consumer;
 public sealed class ExplicitWorkloadTests
 {
     [Fact]
+    public async Task ShouldRunOwnedPartitionGivenACustomPartitionCoordinator()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var services = ConsumerHost.CreateServices();
+        var coordinator = new ApplicationPartitionCoordinator();
+        _ = services.AddSingleton<IWorkloadPartitionCoordinator>(coordinator);
+        _ = services.AddPortia().AddReactor<FirstReactor>("first-reactor", FirstReactor.Source).AddWorkers();
+        await using var provider = services.BuildServiceProvider();
+        var worker = Assert.Single(provider.GetServices<IHostedService>().OfType<BackgroundService>());
+
+        // Act
+        await worker.StartAsync(ct);
+        WorkloadPartition owned;
+
+        try
+        {
+            owned = await coordinator.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+        finally
+        {
+            await worker.StopAsync(ct);
+        }
+
+        // Assert
+        Assert.Equal(new WorkloadIdentity("first-reactor"), Assert.Single(owned.Keys));
+        Assert.True(coordinator.Drained);
+    }
+
+    sealed class ApplicationPartitionCoordinator : IWorkloadPartitionCoordinator
+    {
+        internal TaskCompletionSource<WorkloadPartition> Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal bool Drained { get; private set; }
+        public TimeSpan ReconciliationInterval => TimeSpan.FromMilliseconds(10);
+
+        public async Task RunPartitionsAsync(
+            Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
+            Func<Func<WorkloadPartition>, CancellationToken, Task> run,
+            CancellationToken ct = default
+        )
+        {
+            var keys = workloads().ToHashSet();
+            var owned = new WorkloadPartition(keys, keys.Contains);
+            var execution = run(() => owned, ct);
+            _ = Started.TrySetResult(owned);
+            await execution;
+            Drained = true;
+        }
+    }
+
+    [Fact]
     public void ShouldActivateDeclaredWorkloadsGivenApplicationWhenAddingWorkers()
     {
         // Arrange
@@ -137,7 +188,7 @@ public sealed class ExplicitWorkloadTests
 
 
             registrations.Add((services.Count(item => item.ServiceType == typeof(WorkloadRegistration)),
-                services.Count(item => item.ServiceType == typeof(IWorkloadCoordinator))));
+                services.Count(item => item.ServiceType == typeof(IWorkloadPartitionCoordinator))));
         }
 
         // Assert

@@ -402,7 +402,9 @@ sealed record PatternScaleOptions(
     TimeSpan LeaseTtl,
     bool Operations,
     bool Qualify,
-    bool Containers)
+    bool Containers,
+    string? PriorWorkerAssembly,
+    int? Victim)
 {
     const string Usage = """
         pattern-scale [--smoke] [--tenants N] [--projectors N] [--reactors N] [--areas N]
@@ -410,6 +412,7 @@ sealed record PatternScaleOptions(
                       [--client-queue N] [--client-in-flight N] [--quota N]
                       [--endpoint ws://host:port/ws] [--metrics http://host:port/metrics] [--artifacts DIR]
                       [--workers N] [--kill-worker] [--lease-ttl S] [--operations] [--qualify] [--containers]
+                      [--prior-worker PATH --victim 0|1]
         """;
 
     internal static PatternScaleOptions Parse(string[] args)
@@ -460,7 +463,9 @@ sealed record PatternScaleOptions(
             LeaseTtl: Seconds("lease-ttl", 10),
             Operations: operations,
             Qualify: qualify,
-            Containers: containers || qualify);
+            Containers: containers || qualify,
+            PriorWorkerAssembly: values.Remove("prior-worker", out var priorWorker) ? Path.GetFullPath(priorWorker) : null,
+            Victim: Optional("victim"));
 
         if (values.Count > 0)
             throw new ArgumentException($"Unknown options: {string.Join(", ", values.Keys)}.{Environment.NewLine}{Usage}");
@@ -480,6 +485,20 @@ sealed record PatternScaleOptions(
 
         if (options.KillWorker && options.Workers is null or < 2)
             throw new ArgumentException("--kill-worker requires at least two workers.");
+
+        if (options.PriorWorkerAssembly is { } prior)
+        {
+            if (options.Workers != 2 || !options.KillWorker || options.Containers ||
+                options.Victim is not (0 or 1) || !File.Exists(prior))
+            {
+                throw new ArgumentException("--prior-worker requires an existing assembly, two local workers, " +
+                    "--kill-worker, and --victim 0 (prior) or 1 (current).");
+            }
+        }
+        else if (options.Victim is not null)
+        {
+            throw new ArgumentException("--victim requires --prior-worker.");
+        }
 
         if (options.Workers is not null && options.Quota is not null)
             throw new ArgumentException("--quota is a separate single-process measurement.");
@@ -530,6 +549,8 @@ sealed record PatternScaleOptions(
         Operations,
         Qualify,
         Containers,
+        PriorWorkerAssembly,
+        Victim,
         workerEnvironment = WorkerEnvironment
     };
 }
