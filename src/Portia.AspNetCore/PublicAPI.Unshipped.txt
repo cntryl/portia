@@ -10,3 +10,6 @@ Cntryl.Portia.HttpPortiaBuilderExtensions
 static Cntryl.Portia.HttpPortiaBuilderExtensions.AddHttp(this Cntryl.Portia.PortiaBuilder! builder, System.Action<Cntryl.Portia.PortiaHttpOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
 static Cntryl.Portia.HttpPortiaBuilderExtensions.MapPortiaOpenApi(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! app) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!
 static Cntryl.Portia.HttpPortiaBuilderExtensions.WritePortiaOpenApiYamlAsync(this Microsoft.AspNetCore.Builder.WebApplication! app, string! path = "openapi.yml", System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+*REMOVED*static Cntryl.Portia.PortiaHttpBinding.ReadBearerCredential(Microsoft.AspNetCore.Http.HttpContext! context) -> string?
+*REMOVED*static Cntryl.Portia.PortiaHttpBinding.ReadPortableBearerCredential(Microsoft.AspNetCore.Http.HttpContext! context) -> string?
+static Cntryl.Portia.PortiaHttpBinding.EnqueueAuthenticatedAsync<TRequest>(Cntryl.Portia.IRequestQueuePublisher! queue, TRequest request, Microsoft.AspNetCore.Http.HttpContext! httpContext, Cntryl.Portia.RequestDispatchContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask

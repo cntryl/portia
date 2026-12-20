@@ -1850,6 +1850,26 @@ public sealed class HttpBindingTests : IAsyncDisposable
         Assert.Empty(publisher.Enqueued);
     }
 
+    /// <summary>An Authorization header on its own does not establish a credential for background work.</summary>
+    [Fact]
+    public async Task ShouldRejectQueueHandoffGivenBearerHeaderWithoutAuthenticationEvidence()
+    {
+        // Arrange
+        var publisher = new RecordingRequestQueuePublisher();
+        var client = await StartAsync(app => app.MapPortiaPost<HttpSendPing>("/ping"),
+            services => services.AddSingleton<IRequestQueuePublisher>(publisher));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/ping") { Content = JsonContent.Create(new { }) };
+        request.Headers.Add("Prefer", "respond-async");
+        request.Headers.Add("Authorization", "Bearer unauthenticated-fixture");
+
+        // Act
+        using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Empty(publisher.Enqueued);
+    }
+
     /// <summary>Only a single nonempty Bearer credential can cross the queue boundary.</summary>
     [Fact]
     public async Task ShouldReturnProblemGivenMalformedAuthorizationWhenQueueing()
@@ -2335,6 +2355,30 @@ public sealed class HttpBindingTests : IAsyncDisposable
                 context.User = new ClaimsPrincipal(identity);
             }
 
+            var authorization = context.Request.Headers.Authorization;
+            var accepted = authorization.Count == 1 ? authorization[0]?.TrimEnd() switch
+            {
+                "Bearer carried" => "carried",
+                "Bearer abc" => "abc",
+                _ => null
+            } : null;
+
+            if (accepted is not null)
+            {
+                if (context.User.Identity?.IsAuthenticated != true)
+                {
+                    context.User = new ClaimsPrincipal(new ClaimsIdentity(
+                        [new Claim(ClaimTypes.NameIdentifier, "http-fixture")], "TestBearer"));
+                }
+
+                var properties = new AuthenticationProperties();
+                properties.StoreTokens([new AuthenticationToken { Name = "access_token", Value = accepted }]);
+                context.Features.Set<IAuthenticateResultFeature>(new VerifiedBearerFeature
+                {
+                    AuthenticateResult = AuthenticateResult.Success(new AuthenticationTicket(context.User, properties, "TestBearer"))
+                });
+            }
+
             await next(context);
         });
 
@@ -2342,6 +2386,11 @@ public sealed class HttpBindingTests : IAsyncDisposable
 
         await _app.StartAsync();
         return _app.GetTestClient();
+    }
+
+    sealed class VerifiedBearerFeature : IAuthenticateResultFeature
+    {
+        public AuthenticateResult? AuthenticateResult { get; set; }
     }
 
     sealed class AbortedRequestLifetime : IHttpRequestLifetimeFeature

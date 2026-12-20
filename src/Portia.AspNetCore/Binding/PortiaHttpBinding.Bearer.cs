@@ -5,17 +5,6 @@ namespace Cntryl.Portia;
 
 public static partial class PortiaHttpBinding
 {
-    /// <summary>Reads exactly one nonempty Bearer credential, or null when authorization is absent.</summary>
-    /// <param name="context">The current HTTP request.</param>
-    /// <returns>The raw credential, or <see langword="null" /> when no Authorization header was sent.</returns>
-    /// <exception cref="Microsoft.AspNetCore.Http.BadHttpRequestException">
-    ///     The header is present but does not carry exactly one nonempty Bearer credential.
-    /// </exception>
-    public static string? ReadBearerCredential(HttpContext context) =>
-        TryReadBearerCredential(context, out var credential)
-            ? credential
-            : throw new BadHttpRequestException("Authorization must contain one Bearer credential.");
-
     static string? ReadAuthenticatedBearerCredential(HttpContext context)
     {
         var result = context.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult;
@@ -62,18 +51,31 @@ public static partial class PortiaHttpBinding
     static bool IsAuthenticated(HttpContext context) =>
         context.User.Identities.Any(identity => identity.IsAuthenticated);
 
-    /// <summary>Rejects an authenticated identity that cannot be replayed by a durable worker.</summary>
-    public static string? ReadPortableBearerCredential(HttpContext context)
+    /// <summary>Accepts an authorized HTTP request for queued delivery using its validated credential.</summary>
+    /// <typeparam name="TRequest">The request contract.</typeparam>
+    /// <param name="queue">The publisher that accepts the request.</param>
+    /// <param name="request">The authorized request.</param>
+    /// <param name="httpContext">The HTTP request that supplied the route.</param>
+    /// <param name="context">The authorized execution context.</param>
+    /// <param name="ct">Cancels publication.</param>
+    /// <returns>The publisher's acceptance.</returns>
+    public static ValueTask EnqueueAuthenticatedAsync<TRequest>(
+        IRequestQueuePublisher queue,
+        TRequest request,
+        HttpContext httpContext,
+        RequestDispatchContext context,
+        CancellationToken ct
+    ) where TRequest : IRequest, IQueuable
     {
-        var credential = ReadBearerCredential(context);
+        var credential = RequestDispatchContext.GetTransportCredential(context)
+                         ?? throw new BadHttpRequestException(
+                             "Asynchronous delivery requires a validated Bearer credential.");
 
-        if (credential is null && IsAuthenticated(context))
+        return queue.EnqueueAsync(request, new RequestQueueOptions
         {
-            throw new BadHttpRequestException(
-                "Asynchronous delivery of an authenticated request requires a Bearer credential.");
-        }
-
-
-        return credential;
+            RouteValues = ResolveRouteValues(httpContext),
+            ActorToken = credential,
+            Metadata = context.Metadata
+        }, ct);
     }
 }

@@ -422,9 +422,11 @@ For a no-result `IQueuable` request, the exact `Prefer: respond-async` token sel
 publishing and returns 202 with `Preference-Applied: respond-async` and a JSON request-ID
 receipt. The request's declared authorization runs before it is accepted, so a caller who would
 receive 403 synchronously receives 403 here too and nothing reaches the queue. The worker
-re-validates the carried actor token and authorizes again when it runs the request, so only a
-caller with a Bearer credential is answered asynchronously; an anonymous caller's preference is
-declined and the request runs synchronously. The receipt confirms enqueue acceptance and supplies a
+re-validates the carried actor token and authorizes again when it runs the request. Async
+publication requires a Bearer credential saved by successful authentication for the current
+principal. A caller who sends an authorization header or authenticates by another scheme receives
+400 if there is no matching Bearer credential. An anonymous caller without credentials runs
+synchronously. The receipt confirms enqueue acceptance and supplies a
 correlation ID. Crash recovery depends on the queue provider. Fitz can lose an accepted request on
 broker crash because it persists queue changes in the background. See [choosing Fitz queue
 delivery](fitz.md#queue-acceptance-and-crash-recovery). To publish, register `IRequestQueuePublisher`
@@ -439,10 +441,8 @@ app.MapPortiaPost<DepositFunds>("/tenants/{tenant}/accounts/{account_id}/deposit
 
 Fitz rejects values that disagree with the declared route or the target tenant. For requests that
 have a wildcard realm and carry no tenant, derive the realm from the authenticated principal in the
-resolver. A missing wildcard value fails the mapping. One
-well-formed, nonempty Bearer credential may be carried to the queue
-and is validated again when the work executes. Authentication schemes and token validation
-remain application-owned.
+resolver. A missing wildcard value fails the mapping. Authentication schemes and token
+validation remain application-owned.
 
 Code that publishes directly can select an initial delay and per-message TTL:
 
