@@ -12,13 +12,12 @@ namespace Cntryl.Portia;
 public sealed class PortiaFitzBuilder
 {
     static readonly RequestTransportId[] AllBuiltInTransports =
-        [RequestTransportId.Callable, RequestTransportId.Queue, RequestTransportId.Schedule];
+        [RequestTransportId.Queue, RequestTransportId.Schedule];
 
     readonly PortiaBuilder _application;
     readonly HashSet<string> _capabilities = [with(StringComparer.Ordinal)];
     readonly HashSet<RequestTransportId> _requiredWorkerTransports = [];
     readonly HashSet<Type> _queueRequests = [];
-    readonly HashSet<Type> _rpcRequests = [];
     readonly HashSet<RequestTransportId> _workerTransports = [.. AllBuiltInTransports];
     readonly Lazy<IReadOnlyList<FitzWorkerDefinition>> _workers;
     string? _checkpointRoute;
@@ -173,7 +172,7 @@ public sealed class PortiaFitzBuilder
         return this;
     }
 
-    /// <summary>Registers outbound RPC, queue, and scheduling clients without starting listeners.</summary>
+    /// <summary>Registers processor status, queue, and scheduling clients without starting listeners.</summary>
     internal PortiaFitzBuilder AddRequestClients()
     {
         if (!_capabilities.Add("clients"))
@@ -183,14 +182,15 @@ public sealed class PortiaFitzBuilder
         var services = _application.Services;
         AddSerializers(services);
 
-        services.TryAddSingleton<IRemoteRequestSender>(provider => new FitzRemoteRequestSender(
-            provider.GetRequiredService<FitzApplicationConnection>().Client.Rpc,
-            provider.GetRequiredService<IRequestSerializer>(),
-            provider.GetRequiredService<IRequestOutcomeDeserializer>(),
-            provider.GetRequiredService<RequestTransportCatalog>()));
-        services.TryAddSingleton<IProcessorStatusClient>(provider => new FitzProcessorStatusClient(
-            provider.GetRequiredService<IRemoteRequestSender>(), () => ProcessorStatusNamespace,
-            provider.GetService<TimeProvider>(), () => Fleet?.ShardCount ?? FleetRunOptions.DefaultShardCount));
+        services.TryAddSingleton<IProcessorStatusClient>(provider =>
+        {
+            var transport = new FitzRemoteRequestSender(provider.GetRequiredService<FitzApplicationConnection>().Client.Rpc,
+                provider.GetRequiredService<IRequestSerializer>(), provider.GetRequiredService<IRequestOutcomeDeserializer>(),
+                provider.GetRequiredService<RequestTransportCatalog>());
+            return new FitzProcessorStatusClient(transport.SendForResultAsync<GetProcessorStatus, ProcessorStatus>,
+                () => ProcessorStatusNamespace, provider.GetService<TimeProvider>(),
+                () => Fleet?.ShardCount ?? FleetRunOptions.DefaultShardCount);
+        });
         services.TryAddSingleton<IProcessorStatusRpcRegistrar>(provider => new FitzProcessorStatusRpcRegistrar(
             provider.GetRequiredService<FitzApplicationConnection>(),
             provider.GetRequiredService<IServiceScopeFactory>(),
@@ -208,18 +208,9 @@ public sealed class PortiaFitzBuilder
         return this;
     }
 
-    /// <summary>Activates selected request workers. Queue and RPC routes require explicit selection.</summary>
+    /// <summary>Activates selected request workers. Queue routes require explicit selection.</summary>
     /// <returns>This builder, for chaining.</returns>
     public PortiaFitzBuilder AddRequestWorkers() => EnableWorkers(AllBuiltInTransports, false);
-
-    /// <summary>Exposes a callable request through its declared Fitz RPC route.</summary>
-    /// <typeparam name="TRequest">The request contract to serve over RPC.</typeparam>
-    /// <returns>This builder, for chaining.</returns>
-    public PortiaFitzBuilder AddRpcRoute<TRequest>() where TRequest : IRequestBase
-    {
-        _ = _rpcRequests.Add(typeof(TRequest));
-        return EnableWorkers([RequestTransportId.Callable], false);
-    }
 
     /// <summary>Exposes a no-result request through its declared Fitz queue route.</summary>
     /// <typeparam name="TRequest">The request contract to accept from the queue.</typeparam>
@@ -264,7 +255,6 @@ public sealed class PortiaFitzBuilder
     {
         _workerTransports.Clear();
         _requiredWorkerTransports.Clear();
-        _rpcRequests.Clear();
         _queueRequests.Clear();
         _workerSelectionExplicit = true;
         return this;
@@ -472,29 +462,9 @@ public sealed class PortiaFitzBuilder
 
         // Each transport supplies the definition it wants built, so a new worker kind is a new
         // record and a line here rather than another arm in a switch over stringly-typed kinds.
-        AddRpc();
         AddQueues();
         AddTransport(RequestTransportId.Schedule, FitzScheduleWorkerDefinition.For);
         return workers;
-
-        void AddRpc()
-        {
-            if (!_workerTransports.Contains(RequestTransportId.Callable) || _rpcRequests.Count == 0)
-                return;
-
-            var contracts = SelectedRequests(RequestTransportId.Callable).ToDictionary(item => item.RequestType);
-
-            foreach (var request in _rpcRequests)
-            {
-                if (!contracts.TryGetValue(request, out var contract) || contract.RegisterRpc is null)
-                {
-                    throw new InvalidOperationException(
-                        $"AddRpcRoute selected '{request.FullName}' without a matching handler and generated RPC contract.");
-                }
-            }
-
-            AddWorker(new FitzRpcWorkerDefinition(Array.AsReadOnly(_rpcRequests.ToArray())));
-        }
 
         void AddQueues()
         {

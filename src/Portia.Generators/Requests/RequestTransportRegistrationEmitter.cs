@@ -30,23 +30,8 @@ static class RequestTransportRegistrationEmitter
             .Append(request.DiscriminatorVersion)
             .Append(')');
 
-        if (request.Transports.Contains("callable", StringComparer.Ordinal))
-        {
-            _ = source.Append(", static (registrar, ct) => registrar.RegisterAsync<")
-                .Append(request.TypeName)
-                .Append(request.ResultType is null ? string.Empty : $", {request.ResultType}")
-                .Append(">(ct)");
-        }
-
         if (request.ResultType is not null)
-        {
-            if (!request.Transports.Contains("callable", StringComparer.Ordinal))
-            {
-                _ = source.Append(", null");
-            }
-
             _ = source.Append(", typeof(").Append(request.ResultRuntimeType).Append(')');
-        }
 
         _ = source.Append(')');
     }

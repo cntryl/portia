@@ -1,17 +1,14 @@
 using System.Collections.Concurrent;
 using System.Security.Claims;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Cntryl.Portia.Testing;
 
-/// <summary>Captures one-way publications and schedule definitions, and dispatches RPC through the test application's request bus.</summary>
-/// <param name="scopes">Supplies an independent receiver scope for each remote request.</param>
+/// <summary>Captures one-way publications and schedule definitions.</summary>
 /// <param name="registrations">The application's generated transport registrations.</param>
 /// <remarks>Publications are observations for assertions. This provider does not run delivery workers or a schedule clock.</remarks>
 public sealed class InMemoryRequestTransports(
-    IServiceScopeFactory scopes,
     IEnumerable<RequestTransportRegistration> registrations)
-    : IRequestQueuePublisher, IRemoteRequestSender, IRequestScheduler
+    : IRequestQueuePublisher, IRequestScheduler
 {
     readonly RequestTransportCatalog _catalog = new(registrations);
     readonly ConcurrentQueue<TestRequestPublication> _queued = new();
@@ -38,84 +35,6 @@ public sealed class InMemoryRequestTransports(
             : null;
         return Capture(_queued, request, options?.RouteValues ?? RequestRouteValues.None, options?.ActorToken,
             options?.Metadata ?? RequestMetadata.FromRequest(request), delivery, ct);
-    }
-
-    /// <inheritdoc />
-    public async ValueTask<RemoteRequestOutcome> SendAsync<TRequest>(
-        TRequest request,
-        RemoteRequestOptions? options = null,
-        CancellationToken ct = default
-    ) where TRequest : IRequest
-    {
-        if (ct.IsCancellationRequested)
-            return new RemoteRequestOutcome.NotDispatched();
-
-        _ = Route(request, options?.RouteValues ?? RequestRouteValues.None, "rpc");
-        var metadata = options?.Metadata ?? RequestMetadata.FromRequest(request);
-        metadata.Validate(request);
-        await using var scope = scopes.CreateAsyncScope();
-        var services = scope.ServiceProvider;
-        var dispatched = false;
-
-        try
-        {
-            var actor = await ActorAsync(services, options?.ActorToken, ct).ConfigureAwait(false);
-
-            if (!actor.IsSuccess)
-                return new RemoteRequestOutcome.Completed(Result.Failure(actor.Error));
-
-            if (ct.IsCancellationRequested)
-                return new RemoteRequestOutcome.NotDispatched();
-
-            var bus = services.GetRequiredService<IRequestBus>();
-            var context = bus.CreateContext(actor.Value, metadata).WithValidatedTransportCredential(options?.ActorToken);
-            dispatched = true;
-            var result = await bus.DispatchAsync(request, context, ct).ConfigureAwait(false);
-            return new RemoteRequestOutcome.Completed(result);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            return dispatched ? new RemoteRequestOutcome.OutcomeUnknown() : new RemoteRequestOutcome.NotDispatched();
-        }
-    }
-
-    /// <inheritdoc />
-    public async ValueTask<RemoteRequestOutcome<TOut>> SendForResultAsync<TRequest, TOut>(
-        TRequest request,
-        RemoteRequestOptions? options = null,
-        CancellationToken ct = default
-    ) where TRequest : IRequest<TOut>
-    {
-        if (ct.IsCancellationRequested)
-            return new RemoteRequestOutcome<TOut>.NotDispatched();
-
-        _ = Route(request, options?.RouteValues ?? RequestRouteValues.None, "rpc");
-        var metadata = options?.Metadata ?? RequestMetadata.FromRequest(request);
-        metadata.Validate(request);
-        await using var scope = scopes.CreateAsyncScope();
-        var services = scope.ServiceProvider;
-        var dispatched = false;
-
-        try
-        {
-            var actor = await ActorAsync(services, options?.ActorToken, ct).ConfigureAwait(false);
-
-            if (!actor.IsSuccess)
-                return new RemoteRequestOutcome<TOut>.Completed(Result<TOut>.Failure(actor.Error));
-
-            if (ct.IsCancellationRequested)
-                return new RemoteRequestOutcome<TOut>.NotDispatched();
-
-            var bus = services.GetRequiredService<IRequestBus>();
-            var context = bus.CreateContext(actor.Value, metadata).WithValidatedTransportCredential(options?.ActorToken);
-            dispatched = true;
-            var result = await bus.DispatchAsync(request, context, ct).ConfigureAwait(false);
-            return new RemoteRequestOutcome<TOut>.Completed(result);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            return dispatched ? new RemoteRequestOutcome<TOut>.OutcomeUnknown() : new RemoteRequestOutcome<TOut>.NotDispatched();
-        }
     }
 
     /// <inheritdoc />
@@ -168,7 +87,7 @@ public sealed class InMemoryRequestTransports(
         var spec = options.Spec;
         RequestScheduleSpec.RequireHandoffTransports(request, _catalog.Get(request.GetType()));
 
-        var route = Route(request, options.RouteValues, "schedule");
+        var route = ScheduleRoute(request, options.RouteValues);
         var metadata = options.ResolveMetadata(request, route, stable);
         metadata.Validate(request);
         ct.ThrowIfCancellationRequested();
@@ -180,12 +99,11 @@ public sealed class InMemoryRequestTransports(
         return ValueTask.FromResult(route);
     }
 
-    string Route(IRequestBase request, RequestRouteValues values, string transport)
+    string ScheduleRoute(IRequestBase request, RequestRouteValues values)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(values);
-        var capability = transport == "rpc" ? RequestTransportId.Callable : RequestTransportId.Schedule;
-        var template = _catalog.Require(request.GetType(), capability).Route;
+        var template = _catalog.Require(request.GetType(), RequestTransportId.Schedule).Route;
 
         var realm = values.Realm;
 
@@ -200,7 +118,7 @@ public sealed class InMemoryRequestTransports(
             realm = tenantRealm;
         }
 
-        return $"{transport}://{TransportSegment(template.Realm, realm)}/{TransportSegment(template.Area, values.Area)}/{TransportSegment(template.Resource, values.Resource)}/{TransportSegment(template.Operation, values.Operation)}";
+        return $"schedule://{TransportSegment(template.Realm, realm)}/{TransportSegment(template.Area, values.Area)}/{TransportSegment(template.Resource, values.Resource)}/{TransportSegment(template.Operation, values.Operation)}";
     }
 
     static string TransportSegment(string declared, string? supplied)
@@ -217,13 +135,6 @@ public sealed class InMemoryRequestTransports(
     static string Segment(string template, string? value) => template == RequestRouteAttribute.Wildcard
         ? value is { Length: > 0 } ? value : throw new ArgumentException("A wildcard route segment requires a concrete value.", nameof(value))
         : template;
-
-    static ValueTask<Result<ClaimsPrincipal>> ActorAsync(IServiceProvider services, string? token, CancellationToken ct) =>
-        services.GetService<IRequestActorValidator>() is { } validator
-            ? validator.ValidateAsync(token, ct)
-            : ValueTask.FromResult(token is null
-                ? Result<ClaimsPrincipal>.Success(RequestActor.Anonymous)
-                : Result<ClaimsPrincipal>.Failure(RequestError.Unauthorized("A test actor validator is required for bearer tokens.")));
 }
 
 /// <summary>Captures a typed one-way publication for assertions about application intent.</summary>

@@ -7,7 +7,7 @@ namespace Cntryl.Portia;
 /// <summary>
 ///     Discovers every routed request with declared transport capabilities — shared by every generator
 ///     that needs it (<see cref="PortiaServiceRegistrationGenerator" /> for the DI transport registry,
-///     generated typed RPC descriptors for RPC worker registration) so the discovery
+///     generated queue and schedule descriptors for worker registration) so the discovery
 ///     rules live in exactly one place, not duplicated per generator.
 /// </summary>
 static class RequestTransportDiscovery
@@ -178,7 +178,7 @@ static class RequestTransportDiscovery
             return null;
         }
 
-        // A streamed request has no RPC, queue, or schedule transport at all today —
+        // A streamed request has no queue or schedule transport at all today —
         // only MapPortiaGetStream/MapPortiaGetSse exist for it, wired directly by the HTTP
         // binding generator without going through this transport table.
         if (IsStream(symbol))
@@ -217,12 +217,6 @@ static class RequestTransportDiscovery
             && iface.OriginalDefinition.MetadataName == RequestWithResultMetadataName);
 
         var resultType = resultTypeInterface?.TypeArguments[0];
-
-        if (resultType is null && transports.Contains("callable", StringComparer.Ordinal) &&
-            !ImplementsInterface(symbol, "Cntryl.Portia.IRequest"))
-        {
-            return null;
-        }
 
         return new RequestTransportComponent(
             symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
