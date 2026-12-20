@@ -62,6 +62,7 @@ public sealed class CompleteWorkflowTests
             new FitzRequestQueuePublisher(client.Queue, requestSerializer));
         // One worker service runs every declared projector and reactor.
         _ = builder.Services.AddPortia()
+            .AddRequestActorPolicy<DepositAccount>(RequestActorPolicy.Public)
             .AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source)
             .AddTestProjector<SecondProjector>("second-projector", SecondProjector.Source)
             .AddReactor<FirstReactor>("first-reactor", FirstReactor.Source)

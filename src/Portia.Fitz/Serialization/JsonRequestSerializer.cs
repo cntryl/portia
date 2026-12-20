@@ -33,6 +33,27 @@ public sealed class JsonRequestSerializer : IRequestSerializer, IRequestDeserial
 
     internal RequestTransportCatalog Catalog { get; }
 
+    internal void RequireRequestContract(RequestTransportRegistration registration)
+    {
+        var discriminator = registration.Discriminator;
+
+        if (!_byName.TryGetValue((discriminator.Name, discriminator.Version), out var contract) ||
+            contract.Type != registration.RequestType)
+        {
+            throw new InvalidOperationException(
+                $"The request JSON contract '{discriminator.Name}' version {discriminator.Version} for '{registration.RequestType}' is unavailable in the RPC deserializer.");
+        }
+    }
+
+    internal void RequireResultMetadata(Type requestType, Type resultType)
+    {
+        if (!_options.TryGetTypeInfo(resultType, out _))
+        {
+            throw new InvalidOperationException(
+                $"The result JSON metadata for '{resultType}' is unavailable in the RPC outcome serializer for '{requestType}'.");
+        }
+    }
+
     /// <inheritdoc />
     public DeserializedRequest DeserializeEnvelope(ReadOnlyMemory<byte> data)
     {

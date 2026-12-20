@@ -33,11 +33,15 @@ static class FitzRouting
     ///     not one resolved call's concrete route.
     /// </summary>
     public static string ResolveRpcWorkerPattern<TRequest>(RequestTransportCatalog catalog)
-        where TRequest : IRequestBase
-    {
-        var route = catalog.Require(typeof(TRequest), RequestTransportId.Callable).Route;
-        return $"rpc://{route.Realm}/{route.Area}/{route.Resource}/{route.Operation}";
-    }
+        where TRequest : IRequestBase =>
+        ResolveRpcWorkerPattern(catalog.Require(typeof(TRequest), RequestTransportId.Callable).Route);
+
+    internal static string ResolveRpcWorkerPattern(RequestRouteAttribute route) =>
+        $"rpc://{PatternSegment(route.Realm, nameof(route.Realm))}/{PatternSegment(route.Area, nameof(route.Area))}" +
+        $"/{PatternSegment(route.Resource, nameof(route.Resource))}/{PatternSegment(route.Operation, nameof(route.Operation))}";
+
+    static string PatternSegment(string declared, string segmentName) =>
+        declared == RequestRouteAttribute.Wildcard ? declared : Segment(declared, null, segmentName);
 
     /// <summary>
     ///     Builds a 3-segment Fitz queue route: <c>queue://{realm}/{area}/{resource}</c>. The

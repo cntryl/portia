@@ -45,36 +45,26 @@ public sealed class FitzRpcRequestServer(
     /// <param name="requests">The exact request types to serve.</param>
     /// <param name="ct">Cancels registration.</param>
     /// <returns>Owns all worker registrations; dispose during host shutdown.</returns>
+    /// <remarks>Validates every selected route and its application dependencies before registering the first worker.</remarks>
     public async ValueTask<IAsyncDisposable> RegisterRequestsAsync(
         IReadOnlyCollection<Type> requests,
         CancellationToken ct = default
     )
     {
         ArgumentNullException.ThrowIfNull(requests);
-        await using var scope = _scopeFactory.CreateAsyncScope();
-        var handled = scope.ServiceProvider.GetServices<RequestHandlerRegistration>()
-            .Select(registration => registration.RequestType)
-            .ToHashSet();
-
-        var registrations = requests.Distinct().Select(request =>
-        {
-            // Processor status routes belong to an exact workload ownership lifetime.
-            if (request == typeof(GetProcessorStatus) || !handled.Contains(request))
-                throw new InvalidOperationException($"RPC request '{request}' is not available as a local callable handler.");
-
-            var descriptor = Catalog().Get(request);
-
-            return descriptor.Transports.Contains(RequestTransportId.Callable) && descriptor.RegisterRpc is { } register
-                ? register
-                : throw new InvalidOperationException($"RPC request '{request}' has no generated RPC registration.");
-        }).ToArray();
-
         var workers = new Workers();
+
+        if (requests.Count == 0)
+            return workers;
+
+        ct.ThrowIfCancellationRequested();
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var registrations = ValidateExposure(scope.ServiceProvider, requests, Catalog());
 
         try
         {
-            foreach (var register in registrations)
-                workers.Items.Add(await register(this, ct).ConfigureAwait(false));
+            foreach (var registration in registrations)
+                workers.Items.Add(await registration.RegisterRpc!(this, ct).ConfigureAwait(false));
 
             return workers;
         }
@@ -93,6 +83,54 @@ public sealed class FitzRpcRequestServer(
         }
     }
 
+    internal static RequestTransportRegistration[] ValidateExposure(
+        IServiceProvider services,
+        IReadOnlyCollection<Type> requests,
+        RequestTransportCatalog catalog
+    )
+    {
+        var registry = services.GetRequiredService<RequestRegistry>();
+        var registrations = requests.Distinct().Select(request =>
+        {
+            // Processor status routes belong to an exact workload ownership lifetime.
+            var handler = registry.FindHandler(request);
+
+            if (request == typeof(GetProcessorStatus) || handler is null)
+                throw new InvalidOperationException($"RPC request '{request}' is not available as a local callable handler.");
+
+            var descriptor = catalog.Get(request);
+
+            if (!descriptor.Transports.Contains(RequestTransportId.Callable) || descriptor.RegisterRpc is null)
+                throw new InvalidOperationException($"RPC request '{request}' has no generated RPC registration.");
+
+            var pattern = FitzRouting.ResolveRpcWorkerPattern(descriptor.Route);
+
+            if (registry.ActorPolicy(request) is null)
+                throw new InvalidOperationException($"Fitz RPC route '{pattern}' requires a composed actor policy for '{request.FullName}'.");
+
+            if (descriptor.ResultType != handler.ResultType)
+                throw new InvalidOperationException($"The generated result type for Fitz RPC route '{pattern}' disagrees with its handler.");
+
+            return descriptor;
+        }).ToArray();
+
+        _ = services.GetRequiredService<IRequestBus>();
+        _ = services.GetRequiredService<IRequestActorValidator>();
+        var requestDeserializer = services.GetRequiredService<IRequestDeserializer>();
+        var outcomeSerializer = services.GetRequiredService<IRequestOutcomeSerializer>();
+
+        foreach (var registration in registrations)
+        {
+            if (requestDeserializer is JsonRequestSerializer jsonRequests)
+                jsonRequests.RequireRequestContract(registration);
+
+            if (outcomeSerializer is JsonRequestSerializer jsonOutcomes && registration.ResultType is { } resultType)
+                jsonOutcomes.RequireResultMetadata(registration.RequestType, resultType);
+        }
+
+        return registrations;
+    }
+
     /// <summary>
     ///     Registers a worker for a no-result request, at the pattern its own
     ///     <see cref="RequestRouteAttribute" /> declares.
@@ -100,6 +138,10 @@ public sealed class FitzRpcRequestServer(
     /// <typeparam name="TRequest">The concrete request type.</typeparam>
     /// <param name="ct">A token that can cancel the operation.</param>
     /// <returns>A registration that can later unregister the worker.</returns>
+    /// <remarks>
+    ///     Callers using this provider primitive own the registration prerequisites.
+    ///     Use <see cref="RegisterRequestsAsync" /> to validate application exposure before registering workers.
+    /// </remarks>
     public ValueTask<RpcWorkerRegistration> RegisterAsync<TRequest>(CancellationToken ct = default)
         where TRequest : IRequest
     {
@@ -201,6 +243,10 @@ public sealed class FitzRpcRequestServer(
     /// <typeparam name="TOut">The type of the value produced on success.</typeparam>
     /// <param name="ct">A token that can cancel the operation.</param>
     /// <returns>A registration that can later unregister the worker.</returns>
+    /// <remarks>
+    ///     Callers using this provider primitive own the registration prerequisites.
+    ///     Use <see cref="RegisterRequestsAsync" /> to validate application exposure before registering workers.
+    /// </remarks>
     public ValueTask<RpcWorkerRegistration> RegisterAsync<TRequest, TOut>(CancellationToken ct = default)
         where TRequest : IRequest<TOut>
         => RegisterAsync<TRequest, TOut>(FitzRouting.ResolveRpcWorkerPattern<TRequest>(Catalog()), null, ct);

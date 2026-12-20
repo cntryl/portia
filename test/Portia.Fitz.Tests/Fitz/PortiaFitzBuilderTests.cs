@@ -711,20 +711,21 @@ public sealed class PortiaFitzBuilderTests
         // Arrange
         var calls = new List<Type>();
         var services = new ServiceCollection();
-        _ = services.AddSingleton<RequestHandlerRegistration>(
-            new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
-        _ = services.AddSingleton<FitzHostedHandler>();
-        _ = services.AddSingleton<RequestHandlerRegistration>(
-            new RequestRegistration<UniversalAction, UniversalActionHandler>());
-        _ = services.AddSingleton(new RequestTransportRegistration(typeof(FitzHostedRequest),
-            [RequestTransportId.Callable],
-            new RequestRouteAttribute("app", "accounts", "*", "hosted"), new DiscriminatorAttribute("test.fitz.hosted"),
-            (_, _) => Register(typeof(FitzHostedRequest))));
-        _ = services.AddSingleton(new RequestTransportRegistration(typeof(UniversalAction),
-            [RequestTransportId.Callable],
-            new RequestRouteAttribute("app", "accounts", "*", "outbound"),
-            new DiscriminatorAttribute("test.fitz.outbound-callable"), (_, _) => Register(typeof(UniversalAction))));
-        _ = services.AddSingleton(CallableTransport<FitzOutboundCallableRequest>());
+        _ = services.AddSingleton<IRequestActorValidator, TestRequestActorValidator>();
+        var application = services.AddPortia()
+            .ConfigureJson(options => options.TypeInfoResolver = TestJson.Options().TypeInfoResolver)
+            .AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>())
+            .AddGeneratedHandler(new RequestRegistration<FitzOutboundOnlyRequest, FitzOutboundOnlyHandler>())
+            .AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Public)
+            .AddRequestActorPolicy<FitzOutboundOnlyRequest>(RequestActorPolicy.Public)
+            .AddGeneratedRequest(new RequestTransportRegistration(typeof(FitzHostedRequest),
+                [RequestTransportId.Callable], new RequestRouteAttribute("app", "accounts", "*", "hosted"),
+                new DiscriminatorAttribute("test.fitz.hosted"), (_, _) => Register(typeof(FitzHostedRequest))))
+            .AddGeneratedRequest(new RequestTransportRegistration(typeof(FitzOutboundOnlyRequest),
+                [RequestTransportId.Callable], new RequestRouteAttribute("app", "accounts", "*", "outbound"),
+                new DiscriminatorAttribute("test.fitz.outbound-callable"), (_, _) => Register(typeof(FitzOutboundOnlyRequest))))
+            .AddGeneratedRequest(CallableTransport<FitzOutboundCallableRequest>());
+        _ = new PortiaFitzBuilder(application).AddRequestWorkers();
         Type[] requests = includeOutbound
             ? [typeof(FitzHostedRequest), typeof(FitzOutboundCallableRequest)]
             : [typeof(FitzHostedRequest)];
