@@ -102,7 +102,8 @@ public sealed class ExplicitRegistrationConsumerTests
                                   public static ValueTask Notice(INoticeRequestSender sender)
                                       => sender.PublishAsync(new NoticeAccount(10));
                                   public static ValueTask<string> Schedule(IRequestScheduler sender, RequestScheduleSpec spec)
-                                      => sender.ScheduleAsync(new ScheduleAccount(10), spec, new RequestRouteValues(), RequestActor.System);
+                                      => sender.ScheduleAsync(new ScheduleAccount(10),
+                                          new RequestScheduleOptions(spec, RequestActor.System));
 
                                   public static bool Run()
                                   {

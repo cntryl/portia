@@ -1,25 +1,19 @@
-using System.Security.Claims;
-
 namespace Cntryl.Portia;
 
-sealed class RequestScheduleDeclaration<TRequest>(
-    TRequest request,
-    RequestScheduleSpec spec,
-    RequestRouteValues routeValues,
-    ClaimsPrincipal actor) : IRequestScheduleDeclaration
+sealed class RequestScheduleDeclaration<TRequest>(TRequest request, RequestScheduleOptions options) : IRequestScheduleDeclaration
     where TRequest : IRequest, ISchedulable
 {
-    public bool EnqueueOnFiring => spec.EnqueueOnFiring;
+    public bool EnqueueOnFiring => options.Spec.EnqueueOnFiring;
 
     public void Validate()
     {
-        if (!RequestActor.IsSystem(actor) || actor.FindFirst(ClaimTypes.NameIdentifier) is null)
+        if (!options.TryGetSystemIdentity(out _))
         {
             throw new InvalidOperationException(
-                $"Startup schedule for '{typeof(TRequest)}' requires an explicit Portia system actor with a subject.");
+                $"Startup schedule for '{typeof(TRequest)}' requires one explicit Portia system actor with an issued subject.");
         }
     }
 
     public ValueTask<string> EnsureAsync(IRequestScheduler scheduler, CancellationToken ct) =>
-        scheduler.EnsureAsync(request, spec, routeValues, actor, ct);
+        scheduler.EnsureAsync(request, options, ct);
 }

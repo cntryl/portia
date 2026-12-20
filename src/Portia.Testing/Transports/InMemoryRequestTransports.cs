@@ -132,28 +132,18 @@ public sealed class InMemoryRequestTransports(
     /// <inheritdoc />
     public ValueTask<string> EnsureAsync<TRequest>(
         TRequest request,
-        RequestScheduleSpec spec,
-        RequestRouteValues routeValues,
-        ClaimsPrincipal actor,
+        RequestScheduleOptions options,
         CancellationToken ct = default
-    ) where TRequest : IRequest, ISchedulable
-    {
-        var route = Route(request, routeValues, "schedule");
-        var id = Uuid.CreateVersion5(Uuid.UrlNamespace, "portia:schedule:" + route);
-        var metadata = request is IIdentifiedRequest ? RequestMetadata.FromRequest(request) : new RequestMetadata(id, id);
-        return SaveSchedule(request, spec, actor, metadata, route, ct);
-    }
+    ) where TRequest : IRequest, ISchedulable =>
+        SaveSchedule(request, options, stable: true, ct);
 
     /// <inheritdoc />
     public ValueTask<string> ScheduleAsync<TRequest>(
         TRequest request,
-        RequestScheduleSpec spec,
-        RequestRouteValues routeValues,
-        ClaimsPrincipal actor,
-        RequestMetadata metadata,
+        RequestScheduleOptions options,
         CancellationToken ct = default
     ) where TRequest : IRequest, ISchedulable =>
-        SaveSchedule(request, spec, actor, metadata, Route(request, routeValues, "schedule"), ct);
+        SaveSchedule(request, options, stable: false, ct);
 
     /// <inheritdoc />
     public ValueTask CancelAsync(string scheduleId, CancellationToken ct = default)
@@ -182,23 +172,24 @@ public sealed class InMemoryRequestTransports(
         return ValueTask.CompletedTask;
     }
 
-    ValueTask<string> SaveSchedule(IRequest request, RequestScheduleSpec spec, ClaimsPrincipal actor, RequestMetadata metadata, string route, CancellationToken ct)
+    ValueTask<string> SaveSchedule(IRequest request, RequestScheduleOptions options, bool stable, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(spec);
+        ArgumentNullException.ThrowIfNull(options);
+        var route = Route(request, options.RouteValues, "schedule");
+        var spec = options.Spec;
         spec.ValidateQueueHandoff(request);
 
         if (spec.EnqueueOnFiring)
             RequestScheduleSpec.RequireHandoffTransports(request, _catalog.Get(request.GetType()));
 
-        ArgumentNullException.ThrowIfNull(metadata);
-        ArgumentNullException.ThrowIfNull(actor);
+        var metadata = options.ResolveMetadata(request, route, stable);
         metadata.Validate(request);
         ct.ThrowIfCancellationRequested();
 
-        if (!RequestActor.IsSystem(actor))
-            throw new ArgumentException("Schedules must run as an explicit system actor.", nameof(actor));
+        if (!options.TryGetSystemIdentity(out var identity))
+            throw new ArgumentException("Schedules require one explicit system actor with an issued subject.", nameof(options));
 
-        _schedules[route] = new TestRequestSchedule(request, spec, new ClaimsPrincipal(actor.Identities.Select(static identity => identity.Clone())), metadata);
+        _schedules[route] = new TestRequestSchedule(request, spec, RequestActor.CreateSystem(identity.Subject, identity.Issuer), metadata);
         return ValueTask.FromResult(route);
     }
 
@@ -206,36 +197,32 @@ public sealed class InMemoryRequestTransports(
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(values);
+        var template = (transport == "rpc"
+            ? _catalog.Require(request.GetType(), RequestTransportId.Callable)
+            : _catalog.Get(request.GetType())).Route;
 
-        if (transport == "rpc")
+        var realm = values.Realm;
+
+        if (request is ITenantRequest tenant)
         {
-            var template = _catalog.Require(request.GetType(), RequestTransportId.Callable).Route;
-            var realm = values.Realm;
+            var tenantRealm = tenant.Tenant.Value
+                ?? throw new InvalidOperationException("A tenant request requires a tenant to resolve its route.");
 
-            if (request is ITenantRequest tenant)
-            {
-                var tenantRealm = tenant.Tenant.Value
-                    ?? throw new InvalidOperationException("A tenant request requires a tenant to resolve its route.");
+            if (realm is not null && !string.Equals(realm, tenantRealm, StringComparison.Ordinal))
+                throw new InvalidOperationException("The supplied route realm does not match the request's tenant.");
 
-                if (realm is not null && !string.Equals(realm, tenantRealm, StringComparison.Ordinal))
-                    throw new InvalidOperationException("The supplied route realm does not match the request's tenant.");
-
-                realm = tenantRealm;
-            }
-
-            return $"{transport}://{RpcSegment(template.Realm, realm)}/{RpcSegment(template.Area, values.Area)}/{RpcSegment(template.Resource, values.Resource)}/{RpcSegment(template.Operation, values.Operation)}";
+            realm = tenantRealm;
         }
 
-        var route = _catalog.Get(request.GetType()).Route;
-        return $"{transport}://{Segment(route.Realm, values.Realm)}/{Segment(route.Area, values.Area)}/{Segment(route.Resource, values.Resource)}/{Segment(route.Operation, values.Operation)}";
+        return $"{transport}://{TransportSegment(template.Realm, realm)}/{TransportSegment(template.Area, values.Area)}/{TransportSegment(template.Resource, values.Resource)}/{TransportSegment(template.Operation, values.Operation)}";
     }
 
-    static string RpcSegment(string declared, string? supplied)
+    static string TransportSegment(string declared, string? supplied)
     {
         if (declared != RequestRouteAttribute.Wildcard && supplied is not null &&
             !string.Equals(declared, supplied, StringComparison.Ordinal))
         {
-            throw new InvalidOperationException("The supplied RPC route segment does not match its declaration.");
+            throw new InvalidOperationException("The supplied route segment does not match its declaration.");
         }
 
         return Segment(declared, supplied);

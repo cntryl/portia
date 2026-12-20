@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
-using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
@@ -335,19 +334,14 @@ public sealed partial class PortiaBuilder
     /// <summary>Declares a durable scheduled request that worker hosts ensure on every startup.</summary>
     public PortiaBuilder AddRequestSchedule<TRequest>(
         TRequest request,
-        RequestScheduleSpec spec,
-        RequestRouteValues routeValues,
-        ClaimsPrincipal actor
-    )
-        where TRequest : IRequest, ISchedulable
+        RequestScheduleOptions options
+    ) where TRequest : IRequest, ISchedulable
     {
         ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(spec);
-        ArgumentNullException.ThrowIfNull(routeValues);
-        ArgumentNullException.ThrowIfNull(actor);
-        spec.ValidateQueueHandoff(request);
+        ArgumentNullException.ThrowIfNull(options);
+        options.Spec.ValidateQueueHandoff(request);
         _ = Services.AddSingleton<IRequestScheduleDeclaration>(
-            new RequestScheduleDeclaration<TRequest>(request, spec, routeValues, actor));
+            new RequestScheduleDeclaration<TRequest>(request, options));
         return ConfigureWorker("Portia.RequestSchedules", static services =>
             services.AddSingleton<IHostedService, RequestScheduleStartupService>());
     }

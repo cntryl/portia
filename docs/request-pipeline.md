@@ -290,13 +290,19 @@ Authentication still validates the credential at the ingress boundary. This auth
 resulting principal only as identity and obtains the permission decision from current application
 state.
 
-A handler that enqueues a child request or publishes a notice can pass its request context as
-the parent. Without a separately supplied token, Portia uses the credential kept by the
-validated ingress and carries the parent's correlation and cause. An in-process child keeps
-that credential within its execution context. Actor claims and durable request metadata never
-contain this credential. The receiving worker checks it again before dispatching the child.
-For HTTP dispatch, the authentication result must retain its access token for the same request
-principal, and that token must match the request's Bearer header.
+A handler can pass its execution context as the explicit parent of an outbound queue, notice, or
+RPC request. Portia derives the child's correlation and cause from the parent. If the caller omits
+a credential, Portia carries the opaque bearer credential established at ingress. An in-process
+child retains that credential in its execution context. Actor claims and durable request metadata
+carry identity and causation. The provider's receiving worker revalidates the credential and the
+request pipeline applies the receiving request's actor policy. A request with the system actor
+policy requires the validator to establish a system actor.
+
+A durable schedule specifies a system identity in `RequestScheduleOptions`. Fitz stores the
+authenticated system subject and issuer in the schedule definition. The scheduled actor validator
+approves that identity when the schedule fires, and the resulting actor enters the ordinary request
+pipeline. A scheduled child takes causal metadata from its parent and uses the explicit system
+identity in its options.
 
 ## One permission authorizer for many request types
 

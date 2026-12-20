@@ -19,13 +19,14 @@ public sealed class InMemoryRequestTransportTests
         ]);
         var spec = new RequestScheduleSpec("0 * * * *");
         var ct = TestContext.Current.CancellationToken;
-        var id = await scheduler.EnsureAsync(new UniversalAction(1), spec, RequestRouteValues.None, RequestActor.System, ct);
+        var id = await scheduler.EnsureAsync(new UniversalAction(1),
+            new RequestScheduleOptions(spec, RequestActor.System), ct);
         var prior = scheduler.Schedules[id];
         var replacement = spec with { EnqueueOnFiring = true };
 
         // Act
-        var error = await Record.ExceptionAsync(() => scheduler.EnsureAsync(new UniversalAction(2), replacement,
-            RequestRouteValues.None, RequestActor.System, ct).AsTask());
+        var error = await Record.ExceptionAsync(() => scheduler.EnsureAsync(new UniversalAction(2),
+            new RequestScheduleOptions(replacement, RequestActor.System), ct).AsTask());
 
         // Assert
         Assert.Equal(missing, Assert.IsType<InvalidRequestTransportException>(error).Transport);
@@ -66,11 +67,11 @@ public sealed class InMemoryRequestTransportTests
         var spec = new RequestScheduleSpec("0 * * * *");
         var actor = RequestActor.System;
         var ct = TestContext.Current.CancellationToken;
-        var first = await scheduler.EnsureAsync(request, spec, RequestRouteValues.None, actor, ct);
+        var first = await scheduler.EnsureAsync(request, new RequestScheduleOptions(spec, actor), ct);
         var metadata = observed.Schedules[first].Metadata;
 
         // Act
-        var second = await scheduler.EnsureAsync(request, spec, RequestRouteValues.None, actor, ct);
+        var second = await scheduler.EnsureAsync(request, new RequestScheduleOptions(spec, actor), ct);
 
         // Assert
         Assert.Equal(first, second);

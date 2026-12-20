@@ -187,16 +187,20 @@ and are upserted sequentially whenever a host that calls `AddWorkers()` starts:
 
 ```csharp
 services.AddPortia()
-    .AddRequestSchedule(new ReconcileAccounts(), new RequestScheduleSpec("0 */5 * * *"),
-        RequestRouteValues.None, RequestActor.CreateSystem("account-scheduler"))
+    .AddRequestSchedule(new ReconcileAccounts(),
+        new RequestScheduleOptions(new RequestScheduleSpec("0 */5 * * *"),
+            RequestActor.CreateSystem("account-scheduler")))
     .AddFitz(configuration.GetSection("Fitz"))
     .AddWorkers();
 ```
 
-`AddRequestSchedule` is declarative desired state; commands and reactors continue to call
-`IRequestScheduler.ScheduleAsync` for causal scheduling. Fitz uses the resolved concrete route as
-the schedule and cancellation identity. Reapplying an identical definition keeps its firing cursor;
-changing it at the same route uses Fitz's native last-write-wins upsert. Removing a declaration does
+`AddRequestSchedule` declares desired state. Commands and reactors can use `ScheduleChildAsync`
+to carry causal metadata from the parent. `ScheduleAsync` and `EnsureAsync` both take
+`RequestScheduleOptions`. Supply an explicit system identity with one authenticated subject and
+issuer. The durable definition carries these two identity values. The worker approves the identity
+again before every firing. Fitz uses the resolved concrete route as the schedule and cancellation
+identity. Reapplying an identical definition with `EnsureAsync` keeps its firing cursor.
+Changing the definition at the same route uses Fitz's native last-write-wins upsert. Removing a declaration does
 not cancel it: explicitly call `IRequestScheduler.CancelAsync` with the concrete route. Use the shared
 `IFitzClientAccessor.Client.Schedule` from an explicit adapter for listing and administration.
 A durable schedule definition produces live, non-backlogged Fitz firing deliveries. Fitz queues
@@ -227,8 +231,9 @@ in-memory scheduler check both capabilities before replacing an existing definit
 services.AddScoped<IScheduledRequestQueueHandoff, AccountScheduleQueueHandoff>();
 services.AddPortia()
     .AddRequestSchedule(new ReconcileAccounts(),
-        new RequestScheduleSpec("0 */5 * * *") { EnqueueOnFiring = true },
-        RequestRouteValues.None, RequestActor.CreateSystem("account-scheduler"))
+        new RequestScheduleOptions(
+            new RequestScheduleSpec("0 */5 * * *") { EnqueueOnFiring = true },
+            RequestActor.CreateSystem("account-scheduler")))
     .AddFitz(configuration.GetSection("Fitz"))
     .AddWorkers();
 ```

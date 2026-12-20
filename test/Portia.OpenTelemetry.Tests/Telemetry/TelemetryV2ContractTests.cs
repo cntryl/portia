@@ -285,9 +285,8 @@ public sealed class TelemetryV2ContractTests
         var serializer = TestJson.Serializer(typeof(UniversalAction));
 
         // Act
-        _ = await new FitzRequestScheduler(schedule, serializer).ScheduleAsync(
-            new UniversalAction(7), new RequestScheduleSpec("0 0 * * *"), RequestRouteValues.None,
-            RequestActor.CreateSystem("scheduler"), TestContext.Current.CancellationToken);
+        _ = await new FitzRequestScheduler(schedule, serializer).ScheduleAsync(new UniversalAction(7),
+            new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.CreateSystem("scheduler")), TestContext.Current.CancellationToken);
 
         // Assert
         var producer = Assert.Single(activities,

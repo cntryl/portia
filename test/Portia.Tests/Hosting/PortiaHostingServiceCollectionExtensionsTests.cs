@@ -24,7 +24,10 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
         var services = new ServiceCollection();
         _ = services.AddSingleton<IRequestScheduler>(scheduler);
         _ = services.AddPortia().AddRequestSchedule(new FitzHostedRequest(),
-            new RequestScheduleSpec("0 0 * * *"), new RequestRouteValues("tenant-123"), RequestActor.System);
+            new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.System)
+            {
+                RouteValues = new RequestRouteValues("tenant-123")
+            });
 
         // Act
         using var provider = services.BuildServiceProvider();
@@ -44,10 +47,16 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
         var services = new ServiceCollection();
         _ = services.AddSingleton<IRequestScheduler>(scheduler);
         _ = services.AddPortia()
-            .AddRequestSchedule(new FitzHostedRequest(), new RequestScheduleSpec("0 0 * * *"),
-                new RequestRouteValues("first"), RequestActor.System)
-            .AddRequestSchedule(new FitzHostedRequest(), new RequestScheduleSpec("0 1 * * *"),
-                new RequestRouteValues("second"), RequestActor.System)
+            .AddRequestSchedule(new FitzHostedRequest(),
+                new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.System)
+                {
+                    RouteValues = new RequestRouteValues("first")
+                })
+            .AddRequestSchedule(new FitzHostedRequest(),
+                new RequestScheduleOptions(new RequestScheduleSpec("0 1 * * *"), RequestActor.System)
+                {
+                    RouteValues = new RequestRouteValues("second")
+                })
             .AddWorkers().UseSingleProcessWorkloads();
 
         using var provider = services.BuildServiceProvider();
@@ -69,7 +78,10 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
         // Arrange
         var services = new ServiceCollection();
         _ = services.AddPortia().AddRequestSchedule(new FitzHostedRequest(),
-                new RequestScheduleSpec("0 0 * * *"), new RequestRouteValues("tenant-123"), RequestActor.System)
+            new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.System)
+            {
+                RouteValues = new RequestRouteValues("tenant-123")
+            })
             .AddWorkers().UseSingleProcessWorkloads();
 
         // Act
@@ -93,7 +105,10 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
         var services = new ServiceCollection();
         _ = services.AddSingleton<IRequestScheduler>(scheduler);
         _ = services.AddPortia().AddRequestSchedule(new FitzHostedRequest(),
-                new RequestScheduleSpec("0 0 * * *"), new RequestRouteValues("tenant-123"), new ClaimsPrincipal())
+            new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), new ClaimsPrincipal())
+            {
+                RouteValues = new RequestRouteValues("tenant-123")
+            })
             .AddWorkers().UseSingleProcessWorkloads();
 
         // Act
@@ -118,7 +133,10 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
         _ = services.AddSingleton<IRequestScheduler>(new RecordingStartupScheduler
         { Failure = new IOException("broker unavailable") });
         _ = services.AddPortia().AddRequestSchedule(new FitzHostedRequest(),
-                new RequestScheduleSpec("0 0 * * *"), new RequestRouteValues("tenant-123"), RequestActor.System)
+            new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.System)
+            {
+                RouteValues = new RequestRouteValues("tenant-123")
+            })
             .AddWorkers().UseSingleProcessWorkloads();
 
         using var provider = services.BuildServiceProvider();

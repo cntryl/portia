@@ -1,5 +1,3 @@
-using System.Security.Claims;
-
 namespace Cntryl.Portia;
 
 /// <summary>
@@ -84,8 +82,8 @@ public sealed class RequestTransportMarkerTests
         var querySendId = remote.LastMetadata!.RequestId;
         await ((IRequestQueuePublisher)queue).EnqueueAsync(request, new RequestQueueOptions { RouteValues = route }, TestContext.Current.CancellationToken);
         await ((INoticeRequestSender)notice).PublishAsync(request, new RequestNoticeOptions { RouteValues = route }, TestContext.Current.CancellationToken);
-        _ = await ((IRequestScheduler)scheduler).ScheduleAsync(request, new RequestScheduleSpec("* * * * *"),
-            route, RequestActor.System, TestContext.Current.CancellationToken);
+        _ = await ((IRequestScheduler)scheduler).ScheduleAsync(request,
+            new RequestScheduleOptions(new RequestScheduleSpec("* * * * *"), RequestActor.System) { RouteValues = route }, TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal(request.CommandId, sendId);
@@ -135,8 +133,11 @@ public sealed class RequestTransportMarkerTests
         await noticeSender.PublishAsync(request, new RequestNoticeOptions { RouteValues = routeValues }, TestContext.Current.CancellationToken);
 
         // Act
-        var scheduleId = await scheduler.ScheduleAsync(request, new RequestScheduleSpec("0 0 * * *"), routeValues,
-            RequestActor.System, TestContext.Current.CancellationToken);
+        var scheduleId = await scheduler.ScheduleAsync(request,
+            new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.System)
+            {
+                RouteValues = routeValues
+            }, TestContext.Current.CancellationToken);
 
         // Assert
         Assert.True(Assert.IsType<RemoteRequestOutcome.Completed>(sendResult).Result.IsSuccess);
@@ -232,17 +233,19 @@ public sealed class RequestTransportMarkerTests
     {
         public RequestMetadata? LastMetadata { get; private set; }
 
+        public ValueTask<string> EnsureAsync<TRequest>(
+            TRequest request,
+            RequestScheduleOptions options,
+            CancellationToken ct = default
+        ) where TRequest : IRequest, ISchedulable => throw new NotSupportedException();
+
         public ValueTask<string> ScheduleAsync<TRequest>(
             TRequest request,
-            RequestScheduleSpec spec,
-            RequestRouteValues routeValues,
-            ClaimsPrincipal actor,
-            RequestMetadata metadata,
+            RequestScheduleOptions options,
             CancellationToken ct = default
-        )
-            where TRequest : IRequest, ISchedulable
+        ) where TRequest : IRequest, ISchedulable
         {
-            LastMetadata = metadata;
+            LastMetadata = options.Metadata ?? RequestMetadata.FromRequest(request);
             return ValueTask.FromResult("schedule-id");
         }
 

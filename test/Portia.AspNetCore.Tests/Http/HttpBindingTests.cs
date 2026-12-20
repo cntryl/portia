@@ -1474,8 +1474,11 @@ public sealed class HttpBindingTests : IAsyncDisposable
         var scheduler = new RecordingStartupScheduler();
         _ = builder.Services.AddSingleton<IRequestScheduler>(scheduler);
         _ = builder.Services.AddPortia()
-            .AddRequestSchedule(new FitzHostedRequest(), new RequestScheduleSpec("0 0 * * *"),
-                new RequestRouteValues("started"), RequestActor.System)
+            .AddRequestSchedule(new FitzHostedRequest(),
+                new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.System)
+                {
+                    RouteValues = new RequestRouteValues("started")
+                })
             .AddWorkers();
         _ = builder.Services.AddSingleton<IPermissionEvaluator>(TestPermissionEvaluator.AllowAll());
         _app = builder.Build();
@@ -1505,8 +1508,11 @@ public sealed class HttpBindingTests : IAsyncDisposable
         var scheduler = new RecordingStartupScheduler();
         _ = builder.Services.AddSingleton<IRequestScheduler>(scheduler);
         _ = builder.Services.AddPortia()
-            .AddRequestSchedule(new FitzHostedRequest(), new RequestScheduleSpec("0 0 * * *"),
-                new RequestRouteValues("started"), RequestActor.System)
+            .AddRequestSchedule(new FitzHostedRequest(),
+                new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.System)
+                {
+                    RouteValues = new RequestRouteValues("started")
+                })
             .AddWorkers();
         _ = builder.Services.AddSingleton<IPermissionEvaluator>(TestPermissionEvaluator.AllowAll());
         _app = builder.Build();
@@ -1536,8 +1542,11 @@ public sealed class HttpBindingTests : IAsyncDisposable
         var scheduler = new RecordingStartupScheduler();
         _ = builder.Services.AddSingleton<IRequestScheduler>(scheduler);
         _ = builder.Services.AddPortia()
-            .AddRequestSchedule(new FitzHostedRequest(), new RequestScheduleSpec("0 0 * * *"),
-                new RequestRouteValues("started"), RequestActor.System)
+            .AddRequestSchedule(new FitzHostedRequest(),
+                new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.System)
+                {
+                    RouteValues = new RequestRouteValues("started")
+                })
             .AddWorkers();
         _ = builder.Services.AddSingleton<IPermissionEvaluator>(TestPermissionEvaluator.AllowAll());
         _app = builder.Build();
@@ -1567,8 +1576,11 @@ public sealed class HttpBindingTests : IAsyncDisposable
         var scheduler = new RecordingStartupScheduler();
         _ = builder.Services.AddSingleton<IRequestScheduler>(scheduler);
         _ = builder.Services.AddPortia()
-            .AddRequestSchedule(new FitzHostedRequest(), new RequestScheduleSpec("0 0 * * *"),
-                new RequestRouteValues("started"), RequestActor.System)
+            .AddRequestSchedule(new FitzHostedRequest(),
+                new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.System)
+                {
+                    RouteValues = new RequestRouteValues("started")
+                })
             .AddWorkers();
         _ = builder.Services.AddSingleton<IPermissionEvaluator>(TestPermissionEvaluator.AllowAll());
         _app = builder.Build();

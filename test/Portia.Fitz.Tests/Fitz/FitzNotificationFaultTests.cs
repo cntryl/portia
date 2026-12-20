@@ -22,11 +22,11 @@ public sealed class FitzNotificationFaultTests
         var scheduler = new FitzRequestScheduler(client, serializer);
 
         // Act
-        _ = await scheduler.EnsureAsync(request, new RequestScheduleSpec("* * * * *"),
-            new RequestRouteValues(), RequestActor.System, TestContext.Current.CancellationToken);
+        _ = await scheduler.EnsureAsync(request,
+            new RequestScheduleOptions(new RequestScheduleSpec("* * * * *"), RequestActor.System), TestContext.Current.CancellationToken);
         var first = client.CreatedBody.ToArray();
-        _ = await scheduler.EnsureAsync(request, new RequestScheduleSpec("* * * * *"),
-            new RequestRouteValues(), RequestActor.System, TestContext.Current.CancellationToken);
+        _ = await scheduler.EnsureAsync(request,
+            new RequestScheduleOptions(new RequestScheduleSpec("* * * * *"), RequestActor.System), TestContext.Current.CancellationToken);
         var scheduled = JsonSerializer.Deserialize(client.CreatedBody.Span,
             FitzJsonContext.Default.FitzScheduledRequestEnvelope)!;
 
