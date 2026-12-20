@@ -157,8 +157,8 @@ HTTP returns 409 and MCP returns its structured `Conflict` result, both with a f
 does not disclose stream addresses or storage errors. Clients should reload before deciding whether
 to retry. When a caller needs the current aggregate version or revision, the application may catch
 the exception in its handler, reload a fresh authorized aggregate, and return a transient
-`RequestErrorKind.Conflict` with those application-safe details. It must not rerun the original
-business command automatically or copy the event-store exception text into the response.
+`RequestErrorKind.Conflict` with application-safe details. An application that owns an exact-retry
+contract can reload the decision in a fresh execution after a confirmed concurrency conflict.
 
 If the event store cannot confirm an attempted commit, it throws
 `EventStreamCommitUnknownException`. Generated HTTP endpoints return `500` with the problem type
@@ -166,3 +166,27 @@ If the event store cannot confirm an attempted commit, it throws
 `_meta["portia/error"].kind`. The original operation may have committed. Reconcile it using its
 original business operation ID. Repeat the same request only when the application recognizes exact
 retries, as Accounts does with its deposit ID.
+
+
+### Recognize an exact retry
+
+Choose a stable business operation ID and the terms that make it the same operation. Persist those
+terms and the authenticated actor's stable attribution with the first committed fact. Compare
+them after normal request authorization. A terminal decision can answer the retry from that
+history. A pending decision can resume when the terms match. Reuse of the same ID with changed
+terms or actor returns a conflict without another append.
+
+| Accounts operation | Identity and terms | Exact replay |
+| --- | --- | --- |
+| Open account | The tenant and account ID select the stream. The recorded owner is part of the decision. | Return `PortiaCreateOutcome.Repeated()`. The stream has one `AccountOpened`. |
+| Deposit or withdrawal | The tenant and operation ID select a transaction. The account, signed amount, and actor subject and issuer identify its terms. | Return the committed posting or refusal, or settle matching pending work. The stream holds one `TransactionRequested` and at most one terminal fact. |
+
+If the first read finds no transaction, a competing request can still commit while admission
+runs. The command path rechecks the loaded aggregate before applying a new decision. Even a
+denied advisory result yields to a matching terminal decision that committed during admission.
+If the expected-position append conflicts, an exact retry reloads the committed facts before
+re-evaluating. When an authoritative ledger decision is unknown, keep the transaction pending.
+Reuse its operation ID to find the committed ledger decision before recording the terminal fact.
+
+[Account opening, deposit and conflicting actor tests](../example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs) ·
+[Withdrawal race, exact replay and lost acknowledgment tests](../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs)

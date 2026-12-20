@@ -159,6 +159,11 @@ public sealed class AccountFeatureTests
         // Assert
         Assert.Equal(RequestErrorKind.Conflict, result.Error?.Kind);
         Assert.Equal(625, await ReadPostedBalanceAsync(app, ct));
+        var events = app.Services.GetRequiredService<IDomainEventReader>();
+        await EventAssert.StreamAsync(events, Transaction.StreamFor(Tenant, deposit.RequestId),
+            [EventAssert.Expect<TransactionRequested>(intent => intent.AmountCents == 125 &&
+                intent.Metadata.Actor == new ActorAttribution("account-test-user", "https://accounts.example.test")),
+                EventAssert.Expect<TransactionPosted>(posting => posting.AmountCents == 125)], ct);
     }
 
     /// <summary>A write pause leaves the account balance available.</summary>
@@ -201,6 +206,10 @@ public sealed class AccountFeatureTests
         Assert.Equal(PortiaCreateOutcomeKind.Created, opened.Value.Kind);
         Assert.Equal(PortiaCreateOutcomeKind.Repeated, repeated.Value.Kind);
         Assert.Equal(RequestErrorKind.Conflict, different.Error?.Kind);
+        var events = fixture.Services.GetRequiredService<IDomainEventReader>();
+        await EventAssert.StreamAsync(events, Account.StreamFor(Tenant, AccountId),
+            [EventAssert.Expect<AccountOpened>(opened => opened.Owner ==
+                new ActorAttribution("account-test-user", "https://accounts.example.test"))], cancellationToken);
     }
 
     /// <summary>An authorized account owner can see the new balance after a deposit is processed.</summary>
