@@ -35,6 +35,10 @@ alerts are as breaking to change as an API.
   The declaration preserves the existing checkpoint name, source, and generation.
   [Projector composition](docs/projectors-and-reactors.md)
 
+- Declare event producer sources with `AddEventStreamSource<TEvent>`. Startup rejects a projector
+  when its pattern matches no registered producer for the events it handles.
+  [Projector composition](docs/projectors-and-reactors.md)
+
 ## 0.24.10
 
 - Run Fitz, Cassie, and Sqrzl test and qualification workflows from `:latest` instead of

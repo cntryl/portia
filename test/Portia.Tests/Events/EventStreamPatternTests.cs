@@ -77,6 +77,31 @@ public sealed class EventStreamPatternTests
         Assert.Equal("stream://{tenant}/orders/*", template.ToString());
     }
 
+    /// <summary>Producer and projector patterns must share a possible stream address.</summary>
+    [Theory]
+    [InlineData(null, "orders", null, true)]
+    [InlineData("acme", "orders", "one", true)]
+    [InlineData("acme", null, null, true)]
+    [InlineData("east", "orders", "one", false)]
+    [InlineData("acme", "returns", "one", false)]
+    [InlineData(null, "orders", "two", false)]
+    public void ShouldFindPossibleSourceGivenStreamPatterns(string? realm, string? area, string? resource, bool expected)
+    {
+        // Arrange
+        var projector = EventStreamPattern.ForPattern("acme", "orders", "one");
+        var producer = realm is null
+            ? EventStreamPattern.ForTenant(area, resource)
+            : EventStreamPattern.ForPattern(realm, area, resource);
+
+        // Act
+        var overlap = projector.Overlaps(producer);
+        var reverseOverlap = producer.Overlaps(projector);
+
+        // Assert
+        Assert.Equal(expected, overlap);
+        Assert.Equal(expected, reverseOverlap);
+    }
+
     /// <summary>The internal tenant placeholder cannot be supplied as an ordinary realm.</summary>
     [Fact]
     public void ShouldRejectTenantPlaceholderRealmGivenForPattern()

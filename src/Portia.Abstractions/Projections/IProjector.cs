@@ -9,7 +9,8 @@ public static class ProjectorDispatch<T> where T : class, IProjector
 {
     sealed record Dispatch(
         Func<T, IReadOnlyList<DomainEventRecord>, ProjectionWriteBatch, CancellationToken, ValueTask<Result>> Invoke,
-        IReadOnlyList<string> Subscriptions);
+        IReadOnlyList<string> Subscriptions,
+        IReadOnlyList<Type> EventTypes);
 
     static Dispatch? Registered;
 
@@ -17,6 +18,7 @@ public static class ProjectorDispatch<T> where T : class, IProjector
         $"Missing generated dispatch for {typeof(T)}. Implement a typed projector handler and reference the Portia generator.");
 
     internal static IReadOnlyList<string> Subscriptions => Required.Subscriptions;
+    internal static IReadOnlyList<Type> EventTypes => Required.EventTypes;
 
     /// <summary>Installs the dispatch emitted by the Portia generator.</summary>
     /// <param name="dispatch">Applies one ordered unit of events to the projector.</param>
@@ -24,11 +26,13 @@ public static class ProjectorDispatch<T> where T : class, IProjector
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1000", Justification = "The generated dispatch is stored per closed projector type.")]
     public static void Register(
         Func<T, IReadOnlyList<DomainEventRecord>, ProjectionWriteBatch, CancellationToken, ValueTask<Result>> dispatch,
-        params string[] subscriptions
+        params (Type EventType, string Description)[] subscriptions
     )
     {
         ArgumentNullException.ThrowIfNull(dispatch);
-        var registration = new Dispatch(dispatch, Array.AsReadOnly(subscriptions));
+        var registration = new Dispatch(dispatch,
+            Array.AsReadOnly(subscriptions.Select(subscription => subscription.Description).ToArray()),
+            Array.AsReadOnly(subscriptions.Select(subscription => subscription.EventType).ToArray()));
 
         if (Interlocked.CompareExchange(ref Registered, registration, null) is not null)
             throw new InvalidOperationException($"Dispatch already registered for {typeof(T)}.");

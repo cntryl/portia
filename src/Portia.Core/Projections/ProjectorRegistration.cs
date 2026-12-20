@@ -14,6 +14,7 @@ sealed class ProjectorRegistration(
     Func<bool> acceptsPort) : IWorkloadDescriptor
 {
     internal IReadOnlyList<string>? Subscriptions { get; init; }
+    internal required IReadOnlyList<Type> SourceEventTypes { get; init; }
 
     bool IWorkloadDescriptor.Matches(IWorkloadDescriptor other) =>
         other is ProjectorRegistration descriptor && identity == descriptor.Identity && writePort == descriptor.WritePort;
@@ -26,7 +27,10 @@ sealed class ProjectorRegistration(
     Type IWorkloadDescriptor.ComponentType => ProjectorType;
     CheckpointIdentity IWorkloadDescriptor.ProjectionIdentity => identity;
 
-    internal void ValidateComposition(IServiceCollection services)
+    internal void ValidateComposition(
+        IServiceCollection services,
+        IReadOnlyDictionary<Type, HashSet<EventStreamPattern>> eventSources
+    )
     {
         var ports = services.Where(service => service.ServiceType == writePort && !service.IsKeyedService).ToArray();
 
@@ -41,6 +45,23 @@ sealed class ProjectorRegistration(
 
         if (!acceptsPort())
             throw BindingError("take the write port as an unkeyed parameter in each public constructor, or mark the constructor that takes it with ActivatorUtilitiesConstructor.");
+
+        ValidateSourceCoverage(eventSources);
+    }
+
+    void ValidateSourceCoverage(IReadOnlyDictionary<Type, HashSet<EventStreamPattern>> eventSources)
+    {
+        var producers = eventSources.Where(source => SourceEventTypes.Any(type => type.IsAssignableFrom(source.Key)));
+
+        if (producers.Any(source => source.Value.Any(identity.Pattern.Overlaps)))
+            return;
+
+        var events = string.Join(", ", SourceEventTypes.Select(type => type.FullName).Order(StringComparer.Ordinal));
+        var declared = string.Join(", ", producers.SelectMany(source => source.Value.Select(pattern =>
+                $"{source.Key.FullName} at '{pattern}'")).Order(StringComparer.Ordinal));
+        throw new InvalidOperationException(
+            $"Projector '{identity.ComponentName}' ({projectorType.FullName}) selects '{identity.Pattern}' for [{events}]. " +
+            $"No registered producer for those events intersects that source. Registered sources: [{declared}].");
     }
 
     internal InvalidOperationException BindingError(string detail, Exception? innerException = null) =>

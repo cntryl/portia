@@ -419,7 +419,10 @@ var identity = AccountsPortiaExtensions.BalanceProjection.BindTenant(tenant).Che
 await scenario.RunAsync<AccountProjector>(portia =>
 {
     portia.Services.AddScoped<IAccountProjectionRepository>(_ => accounts);
-    portia.AddAccountProjection(AccountsPortiaExtensions.BalanceProjection);
+    var balance = AccountsPortiaExtensions.BalanceProjection;
+    portia.AddEventStreamSource<AccountOpened>(balance.Checkpoint.Pattern)
+        .AddEventStreamSource<TransactionPosted>(balance.Checkpoint.Pattern)
+        .AddAccountProjection(balance);
 }, ct);
 
 // Assert

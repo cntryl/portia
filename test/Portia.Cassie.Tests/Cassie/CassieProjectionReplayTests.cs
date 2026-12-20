@@ -23,7 +23,7 @@ public sealed class CassieProjectionReplayTests
         await using var app = new ApplicationFixture(builder =>
         {
             _ = builder.Services.AddScoped(_ => new CassieAccountFixtures.AccountRepository(reader, database.Accounts));
-            _ = builder.AddProjector<CassieAccountFixtures.AccountProjector, CassieAccountFixtures.AccountRepository>(new ProjectorIdentity(identity));
+            _ = builder.AddTestProjector<CassieAccountFixtures.AccountProjector, CassieAccountFixtures.AccountRepository>(new ProjectorIdentity(identity));
         });
         var registration = app.Services.GetRequiredService<WorkloadRegistration>();
 
@@ -49,7 +49,7 @@ public sealed class CassieProjectionReplayTests
         {
             _ = builder.Services.AddScoped(_ => new VersionedTypedRepository(database, identity));
             _ = builder
-                .AddProjector<TypedVersionProjector, VersionedTypedRepository>(new ProjectorIdentity(identity),
+                .AddTestProjector<TypedVersionProjector, VersionedTypedRepository>(new ProjectorIdentity(identity),
                     configure: options => options.Processing = new ProjectionRunOptions
                     {
                         MaxEventsPerPass = 1

@@ -376,16 +376,17 @@ public sealed class AccountFeatureTests
         var deposited = await events.ReadRecordAsync(BalancePeriod.StreamFor(Tenant, AccountId, 0), 1, cancellationToken);
         var scenario = new ProjectorScenario(Tenant).GivenRecords(opened!, deposited!);
         var accounts = new InMemoryAccountRepository(Tenant, null);
-        var identity = new CheckpointIdentity(AccountsPortiaExtensions.BalanceProjection.Name,
-            EventStreamPattern.ForPattern(Tenant.Value, AccountsPortiaExtensions.StreamArea));
+        var projection = AccountsPortiaExtensions.BalanceProjection;
+        var identity = projection.BindTenant(Tenant).Checkpoint;
 
         // Act
         await scenario.RunAsync<AccountProjector>(builder =>
         {
             _ = builder.Services.AddSingleton(accounts);
             _ = builder.Services.AddScoped<IAccountProjectionRepository>(_ => accounts);
-            _ = builder.AddAccountProjection(new ProjectorIdentity(AccountsPortiaExtensions.BalanceProjection.Name,
-                EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea)));
+            _ = builder.AddEventStreamSource<AccountOpened>(projection.Checkpoint.Pattern)
+                .AddEventStreamSource<BalanceSettled>(projection.Checkpoint.Pattern)
+                .AddAccountProjection(projection);
         }, cancellationToken);
 
         // Assert

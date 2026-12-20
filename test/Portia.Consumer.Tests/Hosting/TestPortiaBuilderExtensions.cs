@@ -10,5 +10,6 @@ static class TestPortiaBuilderExtensions
         Action<WorkloadOptions>? configure = null
     )
         where TProjector : class, IProjector =>
-        builder.AddProjector<TProjector, IAccountRepository>(new ProjectorIdentity(name, source), configure);
+        builder.AddEventStreamSource<Deposited>(source).AddEventStreamSource<Declined>(source)
+            .AddProjector<TProjector, IAccountRepository>(new ProjectorIdentity(name, source), configure);
 }

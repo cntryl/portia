@@ -29,3 +29,4 @@ Cntryl.Portia.PortiaBuilder.AddProjectionStore<TStore>(System.Func<System.IServi
 Cntryl.Portia.PortiaBuilder.HasPort<TPort>() -> bool
 Cntryl.Portia.PortiaBuilder.RequireDependency<TCheck>(string! name, System.Func<System.IServiceProvider!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! initialize) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.PortiaBuilder.ExposeProjectionStore<TStore>(params System.Type![]! ports) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.AddEventStreamSource<TEvent>(Cntryl.Portia.EventStreamPattern! source) -> Cntryl.Portia.PortiaBuilder!

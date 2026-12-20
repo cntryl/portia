@@ -193,7 +193,7 @@ sealed class ScaleProjector<TSlot>(IScaleProjection<TSlot> store, ScaleObservati
     where TSlot : IScaleSlot
 {
     internal static void RegisterDispatch() => ProjectorDispatch<ScaleProjector<TSlot>>.Register(
-        static (projector, records, batch, ct) => projector.ProjectAsync(records, batch, ct), "ScaleBenchmarkEvent [single]");
+        static (projector, records, batch, ct) => projector.ProjectAsync(records, batch, ct), (typeof(ScaleBenchmarkEvent), "ScaleBenchmarkEvent [single]"));
 
     async ValueTask<Result> ProjectAsync(IReadOnlyList<DomainEventRecord> records, ProjectionWriteBatch batch, CancellationToken ct)
     {
@@ -247,7 +247,8 @@ static class ScaleRegistrar
         var identity = new ProjectorIdentity(name, EventStreamPattern.ForTenant(ScaleShape.Current.Area(TSlot.Index)));
         _ = portia.Services.AddScoped<IScaleProjection<TSlot>>(services =>
             new ScaleProjection<TSlot>(services.GetRequiredService<IKvClient>(), services.GetRequiredService<ScaleCounters>(), identity));
-        _ = portia.AddProjector<ScaleProjector<TSlot>, IScaleProjection<TSlot>>(identity);
+        _ = portia.AddEventStreamSource<ScaleBenchmarkEvent>(identity.Checkpoint.Pattern)
+            .AddProjector<ScaleProjector<TSlot>, IScaleProjection<TSlot>>(identity);
     }
 
     internal static void Reactor<TSlot>(PortiaBuilder portia, string name)

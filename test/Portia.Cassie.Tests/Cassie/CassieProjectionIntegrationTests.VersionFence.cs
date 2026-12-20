@@ -358,7 +358,7 @@ public sealed partial class CassieProjectionIntegrationTests
             _ = services.AddSingleton<IDomainEventReader>(events);
             _ = services.AddScoped(_ => new VersionedAccountRepository(database, CheckpointIdentity.ForVersion("VersionedAccounts", pattern, 2), beforeSchema));
             _ = services.AddPortia()
-                .AddProjector<VersionedAccountProjector, VersionedAccountRepository>(
+                .AddTestProjector<VersionedAccountProjector, VersionedAccountRepository>(
                     new ProjectorIdentity(CheckpointIdentity.ForVersion("VersionedAccounts", pattern, 2)))
                 .AddWorkers().UseSingleProcessWorkloads();
             return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });

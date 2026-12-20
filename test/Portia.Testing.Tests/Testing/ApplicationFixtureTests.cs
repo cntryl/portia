@@ -187,7 +187,7 @@ public sealed class ApplicationFixtureTests
             _ = builder.Services.AddSingleton(projected);
             _ = builder.Services.AddSingleton(receipts);
             _ = builder.AddRequestHandler<AppendFixtureChangeHandler>();
-            _ = builder.AddProjector<RunUntilIdleTests.TenantProjector, IProjectionStore>(new ProjectorIdentity(identity));
+            _ = builder.AddTestProjector<RunUntilIdleTests.TenantProjector, IProjectionStore>(new ProjectorIdentity(identity));
             _ = builder.AddReactor<FixtureChangeReactor>("receipts", identity.Pattern);
         });
         Assert.True((await app.SendAsync(new AppendFixtureChange(tenant, id, 0, 40), RequestActor.System, ct)).IsSuccess);
@@ -227,7 +227,7 @@ public sealed class ApplicationFixtureTests
             _ = builder.AddRequestHandler<AppendFixtureChangeHandler>();
             _ = builder.AddRequestHandler<RecordFixtureReceiptHandler>();
             _ = builder.AddReactor<FixtureChangeReactor>(identity.ComponentName, identity.Pattern);
-            _ = builder.AddProjector<TestProjector, ITestProjectionRepository>(new ProjectorIdentity(TestProjector.Name, identity.Pattern));
+            _ = builder.AddTestProjector<TestProjector, ITestProjectionRepository>(new ProjectorIdentity(TestProjector.Name, identity.Pattern));
         });
         Assert.True((await app.SendAsync(new AppendFixtureChange(tenant, id, 0, 40), RequestActor.System, ct)).IsSuccess);
         var first = await app.RunProcessorUntilIdleAsync<FixtureChangeReactor>(ct: ct);

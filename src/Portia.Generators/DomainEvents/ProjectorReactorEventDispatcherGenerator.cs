@@ -102,8 +102,12 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
         var target = "global::" + processor.DisplayName;
         var adapter = processor.HintName + "_PortiaDispatch";
         var role = processor.Projector ? "Projector" : "Reactor";
-        var subscriptions = string.Join(", ", processor.Handlers.Select(h => SymbolDisplay.FormatLiteral(
-            h.DisplayType + (h.Batch ? " [batch]" : " [single]"), true)));
+        var subscriptions = string.Join(", ", processor.Handlers.Select(handler =>
+        {
+            var description = SymbolDisplay.FormatLiteral(
+                handler.DisplayType + (handler.Batch ? " [batch]" : " [single]"), true);
+            return processor.Projector ? $"(typeof({handler.Type}), {description})" : description;
+        }));
         var batchRegistration = processor.Projector
             ? ""
             : (processor.Handlers.Any(handler => handler.Batch) ? "true" : "false") + ", ";
