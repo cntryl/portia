@@ -6,6 +6,11 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+- Internalize `MultiTenantRunner`, `TenantDirectorySnapshots`, and `TenantStopTimeoutException`.
+  Use hosted worker coordination and register a tenant directory through
+  `AddEventSourcedTenantDirectory` or `ITenantDirectory`. The snapshot store and roster contract
+  types move to Abstractions. [Tenant lifecycle](docs/performance-and-scaling.md#queue-delivery-and-tenant-membership)
+
 - Internalize the Fitz fleet runner, membership and lease adapters, and in-memory lease substitute.
   Use hosted Portia coordination for processor and bootstrap workloads. Use the managed Fitz
   client for application-owned leases. [Fitz lease boundaries](docs/fitz.md#lease-boundaries)

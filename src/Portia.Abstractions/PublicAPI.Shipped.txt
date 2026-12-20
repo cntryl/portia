@@ -1552,3 +1552,10 @@ static Cntryl.Portia.RequestNoticeOptions.operator !=(Cntryl.Portia.RequestNotic
 static Cntryl.Portia.RequestNoticeOptions.operator ==(Cntryl.Portia.RequestNoticeOptions? left, Cntryl.Portia.RequestNoticeOptions? right) -> bool
 static Cntryl.Portia.RequestSenderContextExtensions.SendChildAsync<TRequest>(this Cntryl.Portia.IRemoteRequestSender! sender, TRequest request, Cntryl.Portia.IExecutionContext! parent, Cntryl.Portia.RemoteRequestOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RemoteRequestOutcome!>
 static Cntryl.Portia.RequestSenderContextExtensions.SendChildForResultAsync<TRequest, TOut>(this Cntryl.Portia.IRemoteRequestSender! sender, TRequest request, Cntryl.Portia.IExecutionContext! parent, Cntryl.Portia.RemoteRequestOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RemoteRequestOutcome<TOut>!>
+Cntryl.Portia.ITenantDirectorySnapshotStore
+Cntryl.Portia.ITenantDirectorySnapshotStore.LoadAsync(Cntryl.Portia.EventStreamPattern! pattern, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.TenantDirectorySnapshot?>
+Cntryl.Portia.ITenantDirectorySnapshotStore.TrySaveAsync(Cntryl.Portia.EventStreamPattern! pattern, Cntryl.Portia.EventCursor? expectedCursor, Cntryl.Portia.TenantDirectorySnapshot! snapshot, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
+Cntryl.Portia.TenantDirectorySnapshot
+Cntryl.Portia.TenantDirectorySnapshot.ActiveTenants.get -> System.Collections.Generic.IReadOnlyList<Cntryl.Portia.TenantId>!
+Cntryl.Portia.TenantDirectorySnapshot.Cursor.get -> Cntryl.Portia.EventCursor
+Cntryl.Portia.TenantDirectorySnapshot.TenantDirectorySnapshot(Cntryl.Portia.EventCursor cursor, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.TenantId>! activeTenants) -> void
