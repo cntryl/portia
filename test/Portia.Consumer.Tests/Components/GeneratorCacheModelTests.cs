@@ -13,7 +13,8 @@ public sealed class GeneratorCacheModelTests
         AssertCachedAfterUnrelatedPragmaEdit(new RequestHttpBindingGenerator(), "PortiaHttpBindingShapes", """
             using Cntryl.Portia;
             using Microsoft.AspNetCore.Routing;
-            public sealed record Query(int Id) : IRequest, ICallable;
+            [RequestTransport("callable")]
+            public sealed record Query(int Id) : IRequest;
             public static class Endpoints {
                 public static void Map(IEndpointRouteBuilder app) => app.MapPortiaGet<Query>("/query/{id}");
             }
@@ -28,7 +29,8 @@ public sealed class GeneratorCacheModelTests
                               using Microsoft.AspNetCore.Routing;
                               using Microsoft.AspNetCore.Builder;
                               using Microsoft.AspNetCore.Http;
-                              public sealed record Query(int Id) : IRequest, ICallable;
+                              [RequestTransport("callable")]
+                              public sealed record Query(int Id) : IRequest;
                               public static class First {
                                   public static void Map(IEndpointRouteBuilder app) {
                                       app.MapPortiaGet<Query>("/first/{id}").ExcludeFromDescription();
@@ -249,7 +251,8 @@ public sealed class GeneratorCacheModelTests
         const string source = """
                               using Cntryl.Portia;
                               using Microsoft.AspNetCore.Routing;
-                              public sealed record GetOrder(int Id) : IRequest, ICallable;
+                              [RequestTransport("callable")]
+                              public sealed record GetOrder(int Id) : IRequest;
                               public static class Endpoints
                               {
                                   public static void Map(IEndpointRouteBuilder app) => app.MapPortiaGet<GetOrder>("/orders/{id}");

@@ -19,7 +19,7 @@ public sealed class DecimalStringConsumerTests
         var assembly = HttpConsumerScenario.Compile(
             $$"""
             public sealed record Binding([property: DecimalStringRange({{bound}})] DecimalString Amount)
-                : IRequest<string>, ICallable;
+                : IRequest<string>;
             """,
             "request.Amount.ToString()",
             "app.MapPortiaPost<Binding, string>(\"/quotes\"); app.MapPortiaOpenApi();");
@@ -63,7 +63,7 @@ public sealed class DecimalStringConsumerTests
             """
             public sealed record Binding(DecimalString Amount,
                 [property: DecimalStringRange("1", "2.125", MinimumIsExclusive = true)] DecimalString? Maximum = null)
-                : IRequest<DecimalString>, ICallable;
+                : IRequest<DecimalString>;
             """,
             "request.Amount",
             "app.MapPortiaGet<Binding, DecimalString>(\"/quotes/{amount}\");",
@@ -87,7 +87,7 @@ public sealed class DecimalStringConsumerTests
             """
             public sealed record Binding(
                 [property: DecimalStringRange("1.0000000000000000000000000001", "9", MaximumIsExclusive = true)]
-                DecimalString? Amount = null) : IRequest<string>, ICallable;
+                DecimalString? Amount = null) : IRequest<string>;
             """,
             "request.Amount?.ToString() ?? \"none\"",
             "app.MapPortiaPost<Binding, string>(\"/quotes\"); app.MapPortiaOpenApi();");

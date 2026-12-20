@@ -19,7 +19,8 @@ sealed record OpenApiContractNode(
 
 [Discriminator("test.openapi.contract")]
 [RequestRoute("test", "openapi", "contract", "echo")]
-sealed record OpenApiContractRequest(OpenApiContractNode Payload) : IRequest<OpenApiContractNode>, ICallable;
+[RequestTransport("callable")]
+sealed record OpenApiContractRequest(OpenApiContractNode Payload) : IRequest<OpenApiContractNode>;
 
 sealed class OpenApiContractHandler : IRequestHandler<OpenApiContractRequest, OpenApiContractNode>
 {
@@ -32,7 +33,8 @@ sealed class OpenApiContractHandler : IRequestHandler<OpenApiContractRequest, Op
 
 [Discriminator("test.openapi.stream")]
 [RequestRoute("test", "openapi", "contract", "stream")]
-sealed record OpenApiContractStream : IStreamRequest<OpenApiContractNode>, ICallable, IReadOnlyRequest;
+[RequestTransport("callable")]
+sealed record OpenApiContractStream : IStreamRequest<OpenApiContractNode>, IReadOnlyRequest;
 
 sealed class OpenApiContractStreamHandler : IStreamRequestHandler<OpenApiContractStream, OpenApiContractNode>
 {

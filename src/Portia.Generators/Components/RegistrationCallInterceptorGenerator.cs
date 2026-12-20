@@ -228,7 +228,7 @@ public sealed partial class RegistrationCallInterceptorGenerator : IIncrementalG
             var transport = RequestTransportDiscovery.GetRequestTransportComponent(type);
             return transport is null
                 ? new Call(InterceptableLocationModel.From(location), role, null,
-                    "the request needs RequestRoute and at least one transport marker",
+                    "the request needs RequestRoute and at least one transport declaration",
                     DiagnosticLocation.From(invocation.GetLocation()))
                 // Constructing the descriptor is not registering it: without this the escape
                 // hatch built a RequestTransportRegistration and discarded it, leaving the

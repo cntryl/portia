@@ -1523,7 +1523,7 @@ public sealed class HttpBindingTests : IAsyncDisposable
         Assert.Empty(scheduler.Requests);
     }
 
-    internal sealed record CreateTemplateProbe(string Name) : IRequest<PortiaCreateOutcome<string>>, ICallable;
+    internal sealed record CreateTemplateProbe(string Name) : IRequest<PortiaCreateOutcome<string>>;
 
     /// <summary>Root route sources are validated before a Portia startup schedule can run.</summary>
     [Fact]

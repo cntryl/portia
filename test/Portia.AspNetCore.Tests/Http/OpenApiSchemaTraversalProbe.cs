@@ -12,8 +12,9 @@ sealed record OpenApiTenantCollections(
 
 [Discriminator("test.openapi.tenant-collections")]
 [RequestRoute("test", "openapi", "tenant-collections", "echo")]
+[RequestTransport("callable")]
 sealed record OpenApiTenantCollectionRequest(OpenApiTenantCollections Payload)
-    : IRequest<OpenApiTenantCollections>, ICallable;
+    : IRequest<OpenApiTenantCollections>;
 
 sealed class OpenApiTenantCollectionHandler : IRequestHandler<OpenApiTenantCollectionRequest, OpenApiTenantCollections>
 {
@@ -49,8 +50,9 @@ sealed class OpenApiTraversalCollectionConverter : JsonConverter<OpenApiTraversa
 
 [Discriminator("test.openapi.dictionary-traversal")]
 [RequestRoute("test", "openapi", "dictionary-traversal", "echo")]
+[RequestTransport("callable")]
 sealed record OpenApiDictionaryTraversalRequest(Dictionary<string, OpenApiTraversalCollection> Payload)
-    : IRequest<Dictionary<string, OpenApiTraversalCollection>>, ICallable;
+    : IRequest<Dictionary<string, OpenApiTraversalCollection>>;
 
 sealed class OpenApiDictionaryTraversalHandler
     : IRequestHandler<OpenApiDictionaryTraversalRequest, Dictionary<string, OpenApiTraversalCollection>>
@@ -77,8 +79,9 @@ sealed record OpenApiTraversalTextVariant(string Description) : OpenApiTraversal
 
 [Discriminator("test.openapi.polymorphic-traversal")]
 [RequestRoute("test", "openapi", "polymorphic-traversal", "echo")]
+[RequestTransport("callable")]
 sealed record OpenApiPolymorphicTraversalRequest(OpenApiTraversalVariant Payload)
-    : IRequest<OpenApiTraversalVariant>, ICallable;
+    : IRequest<OpenApiTraversalVariant>;
 
 sealed class
     OpenApiPolymorphicTraversalHandler : IRequestHandler<OpenApiPolymorphicTraversalRequest, OpenApiTraversalVariant>
@@ -109,8 +112,9 @@ sealed record OpenApiTraversalCounts(OpenApiTraversalCount RequiredCount, OpenAp
 
 [Discriminator("test.openapi.nullable-traversal")]
 [RequestRoute("test", "openapi", "nullable-traversal", "echo")]
+[RequestTransport("callable")]
 sealed record OpenApiNullableTraversalRequest(OpenApiTraversalCounts Payload)
-    : IRequest<OpenApiTraversalCounts>, ICallable;
+    : IRequest<OpenApiTraversalCounts>;
 
 sealed class OpenApiNullableTraversalHandler : IRequestHandler<OpenApiNullableTraversalRequest, OpenApiTraversalCounts>
 {
@@ -142,8 +146,9 @@ sealed record OpenApiRecursiveArrayEnvelope([property: JsonPropertyName("a~/b")]
 
 [Discriminator("test.openapi.recursive-traversal")]
 [RequestRoute("test", "openapi", "recursive-traversal", "echo")]
+[RequestTransport("callable")]
 sealed record OpenApiRecursiveTraversalRequest(OpenApiRecursiveArrayEnvelope Payload)
-    : IRequest<OpenApiRecursiveArray>, ICallable;
+    : IRequest<OpenApiRecursiveArray>;
 
 sealed class OpenApiRecursiveTraversalHandler : IRequestHandler<OpenApiRecursiveTraversalRequest, OpenApiRecursiveArray>
 {
@@ -161,8 +166,9 @@ sealed record OpenApiMappedCollectionNullability(
 
 [Discriminator("test.openapi.collection-nullability")]
 [RequestRoute("test", "openapi", "collection-nullability", "echo")]
+[RequestTransport("callable")]
 sealed record OpenApiCollectionNullabilityRequest(OpenApiMappedCollectionNullability Payload)
-    : IRequest<OpenApiMappedCollectionNullability>, ICallable;
+    : IRequest<OpenApiMappedCollectionNullability>;
 
 sealed class OpenApiCollectionNullabilityHandler
     : IRequestHandler<OpenApiCollectionNullabilityRequest, OpenApiMappedCollectionNullability>

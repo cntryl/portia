@@ -12,14 +12,14 @@ enum AuditLargeMode : long
     Rounded = 9_007_199_254_740_993L
 }
 
-sealed record InvalidDefaultRequest([property: Range(1, 10)] int Limit = 0) : IRequest<string>, ICallable, IReadOnlyRequest;
+sealed record InvalidDefaultRequest([property: Range(1, 10)] int Limit = 0) : IRequest<string>, IReadOnlyRequest;
 
 sealed record ConfirmAudit([property: Range(1, 1)] bool Accepted, bool Ordinary, string Marker = "ok")
-    : IRequest<string>, ICallable;
+    : IRequest<string>;
 
-sealed record RoundTripAudit(AuditReply Payload) : IRequest<AuditReply>, ICallable;
+sealed record RoundTripAudit(AuditReply Payload) : IRequest<AuditReply>;
 
-sealed record ReadAudit : IRequest<AuditReply>, ICallable, IReadOnlyRequest;
+sealed record ReadAudit : IRequest<AuditReply>, IReadOnlyRequest;
 
 sealed record AuditReply([property: StringLength(20)] string LongPropertyName);
 

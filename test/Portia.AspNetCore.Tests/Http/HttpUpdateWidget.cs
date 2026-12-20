@@ -2,6 +2,7 @@ namespace Cntryl.Portia;
 
 [RequestRoute("*", "http-binding-tests", "widgets", "update")]
 [Discriminator("test.http.widgets.update")]
+[RequestTransport("callable")]
 sealed record HttpUpdateWidget(
     Uuid WidgetId,
     string Name,
@@ -9,4 +10,4 @@ sealed record HttpUpdateWidget(
     bool Active,
     int? Priority = null,
     bool DryRun = false)
-    : IRequest<string>, ICallable;
+    : IRequest<string>;

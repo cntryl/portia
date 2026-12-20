@@ -13,7 +13,7 @@ public interface IRemoteRequestSender
         TRequest request,
         RemoteRequestOptions? options = null,
         CancellationToken ct = default
-    ) where TRequest : IRequest, ICallable;
+    ) where TRequest : IRequest;
 
     /// <summary>Sends a result-bearing request and reports its transport outcome.</summary>
     /// <typeparam name="TRequest">The concrete request type.</typeparam>
@@ -26,5 +26,5 @@ public interface IRemoteRequestSender
         TRequest request,
         RemoteRequestOptions? options = null,
         CancellationToken ct = default
-    ) where TRequest : IRequest<TOut>, ICallable;
+    ) where TRequest : IRequest<TOut>;
 }

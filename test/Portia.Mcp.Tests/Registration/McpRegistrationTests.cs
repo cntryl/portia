@@ -106,7 +106,7 @@ public sealed class McpRegistrationTests
     public sealed record IdentifiedInvocation(
         [property: JsonPropertyName("command_id")]
         Uuid CommandId)
-        : IRequest<string>, ICallable, IIdentifiedRequest
+        : IRequest<string>, IIdentifiedRequest
     {
         Uuid IIdentifiedRequest.RequestId => CommandId;
     }
@@ -1471,7 +1471,7 @@ public sealed class McpRegistrationTests
     public sealed record DocumentedGreeting(
         [property: JsonPropertyName("greeting_name")]
         string Name)
-        : IRequest<string>, ICallable;
+        : IRequest<string>;
 
     public sealed class DocumentedGreetingHandler : IRequestHandler<DocumentedGreeting, string>
     {
@@ -1488,7 +1488,7 @@ public sealed class McpRegistrationTests
 
     /// <summary>Reads a greeting from an inherited request property.</summary>
     [Discriminator("greetings.inherited-property")]
-    public sealed record InheritedDocumentedGreeting : DocumentedGreetingBase, IRequest<string>, ICallable;
+    public sealed record InheritedDocumentedGreeting : DocumentedGreetingBase, IRequest<string>;
 
     public sealed class InheritedDocumentedGreetingHandler : IRequestHandler<InheritedDocumentedGreeting, string>
     {
@@ -1523,7 +1523,7 @@ public sealed class McpRegistrationTests
         int[] Values,
         string Label,
         string? Note)
-        : IRequest<string>, ICallable;
+        : IRequest<string>;
 
     public sealed record NestedInput(string SourceRecordId, string Name);
 
@@ -1565,11 +1565,11 @@ public sealed class McpRegistrationTests
 
     /// <summary>Commits a greeting at an expected version.</summary>
     [Discriminator("greetings.commit")]
-    public sealed record CommitGreeting(int ExpectedVersion) : IRequest, ICallable;
+    public sealed record CommitGreeting(int ExpectedVersion) : IRequest;
 
     /// <summary>Produces an unconfirmed commit outcome.</summary>
     [Discriminator("greetings.unconfirmed")]
-    public sealed record UnconfirmedGreeting : IRequest, ICallable;
+    public sealed record UnconfirmedGreeting : IRequest;
 
     public sealed class UnconfirmedGreetingHandler(InvocationProbe probe, Exception fault) : IRequestHandler<UnconfirmedGreeting>
     {
@@ -1634,7 +1634,8 @@ public sealed class McpRegistrationTests
     /// <summary>Returns the authenticated Portia actor name.</summary>
     [Discriminator("actors.read")]
     [RequestRoute("public", "actors", "actor", "read")]
-    public sealed record ReadActor : IRequest<string>, ICallable;
+    [RequestTransport("callable")]
+    public sealed record ReadActor : IRequest<string>;
 
     public sealed class ReadActorHandler : IRequestHandler<ReadActor, string>
     {
@@ -1654,7 +1655,7 @@ public sealed class McpRegistrationTests
 
     /// <summary>Waits until the MCP client cancels its invocation.</summary>
     [Discriminator("cancellation.wait")]
-    public sealed record WaitForCancellation : IRequest, ICallable;
+    public sealed record WaitForCancellation : IRequest;
 
     public sealed class WaitForCancellationHandler(CancellationProbe probe) : IRequestHandler<WaitForCancellation>
     {
@@ -1702,7 +1703,7 @@ public sealed class McpRegistrationTests
 
     /// <summary>Returns <see cref="ReadGreeting" /> when the <see langword="null" /> value is missing; owners use &quot;Tom &amp; Jerry&quot;.</summary>
     [Discriminator("greetings.markup")]
-    public sealed record MarkupGreeting(string Name) : IRequest<string>, ICallable;
+    public sealed record MarkupGreeting(string Name) : IRequest<string>;
 
     public sealed class MarkupGreetingHandler : IRequestHandler<MarkupGreeting, string>
     {
@@ -1717,7 +1718,7 @@ public sealed class McpRegistrationTests
 
     /// <inheritdoc />
     [Discriminator("greetings.inherited")]
-    public sealed record InheritedGreeting(string Name) : IRequest<string>, ICallable, IInheritedGreeting;
+    public sealed record InheritedGreeting(string Name) : IRequest<string>, IInheritedGreeting;
 
     public sealed class InheritedGreetingHandler : IRequestHandler<InheritedGreeting, string>
     {
@@ -1748,7 +1749,7 @@ public sealed class McpRegistrationTests
 
     /// <summary>Commits a probe before throwing a JSON exception.</summary>
     [Discriminator("failures.json")]
-    public sealed record PostDispatchJsonFailure : IRequest, ICallable;
+    public sealed record PostDispatchJsonFailure : IRequest;
 
     public sealed class PostDispatchJsonFailureHandler(MutationProbe probe) : IRequestHandler<PostDispatchJsonFailure>
     {
@@ -1761,7 +1762,7 @@ public sealed class McpRegistrationTests
 
     /// <summary>Throws an operation error that happens to mention an actor.</summary>
     [Discriminator("failures.actor")]
-    public sealed record ArchivedActorFailure : IRequest, ICallable;
+    public sealed record ArchivedActorFailure : IRequest;
 
     public sealed class ArchivedActorFailureHandler : IRequestHandler<ArchivedActorFailure>
     {
@@ -1776,7 +1777,7 @@ public sealed class McpRegistrationTests
 
     /// <summary>Has a discriminator that is not legal in the MCP tool grammar.</summary>
     [Discriminator("invalid/name")]
-    public sealed record InvalidNameGreeting : IRequest, ICallable;
+    public sealed record InvalidNameGreeting : IRequest;
 
     public sealed class InvalidNameGreetingHandler : IRequestHandler<InvalidNameGreeting>
     {
@@ -1786,7 +1787,7 @@ public sealed class McpRegistrationTests
 
     /// <summary>Returns a recursive result schema.</summary>
     [Discriminator("trees.read")]
-    public sealed record ReadTree : IRequest<TreeNode>, ICallable;
+    public sealed record ReadTree : IRequest<TreeNode>;
 
     public sealed record TreeNode(string Name, TreeNode? Child);
 

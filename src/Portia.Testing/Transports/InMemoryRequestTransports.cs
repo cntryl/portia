@@ -56,7 +56,7 @@ public sealed class InMemoryRequestTransports(
         TRequest request,
         RemoteRequestOptions? options = null,
         CancellationToken ct = default
-    ) where TRequest : IRequest, ICallable
+    ) where TRequest : IRequest
     {
         if (ct.IsCancellationRequested)
             return new RemoteRequestOutcome.NotDispatched();
@@ -95,7 +95,7 @@ public sealed class InMemoryRequestTransports(
         TRequest request,
         RemoteRequestOptions? options = null,
         CancellationToken ct = default
-    ) where TRequest : IRequest<TOut>, ICallable
+    ) where TRequest : IRequest<TOut>
     {
         if (ct.IsCancellationRequested)
             return new RemoteRequestOutcome<TOut>.NotDispatched();
@@ -206,10 +206,10 @@ public sealed class InMemoryRequestTransports(
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(values);
-        var template = _catalog.Get(request.GetType()).Route;
 
         if (transport == "rpc")
         {
+            var template = _catalog.Require(request.GetType(), RequestTransportId.Callable).Route;
             var realm = values.Realm;
 
             if (request is ITenantRequest tenant)
@@ -226,7 +226,8 @@ public sealed class InMemoryRequestTransports(
             return $"{transport}://{RpcSegment(template.Realm, realm)}/{RpcSegment(template.Area, values.Area)}/{RpcSegment(template.Resource, values.Resource)}/{RpcSegment(template.Operation, values.Operation)}";
         }
 
-        return $"{transport}://{Segment(template.Realm, values.Realm)}/{Segment(template.Area, values.Area)}/{Segment(template.Resource, values.Resource)}/{Segment(template.Operation, values.Operation)}";
+        var route = _catalog.Get(request.GetType()).Route;
+        return $"{transport}://{Segment(route.Realm, values.Realm)}/{Segment(route.Area, values.Area)}/{Segment(route.Resource, values.Resource)}/{Segment(route.Operation, values.Operation)}";
     }
 
     static string RpcSegment(string declared, string? supplied)

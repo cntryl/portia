@@ -82,7 +82,8 @@ public sealed class ExplicitRegistrationConsumerTests
                               using Microsoft.Extensions.DependencyInjection;
                               [RequestRoute("app", "accounts", "*", "deposit")]
                               [Discriminator("app.accounts.call")]
-                              public sealed record CallAccount(int Amount) : IRequest, ICallable;
+                              [RequestTransport("callable")]
+                              public sealed record CallAccount(int Amount) : IRequest;
                               [RequestRoute("app", "accounts", "*", "queue")]
                               [Discriminator("app.accounts.queue")]
                               public sealed record QueueAccount(int Amount) : IRequest, IQueuable;

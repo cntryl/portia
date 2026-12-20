@@ -45,6 +45,10 @@ for notification delivery, reservations, schedule firings, and unknown transport
 
 ## Send RPC requests
 
+Declare `[RequestTransport("callable")]`, `RequestRoute`, and the stable `Discriminator`
+on the unary request contract. A receiving host chooses that contract with
+`AddRpcRoute<TRequest>()`. The typed sender checks the generated RPC capability before sending.
+
 Use `SendAsync` for requests without a value and `SendForResultAsync` for requests
 that return one. Both operations return a transport outcome. A completed outcome
 contains the handler's result, including business refusals.

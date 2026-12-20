@@ -23,7 +23,8 @@ public sealed class DynamicRequestRegistrationTests
 
                               [RequestRoute("dynamic", "area", "resource", "run")]
                               [Discriminator("dynamic.only.request", 1)]
-                              public sealed record DynamicOnly : IRequest, ICallable;
+                              [RequestTransport("callable")]
+                              public sealed record DynamicOnly : IRequest;
 
                               public static class Composition
                               {

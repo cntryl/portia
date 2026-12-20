@@ -38,7 +38,7 @@ public sealed class HttpBindingShapeTests
                               using Cntryl.Portia;
                               using Microsoft.AspNetCore.Routing;
                               public sealed record NullableResult(string Value);
-                              public sealed record Query : IRequest<NullableResult?>, ICallable;
+                              public sealed record Query : IRequest<NullableResult?>;
                               public static class Scenario
                               {
                                   public static void Map(IEndpointRouteBuilder app)
@@ -65,9 +65,9 @@ public sealed class HttpBindingShapeTests
 
                               public sealed record @class(string Value);
                               public sealed record NullableUnaryRequest(List<@class?[]?>? Items)
-                                  : IRequest<List<@class?[]?>?>, ICallable;
-                              public sealed record NullableValueRequest : IRequest<int?>, ICallable;
-                              public sealed record NullableStreamRequest : IStreamRequest<string?>, ICallable;
+                                  : IRequest<List<@class?[]?>?>;
+                              public sealed record NullableValueRequest : IRequest<int?>;
+                              public sealed record NullableStreamRequest : IStreamRequest<string?>;
 
                               public static class Scenario
                               {
@@ -122,7 +122,7 @@ public sealed class HttpBindingShapeTests
                                                     using Microsoft.AspNetCore.Hosting;
                                                     using Microsoft.AspNetCore.TestHost;
                                                     using Microsoft.Extensions.DependencyInjection;
-                                                    public sealed record ConcurrentWrite(int ExpectedVersion) : IRequest, ICallable;
+                                                    public sealed record ConcurrentWrite(int ExpectedVersion) : IRequest;
                                                     public sealed class WriteProbe
                                                     {
                                                         public int Version;
@@ -235,13 +235,13 @@ public sealed class HttpBindingShapeTests
                                                     using Microsoft.AspNetCore.Hosting;
                                                     using Microsoft.AspNetCore.TestHost;
                                                     using Microsoft.Extensions.DependencyInjection;
-                                                    public sealed class MethodRequest : IRequest, ICallable
+                                                    public sealed class MethodRequest : IRequest
                                                     {
                                                         MethodRequest(string value) => Value = value;
                                                         public string Value { get; }
                                                         public static MethodRequest Create(string value) => new(value);
                                                     }
-                                                    public sealed class LambdaRequest : IRequest, ICallable
+                                                    public sealed class LambdaRequest : IRequest
                                                     {
                                                         LambdaRequest(string value) => Value = value;
                                                         public string Value { get; }
@@ -309,7 +309,7 @@ public sealed class HttpBindingShapeTests
                                                     using Cntryl.Portia;
                                                     using Cntryl.Portia.Testing;
                                                     using Microsoft.AspNetCore.Builder;
-                                                    public sealed class Unbindable : IRequest, ICallable
+                                                    public sealed class Unbindable : IRequest
                                                     {
                                                         private Unbindable() { }
                                                     }
@@ -355,7 +355,7 @@ public sealed class HttpBindingShapeTests
                                                     using Microsoft.AspNetCore.Hosting;
                                                     using Microsoft.AspNetCore.TestHost;
                                                     using Microsoft.Extensions.DependencyInjection;
-                                                    public sealed record Query(string Value) : IRequest, ICallable;
+                                                    public sealed record Query(string Value) : IRequest;
                                                     public sealed class Handler : IRequestHandler<Query>
                                                     {
                                                         public static string? Observed;
@@ -405,8 +405,8 @@ public sealed class HttpBindingShapeTests
         using Microsoft.AspNetCore.Http;
         using Microsoft.AspNetCore.Routing;
         using System.Threading.Tasks;
-        public sealed record Query(string Value) : IRequest<string>, ICallable;
-        public sealed record StreamQuery(string Value) : IStreamRequest<string>, ICallable;
+        public sealed record Query(string Value) : IRequest<string>;
+        public sealed record StreamQuery(string Value) : IStreamRequest<string>;
         public static class Scenario
         {
             public static void Map(IEndpointRouteBuilder app)
@@ -426,8 +426,8 @@ public sealed class HttpBindingShapeTests
                                      using Cntryl.Portia;
                                      using Cntryl.Portia.Testing;
                                      using Microsoft.AspNetCore.Routing;
-                                     public sealed class PrivateRequest : IRequest, ICallable { private PrivateRequest() { } public static PrivateRequest Create() => new(); }
-                                     public readonly record struct StructRequest(int Value) : IRequest, ICallable;
+                                     public sealed class PrivateRequest : IRequest { private PrivateRequest() { } public static PrivateRequest Create() => new(); }
+                                     public readonly record struct StructRequest(int Value) : IRequest;
                                      public static class Scenario
                                      {
                                          public static void Map(IEndpointRouteBuilder app)
@@ -487,7 +487,7 @@ public sealed class HttpBindingShapeTests
                                                         public static bool TryParse(string value, IFormatProvider provider, out int result)
                                                             => int.TryParse(value, provider, out result);
                                                     }
-                                                    public sealed record Binding(Scalar Value) : IRequest<string>, ICallable;
+                                                    public sealed record Binding(Scalar Value) : IRequest<string>;
                                                     """, "request.Value.Text",
             "app.MapPortiaPost<Binding, string>(\"/binding\");");
 
@@ -515,7 +515,7 @@ public sealed class HttpBindingShapeTests
                                       return true;
                                   }
                               }
-                              public sealed record Binding(Scalar Value) : IRequest<string>, ICallable;
+                              public sealed record Binding(Scalar Value) : IRequest<string>;
                               public static class Scenario
                               {
                                   public static void Map(IEndpointRouteBuilder app)
@@ -542,7 +542,7 @@ public sealed class HttpBindingShapeTests
                        using Cntryl.Portia;
                        using Cntryl.Portia.Testing;
                        using Microsoft.AspNetCore.Routing;
-                       public sealed record Binding({{parameters}}) : IRequest<string>, ICallable;
+                       public sealed record Binding({{parameters}}) : IRequest<string>;
                        public static class Scenario
                        {
                            public static void Map(IEndpointRouteBuilder app, string route)
@@ -567,7 +567,7 @@ public sealed class HttpBindingShapeTests
                               using Cntryl.Portia;
                               using Cntryl.Portia.Testing;
                               using Microsoft.AspNetCore.Routing;
-                              public sealed record Binding(int? Id) : IRequest<string>, ICallable;
+                              public sealed record Binding(int? Id) : IRequest<string>;
                               public static class Scenario
                               {
                                   public static void Map(IEndpointRouteBuilder app) => app.MapPortiaGet<Binding, string>("/binding/{id?}");
@@ -591,8 +591,8 @@ public sealed class HttpBindingShapeTests
                                                            using Cntryl.Portia;
                                                            using Cntryl.Portia.Testing;
                                                            using Microsoft.AspNetCore.Routing;
-                                                           namespace One { public sealed record CreateOrder : IRequest, ICallable; }
-                                                           namespace Two { public sealed record CreateOrder : IRequest, ICallable; }
+                                                           namespace One { public sealed record CreateOrder : IRequest; }
+                                                           namespace Two { public sealed record CreateOrder : IRequest; }
                                                            public static class Scenario
                                                            {
                                                                public static void Map(IEndpointRouteBuilder app)
@@ -620,7 +620,7 @@ public sealed class HttpBindingShapeTests
                                                            using Cntryl.Portia;
                                                            using Cntryl.Portia.Testing;
                                                            using Microsoft.AspNetCore.Routing;
-                                                           public sealed record RefreshOrder : IRequest, ICallable;
+                                                           public sealed record RefreshOrder : IRequest;
                                                            public static class Scenario
                                                            {
                                                                public static void Map(IEndpointRouteBuilder app)
@@ -656,7 +656,7 @@ public sealed class HttpBindingShapeTests
                        using Cntryl.Portia.Testing;
                        using Microsoft.AspNetCore.Builder;
                        using Microsoft.AspNetCore.Routing;
-                       public sealed record RefreshOrder : IRequest, ICallable;
+                       public sealed record RefreshOrder : IRequest;
                        public static class Scenario
                        {
                            public static void Map(IEndpointRouteBuilder app)
@@ -681,7 +681,7 @@ public sealed class HttpBindingShapeTests
         const string source = """
                               using Cntryl.Portia;
                               using Cntryl.Portia.Testing;
-                              public sealed record Binding(int Value) : IRequest<string>, ICallable;
+                              public sealed record Binding(int Value) : IRequest<string>;
                               public sealed class Unrelated
                               {
                                   public int MapPortiaGet<TRequest, TOut>(string route) => 321;
@@ -705,7 +705,7 @@ public sealed class HttpBindingShapeTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(decimal Amount) : IRequest<string>, ICallable;",
+            "public sealed record Binding(decimal Amount) : IRequest<string>;",
             "request.Amount.ToString(CultureInfo.InvariantCulture)",
             "CultureInfo.CurrentCulture = new CultureInfo(\"fr-FR\"); app.MapPortiaGet<Binding, string>(\"/binding\");");
 
@@ -721,7 +721,7 @@ public sealed class HttpBindingShapeTests
     {
         var assembly = HttpConsumerScenario.Compile($$"""
                                                       {{scalarDeclaration}}
-                                                      public sealed record Binding(Scalar Value) : IRequest<string>, ICallable;
+                                                      public sealed record Binding(Scalar Value) : IRequest<string>;
                                                       """, "request.Value.Text",
             "app.MapPortiaPost<Binding, string>(\"/binding\");");
 

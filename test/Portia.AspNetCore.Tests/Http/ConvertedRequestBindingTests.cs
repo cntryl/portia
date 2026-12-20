@@ -54,7 +54,7 @@ public sealed class ConvertedRequestBindingTests
 }
 
 [JsonConverter(typeof(ConvertedHttpRequestConverter))]
-sealed record ConvertedHttpRequest(ConvertedHttpBody Body) : IRequest, ICallable;
+sealed record ConvertedHttpRequest(ConvertedHttpBody Body) : IRequest;
 
 sealed record ConvertedHttpBody(int Amount);
 

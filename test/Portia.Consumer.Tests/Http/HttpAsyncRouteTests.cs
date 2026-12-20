@@ -22,7 +22,8 @@ public sealed class HttpAsyncRouteTests
                                                     using Microsoft.AspNetCore.TestHost;
                                                     using Microsoft.Extensions.DependencyInjection;
                                                     [RequestRoute("*", "orders", "*", "create")]
-                                                    public sealed record Queued(int Amount) : IRequest, ICallable, IQueuable;
+                                                    [RequestTransport("callable")]
+                                                    public sealed record Queued(int Amount) : IRequest, IQueuable;
                                                     public sealed class Handler : IRequestHandler<Queued>
                                                     {
                                                         public ValueTask<Result> HandleAsync(IRequestContext<Queued> context, CancellationToken ct)

@@ -256,7 +256,7 @@ public sealed class McpSchemaFidelityTests
         string? Note,
         SchemaChoice Choice = SchemaChoice.First,
         int Count = 7,
-        [param: DisallowNull] string? Restricted = "") : SchemaBase, IRequest<SchemaReply>, ICallable;
+        [param: DisallowNull] string? Restricted = "") : SchemaBase, IRequest<SchemaReply>;
 
     public sealed record SchemaNested(int Value, string SourceRecordId = "source");
 
@@ -265,7 +265,7 @@ public sealed class McpSchemaFidelityTests
     /// <summary>Reads a greeting whose JSON name is changed by a configured resolver.</summary>
     /// <param name="Name">The public name selected by the JSON resolver.</param>
     [Discriminator("schema.resolver-renamed")]
-    public sealed record ResolverRenamedGreeting(string Name) : IRequest<string>, ICallable;
+    public sealed record ResolverRenamedGreeting(string Name) : IRequest<string>;
 
     [JsonConverter(typeof(JsonStringEnumConverter<SchemaChoice>))]
     public enum SchemaChoice
@@ -276,11 +276,11 @@ public sealed class McpSchemaFidelityTests
 
     /// <summary>Returns a successful nullable value.</summary>
     [Discriminator("schema.nullable")]
-    public sealed record NullableReply : IRequest<int?>, ICallable;
+    public sealed record NullableReply : IRequest<int?>;
 
     /// <summary>Completes without a result value.</summary>
     [Discriminator("schema.no-result")]
-    public sealed record NoResult : IRequest, ICallable;
+    public sealed record NoResult : IRequest;
 
     public sealed class NullableReplyHandler : IRequestHandler<NullableReply, int?>
     {
@@ -297,7 +297,7 @@ public sealed class McpSchemaFidelityTests
     /// <summary>A converter-shaped request cannot be advertised as an object-shaped MCP tool input.</summary>
     [Discriminator("schema.scalar")]
     [JsonConverter(typeof(ScalarProbeConverter))]
-    public sealed record ScalarProbe(string Value) : IRequest, ICallable;
+    public sealed record ScalarProbe(string Value) : IRequest;
 
     public sealed class ScalarProbeConverter : JsonConverter<ScalarProbe>
     {

@@ -43,6 +43,31 @@ public sealed class FitzRpcRoundTripTests
         Assert.Equal(7, completed.Value);
     }
 
+    /// <summary>An outbound RPC request requires the callable capability on its catalog entry.</summary>
+    [Fact]
+    public async Task ShouldRejectBeforeTransportGivenNonCallableRpcDescriptor()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var rpc = new InMemoryRpcClient();
+        var dispatched = 0;
+        await using var worker = await rpc.RegisterWorkerAsync(RpcGetValueRoute, (_, _, _) =>
+        {
+            dispatched++;
+            return ValueTask.CompletedTask;
+        }, ct: ct);
+        var serializer = TestJson.Serializer(typeof(RpcGetValue));
+        var sender = new FitzRemoteRequestSender(rpc, serializer, serializer,
+            TestJson.Catalog(RequestTransportId.Queue, typeof(RpcGetValue)));
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => sender.SendForResultAsync<RpcGetValue, int>(new RpcGetValue(), ct: ct).AsTask());
+
+        // Assert
+        Assert.Contains("callable", Assert.IsType<InvalidOperationException>(failure).Message, StringComparison.Ordinal);
+        Assert.Equal(0, dispatched);
+    }
+
     /// <summary>Pre-cancelled sends stay undispatched and remain visible in send telemetry.</summary>
     [Fact]
     public async Task ShouldRecordTelemetryGivenPreCancelledOutcomeSends()

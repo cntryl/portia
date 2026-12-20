@@ -1,3 +1,3 @@
 namespace Cntryl.Portia;
 
-sealed record FitzOutboundCallableRequest : IRequest, ICallable;
+sealed record FitzOutboundCallableRequest : IRequest;

@@ -6,6 +6,11 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+- Replace `ICallable` on RPC contracts with `[RequestTransport("callable")]`. Keep each request's
+  route and discriminator and select the receiver with `AddRpcRoute<TRequest>()`.
+  The typed sender and registrar reject a missing RPC capability before contacting Fitz.
+  [Fitz RPC](docs/fitz.md#send-rpc-requests)
+
 - Fitz KV supports side-by-side projector versions. It publishes the ready generation against
   its predecessor and pins reads to a compatible published generation.
   [Fitz KV projections](docs/projectors-and-reactors.md#publish-a-side-by-side-generation)

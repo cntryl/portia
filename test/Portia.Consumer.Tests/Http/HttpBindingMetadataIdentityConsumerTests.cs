@@ -12,10 +12,10 @@ public sealed class HttpBindingMetadataIdentityConsumerTests
             ? """
               public readonly record struct Binding(
                   [property: JsonPropertyOrder(2)] int A,
-                  [property: JsonPropertyOrder(1)] int B) : IRequest<string>, ICallable;
+                  [property: JsonPropertyOrder(1)] int B) : IRequest<string>;
               """
             : """
-              public sealed class Binding(int a, int b) : IRequest<string>, ICallable
+              public sealed class Binding(int a, int b) : IRequest<string>
               {
                   public int B { get; } = b;
                   public int A { get; } = a;

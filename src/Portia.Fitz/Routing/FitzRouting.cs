@@ -23,7 +23,7 @@ static class FitzRouting
         IRequestBase request,
         RequestRouteValues routeValues
     ) =>
-        ResolveRoute(catalog, "rpc", request, routeValues, true);
+        ResolveRoute(catalog.Require(request.GetType(), RequestTransportId.Callable).Route, "rpc", request, routeValues, true);
 
     /// <summary>
     ///     Builds the RPC worker registration pattern for a request type, straight off its declared
@@ -35,7 +35,7 @@ static class FitzRouting
     public static string ResolveRpcWorkerPattern<TRequest>(RequestTransportCatalog catalog)
         where TRequest : IRequestBase
     {
-        var route = catalog.Get(typeof(TRequest)).Route;
+        var route = catalog.Require(typeof(TRequest), RequestTransportId.Callable).Route;
         return $"rpc://{route.Realm}/{route.Area}/{route.Resource}/{route.Operation}";
     }
 
@@ -48,7 +48,7 @@ static class FitzRouting
         IRequestBase request,
         RequestRouteValues routeValues
     ) =>
-        ResolveRoute(catalog, "queue", request, routeValues, false);
+        ResolveRoute(catalog.Get(request.GetType()).Route, "queue", request, routeValues, false);
 
     internal static bool MatchesQueueDelivery(RequestRouteAttribute declared, string route, IRequest request)
     {
@@ -77,7 +77,7 @@ static class FitzRouting
         IRequestBase request,
         RequestRouteValues routeValues
     ) =>
-        ResolveRoute(catalog, "notice", request, routeValues, false);
+        ResolveRoute(catalog.Get(request.GetType()).Route, "notice", request, routeValues, false);
 
     /// <summary>
     ///     Builds a 4-segment Fitz schedule route: <c>schedule://{realm}/{area}/{resource}/{operation}</c>.
@@ -87,17 +87,16 @@ static class FitzRouting
         IRequestBase request,
         RequestRouteValues routeValues
     ) =>
-        ResolveRoute(catalog, "schedule", request, routeValues, true);
+        ResolveRoute(catalog.Get(request.GetType()).Route, "schedule", request, routeValues, true);
 
     static string ResolveRoute(
-        RequestTransportCatalog catalog,
+        RequestRouteAttribute route,
         string scheme,
         IRequestBase request,
         RequestRouteValues routeValues,
         bool includeOperation
     )
     {
-        var route = catalog.Get(request.GetType()).Route;
         var realm = routeValues.Realm;
 
         if (request is ITenantRequest tenantRequest)

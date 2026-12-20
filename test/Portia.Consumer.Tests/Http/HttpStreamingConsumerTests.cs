@@ -21,8 +21,8 @@ public sealed class HttpStreamingConsumerTests
         using Microsoft.AspNetCore.Hosting;
         using Microsoft.AspNetCore.TestHost;
         using Microsoft.Extensions.DependencyInjection;
-        public sealed record StreamRequest(int Mode) : IStreamRequest<string>, ICallable;
-        public sealed record SseStreamRequest(int Mode) : IStreamRequest<string>, ICallable;
+        public sealed record StreamRequest(int Mode) : IStreamRequest<string>;
+        public sealed record SseStreamRequest(int Mode) : IStreamRequest<string>;
         [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
         [JsonSerializable(typeof(StreamRequest))]
         [JsonSerializable(typeof(SseStreamRequest))]

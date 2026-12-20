@@ -199,7 +199,7 @@ The handler commits either way, so the rejected attempt keeps its audit:
 
 ```csharp
 [Discriminator("identity.sign_in", 1)]
-public sealed record SignIn(Uuid UserId, string Secret) : IRequest<AuthenticatedIdentity>, ICallable;
+public sealed record SignIn(Uuid UserId, string Secret) : IRequest<AuthenticatedIdentity>;
 
 public sealed class SignInHandler(IAggregateExecutor aggregates)
     : IRequestHandler<SignIn, AuthenticatedIdentity>

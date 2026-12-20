@@ -16,28 +16,33 @@ interface IHttpLinesScoped
 
 [RequestRoute("*", "http-binding-tests", "tenant-scoped", "get")]
 [Discriminator("test.http.tenant-scoped.get")]
+[RequestTransport("callable")]
 sealed record HttpTenantScopedGet(TenantId Tenant, string Name = "none")
-    : IRequest<string>, ICallable, IReadOnlyRequest, IHttpTenantScoped;
+    : IRequest<string>, IReadOnlyRequest, IHttpTenantScoped;
 
 [RequestRoute("*", "http-binding-tests", "tenant-scoped", "update")]
 [Discriminator("test.http.tenant-scoped.update")]
+[RequestTransport("callable")]
 sealed record HttpTenantScopedUpdate(TenantId Tenant, string Name, bool Active = false)
-    : IRequest<string>, ICallable, IHttpTenantScoped;
+    : IRequest<string>, IHttpTenantScoped;
 
 [RequestRoute("*", "http-binding-tests", "tenant-scoped", "computed")]
 [Discriminator("test.http.tenant-scoped.computed")]
-sealed record HttpTenantScopedComputed(string Name = "none") : IRequest<string>, ICallable, IReadOnlyRequest, IHttpTenantScoped
+[RequestTransport("callable")]
+sealed record HttpTenantScopedComputed(string Name = "none") : IRequest<string>, IReadOnlyRequest, IHttpTenantScoped
 {
     public TenantId Tenant => new("computed");
 }
 
 [RequestRoute("*", "http-binding-tests", "tenant-scoped", "list")]
-sealed record HttpTenantScopedList(TenantId Tenant) : IStreamRequest<string>, ICallable, IReadOnlyRequest, IHttpTenantScoped;
+[RequestTransport("callable")]
+sealed record HttpTenantScopedList(TenantId Tenant) : IStreamRequest<string>, IReadOnlyRequest, IHttpTenantScoped;
 
 [RequestRoute("*", "http-binding-tests", "tenant-scoped", "run")]
 [Discriminator("test.http.tenant-scoped.run")]
+[RequestTransport("callable")]
 sealed record HttpTenantScopedCommand(TenantId Tenant, string Name)
-    : IRequest, ICallable, IQueuable, IHttpTenantScoped;
+    : IRequest, IQueuable, IHttpTenantScoped;
 
 sealed class HttpTenantScopedGetHandler : IRequestHandler<HttpTenantScopedGet, string>
 {

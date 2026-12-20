@@ -521,7 +521,7 @@ public sealed class McpAttributeDescriptionTests
     }
 
     [Discriminator("contract.nullable-number")]
-    public sealed record NullableNumberTool : IRequest<NullableNumberReply>, ICallable;
+    public sealed record NullableNumberTool : IRequest<NullableNumberReply>;
 
     public sealed record NullableNumberReply(int? Value);
 
@@ -534,7 +534,7 @@ public sealed class McpAttributeDescriptionTests
     }
 
     [Discriminator("contract.dictionary")]
-    public sealed record DictionaryTool : IRequest<Dictionary<string, int?>>, ICallable;
+    public sealed record DictionaryTool : IRequest<Dictionary<string, int?>>;
 
     public sealed class DictionaryToolHandler : IRequestHandler<DictionaryTool, Dictionary<string, int?>>
     {
@@ -546,7 +546,7 @@ public sealed class McpAttributeDescriptionTests
     }
 
     [Discriminator("contract.unsigned-number")]
-    public sealed record UnsignedNumberTool(ulong Value) : IRequest, ICallable;
+    public sealed record UnsignedNumberTool(ulong Value) : IRequest;
 
     public sealed class UnsignedNumberToolHandler : IRequestHandler<UnsignedNumberTool>
     {
@@ -555,7 +555,7 @@ public sealed class McpAttributeDescriptionTests
     }
 
     [Discriminator("contract.wide-integer")]
-    public sealed record WideIntegerTool(Int128 First, UInt128 Second) : IRequest, ICallable;
+    public sealed record WideIntegerTool(Int128 First, UInt128 Second) : IRequest;
 
     public sealed class WideIntegerToolHandler : IRequestHandler<WideIntegerTool>
     {
@@ -565,7 +565,7 @@ public sealed class McpAttributeDescriptionTests
 
     [Discriminator("contract.decimal-read")]
     public sealed record DecimalReadTool(
-        [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] decimal Value) : IRequest, ICallable;
+        [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] decimal Value) : IRequest;
 
     public sealed class DecimalReadToolHandler : IRequestHandler<DecimalReadTool>
     {
@@ -577,7 +577,7 @@ public sealed class McpAttributeDescriptionTests
     public sealed record DecimalRangeTool(
         [property: DecimalStringRange("0", MinimumIsExclusive = true)] DecimalString Floor,
         [property: DecimalStringRange(maximum: "1.0000000000000000000000000001")] DecimalString? Cap
-    ) : IRequest, ICallable;
+    ) : IRequest;
 
     public sealed class DecimalRangeToolHandler : IRequestHandler<DecimalRangeTool>
     {
@@ -587,7 +587,7 @@ public sealed class McpAttributeDescriptionTests
 
     [Discriminator("contract.float-read")]
     public sealed record FloatReadTool(
-        [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] double Value) : IRequest, ICallable;
+        [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] double Value) : IRequest;
 
     public sealed class FloatReadToolHandler : IRequestHandler<FloatReadTool>
     {
@@ -596,7 +596,7 @@ public sealed class McpAttributeDescriptionTests
     }
 
     [Discriminator("contract.float-write")]
-    public sealed record FloatWriteTool : IRequest<FloatWriteReply>, ICallable;
+    public sealed record FloatWriteTool : IRequest<FloatWriteReply>;
 
     public sealed record FloatWriteReply([property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] double Value);
 
@@ -607,7 +607,7 @@ public sealed class McpAttributeDescriptionTests
     }
 
     [Discriminator("contract.float")]
-    public sealed record FloatTool : IRequest<FloatReply>, ICallable;
+    public sealed record FloatTool : IRequest<FloatReply>;
 
     public sealed record FloatReply(
         [property: JsonNumberHandling(JsonNumberHandling.WriteAsString | JsonNumberHandling.AllowNamedFloatingPointLiterals)]
@@ -620,7 +620,7 @@ public sealed class McpAttributeDescriptionTests
     }
 
     [Discriminator("contract.options")]
-    public sealed record OptionsSensitiveTool : IRequest<OptionsSensitiveReply>, ICallable;
+    public sealed record OptionsSensitiveTool : IRequest<OptionsSensitiveReply>;
 
     [JsonConverter(typeof(OptionsSensitiveReplyConverter))]
     public sealed record OptionsSensitiveReply;
@@ -641,7 +641,7 @@ public sealed class McpAttributeDescriptionTests
     }
 
     [Discriminator("contract.numbers")]
-    public sealed record NumberTool(int Value) : IRequest<NumberReply>, ICallable;
+    public sealed record NumberTool(int Value) : IRequest<NumberReply>;
 
     public sealed record NumberReply(int Value,
         [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] int Quoted);
@@ -653,7 +653,7 @@ public sealed class McpAttributeDescriptionTests
     }
 
     [Discriminator("contract.reference")]
-    public sealed record ReferenceTool : IRequest<ReferencePayload>, ICallable;
+    public sealed record ReferenceTool : IRequest<ReferencePayload>;
 
     public sealed record ReferencePayload([property: JsonPropertyName("$ref")] string Reference);
 
@@ -670,7 +670,7 @@ public sealed class McpAttributeDescriptionTests
     public sealed record DirectionalTool(
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWriting)]
         string Secret,
-        string PublicValue) : IRequest<DirectionalTool>, ICallable;
+        string PublicValue) : IRequest<DirectionalTool>;
 
     public sealed class DirectionalToolHandler : IRequestHandler<DirectionalTool, DirectionalTool>
     {
@@ -682,7 +682,7 @@ public sealed class McpAttributeDescriptionTests
     }
 
     [Discriminator("contract.populated")]
-    public sealed record PopulatedTool(PopulatedPayload Payload) : IRequest<PopulatedPayload>, ICallable;
+    public sealed record PopulatedTool(PopulatedPayload Payload) : IRequest<PopulatedPayload>;
 
     public sealed class PopulatedPayload
     {
@@ -700,7 +700,7 @@ public sealed class McpAttributeDescriptionTests
     }
 
     [Discriminator("contract.conditional")]
-    public sealed record ConditionalTool : IRequest<ConditionalReply>, ICallable;
+    public sealed record ConditionalTool : IRequest<ConditionalReply>;
 
     public sealed record ConditionalReply(
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -716,7 +716,7 @@ public sealed class McpAttributeDescriptionTests
     }
 
     [Discriminator("contract.opaque")]
-    public sealed record OpaqueTool : IRequest<OpaquePayload>, ICallable;
+    public sealed record OpaqueTool : IRequest<OpaquePayload>;
 
     [DisplayName("Opaque payload"), JsonConverter(typeof(OpaquePayloadConverter))]
     public sealed record OpaquePayload(string Value);
@@ -745,7 +745,7 @@ public sealed class McpAttributeDescriptionTests
         [property: Description("Attributed user name.")]
         string UserName,
         [property: System.ComponentModel.DataAnnotations.Display(Description = "Optional details.")]
-        AnnotatedPayload? Details = null) : IRequest<AnnotatedPayload>, ICallable;
+        AnnotatedPayload? Details = null) : IRequest<AnnotatedPayload>;
 
     [Description("Attributed payload.")]
     public sealed record AnnotatedPayload(

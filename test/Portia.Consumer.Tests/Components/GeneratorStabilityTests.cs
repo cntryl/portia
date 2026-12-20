@@ -27,7 +27,8 @@ public sealed class GeneratorStabilityTests
                           public sealed record Changed(int Value) : DomainEvent;
                           public sealed class Account(Uuid id) : Aggregate(id, new EventStreamAddress("r", "a", id.ToString()));
                           [RequestRoute("*", "app", "thing", "get")][Discriminator("app.get", 1)]
-                          public sealed record GetThing(Guid Id, decimal Limit = 1.5m) : IRequest<List<Changed>>, ICallable, IReadOnlyRequest;
+                          [RequestTransport("callable")]
+                          public sealed record GetThing(Guid Id, decimal Limit = 1.5m) : IRequest<List<Changed>>, IReadOnlyRequest;
                           public sealed class GetThingHandler : IRequestHandler<GetThing, List<Changed>>
                           {
                               public async ValueTask<Result<List<Changed>>> HandleAsync(IRequestContext<GetThing> context, CancellationToken ct)

@@ -12,7 +12,8 @@ interface IProcessorStatusRequest : IRequestBase
 /// <param name="Tenant">The exact tenant, or null for a global workload.</param>
 [Discriminator("portia.processor_status", 1)]
 [RequestRoute("*", "*", "*", "status")]
-public sealed record GetProcessorStatus(string Processor, string? Tenant = null) : IRequest<ProcessorStatus>, ICallable, IProcessorStatusRequest;
+[RequestTransport("callable")]
+public sealed record GetProcessorStatus(string Processor, string? Tenant = null) : IRequest<ProcessorStatus>, IProcessorStatusRequest;
 
 /// <summary>A sampled view of one component's authoritative progress and available failure evidence.</summary>
 /// <param name="Processor">The stable registered workload name.</param>

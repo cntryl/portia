@@ -1,14 +1,15 @@
 namespace Cntryl.Portia;
 
 [Discriminator("test.identity.query", 1)]
-public sealed record IdentifiedQuery(Uuid CommandId) : IRequest<Uuid>, IIdentifiedRequest, ICallable
+public sealed record IdentifiedQuery(Uuid CommandId) : IRequest<Uuid>, IIdentifiedRequest
 {
     Uuid IIdentifiedRequest.RequestId => CommandId;
 }
 
 [Discriminator("test.identity.command", 1)]
 [RequestRoute("test", "identity", "command", "apply")]
-public sealed record IdentifiedCommand(Uuid CommandId) : IRequest, IIdentifiedRequest, ICallable, IQueuable,
+[RequestTransport("callable")]
+public sealed record IdentifiedCommand(Uuid CommandId) : IRequest, IIdentifiedRequest, IQueuable,
     ISchedulable, INotifiable
 {
     Uuid IIdentifiedRequest.RequestId => CommandId;

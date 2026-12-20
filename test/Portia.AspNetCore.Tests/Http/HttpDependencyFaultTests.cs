@@ -123,7 +123,8 @@ public sealed class HttpDependencyFaultTests
 
 [RequestRoute("*", "http-binding-tests", "dependency", "update")]
 [Discriminator("test.http.dependency.update")]
-sealed record HttpDependencyFault(string Mode) : IRequest, ICallable;
+[RequestTransport("callable")]
+sealed record HttpDependencyFault(string Mode) : IRequest;
 
 sealed class InjectedHttpDependencyFault(Exception exception)
 {

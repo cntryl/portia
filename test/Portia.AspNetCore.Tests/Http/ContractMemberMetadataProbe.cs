@@ -4,11 +4,11 @@ namespace Cntryl.Portia;
 
 sealed record ContractFirstTitleRequest(
     [property: Display(Name = "First payload")]
-    ContractMetadataModel Payload) : IRequest<ContractMetadataModel>, ICallable;
+    ContractMetadataModel Payload) : IRequest<ContractMetadataModel>;
 
 sealed record ContractSecondTitleRequest(
     [property: Display(Name = "Second payload")]
-    ContractMetadataModel Payload) : IRequest<ContractMetadataModel>, ICallable;
+    ContractMetadataModel Payload) : IRequest<ContractMetadataModel>;
 
 sealed class ContractMemberTitleHandler : IRequestHandler<ContractFirstTitleRequest, ContractMetadataModel>,
     IRequestHandler<ContractSecondTitleRequest, ContractMetadataModel>
@@ -31,7 +31,7 @@ sealed class ContractLiteralDefaultModel
     [Required] public string Name { get; init; } = "fallback";
 }
 
-sealed record ContractLiteralDefaultRequest(ContractLiteralDefaultModel Payload) : IRequest<string>, ICallable;
+sealed record ContractLiteralDefaultRequest(ContractLiteralDefaultModel Payload) : IRequest<string>;
 
 sealed class ContractLiteralDefaultHandler : IRequestHandler<ContractLiteralDefaultRequest, string>
 {
@@ -45,7 +45,7 @@ sealed class ContractLiteralDefaultHandler : IRequestHandler<ContractLiteralDefa
 sealed record ContractQueryRulesRequest(
     [property: Required] string? Name = null,
     [property: System.Text.Json.Serialization.JsonRequired]
-    string? Marker = null) : IRequest<string>, ICallable, IReadOnlyRequest;
+    string? Marker = null) : IRequest<string>, IReadOnlyRequest;
 
 sealed class ContractQueryRulesHandler : IRequestHandler<ContractQueryRulesRequest, string>
 {
@@ -60,7 +60,7 @@ sealed record ContractIgnoredInputRequest(
     [property:
         System.Text.Json.Serialization.JsonIgnore(Condition =
             System.Text.Json.Serialization.JsonIgnoreCondition.WhenReading)]
-    string? ServerName = "fixed") : IRequest<string>, ICallable;
+    string? ServerName = "fixed") : IRequest<string>;
 
 sealed class ContractIgnoredInputHandler : IRequestHandler<ContractIgnoredInputRequest, string>
 {

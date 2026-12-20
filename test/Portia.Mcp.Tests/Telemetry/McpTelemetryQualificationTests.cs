@@ -282,7 +282,7 @@ public sealed class McpTelemetryQualificationTests
 
     /// <summary>Reads data or raises an unexpected failure for transport telemetry qualification.</summary>
     [Discriminator("telemetry.read")]
-    public sealed record ReadTelemetry(bool Fail) : IRequest<string>, ICallable;
+    public sealed record ReadTelemetry(bool Fail) : IRequest<string>;
 
     public sealed class ReadTelemetryHandler(TelemetryFailure failure) : IRequestHandler<ReadTelemetry, string>
     {

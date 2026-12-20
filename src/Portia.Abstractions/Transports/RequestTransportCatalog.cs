@@ -46,4 +46,12 @@ public sealed class RequestTransportCatalog
             : throw new InvalidOperationException(
                 $"Request type '{requestType}' is not present in the generated transport catalog.");
     }
+
+    internal RequestTransportRegistration Require(Type requestType, RequestTransportId transport)
+    {
+        var registration = Get(requestType);
+        return registration.Transports.Contains(transport)
+            ? registration
+            : throw new InvalidOperationException($"Request type '{requestType}' does not declare transport '{transport}'.");
+    }
 }

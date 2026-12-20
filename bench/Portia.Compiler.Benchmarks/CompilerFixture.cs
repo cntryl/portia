@@ -49,7 +49,8 @@ sealed record CompilerFixture(CSharpCompilation Compilation, FixtureSize Size)
             {
                 Add($"Features/Work/Commands/Command{i}.cs", Header + $$"""
                                                                         [Discriminator("bench.command{{i}}", 1)][RequestRoute("app", "bench", "command", "run{{i}}")]
-                                                                        public sealed record Command{{i}}([property: System.ComponentModel.Description("quantity")] [property: System.ComponentModel.DataAnnotations.Range(0, 100)] int Id = 1) : IRequest, ICallable;
+                                                                        [RequestTransport("callable")]
+                                                                        public sealed record Command{{i}}([property: System.ComponentModel.Description("quantity")] [property: System.ComponentModel.DataAnnotations.Range(0, 100)] int Id = 1) : IRequest;
                                                                         """);
                 Add($"Features/Work/Handlers/Handler{i}.cs", Header + $$"""
                                                                         public sealed class Handler{{i}} : IRequestHandler<Command{{i}}>

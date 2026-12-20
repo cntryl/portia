@@ -721,6 +721,61 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         AssertCompletedDelivery(deliveries, "test.rpc.get-value", "rpc");
     }
 
+    /// <summary>The explicit RPC declaration interoperates with the existing request and result envelopes.</summary>
+    [Fact]
+    public async Task ShouldRoundTripExistingWireContractGivenExplicitRpcDeclaration()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        const string route = "rpc://test/rpc/value/get";
+        var oldRequest = """
+            {
+              "version": 2,
+              "contract": "test.rpc.get-value",
+              "contract_version": 1,
+              "payload": {},
+              "metadata": {
+                "request_id": "08d27a91-88ab-4df5-b640-c5300b8a206f",
+                "correlation_id": "08d27a91-88ab-4df5-b640-c5300b8a206f"
+              }
+            }
+            """u8.ToArray();
+        var oldResponse = """{"is_success":true,"value":7}"""u8.ToArray();
+        await using var workerClient = await _broker.CreateClientAsync();
+        await using var callerClient = await _broker.CreateClientAsync();
+        using var busHost = TestRequestBus.Create();
+        var server = new FitzRpcRequestServer(workerClient.Rpc, busHost.ScopeFactory);
+        var serializer = TestJson.Serializer(typeof(RpcGetValue));
+        var sender = new FitzRemoteRequestSender(callerClient.Rpc, serializer, serializer);
+        var receivedReplies = new List<RpcResponseFrame>();
+        ReadOnlyMemory<byte> receivedRequest = default;
+
+        // Act
+        await using (var registration = await server.RegisterRequestsAsync([typeof(RpcGetValue)], ct))
+        {
+            await foreach (var reply in callerClient.Rpc.CallStreamingAsync(route, oldRequest, ct).WithCancellation(ct))
+                receivedReplies.Add(reply);
+        }
+
+        await using var oldWorker = await workerClient.Rpc.RegisterWorkerAsync(route, async (request, writer, token) =>
+        {
+            receivedRequest = request.Body;
+            await writer.SendAsync(oldResponse, true, token);
+        }, ct: ct);
+        var typedReply = await sender.SendForResultAsync<RpcGetValue, int>(new RpcGetValue(), ct: ct);
+
+        // Assert
+        var result = Assert.IsType<RemoteRequestOutcome<int>.Completed>(typedReply).Result;
+        Assert.Equal(7, result.Value);
+        Assert.Equal(oldResponse, Assert.Single(receivedReplies).Body.ToArray());
+        using var document = JsonDocument.Parse(receivedRequest);
+        var envelope = document.RootElement;
+        Assert.Equal(2, envelope.GetProperty("version").GetInt32());
+        Assert.Equal("test.rpc.get-value", envelope.GetProperty("contract").GetString());
+        Assert.Equal(1, envelope.GetProperty("contract_version").GetInt32());
+        Assert.Empty(envelope.GetProperty("payload").EnumerateObject());
+    }
+
     /// <summary>A real queue delivery starts a linked root and records one completed reservation.</summary>
     [Fact]
     public async Task ShouldEmitLinkedQueueTopologyGivenRealFitzBroker()

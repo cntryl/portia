@@ -6,12 +6,12 @@ namespace Cntryl.Portia.Mcp.TestContracts;
 /// <summary>Changes one tenant's value and commits one event after authorization and validation.</summary>
 [Discriminator("qualification.change")]
 public sealed record QualifiedChange(string Tenant, int Value, string Mode = "success")
-    : IRequest<QualifiedReply>, ICallable;
+    : IRequest<QualifiedReply>;
 
 /// <summary>Reads committed events and completed invocation scopes for the authenticated tenant.</summary>
 [Discriminator("qualification.read")]
 public sealed record QualifiedRead(string Tenant, bool Wait = false, bool Fail = false)
-    : IRequest<QualifiedState>, ICallable, IReadOnlyRequest;
+    : IRequest<QualifiedState>, IReadOnlyRequest;
 
 public sealed record QualifiedReply(int Value, Guid ScopeId, string[] Stages);
 

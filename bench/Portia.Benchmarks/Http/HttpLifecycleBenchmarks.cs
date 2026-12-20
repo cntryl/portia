@@ -233,10 +233,10 @@ sealed class HttpLifecycleState
 }
 
 [Discriminator("benchmark.http.lifecycle")]
-sealed record HttpLifecycleRequest(string Payload, int Number) : IRequest<int>, ICallable;
+sealed record HttpLifecycleRequest(string Payload, int Number) : IRequest<int>;
 
 [Discriminator("benchmark.http.custom.lifecycle")]
-sealed record HttpCustomLifecycleRequest(string Payload, int Number) : IRequest<int>, ICallable;
+sealed record HttpCustomLifecycleRequest(string Payload, int Number) : IRequest<int>;
 
 sealed class HttpCustomLifecycleHandler(HttpLifecycleState state) : IRequestHandler<HttpCustomLifecycleRequest, int>
 {

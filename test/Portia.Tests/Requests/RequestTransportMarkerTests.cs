@@ -3,11 +3,7 @@ using System.Security.Claims;
 namespace Cntryl.Portia;
 
 /// <summary>
-///     Verifies that a request's transport marker interfaces (<see cref="ICallable" />,
-///     <see cref="IQueuable" />, <see cref="INotifiable" />, <see cref="ISchedulable" />) are
-///     compile-time enforced at each transport's call site, not just conventionally implied — and
-///     that a result-bearing request can only ever be <see cref="ICallable" />, since queue/notice/
-///     schedule have no return channel.
+///     Verifies the typed sender contracts and the preservation of logical request identity.
 /// </summary>
 public sealed class RequestTransportMarkerTests
 {
@@ -105,9 +101,6 @@ public sealed class RequestTransportMarkerTests
     [Fact]
     public async Task ShouldAcceptRequestGivenCallableResultBearingRequestOverRpc()
     {
-        // The real assertion is that this compiles: CreateUser only implements IRequest{Uuid}
-        // and ICallable, not IRequest — so it could never be passed to EnqueueAsync/
-        // PublishAsync/ScheduleAsync, all of which require plain IRequest.
         // Arrange
         IRemoteRequestSender sender = new FakeRemoteRequestSender();
         var request = new CreateUser("ada@example.com", "Ada Lovelace");
@@ -126,10 +119,8 @@ public sealed class RequestTransportMarkerTests
     ///     transport's sender/publisher/scheduler signature.
     /// </summary>
     [Fact]
-    public async Task ShouldAcceptRequestGivenFullyMarkedNoResultRequestAcrossEveryTransportSignature()
+    public async Task ShouldAcceptNoResultRequestGivenEveryTransportCapability()
     {
-        // The real assertion is that this compiles: SendWelcomeEmail implements IRequest plus
-        // all four marker interfaces, so every transport signature below accepts it.
         // Arrange
         IRemoteRequestSender remoteSender = new FakeRemoteRequestSender();
         IRequestQueuePublisher queuePublisher = new FakeRequestQueuePublisher();
@@ -186,7 +177,7 @@ public sealed class RequestTransportMarkerTests
             RemoteRequestOptions? options = null,
             CancellationToken ct = default
         )
-            where TRequest : IRequest, ICallable
+            where TRequest : IRequest
         {
             LastMetadata = options?.Metadata ?? RequestMetadata.FromRequest(request);
             return ValueTask.FromResult<RemoteRequestOutcome>(new RemoteRequestOutcome.Completed(Result.Success));
@@ -197,7 +188,7 @@ public sealed class RequestTransportMarkerTests
             RemoteRequestOptions? options = null,
             CancellationToken ct = default
         )
-            where TRequest : IRequest<TOut>, ICallable
+            where TRequest : IRequest<TOut>
         {
             LastMetadata = options?.Metadata ?? RequestMetadata.FromRequest(request);
             return ValueTask.FromResult<RemoteRequestOutcome<TOut>>(

@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace Cntryl.Portia;
 
 /// <summary>
-///     Discovers every routed, transport-marked request in a compilation — shared by every generator
+///     Discovers every routed request with declared transport capabilities — shared by every generator
 ///     that needs it (<see cref="PortiaServiceRegistrationGenerator" /> for the DI transport registry,
 ///     generated typed RPC descriptors for RPC worker registration) so the discovery
 ///     rules live in exactly one place, not duplicated per generator.
@@ -70,7 +70,7 @@ static class RequestTransportDiscovery
     {
         if (symbol.IsAbstract
             || IsStream(symbol)
-            || !HasTransportMarker(symbol)
+            || !HasTransportDeclaration(symbol)
             || !symbol.GetAttributes().Any(attribute =>
                 attribute.AttributeClass is { } attributeType &&
                 SymbolNames.Is(attributeType, RequestRouteAttributeMetadataName)))
@@ -99,7 +99,7 @@ static class RequestTransportDiscovery
     {
         if (symbol.IsAbstract
             || IsStream(symbol)
-            || !HasTransportMarker(symbol))
+            || !HasTransportDeclaration(symbol))
         {
             return null;
         }
@@ -135,7 +135,7 @@ static class RequestTransportDiscovery
     static InaccessibleRequest? GetInaccessibleRequest(TypeDeclarationSyntax declaration, INamedTypeSymbol symbol)
     {
         return !symbol.IsAbstract && !IsStream(symbol)
-                                  && HasTransportMarker(symbol)
+                                  && HasTransportDeclaration(symbol)
                                   && GeneratedTypeShape.InaccessibleReason(symbol) is { } reason
             ? new InaccessibleRequest(symbol.ToDisplayString(), reason,
                 DiagnosticLocation.From(declaration.Identifier.GetLocation()))
@@ -151,10 +151,7 @@ static class RequestTransportDiscovery
         if (symbol.IsAbstract)
             return null;
 
-        foreach (var attribute in symbol.AllInterfaces.SelectMany(iface => iface.GetAttributes())
-                     .Where(attribute =>
-                         attribute.AttributeClass is { } attributeType &&
-                         SymbolNames.Is(attributeType, RequestTransportAttributeMetadataName)))
+        foreach (var attribute in TransportAttributes(symbol))
         {
             var id = attribute.ConstructorArguments.ElementAtOrDefault(0).Value as string ?? string.Empty;
 
@@ -221,6 +218,13 @@ static class RequestTransportDiscovery
             && iface.OriginalDefinition.MetadataName == RequestWithResultMetadataName);
 
         var resultType = resultTypeInterface?.TypeArguments[0];
+
+        if (resultType is null && transports.Contains("callable", StringComparer.Ordinal) &&
+            !ImplementsInterface(symbol, "Cntryl.Portia.IRequest"))
+        {
+            return null;
+        }
+
         return new RequestTransportComponent(
             symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             transports,
@@ -247,14 +251,16 @@ static class RequestTransportDiscovery
         SymbolNames.IsInNamespace(iface, "Cntryl.Portia")
         && iface.OriginalDefinition.MetadataName == StreamRequestMetadataName);
 
-    static bool HasTransportMarker(INamedTypeSymbol symbol) => GetTransportIds(symbol).Length != 0;
+    static bool HasTransportDeclaration(INamedTypeSymbol symbol) => GetTransportIds(symbol).Length != 0;
+
+    static IEnumerable<AttributeData> TransportAttributes(INamedTypeSymbol symbol) =>
+        symbol.GetAttributes().Concat(symbol.AllInterfaces.SelectMany(iface => iface.GetAttributes()))
+            .Where(attribute => attribute.AttributeClass is { } attributeType &&
+                                SymbolNames.Is(attributeType, RequestTransportAttributeMetadataName));
 
     static string[] GetTransportIds(INamedTypeSymbol symbol)
     {
-        var transports = symbol.AllInterfaces
-            .SelectMany(iface => iface.GetAttributes())
-            .Where(attribute => attribute.AttributeClass is { } attributeType &&
-                                SymbolNames.Is(attributeType, RequestTransportAttributeMetadataName))
+        var transports = TransportAttributes(symbol)
             .Select(attribute => attribute.ConstructorArguments.ElementAtOrDefault(0).Value as string)
             .Where(static id => !string.IsNullOrWhiteSpace(id))
             .Select(static id => id!)

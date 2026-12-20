@@ -23,7 +23,7 @@ public sealed record ContractMetadataModel(
     public string? Secret { get; init; }
 }
 
-public sealed record ContractMetadataRequest : IRequest<ContractMetadataModel>, ICallable, IReadOnlyRequest;
+public sealed record ContractMetadataRequest : IRequest<ContractMetadataModel>, IReadOnlyRequest;
 
 public sealed class ContractMetadataHandler : IRequestHandler<ContractMetadataRequest, ContractMetadataModel>
 {
@@ -35,7 +35,7 @@ public sealed class ContractMetadataHandler : IRequestHandler<ContractMetadataRe
             "https://example.com")));
 }
 
-public sealed record ContractMetadataInputRequest(ContractMetadataModel Payload) : IRequest<ContractMetadataModel>, ICallable;
+public sealed record ContractMetadataInputRequest(ContractMetadataModel Payload) : IRequest<ContractMetadataModel>;
 
 public sealed class ContractMetadataInputHandler : IRequestHandler<ContractMetadataInputRequest, ContractMetadataModel>
 {

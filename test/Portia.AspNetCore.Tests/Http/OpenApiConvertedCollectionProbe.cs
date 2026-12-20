@@ -27,7 +27,8 @@ sealed class OpenApiSelectionListConverter : JsonConverter<OpenApiSelectionList>
 [Discriminator("test.openapi.converted-root")]
 [RequestRoute("test", "openapi", "converted-root", "echo")]
 [JsonConverter(typeof(OpenApiRootSelectionRequestConverter))]
-sealed record OpenApiRootSelectionRequest(OpenApiSelection[] Values) : IRequest<OpenApiSelectionList?>, ICallable;
+[RequestTransport("callable")]
+sealed record OpenApiRootSelectionRequest(OpenApiSelection[] Values) : IRequest<OpenApiSelectionList?>;
 
 sealed class OpenApiRootSelectionRequestConverter : JsonConverter<OpenApiRootSelectionRequest>
 {
@@ -65,7 +66,8 @@ sealed record OpenApiSelectionEnvelope(OpenApiSelectionList Items, OpenApiSelect
 
 [Discriminator("test.openapi.converted")]
 [RequestRoute("test", "openapi", "converted", "echo")]
-sealed record OpenApiConvertedRequest(OpenApiSelectionEnvelope Payload) : IRequest<OpenApiSelectionList>, ICallable;
+[RequestTransport("callable")]
+sealed record OpenApiConvertedRequest(OpenApiSelectionEnvelope Payload) : IRequest<OpenApiSelectionList>;
 
 sealed class OpenApiConvertedHandler : IRequestHandler<OpenApiConvertedRequest, OpenApiSelectionList>
 {

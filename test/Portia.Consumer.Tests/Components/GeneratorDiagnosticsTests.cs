@@ -622,7 +622,8 @@ public sealed class GeneratorDiagnosticsTests
                               using System.Threading.Tasks;
                               using Cntryl.Portia;
                               using Microsoft.AspNetCore.Routing;
-                              public sealed record Query : IRequest, ICallable;
+                              [RequestTransport("callable")]
+                              public sealed record Query : IRequest;
                               public class Handler<T> : IRequestHandler<Query>
                               {
                                   public ValueTask<Result> HandleAsync(IRequestContext<Query> c, CancellationToken ct) => ValueTask.FromResult(Result.Success);

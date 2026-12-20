@@ -2,7 +2,7 @@ namespace Cntryl.Portia;
 
 [System.ComponentModel.DisplayName("Create example")]
 sealed record ContractExampleRequest(int Id, ContractMetadataModel Payload, int PageSize = 5)
-    : IRequest<ContractMetadataModel>, ICallable;
+    : IRequest<ContractMetadataModel>;
 
 sealed class ContractExampleHandler : IRequestHandler<ContractExampleRequest, ContractMetadataModel>
 {
@@ -17,7 +17,7 @@ sealed record ConvertedExampleRequest(
     [property: System.Text.Json.Serialization.JsonConverter(typeof(HttpMemberHexConverter))]
     int Id,
     [property: System.Text.Json.Serialization.JsonConverter(typeof(HttpMemberHexConverter))]
-    int Count = 0) : IRequest<string>, ICallable;
+    int Count = 0) : IRequest<string>;
 
 sealed class ConvertedExampleHandler : IRequestHandler<ConvertedExampleRequest, string>
 {
@@ -38,7 +38,7 @@ interface IExampleModeScoped
     ExampleMode Mode { get; }
 }
 
-sealed record EnumExampleRequest(ExampleMode Mode) : IRequest<string>, ICallable, IReadOnlyRequest, IExampleModeScoped;
+sealed record EnumExampleRequest(ExampleMode Mode) : IRequest<string>, IReadOnlyRequest, IExampleModeScoped;
 
 sealed class EnumExampleHandler : IRequestHandler<EnumExampleRequest, string>
 {

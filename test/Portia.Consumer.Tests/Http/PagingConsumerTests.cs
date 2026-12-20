@@ -10,7 +10,7 @@ public sealed class PagingConsumerTests
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
             """
-            public sealed record Binding(string Collection, PageRequest Page) : IRequest<Page<string>>, ICallable, IReadOnlyRequest;
+            public sealed record Binding(string Collection, PageRequest Page) : IRequest<Page<string>>, IReadOnlyRequest;
             """,
             "SnapshotPaging.ReadPage(request.Collection, new[] { \"alpha\", \"beta\", \"gamma\" }, request.Page).Value",
             "app.MapPortiaGet<Binding, Page<string>>(\"/items/{collection}\"); app.MapPortiaOpenApi();",
@@ -60,7 +60,7 @@ public sealed class PagingConsumerTests
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
             """
-            public sealed record Binding(PageRequest Page) : IRequest<string>, ICallable, IReadOnlyRequest
+            public sealed record Binding(PageRequest Page) : IRequest<string>, IReadOnlyRequest
             {
                 public static string FailIfDispatched() => throw new InvalidOperationException("The invalid request reached its handler.");
             }

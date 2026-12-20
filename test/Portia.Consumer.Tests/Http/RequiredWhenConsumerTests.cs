@@ -72,7 +72,7 @@ public sealed class RequiredWhenConsumerTests
             public sealed record Binding(
                 [property: JsonConverter(typeof(LowerCaseMode))] string Mode,
                 [RequiredWhen(nameof(Binding.Mode), "scheduled")] string? SendAt = null)
-                : IRequest<string>, ICallable;
+                : IRequest<string>;
             public sealed class LowerCaseMode : JsonConverter<string>
             {
                 public override string Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
@@ -101,7 +101,7 @@ public sealed class RequiredWhenConsumerTests
             [RequiresPermission("jobs:schedule")]
             public sealed record Binding(string Mode,
                 [RequiredWhen(nameof(Binding.Mode), "scheduled")] string? SendAt = null)
-                : IRequest<string>, ICallable;
+                : IRequest<string>;
             public sealed class Permissions : IPermissionEvaluator
             {
                 public ValueTask<Result> EvaluateAsync(System.Security.Claims.ClaimsPrincipal actor, string permission,
@@ -126,7 +126,7 @@ public sealed class RequiredWhenConsumerTests
         public sealed record Binding(
             [property: JsonPropertyName("plan")] string Mode,
             [property: JsonPropertyName("send_at"), RequiredWhen(nameof(Binding.Mode), "scheduled")] string? SendAt = null)
-            : IRequest<string>, ICallable;
+            : IRequest<string>;
         """,
         "request.SendAt ?? request.Mode",
         mapping);

@@ -13,7 +13,7 @@ public sealed class HttpBindingConsumerTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(Uuid CommandId, string Value) : IRequest<string>, ICallable, IIdentifiedRequest { Uuid IIdentifiedRequest.RequestId => CommandId; }",
+            "public sealed record Binding(Uuid CommandId, string Value) : IRequest<string>, IIdentifiedRequest { Uuid IIdentifiedRequest.RequestId => CommandId; }",
             "context.RequestId.ToString()",
             "app.MapPortiaPost<Binding, string>(\"/binding/{command_id}\");");
 
@@ -30,7 +30,7 @@ public sealed class HttpBindingConsumerTests
         // Arrange
         var id = Uuid.CreateVersion4();
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(Uuid CommandId, string Value) : IRequest<string>, ICallable, IIdentifiedRequest { Uuid IIdentifiedRequest.RequestId => CommandId; }",
+            "public sealed record Binding(Uuid CommandId, string Value) : IRequest<string>, IIdentifiedRequest { Uuid IIdentifiedRequest.RequestId => CommandId; }",
             "context.RequestId.ToString()",
             "app.MapPortiaPost<Binding, string>(\"/binding/{command_id}\");");
 
@@ -55,7 +55,7 @@ public sealed class HttpBindingConsumerTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(int CommandId, string Value) : IRequest<string>, ICallable;",
+            "public sealed record Binding(int CommandId, string Value) : IRequest<string>;",
             "request.CommandId.ToString(CultureInfo.InvariantCulture) + request.Value",
             "app.MapPortiaPost<Binding, string>(\"/binding/{command_id}\");");
 
@@ -71,7 +71,7 @@ public sealed class HttpBindingConsumerTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(int Id) : IRequest<string>, ICallable;",
+            "public sealed record Binding(int Id) : IRequest<string>;",
             "request.Id.ToString(CultureInfo.InvariantCulture)",
             "app.MapPortiaGet<Binding, string>(\"/binding/{id}\");");
 
@@ -88,7 +88,7 @@ public sealed class HttpBindingConsumerTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(int Id) : IRequest<string>, ICallable;",
+            "public sealed record Binding(int Id) : IRequest<string>;",
             "request.Id.ToString(CultureInfo.InvariantCulture)",
             "const string Route = \"/binding/{id}\"; app.MapPortiaGet<Binding, string>(Route);");
 
@@ -113,7 +113,7 @@ public sealed class HttpBindingConsumerTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(string Required, int Limit = 7, int? Optional = null, string? Note = null) : IRequest<string>, ICallable;",
+            "public sealed record Binding(string Required, int Limit = 7, int? Optional = null, string? Note = null) : IRequest<string>;",
             "request.Required + \"/\" + request.Limit + \"/\" + (request.Optional?.ToString() ?? \"null\") + \"/\" + (request.Note ?? \"null\")",
             "app.MapPortiaGet<Binding, string>(\"/binding\");");
 
@@ -151,7 +151,7 @@ public sealed class HttpBindingConsumerTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(int Id, string DisplayName, int Quantity = 7, string? Note = null, [property: JsonPropertyName(\"memo\")] string? Comment = null) : IRequest<string>, ICallable;",
+            "public sealed record Binding(int Id, string DisplayName, int Quantity = 7, string? Note = null, [property: JsonPropertyName(\"memo\")] string? Comment = null) : IRequest<string>;",
             "request.Id + \"/\" + request.DisplayName + \"/\" + request.Quantity + \"/\" + (request.Note ?? \"null\") + \"/\" + (request.Comment ?? \"null\")",
             "app.MapPortiaPost<Binding, string>(\"/binding/{id}\");");
 
