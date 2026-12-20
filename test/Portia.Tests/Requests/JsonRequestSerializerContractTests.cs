@@ -62,7 +62,6 @@ public sealed class JsonRequestSerializerContractTests
         // Arrange
         var serializer = TestJson.Serializer(typeof(UniversalAction));
         var envelope = Envelope(serializer);
-
         envelope["contract"] = "test.shared.not-deployed-here";
 
         // Act
@@ -97,6 +96,26 @@ public sealed class JsonRequestSerializerContractTests
 
         Assert.Contains("version 99", error.Message, StringComparison.Ordinal);
         Assert.Equal(RequestEnvelopeFailureKind.NewerContractVersion, RequestEnvelopeFailure.GetKind(error));
+    }
+
+    /// <summary>A newer contract still requires valid shared envelope fields.</summary>
+    [Theory]
+    [InlineData("metadata")]
+    [InlineData("payload")]
+    public void ShouldClassifyAsPermanentGivenMalformedNewerContract(string member)
+    {
+        // Arrange
+        var serializer = TestJson.Serializer(typeof(UniversalAction));
+        var envelope = Envelope(serializer);
+        envelope["contract_version"] = 99;
+        envelope[member] = new JsonArray();
+
+        // Act
+        var failure = Record.Exception(() => serializer.DeserializeEnvelope(Bytes(envelope)));
+
+        // Assert
+        Assert.NotNull(failure);
+        Assert.Equal(RequestEnvelopeFailureKind.Permanent, RequestEnvelopeFailure.GetKind(failure));
     }
 
     /// <summary>
