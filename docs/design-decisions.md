@@ -226,6 +226,14 @@ together, and a global workload is placed by its name. Placement is an ownership
 becomes an authorization or storage-partitioning rule. Workload and fleet tests cover addition,
 removal, redistribution, and retained ownership.
 
+## Schedule bounded passes under shard ownership
+
+Use the owned Fitz shard as the scheduling boundary and keep tenant and processor identities as
+the progress and replay boundaries. Qualify a bounded ready queue with scoped passes before
+replacing the callback-per-workload runtime. Preserve the provider checkpoint and journal fences
+and qualify fairness, failure isolation, and recovery before pruning admission mechanisms.
+[Bounded shard design and acceptance gates](workload-execution-design.md#bounded-shard-scheduling)
+
 ## Aggregates stay bounded; snapshots are not supported
 
 Portia intentionally has no aggregate snapshot contract and none is planned. Aggregates should
