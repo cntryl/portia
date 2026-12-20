@@ -32,6 +32,7 @@
  PORTIA109 | Portia | Disabled | Command names cannot establish a shared lifecycle or ordering requirement.
  PORTIA110 | Portia | Disabled | Reactors may use gateways to own external delivery.
  PORTIA111 | Portia | Disabled | Reactors may invoke application code and own direct effects.
+ PORTIA033 | Portia | Error | Request actor policies are validated in application composition.
 
 ### Removed Rules
 

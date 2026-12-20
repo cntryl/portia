@@ -62,6 +62,9 @@ alerts are as breaking to change as an API.
 - Use `RequireIssuedIdentity` for operation-specific actor attribution, `ToValueTask<T>` for
   synchronous handler failures, and `WithoutValue` to retain a typed request's outcome.
   [Request pipeline](docs/request-pipeline.md#what-will-surprise-you)
+- Select request actor policy with `AddRequestActorPolicy` in feature composition.
+  `RequireRequestActors` validates these declarations. The actor marker interfaces and
+  their compiler diagnostic have been removed. [Application setup](docs/application-setup.md)
 
 - Select feature handlers, authorizers, guards, and behaviors in `AddRequestFeature`.
   Feature registration validates the complete selection before adding services, replacing marker

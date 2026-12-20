@@ -59,19 +59,16 @@ action or its persisted intent requires a new command or a new operation identit
 ```csharp
 [Discriminator("accounts.deposit_funds", 1)]
 public sealed record DepositFunds(Uuid DepositId, Uuid AccountId, long AmountCents)
-    : IRequest<DepositOutcome>, IIdentifiedRequest, IAuthenticatedRequest
+    : IRequest<DepositOutcome>, IIdentifiedRequest
 {
     public Uuid RequestId => DepositId;
 }
 ```
 
 Choose who may invoke the request and which entry points expose it. With `RequireRequestActors()`,
-declare one actor marker. Use `IAuthenticatedRequest` for an attributable actor, `ISystemRequest`
-for an attributable system actor only, and `IPublicRequest` for an intentionally public intent.
-Apply the application's resource permissions and any required signed-link checks separately.
-Use `RequireAuthorization()` when the application needs a fail-closed default, with explicit
-`AllowAnonymous` exceptions where intended. Register internal owner operations with the request bus
-and expose only the entry points the application intends callers to use.
+select the actor policy in feature composition. Use `RequestActorPolicy.Authenticated` for an
+attributable actor, `System` for an attributable system actor, and `Public` for intentional public
+access.
 
 ## Put each check in its owner
 

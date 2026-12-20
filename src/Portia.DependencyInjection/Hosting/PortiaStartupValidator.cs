@@ -76,20 +76,10 @@ sealed class PortiaStartupValidator(
             throw new InvalidOperationException($"Conflicting actor policy declarations: {string.Join(", ", types)}.");
         }
 
-        if (requests.InvalidActorClassificationTypes.Count > 0)
+        if (requests.MissingActorPolicyTypes.Count > 0)
         {
-            var invalidActors = requests.InvalidActorClassificationTypes.Select(type => type.FullName ?? type.Name)
-                .Order(StringComparer.Ordinal);
-            throw new InvalidOperationException(
-                $"Each listed request must implement exactly one of IAuthenticatedRequest, ISystemRequest, or IPublicRequest. Invalid actor classification: {string.Join(", ", invalidActors)}.");
-        }
-
-        if (requests.MissingActorAuthorizationTypes.Count > 0)
-        {
-            var missingActors = requests.MissingActorAuthorizationTypes.Select(type => type.FullName ?? type.Name)
-                .Order(StringComparer.Ordinal);
-            throw new InvalidOperationException(
-                $"Actor-classified requests require a principal-stage authorizer bound to their actor family, or public requests must be allowed anonymous: {string.Join(", ", missingActors)}.");
+            var types = requests.MissingActorPolicyTypes.Select(type => type.FullName).Order(StringComparer.Ordinal);
+            throw new InvalidOperationException($"Request types require a composed actor policy: {string.Join(", ", types)}.");
         }
 
         if (requests.UnprotectedRequestTypes.Count > 0)

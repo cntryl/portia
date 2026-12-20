@@ -23,20 +23,19 @@ explicit. Application authorization must not be inferred from transport authenti
 
 ## Classify the actor
 
-Every request must declare exactly one actor marker when `RequireRequestActors()` or
-`RequireAuthorization()` is enabled:
+Select one policy with `AddRequestActorPolicy<TRequest>` for each handler in an application that
+uses `RequireRequestActors()`.
 
-| Marker | Use for |
+| Policy | Use for |
 | --- | --- |
-| `IAuthenticatedRequest` | An attributable principal with exactly one unambiguous authenticated identity. |
-| `ISystemRequest` | An attributable Portia system principal for internal or scheduled operations. |
-| `IPublicRequest` | Intentional anonymous or signed-in public access. Apply permission, signed-link, or resource checks separately. |
+| `Authenticated` | An attributable principal with exactly one unambiguous authenticated identity. |
+| `System` | An attributable Portia system principal for internal or scheduled operations. |
+| `Public` | Intentional anonymous or signed-in public access. Apply scoped rules separately. |
 
-Do not infer actor identity from the request payload. System actors need a stable attributable
-identity. Public does not mean unguarded; it means the actor marker permits public entry subject
-to applicable authorizers and transport policy.
+Use a validated principal from ingress. The request payload supplies the target and other business
+inputs. Transport exposure and application authorizers stay independent of the actor's identity.
 
-`RequireRequestActors()` reports actor classification. `RequireAuthorization()` fail-closes
+`RequireRequestActors()` validates composed actor policies. `RequireAuthorization()` fail-closes
 dispatch and requires each request to have an authorizer, permission, or narrow anonymous
 allowance. Do not add an unconditional allowance merely to satisfy startup validation.
 
@@ -60,7 +59,7 @@ in concrete authorizers.
 
 ```csharp
 public sealed record CancelShipment(Uuid ShipmentId, Uuid CancellationId)
-    : IRequest, IIdentifiedRequest, IAuthenticatedRequest;
+    : IRequest, IIdentifiedRequest;
 
 public sealed class CancelShipmentAuthorizer(IShipmentGrant grants)
     : IRequestAuthorizer<CancelShipment>

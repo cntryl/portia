@@ -69,28 +69,17 @@ public static class PortiaRequestCatalogExtensions
         var handler = registry.FindHandler(type);
         var authorizers = registry.Policies(type).Authorizers;
         var composed = registry.ActorPolicy(type);
-        var authenticated = typeof(IAuthenticatedRequest).IsAssignableFrom(type);
-        var system = typeof(ISystemRequest).IsAssignableFrom(type);
-        var isPublic = typeof(IPublicRequest).IsAssignableFrom(type);
-        var actor = composed?.ToString().ToLowerInvariant() ?? ((authenticated, system, isPublic) switch
-        {
-            (true, false, false) => "authenticated",
-            (false, true, false) => "system",
-            (false, false, true) => "public",
-            (false, false, false) => "unspecified",
-            _ => "ambiguous"
-        });
+        var actor = registry.ConflictingActorPolicyTypes.Contains(type)
+            ? "ambiguous"
+            : composed?.ToString().ToLowerInvariant() ?? "unspecified";
 
         var description = new JsonObject
         {
             ["actor"] = actor,
-            ["standardActorPolicy"] = composed.HasValue || authorizers.Any(item => item.AuthorizerType == typeof(AuthenticatedRequestActorAuthorizer)
-                || item.AuthorizerType == typeof(SystemRequestActorAuthorizer)),
+            ["standardActorPolicy"] = composed.HasValue,
             ["permission"] = handler?.StaticPermission,
             ["dynamicPermission"] = handler is { StaticPermission: null, Permission: not null },
-            ["hasAuthorizer"] = authorizers.Any(item => item is not PermissionAuthorizerRegistration
-                && item.AuthorizerType != typeof(AuthenticatedRequestActorAuthorizer)
-                && item.AuthorizerType != typeof(SystemRequestActorAuthorizer))
+            ["hasAuthorizer"] = authorizers.Any(item => item is not PermissionAuthorizerRegistration)
         };
 
         var permissions = new JsonArray();

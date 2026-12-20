@@ -128,21 +128,12 @@ public sealed partial class PortiaBuilder
         return this;
     }
 
-    /// <summary>Requires authenticated actor attribution for authenticated and system request families.</summary>
+    /// <summary>Requires an explicit actor policy for each registered request.</summary>
     /// <returns>This builder, for chaining.</returns>
     public PortiaBuilder RequireRequestActors()
     {
-        if (!_requestActorAuthorization)
-        {
-            _requestActorAuthorization = true;
-            _ = AddGeneratedAuthorizer(new RequestAuthorizerRegistration<IAuthenticatedRequest,
-                AuthenticatedRequestActorAuthorizer>(AuthorizationStage.Principal));
-            _ = AddGeneratedAuthorizer(new RequestAuthorizerRegistration<ISystemRequest,
-                SystemRequestActorAuthorizer>(AuthorizationStage.Principal));
-        }
-
-        _ = RequireAuthorization(options => options.AllowAnonymous<IPublicRequest>());
-        return this;
+        _requestActorAuthorization = true;
+        return RequireAuthorization();
     }
 
     /// <summary>Sets the actor evidence required by a request contract or family.</summary>

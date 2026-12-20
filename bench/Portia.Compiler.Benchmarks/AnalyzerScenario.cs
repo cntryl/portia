@@ -50,7 +50,7 @@ sealed partial class BenchmarkCase
                     continue;
 
                 var options = new CompilationWithAnalyzersOptions(
-                    new AnalyzerOptions([], new FixtureOptions(role, requireRequestActor: true)), null,
+                    new AnalyzerOptions([], new FixtureOptions(role)), null,
                     concurrentAnalysis: true, logAnalyzerExecutionTime: false, reportSuppressedDiagnostics: true);
                 results.AddRange(await compilation.WithAnalyzers([.. analyzers], options)
                     .GetAnalyzerDiagnosticsAsync(ct).ConfigureAwait(false));
@@ -68,7 +68,6 @@ sealed partial class BenchmarkCase
                 [nameof(ApplicationContractAnalyzer)] = "PORTIA209",
                 [nameof(ComponentPracticeAnalyzer)] = "PORTIA102",
                 [nameof(AggregateOnHandlerAnalyzer)] = "PORTIA108",
-                [nameof(RequestActorAnalyzer)] = "PORTIA033",
                 [nameof(ReadOnlyRequestAnalyzer)] = "PORTIA034"
             };
 
@@ -175,7 +174,12 @@ sealed partial class BenchmarkCase
             Add(core, "Core", "Features/Work/Commands/Execute.cs", """
                 using Cntryl.Portia;
                 namespace Bench.Core.Features.Work.Commands;
-                public sealed record Execute : IRequest, ISystemRequest;
+                public sealed record Execute : IRequest;
+                public static class ExecutePolicies
+                {
+                    public static void Add(PortiaBuilder builder) =>
+                        builder.AddRequestActorPolicy<Execute>(RequestActorPolicy.System);
+                }
                 """);
             Add(core, "Core", "Features/Shared/Serialization/Scenario.cs", """
                 using System.Text.Json;

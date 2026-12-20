@@ -184,8 +184,7 @@ public sealed class RequestRegistry
                 if (selected.Length == 0)
                     continue;
 
-                if (selected is not [var policy] || ActorClassificationCount(type) > 1 ||
-                    LegacyActorPolicy(type) is { } legacy && policy != legacy)
+                if (selected is not [var policy])
                 {
                     _ = conflictingActorPolicies.Add(type);
                     continue;
@@ -208,32 +207,11 @@ public sealed class RequestRegistry
                 .Select(registration => registration.RequestType)
                 .ToFrozenSet();
 
-        InvalidActorClassificationTypes = authorization is not null || requestActorAuthorizationRequired
-            ? _handlers.Keys.Where(type =>
-            {
-                var count = ActorClassificationCount(type);
-                return count > 1 || (requestActorAuthorizationRequired && count == 0 && !_actorPolicies.ContainsKey(type));
-            }).ToFrozenSet()
+        MissingActorPolicyTypes = requestActorAuthorizationRequired
+            ? _handlers.Keys.Where(type => !_actorPolicies.ContainsKey(type) && !ConflictingActorPolicyTypes.Contains(type))
+                .ToFrozenSet()
             : FrozenSet<Type>.Empty;
-        MissingActorAuthorizationTypes = authorization is null
-            ? FrozenSet<Type>.Empty
-            : _handlers.Keys.Where(type =>
-            {
-                if (_actorPolicies.ContainsKey(type) || ActorClassificationCount(type) != 1)
-                    return false;
-
-                if (typeof(IPublicRequest).IsAssignableFrom(type))
-                    return !authorization.AllowsAnonymous(type);
-
-                var family = typeof(ISystemRequest).IsAssignableFrom(type)
-                    ? typeof(ISystemRequest)
-                    : typeof(IAuthenticatedRequest);
-                return !_authorizers.Any(authorizer => authorizer.Stage == AuthorizationStage.Principal &&
-                    authorizer.ScopeType.IsInterface && family.IsAssignableFrom(authorizer.ScopeType) &&
-                    authorizer.ScopeType.IsAssignableFrom(type));
-            }).ToFrozenSet();
-        UnprotectedRequestTypes = unprotected.Concat(InvalidActorClassificationTypes)
-            .Concat(MissingActorAuthorizationTypes).Concat(ConflictingActorPolicyTypes).ToFrozenSet();
+        UnprotectedRequestTypes = unprotected.Concat(MissingActorPolicyTypes).Concat(ConflictingActorPolicyTypes).ToFrozenSet();
     }
 
     internal static InvalidOperationException ConflictingAuthorizationRole(Type type) => new(
@@ -251,25 +229,11 @@ public sealed class RequestRegistry
     internal IReadOnlySet<Type> PermissionRequestTypes { get; }
     internal IReadOnlySet<Type> ScopedPermissionRequestTypes { get; }
 
-    internal IReadOnlySet<Type> InvalidActorClassificationTypes { get; }
-
-    internal IReadOnlySet<Type> MissingActorAuthorizationTypes { get; }
-
+    internal IReadOnlySet<Type> MissingActorPolicyTypes { get; }
     internal IReadOnlySet<Type> ConflictingActorPolicyTypes { get; }
 
     internal RequestActorPolicy? ActorPolicy(Type type) =>
         _actorPolicies.TryGetValue(type, out var policy) ? policy : null;
-
-    static RequestActorPolicy? LegacyActorPolicy(Type type) =>
-        typeof(IAuthenticatedRequest).IsAssignableFrom(type) ? RequestActorPolicy.Authenticated
-        : typeof(ISystemRequest).IsAssignableFrom(type) ? RequestActorPolicy.System
-        : typeof(IPublicRequest).IsAssignableFrom(type) ? RequestActorPolicy.Public
-        : null;
-
-    static int ActorClassificationCount(Type type) =>
-        (typeof(IAuthenticatedRequest).IsAssignableFrom(type) ? 1 : 0) +
-        (typeof(ISystemRequest).IsAssignableFrom(type) ? 1 : 0) +
-        (typeof(IPublicRequest).IsAssignableFrom(type) ? 1 : 0);
 
     internal RequestHandlerRegistration Handler(Type requestType) =>
         FindHandler(requestType) ??

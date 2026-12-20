@@ -201,119 +201,56 @@ public sealed class RequireAuthorizationTests
         Assert.Empty(optional.UnprotectedRequestTypes);
     }
 
-    /// <summary>Actor-classified requests require a principal authorizer bound to their marker family.</summary>
-    [Fact]
-    public void ShouldRequirePrincipalActorFamilyCoverageGivenAuthorizationIsRequired()
-    {
-        // Arrange
-        var handlers = new RequestHandlerRegistration[]
-        {
-            new RequestRegistration<AuthenticatedActorCommand, AuthenticatedActorHandler>(),
-            new RequestRegistration<SystemActorCommand, SystemActorHandler>()
-        };
-
-        // Act
-        var registry = new RequestRegistry(handlers, [], [], [], [], new RequestAuthorizationRequirement([]));
-
-        // Assert
-        Assert.Equal(new[] { typeof(AuthenticatedActorCommand), typeof(SystemActorCommand) },
-            registry.MissingActorAuthorizationTypes.OrderBy(type => type.Name));
-    }
-
-    /// <summary>A concrete principal policy cannot replace actor-family coverage.</summary>
-    [Fact]
-    public void ShouldRequireActorFamilyPrincipalPolicyGivenConcretePrincipalPolicy()
-    {
-        // Arrange
-        var handlers = new RequestHandlerRegistration[]
-        {
-            new RequestRegistration<AuthenticatedActorCommand, AuthenticatedActorHandler>()
-        };
-        var authorizers = new RequestAuthorizerRegistration[]
-        {
-            new RequestAuthorizerRegistration<AuthenticatedActorCommand, ConcreteActorPolicy>(AuthorizationStage.Principal)
-        };
-
-        // Act
-        var registry = new RequestRegistry(handlers, authorizers, [], [], [], new RequestAuthorizationRequirement([]));
-
-        // Assert
-        Assert.Contains(typeof(AuthenticatedActorCommand), registry.MissingActorAuthorizationTypes);
-    }
-
-    /// <summary>A resource authorizer cannot bypass missing actor-family coverage in direct dispatch.</summary>
-    [Fact]
-    public async Task ShouldRefuseActorRequestBeforeHandlerGivenOnlyResourceAuthorization()
+    /// <summary>A resource or principal authorizer cannot stand in for a required actor policy.</summary>
+    [Theory]
+    [InlineData(AuthorizationStage.Principal)]
+    [InlineData(AuthorizationStage.ResourceAccess)]
+    public async Task ShouldRequireComposedActorPolicyGivenApplicationAuthorizer(AuthorizationStage stage)
     {
         // Arrange
         var calls = new List<string>();
-        var handler = new AuthenticatedActorHandler(calls);
+        var services = new ServiceCollection().AddSingleton(new AuthenticatedActorHandler(calls));
+        await using var provider = services.BuildServiceProvider();
         var registry = new RequestRegistry(
             [new RequestRegistration<AuthenticatedActorCommand, AuthenticatedActorHandler>()],
-            [new RequestAuthorizerRegistration<IAuthenticatedRequest, AuthenticatedFamilyPolicy>(
-                AuthorizationStage.ResourceAccess)],
-            [], [], [], new RequestAuthorizationRequirement([]));
-        var services = new ServiceCollection().AddSingleton(handler).BuildServiceProvider();
-        var bus = new RequestBus(services, registry);
+            [new RequestAuthorizerRegistration<AuthenticatedActorCommand, ConcreteActorPolicy>(stage)],
+            [], [], [], new RequestAuthorizationRequirement([]), requestActorAuthorizationRequired: true);
+        var bus = new RequestBus(provider, registry);
 
         // Act
-        var thrown = await Record.ExceptionAsync(() => bus.DispatchAsync(new AuthenticatedActorCommand(),
-            bus.CreateContext(RequestActor.CreateSystem("test")), TestContext.Current.CancellationToken).AsTask());
+        var error = await Record.ExceptionAsync(async () => await bus.SendAsync(
+            new AuthenticatedActorCommand(), RequestActor.System, TestContext.Current.CancellationToken));
 
         // Assert
-        Assert.IsType<InvalidOperationException>(thrown);
+        Assert.Contains(typeof(AuthenticatedActorCommand), registry.MissingActorPolicyTypes);
+        Assert.Contains("requires a composed actor policy", Assert.IsType<InvalidOperationException>(error).Message,
+            StringComparison.Ordinal);
         Assert.Empty(calls);
     }
 
-    /// <summary>Actor-family principal policies satisfy standard actor coverage.</summary>
+    /// <summary>Two overlapping declarations must agree on the actor allowed to dispatch.</summary>
     [Fact]
-    public void ShouldAcceptActorFamilyPrincipalPoliciesGivenAuthorizationIsRequired()
+    public void ShouldRejectConflictingPoliciesGivenOverlappingScopes()
     {
         // Arrange
         var handlers = new RequestHandlerRegistration[]
         {
-            new RequestRegistration<AuthenticatedActorCommand, AuthenticatedActorHandler>(),
             new RequestRegistration<SystemActorCommand, SystemActorHandler>(),
-            new RequestRegistration<PublicActorCommand, PublicActorHandler, string>()
+            new RequestRegistration<UnclassifiedActorCommand, UnclassifiedActorHandler>()
         };
-        var authorizers = new RequestAuthorizerRegistration[]
+        var policies = new Dictionary<Type, RequestActorPolicy>
         {
-            new RequestAuthorizerRegistration<IAuthenticatedRequest, AuthenticatedFamilyPolicy>(AuthorizationStage.Principal),
-            new RequestAuthorizerRegistration<ISystemRequest, SystemFamilyPolicy>(AuthorizationStage.Principal)
-        };
-
-        // Act
-        var registry = new RequestRegistry(handlers, authorizers, [], [], [],
-            new RequestAuthorizationRequirement([typeof(global::Cntryl.Portia.IPublicRequest)]));
-
-        // Assert
-        Assert.Empty(registry.MissingActorAuthorizationTypes);
-    }
-
-    /// <summary>Opt-in actor authorization rejects unclassified and multiply classified application requests.</summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ShouldRejectInvalidActorClassificationGivenActorAuthorizationIsEnabled(bool requireActors)
-    {
-        // Arrange
-        var handlers = new RequestHandlerRegistration[]
-        {
-            new RequestRegistration<AuthenticatedActorCommand, AuthenticatedActorHandler>(),
-            new RequestRegistration<UnclassifiedActorCommand, UnclassifiedActorHandler>(),
-            new RequestRegistration<ConflictingActorCommand, ConflictingActorHandler>()
+            [typeof(ISystemActorFamily)] = RequestActorPolicy.System,
+            [typeof(SystemActorCommand)] = RequestActorPolicy.Public
         };
 
         // Act
         var registry = new RequestRegistry(handlers, [], [], [], [], new RequestAuthorizationRequirement([]),
-            requestActorAuthorizationRequired: requireActors);
+            requestActorAuthorizationRequired: true, actorPolicies: policies);
 
         // Assert
-        Type[] expected = requireActors
-            ? [typeof(ConflictingActorCommand), typeof(UnclassifiedActorCommand)]
-            : [typeof(ConflictingActorCommand)];
-        Assert.Equal(expected,
-            registry.InvalidActorClassificationTypes.OrderBy(type => type.Name));
+        Assert.Equal([typeof(SystemActorCommand)], registry.ConflictingActorPolicyTypes);
+        Assert.Equal([typeof(UnclassifiedActorCommand)], registry.MissingActorPolicyTypes);
     }
 
     /// <summary>RequireAuthorization chains on the same builder.</summary>
@@ -355,15 +292,16 @@ public sealed class RequireAuthorizationTests
         Assert.True(issued.IsSuccess);
     }
 
-    /// <summary>An old system marker and an explicit public policy cannot silently widen access.</summary>
+    /// <summary>A request-specific policy cannot widen the composed system-family policy.</summary>
     [Fact]
-    public async Task ShouldFailClosedGivenConflictingActorDeclarations()
+    public async Task ShouldFailClosedGivenConflictingFamilyPolicy()
     {
         // Arrange
         var services = new ServiceCollection();
         _ = services.AddSingleton<RequestHandlerRegistration>(
             new RequestRegistration<SystemActorCommand, SystemActorHandler>());
-        _ = services.AddPortia().AddRequestActorPolicy<SystemActorCommand>(RequestActorPolicy.Public);
+        _ = services.AddPortia().AddRequestActorPolicy<ISystemActorFamily>(RequestActorPolicy.System)
+            .AddRequestActorPolicy<SystemActorCommand>(RequestActorPolicy.Public);
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
         var bus = scope.ServiceProvider.GetRequiredService<IRequestBus>();
@@ -394,7 +332,10 @@ public sealed class RequireAuthorizationTests
         _ = services.AddSingleton<PublicActorHandler>();
 
         // Act
-        var returned = builder.RequireRequestActors().RequireRequestActors();
+        var returned = builder.RequireRequestActors().RequireRequestActors()
+            .AddRequestActorPolicy<AuthenticatedActorCommand>(RequestActorPolicy.Authenticated)
+            .AddRequestActorPolicy<SystemActorCommand>(RequestActorPolicy.System)
+            .AddRequestActorPolicy<PublicActorCommand>(RequestActorPolicy.Public);
         using var provider = services.BuildServiceProvider();
         var registry = provider.GetRequiredService<RequestRegistry>();
         using var scope = provider.CreateScope();
@@ -405,7 +346,7 @@ public sealed class RequireAuthorizationTests
         // Assert
         Assert.Same(builder, returned);
         Assert.True(registry.RequiresAuthorization);
-        Assert.Empty(registry.InvalidActorClassificationTypes);
+        Assert.Empty(registry.MissingActorPolicyTypes);
         Assert.Empty(registry.UnprotectedRequestTypes);
         Assert.Equal("public", publicResult.Value);
     }
@@ -421,11 +362,12 @@ public sealed class RequireAuthorizationTests
         _ = services.AddSingleton<RequestHandlerRegistration>(
             new RequestRegistration<PublicActorCommand, PublicActorHandler, string>());
         _ = services.AddSingleton<RequestAuthorizerRegistration>(
-            new RequestAuthorizerRegistration<global::Cntryl.Portia.IPublicRequest, DenyPublicActorPolicy>(
+            new RequestAuthorizerRegistration<PublicActorCommand, DenyPublicActorPolicy>(
                 AuthorizationStage.ResourceAccess));
         _ = services.AddSingleton<PublicActorHandler>();
         _ = services.AddSingleton<DenyPublicActorPolicy>();
-        _ = services.AddPortia().RequireRequestActors();
+        _ = services.AddPortia().RequireRequestActors()
+            .AddRequestActorPolicy<PublicActorCommand>(RequestActorPolicy.Public);
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
         var bus = scope.ServiceProvider.GetRequiredService<IRequestBus>();
@@ -511,7 +453,9 @@ public sealed class RequireAuthorizationTests
             new RequestRegistration<SystemActorCommand, SystemActorHandler>());
         _ = services.AddSingleton<AuthenticatedActorHandler>();
         _ = services.AddSingleton<SystemActorHandler>();
-        _ = services.AddPortia().RequireRequestActors();
+        _ = services.AddPortia().RequireRequestActors()
+            .AddRequestActorPolicy<AuthenticatedActorCommand>(RequestActorPolicy.Authenticated)
+            .AddRequestActorPolicy<SystemActorCommand>(RequestActorPolicy.System);
         return services;
     }
 
@@ -804,15 +748,15 @@ public sealed class RequireAuthorizationTests
 
     internal interface IPublicRequest : IRequestBase;
 
-    internal sealed record AuthenticatedActorCommand : IRequest, IAuthenticatedRequest;
+    internal sealed record AuthenticatedActorCommand : IRequest;
 
-    internal sealed record SystemActorCommand : IRequest, ISystemRequest;
+    internal interface ISystemActorFamily : IRequest;
 
-    internal sealed record PublicActorCommand : IRequest<string>, global::Cntryl.Portia.IPublicRequest;
+    internal sealed record SystemActorCommand : ISystemActorFamily;
+
+    internal sealed record PublicActorCommand : IRequest<string>;
 
     internal sealed record UnclassifiedActorCommand : IRequest;
-
-    internal sealed record ConflictingActorCommand : IRequest, IAuthenticatedRequest, global::Cntryl.Portia.IPublicRequest;
 
     internal sealed class AuthenticatedActorHandler(List<string>? calls = null) : IRequestHandler<AuthenticatedActorCommand>
     {
@@ -846,10 +790,10 @@ public sealed class RequireAuthorizationTests
     }
 
     internal sealed class DenyPublicActorPolicy(List<string> calls)
-        : IRequestAuthorizer<global::Cntryl.Portia.IPublicRequest>
+        : IRequestAuthorizer<PublicActorCommand>
     {
         public ValueTask<Result> AuthorizeAsync(
-            IRequestContext<global::Cntryl.Portia.IPublicRequest> context,
+            IRequestContext<PublicActorCommand> context,
             CancellationToken ct
         )
         {
@@ -861,21 +805,6 @@ public sealed class RequireAuthorizationTests
     internal sealed class UnclassifiedActorHandler : IRequestHandler<UnclassifiedActorCommand>
     {
         public ValueTask<Result> HandleAsync(IRequestContext<UnclassifiedActorCommand> context, CancellationToken ct) => ValueTask.FromResult(Result.Success);
-    }
-
-    internal sealed class ConflictingActorHandler : IRequestHandler<ConflictingActorCommand>
-    {
-        public ValueTask<Result> HandleAsync(IRequestContext<ConflictingActorCommand> context, CancellationToken ct) => ValueTask.FromResult(Result.Success);
-    }
-
-    internal sealed class AuthenticatedFamilyPolicy : IRequestAuthorizer<IAuthenticatedRequest>
-    {
-        public ValueTask<Result> AuthorizeAsync(IRequestContext<IAuthenticatedRequest> context, CancellationToken ct) => ValueTask.FromResult(Result.Success);
-    }
-
-    internal sealed class SystemFamilyPolicy : IRequestAuthorizer<ISystemRequest>
-    {
-        public ValueTask<Result> AuthorizeAsync(IRequestContext<ISystemRequest> context, CancellationToken ct) => ValueTask.FromResult(Result.Success);
     }
 
     internal sealed class ConcreteActorPolicy : IRequestAuthorizer<AuthenticatedActorCommand>

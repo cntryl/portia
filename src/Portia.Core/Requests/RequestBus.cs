@@ -728,27 +728,8 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
         if (registry.ConflictingActorPolicyTypes.Contains(requestType))
             throw new InvalidOperationException($"Request type '{requestType.FullName}' has conflicting actor policy declarations.");
 
-        if (registry.InvalidActorClassificationTypes.Contains(requestType))
-        {
-            throw new InvalidOperationException(
-                $"Request type '{requestType.FullName}' must implement exactly one actor marker: IAuthenticatedRequest, ISystemRequest, or IPublicRequest.");
-        }
-
-        if (registry.MissingActorAuthorizationTypes.Contains(requestType))
-        {
-            if (typeof(IPublicRequest).IsAssignableFrom(requestType))
-            {
-                throw new InvalidOperationException(
-                    $"Public request type '{requestType.FullName}' requires AllowAnonymous<IPublicRequest>() or a narrower public request family allowance.");
-            }
-
-            var family = typeof(ISystemRequest).IsAssignableFrom(requestType)
-                ? nameof(ISystemRequest)
-                : nameof(IAuthenticatedRequest);
-            throw new InvalidOperationException(
-                $"Request type '{requestType.FullName}' requires a Principal-stage authorizer bound to {family} or a narrower actor-family interface.");
-        }
-
+        if (registry.MissingActorPolicyTypes.Contains(requestType))
+            throw new InvalidOperationException($"Request type '{requestType.FullName}' requires a composed actor policy.");
 
         throw new InvalidOperationException(
             $"Request type '{requestType.FullName}' has no applicable request authorizer or [RequiresPermission], and RequireAuthorization() is enabled. Register an authorizer, declare a permission, or call RequireAuthorization(options => options.AllowAnonymous<{requestType.Name}>()).");

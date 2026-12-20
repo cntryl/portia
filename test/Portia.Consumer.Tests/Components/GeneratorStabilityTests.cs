@@ -106,7 +106,7 @@ public sealed class GeneratorStabilityTests
     {
         // Arrange
         const int expectedGenerators = 8;
-        const int expectedAnalyzers = 11;
+        const int expectedAnalyzers = 10;
 
         // Act
         var generators = AllGenerators();
