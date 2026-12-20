@@ -57,8 +57,10 @@ public sealed class DomainEventSchemaResolverTests
     /// <summary>
     ///     Verifies a version with neither a catalog registration nor an upcaster fails loudly.
     /// </summary>
-    [Fact]
-    public void ShouldThrowGivenNoRegistrationOrUpcasterForVersion()
+    [Theory]
+    [InlineData("WidgetNamed", 1)]
+    [InlineData("UnknownEvent", 3)]
+    public void ShouldThrowGivenNoRegistrationOrUpcasterForVersion(string name, int version)
     {
         // Arrange
         var resolver = new DomainEventSchemaResolver(
@@ -66,7 +68,7 @@ public sealed class DomainEventSchemaResolverTests
             new Dictionary<(string, int), IJsonDomainEventUpcaster>());
 
         // Act
-        var exception = Record.Exception(() => resolver.Resolve("WidgetNamed", 1, []));
+        var exception = Record.Exception(() => resolver.Resolve(name, version, []));
 
         // Assert
         _ = Assert.IsType<InvalidOperationException>(exception);

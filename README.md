@@ -29,7 +29,7 @@ Keep Portia packages on the same version.
 
 | Task | Guide |
 | --- | --- |
-| Model a decision, choose its owner, or coordinate multiple owners | [Aggregate modeling](docs/aggregates.md#model-the-decision) · [Validation authority](docs/validation-authority.md) |
+| Model decisions, coordinate owners, and evolve events | [Aggregate modeling](docs/aggregates.md#model-the-decision) · [Validation authority](docs/validation-authority.md) · [Event evolution](docs/event-evolution.md) |
 | Compose application features, hosts, and adapters | [Application setup](docs/application-setup.md) · [Project structure](docs/project-structure.md) |
 | Define and authorize requests | [Contracts](docs/contract-attributes.md) · [Request pipeline](docs/request-pipeline.md) · [Request identities](docs/request-identities.md) |
 | Expose requests over HTTP, MCP, or Fitz | [HTTP](docs/http.md) · [MCP](docs/mcp.md) · [Fitz](docs/fitz.md) |

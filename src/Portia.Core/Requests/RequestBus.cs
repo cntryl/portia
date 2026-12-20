@@ -722,6 +722,8 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
 
     internal static RequestError? DependencyUnavailableError(Exception exception) => exception switch
     {
+        NewerEventSchemaVersionException =>
+            RequestError.Unavailable("This host cannot read the event schema required for this request."),
         DbException { IsTransient: true } when !FatalFailure.Contains(exception) =>
             RequestError.Unavailable("A database dependency is temporarily unavailable."),
         _ => null

@@ -32,10 +32,17 @@ sealed class DomainEventSchemaResolver(
     /// <returns>The resolved CLR type, and the payload upcast forward to match it.</returns>
     public (Type Type, JsonObject Payload) Resolve(string name, int version, JsonObject payload)
     {
+        var storedVersion = version;
+
         while (!_catalog.TryResolve(name, version, out _))
         {
             if (!_upcasters.TryGetValue((name, version), out var upcaster))
             {
+                var latest = _catalog.LatestRegisteredVersion(name);
+
+                if (latest > 0 && storedVersion > latest)
+                    throw new NewerEventSchemaVersionException(name, storedVersion, latest);
+
                 throw new InvalidOperationException(
                     $"No registered type or upcaster can bring event '{name}' schema version {version} forward.");
             }
