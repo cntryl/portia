@@ -46,9 +46,8 @@ public sealed class SharedDeploymentTests
                 await publisher.EnqueueAsync(new DepositAccount(secondId, 4),
                     new RequestRouteValues(Resource: secondId.ToString()), null, TestContext.Current.CancellationToken);
                 await effects.WaitForAsync("business", aggregateId: secondId);
-                var response = await api.Services.GetRequiredService<IRemoteRequestSender>().SendAsync(
-                    new DepositAccount(id, 5), new RequestRouteValues(Resource: id.ToString()), null, TestContext.Current.CancellationToken);
-                Assert.True(response.IsSuccess);
+                var response = await api.Services.GetRequiredService<IRemoteRequestSender>().SendAsync(new DepositAccount(id, 5), new RemoteRequestOptions { RouteValues = new RequestRouteValues(Resource: id.ToString()) }, TestContext.Current.CancellationToken);
+                Assert.True(Assert.IsType<RemoteRequestOutcome.Completed>(response).Result.IsSuccess);
                 await using var scope = api.Services.CreateAsyncScope();
                 var repository = scope.ServiceProvider.Aggregates();
                 Assert.Equal(8, (await repository.HydrateAsync(new Account(id), TestContext.Current.CancellationToken)).Balance);

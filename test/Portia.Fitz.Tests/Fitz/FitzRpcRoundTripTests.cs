@@ -35,33 +35,12 @@ public sealed class FitzRpcRoundTripTests
         var sender = new FitzRemoteRequestSender(rpc, serializer, serializer);
 
         // Act
-        var result = await sender.SendAsync<RpcGetValue, int>(new RpcGetValue(), new RequestRouteValues(), null, TestContext.Current.CancellationToken);
+        var resultOutcome = await sender.SendForResultAsync<RpcGetValue, int>(new RpcGetValue(), ct: TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.True(result.IsSuccess);
-        Assert.Equal(7, result.Value);
-    }
-
-    /// <summary>A final Fitz response is carried as a completed result in the outcome-aware API.</summary>
-    [Fact]
-    public async Task ShouldReportCompletedOutcomeGivenFinalRpcResponse()
-    {
-        // Arrange
-        var rpc = new InMemoryRpcClient();
-        var serializer = TestJson.Serializer(typeof(RpcGetValue));
-        using var busHost = TestRequestBus.Create();
-        var server = new FitzRpcRequestServer(rpc, busHost.ScopeFactory);
-        await using var registration = await server.RegisterAsync<RpcGetValue, int>(TestContext.Current.CancellationToken);
-        var sender = new FitzRemoteRequestSender(rpc, serializer, serializer);
-
-        // Act
-        var outcome = await sender.SendWithOutcomeAsync<RpcGetValue, int>(
-            new RpcGetValue(), new RequestRouteValues(), null, TestContext.Current.CancellationToken);
-
-        // Assert
-        var completed = Assert.IsType<RemoteRequestOutcome<int>.Completed>(outcome);
-        Assert.True(completed.Result.IsSuccess);
-        Assert.Equal(7, completed.Result.Value);
+        var completed = Assert.IsType<RemoteRequestOutcome<int>.Completed>(resultOutcome).Result;
+        Assert.True(completed.IsSuccess);
+        Assert.Equal(7, completed.Value);
     }
 
     /// <summary>Pre-cancelled sends stay undispatched and remain visible in send telemetry.</summary>
@@ -91,12 +70,10 @@ public sealed class FitzRpcRoundTripTests
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
 
-        var outcome = await sender.SendWithOutcomeAsync<RpcGetValue, int>(
-            new RpcGetValue(), new RequestRouteValues(), null, cancellation.Token);
+        var outcome = await sender.SendForResultAsync<RpcGetValue, int>(new RpcGetValue(), ct: cancellation.Token);
 
         // Act
-        var noResultOutcome = await noResultSender.SendWithOutcomeAsync(
-            new RpcChangeValue(1), new RequestRouteValues(), null, cancellation.Token);
+        var noResultOutcome = await noResultSender.SendAsync(new RpcChangeValue(1), ct: cancellation.Token);
 
         // Assert
         _ = Assert.IsType<RemoteRequestOutcome<int>.NotDispatched>(outcome);
@@ -121,8 +98,7 @@ public sealed class FitzRpcRoundTripTests
         }, ct: TestContext.Current.CancellationToken);
         var sender = new FitzRemoteRequestSender(rpc, serializer, serializer);
         using var cancellation = new CancellationTokenSource();
-        var sending = sender.SendWithOutcomeAsync<RpcGetValue, int>(
-            new RpcGetValue(), new RequestRouteValues(), null, cancellation.Token).AsTask();
+        var sending = sender.SendForResultAsync<RpcGetValue, int>(new RpcGetValue(), ct: cancellation.Token).AsTask();
 
         await started.Task.WaitAsync(HangGuard, TestContext.Current.CancellationToken);
         cancellation.Cancel();
@@ -146,8 +122,7 @@ public sealed class FitzRpcRoundTripTests
         var sender = new FitzRemoteRequestSender(rpc, serializer, serializer);
 
         // Act
-        var outcome = await sender.SendWithOutcomeAsync<RpcGetValue, int>(
-            new RpcGetValue(), new RequestRouteValues(), null, TestContext.Current.CancellationToken);
+        var outcome = await sender.SendForResultAsync<RpcGetValue, int>(new RpcGetValue(), ct: TestContext.Current.CancellationToken);
 
         // Assert
         _ = Assert.IsType<RemoteRequestOutcome<int>.OutcomeUnknown>(outcome);
@@ -170,8 +145,29 @@ public sealed class FitzRpcRoundTripTests
         var sender = new FitzRemoteRequestSender(rpc, serializer, serializer);
 
         // Act
-        var outcome = await sender.SendWithOutcomeAsync<RpcGetValue, int>(
-            new RpcGetValue(), new RequestRouteValues(), null, TestContext.Current.CancellationToken);
+        var outcome = await sender.SendForResultAsync<RpcGetValue, int>(new RpcGetValue(), ct: TestContext.Current.CancellationToken);
+
+        // Assert
+        _ = Assert.IsType<RemoteRequestOutcome<int>.OutcomeUnknown>(outcome);
+        Assert.True(dispatched.Task.IsCompletedSuccessfully);
+    }
+
+    /// <summary>Losing an assigned worker leaves its business outcome unknown.</summary>
+    [Fact]
+    public async Task ShouldReportUnknownOutcomeGivenAssignedWorkerDisappears()
+    {
+        // Arrange
+        var serializer = TestJson.Serializer(typeof(RpcGetValue));
+        var brokerError = new RpcException("The assigned worker left.", "RPC_WORKER_NOT_FOUND",
+            null, FitzErrorCodes.RpcWorkerNotFound);
+        var dispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rpc = new ScriptedRpcClient(new RpcCall(ThrowAfterDispatch(dispatched, brokerError),
+            Task.FromResult(RpcCancellationOutcome.NotRequested)));
+        var sender = new FitzRemoteRequestSender(rpc, serializer, serializer);
+
+        // Act
+        var outcome = await sender.SendForResultAsync<RpcGetValue, int>(new RpcGetValue(),
+            ct: TestContext.Current.CancellationToken);
 
         // Assert
         _ = Assert.IsType<RemoteRequestOutcome<int>.OutcomeUnknown>(outcome);
@@ -194,7 +190,7 @@ public sealed class FitzRpcRoundTripTests
 
         // Assert
         var exception = await Assert.ThrowsAsync<OperationCanceledException>(() =>
-            sender.SendWithOutcomeAsync<RpcGetValue, int>(new RpcGetValue(), new RequestRouteValues(), null, TestContext.Current.CancellationToken).AsTask());
+            sender.SendForResultAsync<RpcGetValue, int>(new RpcGetValue(), ct: TestContext.Current.CancellationToken).AsTask());
 
         Assert.Equal("Transport canceled.", exception.Message);
     }
@@ -211,8 +207,7 @@ public sealed class FitzRpcRoundTripTests
             Task.FromResult(RpcCancellationOutcome.Forwarded)));
         var sender = new FitzRemoteRequestSender(rpc, serializer, serializer);
         using var cancellation = new CancellationTokenSource();
-        var sending = sender.SendWithOutcomeAsync<RpcGetValue, int>(
-            new RpcGetValue(), new RequestRouteValues(), null, cancellation.Token).AsTask();
+        var sending = sender.SendForResultAsync<RpcGetValue, int>(new RpcGetValue(), ct: cancellation.Token).AsTask();
 
         await responseReceived.Task.WaitAsync(HangGuard, TestContext.Current.CancellationToken);
         cancellation.Cancel();
@@ -240,10 +235,11 @@ public sealed class FitzRpcRoundTripTests
         var sender = new FitzRemoteRequestSender(rpc, serializer, serializer);
 
         // Act
-        var result = await sender.SendAsync(new RpcChangeValue(99), new RequestRouteValues(), null, TestContext.Current.CancellationToken);
+        var resultOutcome = await sender.SendAsync(new RpcChangeValue(99), ct: TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.True(result.IsSuccess);
+        var completed = Assert.IsType<RemoteRequestOutcome.Completed>(resultOutcome).Result;
+        Assert.True(completed.IsSuccess);
         Assert.Equal(99, handler.LastValue);
     }
 
@@ -266,12 +262,13 @@ public sealed class FitzRpcRoundTripTests
         var sender = new FitzRemoteRequestSender(rpc, serializer, serializer);
 
         // Act
-        var result = await sender.SendAsync(new RpcChangeValue(1), new RequestRouteValues(), "any-token", TestContext.Current.CancellationToken);
+        var resultOutcome = await sender.SendAsync(new RpcChangeValue(1), new RemoteRequestOptions { ActorToken = "any-token" }, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.False(result.IsSuccess);
-        Assert.Equal(RequestErrorKind.Unauthorized, result.Error.Kind);
-        Assert.Equal("Token expired.", result.Error.Message);
+        var completed = Assert.IsType<RemoteRequestOutcome.Completed>(resultOutcome).Result;
+        Assert.False(completed.IsSuccess);
+        Assert.Equal(RequestErrorKind.Unauthorized, completed.Error.Kind);
+        Assert.Equal("Token expired.", completed.Error.Message);
         Assert.Null(handler.LastValue);
     }
 
@@ -291,11 +288,12 @@ public sealed class FitzRpcRoundTripTests
         var sender = new FitzRemoteRequestSender(rpc, serializer, serializer);
 
         // Act
-        var result = await sender.SendAsync<RpcGetValue, int>(new RpcGetValue(), new RequestRouteValues(), null, TestContext.Current.CancellationToken);
+        var resultOutcome = await sender.SendForResultAsync<RpcGetValue, int>(new RpcGetValue(), ct: TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.True(result.IsSuccess);
-        Assert.Equal(7, result.Value);
+        var completed = Assert.IsType<RemoteRequestOutcome<int>.Completed>(resultOutcome).Result;
+        Assert.True(completed.IsSuccess);
+        Assert.Equal(7, completed.Value);
     }
 
 

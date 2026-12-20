@@ -51,10 +51,10 @@ public sealed class FitzRpcWorkerCleanupIntegrationTests(FitzBrokerFixture broke
                 var sender = new FitzRemoteRequestSender(callerClient.Rpc, serializer, serializer, catalog);
                 call = async () =>
                 {
-                    var outcome = await sender.SendAsync<RpcGetValue, int>(new RpcGetValue(),
-                        RequestRouteValues.None, null, deadline.Token);
-                    Assert.True(outcome.IsSuccess);
-                    return outcome.Value;
+                    var outcome = await sender.SendForResultAsync<RpcGetValue, int>(new RpcGetValue(), ct: deadline.Token);
+                    var completed = Assert.IsType<RemoteRequestOutcome<int>.Completed>(outcome);
+                    Assert.True(completed.Result.IsSuccess);
+                    return completed.Result.Value;
                 };
             }
             else

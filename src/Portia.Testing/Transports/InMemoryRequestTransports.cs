@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics.CodeAnalysis;
 using System.Security.Claims;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -64,51 +63,81 @@ public sealed class InMemoryRequestTransports(
         Capture(_notices, request, routeValues, actorToken, metadata, null, ct);
 
     /// <inheritdoc />
-    [SuppressMessage("ApiDesign", "RS0026", Justification = "The type parameters select the remote request contract.")]
-    public async ValueTask<Result> SendAsync<TRequest>(
+    public async ValueTask<RemoteRequestOutcome> SendAsync<TRequest>(
         TRequest request,
-        RequestRouteValues routeValues,
-        string? actorToken,
-        RequestMetadata metadata,
+        RemoteRequestOptions? options = null,
         CancellationToken ct = default
     ) where TRequest : IRequest, ICallable
     {
-        _ = Route(request, routeValues, "rpc");
+        if (ct.IsCancellationRequested)
+            return new RemoteRequestOutcome.NotDispatched();
+
+        _ = Route(request, options?.RouteValues ?? RequestRouteValues.None, "rpc");
+        var metadata = options?.Metadata ?? RequestMetadata.FromRequest(request);
         metadata.Validate(request);
-        ct.ThrowIfCancellationRequested();
         await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
-        var actor = await ActorAsync(services, actorToken, ct).ConfigureAwait(false);
+        var dispatched = false;
 
-        if (!actor.IsSuccess)
-            return Result.Failure(actor.Error);
+        try
+        {
+            var actor = await ActorAsync(services, options?.ActorToken, ct).ConfigureAwait(false);
 
-        var bus = services.GetRequiredService<IRequestBus>();
-        return await bus.DispatchAsync(request, bus.CreateContext(actor.Value, metadata), ct).ConfigureAwait(false);
+            if (!actor.IsSuccess)
+                return new RemoteRequestOutcome.Completed(Result.Failure(actor.Error));
+
+            if (ct.IsCancellationRequested)
+                return new RemoteRequestOutcome.NotDispatched();
+
+            var bus = services.GetRequiredService<IRequestBus>();
+            var context = bus.CreateContext(actor.Value, metadata);
+            dispatched = true;
+            var result = await bus.DispatchAsync(request, context, ct).ConfigureAwait(false);
+            return new RemoteRequestOutcome.Completed(result);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return dispatched ? new RemoteRequestOutcome.OutcomeUnknown() : new RemoteRequestOutcome.NotDispatched();
+        }
     }
 
     /// <inheritdoc />
-    [SuppressMessage("ApiDesign", "RS0026", Justification = "The type parameters select the remote request contract.")]
-    public async ValueTask<Result<TOut>> SendAsync<TRequest, TOut>(
+    public async ValueTask<RemoteRequestOutcome<TOut>> SendForResultAsync<TRequest, TOut>(
         TRequest request,
-        RequestRouteValues routeValues,
-        string? actorToken,
-        RequestMetadata metadata,
+        RemoteRequestOptions? options = null,
         CancellationToken ct = default
     ) where TRequest : IRequest<TOut>, ICallable
     {
-        _ = Route(request, routeValues, "rpc");
+        if (ct.IsCancellationRequested)
+            return new RemoteRequestOutcome<TOut>.NotDispatched();
+
+        _ = Route(request, options?.RouteValues ?? RequestRouteValues.None, "rpc");
+        var metadata = options?.Metadata ?? RequestMetadata.FromRequest(request);
         metadata.Validate(request);
-        ct.ThrowIfCancellationRequested();
         await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
-        var actor = await ActorAsync(services, actorToken, ct).ConfigureAwait(false);
+        var dispatched = false;
 
-        if (!actor.IsSuccess)
-            return Result<TOut>.Failure(actor.Error);
+        try
+        {
+            var actor = await ActorAsync(services, options?.ActorToken, ct).ConfigureAwait(false);
 
-        var bus = services.GetRequiredService<IRequestBus>();
-        return await bus.DispatchAsync(request, bus.CreateContext(actor.Value, metadata), ct).ConfigureAwait(false);
+            if (!actor.IsSuccess)
+                return new RemoteRequestOutcome<TOut>.Completed(Result<TOut>.Failure(actor.Error));
+
+            if (ct.IsCancellationRequested)
+                return new RemoteRequestOutcome<TOut>.NotDispatched();
+
+            var bus = services.GetRequiredService<IRequestBus>();
+            var context = bus.CreateContext(actor.Value, metadata);
+            dispatched = true;
+            var result = await bus.DispatchAsync(request, context, ct).ConfigureAwait(false);
+            return new RemoteRequestOutcome<TOut>.Completed(result);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return dispatched ? new RemoteRequestOutcome<TOut>.OutcomeUnknown() : new RemoteRequestOutcome<TOut>.NotDispatched();
+        }
     }
 
     /// <inheritdoc />
@@ -189,7 +218,37 @@ public sealed class InMemoryRequestTransports(
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(values);
         var template = _catalog.Get(request.GetType()).Route;
+
+        if (transport == "rpc")
+        {
+            var realm = values.Realm;
+
+            if (request is ITenantRequest tenant)
+            {
+                var tenantRealm = tenant.Tenant.Value
+                    ?? throw new InvalidOperationException("A tenant request requires a tenant to resolve its route.");
+
+                if (realm is not null && !string.Equals(realm, tenantRealm, StringComparison.Ordinal))
+                    throw new InvalidOperationException("The supplied route realm does not match the request's tenant.");
+
+                realm = tenantRealm;
+            }
+
+            return $"{transport}://{RpcSegment(template.Realm, realm)}/{RpcSegment(template.Area, values.Area)}/{RpcSegment(template.Resource, values.Resource)}/{RpcSegment(template.Operation, values.Operation)}";
+        }
+
         return $"{transport}://{Segment(template.Realm, values.Realm)}/{Segment(template.Area, values.Area)}/{Segment(template.Resource, values.Resource)}/{Segment(template.Operation, values.Operation)}";
+    }
+
+    static string RpcSegment(string declared, string? supplied)
+    {
+        if (declared != RequestRouteAttribute.Wildcard && supplied is not null &&
+            !string.Equals(declared, supplied, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("The supplied RPC route segment does not match its declaration.");
+        }
+
+        return Segment(declared, supplied);
     }
 
     static string Segment(string template, string? value) => template == RequestRouteAttribute.Wildcard

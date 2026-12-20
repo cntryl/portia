@@ -52,15 +52,16 @@ public sealed class RequestRpcConsumerTests
         // Assert
         await using (await register(server))
         {
-            Assert.Equal(11,
-                (await sender.SendAsync<FeatureOneRequest, int>(new FeatureOneRequest(10), new RequestRouteValues(),
-                    null, TestContext.Current.CancellationToken)).Value);
-            Assert.Equal(12,
-                (await sender.SendAsync<FeatureTwoRequest, int>(new FeatureTwoRequest(10), new RequestRouteValues(),
-                    null, TestContext.Current.CancellationToken)).Value);
+            var one = await sender.SendForResultAsync<FeatureOneRequest, int>(new FeatureOneRequest(10),
+                ct: TestContext.Current.CancellationToken);
+            var two = await sender.SendForResultAsync<FeatureTwoRequest, int>(new FeatureTwoRequest(10),
+                ct: TestContext.Current.CancellationToken);
+            Assert.Equal(11, Assert.IsType<RemoteRequestOutcome<int>.Completed>(one).Result.Value);
+            Assert.Equal(12, Assert.IsType<RemoteRequestOutcome<int>.Completed>(two).Result.Value);
         }
 
-        _ = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await sender.SendAsync<FeatureOneRequest, int>(new FeatureOneRequest(10), new RequestRouteValues(), null, TestContext.Current.CancellationToken));
+        var afterDisposal = await sender.SendForResultAsync<FeatureOneRequest, int>(new FeatureOneRequest(10),
+            ct: TestContext.Current.CancellationToken);
+        _ = Assert.IsType<RemoteRequestOutcome<int>.NotDispatched>(afterDisposal);
     }
 }

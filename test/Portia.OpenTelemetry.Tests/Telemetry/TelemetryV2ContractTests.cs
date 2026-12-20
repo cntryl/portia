@@ -154,9 +154,10 @@ public sealed class TelemetryV2ContractTests
         var sender = new FitzRemoteRequestSender(rpc, serializer, serializer);
 
         // Act
-        var result = await sender.SendAsync<RpcGetValue, int>(new RpcGetValue(), RequestRouteValues.None, null, TestContext.Current.CancellationToken);
+        var resultOutcome = await sender.SendForResultAsync<RpcGetValue, int>(new RpcGetValue(), ct: TestContext.Current.CancellationToken);
 
         // Assert
+        var result = Assert.IsType<RemoteRequestOutcome<int>.Completed>(resultOutcome).Result;
         Assert.True(result.IsSuccess);
         var requestActivities = activities.Where(activity =>
             Equals(activity.GetTagItem("portia.request.name"), "test.rpc.get-value")).ToArray();

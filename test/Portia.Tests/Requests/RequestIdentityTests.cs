@@ -20,12 +20,12 @@ public sealed class RequestIdentityTests
         var request = new IdentifiedCommand(Uuid.CreateVersion4());
 
         // Act
-        var first = await sender.SendAsync(request, new RequestRouteValues(), null, TestContext.Current.CancellationToken);
-        var retry = await sender.SendAsync(request, new RequestRouteValues(), null, TestContext.Current.CancellationToken);
+        var first = await sender.SendAsync(request, ct: TestContext.Current.CancellationToken);
+        var retry = await sender.SendAsync(request, ct: TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.True(first.IsSuccess);
-        Assert.True(retry.IsSuccess);
+        Assert.True(Assert.IsType<RemoteRequestOutcome.Completed>(first).Result.IsSuccess);
+        Assert.True(Assert.IsType<RemoteRequestOutcome.Completed>(retry).Result.IsSuccess);
         Assert.Equal(2, authorization.Calls);
         Assert.Equal(2, handler.Contexts.Count);
         Assert.All(handler.Contexts, context => Assert.Equal(request.CommandId, context.RequestId));

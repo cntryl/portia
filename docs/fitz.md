@@ -22,7 +22,7 @@ managed request workers by transport when a host supplies a different inbound co
 | KV | Use the existing projection, checkpoint, tenant snapshot, and operations contracts. An application's repository owns native query semantics. Transactional projectors commit model writes and their checkpoint together. |
 | Queues | `IRequestQueuePublisher` and `IRequestQueueConsumer` expose typed work. Fitz acceptance is best effort across crashes. Use durable intent and stable operation IDs for required work. |
 | Notices | `INoticeRequestSender`, `IRequestNotificationConsumer`, and event wakeups provide live notification. Processors read committed events to recover after a missed wakeup. |
-| RPC | `IRemoteRequestSender` distinguishes completed requests, confirmed non-dispatch, and unknown outcomes. |
+| RPC | `IRemoteRequestSender` distinguishes completed requests, confirmed non-dispatch, forwarded cancellation, and unknown outcomes. |
 | Schedules | `IRequestScheduler` ensures, schedules, and cancels definitions. Fitz persists definitions and delivers their firings live. |
 
 Fitz-specific adapters take `IFitzClientAccessor` explicitly. Use `Client.Kv`, `Client.Stream`, or
@@ -42,6 +42,26 @@ timeout. Fitz builds with the earlier 300-second default need
 can inspect accepted queue and notice publications and current schedule definitions. Its remote sender
 enters a fresh receiver scope and runs the ordinary request pipeline. Use broker integration tests
 for notification delivery, reservations, schedule firings, and unknown transport outcomes.
+
+## Send RPC requests
+
+Use `SendAsync` for requests without a value and `SendForResultAsync` for requests
+that return one. Both operations return a transport outcome. A completed outcome
+contains the handler's result, including business refusals.
+
+```csharp
+var outcome = await sender.SendForResultAsync<TRequest, TResult>(request, ct: ct);
+```
+
+Fitz resolves the route from the request contract and uses the request tenant when the
+contract has one. Supply undetermined route segments through `RemoteRequestOptions.RouteValues`.
+The same options object can carry a credential for the receiver to validate and logical
+`Metadata` for a retry or child request. Use `RequestMetadata.FromRequest(request, parent)`
+to carry a parent's causation and correlation.
+
+A confirmed non-dispatch means the handler did not run for that send. A forwarded cancellation
+signal and an unknown outcome both leave the business effect unresolved. Reconcile the effect
+before retrying a request that can commit changes.
 
 ## Events and KV durability
 

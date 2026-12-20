@@ -94,8 +94,8 @@ public sealed class ExplicitRegistrationConsumerTests
                               public sealed record ScheduleAccount(int Amount) : IRequest, ISchedulable;
                               public static class Scenario
                               {
-                                  public static ValueTask<Result> Call(IRemoteRequestSender sender)
-                                      => sender.SendAsync(new CallAccount(10), new RequestRouteValues(), null);
+                                  public static ValueTask<RemoteRequestOutcome> Call(IRemoteRequestSender sender)
+                                      => sender.SendAsync(new CallAccount(10));
                                   public static ValueTask Queue(IRequestQueuePublisher sender)
                                       => sender.EnqueueAsync(new QueueAccount(10), new RequestRouteValues(), null);
                                   public static ValueTask Notice(INoticeRequestSender sender)

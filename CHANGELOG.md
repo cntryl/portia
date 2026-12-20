@@ -95,6 +95,10 @@ alerts are as breaking to change as an API.
   classes, `RequestGroupMember` attributes, and `AddRequestGroup`.
   [Application setup](docs/application-setup.md)
 
+- Remote RPC senders use `SendAsync` for commands and `SendForResultAsync` for
+  value-returning requests. Pass optional route values, credentials, and metadata in
+  `RemoteRequestOptions`. Both entry points report the transport outcome.
+
 ## 0.24.10
 
 - Run Fitz, Cassie, and Sqrzl test and qualification workflows from `:latest` instead of

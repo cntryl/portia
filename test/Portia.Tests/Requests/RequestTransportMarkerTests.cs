@@ -11,22 +11,26 @@ namespace Cntryl.Portia;
 /// </summary>
 public sealed class RequestTransportMarkerTests
 {
-    /// <summary>A child send cannot silently become a new root operation when its parent is missing.</summary>
+    /// <summary>Both RPC call shapes require the implementation to report the transport outcome.</summary>
     [Fact]
-    public async Task ShouldRejectMissingParentGivenChildTransportSend()
+    public void ShouldRequireTransportOutcomesGivenRemoteSenderContract()
     {
         // Arrange
-        var implementation = new FakeRemoteRequestSender();
-        IRemoteRequestSender sender = implementation;
-        var request = new IdentifiedCommand(Uuid.CreateVersion4());
+        var sender = typeof(IRemoteRequestSender);
 
         // Act
-        var exception = await Record.ExceptionAsync(async () =>
-            await sender.SendAsync(request, new RequestRouteValues(), null, (IExecutionContext)null!, ct: TestContext.Current.CancellationToken));
+        var methods = sender.GetMethods();
 
         // Assert
-        _ = Assert.IsType<ArgumentNullException>(exception);
-        Assert.Null(implementation.LastMetadata);
+        Assert.Equal(2, methods.Length);
+        Assert.All(methods, method =>
+        {
+            Assert.True(method.IsAbstract);
+            Assert.Equal(3, method.GetParameters().Length);
+        });
+        Assert.Contains(methods, method => method.Name == "SendAsync" && method.ReturnType == typeof(ValueTask<RemoteRequestOutcome>));
+        Assert.Contains(methods, method => method.Name == "SendForResultAsync" && method.ReturnType.GetGenericArguments()[0].IsGenericType &&
+            method.ReturnType.GetGenericArguments()[0].GetGenericTypeDefinition() == typeof(RemoteRequestOutcome<>));
     }
 
     /// <summary>Default transport helpers carry the caller's typed operation identity.</summary>
@@ -43,16 +47,11 @@ public sealed class RequestTransportMarkerTests
         var query = new IdentifiedQuery(Uuid.CreateVersion4());
 
         // Act
-        _ = await ((IRemoteRequestSender)remote).SendAsync(request, route, null, TestContext.Current.CancellationToken);
+        _ = await ((IRemoteRequestSender)remote).SendAsync(request, ct: TestContext.Current.CancellationToken);
         var sendId = remote.LastMetadata!.RequestId;
-        _ = await ((IRemoteRequestSender)remote).SendWithOutcomeAsync(request, route, null, TestContext.Current.CancellationToken);
-        var sendWithOutcomeId = remote.LastMetadata!.RequestId;
-        _ = await ((IRemoteRequestSender)remote).SendAsync<IdentifiedQuery, Uuid>(query, route,
-            null, TestContext.Current.CancellationToken);
-        var queryId = remote.LastMetadata!.RequestId;
-        _ = await ((IRemoteRequestSender)remote).SendWithOutcomeAsync<IdentifiedQuery, Uuid>(query,
-            route, null, TestContext.Current.CancellationToken);
-        var queryWithOutcomeId = remote.LastMetadata!.RequestId;
+        _ = await ((IRemoteRequestSender)remote).SendForResultAsync<IdentifiedQuery, Uuid>(query,
+            ct: TestContext.Current.CancellationToken);
+        var querySendId = remote.LastMetadata!.RequestId;
         await ((IRequestQueuePublisher)queue).EnqueueAsync(request, route, null, TestContext.Current.CancellationToken);
         await ((INoticeRequestSender)notice).PublishAsync(request, route, null, TestContext.Current.CancellationToken);
         _ = await ((IRequestScheduler)scheduler).ScheduleAsync(request, new RequestScheduleSpec("* * * * *"),
@@ -60,9 +59,7 @@ public sealed class RequestTransportMarkerTests
 
         // Assert
         Assert.Equal(request.CommandId, sendId);
-        Assert.Equal(request.CommandId, sendWithOutcomeId);
-        Assert.Equal(query.CommandId, queryId);
-        Assert.Equal(query.CommandId, queryWithOutcomeId);
+        Assert.Equal(query.CommandId, querySendId);
         Assert.Equal(request.CommandId, queue.LastMetadata!.RequestId);
         Assert.Equal(request.CommandId, notice.LastMetadata!.RequestId);
         Assert.Equal(request.CommandId, scheduler.LastMetadata!.RequestId);
@@ -83,10 +80,11 @@ public sealed class RequestTransportMarkerTests
         var routeValues = new RequestRouteValues("tenant-123");
 
         // Act
-        var result = await sender.SendAsync<CreateUser, Uuid>(request, routeValues, null, TestContext.Current.CancellationToken);
+        var outcome = await sender.SendForResultAsync<CreateUser, Uuid>(request,
+            new RemoteRequestOptions { RouteValues = routeValues }, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.True(result.IsSuccess);
+        Assert.True(Assert.IsType<RemoteRequestOutcome<Uuid>.Completed>(outcome).Result.IsSuccess);
     }
 
     /// <summary>
@@ -106,7 +104,8 @@ public sealed class RequestTransportMarkerTests
         var request = new SendWelcomeEmail(Uuid.CreateVersion4());
         var routeValues = new RequestRouteValues("tenant-123");
 
-        var sendResult = await remoteSender.SendAsync(request, routeValues, null, TestContext.Current.CancellationToken);
+        var sendResult = await remoteSender.SendAsync(request, new RemoteRequestOptions { RouteValues = routeValues },
+            TestContext.Current.CancellationToken);
         await queuePublisher.EnqueueAsync(request, routeValues, null, TestContext.Current.CancellationToken);
         await noticeSender.PublishAsync(request, routeValues, null, TestContext.Current.CancellationToken);
 
@@ -115,168 +114,60 @@ public sealed class RequestTransportMarkerTests
             RequestActor.System, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.True(sendResult.IsSuccess);
+        Assert.True(Assert.IsType<RemoteRequestOutcome.Completed>(sendResult).Result.IsSuccess);
         Assert.NotNull(scheduleId);
     }
 
-    /// <summary>A legacy sender implementation reports completed results through the default outcome API.</summary>
+    /// <summary>Underlying RPC implementations receive the logical metadata the caller supplies.</summary>
     [Fact]
-    public async Task ShouldReportCompletedOutcomeGivenLegacySenderImplementation()
+    public async Task ShouldPreserveParentContextGivenExplicitChildSendOptions()
     {
         // Arrange
-        IRemoteRequestSender sender = new FakeRemoteRequestSender();
-
-        // Act
-        var outcome = await sender.SendWithOutcomeAsync<CreateUser, Uuid>(
-            new CreateUser("ada@example.com", "Ada Lovelace"), new RequestRouteValues("tenant-123"), null, TestContext.Current.CancellationToken);
-
-        // Assert
-        var completed = Assert.IsType<RemoteRequestOutcome<Uuid>.Completed>(outcome);
-        Assert.True(completed.Result.IsSuccess);
-    }
-
-    /// <summary>A legacy sender returns not-dispatched without invoking the implementation for prior cancellation.</summary>
-    [Fact]
-    public async Task ShouldReportNotDispatchedOutcomeGivenPreCancelledLegacySender()
-    {
-        // Arrange
-        var implementation = new FakeRemoteRequestSender();
-        IRemoteRequestSender sender = implementation;
-        using var cancellation = new CancellationTokenSource();
-        cancellation.Cancel();
-
-        // Act
-        var outcome = await sender.SendWithOutcomeAsync<CreateUser, Uuid>(
-            new CreateUser("ada@example.com", "Ada Lovelace"), new RequestRouteValues("tenant-123"), null,
-            cancellation.Token);
-
-        // Assert
-        _ = Assert.IsType<RemoteRequestOutcome<Uuid>.NotDispatched>(outcome);
-        Assert.Equal(0, implementation.CallCount);
-    }
-
-    /// <summary>A legacy sender reports an unknown outcome when cancellation interrupts an active send.</summary>
-    [Fact]
-    public async Task ShouldReportUnknownOutcomeGivenLegacySenderCancelledAfterDispatch()
-    {
-        // Arrange
-        var implementation = new WaitingRemoteRequestSender();
-        IRemoteRequestSender sender = implementation;
-        using var cancellation = new CancellationTokenSource();
-        var sending = sender.SendWithOutcomeAsync<CreateUser, Uuid>(
-            new CreateUser("ada@example.com", "Ada Lovelace"), new RequestRouteValues("tenant-123"), null,
-            cancellation.Token).AsTask();
-
-        await implementation.Dispatched.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        cancellation.Cancel();
-
-        // Act
-        var outcome = await sending.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-
-        // Assert
-        _ = Assert.IsType<RemoteRequestOutcome<Uuid>.OutcomeUnknown>(outcome);
-    }
-
-    /// <summary>Outcome-aware child sends inherit their parent's correlation and causation identities.</summary>
-    [Fact]
-    public async Task ShouldPreserveParentContextGivenOutcomeAwareRequests()
-    {
-        // Arrange
-        var parentMetadata = new RequestMetadata(Uuid.CreateVersion4(), Uuid.CreateVersion4(), Uuid.CreateVersion4());
+        var request = new SendWelcomeEmail(Uuid.CreateVersion4());
         var parent = new RequestContext<ClockProbe>(new ClockProbe(),
-            new RequestDispatchContext(RequestActor.System, metadata: parentMetadata));
+            new RequestDispatchContext(RequestActor.System, metadata: RequestMetadata.Create()));
+        var metadata = RequestMetadata.FromRequest(request, parent);
         var implementation = new FakeRemoteRequestSender();
         IRemoteRequestSender sender = implementation;
-        var routeValues = new RequestRouteValues("tenant-123");
 
         // Act
-        var noResultOutcome = await sender.SendWithOutcomeAsync(
-            new SendWelcomeEmail(Uuid.CreateVersion4()), routeValues, null, parent, ct: TestContext.Current.CancellationToken);
+        var outcome = await sender.SendAsync(request, new RemoteRequestOptions { Metadata = metadata },
+            TestContext.Current.CancellationToken);
 
         // Assert
-        var noResultMetadata = Assert.IsType<RequestMetadata>(implementation.LastMetadata);
-        _ = Assert.IsType<RemoteRequestOutcome.Completed>(noResultOutcome);
-        Assert.NotEqual(parent.RequestId, noResultMetadata.RequestId);
-        Assert.Equal(parent.CorrelationId, noResultMetadata.CorrelationId);
-        Assert.Equal(parent.RequestId, noResultMetadata.CausationId);
-
-        var resultOutcome = await sender.SendWithOutcomeAsync<CreateUser, Uuid>(
-            new CreateUser("ada@example.com", "Ada Lovelace"), routeValues, null, parent, ct: TestContext.Current.CancellationToken);
-        var resultMetadata = Assert.IsType<RequestMetadata>(implementation.LastMetadata);
-        _ = Assert.IsType<RemoteRequestOutcome<Uuid>.Completed>(resultOutcome);
-        Assert.NotEqual(parent.RequestId, resultMetadata.RequestId);
-        Assert.Equal(parent.CorrelationId, resultMetadata.CorrelationId);
-        Assert.Equal(parent.RequestId, resultMetadata.CausationId);
+        _ = Assert.IsType<RemoteRequestOutcome.Completed>(outcome);
+        var delivered = Assert.IsType<RequestMetadata>(implementation.LastMetadata);
+        Assert.Equal(metadata, delivered);
+        Assert.NotEqual(parent.RequestId, delivered.RequestId);
+        Assert.Equal(parent.CorrelationId, delivered.CorrelationId);
+        Assert.Equal(parent.RequestId, delivered.CausationId);
     }
 
     sealed class FakeRemoteRequestSender : IRemoteRequestSender
     {
-        public int CallCount { get; private set; }
-
         public RequestMetadata? LastMetadata { get; private set; }
 
-        public ValueTask<Result> SendAsync<TRequest>(
+        public ValueTask<RemoteRequestOutcome> SendAsync<TRequest>(
             TRequest request,
-            RequestRouteValues routeValues,
-            string? actorToken,
-            RequestMetadata metadata,
+            RemoteRequestOptions? options = null,
             CancellationToken ct = default
         )
             where TRequest : IRequest, ICallable
         {
-            LastMetadata = metadata;
-            return ValueTask.FromResult(Result.Success);
+            LastMetadata = options?.Metadata ?? RequestMetadata.FromRequest(request);
+            return ValueTask.FromResult<RemoteRequestOutcome>(new RemoteRequestOutcome.Completed(Result.Success));
         }
 
-        public ValueTask<Result<TOut>> SendAsync<TRequest, TOut>(
+        public ValueTask<RemoteRequestOutcome<TOut>> SendForResultAsync<TRequest, TOut>(
             TRequest request,
-            RequestRouteValues routeValues,
-            string? actorToken,
-            RequestMetadata metadata,
+            RemoteRequestOptions? options = null,
             CancellationToken ct = default
         )
             where TRequest : IRequest<TOut>, ICallable
         {
-            CallCount++;
-            LastMetadata = metadata;
-            return ValueTask.FromResult(Result<TOut>.Success(default!));
-        }
-    }
-
-    sealed class WaitingRemoteRequestSender : IRemoteRequestSender
-    {
-        public TaskCompletionSource Dispatched { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public ValueTask<Result> SendAsync<TRequest>(
-            TRequest request,
-            RequestRouteValues routeValues,
-            string? actorToken,
-            RequestMetadata metadata,
-            CancellationToken ct = default
-        )
-            where TRequest : IRequest, ICallable => new(WaitAsync(ct));
-
-        public ValueTask<Result<TOut>> SendAsync<TRequest, TOut>(
-            TRequest request,
-            RequestRouteValues routeValues,
-            string? actorToken,
-            RequestMetadata metadata,
-            CancellationToken ct = default
-        )
-            where TRequest : IRequest<TOut>, ICallable => new(WaitAsync<TOut>(ct));
-
-        async Task<Result> WaitAsync(CancellationToken ct)
-        {
-            Dispatched.TrySetResult();
-            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-            return Result.Success;
-        }
-
-        async Task<Result<TOut>> WaitAsync<TOut>(CancellationToken ct)
-        {
-            Dispatched.TrySetResult();
-            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-            return Result<TOut>.Success(default!);
+            LastMetadata = options?.Metadata ?? RequestMetadata.FromRequest(request);
+            return ValueTask.FromResult<RemoteRequestOutcome<TOut>>(
+                new RemoteRequestOutcome<TOut>.Completed(Result<TOut>.Success(default!)));
         }
     }
 

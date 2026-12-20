@@ -705,12 +705,10 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         var sender = new FitzRemoteRequestSender(callerClient.Rpc, serializer, serializer);
 
         // Act
-        var result = await sender.SendAsync<RpcGetValue, int>(
-            new RpcGetValue(),
-            new RequestRouteValues(),
-            null, TestContext.Current.CancellationToken);
+        var resultOutcome = await sender.SendForResultAsync<RpcGetValue, int>(new RpcGetValue(), ct: TestContext.Current.CancellationToken);
 
         // Assert
+        var result = Assert.IsType<RemoteRequestOutcome<int>.Completed>(resultOutcome).Result;
         Assert.True(result.IsSuccess);
         Assert.Equal(7, result.Value);
         // The terminal response can arrive before the server records completion telemetry.
@@ -883,33 +881,23 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         AssertCompletedDelivery(deliveries, "test.shared.universal-action", "notice");
     }
 
-    /// <summary>
-    ///     Verifies that calling a route with no registered worker fails fast and clearly, rather
-    ///     than hanging — confirming, against a real broker, that <see cref="FitzRemoteRequestSender" />
-    ///     deliberately imposing no timeout of its own (see its own remarks) is a safe choice: Fitz
-    ///     itself already fails a call to an unregistered route in milliseconds, not by hanging until
-    ///     some caller-supplied deadline.
-    /// </summary>
+    /// <summary>The broker promptly reports a call that cannot complete without a registered worker.</summary>
     [Fact]
-    public async Task ShouldFailFastGivenNoWorkerIsRegisteredForRoute()
+    public async Task ShouldReportUnknownPromptlyGivenNoRegisteredWorker()
     {
         // Arrange
         await using var client = await _broker.CreateClientAsync();
         var serializer = TestJson.Serializer(typeof(NoWorkerRegisteredPing));
         var sender = new FitzRemoteRequestSender(client.Rpc, serializer, serializer);
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-
-        // Act
         var elapsed = Stopwatch.StartNew();
 
-        // Assert
-        _ = await Assert.ThrowsAnyAsync<Exception>(() =>
-            sender.SendAsync(new NoWorkerRegisteredPing(), new RequestRouteValues(), null, cts.Token).AsTask());
+        // Act
+        var outcome = await sender.SendAsync(new NoWorkerRegisteredPing(), ct: cts.Token);
 
-        // Not just "it eventually throws before the 10s cap" — genuinely fast, proving this
-        // isn't relying on the test's own cancellation to end the call.
-        Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(2),
-            $"Took {elapsed.Elapsed} — too close to looking like a hang.");
+        // Assert
+        _ = Assert.IsType<RemoteRequestOutcome.OutcomeUnknown>(outcome);
+        Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(2), $"Broker rejection took {elapsed.Elapsed}.");
     }
 
     static ActivityListener ListenToRequests(out ConcurrentBag<Activity> activities)

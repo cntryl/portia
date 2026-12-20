@@ -90,13 +90,14 @@ public sealed class DeliveryScopeTests
         // Assert
         for (var i = 0; i < 2; i++)
         {
-            Assert.True(
-                (await sender.SendAsync(new ScopeRequest(Uuid.CreateVersion4()), new RequestRouteValues(), null, TestContext.Current.CancellationToken))
-                .IsSuccess);
+            var delivered = await sender.SendAsync(new ScopeRequest(Uuid.CreateVersion4()),
+                ct: TestContext.Current.CancellationToken);
+            Assert.True(Assert.IsType<RemoteRequestOutcome.Completed>(delivered).Result.IsSuccess);
         }
 
-        _ = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await sender.SendAsync(new ScopeRequest(Uuid.CreateVersion4(), 1), new RequestRouteValues(), null, TestContext.Current.CancellationToken));
+        var failed = await sender.SendAsync(new ScopeRequest(Uuid.CreateVersion4(), 1),
+            ct: TestContext.Current.CancellationToken);
+        _ = Assert.IsType<RemoteRequestOutcome.OutcomeUnknown>(failed);
         var effects = provider.GetRequiredService<ConsumerHost.Effects>();
         Assert.Equal(3,
             effects.Items.Where(item => item.Component == "delivery").Select(item => item.ScopeId).Distinct().Count());
