@@ -42,6 +42,7 @@ public sealed class InMemoryProjectionTableTests
         var staged = await writer.GetAsync("opening", ct);
         staged!.Balance = 3;
         await batch.CommitAsync(checkpoint, ct);
+        await batch.DisposeAsync();
         var snapshot = await table.ReadSnapshotAsync(Identity, "opening", ct);
 
         // Assert
@@ -70,6 +71,7 @@ public sealed class InMemoryProjectionTableTests
         var oneStaged = await one.GetAsync("account", ct);
         var twoStaged = await two.GetAsync("account", ct);
         await batch.CommitAsync(checkpoint, ct);
+        await batch.DisposeAsync();
         var oneSnapshot = await first.ReadSnapshotAsync(Identity, "account", ct);
         var twoSnapshot = await second.ReadSnapshotAsync(Identity, "account", ct);
 
@@ -80,6 +82,82 @@ public sealed class InMemoryProjectionTableTests
         Assert.Equal(2, twoSnapshot.Value.Model!.Balance);
         Assert.Equal(checkpoint, oneSnapshot.Value.Checkpoint);
         Assert.Equal(checkpoint, twoSnapshot.Value.Checkpoint);
+    }
+
+    /// <summary>A query on the writing store must wait until the batch is disposed.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldRejectSnapshotGivenBatchOnSameStore(bool committed)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = new InMemoryProjectionStore();
+        var table = Table(store);
+        await using var batch = await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct);
+        await batch.Writes!.Writer(table).PutAsync("opening", new MemoryTableValue { Balance = 42 }, ct);
+
+        if (committed)
+            await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("stored")), ct);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => table.ReadSnapshotAsync(Identity, "opening", ct).AsTask());
+
+        // Assert
+        var error = Assert.IsType<InvalidOperationException>(failure);
+        Assert.Contains("projection batch is open", error.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A batch on another store instance leaves this snapshot available.</summary>
+    [Fact]
+    public async Task ShouldAllowSnapshotGivenBatchOnAnotherStore()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var reader = new InMemoryProjectionStore();
+        var table = Table(reader);
+        var checkpoint = new ProjectionCheckpoint(new EventCursor("stored"));
+
+        await using (var seed = await reader.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct))
+        {
+            await seed.Writes!.Writer(table).PutAsync("opening", new MemoryTableValue { Balance = 42 }, ct);
+            await seed.CommitAsync(checkpoint, ct);
+        }
+
+        var writer = new InMemoryProjectionStore();
+        await using var batch = await writer.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct);
+
+        // Act
+        var snapshot = await table.ReadSnapshotAsync(Identity, "opening", ct);
+
+        // Assert
+        Assert.Equal(42, snapshot.Value.Model!.Balance);
+        Assert.Equal(checkpoint, snapshot.Value.Checkpoint);
+    }
+
+    /// <summary>Disposal only releases the batch that owns it.</summary>
+    [Fact]
+    public async Task ShouldKeepSnapshotClosedGivenAnotherBatchRemainsOpen()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = new InMemoryProjectionStore();
+        var table = Table(store);
+        var context = new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start);
+        await using var first = await store.BeginAsync(context, ct);
+        await using var second = await store.BeginAsync(context, ct);
+        await first.DisposeAsync();
+        await first.DisposeAsync();
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => table.ReadSnapshotAsync(Identity, "opening", ct).AsTask());
+        await second.DisposeAsync();
+        var snapshot = await table.ReadSnapshotAsync(Identity, "opening", ct);
+
+        // Assert
+        Assert.IsType<InvalidOperationException>(failure);
+        Assert.Null(snapshot.Value.Model);
+        Assert.Equal(ProjectionCheckpoint.Start, snapshot.Value.Checkpoint);
     }
 
     static InMemoryProjectionTable<string, MemoryTableValue> Table(InMemoryProjectionStore store) =>
