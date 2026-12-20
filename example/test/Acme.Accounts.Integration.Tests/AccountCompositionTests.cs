@@ -145,7 +145,7 @@ public sealed class AccountCompositionTests
 
     /// <summary>The local demo tenant remains convenient in Development.</summary>
     [Fact]
-    public void ShouldServeDemoTenantGivenNoConfiguredTenantWhenEnvironmentIsDevelopment()
+    public async Task ShouldServeDemoTenantGivenNoConfiguredTenantWhenEnvironmentIsDevelopment()
     {
         // Arrange
         var services = new ServiceCollection();
@@ -160,10 +160,11 @@ public sealed class AccountCompositionTests
         // Act
         _ = services.AddAccountsApplication(configuration, environment);
         using var provider = services.BuildServiceProvider();
-        var serves = provider.GetRequiredService<IAccountTenantScope>().Serves(new TenantId("demo"));
+        var participation = await provider.GetRequiredService<ITenantDirectory>()
+            .GetParticipationAsync(new TenantId("demo"), TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.True(serves);
+        Assert.Equal(TenantParticipation.Active, participation);
     }
 
     static HostApplicationBuilder ComposeHost(bool worker)

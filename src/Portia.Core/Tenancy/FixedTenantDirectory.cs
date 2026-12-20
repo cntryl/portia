@@ -11,6 +11,7 @@ namespace Cntryl.Portia;
 public sealed class FixedTenantDirectory : ITenantDirectory
 {
     readonly TenantId[] _tenants;
+    readonly HashSet<TenantId> _active;
 
     /// <summary>Creates a directory that serves exactly these tenants.</summary>
     /// <param name="tenants">The active tenants, in the order they are reported.</param>
@@ -20,7 +21,9 @@ public sealed class FixedTenantDirectory : ITenantDirectory
         ArgumentNullException.ThrowIfNull(tenants);
         _tenants = [.. tenants];
 
-        if (_tenants.Distinct().Count() != _tenants.Length)
+        _active = [.. _tenants];
+
+        if (_active.Count != _tenants.Length)
             throw new ArgumentException("Each tenant can appear only once.", nameof(tenants));
     }
 
@@ -35,6 +38,13 @@ public sealed class FixedTenantDirectory : ITenantDirectory
             ct.ThrowIfCancellationRequested();
             yield return tenant;
         }
+    }
+
+    /// <inheritdoc />
+    public ValueTask<TenantParticipation> GetParticipationAsync(TenantId tenant, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(_active.Contains(tenant) ? TenantParticipation.Active : TenantParticipation.Inactive);
     }
 
     /// <summary>

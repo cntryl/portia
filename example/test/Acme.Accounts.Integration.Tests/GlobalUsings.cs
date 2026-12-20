@@ -8,7 +8,6 @@ global using Acme.Accounts.Common.Features.Accounts.Events;
 global using Acme.Accounts.Common.Features.Accounts.Models;
 global using Acme.Accounts.Core.Features.Accounts;
 global using Acme.Accounts.Core.Features.Accounts.Models;
-global using Acme.Accounts.Core.Features.Accounts.Ports;
 global using Acme.Accounts.Core.Features.Accounts.Repositories;
 global using Acme.Accounts.Core.Features.Accounts.Serialization;
 global using Acme.Accounts.Host;

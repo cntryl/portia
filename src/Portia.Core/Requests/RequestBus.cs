@@ -38,7 +38,7 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
         if (policies.IsUnprotected)
             ThrowUnprotectedRequest(registration.RequestType);
 
-        var authorization = policies.HasAuthorizers
+        var authorization = policies.HasAdmissionChecks
             ? await AuthorizeAsync(policies, request, registration.CreateContext(request, context), ct)
                 .ConfigureAwait(false)
             : Result.Success;
@@ -497,14 +497,14 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
         if (policies.IsUnprotected)
             ThrowUnprotectedRequest(registration.RequestType);
 
-        if (!policies.HasAuthorizers && ValidateContract(request, ct) is { } invalid)
+        if (!policies.HasAdmissionChecks && ValidateContract(request, ct) is { } invalid)
             return ValueTask.FromResult(Result.Failure(invalid));
 
-        if (!policies.HasAuthorizers && policies.Unary.IsEmpty)
+        if (!policies.HasAdmissionChecks && policies.Unary.IsEmpty)
             return InvokeHandlerAsync(registration, request, dispatchContext, ct);
 
 
-        if (!policies.HasAuthorizers)
+        if (!policies.HasAdmissionChecks)
         {
             return InvokeAsync(registration, policies, request, registration.CreateContext(request, dispatchContext),
                 ct);
@@ -545,13 +545,13 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
         if (policies.IsUnprotected)
             ThrowUnprotectedRequest(registration.RequestType);
 
-        if (!policies.HasAuthorizers && ValidateContract(request, ct) is { } invalid)
+        if (!policies.HasAdmissionChecks && ValidateContract(request, ct) is { } invalid)
             return ValueTask.FromResult(Result<TOut>.Failure(invalid));
 
-        if (!policies.HasAuthorizers && policies.Result<TOut>().IsEmpty)
+        if (!policies.HasAdmissionChecks && policies.Result<TOut>().IsEmpty)
             return InvokeHandlerAsync(registration, request, dispatchContext, ct);
 
-        if (!policies.HasAuthorizers)
+        if (!policies.HasAdmissionChecks)
         {
             return InvokeAsync(registration, policies, request, registration.CreateContext(request, dispatchContext),
                 ct);
@@ -678,7 +678,25 @@ public sealed class RequestBus(IServiceProvider services, RequestRegistry regist
         IRequestContext context,
         CancellationToken ct
     ) =>
-        RequestCheckRunner.RunAsync(services, policies.Authorizers, request, context, ct);
+        request is ITenantRequest tenant
+            ? AuthorizeTenantAsync(policies, tenant, context, ct)
+            : RequestCheckRunner.RunAsync(services, policies.Authorizers, request, context, ct);
+
+    async ValueTask<Result> AuthorizeTenantAsync(
+        RequestPolicies policies,
+        ITenantRequest request,
+        IRequestContext context,
+        CancellationToken ct
+    )
+    {
+        var authorization = await RequestCheckRunner.RunAsync(services, policies.Authorizers, request, context, ct)
+            .ConfigureAwait(false);
+
+        return authorization.IsSuccess
+            ? await TenantParticipationAdmission.CheckAsync(services.GetService<ITenantDirectory>(), request.Tenant, ct)
+                .ConfigureAwait(false)
+            : authorization;
+    }
 
     // An unprotected request under RequireAuthorization() is a composition mistake, not an access
     // decision: throwing names the fix, where a Forbidden result would pass for a real denial.

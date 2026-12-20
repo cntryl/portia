@@ -78,12 +78,12 @@ public static PortiaBuilder AddAccountsFeature(this PortiaBuilder builder, Proje
     builder.AddRequestHandler<DepositFundsHandler>()
         .AddRequestAuthorizer<TenantRequestAuthorizer>(AuthorizationStage.Principal)
         .AddRequestAuthorizer<AccountRequestAuthorizer>()
-        .AddRequestGuard<AccountTenantGuard>()
         .AddProjector<AccountProjector, IAccountProjectionRepository>(balance)
-        .AddReactor<DepositReceiptReactor>("deposit-receipts", balance.Pattern);
+        .AddReactor<DepositReceiptReactor>("deposit-receipts", balance.Checkpoint.Pattern);
 
 // Shared application setup
 var balance = new ProjectorIdentity("AccountProjector", EventStreamPattern.ForTenant("ledger"));
+services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(new TenantId("accounts")));
 var portia = services.AddPortia().AddAccountsFeature(balance);
 services.AddAccountRepositories(); // The Adapter's extension registers AccountRepository.
 services.AddScoped<IAccountProjectionRepository>(scope => scope.GetRequiredService<AccountRepository>());

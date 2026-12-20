@@ -86,12 +86,15 @@ and the caller reconciles the original operation. [Unknown commits](aggregates.m
 
 ## One request, authorizer, guard, and handler
 
-Accounts registers the command handler, tenant and account authorizers, and tenant guard together
-in Core's feature registration. An account grant must match the account in the request. The
-tenant guard checks that the request addresses a tenant served by the application.
+Accounts registers the command handler and the tenant and account authorizers in Core. An
+account grant must match the account in the request. After authorizing the actor, Portia
+checks participation through the same tenant directory used by workloads. This also applies
+to trusted system execution and HTTP handoff authorization. An inactive tenant returns validation,
+and an unconfirmed directory observation returns retryable unavailability. Workers check again
+when they execute a queued request.
 [Feature registration](../example/src/Acme.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs) ·
 [Account authorizer](../example/src/Acme.Accounts.Core/Features/Accounts/Authorization/AccountRequestAuthorizer.cs) ·
-[Tenant guard](../example/src/Acme.Accounts.Core/Features/Accounts/Execution/AccountTenantGuard.cs)
+[Tenant participation](request-policy-design.md#one-tenant-directory-for-participation)
 
 A failed authorizer prevents further dispatch. A failed guard prevents the handler from running.
 The Accounts short-circuit test registers an aggregate executor that fails if called, then proves

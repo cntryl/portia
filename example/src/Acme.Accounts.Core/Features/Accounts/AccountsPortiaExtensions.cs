@@ -16,7 +16,7 @@ public static class AccountsPortiaExtensions
     /// <summary>The stable workload and checkpoint identity for the balance projector.</summary>
     public static ProjectorIdentity BalanceProjection { get; } = new("AccountProjector", EventStreamPattern.ForTenant(StreamArea));
 
-    /// <summary>Registers the account feature and its authorization, guards, and tenant scope.</summary>
+    /// <summary>Registers the Accounts feature, its authorization and the tenant directory.</summary>
     /// <param name="builder">The shared Portia application composition.</param>
     /// <param name="tenant">The tenant the application serves.</param>
     /// <param name="configuration">Application settings, including the account operations switch.</param>
@@ -24,7 +24,6 @@ public static class AccountsPortiaExtensions
     public static PortiaBuilder AddAccountsFeature(this PortiaBuilder builder, TenantId tenant, IConfiguration configuration)
     {
         var services = builder.Services;
-        services.TryAddSingleton<IAccountTenantScope>(_ => new ConfiguredAccountTenantScope(tenant));
         services.TryAddSingleton<IActorTenantResolver>(_ => new ClaimTenantResolver("tenant_id"));
         services.TryAddSingleton<IAccountAccess, ClaimAccountAccess>();
         services.TryAddSingleton<IAccountOperations>(_ => new ConfiguredAccountOperations(configuration));

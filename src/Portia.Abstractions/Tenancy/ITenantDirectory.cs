@@ -17,6 +17,21 @@ public interface ITenantDirectory
     /// <returns>The currently active tenants.</returns>
     IAsyncEnumerable<TenantId> GetActiveTenantsAsync(CancellationToken ct = default);
 
+    /// <summary>Confirms whether the application currently serves the tenant.</summary>
+    /// <param name="tenant">The request tenant to look up.</param>
+    /// <param name="ct">A token that can cancel the lookup.</param>
+    /// <returns>The tenant's participation, or unknown when it cannot be confirmed.</returns>
+    async ValueTask<TenantParticipation> GetParticipationAsync(TenantId tenant, CancellationToken ct = default)
+    {
+        var active = false;
+
+        await foreach (var member in GetActiveTenantsAsync(ct).WithCancellation(ct).ConfigureAwait(false))
+            active |= member == tenant;
+
+        ct.ThrowIfCancellationRequested();
+        return active ? TenantParticipation.Active : TenantParticipation.Inactive;
+    }
+
     /// <summary>
     ///     Gets tenant lifecycle changes with independent progress for each enumeration. A watch
     ///     may begin with current membership updates to reconcile a preceding snapshot; consumers
