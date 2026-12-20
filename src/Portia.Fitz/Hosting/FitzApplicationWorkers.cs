@@ -83,6 +83,21 @@ sealed class FitzApplicationWorkers(
             }
         }
 
+        if (_workers.OfType<FitzRpcWorkerDefinition>().SingleOrDefault() is { } rpc)
+        {
+            using var scope = scopes.CreateScope();
+            var requests = scope.ServiceProvider.GetRequiredService<RequestRegistry>();
+
+            foreach (var request in rpc.RequestTypes)
+            {
+                if (requests.ActorPolicy(request) is null)
+                {
+                    var route = FitzRoutedWorkerDefinition.Format("rpc", catalog.Get(request).Route, true);
+                    throw new InvalidOperationException($"Fitz RPC route '{route}' requires a composed actor policy for '{request.FullName}'.");
+                }
+            }
+        }
+
         var required = _workers.SelectMany(worker => worker.Requirements).ToHashSet();
 
         if (_workers.OfType<FitzScheduleWorkerDefinition>().Any())
@@ -162,10 +177,10 @@ sealed class FitzApplicationWorkers(
 
         try
         {
-            if (_workers.OfType<FitzRpcWorkerDefinition>().Any())
+            if (_workers.OfType<FitzRpcWorkerDefinition>().SingleOrDefault() is { } rpc)
             {
                 _rpc = await new FitzRpcRequestServer(connection.Client.Rpc, scopes, catalog)
-                    .RegisterRequestsAsync(cancellationToken).ConfigureAwait(false);
+                    .RegisterRequestsAsync(rpc.RequestTypes, cancellationToken).ConfigureAwait(false);
             }
 
             if (Volatile.Read(ref _stopRequested) != 0)

@@ -1,6 +1,6 @@
 namespace Cntryl.Portia;
 
-sealed record FitzRpcWorkerDefinition() : FitzWorkerDefinition(string.Empty)
+sealed record FitzRpcWorkerDefinition(IReadOnlyCollection<Type> RequestTypes) : FitzWorkerDefinition(string.Empty)
 {
     static readonly Type[] RequiredServices =
     [

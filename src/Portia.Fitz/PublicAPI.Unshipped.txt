@@ -35,3 +35,7 @@ Cntryl.Portia.FitzKvProjectionStore.FitzKvProjectionStore(Cntryl.Fitz.IKvClient!
 Cntryl.Portia.FitzKvProjectionStore.ReadProgressAsync(Cntryl.Fitz.IKvTransaction! transaction, Cntryl.Portia.CheckpointIdentity! identity, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<(Cntryl.Portia.ProjectionCheckpoint Checkpoint, Cntryl.Portia.DomainEventPosition? Source)>
 *REMOVED*Cntryl.Portia.PortiaFitzBuilder.AddQueueWorkers() -> Cntryl.Portia.PortiaFitzBuilder!
 Cntryl.Portia.PortiaFitzBuilder.AddQueueRoute<TRequest>() -> Cntryl.Portia.PortiaFitzBuilder!
+*REMOVED*Cntryl.Portia.PortiaFitzBuilder.AddRpcWorkers() -> Cntryl.Portia.PortiaFitzBuilder!
+Cntryl.Portia.PortiaFitzBuilder.AddRpcRoute<TRequest>() -> Cntryl.Portia.PortiaFitzBuilder!
+*REMOVED*Cntryl.Portia.FitzRpcRequestServer.RegisterRequestsAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.IAsyncDisposable!>
+Cntryl.Portia.FitzRpcRequestServer.RegisterRequestsAsync(System.Collections.Generic.IReadOnlyCollection<System.Type!>! requests, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.IAsyncDisposable!>

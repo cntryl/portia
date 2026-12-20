@@ -11,53 +11,56 @@ public sealed class RequestRpcCleanupTests
     {
         // Arrange
         var services = new ServiceCollection();
-        _ = services.AddSingleton<RequestHandlerRegistration>(
-            new RequestRegistration<FeatureOneRequest, FeatureOneHandler, int>());
         var handles = new[] { new Handle(), new Handle { Fail = true }, new Handle() };
-
-        foreach (var handle in handles)
-        {
-            _ = services.AddSingleton(new RequestTransportRegistration(typeof(FeatureOneRequest),
-                [RequestTransportId.Callable],
-                new RequestRouteAttribute("consumer", "rpc", "cleanup", "get"),
-                new DiscriminatorAttribute("consumer.modules.feature-one"),
-                (_, _) => ValueTask.FromResult<IAsyncDisposable>(handle)));
-        }
-
+        var requests = new List<Type>();
+        Add(new RequestRegistration<FeatureOneRequest, FeatureOneHandler, int>(), "one", handles[0]);
+        Add(new RequestRegistration<FeatureTwoRequest, FeatureTwoHandler, int>(), "two", handles[1]);
+        Add(new RequestRegistration<DepositAccount, DepositAccountHandler>(), "deposit", handles[2]);
 
         if (registrationFails)
-        {
-            _ = services.AddSingleton<RequestHandlerRegistration>(
-                new RequestRegistration<FeatureTwoRequest, FeatureTwoHandler, int>());
-            _ = services.AddSingleton(new RequestTransportRegistration(typeof(FeatureTwoRequest),
-                [RequestTransportId.Callable],
-                new RequestRouteAttribute("consumer", "rpc", "cleanup", "fail"),
-                new DiscriminatorAttribute("consumer.modules.feature-two"),
-                (_, _) => ValueTask.FromException<IAsyncDisposable>(
-                    new InvalidOperationException("Registration failed"))));
-        }
+            Add(new RequestRegistration<ScopeRequest, ScopeHandler>(), "fail", null);
 
         await using var provider = services.BuildServiceProvider();
+        var server = new FitzRpcRequestServer(new InMemoryRpcClient(),
+            provider.GetRequiredService<IServiceScopeFactory>());
 
         // Act
-        var server =
-            new FitzRpcRequestServer(new InMemoryRpcClient(), provider.GetRequiredService<IServiceScopeFactory>());
+        var ct = TestContext.Current.CancellationToken;
+        var failure = await Record.ExceptionAsync(async () =>
+        {
+            var workers = await server.RegisterRequestsAsync(requests, ct);
+
+            try
+            {
+                await workers.DisposeAsync();
+            }
+            finally
+            {
+                await workers.DisposeAsync();
+            }
+        });
 
         // Assert
         if (registrationFails)
-        {
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-                await server.RegisterRequestsAsync(TestContext.Current.CancellationToken));
-            Assert.Equal("Registration failed", error.Message);
-        }
+            Assert.Equal("Registration failed", Assert.IsType<InvalidOperationException>(failure).Message);
         else
-        {
-            var workers = await server.RegisterRequestsAsync(TestContext.Current.CancellationToken);
-            _ = await Assert.ThrowsAsync<AggregateException>(async () => await workers.DisposeAsync());
-            await workers.DisposeAsync();
-        }
+            Assert.IsType<AggregateException>(failure);
 
         Assert.All(handles, handle => Assert.Equal(1, handle.Disposals));
+        return;
+
+        void Add(RequestHandlerRegistration handler, string operation, Handle? handle)
+        {
+            requests.Add(handler.RequestType);
+            _ = services.AddSingleton(handler);
+            _ = services.AddSingleton(new RequestTransportRegistration(handler.RequestType,
+                [RequestTransportId.Callable],
+                new RequestRouteAttribute("consumer", "rpc", "cleanup", operation),
+                new DiscriminatorAttribute("consumer.cleanup." + operation),
+                (_, _) => handle is null
+                    ? ValueTask.FromException<IAsyncDisposable>(new InvalidOperationException("Registration failed"))
+                    : ValueTask.FromResult<IAsyncDisposable>(handle)));
+        }
     }
 
     sealed class Handle : IAsyncDisposable

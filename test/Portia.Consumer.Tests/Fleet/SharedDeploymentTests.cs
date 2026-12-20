@@ -107,21 +107,22 @@ public sealed class SharedDeploymentTests
     }
 
     [Fact]
-    public async Task ShouldFailBeforeConnectingGivenMissingActorValidatorWhenStartingDefaultFitzWorkers()
+    public async Task ShouldFailBeforeConnectingGivenMissingActorValidatorForExplicitRpcRoute()
     {
         // Arrange
         var builder = Host.CreateApplicationBuilder();
         _ = builder.Services.AddAccounts();
         _ = builder.Services.AddPortia()
-            .AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")), fitz => fitz.UseFleet(
-                new FleetRunOptions { MembershipSelector = "lease://validation/actors/*" }))
+            .AddRequestActorPolicy<DepositAccount>(RequestActorPolicy.Authenticated)
+            .AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")), fitz => fitz.AddRpcRoute<DepositAccount>())
             .AddWorkers();
-
-        // Act
         using var host = builder.Build();
 
+        // Act
+        var failure = await Record.ExceptionAsync(() => host.StartAsync(TestContext.Current.CancellationToken));
+
         // Assert
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(TestContext.Current.CancellationToken));
+        var error = Assert.IsType<InvalidOperationException>(failure);
         Assert.Contains(nameof(IRequestActorValidator), error.Message, StringComparison.Ordinal);
     }
 
@@ -173,7 +174,7 @@ public sealed class SharedDeploymentTests
             {
                 _ = fitz.UseFleet(new FleetRunOptions { MembershipSelector = $"lease://app-{first}/members/*" });
 
-                _ = fitz.AddRequestWorkers().AddQueueRoute<DepositAccount>();
+                _ = fitz.AddRequestWorkers().AddQueueRoute<DepositAccount>().AddRpcRoute<DepositAccount>();
             });
     }
 

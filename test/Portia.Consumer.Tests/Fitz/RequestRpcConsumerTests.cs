@@ -18,7 +18,7 @@ public sealed class RequestRpcConsumerTests
                                                     public static class Scenario
                                                     {
                                                         public static async Task<IAsyncDisposable> Run(FitzRpcRequestServer server)
-                                                            => await server.RegisterRequestsAsync();
+                                                            => await server.RegisterRequestsAsync([typeof(Cntryl.Portia.Consumer.FeatureOneRequest), typeof(Cntryl.Portia.Consumer.FeatureTwoRequest)]);
                                                     }
                                                     """);
         var register = assembly.GetType("Scenario")!.GetMethod("Run")!
