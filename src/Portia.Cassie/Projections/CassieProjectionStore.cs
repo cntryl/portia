@@ -175,8 +175,9 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
         EnsureBoundIdentity(context.Identity);
         _database.RequireWritable();
         var key = GetProjectionKey(context.Identity);
+        var versionState = _versionState;
 
-        if (_version is not null && _versionState?.Identity != context.Identity)
+        if (_version is not null && versionState?.Identity != context.Identity)
             throw new InvalidOperationException("Prepare the configured Cassie projection version before starting a batch.");
 
         await _activity.EnterBatchAsync(ct).ConfigureAwait(false);
@@ -223,7 +224,7 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
             if (checkpoint.Value.Cursor != (context.Checkpoint.Cursor.Value ?? ""))
                 throw new ProjectionConcurrencyException("The Cassie projection checkpoint changed; reload progress.");
 
-            var session = new Session(this, connection, transaction, context.Identity, key, checkpoint.Value.Revision, ct);
+            var session = new Session(this, connection, transaction, context.Identity, key, checkpoint.Value.Revision, versionState, ct);
             ObjectDisposedException.ThrowIf(_disposed, this);
             _active = session;
             return session;
@@ -376,6 +377,7 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
     {
         readonly CassieProjectionStore _owner;
         readonly long _revision;
+        readonly VersionState? _versionState;
         int _disposed;
         int _finished;
         bool _commitStarted;
@@ -387,6 +389,7 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
             CheckpointIdentity identity,
             string key,
             long revision,
+            VersionState? versionState,
             CancellationToken ct
         )
         {
@@ -395,6 +398,7 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
             Transaction = transaction;
             Key = key;
             _revision = revision;
+            _versionState = versionState;
             Writes = new ProjectionWriteBatch(identity, owner._writeOwner, this, ct);
         }
 
@@ -420,7 +424,7 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
 
             try
             {
-                await _owner.FenceVersionWriteAsync(Connection, Transaction, checkpoint, ct).ConfigureAwait(false);
+                await _owner.FenceVersionWriteAsync(Connection, Transaction, _versionState, checkpoint, ct).ConfigureAwait(false);
                 await using var command = Command(Connection, Transaction,
                     $"UPDATE {_owner._database.CheckpointTable} SET cursor = @cursor, revision = revision + 1, source_event = @source "
                     + "WHERE identity = @identity AND revision = @revision",

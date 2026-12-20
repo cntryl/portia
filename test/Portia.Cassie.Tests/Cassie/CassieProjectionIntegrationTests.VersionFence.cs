@@ -1,10 +1,12 @@
 // These fixtures deliberately bind a concrete projection store to exercise the store contract itself.
 #pragma warning disable PORTIA112
 using System.Data;
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Cntryl.Cassie.Connection;
 using Cntryl.Cassie.Data;
+using Cntryl.Cassie.Diagnostics;
 using Microsoft.Extensions.Hosting;
 
 
@@ -219,6 +221,117 @@ public sealed partial class CassieProjectionIntegrationTests
             ProjectorDispatch<VersionedAccountProjector>.Create(new VersionedAccountProjector(store), store, store.BoundIdentity);
     }
 
+    /// <summary>A prepared generation preserves its checkpoint when the retained source is replaced before replay.</summary>
+    [Fact]
+    public async Task ShouldRefuseReplayGivenPreparedGenerationAndReplacedTarget()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+        var original = new InMemoryEventStore();
+        var restored = new InMemoryEventStore();
+        var stream = new EventStreamAddress("replaced-prepared-source", "accounts", "one");
+        var pattern = EventStreamPattern.ForPattern(stream.Realm, stream.Area);
+        var identity = CheckpointIdentity.ForVersion("VersionedAccounts", pattern, 2);
+        var account = Uuid.CreateVersion4();
+        await original.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueChanged(500), account, 1)], ct);
+        await restored.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueChanged(975), account, 1)], ct);
+        await using var prepared = new VersionedAccountRepository(database, identity);
+        await ((IVersionedProjectionStore)prepared).PrepareVersionAsync(identity, 2, new ProjectionVersionOwner(), original, ct);
+        await using var resumed = new VersionedAccountRepository(database, identity);
+        var projected = 0;
+        var projector = ProjectorDispatch<VersionedAccountProjector>.Create(
+            new VersionedAccountProjector(resumed, () => projected++), resumed, identity);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => new ProjectorRunner(new RestoredSource(original, restored))
+            .RunAsync(projector, ProjectionCheckpoint.Start, ct: ct).AsTask());
+
+        // Assert
+        Assert.Equal(0, projected);
+        Assert.Contains("source history", Assert.IsType<InvalidOperationException>(failure).Message, StringComparison.Ordinal);
+        Assert.Equal(ProjectionCheckpoint.Start, await resumed.LoadCheckpointAsync(identity, ct));
+        Assert.Equal(RequestErrorKind.Unavailable, Assert.IsType<RequestError>((await resumed.ReadAsync(ct)).Error).Kind);
+    }
+
+    /// <summary>A new owner can recover preparation and activation receipts after a native commit loses its reply.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldRecoverVersionGivenLostCommitReply(bool duringPreparation)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+        var events = new InMemoryEventStore();
+        var pattern = EventStreamPattern.ForPattern("lost-version-reply", "accounts");
+        var identity = CheckpointIdentity.ForVersion("VersionedAccounts", pattern, 2);
+        var start = ProjectionCheckpoint.Start;
+        var schemaAttempts = 0;
+        await using var first = new VersionedAccountRepository(database, identity, ObserveSchema);
+        await using var successor = new VersionedAccountRepository(database, identity, ObserveSchema);
+        var firstStore = (IVersionedProjectionStore)first;
+        var successorStore = (IVersionedProjectionStore)successor;
+        var firstOwner = new ProjectionVersionOwner();
+        await database.Persistence.InitializeVersionsAsync(ct);
+
+        if (!duringPreparation)
+            await firstStore.PrepareVersionAsync(identity, 2, firstOwner, events, ct);
+
+        using var trace = new Activity(nameof(ShouldRecoverVersionGivenLostCommitReply)).SetIdFormat(ActivityIdFormat.W3C).Start();
+        var lost = new IOException("Lost the version commit reply.");
+        var armed = 1;
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = static source => source == CassieDiagnostics.ActivitySource,
+            Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStopped = activity =>
+            {
+                if (activity.TraceId == trace.TraceId && activity.OperationName == "cassie.transaction.commit" &&
+                    Interlocked.Exchange(ref armed, 0) == 1)
+                {
+                    throw lost;
+                }
+            }
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        // Act
+        var failure = await Record.ExceptionAsync(duringPreparation
+            ? () => firstStore.PrepareVersionAsync(identity, 2, firstOwner, events, ct).AsTask()
+            : () => firstStore.ActivateVersionAsync(start, true, ct).AsTask());
+        var receipt = await ReadReceiptAsync();
+        var beforeRecovery = await successor.ReadAsync(ct);
+        await successorStore.PrepareVersionAsync(identity, 2, new ProjectionVersionOwner(), events, ct);
+        await successorStore.ActivateVersionAsync(start, true, ct);
+
+        // Assert
+        Assert.Same(lost, failure);
+        Assert.Equal((2L, 2L, duringPreparation ? 0L : 2L, firstOwner.Id, 1L), receipt);
+        Assert.Equal(!duringPreparation, beforeRecovery.IsSuccess);
+        Assert.Equal(1, schemaAttempts);
+        Assert.Equal(start, await successor.LoadCheckpointAsync(identity, ct));
+        var afterRecovery = await successor.ReadAsync(ct);
+        Assert.True(afterRecovery.IsSuccess);
+        Assert.Equal(0L, afterRecovery.Value);
+
+        ValueTask ObserveSchema(CancellationToken _)
+        {
+            schemaAttempts++;
+            return ValueTask.CompletedTask;
+        }
+
+        async ValueTask<(long Requested, long Prepared, long Active, string Owner, long Fence)> ReadReceiptAsync()
+        {
+            await using var connection = await database.Source.OpenConnectionAsync(ct);
+            await using var command = connection.CreateCommand();
+            command.CommandText = $"SELECT requested, prepared, active, owner, fence FROM {database.Persistence.VersionTable}";
+            await using var row = await command.ExecuteReaderAsync(ct);
+            Assert.True(await row.ReadAsync(ct));
+            return (row.GetInt64(0), row.GetInt64(1), row.GetInt64(2), row.GetString(3), row.GetInt64(4));
+        }
+    }
+
     /// <summary>A conversion failure during a version change is reported as temporary unavailability.</summary>
     [Theory]
     [InlineData(false)]
@@ -334,13 +447,45 @@ public sealed partial class CassieProjectionIntegrationTests
         await pending.DisposeAsync();
         var lost = await Record.ExceptionAsync(() =>
             ((IVersionedProjectionStore)stale).PrepareVersionAsync(identity, 1, oldOwner, events, ct).AsTask());
+        var staleActivation = await Record.ExceptionAsync(() =>
+            ((IVersionedProjectionStore)stale).ActivateVersionAsync(start, true, ct).AsTask());
         await ((IVersionedProjectionStore)replacement).ActivateVersionAsync(start, true, ct);
 
         // Assert
         Assert.IsType<ProjectionConcurrencyException>(rejected);
         Assert.IsType<ProjectionConcurrencyException>(lost);
+        Assert.IsType<ProjectionConcurrencyException>(staleActivation);
         Assert.Equal(start, await replacement.LoadCheckpointAsync(identity, ct));
         Assert.Equal(0L, (await replacement.ReadAsync(ct)).Value);
+    }
+
+    /// <summary>A batch retains its original ownership fence even when its repository prepares for a new owner.</summary>
+    [Fact]
+    public async Task ShouldRejectStagedBatchGivenRepositoryOwnerChanges()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+        var events = new InMemoryEventStore();
+        var pattern = EventStreamPattern.ForPattern("batch-owner-changed", "accounts");
+        var identity = CheckpointIdentity.ForVersion("VersionedAccounts", pattern, 2);
+        var start = ProjectionCheckpoint.Start;
+        await using var store = new VersionedAccountRepository(database, identity);
+        var versioned = (IVersionedProjectionStore)store;
+        await versioned.PrepareVersionAsync(identity, 2, new ProjectionVersionOwner(), events, ct);
+        await using var pending = await store.BeginAsync(new ProjectionBatchContext(identity, start), ct);
+        await store.SetAsync(pending.Writes!, 10, ct);
+        await versioned.PrepareVersionAsync(identity, 2, new ProjectionVersionOwner(), events, ct);
+        await versioned.ActivateVersionAsync(start, true, ct);
+
+        // Act
+        var rejected = await Record.ExceptionAsync(() => pending.CommitAsync(start, ct).AsTask());
+        await pending.DisposeAsync();
+
+        // Assert
+        Assert.IsType<ProjectionConcurrencyException>(rejected);
+        Assert.Equal(start, await store.LoadCheckpointAsync(identity, ct));
+        Assert.Equal(0L, (await store.ReadAsync(ct)).Value);
     }
 
     /// <summary>The reset fences writes from the old shape and rejects a different source using the same model tables.</summary>

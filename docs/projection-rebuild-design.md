@@ -85,15 +85,18 @@ resetting the model, and verifies the committed replay evidence before publicati
    schema callback in a fresh transaction. If Portia cannot confirm the outcome, the
    pass fails and a later pass checks the durable receipt before attempting another reset.
    A committed receipt lets that pass resume without resetting the tables again.
-3. The projector replays from the beginning, committing rows, source evidence, and its versioned checkpoint
-   in the same transaction. Queries remain unavailable during replay. Once the checkpoint
-   reaches the recorded target, Portia opens the model to reads and continues applying new events.
+3. The projector replays from the beginning, committing rows, source evidence, and its
+   versioned checkpoint in the same transaction. A resumed build checks its retained
+   target before replaying more records. Each batch commits under the fence that opened it.
+   Queries remain unavailable during replay.
+4. Once replay reaches the target, Portia verifies the committed evidence and publishes the
+   serving generation. A later pass checks that publication if the activation acknowledgment
+   is lost. Once reads are available, the projector continues applying new events.
 
 Missing source history or a failed projection keeps the model unavailable. Queries after
 activation can still lag recent writes. Use the
 [projection freshness contract](projectors-and-reactors.md#observe-freshness-for-an-advisory-read)
-when a caller needs a sufficiently recent result. To restore an earlier shape, declare
-that shape under a higher version.
+when a caller needs a sufficiently recent result.
 
 The application owns the schema and the business decisions that use it. A rebuilt model is still
 advisory for cross-aggregate decisions. The owning aggregate and the workflow remain responsible
