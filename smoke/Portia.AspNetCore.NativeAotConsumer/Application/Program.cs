@@ -88,6 +88,7 @@ _ = portia.ConfigureJson(options =>
     .AddRequestHandler<SmokeUploadHandler>()
     .AddRequestHandler<SmokeBindingHandler>()
     .AddRequestHandler<SmokeQuoteHandler>()
+    .AddRequestGuard<SmokeQuoteGuard>()
     .AddRequestHandler<SmokePageHandler>()
     .AddRequestHandler<SmokeScheduleHandler>()
     .AddRequestHandler<SmokeRenameHandler>()
@@ -254,6 +255,11 @@ using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
     {
         throw new InvalidOperationException("Native decimal string lost precision.");
     }
+
+    using var exclusive = await client.GetAsync("/smoke-quotes/1");
+
+    if (exclusive.StatusCode != HttpStatusCode.BadRequest)
+        throw new InvalidOperationException("Native quote policy accepted its exclusive lower bound.");
 
     using var rounded = await client.GetAsync("/smoke-quotes/1.00000000000000000000000000001");
 
@@ -715,14 +721,22 @@ sealed class SmokeUploadHandler : IRequestHandler<SmokeUpload, int>
 [RequestRoute("portia-smoke", "requests", "native-aot", "quote")]
 [RequestTransport("callable")]
 sealed record SmokeQuote(
-    [property: DecimalStringRange("1", "2", MinimumIsExclusive = true)] DecimalString Amount,
-    [property: DecimalStringRange(maximum: "10")] DecimalString? Limit = null
+    [property: System.ComponentModel.Description("Exact decimal string greater than 1 and at most 2.")] DecimalString Amount,
+    [property: System.ComponentModel.Description("Optional exact decimal string of at most 10.")] DecimalString? Limit = null
 ) : IRequest<DecimalString>, IReadOnlyRequest;
 
 sealed class SmokeQuoteHandler : IRequestHandler<SmokeQuote, DecimalString>
 {
     public ValueTask<Result<DecimalString>> HandleAsync(IRequestContext<SmokeQuote> context, CancellationToken ct) =>
         ValueTask.FromResult(Result<DecimalString>.Success(context.Request.Amount));
+}
+
+sealed class SmokeQuoteGuard : IRequestGuard<SmokeQuote>
+{
+    public ValueTask<Result> GuardAsync(IRequestContext<SmokeQuote> context, CancellationToken ct) =>
+        ValueTask.FromResult(context.Request is { Amount.Value: <= 1 or > 2 } or { Limit.Value: > 10 }
+            ? Result.Failure(RequestError.Validation("The quote amount or limit is outside the accepted bounds."))
+            : Result.Success);
 }
 
 [Discriminator("portia.smoke.native-aot.page")]

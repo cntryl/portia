@@ -575,6 +575,12 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
             ["tenant"] = Tenant,
             ["page"] = new { limit = 201 }
         }, cancellationToken: ct);
+        var invalidMinimum = await mcp.CallToolAsync("accounts.list_balances", new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["tenant"] = Tenant,
+            ["page"] = new { limit = 1 },
+            ["minimum_balance_cents"] = "-0.0000000000000000000000000001"
+        }, cancellationToken: ct);
         var tools = await mcp.ListToolsAsync(cancellationToken: ct);
         using var denied = await firstClient.GetAsync(path, ct);
         using var filtered = await directory.GetAsync(path + "?minimum_balance_cents=0.01&includeTotal=true", ct);
@@ -600,9 +606,14 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         Assert.False(rest.TryGetProperty("total", out _));
         var tool = Assert.Single(tools, tool => tool.Name == "accounts.list_balances");
         Assert.True(tool.ProtocolTool.Annotations?.ReadOnlyHint);
+        var threshold = tool.ProtocolTool.InputSchema.GetProperty("properties").GetProperty("minimum_balance_cents");
+        Assert.Contains("zero or greater", threshold.GetProperty("description").GetString(), StringComparison.Ordinal);
+        Assert.False(threshold.TryGetProperty("x-range", out _));
         Assert.Equal(200, tool.ProtocolTool.InputSchema.GetProperty("properties").GetProperty("page")
             .GetProperty("properties").GetProperty("limit").GetProperty("maximum").GetInt32());
         Assert.True(invalidPage.IsError);
+        Assert.True(invalidMinimum.IsError);
+        Assert.Equal("Validation", JsonSerializer.SerializeToElement(invalidMinimum.Meta?["portia/error"]).GetProperty("kind").GetString());
         Assert.Equal("Validation", JsonSerializer.SerializeToElement(invalidPage.Meta?["portia/error"]).GetProperty("kind").GetString());
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         Assert.Equal(HttpStatusCode.OK, filtered.StatusCode);

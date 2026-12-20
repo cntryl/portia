@@ -154,6 +154,14 @@ Supply at least one bound. Bounds are inclusive by default. OpenAPI and MCP publ
 pattern and the supplied bounds with their exclusivity flags in `x-range`. Monetary units,
 arithmetic, and rounding belong to the application.
 
+To move a bound into application policy, keep the property typed as `DecimalString` and compare
+its `Value` in a typed request guard. For an optional bound, keep the nullable property and its
+null default. Describe the bound and whether it is inclusive on the property with `Description`
+so the OpenAPI and MCP descriptions share the same wording. The string schema represents the
+wire syntax. The application guard enforces the exact numeric bound after authorization.
+The [Accounts balance directory](../example/src/Acme.Accounts.Core/Features/Accounts/Execution/ListAccountBalancesGuard.cs)
+uses this approach for its optional nonnegative filter.
+
 ## Typed examples
 
 Register a non-null typed value once in host composition. Portia serializes it with the configured
