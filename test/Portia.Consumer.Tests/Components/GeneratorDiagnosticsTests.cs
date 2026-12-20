@@ -515,10 +515,12 @@ public sealed class GeneratorDiagnosticsTests
                               using Cntryl.Portia;
                               [RequestRoute("*", "orders", "order", "create")]
                               [Discriminator("orders.create", 2)]
-                              public sealed record Original : IRequest, IQueuable;
+                              [RequestTransport("queue")]
+                              public sealed record Original : IRequest;
                               [RequestRoute("*", "orders", "order", "duplicate")]
                               [Discriminator("orders.create", 2)]
-                              public sealed record Duplicate : IRequest, IQueuable;
+                              [RequestTransport("queue")]
+                              public sealed record Duplicate : IRequest;
                               """;
 
         // Act
@@ -541,10 +543,12 @@ public sealed class GeneratorDiagnosticsTests
                               using Cntryl.Portia;
                               [RequestRoute("*", "orders", "order", "create")]
                               [Discriminator("orders.create", 2)]
-                              public sealed record Original : IRequest, IQueuable;
+                              [RequestTransport("queue")]
+                              public sealed record Original : IRequest;
                               [RequestRoute("*", "orders", "order", "duplicate")]
                               [Discriminator("orders.create", 2)]
-                              public sealed record Duplicate : IRequest, IQueuable;
+                              [RequestTransport("queue")]
+                              public sealed record Duplicate : IRequest;
                               """;
         var parseOptions = new CSharpParseOptions(
             LanguageVersion.Preview);
@@ -580,7 +584,7 @@ public sealed class GeneratorDiagnosticsTests
         var diagnostic = Assert.Single(result.Diagnostics, item => item.Id == "PORTIA022");
         Assert.Equal("Duplicate", movedSource.Substring(diagnostic.Location.SourceSpan.Start,
             diagnostic.Location.SourceSpan.Length));
-        Assert.Equal(7, diagnostic.Location.GetLineSpan().StartLinePosition.Line);
+        Assert.Equal(9, diagnostic.Location.GetLineSpan().StartLinePosition.Line);
     }
 
     [Fact]
@@ -657,7 +661,8 @@ public sealed class GeneratorDiagnosticsTests
                               using Cntryl.Portia;
                               using Cntryl.Portia.Testing;
                               [RequestRoute("*", "orders", "order", "create")]
-                              public sealed record CreateOrder : IRequest, IQueuable;
+                              [RequestTransport("queue")]
+                              public sealed record CreateOrder : IRequest;
                               """;
 
         // Act
@@ -675,7 +680,8 @@ public sealed class GeneratorDiagnosticsTests
                               using Cntryl.Portia;
                               [RequestRoute("*", "ar\u0435a", "orders", "create")]
                               [Discriminator("orders.create")]
-                              public sealed record CreateOrder : IRequest, IQueuable;
+                              [RequestTransport("queue")]
+                              public sealed record CreateOrder : IRequest;
                               """;
 
         // Act
@@ -690,9 +696,9 @@ public sealed class GeneratorDiagnosticsTests
 
     [Theory]
     [InlineData("PORTIA020",
-        "[RequestRoute(\"*\", \"orders\", \"order\", \"create\")]\npublic sealed record CreateOrder : IRequest, IQueuable;")]
+        "[RequestRoute(\"*\", \"orders\", \"order\", \"create\")]\n[RequestTransport(\"queue\")] public sealed record CreateOrder : IRequest;")]
     [InlineData("PORTIA024",
-        "[RequestRoute(\"*\", \"bad/area\", \"order\", \"create\")]\n[Discriminator(\"orders.create\")]\npublic sealed record CreateOrder : IRequest, IQueuable;")]
+        "[RequestRoute(\"*\", \"bad/area\", \"order\", \"create\")]\n[Discriminator(\"orders.create\")]\n[RequestTransport(\"queue\")] public sealed record CreateOrder : IRequest;")]
     [InlineData("PORTIA029",
         "[RequestRoute(\"*\", \"orders\", \"order\", \"create\")]\n[Discriminator(\"orders.create\")]\npublic sealed record CreateOrder : IRequest, IBadTransport;\n[RequestTransport(\"bad/id\")] public interface IBadTransport;")]
     public void ShouldHonorPragmaSuppressionGivenPragmaWithoutRetainingSyntaxTrees(string id, string declaration)
@@ -714,9 +720,9 @@ public sealed class GeneratorDiagnosticsTests
 
     [Theory]
     [InlineData("PORTIA020",
-        "[RequestRoute(\"*\", \"orders\", \"order\", \"create\")]\npublic sealed record CreateOrder : IRequest, IQueuable;")]
+        "[RequestRoute(\"*\", \"orders\", \"order\", \"create\")]\n[RequestTransport(\"queue\")] public sealed record CreateOrder : IRequest;")]
     [InlineData("PORTIA024",
-        "[RequestRoute(\"*\", \"bad/area\", \"order\", \"create\")]\n[Discriminator(\"orders.create\")]\npublic sealed record CreateOrder : IRequest, IQueuable;")]
+        "[RequestRoute(\"*\", \"bad/area\", \"order\", \"create\")]\n[Discriminator(\"orders.create\")]\n[RequestTransport(\"queue\")] public sealed record CreateOrder : IRequest;")]
     [InlineData("PORTIA029",
         "[RequestRoute(\"*\", \"orders\", \"order\", \"create\")]\n[Discriminator(\"orders.create\")]\npublic sealed record CreateOrder : IRequest, IBadTransport;\n[RequestTransport(\"bad/id\")] public interface IBadTransport;")]
     public void ShouldIgnorePragmaGivenInactivePragmaDisable(string id, string declaration)
@@ -739,9 +745,9 @@ public sealed class GeneratorDiagnosticsTests
 
     [Theory]
     [InlineData("PORTIA020",
-        "[RequestRoute(\"*\", \"orders\", \"order\", \"create\")]\npublic sealed record CreateOrder : IRequest, IQueuable;")]
+        "[RequestRoute(\"*\", \"orders\", \"order\", \"create\")]\n[RequestTransport(\"queue\")] public sealed record CreateOrder : IRequest;")]
     [InlineData("PORTIA024",
-        "[RequestRoute(\"*\", \"bad/area\", \"order\", \"create\")]\n[Discriminator(\"orders.create\")]\npublic sealed record CreateOrder : IRequest, IQueuable;")]
+        "[RequestRoute(\"*\", \"bad/area\", \"order\", \"create\")]\n[Discriminator(\"orders.create\")]\n[RequestTransport(\"queue\")] public sealed record CreateOrder : IRequest;")]
     [InlineData("PORTIA029",
         "[RequestRoute(\"*\", \"orders\", \"order\", \"create\")]\n[Discriminator(\"orders.create\")]\npublic sealed record CreateOrder : IRequest, IBadTransport;\n[RequestTransport(\"bad/id\")] public interface IBadTransport;")]
     public void ShouldIgnorePragmaGivenInactivePragmaRestore(string id, string declaration)
@@ -765,9 +771,9 @@ public sealed class GeneratorDiagnosticsTests
 
     [Theory]
     [InlineData("PORTIA020",
-        "[RequestRoute(\"*\", \"orders\", \"order\", \"create\")]\npublic sealed record CreateOrder : IRequest, IQueuable;")]
+        "[RequestRoute(\"*\", \"orders\", \"order\", \"create\")]\n[RequestTransport(\"queue\")] public sealed record CreateOrder : IRequest;")]
     [InlineData("PORTIA024",
-        "[RequestRoute(\"*\", \"bad/area\", \"order\", \"create\")]\n[Discriminator(\"orders.create\")]\npublic sealed record CreateOrder : IRequest, IQueuable;")]
+        "[RequestRoute(\"*\", \"bad/area\", \"order\", \"create\")]\n[Discriminator(\"orders.create\")]\n[RequestTransport(\"queue\")] public sealed record CreateOrder : IRequest;")]
     [InlineData("PORTIA029",
         "[RequestRoute(\"*\", \"orders\", \"order\", \"create\")]\n[Discriminator(\"orders.create\")]\npublic sealed record CreateOrder : IRequest, IBadTransport;\n[RequestTransport(\"bad/id\")] public interface IBadTransport;")]
     public void ShouldHonorSuppressMessageGivenSuppressMessageWithoutRetainingSymbols(string id, string declaration)
@@ -813,7 +819,8 @@ public sealed class GeneratorDiagnosticsTests
                               using Cntryl.Portia.Testing;
                               [RequestRoute("tenant/escape", "orders", "order", "create")]
                               [Discriminator("orders.create")]
-                              public sealed record CreateOrder : IRequest, IQueuable;
+                              [RequestTransport("queue")]
+                              public sealed record CreateOrder : IRequest;
                               """;
 
         // Act

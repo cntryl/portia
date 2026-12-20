@@ -1715,7 +1715,7 @@ public sealed class HttpBindingTests : IAsyncDisposable
 
     /// <summary>
     ///     Verifies the <c>Prefer: respond-async</c> pivot: a request that's also
-    ///     <see cref="IQueuable" /> is enqueued and answered with 202 Accepted instead of dispatched
+    ///     the queue capability is enqueued and answered with 202 Accepted instead of dispatched
     ///     synchronously, with no separate "Async"-suffixed endpoint to opt into it.
     /// </summary>
     [Fact]
@@ -2460,7 +2460,7 @@ public sealed class HttpBindingTests : IAsyncDisposable
             RequestQueueOptions? options = null,
             CancellationToken ct = default
         )
-            where TRequest : IRequest, IQueuable
+            where TRequest : IRequest
         {
             Enqueued.Add(request);
             ActorTokens.Add(options?.ActorToken);

@@ -25,7 +25,7 @@ public sealed class FitzRequestQueuePublisher(
         TRequest request,
         RequestQueueOptions? options = null,
         CancellationToken ct = default
-    ) where TRequest : IRequest, IQueuable
+    ) where TRequest : IRequest
     {
         ArgumentNullException.ThrowIfNull(request);
         options?.Validate();

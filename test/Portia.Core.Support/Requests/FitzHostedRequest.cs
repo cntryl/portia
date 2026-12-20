@@ -1,3 +1,3 @@
 namespace Cntryl.Portia;
 
-public sealed record FitzHostedRequest : IRequest, IQueuable, INotifiable, ISchedulable;
+public sealed record FitzHostedRequest : IRequest, INotifiable, ISchedulable;

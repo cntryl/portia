@@ -230,7 +230,8 @@ public sealed class RequestGuardGeneratorTests
                               {
                                   [Discriminator("requests.component")]
                                   [RequestRoute("app", "components", "*", "run")]
-                                  public sealed record Component : IRequest, IQueuable;
+                                  [RequestTransport("queue")]
+                                  public sealed record Component : IRequest;
                               }
                               namespace Guards
                               {

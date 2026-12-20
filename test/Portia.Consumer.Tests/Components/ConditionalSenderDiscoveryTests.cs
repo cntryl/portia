@@ -45,7 +45,8 @@ public sealed class ConditionalSenderDiscoveryTests
                  using Microsoft.Extensions.DependencyInjection;
                  [RequestRoute("app", "jobs", "requests", "run")]
                  [Discriminator("test.conditional_queue")]
-                 public sealed record Queued : IRequest, IQueuable;
+                 [RequestTransport("queue")]
+                 public sealed record Queued : IRequest;
                  public static class Scenario
                  {
                      public static async Task Run(IServiceCollection services, IRequestQueuePublisher? publisher)

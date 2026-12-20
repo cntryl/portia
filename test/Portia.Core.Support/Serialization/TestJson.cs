@@ -41,15 +41,17 @@ public static class TestJson
         IEnumerable<IJsonDomainEventUpcaster>? upcasters = null
     ) => new(catalog, upcasters, Options());
 
-    public static JsonRequestSerializer Serializer(params Type[] types) => new(
-        types.Select((type, index) => new RequestTransportRegistration(type, [RequestTransportId.Callable],
-            Route(type, index),
-            new DiscriminatorAttribute(Name(type)))),
-        Options());
+    public static JsonRequestSerializer Serializer(params Type[] types) => Serializer(RequestTransportId.Callable, types);
 
-    public static RequestTransportCatalog Catalog(RequestTransportId transport, params Type[] types) => new(
+    public static JsonRequestSerializer Serializer(RequestTransportId transport, params Type[] types) =>
+        new(Registrations(transport, types), Options());
+
+    public static RequestTransportCatalog Catalog(RequestTransportId transport, params Type[] types) =>
+        new(Registrations(transport, types));
+
+    static IEnumerable<RequestTransportRegistration> Registrations(RequestTransportId transport, IEnumerable<Type> types) =>
         types.Select((type, index) => new RequestTransportRegistration(type, [transport], Route(type, index),
-            new DiscriminatorAttribute(Name(type)))));
+            new DiscriminatorAttribute(Name(type))));
 
     static RequestRouteAttribute Route(Type type, int index) => type == typeof(UniversalAction)
         ? new RequestRouteAttribute("test", "shared", "action", "run")

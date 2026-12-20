@@ -3,4 +3,5 @@ namespace Cntryl.Portia;
 [RequestRoute("test", "shared", "action", "run")]
 [Discriminator("test.shared.universal-action")]
 [RequestTransport("callable")]
-public sealed record UniversalAction(int Value) : IRequest, IQueuable, INotifiable, ISchedulable;
+[RequestTransport("queue")]
+public sealed record UniversalAction(int Value) : IRequest, INotifiable, ISchedulable;

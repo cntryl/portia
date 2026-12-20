@@ -204,11 +204,9 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
         if (verb == null)
             return null;
 
-        // A mutating verb whose request also opted into IQueuable automatically gets the
-        // Prefer-header enqueue pivot — there's no separate "Async"-suffixed method to remember;
-        // the same MapPortiaPost/Put/Patch/Delete call just behaves differently based on what the
-        // request itself declared, exactly like every other transport marker in this framework.
-        var isQueuable = requestType.AllInterfaces.Any(iface => SymbolNames.Is(iface, "Cntryl.Portia.IQueuable"));
+        // A mutable endpoint can honor the async preference when its request declares queue delivery.
+        var isQueuable = RequestTransportAttributes.On(requestType).Any(static attribute =>
+            attribute.ConstructorArguments.Length == 1 && attribute.ConstructorArguments[0].Value is "queue");
 
         var kind = method.Name switch
         {
@@ -221,7 +219,7 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
         if (kind == CallKind.Queue && method.TypeArguments.Length == 2)
         {
             return Invalid(invocation,
-                "asynchronous queue dispatch requires a no-result IRequest; remove IQueuable from a result-bearing request");
+                "asynchronous queue dispatch requires a no-result IRequest; remove the queue capability from a result-bearing request");
         }
 
         var resultTypeSymbol = bodyCase ? method.ContainingType.TypeArguments.FirstOrDefault() :

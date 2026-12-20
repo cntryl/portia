@@ -4,4 +4,5 @@ namespace Cntryl.Portia;
 [Discriminator("test.http.guarded-queue.run")]
 [RequiresPermission("http:guarded-queue")]
 [RequestTransport("callable")]
-public sealed record HttpGuardedQueueAction : IRequest, IQueuable;
+[RequestTransport("queue")]
+public sealed record HttpGuardedQueueAction : IRequest;

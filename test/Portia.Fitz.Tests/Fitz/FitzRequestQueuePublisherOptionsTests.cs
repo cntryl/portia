@@ -12,7 +12,7 @@ public sealed class FitzRequestQueuePublisherOptionsTests
     {
         // Arrange
         var queue = new PublicationQueue();
-        var serializer = TestJson.Serializer(typeof(UniversalAction));
+        var serializer = TestJson.Serializer(RequestTransportId.Queue, typeof(UniversalAction));
         var publisher = new FitzRequestQueuePublisher(queue, serializer);
         var request = new UniversalAction(42);
         var metadata = new RequestMetadata(Uuid.CreateVersion4(), Uuid.CreateVersion4(), Uuid.CreateVersion4());
@@ -38,13 +38,35 @@ public sealed class FitzRequestQueuePublisherOptionsTests
         Assert.DoesNotContain("actor-token", options.ToString(), StringComparison.Ordinal);
     }
 
+    /// <summary>A generated descriptor for another transport cannot authorize queue publication.</summary>
+    [Fact]
+    public async Task ShouldRejectBeforeTouchingQueueGivenNoQueueCapability()
+    {
+        // Arrange
+        var queue = new PublicationQueue();
+        var serializer = TestJson.Serializer(RequestTransportId.Queue, typeof(UniversalAction));
+        var registration = new RequestTransportRegistration(typeof(UniversalAction), [RequestTransportId.Notice],
+            new RequestRouteAttribute("test", "shared", "action", "run"), new DiscriminatorAttribute("test.shared.universal-action"));
+        var publisher = new FitzRequestQueuePublisher(queue, serializer, new RequestTransportCatalog([registration]));
+        var request = new UniversalAction(1);
+        var ct = TestContext.Current.CancellationToken;
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => publisher.EnqueueAsync(request, ct: ct).AsTask());
+
+        // Assert
+        var error = Assert.IsType<InvalidOperationException>(failure);
+        Assert.Contains("does not declare transport 'queue'", error.Message, StringComparison.Ordinal);
+        Assert.Equal(0, queue.Accepted);
+    }
+
     /// <summary>The publisher keeps an explicitly identified operation when no metadata is supplied.</summary>
     [Fact]
     public async Task ShouldPreserveTypedOperationIdentityGivenPublishingWithOptions()
     {
         // Arrange
         var queue = new PublicationQueue();
-        var serializer = TestJson.Serializer(typeof(IdentifiedCommand));
+        var serializer = TestJson.Serializer(RequestTransportId.Queue, typeof(IdentifiedCommand));
         var publisher = new FitzRequestQueuePublisher(queue, serializer);
         var request = new IdentifiedCommand(Uuid.CreateVersion4());
 
@@ -62,7 +84,7 @@ public sealed class FitzRequestQueuePublisherOptionsTests
     {
         // Arrange
         var queue = new PublicationQueue();
-        var serializer = TestJson.Serializer(typeof(UniversalAction));
+        var serializer = TestJson.Serializer(RequestTransportId.Queue, typeof(UniversalAction));
         var publisher = new FitzRequestQueuePublisher(queue, serializer);
         var parent = new RequestContext<UniversalAction>(new UniversalAction(1));
         var options = new RequestQueueOptions(TimeSpan.FromSeconds(2), 1) { ActorToken = "actor-token" };
@@ -87,7 +109,7 @@ public sealed class FitzRequestQueuePublisherOptionsTests
         // Arrange
         var queue = new PublicationQueue();
         var publisher =
-            new FitzRequestQueuePublisher(queue, TestJson.Serializer(typeof(UniversalAction)));
+            new FitzRequestQueuePublisher(queue, TestJson.Serializer(RequestTransportId.Queue, typeof(UniversalAction)));
         var options = new RequestQueueOptions(TimeSpan.FromMilliseconds(milliseconds), (uint)hours);
 
         // Act
@@ -106,7 +128,7 @@ public sealed class FitzRequestQueuePublisherOptionsTests
         // Arrange
         var queue = new PublicationQueue();
         var publisher =
-            new FitzRequestQueuePublisher(queue, TestJson.Serializer(typeof(UniversalAction)));
+            new FitzRequestQueuePublisher(queue, TestJson.Serializer(RequestTransportId.Queue, typeof(UniversalAction)));
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
 
@@ -127,7 +149,7 @@ public sealed class FitzRequestQueuePublisherOptionsTests
         // Arrange
         var queue = new PublicationQueue { SupportsLifetime = false };
         var publisher =
-            new FitzRequestQueuePublisher(queue, TestJson.Serializer(typeof(UniversalAction)));
+            new FitzRequestQueuePublisher(queue, TestJson.Serializer(RequestTransportId.Queue, typeof(UniversalAction)));
 
         // Act
         var failure = await Record.ExceptionAsync(() =>
@@ -148,7 +170,7 @@ public sealed class FitzRequestQueuePublisherOptionsTests
         // Arrange
         var queue = new PublicationQueue();
         var publisher =
-            new FitzRequestQueuePublisher(queue, TestJson.Serializer(typeof(UniversalAction)));
+            new FitzRequestQueuePublisher(queue, TestJson.Serializer(RequestTransportId.Queue, typeof(UniversalAction)));
 
         // Act
         await publisher.EnqueueAsync(new UniversalAction(1), ct: TestContext.Current.CancellationToken);

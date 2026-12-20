@@ -14,7 +14,6 @@ static class RequestTransportDiscovery
 {
     const string RequestRouteAttributeMetadataName = "Cntryl.Portia.RequestRouteAttribute";
     const string DiscriminatorAttributeMetadataName = "Cntryl.Portia.DiscriminatorAttribute";
-    const string RequestTransportAttributeMetadataName = "Cntryl.Portia.RequestTransportAttribute";
     const string RequestWithResultMetadataName = "IRequest`1";
     const string StreamRequestMetadataName = "IStreamRequest`1";
 
@@ -151,7 +150,7 @@ static class RequestTransportDiscovery
         if (symbol.IsAbstract)
             return null;
 
-        foreach (var attribute in TransportAttributes(symbol))
+        foreach (var attribute in RequestTransportAttributes.On(symbol))
         {
             var id = attribute.ConstructorArguments.ElementAtOrDefault(0).Value as string ?? string.Empty;
 
@@ -253,14 +252,9 @@ static class RequestTransportDiscovery
 
     static bool HasTransportDeclaration(INamedTypeSymbol symbol) => GetTransportIds(symbol).Length != 0;
 
-    static IEnumerable<AttributeData> TransportAttributes(INamedTypeSymbol symbol) =>
-        symbol.GetAttributes().Concat(symbol.AllInterfaces.SelectMany(iface => iface.GetAttributes()))
-            .Where(attribute => attribute.AttributeClass is { } attributeType &&
-                                SymbolNames.Is(attributeType, RequestTransportAttributeMetadataName));
-
     static string[] GetTransportIds(INamedTypeSymbol symbol)
     {
-        var transports = TransportAttributes(symbol)
+        var transports = RequestTransportAttributes.On(symbol)
             .Select(attribute => attribute.ConstructorArguments.ElementAtOrDefault(0).Value as string)
             .Where(static id => !string.IsNullOrWhiteSpace(id))
             .Select(static id => id!)

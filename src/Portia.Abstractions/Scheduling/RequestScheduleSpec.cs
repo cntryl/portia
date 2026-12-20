@@ -13,10 +13,10 @@ public sealed record RequestScheduleSpec(
     /// <summary>Hands each firing to the application's queue handoff. Requires single delivery and a queuable request.</summary>
     public bool EnqueueOnFiring { get; init; }
 
-    internal void ValidateQueueHandoff(IRequest request)
+    internal void ValidateQueueHandoff()
     {
-        if (EnqueueOnFiring && (DeliveryMode != RequestScheduleDeliveryMode.One || request is not IQueuable))
-            throw new ArgumentException("Queue handoff requires single delivery and a queuable request.");
+        if (EnqueueOnFiring && DeliveryMode != RequestScheduleDeliveryMode.One)
+            throw new ArgumentException("Queue handoff requires single delivery.");
     }
 
     internal static void RequireHandoffTransports(IRequest request, RequestTransportRegistration registration)
@@ -24,7 +24,7 @@ public sealed record RequestScheduleSpec(
         if (request is not ISchedulable || !registration.Transports.Contains(RequestTransportId.Schedule))
             throw new InvalidRequestTransportException(request, RequestTransportId.Schedule);
 
-        if (request is not IQueuable || !registration.Transports.Contains(RequestTransportId.Queue))
+        if (!registration.Transports.Contains(RequestTransportId.Queue))
             throw new InvalidRequestTransportException(request, RequestTransportId.Queue);
     }
 }

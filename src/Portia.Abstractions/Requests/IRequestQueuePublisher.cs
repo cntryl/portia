@@ -13,5 +13,5 @@ public interface IRequestQueuePublisher
         TRequest request,
         RequestQueueOptions? options = null,
         CancellationToken ct = default
-    ) where TRequest : IRequest, IQueuable;
+    ) where TRequest : IRequest;
 }
