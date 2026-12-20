@@ -1106,9 +1106,9 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
     sealed class FitzWorkloadCoordinatorWorker(
         FitzClient client,
         FitzApplicationConnection connection,
-        IWorkloadCoordinator coordinator) : IWorkloadCoordinatorConformanceWorker
+        IWorkloadPartitionCoordinator coordinator) : IWorkloadCoordinatorConformanceWorker
     {
-        public IWorkloadCoordinator Coordinator { get; } = coordinator;
+        public IWorkloadPartitionCoordinator Coordinator { get; } = coordinator;
 
         public async ValueTask DisposeAsync()
         {

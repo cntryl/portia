@@ -23,6 +23,22 @@ public static class WorkloadCoordinatorConformance
         await VerifyReconciliationAsync(probe, ct).ConfigureAwait(false);
     }
 
+    static Task RunWorkerAsync(
+        IWorkloadPartitionCoordinator coordinator,
+        Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
+        Func<WorkloadIdentity, CancellationToken, Task> track,
+        CancellationToken ct
+    )
+    {
+        var driver = new ShardDispatch(new PassGate(2), TimeProvider.System, coordinator.ReconciliationInterval);
+        return coordinator.RunPartitionsAsync(workloads, (snapshot, ownership) => driver.RunAsync(snapshot,
+            (identity, _, _) => new ShardDispatch.Assignment(async (_, token) =>
+            {
+                await track(identity, token).ConfigureAwait(false);
+                return new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan);
+            }, static () => ValueTask.CompletedTask), ownership), ct);
+    }
+
     static async ValueTask VerifyExclusiveOwnershipAsync(
         IWorkloadCoordinatorConformanceProbe probe,
         CancellationToken ct
@@ -49,9 +65,9 @@ public static class WorkloadCoordinatorConformance
         {
             first = await probe.OpenWorkerAsync(ct).ConfigureAwait(false);
             second = await probe.OpenWorkerAsync(ct).ConfigureAwait(false);
-            runs.Add(first.Coordinator.RunAsync(() => [identity],
+            runs.Add(RunWorkerAsync(first.Coordinator, () => [identity],
                 (owned, ownership) => Run(0, owned, ownership), firstLifetime.Token));
-            runs.Add(second.Coordinator.RunAsync(() => [identity],
+            runs.Add(RunWorkerAsync(second.Coordinator, () => [identity],
                 (owned, ownership) => Run(1, owned, ownership), secondLifetime.Token));
 
             int initialOwner;
@@ -164,8 +180,8 @@ public static class WorkloadCoordinatorConformance
         {
             first = await probe.OpenWorkerAsync(ct).ConfigureAwait(false);
             second = await probe.OpenWorkerAsync(ct).ConfigureAwait(false);
-            runs.Add(first.Coordinator.RunAsync(() => Volatile.Read(ref snapshot), Run, firstLifetime.Token));
-            runs.Add(second.Coordinator.RunAsync(() => Volatile.Read(ref snapshot), Run, secondLifetime.Token));
+            runs.Add(RunWorkerAsync(first.Coordinator, () => Volatile.Read(ref snapshot), Run, firstLifetime.Token));
+            runs.Add(RunWorkerAsync(second.Coordinator, () => Volatile.Read(ref snapshot), Run, secondLifetime.Token));
 
             try
             {
