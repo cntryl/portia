@@ -35,14 +35,13 @@ public sealed class InMemoryRequestTransportTests
         Assert.Same(prior, Assert.Single(scheduler.Schedules).Value);
     }
 
-    /// <summary>Queue and notice publication preserve logical request identity.</summary>
+    /// <summary>Queue publication preserves logical request identity.</summary>
     [Fact]
-    public async Task ShouldCaptureIdentityGivenQueueAndNoticePublications()
+    public async Task ShouldCaptureIdentityGivenQueuePublication()
     {
         // Arrange
         await using var app = new ApplicationFixture(builder => builder.AddRequestHandler<UniversalActionHandler>());
         var queue = app.Services.GetRequiredService<IRequestQueuePublisher>();
-        var notice = app.Services.GetRequiredService<INoticeRequestSender>();
         var observed = app.Services.GetRequiredService<InMemoryRequestTransports>();
         var request = new UniversalAction(42);
         var metadata = RequestMetadata.FromRequest(request);
@@ -50,11 +49,9 @@ public sealed class InMemoryRequestTransportTests
 
         // Act
         await queue.EnqueueAsync(request, new RequestQueueOptions { Metadata = metadata }, ct);
-        await notice.PublishAsync(request, new RequestNoticeOptions { Metadata = metadata }, ct);
 
         // Assert
         Assert.Same(metadata, Assert.Single(observed.Queued).Metadata);
-        Assert.Same(metadata, Assert.Single(observed.Notices).Metadata);
     }
 
     /// <summary>Ensuring a definition keeps one cancellation identity.</summary>

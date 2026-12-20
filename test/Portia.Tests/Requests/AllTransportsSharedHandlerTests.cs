@@ -5,7 +5,7 @@ namespace Cntryl.Portia;
 /// <summary>
 ///     Proves the framework's central claim directly: one handler, unmodified, runs identically
 ///     whether reached by direct in-process dispatch, a queue, RPC, or a notification (the shape
-///     shared by Fitz notice fanout and a fired Fitz schedule entry). <see cref="UniversalAction" />
+///     used by fired Fitz schedule entries). <see cref="UniversalAction" />
 ///     and <see cref="UniversalActionHandler" /> are dispatched through all four transport runners in
 ///     this one test — not four different handlers that merely look alike.
 /// </summary>
@@ -51,11 +51,11 @@ public sealed class AllTransportsSharedHandlerTests
         Assert.True(Assert.IsType<RemoteRequestOutcome.Completed>(rpcResult).Result.IsSuccess);
         Assert.Equal([1, 2, 3], handler.HandledValues);
 
-        // Notification — the shape shared by Fitz notice fanout and a fired schedule entry.
+        // Scheduled delivery through the notification runner.
         var notificationConsumer = new FakeRequestNotificationConsumer(
         [
             new RequestNotification(new UniversalAction(4), null, RequestMetadata.Create(),
-                new NoticeInvocation("notice://test/work/item"))
+                new ScheduleInvocation("schedule://test/work/item/run"))
         ]);
         var notificationRunner = new RequestNotificationRunner(
             notificationConsumer, RequestDeliveryScopes.Fixed(bus, new AlwaysValidActorValidator()));

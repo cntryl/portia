@@ -43,7 +43,6 @@ retain that execution throughout enumeration. Cancellation remains an explicit
 | `HttpInvocation` | Method, path including path base, matched route pattern, ASP.NET request identifier |
 | `RpcInvocation` | Actual received RPC route |
 | `QueueInvocation` | Actual queue route and transport-reported attempt |
-| `NoticeInvocation` | Actual received notice route |
 | `ScheduleInvocation` | Actual received schedule route |
 
 HTTP paths exclude query strings. Context does not carry raw credentials, headers,

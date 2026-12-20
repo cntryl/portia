@@ -88,10 +88,6 @@ public sealed class ExplicitRegistrationConsumerTests
                               [Discriminator("app.accounts.queue")]
                               [RequestTransport("queue")]
                               public sealed record QueueAccount(int Amount) : IRequest;
-                              [RequestRoute("app", "accounts", "*", "notice")]
-                              [Discriminator("app.accounts.notice")]
-                              [RequestTransport("notice")]
-                              public sealed record NoticeAccount(int Amount) : IRequest;
                               [RequestRoute("app", "accounts", "*", "schedule")]
                               [Discriminator("app.accounts.schedule")]
                               [RequestTransport("schedule")]
@@ -102,8 +98,6 @@ public sealed class ExplicitRegistrationConsumerTests
                                       => sender.SendAsync(new CallAccount(10));
                                   public static ValueTask Queue(IRequestQueuePublisher sender)
                                       => sender.EnqueueAsync(new QueueAccount(10));
-                                  public static ValueTask Notice(INoticeRequestSender sender)
-                                      => sender.PublishAsync(new NoticeAccount(10));
                                   public static ValueTask<string> Schedule(IRequestScheduler sender, RequestScheduleSpec spec)
                                       => sender.ScheduleAsync(new ScheduleAccount(10),
                                           new RequestScheduleOptions(spec, RequestActor.System));
@@ -117,10 +111,9 @@ public sealed class ExplicitRegistrationConsumerTests
                                           .OfType<RequestTransportRegistration>()
                                           .Select(registration => registration.RequestType)
                                           .ToArray();
-                                      return requests.Length == 4
+                                      return requests.Length == 3
                                           && requests.Contains(typeof(CallAccount))
                                           && requests.Contains(typeof(QueueAccount))
-                                          && requests.Contains(typeof(NoticeAccount))
                                           && requests.Contains(typeof(ScheduleAccount));
                                   }
                               }

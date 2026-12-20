@@ -91,7 +91,6 @@ public sealed class OperationalConfigurationTests
         // Assert
         Assert.Same(replacement, Assert.Single(services, service => service.ServiceType == typeof(IEventStore)).ImplementationInstance);
         _ = Assert.Single(services, service => service.ServiceType == typeof(IRequestQueuePublisher));
-        _ = Assert.Single(services, service => service.ServiceType == typeof(INoticeRequestSender));
         _ = Assert.Single(services, service => service.ServiceType == typeof(IRemoteRequestSender));
         _ = Assert.Single(services, service => service.ServiceType == typeof(IRequestScheduler));
     }

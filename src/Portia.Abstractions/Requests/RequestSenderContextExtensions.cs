@@ -65,33 +65,6 @@ public static class RequestSenderContextExtensions
         }, ct);
     }
 
-    /// <summary>Publishes a child notice using the parent's correlation and causation identities.</summary>
-    /// <typeparam name="TRequest">The concrete request type.</typeparam>
-    /// <param name="sender">The sender that broadcasts the request.</param>
-    /// <param name="request">The request to publish.</param>
-    /// <param name="parent">The execution that caused this request.</param>
-    /// <param name="options">Optional routing. An explicit credential overrides the parent's validated credential.</param>
-    /// <param name="ct">Cancels the publication.</param>
-    /// <returns>Provider acceptance. Each subscriber dispatches independently.</returns>
-    public static ValueTask PublishChildAsync<TRequest>(
-        this INoticeRequestSender sender,
-        TRequest request,
-        IExecutionContext parent,
-        RequestNoticeOptions? options = null,
-        CancellationToken ct = default
-    ) where TRequest : IRequest
-    {
-        if (options?.Metadata is not null)
-            throw new ArgumentException("Use PublishAsync when supplying explicit request metadata.", nameof(options));
-
-        var publication = options ?? new RequestNoticeOptions();
-        return sender.PublishAsync(request, publication with
-        {
-            Metadata = ChildMetadata(request, parent),
-            ActorToken = Credential(publication.ActorToken, parent)
-        }, ct);
-    }
-
     /// <summary>Creates a schedule template caused by the parent execution.</summary>
     /// <typeparam name="TRequest">The concrete request type.</typeparam>
     /// <param name="sender">The scheduler that stores the template.</param>

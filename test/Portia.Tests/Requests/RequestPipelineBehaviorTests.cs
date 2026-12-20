@@ -612,22 +612,21 @@ public sealed class RequestPipelineBehaviorTests
             new HttpInvocation("GET", "/x", "/x", "x"),
             new RpcInvocation("x"),
             new QueueInvocation("x", 1),
-            new NoticeInvocation("x"),
             new ScheduleInvocation("x"),
             new CustomInvocation(),
         ];
 
         // Act
         var names = invocations.Select(invocation => invocation.TransportName).ToArray();
-        var relationships = invocations.Take(6).Select(invocation => invocation.TraceRelationship).ToArray();
+        var relationships = invocations.Select(invocation => invocation.TraceRelationship).ToArray();
         var messagingSystem = invocations[0].MessagingSystem;
 
         // Assert
-        Assert.Equal(["local", "http", "rpc", "queue", "notice", "schedule", "custom"], names);
+        Assert.Equal(["local", "http", "rpc", "queue", "schedule", "custom"], names);
         Assert.Equal(
         [
             RequestTraceRelationship.Parent, RequestTraceRelationship.Parent, RequestTraceRelationship.Parent,
-            RequestTraceRelationship.Link, RequestTraceRelationship.Link, RequestTraceRelationship.Link,
+            RequestTraceRelationship.Link, RequestTraceRelationship.Link, RequestTraceRelationship.Parent,
         ], relationships);
         Assert.Null(messagingSystem);
     }

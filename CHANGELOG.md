@@ -6,6 +6,10 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+- Remove the generic Fitz request-notice sender, worker, and routing API. Use native Fitz
+  notices for optional signals or one addressed Portia queue per recipient.
+  [Request notice migration](docs/fitz.md#migrate-request-notices)
+
 - Internalize `MultiTenantRunner`, `TenantDirectorySnapshots`, and `TenantStopTimeoutException`.
   Use hosted worker coordination and register a tenant directory through
   `AddEventSourcedTenantDirectory` or `ITenantDirectory`. The snapshot store and roster contract

@@ -24,10 +24,8 @@ public sealed class TransportCredentialFlowTests
     )
     {
         // Arrange
-        var notice = new CapturingNotice();
         var queue = new CapturingQueue();
         var services = new ServiceCollection();
-        _ = services.AddSingleton<INoticeRequestSender>(notice);
         _ = services.AddSingleton<IRequestQueuePublisher>(queue);
         _ = services.AddPortia()
             .AddRequestHandler<PublishFromIngressHandler>()
@@ -59,21 +57,17 @@ public sealed class TransportCredentialFlowTests
         // Assert
         Assert.True(result.IsSuccess);
         var inheritedCredential = validated && authenticated ? credential : null;
-        Assert.Equal(inheritedCredential, notice.Publication?.ActorToken);
         Assert.Equal(queueCredential ?? inheritedCredential, queue.Publication?.ActorToken);
-        var sent = Assert.IsType<RequestMetadata>(notice.Publication?.Metadata);
         var enqueued = Assert.IsType<RequestMetadata>(queue.Publication?.Metadata);
-        Assert.Equal(sent.CorrelationId, enqueued.CorrelationId);
-        Assert.Equal(sent.CausationId, enqueued.CausationId);
 
         if (validated)
-            Assert.Equal(metadata.CorrelationId, sent.CorrelationId);
+            Assert.Equal(metadata.CorrelationId, enqueued.CorrelationId);
     }
 
     internal sealed record PublishFromIngress(bool ThroughLocalChild, string? QueueCredential) : IRequest;
     internal sealed record PublishFromChild(string? QueueCredential) : IRequest;
 
-    internal sealed class PublishFromIngressHandler(IRequestBus bus, INoticeRequestSender output, IRequestQueuePublisher queue)
+    internal sealed class PublishFromIngressHandler(IRequestBus bus, IRequestQueuePublisher queue)
         : IRequestHandler<PublishFromIngress>
     {
         public async ValueTask<Result> HandleAsync(IRequestContext<PublishFromIngress> context, CancellationToken ct)
@@ -81,30 +75,18 @@ public sealed class TransportCredentialFlowTests
             if (context.Request.ThroughLocalChild)
                 return await bus.SendAsync(new PublishFromChild(context.Request.QueueCredential), context, ct);
 
-            await PublishAsync(output, queue, context.Request.QueueCredential, context, ct);
+            await queue.EnqueueChildAsync(new UniversalAction(2), context, new RequestQueueOptions { ActorToken = context.Request.QueueCredential }, ct);
             return Result.Success;
         }
     }
 
-    internal sealed class PublishFromChildHandler(INoticeRequestSender output, IRequestQueuePublisher queue) : IRequestHandler<PublishFromChild>
+    internal sealed class PublishFromChildHandler(IRequestQueuePublisher queue) : IRequestHandler<PublishFromChild>
     {
         public async ValueTask<Result> HandleAsync(IRequestContext<PublishFromChild> context, CancellationToken ct)
         {
-            await PublishAsync(output, queue, context.Request.QueueCredential, context, ct);
+            await queue.EnqueueChildAsync(new UniversalAction(2), context, new RequestQueueOptions { ActorToken = context.Request.QueueCredential }, ct);
             return Result.Success;
         }
-    }
-
-    static async ValueTask PublishAsync(
-        INoticeRequestSender output,
-        IRequestQueuePublisher queue,
-        string? queueCredential,
-        IExecutionContext parent,
-        CancellationToken ct
-    )
-    {
-        await output.PublishChildAsync(new UniversalAction(1), parent, ct: ct);
-        await queue.EnqueueChildAsync(new UniversalAction(2), parent, new RequestQueueOptions { ActorToken = queueCredential }, ct);
     }
 
     sealed class CapturingQueue : IRequestQueuePublisher
@@ -114,21 +96,6 @@ public sealed class TransportCredentialFlowTests
         public ValueTask EnqueueAsync<TRequest>(
             TRequest request,
             RequestQueueOptions? options = null,
-            CancellationToken ct = default
-        ) where TRequest : IRequest
-        {
-            Publication = options;
-            return ValueTask.CompletedTask;
-        }
-    }
-
-    sealed class CapturingNotice : INoticeRequestSender
-    {
-        public RequestNoticeOptions? Publication { get; private set; }
-
-        public ValueTask PublishAsync<TRequest>(
-            TRequest request,
-            RequestNoticeOptions? options = null,
             CancellationToken ct = default
         ) where TRequest : IRequest
         {

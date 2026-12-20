@@ -33,7 +33,7 @@ portia.AddWorkers(); // In the worker entry point.
 ```
 
 `AddFitz()` supplies one event store through `IEventStore`, `IDomainEventReader`,
-and `IDomainEventWriter`, plus outbound RPC, queue, notice, and scheduling clients.
+and `IDomainEventWriter`, plus outbound RPC, queue, and scheduling clients.
 Portia's JSON event serializer is also available without Fitz.
 By default, `AddFitz()` declares listeners for every transport exposed by selected handlers;
 it does not start them in the API host. Multiple distinct queue routes create independent consumers.
@@ -126,7 +126,7 @@ no entries for those handlers in the baseline and 740 in the expanded build, inc
 constructors and `HandleAsync` methods. The size increase depends on the components in the library.
 
 Registering a handler also contributes its request's transport descriptor. For outgoing requests,
-`AddPortia()` contributes transports inferred from typed send, stream, queue, notice, and schedule calls.
+`AddPortia()` contributes transports inferred from typed send, stream, queue, and schedule calls.
 The generator applies shared event registrations once per builder and contributing assembly. This includes
 the assembly's own declared events and external event types referenced by its component code. Use
 `RegisterDynamicRequest<T>()` or `AddEvent<T>()` when runtime selection hides the type from analysis.
@@ -406,9 +406,7 @@ in progress. Calling again joins the same drain.
 
 The API deployment can scale with HTTP demand, while worker replicas compete for
 queue work and serve RPC. Infrastructure autoscaling configuration remains deployment-owned.
-Notice subscriptions are fanout on each replica; scheduled delivery follows the
-schedule's one/broadcast policy. Those transports are not interchangeable with a
-competing queue. Non-transient scheduled identity rejection drops the firing. A thrown validator
+Scheduled delivery follows the schedule's one/broadcast policy. Non-transient scheduled identity rejection drops the firing. A thrown validator
 failure or transient `RequestError` retries the live firing until validation succeeds or the host
 stops, with delay doubling from one second to a 30-second cap. Retries wait off the route's read loop, so later
 firings are validated and delivered meanwhile, and a retried firing can arrive after firings that fired
@@ -508,8 +506,8 @@ portia.AddWorkers(options => options.MaxConcurrentPasses = 15);
 
 Use one stable name per shared provider across replicas. Keep tenant IDs and secrets out of
 names. The built-in names are `events`, `projections`, and `operations`. For Fitz sends, declare
-`fitz.queue`, `fitz.notice`, or `fitz.schedule` to apply explicit full or busy responses to the
-corresponding dependency. Fitz uses the application
+`fitz.queue`, `fitz.schedule`, or `fitz.notice` for native optional signals to apply explicit
+full or busy responses to the corresponding dependency. Fitz uses the application
 client to read and write `kv://realm/area/portia-admission` for `lease://realm/area/*`. Grant KV
 access to that dedicated resource or set `ShareAdmissionHints = false` on `FleetRunOptions`
 for local control. [Worker admission](workload-execution-design.md#dependency-admission)

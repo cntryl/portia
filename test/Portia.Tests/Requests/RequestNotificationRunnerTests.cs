@@ -5,7 +5,7 @@ using System.Runtime.CompilerServices;
 namespace Cntryl.Portia;
 
 /// <summary>
-///     Verifies that one-way request notifications (Fitz notice fanout, a fired Fitz schedule entry)
+///     Verifies that one-way request notifications (an application-defined delivery or a fired Fitz schedule entry)
 ///     dispatch through the same request bus as any other origin, and that this transport's
 ///     no-redelivery guarantee — a failed dispatch is simply lost, never retried — holds for both an
 ///     ordinary handler failure and an actor token that fails re-validation.
@@ -41,7 +41,7 @@ public sealed class RequestNotificationRunnerTests
             fault ? "valid-token" : "invalid-token", RequestMetadata.Create(),
             schedule
                 ? new ScheduleInvocation("schedule://test/work/item")
-                : new NoticeInvocation("notice://test/work/item"),
+                : new TestNotificationInvocation("test-notification://test/work/item"),
             new RequestTraceContext(RunnerExportCapture.Parent), schedule ? RequestActor.System : null)).ToArray();
         var runner = new RequestNotificationRunner(new FakeRequestNotificationConsumer(notifications),
             RequestDeliveryScopes.Fixed(busHost.Bus, new TestRequestActorValidator("invalid-token")),
@@ -71,11 +71,11 @@ public sealed class RequestNotificationRunnerTests
         var bus = busHost.Bus;
         var consumer = new FakeRequestNotificationConsumer([
             new RequestNotification(new ChangeValue(1), "valid-token", RequestMetadata.Create(),
-                new NoticeInvocation("notice://test/work/item")),
+                new TestNotificationInvocation("test-notification://test/work/item")),
             new RequestNotification(new ChangeValue(2), "valid-token", RequestMetadata.Create(),
-                new NoticeInvocation("notice://test/work/item")),
+                new TestNotificationInvocation("test-notification://test/work/item")),
             new RequestNotification(new ChangeValue(3), "valid-token", RequestMetadata.Create(),
-                new NoticeInvocation("notice://test/work/item"))
+                new TestNotificationInvocation("test-notification://test/work/item"))
         ]);
         var runner =
             new RequestNotificationRunner(consumer, RequestDeliveryScopes.Fixed(bus, new TestRequestActorValidator()));
@@ -121,9 +121,9 @@ public sealed class RequestNotificationRunnerTests
         var bus = busHost.Bus;
         var consumer = new FakeRequestNotificationConsumer([
             new RequestNotification(new ThrowingChangeValue(0), "valid-token", RequestMetadata.Create(),
-                new NoticeInvocation("notice://test/work/item")),
+                new TestNotificationInvocation("test-notification://test/work/item")),
             new RequestNotification(new ChangeValue(2), "valid-token", RequestMetadata.Create(),
-                new NoticeInvocation("notice://test/work/item"))
+                new TestNotificationInvocation("test-notification://test/work/item"))
         ]);
         var runner =
             new RequestNotificationRunner(consumer, RequestDeliveryScopes.Fixed(bus, new TestRequestActorValidator()));
@@ -150,7 +150,7 @@ public sealed class RequestNotificationRunnerTests
         var bus = busHost.Bus;
         var consumer = new FakeRequestNotificationConsumer([
             new RequestNotification(new ChangeValue(1), "expired-token", RequestMetadata.Create(),
-                new NoticeInvocation("notice://test/work/item"))
+                new TestNotificationInvocation("test-notification://test/work/item"))
         ]);
         var runner = new RequestNotificationRunner(consumer,
             RequestDeliveryScopes.Fixed(bus, new TestRequestActorValidator("expired-token")));
@@ -175,9 +175,9 @@ public sealed class RequestNotificationRunnerTests
         var bus = busHost.Bus;
         var consumer = new FakeRequestNotificationConsumer([
             new RequestNotification(new ChangeValue(1), "expired-token", RequestMetadata.Create(),
-                new NoticeInvocation("notice://test/work/item")),
+                new TestNotificationInvocation("test-notification://test/work/item")),
             new RequestNotification(new ChangeValue(2), "valid-token", RequestMetadata.Create(),
-                new NoticeInvocation("notice://test/work/item"))
+                new TestNotificationInvocation("test-notification://test/work/item"))
         ]);
         var runner = new RequestNotificationRunner(consumer,
             RequestDeliveryScopes.Fixed(bus, new TestRequestActorValidator("expired-token")));

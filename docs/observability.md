@@ -31,10 +31,9 @@ Local and HTTP dispatch create one execute span. MCP tool calls, resource reads,
 one bounded `process` span around the ingress operation, with the dispatched request's `execute`
 span as its child. Their request names come from registered tool discriminators, resource templates,
 or prompt names; unmatched resource and prompt requests use `unknown`. RPC creates a send -> process
--> execute chain in one trace. Queue, notice, and schedule producers end their send span before delivery; every delivery,
+-> execute chain in one trace. Queue and schedule producers end their send span before delivery; every delivery,
 retry, or schedule firing starts a distinct root trace linked to the producer context, with at most
-one process span and one execute child. Queue retries never parent their next attempt, notice fanout
-does not create a wide producer trace, and recurring schedules never extend an earlier firing.
+one process span and one execute child. Queue retries never parent their next attempt. Recurring schedules never extend an earlier firing.
 Linked deliveries remain roots even when an unrelated activity is ambient. Fitz wire trace context is
 marked remote at ingress so parent-based samplers distinguish received context from local activity.
 
@@ -45,7 +44,7 @@ only W3C `traceparent` and optional `tracestate`; baggage is not propagated.
 Activities use these ordered attributes:
 
 - `portia.request.name`: startup-bounded generated discriminator
-- `portia.transport.name`: `local`, `http`, `rpc`, `queue`, `notice`, `schedule`, or a bounded custom shape
+- `portia.transport.name`: `local`, `http`, `rpc`, `queue`, `schedule`, or a bounded custom shape
 - `messaging.system=fitz` and `messaging.operation.type=send|process` only when the adapter knows both facts
 - `portia.outcome`: final bounded outcome
 
