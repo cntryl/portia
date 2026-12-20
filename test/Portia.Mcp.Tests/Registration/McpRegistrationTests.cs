@@ -135,7 +135,7 @@ public sealed class McpRegistrationTests
     static readonly int[] MalformedInputValues = [1];
 
     [Fact]
-    public void ShouldAddToolGivenExistingApplicationBuilder()
+    public void ShouldExposeToolGivenExplicitDeclarationAndNoTransportMarker()
     {
         // Arrange
         var services = new ServiceCollection();
@@ -158,6 +158,8 @@ public sealed class McpRegistrationTests
         Assert.Equal("string", tool.ProtocolTool.OutputSchema?.GetProperty("properties")
             .GetProperty("result").GetProperty("type")[0].GetString());
         Assert.Single(provider.GetServices<McpToolRegistration>());
+        Assert.DoesNotContain(provider.GetServices<RequestTransportRegistration>(),
+            registration => registration.RequestType == typeof(ReadGreeting));
     }
 
     [Fact]
@@ -1461,7 +1463,7 @@ public sealed class McpRegistrationTests
     /// <summary>Reads a greeting without changing application state.</summary>
     [Discriminator("greetings.read")]
     [RequestRoute("public", "greetings", "message", "read")]
-    public sealed record ReadGreeting(string Name) : IRequest<string>, ICallable, IReadOnlyRequest;
+    public sealed record ReadGreeting(string Name) : IRequest<string>, IReadOnlyRequest;
 
     /// <summary>Reads a greeting by its documented name.</summary>
     /// <param name="Name">The person whose greeting should be read.</param>
@@ -1504,7 +1506,7 @@ public sealed class McpRegistrationTests
 
     /// <summary>Always rejects a greeting to freeze the MCP business-error envelope.</summary>
     [Discriminator("greetings.reject")]
-    public sealed record RejectGreeting : IRequest, ICallable;
+    public sealed record RejectGreeting : IRequest;
 
     public sealed class RejectGreetingHandler : IRequestHandler<RejectGreeting>
     {

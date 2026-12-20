@@ -487,7 +487,7 @@ public sealed class McpPrimitiveTests
         Assert.DoesNotContain("secret", foreignPrompt.Message, StringComparison.Ordinal);
     }
 
-    public sealed record ReadTenant(string Tenant) : IRequest<string>, ICallable;
+    public sealed record ReadTenant(string Tenant) : IRequest<string>;
 
     public sealed class ReadTenantHandler : IRequestHandler<ReadTenant, string>
     {

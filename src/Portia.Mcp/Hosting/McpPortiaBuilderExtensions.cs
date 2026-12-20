@@ -20,14 +20,14 @@ public static class McpPortiaBuilderExtensions
     static readonly ConditionalWeakTable<PortiaBuilder, ToolCatalog> Catalogs = [];
     static readonly ConditionalWeakTable<PortiaBuilder, McpPrimitiveCatalog> PrimitiveCatalogs = [];
 
-    /// <summary>Exposes one callable request as a fixed or templated MCP resource.</summary>
+    /// <summary>Exposes one result-bearing request as a fixed or templated MCP resource.</summary>
     public static PortiaBuilder AddMcpResource<TRequest, TOut>(
         this PortiaBuilder application,
         string uriTemplate,
         Func<IReadOnlyDictionary<string, string>, TRequest> bind,
         Action<McpResourceOptions<TOut>> configure
     )
-        where TRequest : IRequest<TOut>, ICallable
+        where TRequest : IRequest<TOut>
     {
         ArgumentNullException.ThrowIfNull(application);
         ArgumentNullException.ThrowIfNull(bind);
@@ -74,7 +74,7 @@ public static class McpPortiaBuilderExtensions
         }
     }
 
-    /// <summary>Exposes one callable request as an MCP prompt.</summary>
+    /// <summary>Exposes one result-bearing request as an MCP prompt.</summary>
     public static PortiaBuilder AddMcpPrompt<TRequest, TOut>(
         this PortiaBuilder application,
         string name,
@@ -82,7 +82,7 @@ public static class McpPortiaBuilderExtensions
         Func<TOut, IReadOnlyList<McpPromptMessage>> render,
         Action<McpPromptOptions> configure
     )
-        where TRequest : IRequest<TOut>, ICallable
+        where TRequest : IRequest<TOut>
     {
         ArgumentNullException.ThrowIfNull(application);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -161,8 +161,8 @@ public static class McpPortiaBuilderExtensions
         application.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, McpStartupValidator>());
     }
 
-    /// <summary>Exposes one callable request as an MCP tool.</summary>
-    /// <typeparam name="TRequest">The concrete callable request.</typeparam>
+    /// <summary>Exposes one unary request as an MCP tool.</summary>
+    /// <typeparam name="TRequest">The concrete unary request.</typeparam>
     /// <param name="application">The shared Portia application.</param>
     /// <param name="configure">Optional MCP presentation metadata.</param>
     /// <returns>The same application builder for chaining.</returns>
@@ -170,7 +170,7 @@ public static class McpPortiaBuilderExtensions
         this PortiaBuilder application,
         Action<McpToolOptions>? configure = null
     )
-        where TRequest : IRequestBase, ICallable
+        where TRequest : IRequestBase
     {
         ArgumentNullException.ThrowIfNull(application);
         throw new InvalidOperationException(
@@ -185,7 +185,7 @@ public static class McpPortiaBuilderExtensions
         string description,
         Action<McpToolOptions>? configure
     )
-        where TRequest : IRequest, ICallable
+        where TRequest : IRequest
         => AddGenerated(application, new McpToolRegistration<TRequest>(name, description, Options(configure)));
 
     /// <summary>Adds a generated result-bearing tool descriptor.</summary>
@@ -196,7 +196,7 @@ public static class McpPortiaBuilderExtensions
         string description,
         Action<McpToolOptions>? configure
     )
-        where TRequest : IRequest<TOut>, ICallable
+        where TRequest : IRequest<TOut>
         => AddGenerated(application, new McpToolRegistration<TRequest, TOut>(name, description, Options(configure)));
 
     static McpToolOptions Options(Action<McpToolOptions>? configure)

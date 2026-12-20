@@ -378,7 +378,7 @@ public abstract class McpToolRegistration
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class McpToolRegistration<TRequest>(string name, string description, McpToolOptions options)
     : McpToolRegistration(typeof(TRequest), null, name, description, options)
-    where TRequest : IRequest, ICallable
+    where TRequest : IRequest
 {
     internal override ValueTask<McpToolInvocationResult> InvokeAsync(
         ModelContextProtocol.Server.RequestContext<CallToolRequestParams> call,
@@ -400,7 +400,7 @@ public sealed class McpToolRegistration<TRequest>(string name, string descriptio
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class McpToolRegistration<TRequest, TOut>(string name, string description, McpToolOptions options)
     : McpToolRegistration(typeof(TRequest), typeof(TOut), name, description, options)
-    where TRequest : IRequest<TOut>, ICallable
+    where TRequest : IRequest<TOut>
 {
     internal override ValueTask<McpToolInvocationResult> InvokeAsync(
         ModelContextProtocol.Server.RequestContext<CallToolRequestParams> call,

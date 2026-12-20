@@ -9,4 +9,4 @@ public sealed record ListAccountBalances(
     TenantId Tenant,
     PageRequest Page,
     [property: DecimalStringRange("0")] DecimalString? MinimumBalanceCents = null
-) : IRequest<Page<AccountReadModel>>, IReadOnlyRequest, ITenantRequest, ICallable;
+) : IRequest<Page<AccountReadModel>>, IReadOnlyRequest, ITenantRequest;
