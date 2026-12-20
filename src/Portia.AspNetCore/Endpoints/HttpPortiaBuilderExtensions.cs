@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Microsoft.OpenApi;
@@ -35,6 +36,8 @@ public static class HttpPortiaBuilderExtensions
 
 
         _ = services.AddSingleton<PortiaOpenApiMarker>();
+        services.TryAddSingleton(provider =>
+            new RequestTransportCatalog(provider.GetServices<RequestTransportRegistration>()));
         PortiaCrossOrigin.AddCorsDecisions(services);
         _ = services.AddSingleton<PortiaOpenApiDocumentCache>();
         _ = services.AddSingleton<IAdditionalOpenApiDocumentNameResolver, PortiaOpenApiDocumentNames>();

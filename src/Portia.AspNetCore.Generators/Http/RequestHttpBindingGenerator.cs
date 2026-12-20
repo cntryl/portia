@@ -1371,8 +1371,10 @@ public sealed class RequestHttpBindingGenerator : IIncrementalGenerator
                 .AppendLine("                    return authorization.ToHttpResult();")
                 .AppendLine("                }")
                 .AppendLine()
-                .AppendLine(
-                    "                await global::Cntryl.Portia.PortiaHttpBinding.EnqueueAuthenticatedAsync(queue, request, httpContext, context, ct).ConfigureAwait(false);")
+                .Append(
+                    "                await global::Cntryl.Portia.PortiaHttpBinding.EnqueueAuthenticatedAsync(queue, request, httpContext, context, ")
+                .Append(call.Configured ? "configuration.QueueRouteResolver" : "null")
+                .AppendLine(", ct).ConfigureAwait(false);")
                 .AppendLine(
                     "                return global::Cntryl.Portia.PortiaHttpBinding.Accepted(httpContext, context.Metadata.RequestId);")
                 .AppendLine("            }")

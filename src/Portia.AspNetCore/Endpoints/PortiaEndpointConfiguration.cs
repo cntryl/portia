@@ -7,6 +7,26 @@ namespace Cntryl.Portia;
 public sealed class PortiaEndpointConfiguration<TRequest>
     : PortiaEndpointConfigurationBase<TRequest, PortiaEndpointConfiguration<TRequest>>
 {
+    /// <summary>Gets the queue route resolver used by generated endpoint code.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public Func<HttpContext, RequestRouteValues>? QueueRouteResolver { get; private set; }
+
+    /// <summary>Supplies wildcard queue route segments left open by the authorized request and its route declaration.</summary>
+    /// <param name="resolver">Resolves the remaining wildcard segments for the HTTP request.</param>
+    /// <returns>This endpoint configuration.</returns>
+    /// <remarks>A tenant request supplies its own realm. The resolver runs only during authenticated queue publication.</remarks>
+    public PortiaEndpointConfiguration<TRequest> QueueRouteValues(Func<HttpContext, RequestRouteValues> resolver)
+    {
+        ArgumentNullException.ThrowIfNull(resolver);
+        EnsureMutable();
+
+        if (QueueRouteResolver is not null)
+            throw new InvalidOperationException("QueueRouteValues can only be configured once.");
+
+        QueueRouteResolver = resolver;
+        return this;
+    }
+
     /// <summary>Gets the result hook used by generated endpoint code.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public Func<HttpContext, Result, CancellationToken, ValueTask<IResult?>>? ResultHandler { get; private set; }
