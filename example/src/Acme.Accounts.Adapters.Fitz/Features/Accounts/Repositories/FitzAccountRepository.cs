@@ -70,11 +70,12 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
 
     /// <inheritdoc />
     public async ValueTask<(AccountReadModel? Balance, AccountProjectionHistory? History)> GetForUpdateAsync(
+        ProjectionWriteBatch batch,
         Uuid accountId,
         CancellationToken ct
     )
     {
-        var entry = await LoadEntryAsync(accountId, ct).ConfigureAwait(false);
+        var entry = await LoadEntryAsync(batch, accountId, ct).ConfigureAwait(false);
         return (entry?.Balance, entry?.History);
     }
 
@@ -97,22 +98,22 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
     }
 
     /// <inheritdoc />
-    public ValueTask StageCheckpointSourceAsync(DomainEventPosition source, CancellationToken ct) =>
-        WriteBatchValueAsync(SourceKey, Encode(source, AccountsJsonContext.Default.DomainEventPosition), ct);
+    public ValueTask StageCheckpointSourceAsync(ProjectionWriteBatch batch, DomainEventPosition source, CancellationToken ct) =>
+        WriteBatchValueAsync(batch, SourceKey, Encode(source, AccountsJsonContext.Default.DomainEventPosition), ct);
 
     /// <inheritdoc />
-    public ValueTask SaveAsync(AccountReadModel account, AccountProjectionHistory history, CancellationToken ct) =>
-        WriteEntryAsync(new AccountProjectionEntry(account, history), ct);
+    public ValueTask SaveAsync(ProjectionWriteBatch batch, AccountReadModel account, AccountProjectionHistory history, CancellationToken ct) =>
+        WriteEntryAsync(batch, new AccountProjectionEntry(account, history), ct);
 
     /// <inheritdoc />
-    public async ValueTask<Dictionary<Uuid, AccountProjectionEntry>> LoadBatchAsync(IReadOnlySet<Uuid> accountIds, CancellationToken ct)
+    public async ValueTask<Dictionary<Uuid, AccountProjectionEntry>> LoadBatchAsync(ProjectionWriteBatch batch, IReadOnlySet<Uuid> accountIds, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(accountIds.Count, IAccountProjectionRepository.MaxBatchSize);
         var loaded = new Dictionary<Uuid, AccountProjectionEntry>(accountIds.Count);
 
         foreach (var id in accountIds)
         {
-            if (await LoadEntryAsync(id, ct).ConfigureAwait(false) is { } entry)
+            if (await LoadEntryAsync(batch, id, ct).ConfigureAwait(false) is { } entry)
                 loaded.Add(id, entry);
         }
 
@@ -120,12 +121,12 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
     }
 
     /// <inheritdoc />
-    public async ValueTask SaveBatchAsync(IReadOnlyCollection<AccountProjectionEntry> updates, CancellationToken ct)
+    public async ValueTask SaveBatchAsync(ProjectionWriteBatch batch, IReadOnlyCollection<AccountProjectionEntry> updates, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan(updates.Count, IAccountProjectionRepository.MaxBatchSize);
 
         foreach (var entry in updates)
-            await WriteEntryAsync(entry, ct).ConfigureAwait(false);
+            await WriteEntryAsync(batch, entry, ct).ConfigureAwait(false);
     }
 
     static ReadOnlySpan<byte> Format => "accounts-projection-v1\0"u8;
@@ -143,8 +144,8 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
         await transaction.GetAsync(Key(account), ct).ConfigureAwait(false) is KvFound found
             ? DecodeEntry(account, found.Value) : null;
 
-    async ValueTask<AccountProjectionEntry?> LoadEntryAsync(Uuid id, CancellationToken ct) =>
-        await ReadBatchValueAsync(Key(id), ct).ConfigureAwait(false) is { } data ? DecodeEntry(id, data) : null;
+    async ValueTask<AccountProjectionEntry?> LoadEntryAsync(ProjectionWriteBatch batch, Uuid id, CancellationToken ct) =>
+        await ReadBatchValueAsync(batch, Key(id), ct).ConfigureAwait(false) is { } data ? DecodeEntry(id, data) : null;
 
     static AccountProjectionEntry DecodeEntry(Uuid id, ReadOnlyMemory<byte> data)
     {
@@ -156,8 +157,8 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
         return entry;
     }
 
-    ValueTask WriteEntryAsync(AccountProjectionEntry entry, CancellationToken ct) =>
-        WriteBatchValueAsync(Key(entry.Balance.AccountId), Encode(entry, AccountsJsonContext.Default.AccountProjectionEntry), ct);
+    ValueTask WriteEntryAsync(ProjectionWriteBatch batch, AccountProjectionEntry entry, CancellationToken ct) =>
+        WriteBatchValueAsync(batch, Key(entry.Balance.AccountId), Encode(entry, AccountsJsonContext.Default.AccountProjectionEntry), ct);
 
     static T Decode<T>(ReadOnlyMemory<byte> data, JsonTypeInfo<T> type) where T : class
     {

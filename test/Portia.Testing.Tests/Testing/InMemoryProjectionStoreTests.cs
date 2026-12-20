@@ -15,7 +15,7 @@ public sealed class InMemoryProjectionStoreTests
         var undos = new List<string>();
         var batch = await store.BeginAsync(
             new ProjectionBatchContext(new CheckpointIdentity("projector", Pattern), ProjectionCheckpoint.Start), ct);
-        store.StageTestWrite("committed-only", () => undos.Add("committed-only"));
+        store.StageTestWrite(batch.Writes!, "committed-only", () => undos.Add("committed-only"));
         var beforeDisposal = store.ReadTestWrite();
 
         // Act
@@ -37,9 +37,9 @@ public sealed class InMemoryProjectionStoreTests
         var identity = new CheckpointIdentity("projector", Pattern);
         var undos = new List<string>();
         var batch = await store.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), ct);
-        store.StageTestWrite("first", () => undos.Add("first"));
-        store.StageTestWrite("failure", () => undos.Add("failure"), fail: true);
-        store.StageTestWrite("unattempted", () => undos.Add("unattempted"));
+        store.StageTestWrite(batch.Writes!, "first", () => undos.Add("first"));
+        store.StageTestWrite(batch.Writes!, "failure", () => undos.Add("failure"), fail: true);
+        store.StageTestWrite(batch.Writes!, "unattempted", () => undos.Add("unattempted"));
 
         // Act
         var error = await Record.ExceptionAsync(async () =>
@@ -59,10 +59,10 @@ public sealed class InMemoryProjectionStoreTests
     {
         string _value = initial;
 
-        public void StageTestWrite(string value, Action? traceUndo = null, bool fail = false)
+        public void StageTestWrite(ProjectionWriteBatch batch, string value, Action? traceUndo = null, bool fail = false)
         {
             var previous = _value;
-            StageWrite(() =>
+            StageWrite(batch, () =>
             {
                 _value = value;
 

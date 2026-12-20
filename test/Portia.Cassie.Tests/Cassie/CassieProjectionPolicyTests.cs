@@ -67,8 +67,8 @@ public sealed partial class CassieProjectionIntegrationTests
         await using (var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start),
                          TestContext.Current.CancellationToken))
         {
-            firstMode = await repository.ReadWriteModeAsync(TestContext.Current.CancellationToken);
-            firstBackend = await repository.ReadBackendIdAsync(TestContext.Current.CancellationToken);
+            firstMode = await repository.ReadWriteModeAsync(batch.Writes!, TestContext.Current.CancellationToken);
+            firstBackend = await repository.ReadBackendIdAsync(batch.Writes!, TestContext.Current.CancellationToken);
 
             if (commit)
                 await batch.CommitAsync(next, TestContext.Current.CancellationToken);
@@ -78,8 +78,8 @@ public sealed partial class CassieProjectionIntegrationTests
         await using (var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, commit ? next : ProjectionCheckpoint.Start),
                          TestContext.Current.CancellationToken))
         {
-            secondMode = await repository.ReadWriteModeAsync(TestContext.Current.CancellationToken);
-            secondBackend = await repository.ReadBackendIdAsync(TestContext.Current.CancellationToken);
+            secondMode = await repository.ReadWriteModeAsync(batch.Writes!, TestContext.Current.CancellationToken);
+            secondBackend = await repository.ReadBackendIdAsync(batch.Writes!, TestContext.Current.CancellationToken);
         }
 
         // Assert
@@ -163,7 +163,7 @@ public sealed partial class CassieProjectionIntegrationTests
             var failure = await Record.ExceptionAsync(async () =>
             {
                 await using var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), timeout.Token);
-                await repository.StageValueAsync(value, timeout.Token);
+                await repository.StageValueAsync(batch.Writes!, value, timeout.Token);
                 await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor(value)), timeout.Token);
             });
             return (value, failure);
@@ -197,7 +197,7 @@ public sealed partial class CassieProjectionIntegrationTests
         {
             await using var batch = await seed.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start),
                 TestContext.Current.CancellationToken);
-            await seed.StageValueAsync("1", TestContext.Current.CancellationToken);
+            await seed.StageValueAsync(batch.Writes!, "1", TestContext.Current.CancellationToken);
             await batch.CommitAsync(existing, TestContext.Current.CancellationToken);
         }
 
@@ -211,7 +211,7 @@ public sealed partial class CassieProjectionIntegrationTests
             var failure = await Record.ExceptionAsync(async () =>
             {
                 await using var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, existing), timeout.Token);
-                await repository.StageValueAsync(value, timeout.Token);
+                await repository.StageValueAsync(batch.Writes!, value, timeout.Token);
                 await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor(value)), timeout.Token);
             });
             return (value, failure);
@@ -242,7 +242,7 @@ public sealed partial class CassieProjectionIntegrationTests
         await using var repository = new AccountRepository(database);
         var identity = Identity("rollback-" + Uuid.CreateVersion4());
         await using var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken);
-        await repository.StageValueAsync("discarded", TestContext.Current.CancellationToken);
+        await repository.StageValueAsync(batch.Writes!, "discarded", TestContext.Current.CancellationToken);
 
         // Act
         await batch.DisposeAsync();
@@ -270,8 +270,8 @@ public sealed partial class CassieProjectionIntegrationTests
         var identity = Identity("policy-" + Uuid.CreateVersion4());
         var checkpoint = new ProjectionCheckpoint(new EventCursor("1"));
         await using var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken);
-        var actualMode = await repository.ReadWriteModeAsync(TestContext.Current.CancellationToken);
-        await repository.StageValueAsync("committed", TestContext.Current.CancellationToken);
+        var actualMode = await repository.ReadWriteModeAsync(batch.Writes!, TestContext.Current.CancellationToken);
+        await repository.StageValueAsync(batch.Writes!, "committed", TestContext.Current.CancellationToken);
 
         // Act
         await batch.CommitAsync(checkpoint, TestContext.Current.CancellationToken);

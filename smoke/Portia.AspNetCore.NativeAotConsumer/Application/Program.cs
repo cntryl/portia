@@ -844,17 +844,17 @@ sealed class SmokeBindingHandler : IRequestHandler<SmokeBinding, string>
 
 interface ISmokeProjection
 {
-    void Append(string marker);
+    void Append(ProjectionWriteBatch batch, string marker);
 }
 
 sealed class SmokeProjectionStore : InMemoryProjectionStore, ISmokeProjection
 {
     public string Events { get; private set; } = "";
 
-    public void Append(string marker)
+    public void Append(ProjectionWriteBatch batch, string marker)
     {
         var previous = Events;
-        StageWrite(() => Events += marker, () => Events = previous);
+        StageWrite(batch, () => Events += marker, () => Events = previous);
     }
 }
 
@@ -863,13 +863,13 @@ sealed class SmokeProjector(ISmokeProjection store)
 {
     public ValueTask<Result> HandleAsync(IProjectorContext<SmokeCatalogChanged> context, CancellationToken ct)
     {
-        store.Append("O");
+        store.Append(context.Batch, "O");
         return ValueTask.FromResult(Result.Success);
     }
 
     public ValueTask<Result> HandleAsync(IProjectorContext<SmokeCatalogConfirmed> context, CancellationToken ct)
     {
-        store.Append("C");
+        store.Append(context.Batch, "C");
         return ValueTask.FromResult(Result.Success);
     }
 }

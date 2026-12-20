@@ -30,7 +30,7 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
         await using var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), ct);
 
         // Act
-        var copied = await repository.BulkAddAsync(rows, input, ct);
+        var copied = await repository.BulkAddAsync(batch.Writes!, rows, input, ct);
         var visibleBeforeCommit = await reader.GetAsync(identity, "a", ct);
 
         if (commit)

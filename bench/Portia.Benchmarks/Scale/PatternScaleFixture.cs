@@ -149,7 +149,7 @@ sealed class ScaleObservations(Action<Guid>? report = null)
 interface IScaleProjection<TSlot>
     where TSlot : IScaleSlot
 {
-    Task StoreAsync(Guid probe, CancellationToken ct);
+    Task StoreAsync(ProjectionWriteBatch batch, Guid probe, CancellationToken ct);
 }
 
 sealed class ScaleProjection<TSlot>(IKvClient kv, ScaleCounters counters)
@@ -169,11 +169,13 @@ sealed class ScaleProjection<TSlot>(IKvClient kv, ScaleCounters counters)
         return new CountedBatch(await BeginAsync(context, ct), counters);
     }
 
-    public Task StoreAsync(Guid probe, CancellationToken ct) =>
-        Transaction.PutAsync(probe.ToByteArray(), "applied"u8.ToArray(), ct);
+    public Task StoreAsync(ProjectionWriteBatch batch, Guid probe, CancellationToken ct) =>
+        GetBatchTransaction(batch).PutAsync(probe.ToByteArray(), "applied"u8.ToArray(), ct);
 
     sealed class CountedBatch(IProjectionBatch batch, ScaleCounters counters) : IProjectionBatch
     {
+        public ProjectionWriteBatch? Writes => batch.Writes;
+
         public async ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
         {
             await batch.CommitAsync(checkpoint, ct);
@@ -191,14 +193,14 @@ sealed class ScaleProjector<TSlot>(IScaleProjection<TSlot> store, ScaleObservati
     where TSlot : IScaleSlot
 {
     internal static void RegisterDispatch() => ProjectorDispatch<ScaleProjector<TSlot>>.Register(
-        static (projector, records, _, ct) => projector.ProjectAsync(records, ct), "ScaleBenchmarkEvent [single]");
+        static (projector, records, batch, ct) => projector.ProjectAsync(records, batch, ct), "ScaleBenchmarkEvent [single]");
 
-    async ValueTask<Result> ProjectAsync(IReadOnlyList<DomainEventRecord> records, CancellationToken ct)
+    async ValueTask<Result> ProjectAsync(IReadOnlyList<DomainEventRecord> records, ProjectionWriteBatch batch, CancellationToken ct)
     {
         foreach (var record in records)
         {
             var probe = ((ScaleBenchmarkEvent)record.Event).Probe;
-            await store.StoreAsync(probe, ct);
+            await store.StoreAsync(batch, probe, ct);
             counters.HandledOne();
             observations.Handled(probe);
         }

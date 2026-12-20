@@ -88,8 +88,8 @@ PostgreSQL, and Cassie with the same handlers and event source.
 
 `Cntryl.Portia.Analyzers` supplies the generator for typed dispatch independently of the runtime
 package used to compose the application.
-`IProjectorContext` contains checkpoint identity and rebuild metadata, never application
-services. A source from `EventStreamPattern.ForTenant(...)` creates one workload per tenant and binds
+Each typed event context carries the projection identity and `context.Batch`. Pass that exact
+batch to the scoped application write port. A source from `EventStreamPattern.ForTenant(...)` creates one workload per tenant and binds
 its realm to the active tenant ID before checkpoints or reads; `EventStreamPattern.ForPattern(...)`
 creates one global workload and requires an exact realm. Hosted workloads require an explicit stable ID in
 `AddProjector` or `AddReactor`; that ID is also their checkpoint component name.
@@ -102,8 +102,10 @@ test against that address to verify that the hosted stream selector includes the
 
 `IProjectionStore` exposes `LoadCheckpointAsync(identity, ct)` and
 `BeginAsync(ProjectionBatchContext, ct)`. The latter returns `IProjectionBatch`, a lifecycle
-handle with `CommitAsync(checkpoint, ct)` and `DisposeAsync()`. The adapter itself
-receives every application write during that unit of work.
+handle with `CommitAsync(checkpoint, ct)` and `DisposeAsync()`. A store supplies write access
+through `IProjectionBatch.Writes`. Generated and manual dispatch carry the same access into
+their handlers. The runner closes it before committing and on failure. A saved batch cannot
+access another store or a later batch. The application adapter receives every model write.
 
 The adapter may use Cassie, PostgreSQL, Snowflake, or another read-model backend directly. It
 retains that backend's native schema, client, and query capabilities; Portia requires no generic
@@ -134,7 +136,7 @@ public sealed class AccountProjector(IAccountProjectionRepository accounts)
         IReadOnlyList<IProjectorContext<MoneyDeposited>> contexts, CancellationToken ct)
     {
         foreach (var context in contexts)
-            await accounts.IncrementBalanceAsync(context.Trigger.Metadata.AggregateId, context.Trigger.Amount, ct);
+            await accounts.IncrementBalanceAsync(context.Batch, context.Trigger.Metadata.AggregateId, context.Trigger.Amount, ct);
         // An adapter-specific bulk operation can replace this loop.
         return Result.Success;
     }
@@ -478,8 +480,8 @@ Three pieces make one Fitz projection, each in its own layer:
 - **Port (Core).** `Features/Accounts/Repositories/IAccountProjectionRepository.cs` declares what the
   projector reads and writes. Queries use a separate read port, `IAccountReadRepository`.
 - **Adapter (`Acme.Accounts.Adapters.Fitz`).** `Features/Accounts/Repositories/FitzAccountRepository.cs`
-  implements both ports and derives from `FitzKvProjectionStore`, whose `Transaction` property lends
-  access to native KV operations during the open batch. Portia owns commit, rollback, and disposal.
+  implements both ports and derives from `FitzKvProjectionStore`. Call `GetBatchTransaction(batch)`
+  to borrow native KV access for the batch supplied to the write port. Portia owns commit, rollback, and disposal.
 - **Registration.** Core's feature file registers the projector and reactor. Host composition
   registers the adapter as the store behind the port.
 
@@ -487,7 +489,7 @@ Three pieces make one Fitz projection, each in its own layer:
 // Core: Features/Accounts/Repositories/IAccountProjectionRepository.cs
 public interface IAccountProjectionRepository
 {
-    ValueTask IncrementBalanceAsync(Uuid accountId, int amount, CancellationToken ct);
+    ValueTask IncrementBalanceAsync(ProjectionWriteBatch batch, Uuid accountId, int amount, CancellationToken ct);
 }
 
 // Core: Features/Accounts/Repositories/IAccountReadRepository.cs
@@ -505,14 +507,15 @@ public sealed class FitzAccountRepository(IKvClient kv, string route)
 {
     // Key and value encoding belong to the projection, not the framework: Portia stores only its
     // own checkpoint alongside them and never interprets the application's keys.
-    public async ValueTask IncrementBalanceAsync(Uuid accountId, int amount, CancellationToken ct)
+    public async ValueTask IncrementBalanceAsync(ProjectionWriteBatch batch, Uuid accountId, int amount, CancellationToken ct)
     {
+        var transaction = GetBatchTransaction(batch);
         var key = BalanceKey(accountId);
-        var current = await Transaction.GetAsync(key, ct);
+        var current = await transaction.GetAsync(key, ct);
         var balance = current is KvFound { Value: var stored } ? BinaryPrimitives.ReadInt64BigEndian(stored.Span) : 0;
         var next = new byte[sizeof(long)];
         BinaryPrimitives.WriteInt64BigEndian(next, balance + amount);
-        await Transaction.PutAsync(key, next, ct);
+        await transaction.PutAsync(key, next, ct);
     }
 
     // Query-side reads run outside any batch, so they open their own read-only transaction on the
@@ -582,7 +585,7 @@ An adapter serves exactly one projector, named when it is constructed. Reads out
 of a global projector's pattern. These reads are always read-only, so a query never holds the lock the
 projector writes under.
 They are refused while a batch is open on the same adapter instance: that read would see only
-committed data, never the batch's staged writes, so a write method reads through `Transaction`, as
+committed data, never the batch's staged writes, so a write method reads through `GetBatchTransaction(batch)`, as
 `IncrementBalanceAsync` does above.
 The name must be the ID the projector is registered under with `AddProjector`, which is also its
 checkpoint name. A hosted projector whose adapter was built for any other name stops the host

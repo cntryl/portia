@@ -2,49 +2,47 @@ namespace Cntryl.Portia.Testing;
 
 /// <summary>Supplies in-memory projection progress for an application test repository.</summary>
 /// <remarks>
-///     Concurrent batches can track checkpoints. Scope a repository instance to a single active batch
-///     when it stages application writes. A batch commits only from the checkpoint it began at.
+///     Each batch owns its staged application writes. A commit succeeds only from the checkpoint
+///     the batch began at.
 /// </remarks>
 public class InMemoryProjectionStore : IProjectionStore
 {
     readonly Dictionary<CheckpointIdentity, ProjectionCheckpoint> _checkpoints = [];
     readonly Lock _gate = new();
-    readonly HashSet<Batch> _active = [];
+    readonly object _writeOwner = new();
 
     /// <summary>Creates an empty store for one test.</summary>
     public InMemoryProjectionStore()
     {
     }
 
-    /// <summary>Stages an application write in the active in-memory projection batch.</summary>
+    /// <summary>Stages an application write in the supplied in-memory projection batch.</summary>
+    /// <param name="batch">The batch that will commit the write.</param>
     /// <param name="apply">Makes the staged write visible when the batch commits.</param>
     /// <param name="rollback">Undoes the apply callback, including a partial apply, if commit fails.</param>
-    /// <exception cref="InvalidOperationException">There is no single active projection batch.</exception>
-    protected void StageWrite(Action apply, Action rollback)
+    /// <exception cref="InvalidOperationException">The supplied batch is closed or belongs to another store.</exception>
+    protected void StageWrite(ProjectionWriteBatch batch, Action apply, Action rollback)
     {
         ArgumentNullException.ThrowIfNull(apply);
         ArgumentNullException.ThrowIfNull(rollback);
 
         lock (_gate)
-            GetActiveBatch().Stage(apply, rollback);
+            batch.GetState<Batch>(_writeOwner).Stage(apply, rollback);
     }
 
     /// <summary>Gets or creates state for reads and writes within the active projection batch.</summary>
     /// <typeparam name="TState">The type that identifies this state within the batch.</typeparam>
+    /// <param name="batch">The batch that owns the state.</param>
     /// <param name="create">Creates the state on its first access.</param>
     /// <returns>The state scoped to this batch.</returns>
-    /// <exception cref="InvalidOperationException">There is no single active projection batch.</exception>
-    protected TState GetBatchState<TState>(Func<TState> create) where TState : class
+    /// <exception cref="InvalidOperationException">The supplied batch is closed or belongs to another store.</exception>
+    protected TState GetBatchState<TState>(ProjectionWriteBatch batch, Func<TState> create) where TState : class
     {
         ArgumentNullException.ThrowIfNull(create);
 
         lock (_gate)
-            return GetActiveBatch().GetState(create);
+            return batch.GetState<Batch>(_writeOwner).GetState(create);
     }
-
-    Batch GetActiveBatch() => _active.Count == 1
-        ? _active.Single()
-        : throw new InvalidOperationException("Application projection writes require one active batch per repository.");
 
     /// <inheritdoc />
     public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(
@@ -61,20 +59,26 @@ public class InMemoryProjectionStore : IProjectionStore
     {
         ArgumentNullException.ThrowIfNull(context);
         ct.ThrowIfCancellationRequested();
-        var batch = new Batch(this, context.Identity, context.Checkpoint);
-
-        lock (_gate)
-            _ = _active.Add(batch);
-
-        return ValueTask.FromResult<IProjectionBatch>(batch);
+        return ValueTask.FromResult<IProjectionBatch>(new Batch(this, context, ct));
     }
 
-    sealed class Batch(InMemoryProjectionStore store, CheckpointIdentity identity, ProjectionCheckpoint expected)
-        : IProjectionBatch
+    sealed class Batch : IProjectionBatch
     {
+        readonly InMemoryProjectionStore _store;
+        readonly ProjectionBatchContext _context;
         readonly List<(Action Apply, Action Rollback)> _writes = [];
         Dictionary<Type, object>? _state;
         bool _disposed;
+        bool _committing;
+
+        public Batch(InMemoryProjectionStore store, ProjectionBatchContext context, CancellationToken ct)
+        {
+            _store = store;
+            _context = context;
+            Writes = new ProjectionWriteBatch(context.Identity, store._writeOwner, this, ct);
+        }
+
+        public ProjectionWriteBatch Writes { get; }
 
         public void Stage(Action apply, Action rollback) => _writes.Add((apply, rollback));
 
@@ -92,19 +96,22 @@ public class InMemoryProjectionStore : IProjectionStore
 
         public ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)
         {
-            lock (store._gate)
+            lock (_store._gate)
             {
                 ct.ThrowIfCancellationRequested();
                 ObjectDisposedException.ThrowIf(_disposed, this);
 
-                if (!store._active.Remove(this))
+                if (_committing)
                     throw new InvalidOperationException("This projection batch already attempted to commit.");
 
+                _committing = true;
+                Writes.Close();
+                var identity = _context.Identity;
                 var attempted = 0;
 
                 try
                 {
-                    if (store._checkpoints.GetValueOrDefault(identity, ProjectionCheckpoint.Start) != expected)
+                    if (_store._checkpoints.GetValueOrDefault(identity, ProjectionCheckpoint.Start) != _context.Checkpoint)
                     {
                         throw new ProjectionConcurrencyException(
                             $"Checkpoint for '{identity.ComponentName}' changed since the batch began; reload progress.");
@@ -116,7 +123,7 @@ public class InMemoryProjectionStore : IProjectionStore
                         write.Apply();
                     }
 
-                    store._checkpoints[identity] = checkpoint;
+                    _store._checkpoints[identity] = checkpoint;
                 }
                 catch (Exception failure)
                 {
@@ -134,10 +141,10 @@ public class InMemoryProjectionStore : IProjectionStore
 
         public ValueTask DisposeAsync()
         {
-            lock (store._gate)
+            lock (_store._gate)
             {
                 _disposed = true;
-                _ = store._active.Remove(this);
+                Writes.Close();
                 Clear();
             }
 

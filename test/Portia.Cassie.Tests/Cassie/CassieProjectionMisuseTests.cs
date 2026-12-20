@@ -154,13 +154,13 @@ public sealed partial class CassieProjectionMisuseTests
         await using var source = new CassieDataSource(UnreachableServer);
         using var database = new CassieProjectionDatabase(source);
 
-        // Act
         await using var repository = new ProbeRepository(database, "Probe");
 
-        // Assert
-        var misuse = Assert.Throws<NotSupportedException>(() => repository.Write());
+        // Act
+        var failure = Record.Exception(() => repository.Write(new ProjectionWriteBatch(Identity)));
 
-        Assert.False(Diagnose(misuse).IsTransient);
+        // Assert
+        Assert.False(Diagnose(Assert.IsType<ArgumentException>(failure)).IsTransient);
     }
 
     /// <summary>A repository constructed for another projector stops the host before any batch runs.</summary>
@@ -327,7 +327,7 @@ public sealed partial class CassieProjectionMisuseTests
     internal sealed class ProbeRepository(CassieProjectionDatabase database, string componentName)
         : CassieProjectionStore(database, componentName)
     {
-        public void Write() => CreateCommand("SELECT 1").Dispose();
+        public void Write(ProjectionWriteBatch batch) => CreateCommand(batch, "SELECT 1").Dispose();
     }
 
     static readonly CheckpointIdentity DeclaredIdentity = CheckpointIdentity.ForVersion("declared", Identity.Pattern, 2);

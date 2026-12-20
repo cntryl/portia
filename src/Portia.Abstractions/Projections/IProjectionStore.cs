@@ -11,7 +11,7 @@ public interface IProjectionStore
 
     /// <summary>
     ///     Begins an atomic unit of work on this repository. Implementations may open a transaction
-    ///     or buffer writes. Repository methods participate in this unit until its handle is disposed.
+    ///     or buffer writes. Application writes use the capability supplied by the returned batch.
     /// </summary>
     /// <param name="context">The projection identity and the progress the batch starts from.</param>
     /// <param name="ct">A token that can cancel the operation.</param>

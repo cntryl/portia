@@ -138,13 +138,13 @@ sealed class TeamRepository(IKvClient kv, string route)
     static readonly KvDirectory<Team, Uuid> Teams = new(
         "teams", TeamJsonContext.Default.Team, static team => team.Id, static id => [id.ToGuid()], [ByName]);
 
-    public ValueTask AddAsync(Team team, CancellationToken ct) => Teams.InsertAsync(Transaction, team, ct);
+    public ValueTask AddAsync(ProjectionWriteBatch batch, Team team, CancellationToken ct) => Teams.InsertAsync(GetBatchTransaction(batch), team, ct);
 
-    public async ValueTask RenameAsync(Uuid id, string name, CancellationToken ct)
+    public async ValueTask RenameAsync(ProjectionWriteBatch batch, Uuid id, string name, CancellationToken ct)
     {
-        var current = await Teams.GetAsync(Transaction, id, ct)
+        var current = await Teams.GetAsync(GetBatchTransaction(batch), id, ct)
                       ?? throw new InvalidOperationException($"Team '{id}' was renamed before it was created.");
-        await Teams.ReplaceAsync(Transaction, current, current with { Name = name }, ct);
+        await Teams.ReplaceAsync(GetBatchTransaction(batch), current, current with { Name = name }, ct);
     }
 
     public async ValueTask<Team?> GetAsync(TenantId tenant, Uuid id, CancellationToken ct)
@@ -171,14 +171,14 @@ sealed class TeamProjector(TeamRepository teams) : IProjectorHandler<TeamCreated
 
     public async ValueTask<Result> HandleAsync(IProjectorContext<TeamCreated> context, CancellationToken ct)
     {
-        await teams.AddAsync(new Team(context.Trigger.Metadata.AggregateId, context.Trigger.Name), ct)
+        await teams.AddAsync(context.Batch, new Team(context.Trigger.Metadata.AggregateId, context.Trigger.Name), ct)
             .ConfigureAwait(false);
         return Result.Success;
     }
 
     public async ValueTask<Result> HandleAsync(IProjectorContext<TeamRenamed> context, CancellationToken ct)
     {
-        await teams.RenameAsync(context.Trigger.Metadata.AggregateId, context.Trigger.Name, ct).ConfigureAwait(false);
+        await teams.RenameAsync(context.Batch, context.Trigger.Metadata.AggregateId, context.Trigger.Name, ct).ConfigureAwait(false);
         return Result.Success;
     }
 }

@@ -24,7 +24,7 @@ public sealed class CassieTestDatabase : IAsyncDisposable
     /// <param name="ct">Cancels the write.</param>
     public async ValueTask WriteProjectionAsync<TStore>(
         CheckpointIdentity identity,
-        Func<TStore, CancellationToken, ValueTask> write,
+        Func<TStore, ProjectionWriteBatch, CancellationToken, ValueTask> write,
         CancellationToken ct = default
     )
         where TStore : CassieProjectionStore
@@ -36,7 +36,9 @@ public sealed class CassieTestDatabase : IAsyncDisposable
         var checkpoint = await repository.LoadCheckpointAsync(identity, ct).ConfigureAwait(false);
         await using var batch = await ((IProjectionStore)repository)
             .BeginAsync(new ProjectionBatchContext(identity, checkpoint), ct).ConfigureAwait(false);
-        await write(repository, ct).ConfigureAwait(false);
+        var writes = batch.Writes ?? throw new InvalidOperationException("The Cassie repository did not supply write access.");
+        await write(repository, writes, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
         await batch.CommitAsync(checkpoint, ct).ConfigureAwait(false);
     }
 

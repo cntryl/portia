@@ -248,7 +248,7 @@ public sealed partial class CassieProjectionIntegrationTests
         var start = ProjectionCheckpoint.Start;
         await ((IVersionedProjectionStore)stale).PrepareVersionAsync(identity, 1, oldOwner, events, ct);
         await using var pending = await stale.BeginAsync(new ProjectionBatchContext(identity, start), ct);
-        await stale.SetAsync(10, ct);
+        await stale.SetAsync(pending.Writes!, 10, ct);
         await ((IVersionedProjectionStore)replacement).PrepareVersionAsync(identity, 1, newOwner, events, ct);
 
         // Act
@@ -286,7 +286,7 @@ public sealed partial class CassieProjectionIntegrationTests
         await ((IVersionedProjectionStore)v1).PrepareVersionAsync(first, 1, new ProjectionVersionOwner(), events, ct);
         await ((IVersionedProjectionStore)v1).ActivateVersionAsync(start, true, ct);
         await using var pending = await v1.BeginAsync(new ProjectionBatchContext(first, start), ct);
-        await v1.SetAsync(10, ct);
+        await v1.SetAsync(pending.Writes!, 10, ct);
 
         // Act
         await ((IVersionedProjectionStore)v2).PrepareVersionAsync(second, 2, new ProjectionVersionOwner(), events, ct);
@@ -488,7 +488,7 @@ public sealed partial class CassieProjectionIntegrationTests
         public async ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)
         {
             onWrite?.Invoke();
-            await store.SetAsync(context.Trigger.Value, ct);
+            await store.SetAsync(context.Batch, context.Trigger.Value, ct);
             return Result.Success;
         }
     }
@@ -513,12 +513,12 @@ public sealed partial class CassieProjectionIntegrationTests
             return loseBatchReply ? new LostReplyBatch(batch) : batch;
         }
 
-        public async ValueTask SetAsync(long amount, CancellationToken ct)
+        public async ValueTask SetAsync(ProjectionWriteBatch batch, long amount, CancellationToken ct)
         {
-            await using var command = CreateCommand(
+            await using var command = CreateCommand(batch,
                 $"INSERT INTO {Table} (identity, {BalanceColumn}) VALUES (@identity, @balance) "
                 + $"ON CONFLICT (identity) DO UPDATE SET {BalanceColumn} = EXCLUDED.{BalanceColumn}");
-            _ = command.Parameters.Add(new Cntryl.Cassie.Commands.CassieParameter { ParameterName = "identity", Value = CurrentProjectionKey });
+            _ = command.Parameters.Add(new Cntryl.Cassie.Commands.CassieParameter { ParameterName = "identity", Value = GetBatchProjectionKey(batch) });
             _ = command.Parameters.Add(new Cntryl.Cassie.Commands.CassieParameter { ParameterName = "balance", Value = amount });
             _ = await command.ExecuteNonQueryAsync(ct);
         }
@@ -561,6 +561,8 @@ public sealed partial class CassieProjectionIntegrationTests
 
     sealed class LostReplyBatch(IProjectionBatch native) : IProjectionBatch, IProjectionCommitEvidence
     {
+        public ProjectionWriteBatch? Writes => native.Writes;
+
         public ProjectionCommitOutcome CommitOutcome => ProjectionCommitOutcome.Unconfirmed;
 
         public async ValueTask CommitAsync(ProjectionCheckpoint checkpoint, CancellationToken ct = default)

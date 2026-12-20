@@ -10,6 +10,11 @@ alerts are as breaking to change as an API.
   Replay handler and aggregate access diagnostics `PORTIA108` and `PORTIA212` now report
   at informational severity. [Analyzer guidance](docs/project-structure.md#analyzer-setup)
 
+- Pass `context.Batch` to projection repository writes and staged reads. Fitz KV, Cassie,
+  relational adapters, and in-memory test fixtures now require the supplied batch to access
+  transaction state. The runner owns commit and disposal. The migration preserves checkpoint
+  identities and on-disk formats. [Projection batches](docs/projectors-and-reactors.md)
+
 - Compose Portia's OpenAPI operation, schema, and security metadata in named ASP.NET Core
   documents. Declare names for Portia's cached JSON and YAML routes and export each document
   by name. [Named OpenAPI documents](docs/http.md#split-an-api-into-named-documents)

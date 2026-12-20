@@ -43,7 +43,7 @@ the query uses.
 
 ```csharp
 await database.WriteProjectionAsync<OrderRepository>(identity,
-    (repository, token) => repository.UpsertAsync(order, token), ct);
+    (repository, batch, token) => repository.UpsertAsync(batch, order, token), ct);
 ```
 
 For a projector journey, seed the source events and run

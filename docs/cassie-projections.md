@@ -183,10 +183,10 @@ public sealed record AccountReadModel(Uuid AccountId, long BalanceCents);
 
 The adapter owns SQL and implements the projector and read ports. It lives in
 `Acme.Accounts.Adapters.Cassie` at `Features/Accounts/Repositories/CassieAccountRepository.cs`.
-`CreateCommand` returns a `DbCommand` enlisted in the current batch transaction.
+`CreateCommand(batch, sql)` returns a `DbCommand` enlisted in the supplied batch transaction.
 Dispose the command after use. Portia owns the connection and transaction, including commit,
 rollback, and disposal. Adapter commands operate on projection data within that transaction.
-`CurrentProjectionKey` identifies its component, bound stream pattern, and rebuild generation.
+`GetBatchProjectionKey(batch)` identifies its component, bound stream pattern, and rebuild generation.
 Native application keys and query predicates must include that scope. The library does not rewrite
 application SQL or establish query authorization.
 
@@ -194,8 +194,8 @@ application SQL or establish query authorization.
 // Core: Features/Accounts/Repositories
 public interface IAccountProjectionRepository
 {
-    ValueTask<Result> OpenAsync(Uuid accountId, long balanceCents, CancellationToken ct);
-    ValueTask<Result> ApplyPostingAsync(Uuid accountId, long amountCents, CancellationToken ct);
+    ValueTask<Result> OpenAsync(ProjectionWriteBatch batch, Uuid accountId, long balanceCents, CancellationToken ct);
+    ValueTask<Result> ApplyPostingAsync(ProjectionWriteBatch batch, Uuid accountId, long amountCents, CancellationToken ct);
 }
 
 public interface IAccountReadRepository
@@ -210,21 +210,21 @@ public sealed class CassieAccountRepository(CassieProjectionDatabase database)
 {
     const string ProjectorName = AccountsPortiaExtensions.ProjectorName;
 
-    public async ValueTask<Result> OpenAsync(Uuid accountId, long balanceCents, CancellationToken ct)
+    public async ValueTask<Result> OpenAsync(ProjectionWriteBatch batch, Uuid accountId, long balanceCents, CancellationToken ct)
     {
-        await using var command = CreateCommand(
+        await using var command = CreateCommand(batch,
             "INSERT INTO account_balances (account_key, balance_cents) VALUES (@key, @balance)");
-        AddParameter(command, "key", CurrentProjectionKey + accountId);
+        AddParameter(command, "key", GetBatchProjectionKey(batch) + accountId);
         AddParameter(command, "balance", balanceCents);
         await command.ExecuteNonQueryAsync(ct);
         return Result.Success;
     }
 
-    public async ValueTask<Result> ApplyPostingAsync(Uuid accountId, long amountCents, CancellationToken ct)
+    public async ValueTask<Result> ApplyPostingAsync(ProjectionWriteBatch batch, Uuid accountId, long amountCents, CancellationToken ct)
     {
-        await using var command = CreateCommand(
+        await using var command = CreateCommand(batch,
             "UPDATE account_balances SET balance_cents = balance_cents + @amount WHERE account_key = @key");
-        AddParameter(command, "key", CurrentProjectionKey + accountId);
+        AddParameter(command, "key", GetBatchProjectionKey(batch) + accountId);
         AddParameter(command, "amount", amountCents);
         return await command.ExecuteNonQueryAsync(ct) == 1
             ? Result.Success
@@ -349,14 +349,14 @@ A concurrent write can make that count differ from the state observed by the pag
 
 Use the adapter's protected `BulkCopyAsync` for batches of inserts. It accepts typed sequences,
 asynchronous sequences, and `DataTable` rows. COPY uses the active projection transaction, so Cassie
-commits or rolls back the rows and the checkpoint together. Include `CurrentProjectionKey` in each
+commits or rolls back the rows and the checkpoint together. Include `GetBatchProjectionKey(batch)` in each
 scoped row, as for individual writes.
 
 ```csharp
-public Task<int> InsertBalancesAsync(IEnumerable<AccountReadModel> rows, CancellationToken ct)
+public Task<int> InsertBalancesAsync(ProjectionWriteBatch batch, IEnumerable<AccountReadModel> rows, CancellationToken ct)
 {
-    var key = CurrentProjectionKey;
-    return BulkCopyAsync("account_balances", rows,
+    var key = GetBatchProjectionKey(batch);
+    return BulkCopyAsync(batch, "account_balances", rows,
         [("account_key", row => key + row.AccountId), ("balance_cents", row => row.BalanceCents)], ct);
 }
 ```
@@ -389,10 +389,10 @@ public sealed class AccountProjector(IAccountProjectionRepository accounts)
     : IProjectorHandler<AccountOpened>, IProjectorHandler<TransactionPosted>
 {
     public ValueTask<Result> HandleAsync(IProjectorContext<AccountOpened> context, CancellationToken ct) =>
-        accounts.OpenAsync(context.Trigger.Metadata.AggregateId, 0, ct);
+        accounts.OpenAsync(context.Batch, context.Trigger.Metadata.AggregateId, 0, ct);
 
     public ValueTask<Result> HandleAsync(IProjectorContext<TransactionPosted> context, CancellationToken ct) =>
-        accounts.ApplyPostingAsync(context.Trigger.AccountId, context.Trigger.AmountCents, ct);
+        accounts.ApplyPostingAsync(context.Batch, context.Trigger.AccountId, context.Trigger.AmountCents, ct);
 }
 ```
 

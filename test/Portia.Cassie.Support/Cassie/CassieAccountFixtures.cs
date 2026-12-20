@@ -31,13 +31,13 @@ public static class CassieAccountFixtures
     {
         public async ValueTask<Result> HandleAsync(IProjectorContext<ValueChanged> context, CancellationToken ct)
         {
-            await accounts.AddAsync(context.Trigger.Metadata.AggregateId.ToString(), context.Trigger.Value, ct);
+            await accounts.AddAsync(context.Batch, context.Trigger.Metadata.AggregateId.ToString(), context.Trigger.Value, ct);
             return Result.Success;
         }
 
         public async ValueTask<Result> HandleAsync(IProjectorContext<ValueIncremented> context, CancellationToken ct)
         {
-            await accounts.AddAsync(context.Trigger.Metadata.AggregateId.ToString(), context.Trigger.Amount, ct);
+            await accounts.AddAsync(context.Batch, context.Trigger.Metadata.AggregateId.ToString(), context.Trigger.Amount, ct);
             var failure = failures?.TakeError();
             return failure is null ? Result.Success : Result.Failure(failure);
         }
@@ -113,18 +113,18 @@ public static class CassieAccountFixtures
         )
             => new ObservedBatch(await base.BeginAsync(context, ct), this);
 
-        public async ValueTask AddAsync(string accountId, long amount, CancellationToken ct)
+        public async ValueTask AddAsync(ProjectionWriteBatch batch, string accountId, long amount, CancellationToken ct)
         {
             await using var command =
-                CreateCommand(
+                CreateCommand(batch,
                     $"INSERT INTO {accountsTable} (identity, balance, label) VALUES (@identity, @amount, '') ON CONFLICT (identity) DO UPDATE SET balance = {accountsTable}.balance + EXCLUDED.balance");
-            Bind(command, ("identity", CurrentProjectionKey + accountId), ("amount", amount));
+            Bind(command, ("identity", GetBatchProjectionKey(batch) + accountId), ("amount", amount));
             _ = await command.ExecuteNonQueryAsync(ct);
         }
 
-        public async Task<int> BulkAddAsync(AccountReadModel[] rows, string input, CancellationToken ct)
+        public async Task<int> BulkAddAsync(ProjectionWriteBatch batch, AccountReadModel[] rows, string input, CancellationToken ct)
         {
-            var key = CurrentProjectionKey;
+            var key = GetBatchProjectionKey(batch);
             (string, Func<AccountReadModel, object?>)[] columns =
             [
                 ("identity", row => key + row.AccountId),
@@ -142,12 +142,12 @@ public static class CassieAccountFixtures
                 foreach (var row in rows)
                     _ = table.Rows.Add(key + row.AccountId, row.BalanceCents, "");
 
-                return await BulkCopyAsync(accountsTable, table, ct);
+                return await BulkCopyAsync(batch, accountsTable, table, ct);
             }
 
             return input == "async"
-                ? await BulkCopyAsync(accountsTable, rows.ToAsyncEnumerable(), columns, ct)
-                : await BulkCopyAsync(accountsTable, rows, columns, ct);
+                ? await BulkCopyAsync(batch, accountsTable, rows.ToAsyncEnumerable(), columns, ct)
+                : await BulkCopyAsync(batch, accountsTable, rows, columns, ct);
         }
 
         public async ValueTask<AccountReadModel?> GetAsync(
@@ -166,24 +166,24 @@ public static class CassieAccountFixtures
                 : new AccountReadModel(accountId, Convert.ToInt64(value, CultureInfo.InvariantCulture));
         }
 
-        public async ValueTask StageValueAsync(string value, CancellationToken ct = default)
+        public async ValueTask StageValueAsync(ProjectionWriteBatch batch, string value, CancellationToken ct = default)
         {
             await using var command =
-                CreateCommand(
+                CreateCommand(batch,
                     $"INSERT INTO {accountsTable} (identity, balance, label) VALUES (@identity, 0, @label) ON CONFLICT (identity) DO UPDATE SET label = EXCLUDED.label");
-            Bind(command, ("identity", CurrentProjectionKey + "probe"), ("label", value));
+            Bind(command, ("identity", GetBatchProjectionKey(batch) + "probe"), ("label", value));
             _ = await command.ExecuteNonQueryAsync(ct);
         }
 
-        public async ValueTask<string?> ReadWriteModeAsync(CancellationToken ct = default)
+        public async ValueTask<string?> ReadWriteModeAsync(ProjectionWriteBatch batch, CancellationToken ct = default)
         {
-            await using var command = CreateCommand("SELECT current_setting('cassie.projection_write_mode')");
+            await using var command = CreateCommand(batch, "SELECT current_setting('cassie.projection_write_mode')");
             return await command.ExecuteScalarAsync(ct) as string;
         }
 
-        public async ValueTask<long> ReadBackendIdAsync(CancellationToken ct = default)
+        public async ValueTask<long> ReadBackendIdAsync(ProjectionWriteBatch batch, CancellationToken ct = default)
         {
-            await using var command = CreateCommand("SELECT pg_backend_pid()");
+            await using var command = CreateCommand(batch, "SELECT pg_backend_pid()");
             return Convert.ToInt64(await command.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
         }
 
@@ -223,6 +223,8 @@ public static class CassieAccountFixtures
         sealed class ObservedBatch(IProjectionBatch batch, AccountRepository repository)
             : IProjectionBatch, IProjectionCommitEvidence
         {
+            public ProjectionWriteBatch? Writes => batch.Writes;
+
             public ProjectionCommitOutcome CommitOutcome =>
                 ((IProjectionCommitEvidence)batch).CommitOutcome;
 

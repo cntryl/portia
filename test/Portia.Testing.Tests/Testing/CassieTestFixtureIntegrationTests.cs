@@ -205,7 +205,7 @@ public sealed class CassieTestFixtureIntegrationTests(CassieTestFixture cassie)
 
         // Act
         await database.WriteProjectionAsync<AccountRepository>(identity,
-            (store, token) => store.AddAsync("account", 42, token), ct);
+            (store, batch, token) => store.AddAsync(batch, "account", 42, token), ct);
 
         // Assert
         Assert.Equal(42, (await repository.GetAsync(identity, "account", ct))?.BalanceCents);
@@ -225,9 +225,9 @@ public sealed class CassieTestFixtureIntegrationTests(CassieTestFixture cassie)
 
         // Act
         var error = await Record.ExceptionAsync(() => database.WriteProjectionAsync<AccountRepository>(identity,
-            async (store, token) =>
+            async (store, batch, token) =>
             {
-                await store.AddAsync("account", 42, token);
+                await store.AddAsync(batch, "account", 42, token);
                 throw failure;
             }, ct).AsTask());
 

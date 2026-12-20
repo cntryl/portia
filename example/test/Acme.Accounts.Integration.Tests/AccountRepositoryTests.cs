@@ -133,12 +133,12 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         var otherBalance = new AccountReadModel(otherAccount, 50);
 
         // Act
-        await using (await repository.BeginAsync(new ProjectionBatchContext(identity, before.Checkpoint), ct))
+        await using (var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, before.Checkpoint), ct))
         {
-            await repository.SaveBatchAsync([
+            await repository.SaveBatchAsync(batch.Writes!, [
                 new AccountProjectionEntry(balance, history), new AccountProjectionEntry(otherBalance, otherHistory)
             ], ct);
-            await repository.StageCheckpointSourceAsync(checkpointSource, ct);
+            await repository.StageCheckpointSourceAsync(batch.Writes!, checkpointSource, ct);
         }
 
         var rolledBack = (await repository.ReadAsync(identity, account, ct)).Value;
@@ -192,7 +192,7 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         var legacy = new LegacyProjection(app.Services.GetRequiredService<IFitzClientAccessor>().Client.Kv);
         await using (var batch = await legacy.BeginAsync(new ProjectionBatchContext(identity, before.Checkpoint), ct))
         {
-            await legacy.StageAsync(before.Source!, ct);
+            await legacy.StageAsync(batch.Writes!, before.Source!, ct);
             await batch.CommitAsync(before.Checkpoint, ct);
         }
 
@@ -214,7 +214,7 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
     sealed class LegacyProjection(IKvClient client)
         : FitzKvProjectionStore(client, "kv://portia/accounts/read-model", AccountsPortiaExtensions.ProjectorName)
     {
-        public ValueTask StageAsync(DomainEventPosition source, CancellationToken ct) => WriteBatchValueAsync("source"u8.ToArray(),
+        public ValueTask StageAsync(ProjectionWriteBatch batch, DomainEventPosition source, CancellationToken ct) => WriteBatchValueAsync(batch, "source"u8.ToArray(),
             JsonSerializer.SerializeToUtf8Bytes(source, AccountsJsonContext.Default.DomainEventPosition), ct);
     }
 
@@ -238,7 +238,7 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         var expected = new AccountReadModel(account, 0);
         await using (var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), ct))
         {
-            await repository.SaveAsync(expected, new AccountProjectionHistory(source, source), ct);
+            await repository.SaveAsync(batch.Writes!, expected, new AccountProjectionHistory(source, source), ct);
             await batch.CommitAsync(checkpoint, ct);
         }
 
@@ -282,18 +282,19 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
     sealed class UnrelatedWriter : IAccountProjectionRepository
     {
         public ValueTask<(AccountReadModel? Balance, AccountProjectionHistory? History)> GetForUpdateAsync(
+            ProjectionWriteBatch batch,
             Uuid accountId,
             CancellationToken ct
         ) =>
             ValueTask.FromResult<(AccountReadModel?, AccountProjectionHistory?)>((null, null));
 
-        public ValueTask SaveAsync(AccountReadModel account, AccountProjectionHistory history, CancellationToken ct) =>
+        public ValueTask SaveAsync(ProjectionWriteBatch batch, AccountReadModel account, AccountProjectionHistory history, CancellationToken ct) =>
             ValueTask.CompletedTask;
 
-        public ValueTask<Dictionary<Uuid, AccountProjectionEntry>> LoadBatchAsync(IReadOnlySet<Uuid> accountIds, CancellationToken ct) =>
+        public ValueTask<Dictionary<Uuid, AccountProjectionEntry>> LoadBatchAsync(ProjectionWriteBatch batch, IReadOnlySet<Uuid> accountIds, CancellationToken ct) =>
             throw new InvalidOperationException("Only the registered projection store can load this batch.");
 
-        public ValueTask SaveBatchAsync(IReadOnlyCollection<AccountProjectionEntry> updates, CancellationToken ct) =>
+        public ValueTask SaveBatchAsync(ProjectionWriteBatch batch, IReadOnlyCollection<AccountProjectionEntry> updates, CancellationToken ct) =>
             throw new InvalidOperationException("Only the registered projection store can save this batch.");
     }
 

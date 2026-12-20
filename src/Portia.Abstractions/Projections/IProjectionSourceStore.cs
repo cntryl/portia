@@ -16,7 +16,8 @@ public interface IProjectionSourceStore : IProjectionStore
     ValueTask<DomainEventPosition?> ReadCheckpointSourceAsync(ProjectionBatchContext context, CancellationToken ct);
 
     /// <summary>Stages the last source record in the current projection batch, to commit with its checkpoint.</summary>
+    /// <param name="batch">The batch committing this source evidence.</param>
     /// <param name="source">The position of the last record processed in the batch.</param>
     /// <param name="ct">A token that can cancel the write.</param>
-    ValueTask StageCheckpointSourceAsync(DomainEventPosition source, CancellationToken ct);
+    ValueTask StageCheckpointSourceAsync(ProjectionWriteBatch batch, DomainEventPosition source, CancellationToken ct);
 }

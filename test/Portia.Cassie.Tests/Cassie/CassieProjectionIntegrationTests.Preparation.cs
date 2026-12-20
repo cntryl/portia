@@ -498,7 +498,7 @@ public sealed partial class CassieProjectionIntegrationTests
     {
         public async ValueTask<Result> HandleAsync(IProjectorContext<ValueIncremented> context, CancellationToken ct)
         {
-            await repository.AddAsync(context.Trigger.Amount, ct);
+            await repository.AddAsync(context.Batch, context.Trigger.Amount, ct);
             return Result.Success;
         }
     }
@@ -510,9 +510,9 @@ public sealed partial class CassieProjectionIntegrationTests
         Func<CassieProjectionSchema, CancellationToken, ValueTask> staged
     ) : CassieProjectionStore(database, identity, 1, [table], (schema, ct) => PrepareAsync(schema, table, staged, ct))
     {
-        public async ValueTask AddAsync(int amount, CancellationToken ct)
+        public async ValueTask AddAsync(ProjectionWriteBatch batch, int amount, CancellationToken ct)
         {
-            await using var command = CreateCommand($"UPDATE {table} SET balance = balance + @amount WHERE id = 1");
+            await using var command = CreateCommand(batch, $"UPDATE {table} SET balance = balance + @amount WHERE id = 1");
             _ = command.Parameters.Add(new CassieParameter { ParameterName = "amount", Value = (long)amount });
             _ = await command.ExecuteNonQueryAsync(ct);
         }

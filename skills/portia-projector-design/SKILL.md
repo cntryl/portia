@@ -82,20 +82,20 @@ public sealed class AccountProjector(IAccountProjectionRepository repository)
     public async ValueTask<Result> HandleAsync(IProjectorContext<AccountOpened> context, CancellationToken ct)
     {
         var opening = DomainEventPosition.FromRecord(context.Source);
-        await repository.InitializeAsync(context.Trigger.Metadata.AggregateId, opening, ct);
+        await repository.InitializeAsync(context.Batch, context.Trigger.Metadata.AggregateId, opening, ct);
         return Result.Success;
     }
 
     public async ValueTask<Result> HandleAsync(IProjectorContext<TransactionPosted> context, CancellationToken ct)
     {
         var position = DomainEventPosition.FromRecord(context.Source);
-        await repository.ApplyPostingAsync(context.Trigger.AccountId, context.Trigger.AmountCents, position, ct);
+        await repository.ApplyPostingAsync(context.Batch, context.Trigger.AccountId, context.Trigger.AmountCents, position, ct);
         return Result.Success;
     }
 }
 ```
 
-The scoped repository joins the active batch transaction so changed balances and the next
+The scoped repository uses the handler's write batch so changed balances and the next
 checkpoint commit together. After a failed batch, the worker resumes from stored progress and each
 posting contributes once. In shared host setup, create one `CheckpointIdentity` (using
 `CheckpointIdentity.ForVersion` for a versioned Cassie schema), pass it to the feature's

@@ -106,7 +106,7 @@ public sealed class FitzKvProjectionStoreTests
         Assert.Equal(0, failed.Commits);
         Assert.False(Assert.Single(client.RollbackTokens).CanBeCanceled);
         Assert.Equal(checkpointBeforeFailure, client.Read(key));
-        _ = await Assert.ThrowsAsync<InvalidOperationException>(() => repository.AddAsync("outside", 1));
+        _ = await Assert.ThrowsAsync<ArgumentException>(() => repository.AddAsync(new ProjectionWriteBatch(Identity), "outside", 1));
         Assert.Null(client.Read(TotalsRepository.DataKey("outside")));
 
         client.GetFailure = null;
@@ -117,7 +117,7 @@ public sealed class FitzKvProjectionStoreTests
         await using (var batch = await repository.BeginAsync(
                          new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken))
         {
-            await repository.AddAsync("total", 12);
+            await repository.AddAsync(batch.Writes!, "total", 12);
             await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("reused")), TestContext.Current.CancellationToken);
         }
 
@@ -174,7 +174,7 @@ public sealed class FitzKvProjectionStoreTests
         await using (var batch =
                      await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken))
         {
-            await store.AddAsync("total", 12);
+            await store.AddAsync(batch.Writes!, "total", 12);
             Assert.Empty(client.Committed);
             await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("9")), TestContext.Current.CancellationToken);
         }
@@ -221,8 +221,8 @@ public sealed class FitzKvProjectionStoreTests
         var store = new TotalsRepository(client, "kv://portia/state/orders");
 
         // Act
-        await using (await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken))
-            await store.AddAsync("total", 12);
+        await using (var batch = await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken))
+            await store.AddAsync(batch.Writes!, "total", 12);
 
         // Assert
         Assert.Equal(1, client.LastTransaction.Rollbacks);
@@ -275,7 +275,7 @@ public sealed class FitzKvProjectionStoreTests
         var store = new TotalsRepository(client, "kv://portia/state/orders");
         await using var batch =
             await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken);
-        await store.AddAsync("total", 12);
+        await store.AddAsync(batch.Writes!, "total", 12);
         client.PutFailure = failure == "put" ? new IOException("put failed") : null;
         client.CommitFailure = failure switch
         {
@@ -309,7 +309,7 @@ public sealed class FitzKvProjectionStoreTests
             await store.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken);
 
         // Act
-        await store.AddAsync("total", 12);
+        await store.AddAsync(batch.Writes!, "total", 12);
 
         // Assert
         var error = await Assert.ThrowsAsync<ProjectionConcurrencyException>(async () =>
@@ -605,7 +605,7 @@ public sealed class FitzKvProjectionStoreTests
         await using (var batch =
                      await store.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), TestContext.Current.CancellationToken))
         {
-            await store.AddAsync("widgets", 12);
+            await store.AddAsync(batch.Writes!, "widgets", 12);
             await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("1")), TestContext.Current.CancellationToken);
         }
 
@@ -667,7 +667,7 @@ public sealed class FitzKvProjectionStoreTests
         var error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await store.ReadTotalAsync("tenant", "widgets"));
 
-        Assert.Contains("Transaction", error.Message, StringComparison.Ordinal);
+        Assert.Contains("staged writes", error.Message, StringComparison.Ordinal);
         _ = Assert.Single(client.Transactions);
     }
 
@@ -736,8 +736,8 @@ public sealed class FitzKvProjectionStoreTests
     {
         public static ReadOnlyMemory<byte> DataKey(string name) => Encoding.UTF8.GetBytes("total\0" + name);
 
-        public Task AddAsync(string name, int amount) =>
-            Transaction.PutAsync(DataKey(name),
+        public Task AddAsync(ProjectionWriteBatch batch, string name, int amount) =>
+            GetBatchTransaction(batch).PutAsync(DataKey(name),
                 Encoding.UTF8.GetBytes(amount.ToString(CultureInfo.InvariantCulture)));
 
         public async Task<string?> ReadTotalAsync(string realm, string name)

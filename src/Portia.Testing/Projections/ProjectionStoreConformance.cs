@@ -28,10 +28,18 @@ public static class ProjectionStoreConformance
         await using (var session = await probe.OpenSessionAsync(ct).ConfigureAwait(false))
         {
             var checkpoint = await session.Store.LoadCheckpointAsync(probe.LiveIdentity, ct).ConfigureAwait(false);
-            await using var batch = await session.Store
+            var batch = await session.Store
                 .BeginAsync(new ProjectionBatchContext(probe.LiveIdentity, checkpoint), ct)
                 .ConfigureAwait(false);
-            await session.StageValueAsync("discarded", ct).ConfigureAwait(false);
+            var writes = RequireWrites(batch);
+
+            await using (batch)
+                await session.StageValueAsync(writes, "discarded", ct).ConfigureAwait(false);
+
+            var failure = await CaptureAsync(() => session.StageValueAsync(writes, "stale", ct)).ConfigureAwait(false);
+
+            if (failure is not InvalidOperationException)
+                throw new InvalidOperationException("A disposed projection batch must refuse subsequent writes.", failure);
         }
 
         await RequireStateAsync(probe, probe.LiveIdentity, null, ProjectionCheckpoint.Start,
@@ -46,7 +54,7 @@ public static class ProjectionStoreConformance
             await using var batch = await session.Store
                 .BeginAsync(new ProjectionBatchContext(probe.LiveIdentity, checkpoint), ct)
                 .ConfigureAwait(false);
-            await session.StageValueAsync("committed", ct).ConfigureAwait(false);
+            await session.StageValueAsync(RequireWrites(batch), "committed", ct).ConfigureAwait(false);
             await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("1")), ct).ConfigureAwait(false);
         }
 
@@ -62,7 +70,7 @@ public static class ProjectionStoreConformance
             await using var batch = await session.Store
                 .BeginAsync(new ProjectionBatchContext(probe.LiveIdentity, checkpoint), ct)
                 .ConfigureAwait(false);
-            await session.StageValueAsync("must-not-commit", ct).ConfigureAwait(false);
+            await session.StageValueAsync(RequireWrites(batch), "must-not-commit", ct).ConfigureAwait(false);
             await session.FailNextCommitAsync(ct).ConfigureAwait(false);
             await RequireFailureAsync(
                 () => batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("2")), ct),
@@ -93,7 +101,7 @@ public static class ProjectionStoreConformance
 
         try
         {
-            await first.StageValueAsync("winner", ct).ConfigureAwait(false);
+            await first.StageValueAsync(RequireWrites(firstBatch), "winner", ct).ConfigureAwait(false);
             staleOpen = Task.Run(async () => await stale.Store
                 .BeginAsync(new ProjectionBatchContext(probe.LiveIdentity, staleCheckpoint), ct)
                 .ConfigureAwait(false), ct);
@@ -120,7 +128,7 @@ public static class ProjectionStoreConformance
         var conflict = await CaptureAsync(async () =>
         {
             await using var staleBatch = await staleOpen.ConfigureAwait(false);
-            await stale.StageValueAsync("stale", ct).ConfigureAwait(false);
+            await stale.StageValueAsync(RequireWrites(staleBatch), "stale", ct).ConfigureAwait(false);
             await staleBatch.CommitAsync(new ProjectionCheckpoint(new EventCursor("2")), ct).ConfigureAwait(false);
         }).ConfigureAwait(false);
 
@@ -152,7 +160,7 @@ public static class ProjectionStoreConformance
             await using var batch = await session.Store
                 .BeginAsync(new ProjectionBatchContext(probe.RebuildIdentity, checkpoint), ct)
                 .ConfigureAwait(false);
-            await session.StageValueAsync("rebuild", ct).ConfigureAwait(false);
+            await session.StageValueAsync(RequireWrites(batch), "rebuild", ct).ConfigureAwait(false);
             await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("7")), ct).ConfigureAwait(false);
         }
 
@@ -187,7 +195,7 @@ public static class ProjectionStoreConformance
                 await using var batch = await session.Store
                     .BeginAsync(new ProjectionBatchContext(other, ProjectionCheckpoint.Start), ct)
                     .ConfigureAwait(false);
-                await session.StageValueAsync("other", ct).ConfigureAwait(false);
+                await session.StageValueAsync(RequireWrites(batch), "other", ct).ConfigureAwait(false);
                 await batch.CommitAsync(new ProjectionCheckpoint(new EventCursor("9")), ct).ConfigureAwait(false);
             }
 
@@ -197,6 +205,9 @@ public static class ProjectionStoreConformance
                 $"reloading independent identity {other.Pattern}", ct).ConfigureAwait(false);
         }
     }
+
+    static ProjectionWriteBatch RequireWrites(IProjectionBatch batch) => batch.Writes
+        ?? throw new InvalidOperationException("A projection conformance batch must expose explicit write access.");
 
     static async ValueTask RequireStateAsync(
         IProjectionStoreConformanceProbe probe,

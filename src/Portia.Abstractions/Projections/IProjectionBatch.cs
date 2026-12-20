@@ -6,6 +6,9 @@ namespace Cntryl.Portia;
 /// </summary>
 public interface IProjectionBatch : IAsyncDisposable
 {
+    /// <summary>Gets the batch's write access. A checkpoint-only batch can omit provider state.</summary>
+    ProjectionWriteBatch? Writes => null;
+
     /// <summary>
     ///     Atomically commits repository changes and the next checkpoint. A failed response can be
     ///     ambiguous: the next attempt must reload authoritative progress before applying events again.
