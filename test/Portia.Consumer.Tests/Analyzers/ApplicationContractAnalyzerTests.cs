@@ -15,7 +15,7 @@ public sealed class ApplicationContractAnalyzerTests
         var source = $"namespace Shop.Common.Features.Orders.Values; public record Price {{ {member} }}";
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", new ApplicationContractAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", [new ApplicationContractAnalyzer(), new ApplicationLayoutContractAnalyzer()],
             [("Features/Orders/Values/Price.cs", source)]);
 
         // Assert
@@ -32,7 +32,7 @@ public sealed class ApplicationContractAnalyzerTests
         var source = "namespace Shop.Common.Features.Orders.Values; " + declaration;
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", new ApplicationContractAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", [new ApplicationContractAnalyzer(), new ApplicationLayoutContractAnalyzer()],
             [("Features/Orders/Values/Price.cs", source)]);
 
         // Assert
@@ -58,7 +58,7 @@ public sealed class ApplicationContractAnalyzerTests
                               """;
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", new ApplicationContractAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", [new ApplicationContractAnalyzer(), new ApplicationLayoutContractAnalyzer()],
             [($"Features/Orders/Values{subfolder}/Discount.cs", source)]);
 
         // Assert
@@ -82,7 +82,7 @@ public sealed class ApplicationContractAnalyzerTests
                               """;
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", new ApplicationContractAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", [new ApplicationContractAnalyzer(), new ApplicationLayoutContractAnalyzer()],
             [("Features/Orders/Values/Price.cs", source)]);
 
         // Assert
@@ -113,7 +113,7 @@ public sealed class ApplicationContractAnalyzerTests
         var folder = role == "Converters" ? "Serialization/Converters" : role;
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", new ApplicationContractAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", [new ApplicationContractAnalyzer(), new ApplicationLayoutContractAnalyzer()],
             [($"Features/Orders/{folder}/RatioConverter.cs", source)]);
 
         // Assert
@@ -144,7 +144,7 @@ public sealed class ApplicationContractAnalyzerTests
                               """;
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", new ApplicationContractAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", [new ApplicationContractAnalyzer(), new ApplicationLayoutContractAnalyzer()],
             [("Features/Orders/Values/Secret.cs", source)]);
 
         // Assert
@@ -162,7 +162,7 @@ public sealed class ApplicationContractAnalyzerTests
 
         // Act
         var diagnostics =
-            ApplicationAnalyzerCompilation.Analyze("Shop.Common", new ApplicationContractAnalyzer(), [(path, source)]);
+            ApplicationAnalyzerCompilation.Analyze("Shop.Common", [new ApplicationContractAnalyzer(), new ApplicationLayoutContractAnalyzer()], [(path, source)]);
 
         // Assert
         _ = Assert.Single(diagnostics, item => item.Id == "PORTIA209");
@@ -189,7 +189,7 @@ public sealed class ApplicationContractAnalyzerTests
             $"using Cntryl.Portia; namespace Shop.Common.Features.Orders.{folder}; {attribute} public record PlaceOrder : {contract};";
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", new ApplicationContractAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", [new ApplicationContractAnalyzer(), new ApplicationLayoutContractAnalyzer()],
             [($"Features/Orders/{folder}/PlaceOrder.cs", source)]);
 
         // Assert
@@ -209,7 +209,7 @@ public sealed class ApplicationContractAnalyzerTests
             $"using Cntryl.Portia; namespace Shop.Common.Features.{feature}.Commands; {attribute} public record PlaceOrder : IRequest;";
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", new ApplicationContractAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", [new ApplicationContractAnalyzer(), new ApplicationLayoutContractAnalyzer()],
             [($"Features/{feature}/Commands/PlaceOrder.cs", source)]);
 
         // Assert
@@ -225,10 +225,10 @@ public sealed class ApplicationContractAnalyzerTests
             $"[Discriminator(\"orders.{new string('a', 5_000_000)}!\", 1)] public record PlaceOrder : IRequest;";
 
         // Act
-        var original = ApplicationAnalyzerCompilation.Analyze("Shop.Common", new ApplicationContractAnalyzer(),
+        var original = ApplicationAnalyzerCompilation.Analyze("Shop.Common", [new ApplicationContractAnalyzer(), new ApplicationLayoutContractAnalyzer()],
             [("Features/Orders/Commands/PlaceOrder.cs", source)]);
         var withLeadingComment = ApplicationAnalyzerCompilation.Analyze("Shop.Common",
-            new ApplicationContractAnalyzer(),
+            [new ApplicationContractAnalyzer(), new ApplicationLayoutContractAnalyzer()],
             [("Features/Orders/Commands/PlaceOrder.cs", "// leading documentation\n" + source)]);
 
         // Assert
@@ -249,7 +249,7 @@ public sealed class ApplicationContractAnalyzerTests
                               """;
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", new ApplicationContractAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", [new ApplicationContractAnalyzer(), new ApplicationLayoutContractAnalyzer()],
             [("Features/Orders/Commands/IOrderRequest.cs", source)]);
 
         // Assert
@@ -265,7 +265,7 @@ public sealed class ApplicationContractAnalyzerTests
         const string source = "public record Price { public int Total => 4; }";
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", new ApplicationContractAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Common", [new ApplicationContractAnalyzer(), new ApplicationLayoutContractAnalyzer()],
             [(filename, source)], enabled: enabled);
 
         // Assert

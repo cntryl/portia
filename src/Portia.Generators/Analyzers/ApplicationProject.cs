@@ -157,4 +157,17 @@ sealed class ApplicationProject(
 
         return false;
     }
+    internal static INamespaceSymbol? FeatureNamespace(ITypeSymbol? symbol)
+    {
+        for (var space = symbol?.ContainingNamespace;
+             space is { IsGlobalNamespace: false };
+             space = space.ContainingNamespace)
+        {
+            if (space.ContainingNamespace.Name == "Features")
+                return space;
+        }
+
+        return null;
+    }
+
 }

@@ -1,0 +1,13 @@
+<Project>
+  <PropertyGroup>
+    <PortiaProjectStructure Condition="'$(PortiaProjectStructure)' == ''">true</PortiaProjectStructure>
+  </PropertyGroup>
+  <ItemGroup>
+    <CompilerVisibleProperty Include="PortiaProjectStructure"/>
+    <CompilerVisibleProperty Include="MSBuildProjectDirectory"/>
+    <CompilerVisibleProperty Include="MSBuildProjectName"/>
+    <CompilerVisibleProperty Include="RootNamespace"/>
+    <CompilerVisibleProperty Include="IsTestProject"/>
+    <CompilerVisibleProperty Include="PortiaProjectRole"/>
+  </ItemGroup>
+</Project>

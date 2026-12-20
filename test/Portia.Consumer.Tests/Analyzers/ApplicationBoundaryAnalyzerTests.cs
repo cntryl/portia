@@ -24,7 +24,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
 
         // Act
         var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core",
-            new ApplicationBoundaryAnalyzer(), [("Features/Orders/Handlers/RefreshHandler.cs", source)]);
+            [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()], [("Features/Orders/Handlers/RefreshHandler.cs", source)]);
 
         // Assert
         Assert.Single(diagnostics, item => item.Id == "PORTIA214");
@@ -55,17 +55,17 @@ public sealed class ApplicationBoundaryAnalyzerTests
 
         // Act
         var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core",
-            new ApplicationBoundaryAnalyzer(), [("Features/Orders/OrdersPortiaExtensions.cs", source)]);
+            [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()], [("Features/Orders/OrdersPortiaExtensions.cs", source)]);
 
         // Assert
         Assert.DoesNotContain(diagnostics, item => item.Id == "PORTIA214");
     }
 
     [Theory]
-    [InlineData("Features/Orders/OrdersPortiaExtensions.cs", true, true)]
+    [InlineData("Features/Orders/OrdersPortiaExtensions.cs", true, false)]
     [InlineData("Features/Orders/OrdersPortiaExtensions.cs", false, false)]
-    [InlineData("Features/Shipping/ShippingPortiaExtensions.cs", true, false)]
-    public void ShouldRequireOwnedActivationGivenGroupedSystemHandler(string path, bool activate, bool registered)
+    [InlineData("Features/Shipping/ShippingPortiaExtensions.cs", true, true)]
+    public void ShouldRequireActivationGivenGroupedSystemHandler(string path, bool activate, bool misplaced)
     {
         // Arrange
         var selection = activate ? "builder.AddRequestGroup<InternalOrders>();" : ";";
@@ -89,11 +89,11 @@ public sealed class ApplicationBoundaryAnalyzerTests
 
         // Act
         var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core",
-            new ApplicationBoundaryAnalyzer(), [(path, source)]);
+            [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()], [(path, source)]);
 
         // Assert
-        Assert.Equal(!registered, diagnostics.Any(item => item.Id == "PORTIA214"));
-        Assert.Equal(activate && !registered, diagnostics.Any(item => item.Id == "PORTIA207"));
+        Assert.Equal(!activate, diagnostics.Any(item => item.Id == "PORTIA214"));
+        Assert.Equal(misplaced, diagnostics.Any(item => item.Id == "PORTIA207"));
     }
 
     [Fact]
@@ -103,7 +103,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
         var reference = GeneratorCompilation.ReferenceNamed("Example.Shop.Api", "public class Dependency;");
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Features/Orders/Values/Price.cs", "public record Price;")],
             references: [reference], assemblyName: "Example.Shop.Core");
 
@@ -118,7 +118,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
         var reference = GeneratorCompilation.ReferenceNamed("Example.Shop.Abstractions", "public class Port;");
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Features/Orders/Values/Price.cs", "public record Price;")],
             references: [reference], assemblyName: "Example.Shop.Core");
 
@@ -201,7 +201,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
         var reference = GeneratorCompilation.ReferenceNamed(dependency, "public class Dependency;");
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze(project, new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze(project, [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Values/Price.cs", $"namespace {project}.Values; public record Price;")], references: [reference]);
 
         // Assert
@@ -227,7 +227,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
         var reference = GeneratorCompilation.ReferenceNamed(dependency, "public class Dependency;");
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze(project, new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze(project, [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Values/Dependency.cs", "public class Consumer;")], references: [reference], assemblyName: assemblyName);
 
         // Assert
@@ -257,7 +257,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
 
         // Act
         var diagnostics =
-            ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationBoundaryAnalyzer(), [(path, source)]);
+            ApplicationAnalyzerCompilation.Analyze("Shop.Core", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()], [(path, source)]);
 
         // Assert
         Assert.Equal(forbidden ? 1 : 0, diagnostics.Length);
@@ -289,7 +289,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
                               """;
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Features/Orders/Handlers/Setup.cs", source)]);
 
         // Assert
@@ -322,7 +322,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
                         """;
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Features/Orders/Handlers/PlaceOrderHandler.cs", handler)],
             references: [GeneratorCompilation.ReferenceNamed("Shop.Common", request)]);
 
@@ -356,7 +356,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
                         """;
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Features/Orders/Handlers/FindOrderHandler.cs", handler)],
             references: [GeneratorCompilation.ReferenceNamed("Shop.Common", request)]);
 
@@ -417,7 +417,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
         var handler = throughHelper ? indirect : source;
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Features/Orders/Reactors/OrderReactor.cs", handler)]);
 
         // Assert
@@ -452,7 +452,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
                                """;
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Features/Orders/Handlers/OrdersHandler.cs", handler)],
             references: [GeneratorCompilation.ReferenceNamed("Shop.Common", request)]);
 
@@ -488,7 +488,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
                             """;
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Features/Orders/Handlers/FindOrderHandler.cs", source)],
             references: [GeneratorCompilation.ReferenceNamed("Shop.Common", request)]);
 
@@ -545,7 +545,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
                 }
                 """)
         ], directory, [request]);
-        var driver = compilation.WithAnalyzers([new ApplicationBoundaryAnalyzer()],
+        var driver = compilation.WithAnalyzers([new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             ApplicationAnalyzerCompilation.Options("Shop.Core", directory));
         var handler = compilation.SyntaxTrees.First();
         var ct = TestContext.Current.CancellationToken;
@@ -581,7 +581,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
                             """;
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Features/Orders/Handlers/FindOrderHandler.cs", source)], references: [request]);
 
         // Assert
@@ -611,7 +611,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
                             """;
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Features/Orders/Handlers/FindOrderHandler.cs", source)], references: [request]);
 
         // Assert
@@ -651,7 +651,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
                      """;
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Features/Orders/Handlers/FindOrderHandler.cs", source)], references: [request]);
 
         // Assert
@@ -680,7 +680,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
             "public static class Setup { public static void Configure() => Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassie(); }";
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze(project, new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze(project, [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Setup.cs", source)], references: [reference]);
 
         // Assert
@@ -698,7 +698,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
         var client = GeneratorCompilation.ReferenceNamed("Cntryl.Cassie", "public class CassieClient;");
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze(project, new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze(project, [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Repositories/OrderRepository.cs", "public class OrderRepository;")],
             references: [repositoryApi, client]);
 
@@ -730,7 +730,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
         const string path = "Features/Orders/OrdersPortiaExtensions.cs";
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze(project, new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze(project, [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [(path, source)]);
 
         // Assert
@@ -767,7 +767,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
                               """;
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("FindOrderHandler.cs", source)], references: [reference]);
 
         // Assert
@@ -787,7 +787,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
             "public static class Setup { public static void Configure() => Cntryl.Portia.CassiePortiaBuilderExtensions.AddCassie(); }";
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [(filename, source)], enabled: enabled, references: [reference]);
 
         // Assert

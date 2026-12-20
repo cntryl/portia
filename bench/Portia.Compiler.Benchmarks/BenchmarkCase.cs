@@ -292,7 +292,7 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
             reportSuppressedDiagnostics: false);
         var driver = compilation.WithAnalyzers([.. analyzers], options);
         var contractDriver = spec.Component == "all"
-            ? compilation.WithAnalyzers([new ApplicationContractAnalyzer()],
+            ? compilation.WithAnalyzers([new ApplicationContractAnalyzer(), new ApplicationLayoutContractAnalyzer()],
                 new AnalyzerOptions([], new FixtureOptions("Common")))
             : null;
         ImmutableArray<Diagnostic> diagnostics = [];
@@ -344,7 +344,7 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
 
             if (spec.Component == "all")
             {
-                var repeatContract = compilation.WithAnalyzers([new ApplicationContractAnalyzer()],
+                var repeatContract = compilation.WithAnalyzers([new ApplicationContractAnalyzer(), new ApplicationLayoutContractAnalyzer()],
                     new AnalyzerOptions([], new FixtureOptions("Common")));
                 comparison = comparison.AddRange(spec.Operation == "document"
                     ? await repeatContract

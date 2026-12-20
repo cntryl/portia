@@ -21,7 +21,7 @@ sealed record SdkBuildFixture(string Directory, string[] Projects, int Features,
     public const string EditedBody = "context.Request.Quantity > 1";
     const string SolutionFile = "Synthetic.slnx";
 
-    public static SdkBuildFixture Create(string directory, SdkFixtureProfile profile, string version)
+    public static SdkBuildFixture Create(string directory, SdkFixtureProfile profile, string version, bool hasLayoutPackage)
     {
         System.IO.Directory.CreateDirectory(directory);
 
@@ -29,7 +29,7 @@ sealed record SdkBuildFixture(string Directory, string[] Projects, int Features,
             File.WriteAllText(Path.Combine(directory, name), "<Project />\n");
 
         File.WriteAllText(Path.Combine(directory, ".editorconfig"), "root = true\n");
-        var builder = new Sources(directory, version);
+        var builder = new Sources(directory, version, hasLayoutPackage);
 
         if (profile.Name is "sparse" or "dense")
         {
@@ -152,7 +152,7 @@ sealed record SdkBuildFixture(string Directory, string[] Projects, int Features,
 
     public string Solution => Path.Combine(Directory, SolutionFile);
 
-    sealed class Sources(string root, string version)
+    sealed class Sources(string root, string version, bool hasLayoutPackage)
     {
         public List<string> Projects { get; } = [];
 
@@ -173,6 +173,7 @@ sealed record SdkBuildFixture(string Directory, string[] Projects, int Features,
                     new XElement("EmitCompilerGeneratedFiles", "true")),
                 new XElement("ItemGroup",
                     Package("Analyzers"), Package(portia),
+                    hasLayoutPackage ? Package("Analyzers.Layout") : null,
                     references.Select(reference => new XElement("ProjectReference",
                         new XAttribute("Include", $"../{reference}/{reference}.csproj"))),
                     portia == "AspNetCore" ? new XElement("FrameworkReference",

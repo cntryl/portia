@@ -8,6 +8,7 @@
     <Project Path="src/Portia.Abstractions/Portia.Abstractions.csproj"/>
     <Project Path="src/Portia.Operations.AspNetCore/Portia.Operations.AspNetCore.csproj"/>
     <Project Path="src/Portia.Analyzers/Portia.Analyzers.csproj"/>
+    <Project Path="src/Portia.Analyzers.Layout/Portia.Analyzers.Layout.csproj"/>
     <Project Path="src/Portia.CodeFixes/Portia.CodeFixes.csproj"/>
     <Project Path="src/Portia.Generators/Portia.Generators.csproj"/>
     <Project Path="src/Portia.AspNetCore.Generators/Portia.AspNetCore.Generators.csproj"/>

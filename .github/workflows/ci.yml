@@ -344,6 +344,9 @@ jobs:
             --configuration Release -p:PortiaSmokePackageVersion="$portia_version"
           dotnet build smoke/Portia.Structure.PackageConsumer/Worker/Shop.Worker.csproj \
             --configuration Release -p:PortiaSmokePackageVersion="$portia_version"
+          dotnet build smoke/Portia.Structure.PackageConsumer/Api/Shop.Api.csproj \
+            --configuration Release -p:PortiaSmokePackageVersion="$portia_version" \
+            -p:PortiaOmitSharedLayer=true -p:PortiaOmitLayoutAnalyzers=true -warnaserror:PORTIA215
           missing_layer_log="$(mktemp)"
           if dotnet build smoke/Portia.Structure.PackageConsumer/Api/Shop.Api.csproj \
             --configuration Release -p:PortiaSmokePackageVersion="$portia_version" \

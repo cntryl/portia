@@ -99,7 +99,8 @@ static partial class SdkBuildCampaign
             throw new ArgumentException("Specify an exact packed Portia version.", nameof(version));
 
         CheckNewDirectory(directory);
-        var fixture = SdkBuildFixture.Create(Path.Combine(directory, "solution"), profile, version);
+        var hasLayoutPackage = File.Exists(Path.Combine(packageDirectory, $"Cntryl.Portia.Analyzers.Layout.{version}.nupkg"));
+        var fixture = SdkBuildFixture.Create(Path.Combine(directory, "solution"), profile, version, hasLayoutPackage);
         File.Copy(Path.Combine(root, "global.json"), Path.Combine(fixture.Directory, "global.json"));
         var config = WriteNuGetConfig(root, packageDirectory, fixture.Directory);
         var sdk = (await CompilerProcess.RunAsync("dotnet", ["--version"], fixture.Directory, ct).ConfigureAwait(false)).Trim();

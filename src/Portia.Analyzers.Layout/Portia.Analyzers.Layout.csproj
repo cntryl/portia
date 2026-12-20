@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <Description>Opt-in Portia application layout analyzers and workspace code fixes.</Description>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <IsAotCompatible>false</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" PrivateAssets="all"/>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all"/>
+    <PackageReference Remove="Microsoft.CodeAnalysis.PublicApiAnalyzers"/>
+    <AdditionalFiles Remove="$(MSBuildProjectDirectory)/PublicAPI.Shipped.txt"/>
+    <AdditionalFiles Remove="$(MSBuildProjectDirectory)/PublicAPI.Unshipped.txt"/>
+    <ProjectReference Include="../Portia.CodeFixes/Portia.CodeFixes.csproj" ReferenceOutputAssembly="false" PrivateAssets="all"/>
+    <Compile Include="../Portia.Generators/GlobalUsings.cs" Link="Shared/GlobalUsings.cs"/>
+    <Compile Include="../Portia.Generators/Analyzers/ApplicationProject.cs" Link="Shared/ApplicationProject.cs"/>
+    <Compile Include="../Portia.Generators/Analyzers/CoreLayers.cs" Link="Shared/CoreLayers.cs"/>
+    <Compile Include="../Portia.Generators/Components/PortiaComponentRoles.cs" Link="Shared/PortiaComponentRoles.cs"/>
+    <Compile Include="../Portia.Generators/Infrastructure/SymbolNames.cs" Link="Shared/SymbolNames.cs"/>
+    <Compile Include="../Portia.Generators/Infrastructure/IsExternalInit.cs" Link="Shared/IsExternalInit.cs"/>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="bin/$(Configuration)/netstandard2.0/Portia.Analyzers.Layout.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false"/>
+    <None Include="../Portia.CodeFixes/bin/$(Configuration)/netstandard2.0/Portia.CodeFixes.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false"/>
+    <None Include="buildTransitive/Cntryl.Portia.Analyzers.Layout.props" Pack="true" PackagePath="buildTransitive/Cntryl.Portia.Analyzers.Layout.props" Visible="false"/>
+  </ItemGroup>
+</Project>

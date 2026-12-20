@@ -245,13 +245,15 @@ name does not identify its role.
 </PropertyGroup>
 ```
 
-The application diagnostics below ship in `Cntryl.Portia.Analyzers`. Reference that package in application and test projects, and
-enable the convention once in the application's shared `Directory.Build.props`:
+Opt in to the application layout rules and their code fixes by referencing
+`Cntryl.Portia.Analyzers.Layout` alongside `Cntryl.Portia.Analyzers` in the application's shared
+`Directory.Build.props`. The core analyzer supplies source generation and the request, discriminator,
+and registration checks. The layout package enables the convention by default.
 
 ```xml
-<PropertyGroup>
-  <PortiaProjectStructure>true</PortiaProjectStructure>
-</PropertyGroup>
+<ItemGroup>
+  <PackageReference Include="Cntryl.Portia.Analyzers.Layout" PrivateAssets="all" />
+</ItemGroup>
 ```
 
 The package exports the project directory, project name, root namespace, and `IsTestProject` to

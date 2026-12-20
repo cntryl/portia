@@ -36,6 +36,9 @@ static class CompilerHost
         typeof(RequestActorAnalyzer), typeof(ReadOnlyRequestAnalyzer)
     ];
 
+    static readonly Type[] SplitLayoutAnalyzers =
+        [typeof(ApplicationLayoutBoundaryAnalyzer), typeof(ApplicationLayoutContractAnalyzer)];
+
     public static readonly Type[] CodeFixes =
     [
         typeof(ApplicationStructureCodeFixProvider)
@@ -52,7 +55,7 @@ static class CompilerHost
         .Where(path => !Path.GetFileName(path).StartsWith("Microsoft.CodeAnalysis", StringComparison.Ordinal)
                        && Path.GetFileNameWithoutExtension(path) is not ("Portia.Compiler.Benchmarks"
                            or "Portia.Generators"
-                           or "Portia.AspNetCore.Generators" or "Portia.CodeFixes"))
+                           or "Portia.AspNetCore.Generators" or "Portia.Analyzers.Layout" or "Portia.CodeFixes"))
         .Distinct(StringComparer.Ordinal).Select(path => MetadataReference.CreateFromFile(path))
     ];
 
@@ -81,17 +84,24 @@ static class CompilerHost
             driverOptions: new GeneratorDriverOptions(default, tracking));
     }
 
-    public static DiagnosticAnalyzer[] CreateAnalyzers(string component = "all") => (component == "all"
-            ? Analyzers
-            : [Analyzers.Single(type => type.Name == component)])
-        .Select(type => (DiagnosticAnalyzer)Activator.CreateInstance(type)!).ToArray();
+    public static DiagnosticAnalyzer[] CreateAnalyzers(string component = "all")
+    {
+        Type[] selected = component switch
+        {
+            "all" => [.. Analyzers, .. SplitLayoutAnalyzers],
+            nameof(ApplicationBoundaryAnalyzer) => [typeof(ApplicationBoundaryAnalyzer), typeof(ApplicationLayoutBoundaryAnalyzer)],
+            nameof(ApplicationContractAnalyzer) => [typeof(ApplicationContractAnalyzer), typeof(ApplicationLayoutContractAnalyzer)],
+            _ => [Analyzers.Single(type => type.Name == component)]
+        };
+        return selected.Select(type => (DiagnosticAnalyzer)Activator.CreateInstance(type)!).ToArray();
+    }
 
     public static void VerifyInventory()
     {
         var assemblies = new[]
         {
             typeof(DomainEventCatalogGenerator).Assembly, typeof(RequestHttpBindingGenerator).Assembly,
-            typeof(ApplicationStructureCodeFixProvider).Assembly
+            typeof(ApplicationStructureCodeFixProvider).Assembly, typeof(ApplicationStructureAnalyzer).Assembly
         };
         var actual = assemblies.Distinct().SelectMany(assembly => assembly.GetTypes()).Where(type => !type.IsAbstract &&
                 (typeof(IIncrementalGenerator).IsAssignableFrom(type) || typeof(DiagnosticAnalyzer).IsAssignableFrom(
@@ -99,7 +109,8 @@ static class CompilerHost
                                                                       || typeof(CodeFixProvider)
                                                                           .IsAssignableFrom(type)))
             .Select(type => type.FullName!);
-        Verification.Coverage(Generators.Concat(Analyzers).Concat(Suppressors).Concat(CodeFixes).Select(type => type.FullName!), actual);
+        Verification.Coverage(Generators.Concat(Analyzers).Concat(SplitLayoutAnalyzers).Concat(Suppressors)
+            .Concat(CodeFixes).Select(type => type.FullName!), actual);
     }
 
     public static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));

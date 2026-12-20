@@ -21,7 +21,6 @@
  Rule ID   | Category | Severity | Notes
 -----------|----------|----------|------
  PORTIA112 | Portia | Warning | Projectors, reactors and request handlers depend on application port interfaces, not concrete projection store classes.
- PORTIA217 | PortiaStructure | Warning | Shared Host setup owns application port bindings and projector identities.
 
 ### Removed Rules
 
@@ -33,3 +32,30 @@
  PORTIA109 | Portia | Disabled | Command names cannot establish a shared lifecycle or ordering requirement.
  PORTIA110 | Portia | Disabled | Reactors may use gateways to own external delivery.
  PORTIA111 | Portia | Disabled | Reactors may invoke application code and own direct effects.
+
+### Removed Rules
+
+ Rule ID   | Category | Severity | Notes
+-----------|----------|----------|------
+ PORTIA200 | PortiaStructure | Warning  | Application files declare one type
+ PORTIA201 | PortiaStructure | Warning  | Application filenames identify their type, using OfT for generics
+ PORTIA202 | PortiaStructure | Warning  | Application namespaces follow folders
+ PORTIA203 | PortiaStructure | Warning  | Common and Core use closed feature roles with supported shared Core folders, feature Events, and nested role areas
+ PORTIA204 | PortiaStructure | Warning  | Components belong in their feature role folders; Api/Worker contain composition, and each entity in Aggregates/Entities has exactly one same-feature aggregate owner
+ PORTIA205 | PortiaStructure | Warning  | Each request handler handles one command or query
+ PORTIA206 | PortiaStructure | Warning  | Application projects respect application and infrastructure dependency boundaries; Api and Worker do not reference each other
+ PORTIA207 | PortiaStructure | Warning  | Core component registrations belong in one feature registration file
+ PORTIA209 | PortiaStructure | Warning  | Common contracts do not declare executable behavior
+ PORTIA213 | PortiaStructure | Warning  | Application projects use Common, Core, Api, or Worker roles
+ PORTIA215 | PortiaStructure | Warning | A host calls the hosting extensions of every Core layer it references.
+ PORTIA216 | PortiaStructure | Warning | A feature belongs to one Core project; layers do not split a feature.
+
+
+### Changed Rules
+
+ Rule ID   | New Category | New Severity | Old Category | Old Severity | Notes
+-----------|--------------|--------------|--------------|--------------|------
+ PORTIA210 | PortiaContracts | Warning | PortiaStructure | Warning | The discriminator stays in the core analyzer.
+ PORTIA211 | PortiaRequests | Warning | PortiaStructure | Warning | Request handler diagnostics stay in the core analyzer.
+ PORTIA212 | PortiaRequests | Warning | PortiaStructure | Warning | Request handler diagnostics stay in the core analyzer.
+ PORTIA214 | PortiaRequests | Warning | PortiaStructure | Warning | Registration stays in the core analyzer.

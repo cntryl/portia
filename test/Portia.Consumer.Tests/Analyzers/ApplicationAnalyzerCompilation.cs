@@ -19,6 +19,21 @@ static class ApplicationAnalyzerCompilation
         string? assemblyName = null,
         string? projectRole = null,
         string? editorConfigProjectRole = null
+    ) => Analyze(projectName, [analyzer], files, enabled, isTest, rootNamespace, projectDirectory,
+        references, assemblyName, projectRole, editorConfigProjectRole);
+
+    public static ImmutableArray<Diagnostic> Analyze(
+        string projectName,
+        ImmutableArray<DiagnosticAnalyzer> analyzers,
+        (string Path, string Source)[] files,
+        bool enabled = true,
+        bool isTest = false,
+        string? rootNamespace = null,
+        string? projectDirectory = null,
+        MetadataReference[]? references = null,
+        string? assemblyName = null,
+        string? projectRole = null,
+        string? editorConfigProjectRole = null
     )
     {
         var directory = projectDirectory ?? "/workspace/" + projectName;
@@ -26,7 +41,7 @@ static class ApplicationAnalyzerCompilation
         Assert.DoesNotContain(compilation.GetDiagnostics(),
             diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
         var diagnostics = compilation
-            .WithAnalyzers([analyzer], Options(projectName, directory, rootNamespace, enabled, isTest, projectRole,
+            .WithAnalyzers(analyzers, Options(projectName, directory, rootNamespace, enabled, isTest, projectRole,
                 editorConfigProjectRole))
             .GetAnalyzerDiagnosticsAsync().GetAwaiter().GetResult();
         Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "AD0001");

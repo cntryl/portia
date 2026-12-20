@@ -81,7 +81,7 @@ public sealed class LayeredCoreAnalyzerTests
         (string, string)[] files = [("Features/Invoices/InvoicesPortiaExtensions.cs", SystemHandler)];
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core.Billing", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core.Billing", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             files, rootNamespace: "Shop.Core", assemblyName: "Example.Shop.Core.Billing");
 
         // Assert
@@ -159,7 +159,7 @@ public sealed class LayeredCoreAnalyzerTests
             [("Features/Invoices/Values/Amount.cs", "namespace Shop.Core.Features.Invoices.Values; public sealed record Amount;")];
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core.Billing", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core.Billing", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             files, rootNamespace: "Shop.Core", assemblyName: "Example.Shop.Core.Billing", references: [reference]);
 
         // Assert
@@ -195,7 +195,7 @@ public sealed class LayeredCoreAnalyzerTests
                        """;
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Api", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Api", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Composition.cs", source)], assemblyName: "Example.Shop.Api", references: [layer]);
 
         // Assert
@@ -235,7 +235,7 @@ public sealed class LayeredCoreAnalyzerTests
                        """;
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze(host, new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze(host, [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Composition.cs", source)], assemblyName: "Example." + host, references: [composed, forgotten, library]);
 
         // Assert
@@ -305,7 +305,7 @@ public sealed class LayeredCoreAnalyzerTests
         // Act
         var diagnostics = ApplicationAnalyzerCompilation.Analyze(
             "Shop.Api",
-            new ApplicationBoundaryAnalyzer(),
+            [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Composition.cs", source)],
             assemblyName: "Example.Shop.Api",
             references: [access, billing, shared]);
@@ -368,7 +368,7 @@ public sealed class LayeredCoreAnalyzerTests
         // Act
         var diagnostics = ApplicationAnalyzerCompilation.Analyze(
             "Shop.Api",
-            new ApplicationBoundaryAnalyzer(),
+            [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Composition.cs", source)],
             assemblyName: "Example.Shop.Api",
             references: [access, billing, shared]);
@@ -409,7 +409,7 @@ public sealed class LayeredCoreAnalyzerTests
             """);
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core.Billing", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core.Billing", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Features/Invoices/Values/Amount.cs", "namespace Shop.Core.Features.Invoices.Values; public sealed record Amount;")],
             rootNamespace: "Shop.Core", assemblyName: "Example.Shop.Core.Billing", references: [lower]);
 
@@ -432,7 +432,7 @@ public sealed class LayeredCoreAnalyzerTests
         ];
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core.Billing", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core.Billing", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             files, rootNamespace: "Shop.Core", assemblyName: "Example.Shop.Core.Billing", references: [lower]);
 
         // Assert
@@ -457,7 +457,7 @@ public sealed class LayeredCoreAnalyzerTests
             "namespace Shop.Core.Features.Invoices.Commands { public sealed record Issue; }");
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Features/Invoices/Values/Amount.cs", "namespace Shop.Core.Features.Invoices.Values; public sealed record Amount;")],
             assemblyName: "Example.Shop.Core", references: [reference]);
 
@@ -473,7 +473,7 @@ public sealed class LayeredCoreAnalyzerTests
             "namespace Shop.Common.Features.Invoices.Commands { public sealed record Issue; }");
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Features/Invoices/Values/Amount.cs", "namespace Shop.Core.Features.Invoices.Values; public sealed record Amount;")],
             assemblyName: "Example.Shop.Core", references: [common]);
 
@@ -645,7 +645,7 @@ public sealed class LayeredCoreAnalyzerTests
                        """;
 
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Adapters.Sql", new ApplicationBoundaryAnalyzer(),
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Adapters.Sql", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
             [("Hosting/OrdersHostingExtensions.cs", source)], references: [port]);
 
         // Assert
@@ -677,7 +677,7 @@ public sealed class LayeredCoreAnalyzerTests
 
         // Act
         var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Adapters.Cassie",
-            new ApplicationBoundaryAnalyzer(), files, references: [coreLayer]);
+            [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()], files, references: [coreLayer]);
 
         // Assert
         Assert.DoesNotContain(diagnostics, item => item.Id is "PORTIA215" or "PORTIA216");

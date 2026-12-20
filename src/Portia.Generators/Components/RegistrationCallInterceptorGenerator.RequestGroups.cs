@@ -62,8 +62,8 @@ public sealed partial class RegistrationCallInterceptorGenerator
         if (GeneratedTypeShape.UnsupportedReason(group) is { } unsupported)
             return Invalid(unsupported);
 
-        if (!SymbolEqualityComparer.Default.Equals(ApplicationBoundaryAnalyzer.FeatureNamespace(group),
-                ApplicationBoundaryAnalyzer.FeatureNamespace(component)))
+        if (!SymbolEqualityComparer.Default.Equals(ApplicationProject.FeatureNamespace(group),
+                ApplicationProject.FeatureNamespace(component)))
         {
             return Invalid("declare the group marker and its members in the same feature");
         }

@@ -11,6 +11,10 @@
   <Import Project="../src/Portia.Analyzers/buildTransitive/Cntryl.Portia.Analyzers.props" Condition="'$(PortiaSmokePackageVersion)' == ''" />
 
   <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Portia.Analyzers.Layout/Portia.Analyzers.Layout.csproj"
+      Condition="'$(PortiaSmokePackageVersion)' == ''" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <PackageReference Include="Cntryl.Portia.Analyzers.Layout" Version="$(PortiaSmokePackageVersion)"
+      Condition="'$(PortiaSmokePackageVersion)' != ''" PrivateAssets="all" />
     <PackageReference Include="Cntryl.Portia.Analyzers" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" PrivateAssets="all" />
     <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Portia.Generators/Portia.Generators.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
