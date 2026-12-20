@@ -58,7 +58,7 @@ public sealed class FitzKvProjectionStoreTests
                 break;
             case "stale":
                 client.Committed[Encoding.UTF8.GetString(key.Span)] =
-                    FitzKvCheckpoints.Encode(new EventCursor("authoritative")).ToArray();
+                    FitzKvProjectionStore.EncodeProgress(new ProjectionCheckpoint(new EventCursor("authoritative"))).ToArray();
                 break;
             default:
                 throw new InvalidOperationException($"Unknown failure kind '{failureKind}'.");

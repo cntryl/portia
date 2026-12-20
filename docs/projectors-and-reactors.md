@@ -547,7 +547,10 @@ all rows before staging a multi-row write.
 
 `ReadSnapshotAsync` opens a committed read transaction for the exact checkpoint identity and captures
 the row and progress together. Supply a same-transaction source read when the projection retains
-source evidence. An unsupported value tag, malformed payload, or stored value that fails validation
+source evidence in the same native transaction. The Fitz store writes that evidence with each
+runner checkpoint and verifies it before replay resumes. Existing checkpoints without committed
+Fitz source evidence require a rebuild in a fresh generation. An unsupported value tag, malformed
+payload, or stored value that fails validation
 returns `Unavailable` with rebuild guidance. Use a fresh generation for a format change.
 
 Core's feature file registers the typed workloads, which name no provider. The projector is the

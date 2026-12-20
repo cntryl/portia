@@ -31,7 +31,7 @@ public sealed class FitzKvProjectionOverlapTests
             var acceptedNext = new ProjectionCheckpoint(new EventCursor("1"));
             await accepted.CommitAsync(acceptedNext, TestContext.Current.CancellationToken);
             Assert.Equal(acceptedNext.Cursor,
-                FitzKvCheckpoints.Decode(client.Inner.Read(FitzKvCheckpoints.Key(first))!));
+                FitzKvProjectionStore.DecodeProgress(new KvFound(client.Inner.Read(FitzKvCheckpoints.Key(first))!), first).Checkpoint.Cursor);
             Assert.Equal("first-batch-value", client.Inner.Read(OverlapRepository.DataKey) is { } acceptedBytes
                 ? Encoding.UTF8.GetString(acceptedBytes)
                 : null);
@@ -48,7 +48,7 @@ public sealed class FitzKvProjectionOverlapTests
         var next = new ProjectionCheckpoint(new EventCursor("1"));
         await firstBatch.CommitAsync(next, TestContext.Current.CancellationToken);
 
-        Assert.Equal(next.Cursor, FitzKvCheckpoints.Decode(client.Inner.Read(FitzKvCheckpoints.Key(first))!));
+        Assert.Equal(next.Cursor, FitzKvProjectionStore.DecodeProgress(new KvFound(client.Inner.Read(FitzKvCheckpoints.Key(first))!), first).Checkpoint.Cursor);
         Assert.Equal("first-batch-value", client.Inner.Read(OverlapRepository.DataKey) is { } bytes
             ? Encoding.UTF8.GetString(bytes)
             : null);

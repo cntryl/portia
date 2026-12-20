@@ -18,7 +18,6 @@ public sealed class FitzKvProjectionTable<TKey, TValue> : IProjectionTable<TKey,
     readonly JsonTypeInfo<TValue> _json;
     readonly Func<TKey, TValue, bool>? _valid;
     readonly int _batchLimit;
-    readonly Func<IKvTransaction, CancellationToken, ValueTask<DomainEventPosition?>>? _readSource;
 
     /// <summary>Creates a table that uses the supplied store's transaction and checkpoint.</summary>
     /// <param name="store">The scoped store this table belongs to.</param>
@@ -27,15 +26,13 @@ public sealed class FitzKvProjectionTable<TKey, TValue> : IProjectionTable<TKey,
     /// <param name="json">The JSON serializer metadata for a value.</param>
     /// <param name="valid">An optional check that a row matches its key and application contract.</param>
     /// <param name="batchLimit">The maximum number of entries in one table operation.</param>
-    /// <param name="readSource">Optional source evidence read from the same committed transaction.</param>
     public FitzKvProjectionTable(
         FitzKvProjectionStore store,
         Func<TKey, ReadOnlyMemory<byte>> key,
         string format,
         JsonTypeInfo<TValue> json,
         Func<TKey, TValue, bool>? valid = null,
-        int batchLimit = 512,
-        Func<IKvTransaction, CancellationToken, ValueTask<DomainEventPosition?>>? readSource = null
+        int batchLimit = 512
     )
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -46,7 +43,6 @@ public sealed class FitzKvProjectionTable<TKey, TValue> : IProjectionTable<TKey,
         _valid = valid;
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchLimit);
         _batchLimit = batchLimit;
-        _readSource = readSource;
     }
 
     /// <inheritdoc />
@@ -66,8 +62,7 @@ public sealed class FitzKvProjectionTable<TKey, TValue> : IProjectionTable<TKey,
         try
         {
             await using var transaction = await _store.BeginReadAsync(identity, ct).ConfigureAwait(false);
-            var checkpoint = await _store.ReadCheckpointAsync(transaction, identity, ct).ConfigureAwait(false);
-            var source = _readSource is null ? null : await _readSource(transaction, ct).ConfigureAwait(false);
+            var (checkpoint, source) = await _store.ReadProgressAsync(transaction, identity, ct).ConfigureAwait(false);
             var value = await ReadAsync(transaction, key, ct).ConfigureAwait(false);
             return new ProjectionSnapshot<TValue?>(value, identity, checkpoint, source);
         }
