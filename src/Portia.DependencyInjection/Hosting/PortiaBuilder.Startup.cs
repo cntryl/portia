@@ -14,7 +14,24 @@ public sealed partial class PortiaBuilder
         where TCheck : class, IStartupDependency
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        RegisterDependency<TCheck>(name, setup: null);
+        RegisterDependency<TCheck>(name, setup: null, isDefault: false);
+        return this;
+    }
+
+    /// <summary>Requires a dependency and initializes its application schema before admitting work.</summary>
+    /// <typeparam name="TCheck">The scoped dependency check.</typeparam>
+    /// <param name="name">The dependency name, using ordinal comparison.</param>
+    /// <param name="initialize">Runs once after startup checks and preparation succeed, within the startup budget.</param>
+    /// <returns>The same builder for further composition.</returns>
+    public PortiaBuilder RequireDependency<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TCheck>(
+        string name,
+        Func<IServiceProvider, CancellationToken, ValueTask> initialize
+    ) where TCheck : class, IStartupDependency
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(initialize);
+        RegisterDependency<TCheck>(name, new StartupDependencySetup(InitializeAsync: initialize), isDefault: false);
         return this;
     }
 
@@ -33,12 +50,13 @@ public sealed partial class PortiaBuilder
             string name,
             StartupDependencySetup setup
         )
-        where TCheck : class, IStartupDependency => RegisterDependency<TCheck>(name, setup);
+        where TCheck : class, IStartupDependency => RegisterDependency<TCheck>(name, setup, isDefault: true);
 
     void RegisterDependency<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TCheck>(
             string name,
-            StartupDependencySetup? setup
+            StartupDependencySetup? setup,
+            bool isDefault
         )
         where TCheck : class, IStartupDependency
     {
@@ -46,7 +64,7 @@ public sealed partial class PortiaBuilder
         var key = new object();
         Services.AddKeyedScoped<TCheck>(key, static (provider, _) => ActivatorUtilities.CreateInstance<TCheck>(provider));
         Services.AddSingleton(new StartupDependencyRegistration(name,
-            provider => provider.GetRequiredKeyedService<TCheck>(key), IsDefault: setup is not null, setup));
+            provider => provider.GetRequiredKeyedService<TCheck>(key), isDefault, setup));
     }
 }
 
