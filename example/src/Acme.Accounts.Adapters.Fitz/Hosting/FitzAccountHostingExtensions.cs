@@ -8,10 +8,14 @@ namespace Acme.Accounts.Adapters.Fitz.Hosting;
 public static class FitzAccountHostingExtensions
 {
     /// <summary>Registers the scoped Fitz repository.</summary>
-    public static IServiceCollection AddFitzAccountRepositories(this IServiceCollection services, string route)
+    public static IServiceCollection AddFitzAccountRepositories(
+        this IServiceCollection services,
+        string route,
+        ProjectorIdentity projection
+    )
     {
         services.TryAddScoped(provider => new FitzAccountRepository(
-            provider.GetRequiredService<IFitzClientAccessor>().Client.Kv, route));
+            provider.GetRequiredService<IFitzClientAccessor>().Client.Kv, route, projection));
         return services;
     }
 }

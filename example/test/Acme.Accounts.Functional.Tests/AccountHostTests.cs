@@ -331,7 +331,7 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
             inner.ReadAsync(pattern, cursor, ct);
     }
 
-    /// <summary>A Fitz candidate reconstructs the same balance and evidence before API and MCP cutover.</summary>
+    /// <summary>API and MCP readers follow the published Fitz generation during a replacement.</summary>
     [Fact]
     public async Task ShouldVerifyBalanceAndEvidenceGivenFitzCandidateReplay()
     {
@@ -356,16 +356,26 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
             Settings = new Dictionary<string, string>(Settings.Settings!, StringComparer.Ordinal)
             {
                 ["Fitz:ApplicationName"] = "portia-accounts-candidate",
-                ["Accounts:ProjectionGeneration"] = "candidate"
+                ["Accounts:ProjectionGeneration"] = "2"
             }
         };
         await using var candidateApi = await test.StartWebHostAsync<AccountsApi>("candidate-api", candidateOptions, ct);
         using var candidateHttp = AuthenticatedClient(candidateApi, account);
         using var before = await candidateHttp.GetAsync(Route(account), ct);
+        await using var liveScope = liveApi.Services.CreateAsyncScope();
+        await using var candidateScope = candidateApi.Services.CreateAsyncScope();
+        var live = liveScope.ServiceProvider.GetRequiredService<FitzAccountRepository>();
+        var candidate = candidateScope.ServiceProvider.GetRequiredService<FitzAccountRepository>();
+        var pattern = EventStreamPattern.ForPattern(Tenant, AccountsPortiaExtensions.StreamArea);
+        var identity = CheckpointIdentity.ForVersion(AccountsPortiaExtensions.BalanceProjection.Name, pattern, 1);
+        var candidateIdentity = CheckpointIdentity.ForVersion(identity.ComponentName, pattern, 2);
 
         // Act
         await using var candidateWorker = await test.StartHostAsync<AccountsWorker>("candidate-worker", candidateOptions, ct);
-        var balance = await WaitForBalanceAsync(candidateHttp, account, 600, ct);
+        var published = await PortiaTest.WaitForOutcomeAsync("the original reader to observe the published generation",
+            token => live.ReadAsync(identity, account, token),
+            observation => observation.IsSuccess && observation.Value.Identity == candidateIdentity, ct: ct);
+        var balance = await WaitForBalanceAsync(liveClient, account, 600, ct);
         await using var mcpHost = await test.StartWebHostAsync<AccountsMcp>("candidate-mcp", candidateOptions, ct);
         using var mcpHttp = AuthenticatedClient(mcpHost, other);
         await using var mcp = await ConnectMcpAsync(mcpHttp, ct);
@@ -375,24 +385,31 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
             ["account_id"] = other.ToString()
         }, cancellationToken: ct);
 
-        // Assert
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, before.StatusCode);
-        Assert.Equal(new AccountReadModel(account, 600), balance);
-        Assert.False(result.IsError);
-        Assert.Equal(550, result.StructuredContent?.GetProperty("result").GetProperty("balance_cents").GetInt64());
-        await using var liveScope = liveApi.Services.CreateAsyncScope();
-        await using var candidateScope = candidateApi.Services.CreateAsyncScope();
-        var live = liveScope.ServiceProvider.GetRequiredService<FitzAccountRepository>();
-        var candidate = candidateScope.ServiceProvider.GetRequiredService<FitzAccountRepository>();
-        var pattern = EventStreamPattern.ForPattern(Tenant, AccountsPortiaExtensions.StreamArea);
-        var identity = new CheckpointIdentity(AccountsPortiaExtensions.BalanceProjection.Name, pattern);
-        var candidateIdentity = new CheckpointIdentity(AccountsPortiaExtensions.BalanceProjection.Name, pattern, "candidate");
         var tail = await liveApi.Services.GetRequiredService<IDomainEventReader>().GetTailCursorAsync(pattern, ct);
+        var beforeAdvance = new List<(ProjectionSnapshot<AccountProjectionEntry?> Live, ProjectionSnapshot<AccountProjectionEntry?> Candidate)>();
 
         foreach (var id in new[] { account, other })
         {
-            var liveSnapshot = (await live.ReadAsync(identity, id, ct)).Value;
-            var candidateSnapshot = (await candidate.ReadAsync(candidateIdentity, id, ct)).Value;
+            beforeAdvance.Add(((await live.ReadGenerationAsync(identity, id, ct)).Value,
+                (await candidate.ReadGenerationAsync(candidateIdentity, id, ct)).Value));
+        }
+
+        using var afterCutover = await DepositAsync(liveClient, account, 25, ct);
+        var currentBalance = await WaitForBalanceAsync(liveClient, account, 625, ct);
+        var fixedGeneration = (await live.ReadGenerationAsync(identity, account, ct)).Value;
+
+        // Assert
+        Assert.Equal(HttpStatusCode.OK, before.StatusCode);
+        Assert.Equal(candidateIdentity, published.Value.Identity);
+        Assert.Equal(new AccountReadModel(account, 600), balance);
+        Assert.False(result.IsError);
+        Assert.Equal(550, result.StructuredContent?.GetProperty("result").GetProperty("balance_cents").GetInt64());
+        Assert.Equal(HttpStatusCode.NoContent, afterCutover.StatusCode);
+        Assert.Equal(new AccountReadModel(account, 625), currentBalance);
+        Assert.Equal(new AccountReadModel(account, 600), fixedGeneration.Model?.Balance);
+
+        foreach (var (liveSnapshot, candidateSnapshot) in beforeAdvance)
+        {
             Assert.Equal(identity, liveSnapshot.Identity);
             Assert.Equal(candidateIdentity, candidateSnapshot.Identity);
             Assert.Equal(tail, candidateSnapshot.Checkpoint.Cursor);
@@ -691,12 +708,17 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         using var client = AuthenticatedClient(api, account);
         await using var scope = api.Services.CreateAsyncScope();
         var accounts = scope.ServiceProvider.GetRequiredService<IAccountReadRepository>();
+        using var before = await client.GetAsync(Route(account), ct);
 
         // Act
+        await using var worker = await test.StartHostAsync<AccountsWorker>("worker", Settings, ct);
+        var observation = await PortiaTest.WaitForOutcomeAsync("the empty projection to be published",
+            token => accounts.ReadWithFreshnessAsync(new TenantId(Tenant), account, token),
+            result => result.IsSuccess && result.Value.Freshness.Status == ProjectionFreshnessStatus.CaughtUp, ct: ct);
         using var result = await client.GetAsync(Route(account), ct);
-        var observation = await accounts.ReadWithFreshnessAsync(new TenantId(Tenant), account, ct);
 
         // Assert
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, before.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, result.StatusCode);
         Assert.True(observation.IsSuccess);
         Assert.Null(observation.Value.Model);

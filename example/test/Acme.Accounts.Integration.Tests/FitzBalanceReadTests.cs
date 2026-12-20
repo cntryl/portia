@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
@@ -15,7 +16,7 @@ public sealed class FitzBalanceReadTests
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
     };
 
-    /// <summary>Once a generation is initialized, the balance snapshot needs two reads in one transaction.</summary>
+    /// <summary>The balance and source progress share the same native snapshot after the generation is selected.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -28,22 +29,23 @@ public sealed class FitzBalanceReadTests
             0, Uuid.CreateVersion4());
         var entry = new AccountProjectionEntry(new AccountReadModel(wrongAccount ? Uuid.CreateVersion4() : account, 25), new AccountProjectionHistory(position, position));
         var key = "account\0" + account;
-        var identity = new CheckpointIdentity(AccountsPortiaExtensions.BalanceProjection.Name,
-            EventStreamPattern.ForPattern("north", AccountsPortiaExtensions.StreamArea));
-        var checkpointKey = string.Join('\0', "checkpoint", identity.ComponentName, identity.Pattern, "");
+        var declaration = AccountsPortiaExtensions.BalanceProjection.ForVersion(AccountsPortiaExtensions.BalanceVersion);
+        var identity = declaration.BindTenant(new TenantId("north")).Checkpoint;
+        var checkpointKey = string.Join('\0', "checkpoint", identity.ComponentName, identity.Pattern, identity.RebuildId);
         var reads = new List<string>();
-        var progress = JsonSerializer.SerializeToUtf8Bytes(
-            new { cursor = "current", position }, ProgressJson);
-        var kv = ReadProbe.Create(new Dictionary<string, KvGetResult>(StringComparer.Ordinal)
+        var checkpoint = new ProjectionCheckpoint(new EventCursor("current"));
+        var snapshot = new Dictionary<string, KvGetResult>(StringComparer.Ordinal)
         {
-            [checkpointKey] = new KvFound((byte[])[.. "portia-projection-progress-v1\0"u8, .. progress]),
+            [checkpointKey] = new KvFound(EncodeProgress(checkpoint, position)),
             [key] = new KvFound(Encode(entry, AccountsJsonContext.Default.AccountProjectionEntry))
-        }, key =>
+        };
+        AddPublication(snapshot);
+        var kv = ReadProbe.Create(snapshot, key =>
         {
             reads.Add(key);
             return Task.CompletedTask;
         });
-        var repository = new FitzAccountRepository(kv, "kv://portia/accounts/test");
+        var repository = new FitzAccountRepository(kv, "kv://portia/accounts/test", declaration);
 
         // Act
         var result = await repository.ReadBalanceAsync(identity, account, ct);
@@ -54,8 +56,30 @@ public sealed class FitzBalanceReadTests
         else
             Assert.Equal(entry, result.Value);
 
-        Assert.Equal([checkpointKey, key], reads);
+        Assert.Equal(["portia-projection-fence\0", checkpointKey, key], reads);
     }
+
+    internal static void AddPublication(Dictionary<string, KvGetResult> values)
+    {
+        var model = AccountsPortiaExtensions.BalanceVersion;
+        values["portia-projection-versions\0"] = new KvFound(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            format = 1,
+            active = new { generation = model, model_version = model, owner = "test", fence = 1, target = "" }
+        }));
+        values["portia-projection-fence\0"] = new KvFound(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            format = 1,
+            owner = "test",
+            fence = 1,
+            model_version = model,
+            @sealed = false
+        }));
+    }
+
+    internal static byte[] EncodeProgress(ProjectionCheckpoint checkpoint, DomainEventPosition? position) =>
+        [.. "portia-projection-progress-v1\0"u8, .. JsonSerializer.SerializeToUtf8Bytes(
+            new { cursor = checkpoint.Cursor.ToString(), position }, ProgressJson)];
 
     internal static byte[] Encode<T>(T value, JsonTypeInfo<T> type) =>
         [.. "accounts-projection-v1\0"u8, .. JsonSerializer.SerializeToUtf8Bytes(value, type)];
@@ -85,6 +109,13 @@ public sealed class FitzBalanceReadTests
                 probe._values = _values;
                 probe._onRead = _onRead;
                 return Task.FromResult(transaction);
+            }
+
+            if (targetMethod?.Name == nameof(IKvClient.GetBatchAsync))
+            {
+                var requests = (IReadOnlyList<KvGetBatchRequest>)args![0]!;
+                return Task.FromResult<IReadOnlyList<KvGetResult>>(requests.Select(request =>
+                    _values.GetValueOrDefault(Encoding.UTF8.GetString(request.Key.Span), KvNotFound.Instance)).ToArray());
             }
 
             if (targetMethod?.Name == nameof(IKvTransaction.GetAsync))

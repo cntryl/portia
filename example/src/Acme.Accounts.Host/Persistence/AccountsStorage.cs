@@ -21,9 +21,11 @@ public static class AccountsStorage
     public static PortiaBuilder AddAccountsFitzStorage(this PortiaBuilder builder, IConfiguration configuration)
     {
         var route = configuration["Accounts:ProjectionRoute"] ?? "kv://portia/accounts/read-model";
-        var identity = AccountsPortiaExtensions.BalanceProjection.ForGeneration(configuration["Accounts:ProjectionGeneration"]);
+        var generation = configuration.GetValue<long?>("Accounts:ProjectionGeneration");
+        var identity = AccountsPortiaExtensions.BalanceProjection.ForVersion(AccountsPortiaExtensions.BalanceVersion,
+            generation: generation);
         builder.AddAccountStorage(identity, configuration.GetValue<bool>("Accounts:ShareBalanceReads"), FitzBalanceVerificationLimit);
-        _ = builder.Services.AddFitzAccountRepositories(route);
+        _ = builder.Services.AddFitzAccountRepositories(route, identity);
         return ExposeProjection<FitzAccountRepository>(builder);
     }
 
@@ -109,7 +111,7 @@ public static class AccountsStorage
             services.AddKeyedSingleton<SemaphoreSlim>(BalanceSnapshots, (_, _) => new SemaphoreSlim(slots, slots));
 
         services.AddScoped(provider => new AccountProjectionReader(provider.GetRequiredService<IDomainEventReader>(),
-            () => provider.GetRequiredService<IAccountProjectionView>(), provider.GetRequiredService<ProjectionFreshnessObserver>(), identity.Checkpoint,
+            () => provider.GetRequiredService<IAccountProjectionView>(), provider.GetRequiredService<ProjectionFreshnessObserver>(), identity,
             provider.GetKeyedService<LocalReadCache<AccountSnapshotKey, Result<AccountProjectionEntry?>>>(BalanceSnapshots),
             provider.GetKeyedService<SemaphoreSlim>(BalanceSnapshots)));
         services.AddScoped<IAccountReadRepository>(static provider => provider.GetRequiredService<AccountProjectionReader>());

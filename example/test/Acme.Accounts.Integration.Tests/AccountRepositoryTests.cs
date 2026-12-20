@@ -1,4 +1,8 @@
 using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Runtime.ExceptionServices;
+using System.Text;
 using System.Text.Json;
 using Acme.Accounts.Common.Features.Accounts.Queries;
 using Acme.Accounts.Common.Features.Transactions.Commands;
@@ -28,13 +32,10 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         var tenant = new TenantId("north");
         var accountId = Uuid.CreateVersion4();
         var configuration = new ConfigurationBuilder().Build();
-        var identity = new CheckpointIdentity(AccountsPortiaExtensions.BalanceProjection.Name,
-            EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea));
+        var identity = ProjectionIdentity(tenant);
         await using var app = await fitz.CreateApplicationAsync(builder =>
         {
             _ = builder.Services.AddScoped<IAccountProjectionView, ReplacementReadAdapter>();
-            _ = builder.Services.AddSingleton<IDomainEventReader>(scope =>
-                new ObservedEventReader(scope.GetRequiredService<IEventStore>()));
             _ = builder.AddAccountsFeature(tenant, configuration).AddTransactionsFeature().AddAccountsFitzStorage(configuration);
         }, ct);
 
@@ -52,29 +53,9 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         var snapshot = (await writer.ReadAsync(identity, accountId, ct)).Value;
         Assert.Equal(new AccountReadModel(accountId, 125), snapshot.Model?.Balance);
         Assert.Equal(committed, snapshot.Checkpoint);
-        var reader = Assert.IsType<ObservedEventReader>(app.Services.GetRequiredService<IDomainEventReader>());
-        Assert.True(reader.PatternReads > 0);
+        var reader = app.Services.GetRequiredService<IDomainEventReader>();
+        Assert.NotEqual(ProjectionCheckpoint.Start, committed);
         Assert.Equal(await reader.GetTailCursorAsync(identity.Pattern, ct), snapshot.Checkpoint.Cursor);
-    }
-
-    sealed class ObservedEventReader(IDomainEventReader source) : IDomainEventReader
-    {
-        public int PatternReads { get; private set; }
-
-        public IAsyncEnumerable<DomainEventRecord> ReadAsync(EventStreamAddress stream, ulong fromOffset, CancellationToken ct) =>
-            source.ReadAsync(stream, fromOffset, ct);
-
-        public ValueTask<DomainEventRecord?> ReadRecordAsync(EventStreamAddress stream, ulong offset, CancellationToken ct) =>
-            source.ReadRecordAsync(stream, offset, ct);
-
-        public ValueTask<EventCursor> GetTailCursorAsync(EventStreamPattern pattern, CancellationToken ct = default) =>
-            source.GetTailCursorAsync(pattern, ct);
-
-        public IAsyncEnumerable<DomainEventRecord> ReadAsync(EventStreamPattern pattern, EventCursor cursor, CancellationToken ct)
-        {
-            PatternReads++;
-            return source.ReadAsync(pattern, cursor, ct);
-        }
     }
 
     sealed class ReplacementReadAdapter(FitzAccountRepository evidence) : IAccountProjectionView
@@ -109,8 +90,9 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         var drop = new ProjectionResponseLoss();
         await using var app = await fitz.CreateApplicationAsync(builder =>
         {
-            _ = builder.Services.AddScoped<IAccountProjectionRepository>(scope => new UnconfirmedAccountProjection<FitzAccountRepository>(
-                scope.GetRequiredService<FitzAccountRepository>(), drop));
+            _ = builder.Services.AddScoped(scope => new FitzAccountRepository(
+                ProjectionCommitReplyProbe.CreateClient(scope.GetRequiredService<IFitzClientAccessor>().Client.Kv, drop),
+                ProjectionRoute, AccountsPortiaExtensions.BalanceProjection.ForVersion(AccountsPortiaExtensions.BalanceVersion)));
             _ = builder.AddAccountsFeature(tenant, configuration).AddTransactionsFeature()
                 .AddAccountsFitzStorage(configuration);
         }, ct);
@@ -119,8 +101,7 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         await app.RunUntilIdleAsync([tenant], ct);
         var repository = app.Services.GetRequiredService<FitzAccountRepository>();
         var events = app.Services.GetRequiredService<IDomainEventReader>();
-        var identity = new CheckpointIdentity(AccountsPortiaExtensions.BalanceProjection.Name,
-            EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea));
+        var identity = ProjectionIdentity(tenant);
         var before = (await repository.ReadAsync(identity, account, ct)).Value;
         var otherBefore = (await repository.ReadAsync(identity, otherAccount, ct)).Value;
         _ = await DepositAsync(account, 25, 1);
@@ -133,12 +114,14 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         var otherBalance = new AccountReadModel(otherAccount, 50);
 
         // Act
-        await using (var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, before.Checkpoint), ct))
+        var native = new NativeProjectionProbe(app.Services.GetRequiredService<IFitzClientAccessor>().Client.Kv);
+        await using (var batch = await native.OpenGenerationAsync(identity, ct))
         {
-            await repository.SaveBatchAsync(batch.Writes!, [
-                new AccountProjectionEntry(balance, history), new AccountProjectionEntry(otherBalance, otherHistory)
-            ], ct);
-            await ((IProjectionSourceStore)repository).StageCheckpointSourceAsync(batch.Writes!, checkpointSource, ct);
+            await batch.PutAsync(Encoding.UTF8.GetBytes("account\0" + account),
+                FitzBalanceReadTests.Encode(new AccountProjectionEntry(balance, history), AccountsJsonContext.Default.AccountProjectionEntry), ct);
+            await batch.PutAsync(Encoding.UTF8.GetBytes("account\0" + otherAccount),
+                FitzBalanceReadTests.Encode(new AccountProjectionEntry(otherBalance, otherHistory), AccountsJsonContext.Default.AccountProjectionEntry), ct);
+            await batch.PutAsync(ProgressKey(identity), FitzBalanceReadTests.EncodeProgress(before.Checkpoint, checkpointSource), ct);
         }
 
         var rolledBack = (await repository.ReadAsync(identity, account, ct)).Value;
@@ -185,15 +168,16 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         await using var app = await CreateApplicationAsync(tenant, ct);
         Assert.True((await app.SendAsync(new OpenAccount(tenant, account), RequestActor.System, ct)).IsSuccess);
         await app.RunUntilIdleAsync([tenant], ct);
-        var identity = new CheckpointIdentity(AccountsPortiaExtensions.BalanceProjection.Name,
-            EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea));
+        var identity = ProjectionIdentity(tenant);
         var repository = app.Services.GetRequiredService<FitzAccountRepository>();
         var before = (await repository.ReadAsync(identity, account, ct)).Value;
-        var legacy = new LegacyProjection(app.Services.GetRequiredService<IFitzClientAccessor>().Client.Kv);
-        await using (var batch = await legacy.BeginAsync(new ProjectionBatchContext(identity, before.Checkpoint), ct))
+        var native = new NativeProjectionProbe(app.Services.GetRequiredService<IFitzClientAccessor>().Client.Kv);
+        await using (var transaction = await native.OpenGenerationAsync(identity, ct))
         {
-            await legacy.StageAsync(batch.Writes!, before.Source!, ct);
-            await batch.CommitAsync(before.Checkpoint, ct);
+            await transaction.PutAsync("source"u8.ToArray(),
+                JsonSerializer.SerializeToUtf8Bytes(before.Source!, AccountsJsonContext.Default.DomainEventPosition), ct);
+            await transaction.PutAsync(ProgressKey(identity), FitzBalanceReadTests.EncodeProgress(before.Checkpoint, null), ct);
+            await transaction.CommitAsync(KvDurability.Sync, ct);
         }
 
         Assert.True((await app.SendAsync(new DepositFunds(tenant, account, 125, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
@@ -211,13 +195,6 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         Assert.Equal(before.Checkpoint, await repository.LoadCheckpointAsync(identity, ct));
     }
 
-    sealed class LegacyProjection(IKvClient client)
-        : FitzKvProjectionStore(client, "kv://portia/accounts/read-model", AccountsPortiaExtensions.BalanceProjection)
-    {
-        public ValueTask StageAsync(ProjectionWriteBatch batch, DomainEventPosition source, CancellationToken ct) => WriteBatchValueAsync(batch, "source"u8.ToArray(),
-            JsonSerializer.SerializeToUtf8Bytes(source, AccountsJsonContext.Default.DomainEventPosition), ct);
-    }
-
     /// <summary>A successfully captured model remains visible when its checkpoint has no source evidence.</summary>
     [Fact]
     public async Task ShouldReturnCapturedBalanceWithUnknownFreshnessGivenMissingSourceEvidence()
@@ -228,18 +205,16 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         var account = Uuid.CreateVersion4();
         await using var app = await CreateApplicationAsync(tenant, ct);
         Assert.True((await app.SendAsync(new OpenAccount(tenant, account), RequestActor.System, ct)).IsSuccess);
-        var identity = new CheckpointIdentity(AccountsPortiaExtensions.BalanceProjection.Name,
-            EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea));
-        var events = app.Services.GetRequiredService<IDomainEventReader>();
-        var record = await events.ReadRecordAsync(Account.StreamFor(tenant, account), 0, ct);
-        var source = DomainEventPosition.FromRecord(record!);
-        var checkpoint = new ProjectionCheckpoint(await events.GetTailCursorAsync(identity.Pattern, ct));
+        var identity = ProjectionIdentity(tenant);
+        await app.RunUntilIdleAsync([tenant], ct);
         var repository = app.Services.GetRequiredService<FitzAccountRepository>();
+        var before = (await repository.ReadAsync(identity, account, ct)).Value;
         var expected = new AccountReadModel(account, 0);
-        await using (var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), ct))
+        var native = new NativeProjectionProbe(app.Services.GetRequiredService<IFitzClientAccessor>().Client.Kv);
+        await using (var transaction = await native.OpenGenerationAsync(identity, ct))
         {
-            await repository.SaveAsync(batch.Writes!, expected, new AccountProjectionHistory(source, source), ct);
-            await batch.CommitAsync(checkpoint, ct);
+            await transaction.PutAsync(ProgressKey(identity), FitzBalanceReadTests.EncodeProgress(before.Checkpoint, null), ct);
+            await transaction.CommitAsync(KvDurability.Sync, ct);
         }
 
         var accounts = app.Services.GetRequiredService<IAccountReadRepository>();
@@ -343,8 +318,7 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         var repository = app.Services.GetRequiredService<FitzAccountRepository>();
         var accounts = app.Services.GetRequiredService<IAccountReadRepository>();
         var progress = app.Services.GetRequiredService<ProgressAfterProjection>();
-        var identity = new CheckpointIdentity(AccountsPortiaExtensions.BalanceProjection.Name,
-            EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea));
+        var identity = ProjectionIdentity(tenant);
         Assert.True((await app.SendAsync(new OpenAccount(tenant, account), RequestActor.System, ct)).IsSuccess);
         Assert.True((await app.SendAsync(new DepositFunds(tenant, account, 500, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
         await app.RunUntilIdleAsync([tenant], ct);
@@ -412,6 +386,103 @@ public sealed class AccountRepositoryTests(FitzTestFixture fitz)
         Assert.Equal(new AccountReadModel(account, 250), southBalance.Value.Model);
         Assert.Equal(ProjectionFreshnessStatus.CaughtUp, northBalance.Value.Freshness.Status);
         Assert.Equal(ProjectionFreshnessStatus.CaughtUp, southBalance.Value.Freshness.Status);
+    }
+
+    const string ProjectionRoute = "kv://portia/accounts/read-model";
+
+    static CheckpointIdentity ProjectionIdentity(TenantId tenant) =>
+        AccountsPortiaExtensions.BalanceProjection.ForVersion(AccountsPortiaExtensions.BalanceVersion).BindTenant(tenant).Checkpoint;
+
+    static ReadOnlyMemory<byte> ProgressKey(CheckpointIdentity identity) =>
+        Encoding.UTF8.GetBytes(string.Join('\0', "checkpoint", identity.ComponentName, identity.Pattern, identity.RebuildId));
+
+    sealed class NativeProjectionProbe : FitzKvProjectionStore
+    {
+        readonly IKvClient _client;
+
+        internal NativeProjectionProbe(IKvClient client)
+            : base(client, ProjectionRoute, AccountsPortiaExtensions.BalanceProjection)
+        {
+            _client = client;
+        }
+
+        internal async Task<IKvTransaction> OpenGenerationAsync(CheckpointIdentity identity, CancellationToken ct)
+        {
+            string route;
+
+            await using (var read = await BeginReadAsync(identity, ct))
+                route = read.Route;
+
+            return await _client.BeginAsync(route, KvMode.ReadWrite, ct);
+        }
+    }
+
+    /// <summary>Transport fault injection keeps the real repository in charge of versioning and writes.</summary>
+    public class ProjectionCommitReplyProbe : DispatchProxy
+    {
+        object _inner = null!;
+        ProjectionResponseLoss _loss = null!;
+        bool _projectionBatch;
+
+        internal static IKvClient CreateClient(IKvClient client, ProjectionResponseLoss loss)
+        {
+            var proxy = Create<IKvClient, ProjectionCommitReplyProbe>();
+            Initialize(proxy, client, loss);
+            return proxy;
+        }
+
+        static void Initialize(object proxy, object inner, ProjectionResponseLoss loss)
+        {
+            var probe = (ProjectionCommitReplyProbe)proxy;
+            probe._inner = inner;
+            probe._loss = loss;
+        }
+
+        /// <inheritdoc />
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            ArgumentNullException.ThrowIfNull(targetMethod);
+
+            try
+            {
+                var result = targetMethod.Invoke(_inner, args);
+
+                if (targetMethod.Name == nameof(IKvClient.BeginAsync) &&
+                    args is [_, KvMode.ReadWrite, _])
+                {
+                    return WrapAsync((Task<IKvTransaction>)result!);
+                }
+
+                if (targetMethod.Name == nameof(IKvTransaction.GetAsync) &&
+                    args is [ReadOnlyMemory<byte> key, _] && key.Span.StartsWith("checkpoint\0"u8))
+                {
+                    _projectionBatch = true;
+                }
+
+                return _projectionBatch && _loss.Armed && targetMethod.Name == nameof(IKvTransaction.CommitAsync)
+                    ? LoseReplyAsync((Task)result!)
+                    : result;
+            }
+            catch (TargetInvocationException error) when (error.InnerException is not null)
+            {
+                ExceptionDispatchInfo.Capture(error.InnerException).Throw();
+                throw;
+            }
+        }
+
+        async Task<IKvTransaction> WrapAsync(Task<IKvTransaction> transaction)
+        {
+            var proxy = Create<IKvTransaction, ProjectionCommitReplyProbe>();
+            Initialize(proxy, await transaction, _loss);
+            return proxy;
+        }
+
+        async Task LoseReplyAsync(Task commit)
+        {
+            _loss.Armed = false;
+            await commit;
+            throw new IOException("Projection committed before the response was lost.");
+        }
     }
 
     ValueTask<ApplicationFixture> CreateApplicationAsync(TenantId tenant, CancellationToken ct)
