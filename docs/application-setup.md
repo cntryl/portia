@@ -279,6 +279,18 @@ Use `RequireDependency<MyFitzCheck>("fitz")` to replace the default Fitz check i
 registration order. `RemoveRequiredDependency("fitz")` also skips Portia's automatic provider
 setup. The application then owns connecting or initializing the provider before it can be used.
 
+Use `AddProjectionStore(factory, typeof(IWritePort), typeof(IReadPort))` to register a
+single scoped store for its application ports. Portia rejects a duplicate unkeyed store
+or port before it changes the registrations. Use `ExposeProjectionStore<TStore>(ports)` when
+the adapter already registers the concrete scoped store. Use `HasPort<TPort>()` to decide
+whether a host composition supplies an unkeyed port.
+
+An adapter can add a schema initializer with `RequireDependency<TCheck>(name, initialize)`.
+All required dependency checks and preparation must succeed before this callback runs.
+If the dependency has a provider initializer, that initializer completes first. Both run
+in one scope under the startup budget. Admission and readiness stay closed
+until it succeeds. Readiness checks after startup use the dependency check again.
+
 Use the normal `AddWorkers()` setup for workers. After startup, readiness rechecks required
 dependencies and runs ordinary `AddReadinessCheck()` registrations. An ordinary readiness check
 can wait for a committed bootstrap outcome or projection without blocking the worker that produces

@@ -349,7 +349,21 @@ sealed partial class PortiaDependencyStartup(
         {
             var defaults = group.FirstOrDefault(static registration => registration.IsDefault);
             var requirement = group.LastOrDefault(static registration => !registration.IsDefault) ?? defaults;
-            return new Dependency(group.Key, requirement?.Resolve, defaults?.Setup);
+            var setup = defaults?.Setup;
+
+            if (requirement is { IsDefault: false, Setup.InitializeAsync: { } initialize })
+            {
+                var providerInitialize = setup?.InitializeAsync;
+                var combined = providerInitialize is null ? initialize : async (services, ct) =>
+                {
+                    await providerInitialize(services, ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                    await initialize(services, ct).ConfigureAwait(false);
+                };
+                setup = (setup ?? new StartupDependencySetup()) with { InitializeAsync = combined };
+            }
+
+            return new Dependency(group.Key, requirement?.Resolve, setup);
         }).Where(static dependency => dependency.Resolve is not null)];
 
     static async ValueTask<StartupDependencyStatus> CheckAtStartupAsync(

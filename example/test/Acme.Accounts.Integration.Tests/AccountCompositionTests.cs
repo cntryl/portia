@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using Acme.Accounts.Adapters.Postgres.Hosting;
 using Acme.Accounts.Core.Features.Accounts.Handlers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,8 +32,9 @@ public sealed class AccountCompositionTests
         Assert.True(registered.IsService(typeof(IAccountReadRepository)));
         var projection = Assert.Single(host.Services.GetServices<WorkloadRegistration>());
         Assert.Equal(AccountsPortiaExtensions.ProjectorName, projection.Name);
-        Assert.Equal(worker, host.Services.GetServices<IHostedService>()
-            .Any(service => service.GetType().DeclaringType == typeof(AccountsStorage)));
+        Assert.Equal(worker, builder.Services.Any(descriptor => descriptor.IsKeyedService &&
+            descriptor.ServiceType.DeclaringType == typeof(PostgresAccountHostingExtensions) &&
+            typeof(IStartupDependency).IsAssignableFrom(descriptor.ServiceType)));
     }
 
     /// <summary>An omitted repository fails at build time with the affected handler named.</summary>
@@ -68,7 +70,8 @@ public sealed class AccountCompositionTests
         // Assert
         Assert.Contains(services, descriptor => descriptor.ServiceType == typeof(IAccountReadRepository));
         Assert.Contains(services, descriptor => typeof(IProjector).IsAssignableFrom(descriptor.ServiceType));
-        Assert.DoesNotContain(services.Skip(baseline), descriptor => descriptor.ServiceType == typeof(IHostedService));
+        Assert.DoesNotContain(services.Skip(baseline), descriptor =>
+            typeof(IStartupDependency).IsAssignableFrom(descriptor.ServiceType));
     }
 
     /// <summary>Each deployment binds its Accounts projection to one storage adapter.</summary>

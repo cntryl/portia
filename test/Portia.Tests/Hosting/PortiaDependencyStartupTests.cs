@@ -5,6 +5,69 @@ namespace Cntryl.Portia;
 /// <summary>Exercises the shared dependency gate through hosted startup.</summary>
 public sealed class PortiaDependencyStartupTests
 {
+    /// <summary>A required application's schema must be prepared before startup admits work.</summary>
+    [Fact]
+    public async Task ShouldKeepReadinessClosedGivenSchemaInitializationFails()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var checks = new Checks();
+        var launched = Signal();
+        var release = Signal();
+        using var host = CreateHost(TimeProvider.System, checks, true, portia =>
+            portia.RequireDependency<FirstCheck>("projection", async (_, token) =>
+            {
+                launched.TrySetResult();
+                await release.Task.WaitAsync(token);
+                throw new InvalidOperationException("schema DDL failed");
+            }));
+        var startup = host.Services.GetRequiredService<PortiaDependencyStartup>();
+
+        // Act
+        var starting = host.StartAsync(ct);
+        await launched.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        var during = startup.IsAcceptingWork;
+        release.SetResult();
+        var failure = await Record.ExceptionAsync(() => starting.WaitAsync(TimeSpan.FromSeconds(5), ct));
+
+        // Assert
+        Assert.False(during);
+        Assert.False(startup.IsAcceptingWork);
+        Assert.Equal(1, checks.FirstCalls);
+        Assert.Contains("projection", Assert.IsType<InvalidOperationException>(failure).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The application schema initializer runs after the provider prepares its own schema.</summary>
+    [Fact]
+    public async Task ShouldInitializeProviderBeforeApplicationGivenSharedDependencyName()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var checks = new Checks();
+        var order = new List<string>();
+        using var host = CreateHost(TimeProvider.System, checks, true, portia =>
+        {
+            portia.RequireProviderDependency<SecondCheck>("projection", new StartupDependencySetup(InitializeAsync: (_, _) =>
+            {
+                order.Add("provider");
+                return ValueTask.CompletedTask;
+            }));
+            _ = portia.RequireDependency<FirstCheck>("projection", (_, _) =>
+            {
+                order.Add("application");
+                return ValueTask.CompletedTask;
+            });
+        });
+
+        // Act
+        await host.StartAsync(ct).WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // Assert
+        Assert.Equal(["provider", "application"], order);
+        Assert.Equal(1, checks.FirstCalls);
+        Assert.Equal(0, checks.SecondCalls);
+    }
+
     /// <summary>Both checks run each pass and readiness requires the same successful pass.</summary>
     [Theory]
     [InlineData(false)]
