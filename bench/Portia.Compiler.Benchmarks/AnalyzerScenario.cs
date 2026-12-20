@@ -56,13 +56,15 @@ sealed partial class BenchmarkCase
                     .GetAnalyzerDiagnosticsAsync(ct).ConfigureAwait(false));
             }
 
-            diagnostics = results.Where(diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning).ToArray();
+            diagnostics = results.Where(diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning
+                || diagnostic.Id is "PORTIA108" or "PORTIA212").ToArray();
         }, () =>
         {
             var expected = new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 [nameof(ApplicationStructureAnalyzer)] = "PORTIA200",
-                [nameof(ApplicationBoundaryAnalyzer)] = "PORTIA211",
+                [nameof(ApplicationBoundaryAnalyzer)] = "PORTIA214",
+                [nameof(ApplicationLayoutBoundaryAnalyzer)] = "PORTIA211",
                 [nameof(ApplicationContractAnalyzer)] = "PORTIA209",
                 [nameof(ComponentPracticeAnalyzer)] = "PORTIA102",
                 [nameof(AggregateOnHandlerAnalyzer)] = "PORTIA108",
@@ -173,7 +175,7 @@ sealed partial class BenchmarkCase
             Add(core, "Core", "Features/Work/Commands/Execute.cs", """
                 using Cntryl.Portia;
                 namespace Bench.Core.Features.Work.Commands;
-                public sealed record Execute : IRequest;
+                public sealed record Execute : IRequest, ISystemRequest;
                 """);
             Add(core, "Core", "Features/Shared/Serialization/Scenario.cs", """
                 using System.Text.Json;
