@@ -639,9 +639,9 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         return settings.ConnectionString;
     }
 
-    /// <summary>Two callers can both post after observing the same valid advisory Cassie balance.</summary>
+    /// <summary>One ledger decision refuses a debit after both callers observe the same Cassie balance.</summary>
     [Fact]
-    public async Task ShouldProjectOverdraftGivenTwoHostedCassieWithdrawalsShareAnObservation()
+    public async Task ShouldRefuseOneDebitGivenTwoHostedCassieWithdrawalsShareAnObservation()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -667,16 +667,16 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         var route = Route(account) + "/withdrawals";
 
         // Act
-        var first = client.PostAsJsonAsync(route, new { withdrawal_id = Uuid.CreateVersion4().ToString(), amount_cents = 425 }, ct);
-        var second = client.PostAsJsonAsync(route, new { withdrawal_id = Uuid.CreateVersion4().ToString(), amount_cents = 125 }, ct);
+        var first = client.PostAsJsonAsync(route, new { withdrawal_id = Uuid.CreateVersion4().ToString(), amount_cents = 300 }, ct);
+        var second = client.PostAsJsonAsync(route, new { withdrawal_id = Uuid.CreateVersion4().ToString(), amount_cents = 300 }, ct);
         using var postedFirst = await first;
         using var postedSecond = await second;
-        var balance = await WaitForBalanceAsync(client, account, -50, ct);
+        var balance = await WaitForBalanceAsync(client, account, 200, ct);
 
         // Assert
-        Assert.Equal(HttpStatusCode.NoContent, postedFirst.StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, postedSecond.StatusCode);
-        Assert.Equal(new AccountReadModel(account, -50), balance);
+        HttpStatusCode[] expected = [HttpStatusCode.NoContent, HttpStatusCode.Conflict];
+        Assert.Equal(expected, new[] { postedFirst.StatusCode, postedSecond.StatusCode }.Order());
+        Assert.Equal(new AccountReadModel(account, 200), balance);
     }
 
     /// <summary>An empty source and an empty projection can answer a missing-account query.</summary>
@@ -784,8 +784,8 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         Assert.True(observation.IsSuccess);
         Assert.Equal(new AccountReadModel(unchanged, 500), observation.Value.Model);
         Assert.Equal(ProjectionFreshnessStatus.Behind, observation.Value.Freshness.Status);
-        Assert.Equal(1UL, observation.Value.Freshness.PendingEvents);
-        Assert.Equal(1UL, observation.Value.Freshness.PendingEventsLowerBound);
+        Assert.Equal(3UL, observation.Value.Freshness.PendingEvents);
+        Assert.Equal(3UL, observation.Value.Freshness.PendingEventsLowerBound);
         Assert.Equal(HttpStatusCode.OK, fresh.StatusCode);
         Assert.Equal(new AccountReadModel(unchanged, 500),
             await fresh.Content.ReadFromJsonAsync(AccountsJsonContext.Default.AccountReadModel, ct));
@@ -838,7 +838,8 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         var reader = api.Services.GetRequiredService<IDomainEventReader>();
         var stream = Transaction.StreamFor(new TenantId(Tenant), depositId);
         await EventAssert.StreamAsync(reader, stream,
-            [EventAssert.Expect<TransactionPosted>(posting => posting.AccountId == account && posting.AmountCents == 125)], ct);
+            [EventAssert.Expect<TransactionRequested>(),
+                EventAssert.Expect<TransactionPosted>(posting => posting.AccountId == account && posting.AmountCents == 125)], ct);
     }
 
     /// <summary>A replacement read model stays unavailable until its own worker catches up.</summary>
