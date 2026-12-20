@@ -11,3 +11,7 @@ Cntryl.Portia.Testing.InMemoryProjectionStore.GetBatchState<TState>(Cntryl.Porti
 Cntryl.Portia.Testing.InMemoryProjectionStore.StageWrite(Cntryl.Portia.ProjectionWriteBatch! batch, System.Action! apply, System.Action! rollback) -> void
 *REMOVED*Cntryl.Portia.Testing.IProjectionStoreConformanceSession.StageValueAsync(string! value, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.Testing.IProjectionStoreConformanceSession.StageValueAsync(Cntryl.Portia.ProjectionWriteBatch! batch, string! value, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.Testing.InMemoryProjectionTable<TKey, TValue>
+Cntryl.Portia.Testing.InMemoryProjectionTable<TKey, TValue>.Bind(Cntryl.Portia.ProjectionWriteBatch! batch) -> Cntryl.Portia.IProjectionTableWriter<TKey, TValue!>!
+Cntryl.Portia.Testing.InMemoryProjectionTable<TKey, TValue>.InMemoryProjectionTable(Cntryl.Portia.Testing.InMemoryProjectionStore! store, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TValue!>! json, System.Func<TKey, TValue!, bool>? valid = null, int batchLimit = 512) -> void
+Cntryl.Portia.Testing.InMemoryProjectionTable<TKey, TValue>.ReadSnapshotAsync(Cntryl.Portia.CheckpointIdentity! identity, TKey key, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.ProjectionSnapshot<TValue?>!>>
