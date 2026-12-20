@@ -193,7 +193,8 @@ public static class RequestDispatch
         delivery.Name, delivery.Invocation, delivery.TraceContext);
 
     static RequestDispatchContext Context(ClaimsPrincipal actor, RequestDelivery delivery) =>
-        new(actor, delivery.Invocation, delivery.Metadata, delivery.TimeProvider);
+        new RequestDispatchContext(actor, delivery.Invocation, delivery.Metadata, delivery.TimeProvider)
+            .WithValidatedTransportCredential(delivery.ActorToken);
 
     // Result<T> makes no non-null promise about a successful value — T is unconstrained, so
     // Result<T>.Success(null) is representable. The validator's contract does promise a principal
