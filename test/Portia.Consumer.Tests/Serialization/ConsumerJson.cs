@@ -31,6 +31,6 @@ static class ConsumerJson
         string operation,
         string discriminator
     ) where TRequest : IRequestBase => new(typeof(TRequest),
-        [RequestTransportId.Callable, RequestTransportId.Queue, RequestTransportId.Schedule],
+        [new RequestTransportId("callable"), RequestTransportId.Queue, RequestTransportId.Schedule],
         new RequestRouteAttribute(realm, area, resource, operation), new DiscriminatorAttribute(discriminator));
 }

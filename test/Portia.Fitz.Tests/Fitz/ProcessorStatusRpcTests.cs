@@ -138,26 +138,6 @@ public sealed class ProcessorStatusRpcTests
         Assert.DoesNotContain(workload.Name, route, StringComparison.Ordinal);
     }
 
-    /// <summary>The built-in status contract is available only through its workload owner.</summary>
-    [Fact]
-    public async Task ShouldRejectGeneralStatusRegistrationGivenNoWorkloadOwnership()
-    {
-        // Arrange
-        var services = new ServiceCollection();
-        ProcessorStatusRegistration.Add(services.AddPortia());
-        await using var provider = services.BuildServiceProvider();
-        var server = new FitzRpcRequestServer(new InMemoryRpcClient(),
-            provider.GetRequiredService<IServiceScopeFactory>());
-
-        // Act
-        var failure = await Record.ExceptionAsync(async () =>
-            await server.RegisterRequestsAsync([typeof(GetProcessorStatus)], TestContext.Current.CancellationToken));
-
-        // Assert
-        var error = Assert.IsType<InvalidOperationException>(failure);
-        Assert.Contains(nameof(GetProcessorStatus), error.Message, StringComparison.Ordinal);
-    }
-
     /// <summary>An owned endpoint rejects an invalid identity or a request intended for a different shard.</summary>
     [Theory]
     [InlineData(" ", "tenant-a")]
@@ -314,7 +294,6 @@ public sealed class ProcessorStatusRpcTests
         _ = application.AddGeneratedRequest(new RequestTransportRegistration(typeof(GetProcessorStatus),
             [RequestTransportId.Callable], new RequestRouteAttribute("*", "*", "*", "status"),
             new DiscriminatorAttribute("portia.processor_status", 1),
-            static (registrar, ct) => registrar.RegisterAsync<GetProcessorStatus, ProcessorStatus>(ct),
             typeof(ProcessorStatus)));
         _ = application.AddJsonContext(static options => new ProcessorStatusJsonContext(options));
         _ = services.AddSingleton(static provider => new JsonRequestSerializer(
@@ -488,7 +467,6 @@ public sealed class ProcessorStatusRpcTests
         _ = application.AddGeneratedRequest(new RequestTransportRegistration(typeof(GetProcessorStatus),
             [RequestTransportId.Callable], new RequestRouteAttribute("*", "*", "*", "status"),
             new DiscriminatorAttribute("portia.processor_status", 1),
-            static (registrar, ct) => registrar.RegisterAsync<GetProcessorStatus, ProcessorStatus>(ct),
             typeof(ProcessorStatus)));
         _ = application.AddJsonContext(static options => new ProcessorStatusJsonContext(options));
         _ = services.AddSingleton(static provider => new JsonRequestSerializer(

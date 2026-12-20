@@ -42,7 +42,7 @@ alerts are as breaking to change as an API.
 - Replace `ICallable` on RPC contracts with `[RequestTransport("callable")]`. Keep each request's
   route and discriminator and select the receiver with `AddRpcRoute<TRequest>()`.
   The typed sender and registrar reject a missing RPC capability before contacting Fitz.
-  [Fitz RPC](docs/fitz.md#send-rpc-requests)
+  [Fitz RPC](docs/fitz.md#migrate-application-rpc-to-http)
 
 - Fitz KV supports side-by-side projector versions. It publishes the ready generation against
   its predecessor and pins reads to a compatible published generation.
@@ -82,7 +82,7 @@ alerts are as breaking to change as an API.
   identities and on-disk formats. [Projection batches](docs/projectors-and-reactors.md)
 
 - Select each inbound Fitz RPC request with `AddRpcRoute<TRequest>()` and compose its actor policy.
-  Direct batch registration requires the exact request types. [Fitz RPC](docs/fitz.md#declare-rpc-exposure)
+  Direct batch registration requires the exact request types. [Fitz RPC](docs/fitz.md#migrate-application-rpc-to-http)
 
 - Declare queue capability with `[RequestTransport("queue")]`. Select each inbound Fitz
   queue request with `AddQueueRoute<TRequest>()` and compose

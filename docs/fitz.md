@@ -39,9 +39,8 @@ timeout. Fitz builds with the earlier 300-second default need
 `FITZ_KV_IDLE_TRANSACTION_TTL_SECS=20` explicitly.
 
 `ApplicationFixture` provides broker-free outbound transports via `InMemoryRequestTransports`. Tests
-can inspect accepted queue publications and current schedule definitions. Its remote sender
-enters a fresh receiver scope and runs the ordinary request pipeline. Use broker integration tests
-for notification delivery, reservations, schedule firings, and unknown transport outcomes.
+can inspect accepted queue publications and current schedule definitions. Use broker integration
+tests for reservations, schedule firings, and unknown transport outcomes.
 
 ## Lease boundaries
 

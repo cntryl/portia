@@ -19,6 +19,10 @@ public sealed class PortiaFitzBuilderTests
         Assert.Contains(services, entry => entry.ServiceType == typeof(IProcessorStatusClient));
         Assert.DoesNotContain(services, entry => entry.ServiceType.Name == "IRemoteRequestSender");
         Assert.Null(typeof(PortiaFitzBuilder).GetMethod("AddRpcRoute"));
+        Assert.DoesNotContain(typeof(PortiaFitzBuilder).Assembly.GetExportedTypes(),
+            type => type.Name is "FitzRemoteRequestSender" or "FitzRpcRequestServer");
+        Assert.DoesNotContain(typeof(IRequestBus).Assembly.GetExportedTypes(),
+            type => type.Name is "IRemoteRequestSender" or "IRequestRpcRegistrar");
     }
 
     /// <summary>Fitz composition keeps native notices separate from the request worker surface.</summary>
@@ -583,8 +587,7 @@ public sealed class PortiaFitzBuilderTests
         var application = services.AddPortia();
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
         _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
-        _ = application.AddGeneratedRequest(CallableTransport<FitzHostedRequest>(
-            RequestTransportId.Queue, RequestTransportId.Schedule));
+        _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Queue, RequestTransportId.Schedule]));
         _ = application.AddGeneratedRequest(Transport<FitzOutboundOnlyRequest>([RequestTransportId.Queue]));
         var fitz = new PortiaFitzBuilder(application);
 
@@ -696,72 +699,6 @@ public sealed class PortiaFitzBuilderTests
         Assert.Equal("queue://app/accounts/*", queue.Route);
         Assert.Equal(typeof(FitzHostedRequest), Assert.Single(queue.ExposedContracts.Keys));
     }
-
-    /// <summary>Batch registration completes preflight for the exact selection before opening any route.</summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ShouldRegisterOnlySelectedRequestsGivenCallableDescriptors(bool includeOutbound)
-    {
-        // Arrange
-        var calls = new List<Type>();
-        var services = new ServiceCollection();
-        _ = services.AddSingleton<IRequestActorValidator, TestRequestActorValidator>();
-        var application = services.AddPortia()
-            .ConfigureJson(options => options.TypeInfoResolver = TestJson.Options().TypeInfoResolver)
-            .AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>())
-            .AddGeneratedHandler(new RequestRegistration<FitzOutboundOnlyRequest, FitzOutboundOnlyHandler>())
-            .AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Public)
-            .AddRequestActorPolicy<FitzOutboundOnlyRequest>(RequestActorPolicy.Public)
-            .AddGeneratedRequest(new RequestTransportRegistration(typeof(FitzHostedRequest),
-                [RequestTransportId.Callable], new RequestRouteAttribute("app", "accounts", "*", "hosted"),
-                new DiscriminatorAttribute("test.fitz.hosted"), (_, _) => Register(typeof(FitzHostedRequest))))
-            .AddGeneratedRequest(new RequestTransportRegistration(typeof(FitzOutboundOnlyRequest),
-                [RequestTransportId.Callable], new RequestRouteAttribute("app", "accounts", "*", "outbound"),
-                new DiscriminatorAttribute("test.fitz.outbound-callable"), (_, _) => Register(typeof(FitzOutboundOnlyRequest))))
-            .AddGeneratedRequest(CallableTransport<FitzOutboundCallableRequest>());
-        _ = new PortiaFitzBuilder(application).AddRequestWorkers();
-        Type[] requests = includeOutbound
-            ? [typeof(FitzHostedRequest), typeof(FitzOutboundCallableRequest)]
-            : [typeof(FitzHostedRequest)];
-        using var provider = services.BuildServiceProvider();
-        var server =
-            new FitzRpcRequestServer(new InMemoryRpcClient(), provider.GetRequiredService<IServiceScopeFactory>());
-
-        // Act
-        var failure = await Record.ExceptionAsync(async () =>
-        {
-            await using var workers = await server.RegisterRequestsAsync(requests, TestContext.Current.CancellationToken);
-        });
-
-        // Assert
-        if (includeOutbound)
-        {
-            var error = Assert.IsType<InvalidOperationException>(failure);
-            Assert.Contains(nameof(FitzOutboundCallableRequest), error.Message, StringComparison.Ordinal);
-            Assert.Empty(calls);
-        }
-        else
-        {
-            Assert.Null(failure);
-            Assert.Equal(typeof(FitzHostedRequest), Assert.Single(calls));
-        }
-
-        return;
-
-        ValueTask<IAsyncDisposable> Register(Type request)
-        {
-            calls.Add(request);
-            return ValueTask.FromResult<IAsyncDisposable>(new NoopAsyncDisposable());
-        }
-    }
-
-    static RequestTransportRegistration CallableTransport<TRequest>(params RequestTransportId[] transports)
-        where TRequest : IRequest =>
-        new(typeof(TRequest), [RequestTransportId.Callable, .. transports],
-            new RequestRouteAttribute("app", "accounts", "*", "run"),
-            new DiscriminatorAttribute("test.fitz." + typeof(TRequest).Name),
-            (registrar, ct) => registrar.RegisterAsync<TRequest>(ct));
 
     static RequestTransportRegistration Transport<TRequest>(IEnumerable<RequestTransportId> transports)
         where TRequest : IRequestBase =>
