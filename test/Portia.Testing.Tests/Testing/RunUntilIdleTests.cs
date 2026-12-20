@@ -482,6 +482,7 @@ public sealed class RunUntilIdleTests
 
     sealed class EmptyVersionedStore : IEmptyVersionedPort, IProjectionStore, IVersionedProjectionStore
     {
+        public ProjectionRebuildStrategy RebuildStrategy => ProjectionRebuildStrategy.SideBySide;
         public bool Activated { get; private set; }
 
         public ValueTask<Result> ApplyAsync() => throw new InvalidOperationException("A source probe must not invoke the projector.");

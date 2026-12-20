@@ -6,6 +6,10 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+- Select `ProjectionRebuildStrategy.InPlace` on the versioned projector identity when using
+  Cassie. Pass that declaration to the store and worker registration. Cassie derives the
+  generation from the bound identity. [Cassie projection rebuilds](docs/projection-rebuild-design.md)
+
 - Install `Cntryl.Portia.Analyzers.Layout` to retain the `PORTIA211` command-stub warning.
   Replay handler and aggregate access diagnostics `PORTIA108` and `PORTIA212` now report
   at informational severity. [Analyzer guidance](docs/project-structure.md#analyzer-setup)

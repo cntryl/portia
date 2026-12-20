@@ -92,7 +92,7 @@ public sealed partial class CassieProjectionIntegrationTests
     }
 
     sealed class JoinModel(Database database, string table, string component, long version)
-        : CassieProjectionStore(database.Persistence, Bound(component, version), version, [table],
+        : CassieProjectionStore(database.Persistence, new ProjectorIdentity(Bound(component, version), ProjectionRebuildStrategy.InPlace), [table],
             (schema, ct) => PrepareAsync(schema, table, version, ct))
     {
         string Table => table;

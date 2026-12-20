@@ -15,9 +15,10 @@ sealed class ProjectorRegistration(
 {
     internal IReadOnlyList<string>? Subscriptions { get; init; }
     internal required IReadOnlyList<Type> SourceEventTypes { get; init; }
+    internal ProjectionRebuildStrategy? RebuildStrategy { get; init; }
 
     bool IWorkloadDescriptor.Matches(IWorkloadDescriptor other) =>
-        other is ProjectorRegistration descriptor && identity == descriptor.Identity && writePort == descriptor.WritePort;
+        other is ProjectorRegistration descriptor && identity == descriptor.Identity && writePort == descriptor.WritePort && RebuildStrategy == descriptor.RebuildStrategy;
 
     CheckpointIdentity Identity => identity;
     Type WritePort => writePort;
@@ -95,6 +96,13 @@ sealed class ProjectorRegistration(
         try
         {
             component.ValidateStore(requireWritable);
+
+            if (RebuildStrategy is { } expected && component.Store is IVersionedProjectionStore versioned &&
+                versioned.RebuildStrategy != expected)
+            {
+                throw new InvalidOperationException(
+                    $"The projector declares {expected} rebuilding but the store supports {versioned.RebuildStrategy}.");
+            }
         }
         catch (InvalidOperationException error)
         {

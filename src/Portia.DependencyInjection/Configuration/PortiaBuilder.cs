@@ -411,7 +411,8 @@ public sealed partial class PortiaBuilder
             () => ProjectorConstructor<TProjector>.AcceptsPort(typeof(TWritePort)))
         {
             Subscriptions = ProjectorDispatch<TProjector>.Subscriptions,
-            SourceEventTypes = ProjectorDispatch<TProjector>.EventTypes
+            SourceEventTypes = ProjectorDispatch<TProjector>.EventTypes,
+            RebuildStrategy = identity.RebuildStrategy
         };
         var registered = _catalog.Workloads.ContainsKey(typeof(TProjector));
         _ = AddWorkload(new WorkloadRegistration(descriptor, identity.Name,

@@ -170,7 +170,7 @@ public sealed partial class CassieProjectionIntegrationTests
                     await release.Task.WaitAsync(cancellation);
                 }));
             services.AddPortia().AddCassie(connectionString)
-                .AddTestProjector<ConcurrentPreparationProjector, ConcurrentPreparationRepository>(new ProjectorIdentity(identities[index]), configure: options =>
+                .AddTestProjector<ConcurrentPreparationProjector, ConcurrentPreparationRepository>(new ProjectorIdentity(identities[index], ProjectionRebuildStrategy.InPlace), configure: options =>
                 {
                     options.FailureAttemptLimit = 1;
                     options.PollInterval = TimeSpan.FromMilliseconds(25);
@@ -508,7 +508,7 @@ public sealed partial class CassieProjectionIntegrationTests
         CheckpointIdentity identity,
         string table,
         Func<CassieProjectionSchema, CancellationToken, ValueTask> staged
-    ) : CassieProjectionStore(database, identity, 1, [table], (schema, ct) => PrepareAsync(schema, table, staged, ct))
+    ) : CassieProjectionStore(database, new ProjectorIdentity(identity, ProjectionRebuildStrategy.InPlace), [table], (schema, ct) => PrepareAsync(schema, table, staged, ct))
     {
         public async ValueTask AddAsync(ProjectionWriteBatch batch, int amount, CancellationToken ct)
         {

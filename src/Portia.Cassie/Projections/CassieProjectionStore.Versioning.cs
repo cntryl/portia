@@ -19,25 +19,28 @@ public abstract partial class CassieProjectionStore
 
     /// <summary>Configures a single read model to be rebuilt in place when its version increases.</summary>
     /// <param name="database">The database containing the model and its checkpoint.</param>
-    /// <param name="identity">The bound automatic generation shared with this projector and its readers.</param>
-    /// <param name="schemaVersion">The positive schema version declared by the adapter.</param>
+    /// <param name="projector">The bound projector declaration with an in-place rebuild strategy.</param>
     /// <param name="tables">The unqualified SQL table names exclusively owned by this projector and bound source.</param>
     /// <param name="prepareSchema">Creates the declared tables and indexes in the reset transaction.</param>
     protected CassieProjectionStore(
         CassieProjectionDatabase database,
-        CheckpointIdentity identity,
-        long schemaVersion,
+        ProjectorIdentity projector,
         IReadOnlyCollection<string> tables,
         Func<CassieProjectionSchema, CancellationToken, ValueTask> prepareSchema
-    ) : this(database, (identity ?? throw new ArgumentNullException(nameof(identity))).ComponentName)
+    ) : this(database, (projector ?? throw new ArgumentNullException(nameof(projector))).Name)
     {
         ArgumentNullException.ThrowIfNull(tables);
         ArgumentNullException.ThrowIfNull(prepareSchema);
 
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(schemaVersion);
+        var identity = projector.Checkpoint;
 
-        if (identity.Pattern.IsTenantTemplate || identity.Version != schemaVersion)
-            throw new ArgumentException($"Cassie projector '{identity.ComponentName}' requires a bound identity for schema version {schemaVersion}.", nameof(identity));
+        if (identity.Pattern.IsTenantTemplate || identity.Version is not { } schemaVersion ||
+            projector.RebuildStrategy != ProjectionRebuildStrategy.InPlace)
+        {
+            throw new ArgumentException(
+                $"Cassie projector '{identity.ComponentName}' requires a bound version with an in-place rebuild strategy.",
+                nameof(projector));
+        }
 
         _ownedTables = tables.Select(database.GetOwnedTableIdentifier).Order(StringComparer.Ordinal).ToArray();
 
@@ -168,6 +171,8 @@ public abstract partial class CassieProjectionStore
         Result<T> Unavailable() => Result<T>.Failure(RequestError.Unavailable(
             $"Projection '{_componentName}' version {_version} is unavailable."));
     }
+
+    ProjectionRebuildStrategy IVersionedProjectionStore.RebuildStrategy => ProjectionRebuildStrategy.InPlace;
 
     void IVersionedProjectionStore.ValidateVersion(long? version)
     {

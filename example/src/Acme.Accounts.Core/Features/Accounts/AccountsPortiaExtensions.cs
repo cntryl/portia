@@ -13,6 +13,9 @@ public static class AccountsPortiaExtensions
     /// <summary>The stream area shared by the account aggregate and balance projector.</summary>
     public const string StreamArea = "ledger";
 
+    /// <summary>The deployed Accounts balance model version.</summary>
+    public const long BalanceVersion = 1;
+
     /// <summary>The stable workload and checkpoint identity for the balance projector.</summary>
     public static ProjectorIdentity BalanceProjection { get; } = new("AccountProjector", EventStreamPattern.ForTenant(StreamArea));
 

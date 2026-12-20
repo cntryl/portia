@@ -4,6 +4,8 @@ namespace Cntryl.Portia;
 // participate in automatic promotion.
 interface IVersionedProjectionStore
 {
+    ProjectionRebuildStrategy RebuildStrategy { get; }
+
     void ValidateVersion(long? version);
 
     ValueTask PrepareVersionAsync(

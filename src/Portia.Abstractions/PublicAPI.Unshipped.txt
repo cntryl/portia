@@ -168,7 +168,6 @@ Cntryl.Portia.ProjectorIdentity.BindTenant(Cntryl.Portia.TenantId tenant) -> Cnt
 Cntryl.Portia.ProjectorIdentity.Checkpoint.get -> Cntryl.Portia.CheckpointIdentity!
 Cntryl.Portia.ProjectorIdentity.Equals(Cntryl.Portia.ProjectorIdentity? other) -> bool
 Cntryl.Portia.ProjectorIdentity.ForGeneration(string? generation) -> Cntryl.Portia.ProjectorIdentity!
-Cntryl.Portia.ProjectorIdentity.ForVersion(long version) -> Cntryl.Portia.ProjectorIdentity!
 Cntryl.Portia.ProjectorIdentity.Name.get -> string!
 Cntryl.Portia.ProjectorIdentity.ProjectorIdentity(Cntryl.Portia.CheckpointIdentity! checkpoint) -> void
 Cntryl.Portia.ProjectorIdentity.ProjectorIdentity(string! name, Cntryl.Portia.EventStreamPattern! source, string? generation = null) -> void
@@ -185,3 +184,9 @@ Cntryl.Portia.TenantParticipation.Unknown = 0 -> Cntryl.Portia.TenantParticipati
 Cntryl.Portia.RequestActorView.RequireIssuedIdentity(string! denialMessage) -> Cntryl.Portia.Result<Cntryl.Portia.ActorAttribution!>
 Cntryl.Portia.RequestError.ToValueTask<T>() -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<T>>
 Cntryl.Portia.Result<T>.WithoutValue() -> Cntryl.Portia.Result
+Cntryl.Portia.ProjectionRebuildStrategy
+Cntryl.Portia.ProjectionRebuildStrategy.InPlace = 1 -> Cntryl.Portia.ProjectionRebuildStrategy
+Cntryl.Portia.ProjectionRebuildStrategy.SideBySide = 0 -> Cntryl.Portia.ProjectionRebuildStrategy
+Cntryl.Portia.ProjectorIdentity.ForVersion(long version, Cntryl.Portia.ProjectionRebuildStrategy strategy = Cntryl.Portia.ProjectionRebuildStrategy.SideBySide) -> Cntryl.Portia.ProjectorIdentity!
+Cntryl.Portia.ProjectorIdentity.ProjectorIdentity(Cntryl.Portia.CheckpointIdentity! checkpoint, Cntryl.Portia.ProjectionRebuildStrategy? rebuildStrategy) -> void
+Cntryl.Portia.ProjectorIdentity.RebuildStrategy.get -> Cntryl.Portia.ProjectionRebuildStrategy?

@@ -359,7 +359,7 @@ public sealed partial class CassieProjectionIntegrationTests
             _ = services.AddScoped(_ => new VersionedAccountRepository(database, CheckpointIdentity.ForVersion("VersionedAccounts", pattern, 2), beforeSchema));
             _ = services.AddPortia()
                 .AddTestProjector<VersionedAccountProjector, VersionedAccountRepository>(
-                    new ProjectorIdentity(CheckpointIdentity.ForVersion("VersionedAccounts", pattern, 2)))
+                    new ProjectorIdentity("VersionedAccounts", pattern).ForVersion(2, ProjectionRebuildStrategy.InPlace))
                 .AddWorkers().UseSingleProcessWorkloads();
             return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         }
@@ -499,7 +499,7 @@ public sealed partial class CassieProjectionIntegrationTests
         Func<CancellationToken, ValueTask>? beforeSchema = null,
         bool loseBatchReply = false
     )
-        : CassieProjectionStore(database.Persistence, identity, identity.Version!.Value,
+        : CassieProjectionStore(database.Persistence, new ProjectorIdentity(identity, ProjectionRebuildStrategy.InPlace),
             [database.VersionedAccounts],
             (schema, ct) => PrepareAsync(database, identity.Version!.Value, schema, beforeSchema, ct)), IProjectionStore
     {

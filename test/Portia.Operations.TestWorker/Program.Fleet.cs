@@ -239,7 +239,7 @@ static partial class Program
         }, (typeof(Changed), "portia.durability.changed"));
         _ = application.AddEventStreamSource<Changed>(FleetSource);
         var model = "model" + index.ToString(CultureInfo.InvariantCulture);
-        _ = application.AddProjector<FleetProjector<T>, IFleetProjection>(new ProjectorIdentity(CheckpointIdentity.ForVersion(model, FleetSource, 1)));
+        _ = application.AddProjector<FleetProjector<T>, IFleetProjection>(new ProjectorIdentity(model, FleetSource).ForVersion(1, ProjectionRebuildStrategy.InPlace));
         AddFleetReactor<(T, bool)>(application, index);
         AddFleetReactor<(T, char)>(application, index + 80);
     }
@@ -308,7 +308,7 @@ static partial class Program
     }
 
     internal sealed class FleetProjectionStore(CassieProjectionDatabase database, string table)
-        : CassieProjectionStore(database, CheckpointIdentity.ForVersion(table, FleetSource, 1), 1, [table],
+        : CassieProjectionStore(database, new ProjectorIdentity(table, FleetSource).ForVersion(1, ProjectionRebuildStrategy.InPlace), [table],
             (schema, ct) => PrepareAsync(schema, table, ct)), IFleetProjection
     {
         public async ValueTask UpdateAsync(ProjectionWriteBatch batch, int value, CancellationToken ct)

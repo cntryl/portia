@@ -8,13 +8,14 @@ store remains the source of truth throughout the rebuild.
 ## Register the model
 
 Keep the projector name, bound Fitz pattern, database, and owned table names stable
-across versions. The adapter declares its schema version and preparation callback. The
+across versions. Declare the version and in-place rebuild strategy in the projector identity.
+The adapter declares the owned tables and preparation callback. The
 initial version also builds the model from committed events. Retire callers that access
 the tables outside the versioned read contract before adopting it for an existing model.
 
 ```csharp
-public sealed class AccountBalances(CassieProjectionDatabase database, CheckpointIdentity identity)
-    : CassieProjectionStore(database, identity, SchemaVersion, ["account_balances"], CreateSchemaAsync),
+public sealed class AccountBalances(CassieProjectionDatabase database, ProjectorIdentity identity)
+    : CassieProjectionStore(database, identity, ["account_balances"], CreateSchemaAsync),
         IAccountBalanceRows
 {
     public const long SchemaVersion = 2;
@@ -38,10 +39,11 @@ Shared setup creates the automatic generation once and gives it to the adapter, 
 
 ```csharp
 var source = EventStreamPattern.ForPattern(tenant.Value, "ledger");
-var balance = new ProjectorIdentity("AccountBalances", source).ForVersion(AccountBalances.SchemaVersion);
+var balance = new ProjectorIdentity("AccountBalances", source)
+    .ForVersion(AccountBalances.SchemaVersion, ProjectionRebuildStrategy.InPlace);
 
 services.AddScoped<IAccountBalanceRows>(scope =>
-    new AccountBalances(scope.GetRequiredService<CassieProjectionDatabase>(), balance.Checkpoint));
+    new AccountBalances(scope.GetRequiredService<CassieProjectionDatabase>(), balance));
 portia.AddProjector<AccountBalancesProjector, IAccountBalanceRows>(balance);
 ```
 
@@ -51,7 +53,7 @@ metadata. Grant the query credentials access to the metadata and model tables.
 
 Declare only tables this projector owns exclusively. One bound source owns the table set.
 Use a globally registered projector for a shared model, with tenant isolation enforced by
-application keys, predicates, and authorization. The adapter takes a checkpoint identity with a bound source pattern. A per-tenant projector that shares a table
+application keys, predicates, and authorization. The adapter takes a projector identity with a bound source pattern. A per-tenant projector that shares a table
 with other tenants cannot use this table-level rebuild. For simultaneous serving models,
 register a parallel projector with its own name, tables, and checkpoint. It can use the
 same database or a separate one. [Choose a Cassie database per read model](cassie-projections.md#choose-a-database-per-read-model)
