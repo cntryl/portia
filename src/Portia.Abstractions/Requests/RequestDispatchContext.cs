@@ -31,7 +31,7 @@ public class RequestDispatchContext : IRequestContext
         TimeProvider? timeProvider = null
     )
     {
-        _identity = new IdentityState(PrincipalSnapshot.Copy(actor), metadata ?? RequestMetadata.Create(),
+        _identity = new IdentityState(new RequestActorView(actor), metadata ?? RequestMetadata.Create(),
             metadata is not null);
         Metadata.Validate();
         Invocation = invocation ?? new DirectInvocation();
@@ -44,9 +44,6 @@ public class RequestDispatchContext : IRequestContext
     protected RequestDispatchContext(RequestDispatchContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        // The source already holds a snapshot taken at its own construction, and this execution
-        // is the same logical one, so its snapshot can be shared rather than copied again. The
-        // Actor property still hands every reader an independent copy of it.
         _identity = context._identity;
         Invocation = context.Invocation;
         ExecutionId = context.ExecutionId;
@@ -55,7 +52,7 @@ public class RequestDispatchContext : IRequestContext
 
     RequestDispatchContext(RequestDispatchContext context, RequestMetadata metadata) : this(context)
     {
-        _identity = new IdentityState(context.ActorSnapshot, metadata, true);
+        _identity = new IdentityState(context.Actor, metadata, true);
     }
 
     /// <summary>Binds typed logical identity without creating another receiver execution.</summary>
@@ -76,13 +73,8 @@ public class RequestDispatchContext : IRequestContext
     /// <summary>Gets the logical metadata that can be forwarded with this same request.</summary>
     public RequestMetadata Metadata => _identity.Metadata;
 
-    // Portia's own internal reads (null checks, system-identity tests) use this directly: they
-    // never hand the principal to application code, so they have nothing to isolate against and
-    // no reason to copy it. Everything that does reach application code goes through Actor.
-    internal ClaimsPrincipal ActorSnapshot => _identity.Actor;
-
     /// <inheritdoc />
-    public ClaimsPrincipal Actor => PrincipalSnapshot.Copy(ActorSnapshot);
+    public RequestActorView Actor => _identity.Actor;
 
     /// <inheritdoc />
     public Uuid ExecutionId { get; }
@@ -106,5 +98,5 @@ public class RequestDispatchContext : IRequestContext
     public RequestInvocation Invocation { get; }
 
     // Typed views share this immutable state; provenance must not enlarge every per-dispatch view.
-    sealed record IdentityState(ClaimsPrincipal Actor, RequestMetadata Metadata, bool IsPropagated);
+    sealed record IdentityState(RequestActorView Actor, RequestMetadata Metadata, bool IsPropagated);
 }

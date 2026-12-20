@@ -20,7 +20,7 @@ public sealed class TenantRequestAuthorizer(IActorTenantResolver tenants) : IReq
             return Result.Success;
 
 
-        var tenant = await tenants.ResolveAsync(context.Actor, ct).ConfigureAwait(false);
+        var tenant = await tenants.ResolveAsync(context.Actor.ToClaimsPrincipal(), ct).ConfigureAwait(false);
         return tenant == context.Request.Tenant
             ? Result.Success
             : RequestError.Forbidden("The actor does not belong to the request's tenant.");

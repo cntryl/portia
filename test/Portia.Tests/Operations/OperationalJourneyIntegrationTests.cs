@@ -205,7 +205,7 @@ public sealed partial class OperationalJourneyIntegrationTests(FitzBrokerFixture
                 var change = new ValueChanged(context.Trigger.Value);
                 change.AttachMetadata(new DomainEventMetadata(effect, effect, 1, context.StartedAt,
                         context.CorrelationId, context.CauseId)
-                { ExecutionId = context.ExecutionId, Actor = ActorAttribution.FromPrincipal(context.Actor) });
+                { ExecutionId = context.ExecutionId, Actor = ActorAttribution.FromActor(context.Actor) });
                 await events.AppendAsync(stream, 0, [change], ct);
                 return Result.Success;
             }

@@ -1,5 +1,4 @@
 global using System;
-global using System.Security.Claims;
 global using System.Threading;
 global using System.Threading.Tasks;
 global using Acme.Accounts.Common.Features.Accounts.Commands;

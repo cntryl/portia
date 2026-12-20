@@ -83,7 +83,7 @@ public sealed class ReactorTests
         var ev = Committed(new ValueChanged(42), Uuid.CreateVersion4(), 1);
         var record = new DomainEventRecord(new EventStreamAddress("test", "reactors", "one"), ev, 0,
             new EventCursor("1"));
-        var context = ReactionExecutionContext.FromSystemSnapshot(record, RequestActor.System, TimeProvider.System,
+        var context = ReactionExecutionContext.FromSystemSnapshot(record, new RequestActorView(RequestActor.System), TimeProvider.System,
             reactor.EffectIdentity);
 
         // Act
@@ -126,7 +126,7 @@ public sealed class ReactorTests
             new DateTimeOffset(2026, 9, 9, 12, 0, 0, TimeSpan.Zero)));
         var record = new DomainEventRecord(
             new EventStreamAddress("acme", "reactors", "one"), ev, 0, new EventCursor("1"));
-        var context = ReactionExecutionContext.FromSystemSnapshot(record, RequestActor.System, TimeProvider.System,
+        var context = ReactionExecutionContext.FromSystemSnapshot(record, new RequestActorView(RequestActor.System), TimeProvider.System,
             reactor.EffectIdentity);
 
         // Act

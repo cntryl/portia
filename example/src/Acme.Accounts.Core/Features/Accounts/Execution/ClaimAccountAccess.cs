@@ -7,6 +7,6 @@ namespace Acme.Accounts.Core.Features.Accounts.Execution;
 public sealed class ClaimAccountAccess : IAccountAccess
 {
     /// <inheritdoc />
-    public bool CanAccess(ClaimsPrincipal actor, Uuid accountId) =>
+    public bool CanAccess(RequestActorView actor, Uuid accountId) =>
         RequestActor.IsSystem(actor) || actor.HasClaim("account_id", accountId.ToString());
 }

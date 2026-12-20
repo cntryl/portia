@@ -27,6 +27,10 @@ alerts are as breaking to change as an API.
   documents. Declare names for Portia's cached JSON and YAML routes and export each document
   by name. [Named OpenAPI documents](docs/http.md#split-an-api-into-named-documents)
 
+- Read request and reaction actor evidence through the immutable `RequestActorView`.
+  Use `ToClaimsPrincipal()` when calling an API that needs a mutable copy.
+  [Request actors](docs/request-pipeline.md#what-will-surprise-you)
+
 ## 0.24.10
 
 - Run Fitz, Cassie, and Sqrzl test and qualification workflows from `:latest` instead of

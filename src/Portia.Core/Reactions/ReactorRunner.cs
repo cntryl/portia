@@ -109,7 +109,7 @@ sealed class ReactorRunner(
                 $"{nameof(IConditionalProjectionCheckpointStore)} for conditional compare-and-advance saves.");
         }
 
-        var actor = PrincipalSnapshot.Copy(_principals.GetPrincipal(reactor.Name));
+        var actor = new RequestActorView(_principals.GetPrincipal(reactor.Name));
 
         if (!RequestActor.IsSystem(actor))
         {

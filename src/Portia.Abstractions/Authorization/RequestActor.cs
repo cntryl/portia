@@ -27,13 +27,20 @@ public static class RequestActor
     /// <summary>Creates an explicitly identified system principal for background execution.</summary>
     /// <param name="subject">The stable subject identifying this system caller.</param>
     /// <param name="issuer">The authority naming that subject.</param>
-    /// <returns>A principal that <see cref="IsSystem" /> recognizes.</returns>
+    /// <returns>A principal that <see cref="IsSystem(ClaimsPrincipal)" /> recognizes.</returns>
     public static ClaimsPrincipal CreateSystem(string subject, string issuer = "Portia")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(subject);
         ArgumentException.ThrowIfNullOrWhiteSpace(issuer);
         return new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(ClaimTypes.NameIdentifier, subject, ClaimValueTypes.String, issuer)], "Portia.System"));
+    }
+
+    /// <summary>Checks the captured system identity of a request or reaction actor.</summary>
+    public static bool IsSystem(RequestActorView actor)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        return IsSystem(actor.Principal);
     }
 
     /// <summary>Reports whether every authenticated identity is explicitly a Portia system identity.</summary>

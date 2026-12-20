@@ -110,9 +110,9 @@ public class RequestContextAndPreflightBenchmarks : IDisposable
     [Benchmark]
     public RequestDispatchContext ContextCreation() => _application.Bus.CreateContext(RuntimeApplication.Actor);
 
-    /// <summary>Measures the independent principal returned by the public Actor property.</summary>
+    /// <summary>Measures reading the shared immutable actor from a request context.</summary>
     [Benchmark]
-    public ClaimsPrincipal ActorRead() => _application.Context.Actor;
+    public RequestActorView ActorRead() => _application.Context.Actor;
 
     /// <summary>Measures completed permission, authorizer, behavior and read-only guard paths.</summary>
     [Benchmark]
@@ -330,7 +330,7 @@ sealed class RuntimeApplication : IDisposable
         if (_state.ScopeDisposals != before + 2)
             throw new InvalidOperationException("Fresh request scopes were not disposed.");
 
-        var snapshot = Context.Actor;
+        var snapshot = Context.Actor.ToClaimsPrincipal();
         ((ClaimsIdentity)snapshot.Identity!).AddClaim(new Claim("mutated", "true"));
 
         if (Actor.HasClaim("mutated", "true") || Context.Actor.HasClaim("mutated", "true"))

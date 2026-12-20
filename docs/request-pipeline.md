@@ -77,8 +77,9 @@ and the caller reconciles the original operation. [Unknown commits](aggregates.m
 - **Behaviors never see an authorization denial.** Authorization runs outside the behavior chain, so
   a logging or metrics behavior does not observe denied requests. The
   `portia.authorization.duration` metric records them.
-- **`context.Actor` is a fresh copy on every read.** Read it once into a local. A claim an authorizer
-  adds to its copy is not visible to the guard or the handler.
+- **`context.Actor` is an immutable view shared by the request participants.** Read its identities,
+  claims, issuers and roles directly. Use `ToClaimsPrincipal()` to give a claims API an independent
+  mutable copy.
 - **Nothing carries state from one stage to the next.** The context is read-only. When an authorizer
   and a handler need the same loaded data, inject one scoped service into both; they resolve from the
   same dependency-injection scope.
@@ -241,7 +242,6 @@ set. An authorizer can ask an application authorization store using actor, tenan
 string permission:
 
 ```csharp
-using System.Security.Claims;
 using Cntryl.Portia;
 
 [Discriminator("tenants.read_tenant_billing", 1)]
@@ -251,7 +251,7 @@ public sealed record BillingView(string Plan);
 public interface IApplicationAuthorizationStore
 {
     ValueTask<bool> AllowsAsync(
-        ClaimsPrincipal actor,
+        RequestActorView actor,
         Uuid tenantId,
         string permission,
         CancellationToken ct);
@@ -288,7 +288,6 @@ an explicit computed property: it is available through the interface inside the 
 not a public concrete-request member for input binding or serialization.
 
 ```csharp
-using System.Security.Claims;
 using Cntryl.Portia;
 
 public interface ITenantPermissionRequest : IRequestBase
@@ -320,7 +319,7 @@ public sealed record BillingSummary(string Plan);
 public interface ITenantAuthorizationStore
 {
     ValueTask<bool> AllowsAsync(
-        ClaimsPrincipal actor,
+        RequestActorView actor,
         Uuid tenantId,
         string permission,
         CancellationToken ct);
