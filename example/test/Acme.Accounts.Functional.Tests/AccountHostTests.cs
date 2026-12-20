@@ -1137,7 +1137,9 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
             inner.GetAsync(tenant, accountId, ct);
 
         public ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ReadWithFreshnessAsync(
-            TenantId tenant, Uuid accountId, CancellationToken ct
+            TenantId tenant,
+            Uuid accountId,
+            CancellationToken ct
         ) => inner.ReadWithFreshnessAsync(tenant, accountId, ct);
 
         public async ValueTask<Result<AccountReadModel>> ReadCaughtUpAsync(TenantId tenant, Uuid accountId, CancellationToken ct)

@@ -112,7 +112,7 @@ public sealed class ProjectionFreshnessObserver(
             ct.ThrowIfCancellationRequested();
             freshness = freshness with { Diagnostic = ProjectionFreshnessDiagnostic.InvalidSourceCursor };
         }
-        catch (Exception error) when (error is not OperationCanceledException)
+        catch (Exception error) when (error is not OperationCanceledException && !FatalFailure.Contains(error))
         {
             // A failed source probe is unavailable evidence for this successfully captured snapshot.
             ct.ThrowIfCancellationRequested();

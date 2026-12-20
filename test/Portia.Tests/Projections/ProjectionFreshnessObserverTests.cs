@@ -129,6 +129,70 @@ public sealed class ProjectionFreshnessObserverTests
         Assert.Empty(progress.Samples);
     }
 
+    /// <summary>A snapshot for another tenant or projection generation cannot satisfy the read.</summary>
+    [Theory]
+    [InlineData("south", "candidate")]
+    [InlineData("north", "old")]
+    public async Task ShouldRejectSnapshotGivenDifferentIdentity(string tenant, string generation)
+    {
+        // Arrange
+        var actual = new CheckpointIdentity("stock", EventStreamPattern.ForPattern(tenant, "inventory"), generation);
+        Result<ProjectionSnapshot<int>> read = new ProjectionSnapshot<int>(25, actual, ProjectionCheckpoint.Start, null);
+        var progress = new ProgressProbe(cursor => new EventStreamProgress(cursor, cursor, 0, true, SampleTime));
+        var observer = new ProjectionFreshnessObserver(progressReader: progress);
+
+        // Act
+        var result = await observer.ReadCaughtUpAsync(Identity, new TenantId("north"), (_, _) => ValueTask.FromResult(read),
+            TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(RequestErrorKind.Unavailable, result.Error?.Kind);
+        Assert.True(result.Error?.IsTransient);
+        Assert.Empty(progress.Samples);
+    }
+
+    /// <summary>Cancellation after the snapshot read prevents a source sample.</summary>
+    [Fact]
+    public async Task ShouldPropagateCancellationGivenSnapshotArrivesAfterCallerCancels()
+    {
+        // Arrange
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var progress = new ProgressProbe(cursor => new EventStreamProgress(cursor, cursor, 0, true, SampleTime));
+        var observer = new ProjectionFreshnessObserver(progressReader: progress);
+
+        // Act
+        var error = await Record.ExceptionAsync(async () => await observer.ReadCaughtUpAsync<int>(Identity, new TenantId("north"),
+            (identity, _) =>
+            {
+                cancellation.Cancel();
+                Result<ProjectionSnapshot<int>> snapshot = new ProjectionSnapshot<int>(25, identity, ProjectionCheckpoint.Start, null);
+                return ValueTask.FromResult(snapshot);
+            }, cancellation.Token));
+
+        // Assert
+        Assert.Equal(cancellation.Token, Assert.IsAssignableFrom<OperationCanceledException>(error).CancellationToken);
+        Assert.Empty(progress.Samples);
+    }
+
+    /// <summary>A fatal source fault propagates even when a source adapter wraps it.</summary>
+    [Fact]
+    public async Task ShouldPropagateFatalFaultGivenSourceProbeFails()
+    {
+        // Arrange
+#pragma warning disable CA2201 // Synthetic fatal exception exercises classification without runtime exhaustion.
+        var failure = new InvalidOperationException("Progress probe failed.", new OutOfMemoryException("Synthetic runtime fault."));
+#pragma warning restore CA2201
+        Result<ProjectionSnapshot<int>> read = new ProjectionSnapshot<int>(25, Identity, ProjectionCheckpoint.Start, null);
+        var observer = new ProjectionFreshnessObserver(progressReader: new ProgressProbe(_ => throw failure));
+
+        // Act
+        var error = await Record.ExceptionAsync(async () => await observer.ReadCaughtUpAsync(Identity, new TenantId("north"),
+            (_, _) => ValueTask.FromResult(read), TestContext.Current.CancellationToken));
+
+        // Assert
+        Assert.Same(failure, error);
+    }
+
     /// <summary>A repository failure flows through freshness observation without sampling source state.</summary>
     [Fact]
     public async Task ShouldPreserveRepositoryErrorGivenSnapshotReadFails()
