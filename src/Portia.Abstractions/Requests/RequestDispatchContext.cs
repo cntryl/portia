@@ -102,7 +102,9 @@ public class RequestDispatchContext : IRequestContext
     // A credential belongs to the receiver execution, separate from actor evidence and durable metadata.
     internal RequestDispatchContext WithValidatedTransportCredential(string? credential)
     {
-        _transportCredential = Actor.Identity?.IsAuthenticated == true ? credential : null;
+        _transportCredential = credential is not null && Actor.Identities.Any(static identity => identity.IsAuthenticated)
+            ? credential
+            : null;
         return this;
     }
 

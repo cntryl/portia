@@ -10,6 +10,8 @@ public sealed class HttpDispatchCredentialTests
     /// <summary>The context carries the saved request credential only when it belongs to the active authentication result.</summary>
     [Theory]
     [InlineData("matching", true)]
+    [InlineData("secondary-authenticated-identity", true)]
+    [InlineData("anonymous-ticket", false)]
     [InlineData("no-result", false)]
     [InlineData("different-principal", false)]
     [InlineData("different-token", false)]
@@ -19,7 +21,13 @@ public sealed class HttpDispatchCredentialTests
     {
         // Arrange
         const string credential = "authenticated-http-fixture";
-        var actor = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "caller")], "test"));
+        var authenticated = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "caller")], "test");
+        var actor = scenario switch
+        {
+            "secondary-authenticated-identity" => new ClaimsPrincipal([new ClaimsIdentity(), authenticated]),
+            "anonymous-ticket" => new ClaimsPrincipal(new ClaimsIdentity()),
+            _ => new ClaimsPrincipal(authenticated)
+        };
         using var services = new ServiceCollection().BuildServiceProvider();
         var http = new DefaultHttpContext { User = actor, RequestServices = services };
         http.Request.Headers.Authorization = scenario switch
