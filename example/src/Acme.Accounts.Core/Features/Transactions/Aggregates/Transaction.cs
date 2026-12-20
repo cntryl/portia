@@ -46,8 +46,13 @@ public sealed class Transaction : Aggregate
         return Result.Success;
     }
 
+    internal long StartPeriod => _requested?.StartPeriod ?? 0;
+
     /// <summary>Records a pending posting or confirms a retry of its original terms.</summary>
-    public Result<bool> Request(Uuid accountId, long signedAmountCents, ActorAttribution actor)
+    public Result<bool> Request(Uuid accountId, long signedAmountCents, ActorAttribution actor) =>
+        Request(accountId, signedAmountCents, actor, 0);
+
+    internal Result<bool> Request(Uuid accountId, long signedAmountCents, ActorAttribution actor, long startPeriod)
     {
         if (!IsNew)
             return ConfirmTerms(accountId, signedAmountCents, actor);
@@ -55,7 +60,10 @@ public sealed class Transaction : Aggregate
         if (!ValidTerms(accountId, signedAmountCents))
             return RequestError.Validation("A posting requires an account and a nonzero amount within the posting limit.");
 
-        RaiseEvent(new TransactionRequested(accountId, signedAmountCents));
+        if (startPeriod < 0)
+            return RequestError.Validation("The starting ledger period must be nonnegative.");
+
+        RaiseEvent(new TransactionRequested(accountId, signedAmountCents) { StartPeriod = startPeriod });
         return false;
     }
 
