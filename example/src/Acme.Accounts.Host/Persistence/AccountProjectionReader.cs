@@ -25,6 +25,19 @@ sealed class AccountProjectionReader(
         return observation.Map(static value => new ProjectionObservation<AccountReadModel?>(value.Model?.Balance, value.Freshness));
     }
 
+    public async ValueTask<Result<AccountReadModel>> ReadCaughtUpAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
+    {
+        var result = await observer.ReadCaughtUpAsync(identity, tenant,
+            (bound, token) => projection().ReadAsync(bound, accountId, token), ct).ConfigureAwait(false);
+
+        if (!result.IsSuccess)
+            return result.Error;
+
+        return result.Value?.Balance is { } balance
+            ? balance
+            : RequestError.Unavailable("The balance projection does not contain this account.");
+    }
+
     public async ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
     {
         var bound = identity.BindTenant(tenant);

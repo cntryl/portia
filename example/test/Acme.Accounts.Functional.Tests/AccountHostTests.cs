@@ -212,6 +212,12 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
             count();
             return inner.ReadWithFreshnessAsync(tenant, accountId, ct);
         }
+
+        public ValueTask<Result<AccountReadModel>> ReadCaughtUpAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
+        {
+            count();
+            return inner.ReadCaughtUpAsync(tenant, accountId, ct);
+        }
     }
 
     sealed class BlockedProjectionView(Task<Result<AccountProjectionEntry?>> release)
@@ -648,7 +654,7 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
             {
                 var registered = services.Last(service => service.ServiceType == typeof(IAccountReadRepository));
                 services.Replace(ServiceDescriptor.Scoped<IAccountReadRepository>(provider =>
-                    new CoordinatedObservation((IAccountReadRepository)registered.ImplementationFactory!(provider),
+                    new CoordinatedBalanceReads((IAccountReadRepository)registered.ImplementationFactory!(provider),
                         rendezvous)));
             }
         };
@@ -1122,7 +1128,7 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         }
     }
 
-    sealed class CoordinatedObservation(
+    sealed class CoordinatedBalanceReads(
         IAccountReadRepository inner,
         WithdrawalRendezvous rendezvous
     ) : IAccountReadRepository
@@ -1130,9 +1136,13 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         public ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct) =>
             inner.GetAsync(tenant, accountId, ct);
 
-        public async ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ReadWithFreshnessAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
+        public ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ReadWithFreshnessAsync(
+            TenantId tenant, Uuid accountId, CancellationToken ct
+        ) => inner.ReadWithFreshnessAsync(tenant, accountId, ct);
+
+        public async ValueTask<Result<AccountReadModel>> ReadCaughtUpAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
         {
-            var result = await inner.ReadWithFreshnessAsync(tenant, accountId, ct);
+            var result = await inner.ReadCaughtUpAsync(tenant, accountId, ct);
             await rendezvous.SynchronizeAsync(ct);
             return result;
         }
