@@ -130,6 +130,24 @@ A request result and a commit are separate decisions. Select the intended `Aggre
 assert what the operation records. Use the existing idempotent open tests for a repeat that succeeds
 without recording another opening. [Aggregate decisions](aggregates.md) · [Account feature tests]
 
+## Preserve an operation identity on retry
+
+1. Choose the stream that owns the operation. For Accounts, opening uses tenant and account
+   ID. Withdrawals and deposits use tenant and transaction ID.
+2. Record the terms and actor with the first fact. For a posting, compare the account,
+   signed amount, and authenticated subject and issuer.
+3. After authorization, confirm a terminal decision from the stream. Resume a matching pending
+   request with the same ID. Return a conflict for different terms or actor. When admission runs
+   before the first write, recheck the aggregate inside the executor in case another command
+   committed during admission.
+4. Exercise the first request, exact replay, conflicting amount and conflicting actor through
+   the command path. Assert the outcome plus exact stream facts. For a pending withdrawal,
+   also assert the owner's recorded decision and confirm that a lost acknowledgment leaves
+   the transaction pending until retry reconciles it.
+
+[Application-owned exact retries](aggregates.md#recognize-an-exact-retry) ·
+[Account feature tests] · [Ledger race]
+
 ## Add a query or a projection
 
 Use [query design](../skills/portia-query-design/SKILL.md) for what the caller can read and how
