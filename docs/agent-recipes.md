@@ -99,8 +99,8 @@ prompt when a feature adds or extends an aggregate.
    and require a matching committed outcome. Exercise both branches through the reactor and
    request bus, including a lost reply and replay with the same identity. [Run the reservation workflow](validation-authority.md#run-the-order-and-inventory-workflow)
 4. Prove bounded history through the public command path. Send independent operations and an exact
-   retry. Assert which stream gets each fact, the last expected offset, and that a read of the next
-   offset returns no record. If refusal is repeatable, include distinct refused requests in the test.
+   retry. Use `EventAssert.StreamAsync` to check the facts and exact history length for each owner.
+   If refusal is repeatable, include distinct refused requests in the test.
    [Accounts history test](../example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs)
 
 ## Add or change an account rule
