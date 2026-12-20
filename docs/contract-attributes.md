@@ -21,6 +21,10 @@ Matching constructor-parameter annotations describe and validate the correspondi
 record can use this syntax without repeating the same facts in property attributes and endpoint
 configuration. Ordinary property and field annotations are supported too.
 
+The planned split between serializer facts and application validation is recorded in
+[JSON contract ownership](json-contract-ownership.md). The reference below describes the
+current released attributes and host capabilities.
+
 ## Value validation and presence
 
 `[Required]` validates an existing value. It rejects null and, by default, empty or whitespace-only
