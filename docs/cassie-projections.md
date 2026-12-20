@@ -19,9 +19,8 @@ Three roles keep Core free of the provider:
   connects Cassie, and selects the read and write port bindings.
 
 ```csharp
-var balance = CheckpointIdentity.ForVersion("AccountProjector",
-    EventStreamPattern.ForPattern(tenant.Value, "ledger"), CassieAccountRepository.SchemaVersion);
-services.AddCassieAccountRepositories(balance);
+var balance = AccountsPortiaExtensions.BalanceProjection.BindTenant(tenant).ForVersion(CassieAccountRepository.SchemaVersion);
+services.AddCassieAccountRepositories(balance.Checkpoint);
 services.AddScoped<IAccountProjectionRepository>(scope => scope.GetRequiredService<CassieAccountRepository>());
 services.AddScoped<IAccountProjectionView>(scope => scope.GetRequiredService<CassieAccountRepository>());
 
@@ -208,7 +207,7 @@ public sealed class CassieAccountRepository(CassieProjectionDatabase database)
     : CassieProjectionStore(database, ProjectorName),
       IAccountProjectionRepository, IAccountReadRepository
 {
-    const string ProjectorName = AccountsPortiaExtensions.ProjectorName;
+    static string ProjectorName => AccountsPortiaExtensions.BalanceProjection.Name;
 
     public async ValueTask<Result> OpenAsync(ProjectionWriteBatch batch, Uuid accountId, long balanceCents, CancellationToken ct)
     {

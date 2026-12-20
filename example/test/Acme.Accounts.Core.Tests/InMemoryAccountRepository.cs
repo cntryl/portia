@@ -21,8 +21,7 @@ sealed class InMemoryAccountRepository : InMemoryProjectionStore, IAccountReadRe
         _servedTenant = servedTenant;
         _initial = initial;
         _readCaughtUp = readCaughtUp;
-        _identity = new(AccountsPortiaExtensions.ProjectorName,
-            EventStreamPattern.ForPattern(servedTenant.Value, AccountsPortiaExtensions.StreamArea));
+        _identity = AccountsPortiaExtensions.BalanceProjection.BindTenant(servedTenant).Checkpoint;
         _accounts = new(this, AccountsJsonContext.Default.AccountProjectionEntry,
             batchLimit: IAccountProjectionRepository.MaxBatchSize);
     }

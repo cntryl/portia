@@ -12,7 +12,7 @@ namespace Acme.Accounts.Core.Tests;
 public sealed class TransactionFeatureTests
 {
     static readonly TenantId Tenant = new("transaction-tenant");
-    static readonly CheckpointIdentity BalanceProjection = new(AccountsPortiaExtensions.ProjectorName,
+    static readonly CheckpointIdentity BalanceProjection = new(AccountsPortiaExtensions.BalanceProjection.Name,
         EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea));
 
     /// <summary>A committed retry can confirm its terms from one validated history.</summary>
@@ -337,7 +337,7 @@ public sealed class TransactionFeatureTests
         _ = portia.Services.AddScoped<IAccountProjectionRepository>(_ => repository);
         _ = portia.Services.AddSingleton<IAccountReadRepository>(repository);
         _ = portia.AddAccountsFeature(Tenant, new ConfigurationBuilder().Build())
-            .AddAccountProjection(BalanceProjection)
+            .AddAccountProjection(new ProjectorIdentity(BalanceProjection))
             .AddTransactionsFeature();
         configure?.Invoke(portia);
     });

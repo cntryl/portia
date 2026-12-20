@@ -15,7 +15,7 @@ namespace Acme.Accounts.Integration.Tests;
 public sealed class PostgresProjectionTests
 {
     static readonly TenantId Tenant = new("north");
-    static readonly CheckpointIdentity Identity = new(AccountsPortiaExtensions.ProjectorName, EventStreamPattern.ForPattern(Tenant.Value, AccountsPortiaExtensions.StreamArea));
+    static readonly CheckpointIdentity Identity = new(AccountsPortiaExtensions.BalanceProjection.Name, EventStreamPattern.ForPattern(Tenant.Value, AccountsPortiaExtensions.StreamArea));
 
     /// <summary>An account lookup uses the model tables and its own history.</summary>
     [Fact]

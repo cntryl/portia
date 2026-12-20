@@ -57,9 +57,10 @@ public sealed class FitzKvProjectionStoreStartupTests
         var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
         _ = builder.Services.AddSingleton<IDomainEventReader, InMemoryEventStore>();
         _ = builder.Services.AddSingleton<ITenantDirectory>(new NoTenants());
-        _ = builder.Services.AddScoped(_ => new OrdersRepository(new FakeKvClient(), repositoryServes));
+        _ = builder.Services.AddScoped(_ => new OrdersRepository(new FakeKvClient(), new ProjectorIdentity(repositoryServes,
+            EventStreamPattern.ForTenant("orders"))));
         _ = builder.Services.AddPortia()
-            .AddProjector<OrdersProjector, OrdersRepository>(new CheckpointIdentity(registeredAs, scope == WorkloadScope.PerTenant
+            .AddProjector<OrdersProjector, OrdersRepository>(new ProjectorIdentity(registeredAs, scope == WorkloadScope.PerTenant
                 ? EventStreamPattern.ForTenant("orders")
                 : EventStreamPattern.ForPattern("test", "orders")))
             .AddWorkers()
@@ -86,7 +87,7 @@ sealed class NoTenants : ITenantDirectory
     }
 }
 
-sealed class OrdersRepository(IKvClient kv, string projector)
+sealed class OrdersRepository(IKvClient kv, ProjectorIdentity projector)
     : FitzKvProjectionStore(kv, "kv://portia/state/orders", projector);
 
 sealed class OrdersProjector(OrdersRepository orders) : IProjectorHandler<ValueChanged>

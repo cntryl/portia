@@ -132,7 +132,7 @@ and expose them without implementing handlers or business decisions.
 ```csharp
 public static class AccountsPortiaExtensions
 {
-    public static PortiaBuilder AddAccountsFeature(this PortiaBuilder builder, CheckpointIdentity checkpoint) =>
+    public static PortiaBuilder AddAccountsFeature(this PortiaBuilder builder, ProjectorIdentity checkpoint) =>
         builder.AddRequestGroup<AccountRequests>()
             .AddRequestAuthorizer<AccountRequestAuthorizer>()
             .AddProjector<AccountProjector, IAccountProjectionRepository>(checkpoint);

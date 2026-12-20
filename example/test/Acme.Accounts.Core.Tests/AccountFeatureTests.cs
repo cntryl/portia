@@ -376,7 +376,7 @@ public sealed class AccountFeatureTests
         var deposited = await events.ReadRecordAsync(BalancePeriod.StreamFor(Tenant, AccountId, 0), 1, cancellationToken);
         var scenario = new ProjectorScenario(Tenant).GivenRecords(opened!, deposited!);
         var accounts = new InMemoryAccountRepository(Tenant, null);
-        var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
+        var identity = new CheckpointIdentity(AccountsPortiaExtensions.BalanceProjection.Name,
             EventStreamPattern.ForPattern(Tenant.Value, AccountsPortiaExtensions.StreamArea));
 
         // Act
@@ -384,7 +384,7 @@ public sealed class AccountFeatureTests
         {
             _ = builder.Services.AddSingleton(accounts);
             _ = builder.Services.AddScoped<IAccountProjectionRepository>(_ => accounts);
-            _ = builder.AddAccountProjection(new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
+            _ = builder.AddAccountProjection(new ProjectorIdentity(AccountsPortiaExtensions.BalanceProjection.Name,
                 EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea)));
         }, cancellationToken);
 
@@ -467,7 +467,7 @@ public sealed class AccountFeatureTests
             _ = portia.Services.AddSingleton(accounts);
             _ = portia.Services.AddScoped<IAccountProjectionRepository>(_ => accounts);
             _ = portia.AddAccountsFeature(Tenant, configuration ?? new ConfigurationBuilder().Build())
-                .AddAccountProjection(new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
+                .AddAccountProjection(new ProjectorIdentity(AccountsPortiaExtensions.BalanceProjection.Name,
                     EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea)))
                 .AddTransactionsFeature();
             configure?.Invoke(portia);

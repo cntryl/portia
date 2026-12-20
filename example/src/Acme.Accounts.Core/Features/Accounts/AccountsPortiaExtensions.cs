@@ -10,11 +10,11 @@ public static class AccountsPortiaExtensions
 
     internal sealed class BalanceDirectoryRequests;
 
-    /// <summary>The stable workload and checkpoint identity for the balance projector.</summary>
-    public const string ProjectorName = "AccountProjector";
-
     /// <summary>The stream area shared by the account aggregate and balance projector.</summary>
     public const string StreamArea = "ledger";
+
+    /// <summary>The stable workload and checkpoint identity for the balance projector.</summary>
+    public static ProjectorIdentity BalanceProjection { get; } = new("AccountProjector", EventStreamPattern.ForTenant(StreamArea));
 
     /// <summary>Registers the account feature and its authorization, guards, and tenant scope.</summary>
     /// <param name="builder">The shared Portia application composition.</param>
@@ -40,7 +40,7 @@ public static class AccountsPortiaExtensions
         builder.AddRequestGroup<BalanceDirectoryRequests>();
 
     /// <summary>Registers the provider-neutral balance projector.</summary>
-    public static PortiaBuilder AddAccountProjection(this PortiaBuilder builder, CheckpointIdentity identity) =>
+    public static PortiaBuilder AddAccountProjection(this PortiaBuilder builder, ProjectorIdentity identity) =>
         builder.AddProjector<AccountProjector, IAccountProjectionRepository>(identity,
             configure: options => options.Processing = new ProjectionRunOptions
             {

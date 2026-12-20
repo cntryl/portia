@@ -8,7 +8,7 @@ namespace Acme.Accounts.Adapters.Postgres.Features.Accounts.Repositories;
 
 /// <summary>Stores the Accounts balance and its checkpoint in one PostgreSQL transaction.</summary>
 public sealed class PostgresAccountRepository(DbDataSource source)
-    : RelationalProjectionStore(source, AccountsPortiaExtensions.ProjectorName, IsolationLevel.ReadCommitted),
+    : RelationalProjectionStore(source, AccountsPortiaExtensions.BalanceProjection.Name, IsolationLevel.ReadCommitted),
         IAccountProjectionView, IAccountProjectionRepository, IProjectionSourceStore
 {
     const string CheckpointTable = "account_ledger_checkpoint";

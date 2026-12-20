@@ -20,7 +20,7 @@ public sealed class ProjectionWriteContractTests
                        using Cntryl.Portia;
 
                        public sealed class Accounts(IKvClient client)
-                           : FitzKvProjectionStore(client, "kv://test/accounts", "accounts")
+                           : FitzKvProjectionStore(client, "kv://test/accounts", new ProjectorIdentity("accounts", EventStreamPattern.ForTenant("accounts")))
                        {
                            public ValueTask StageAsync(
                                ProjectionWriteBatch batch, ReadOnlyMemory<byte> key,

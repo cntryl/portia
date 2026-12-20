@@ -460,7 +460,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         }
 
         // Act
-        var store = new FitzKvValueRepository(originalClient.Kv, route, identity.ComponentName);
+        var store = new FitzKvValueRepository(originalClient.Kv, route, new ProjectorIdentity(identity));
 
         // Assert
         _ = await Assert.ThrowsAsync<InvalidDataException>(async () =>
@@ -1195,7 +1195,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
             try
             {
                 return new FitzKvProjectionSession(client,
-                    new FitzKvValueRepository(client.Kv, _route, LiveIdentity.ComponentName));
+                    new FitzKvValueRepository(client.Kv, _route, new ProjectorIdentity(LiveIdentity)));
             }
             catch
             {
@@ -1267,8 +1267,8 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
 
     // A real FitzKvProjectionStore subclass that writes one application value through the shared
     // transaction, so the suite's atomicity checks cover domain data and checkpoint together.
-    sealed class FitzKvValueRepository(IKvClient kv, string route, string componentName)
-        : FitzKvProjectionStore(kv, route, componentName)
+    sealed class FitzKvValueRepository(IKvClient kv, string route, ProjectorIdentity identity)
+        : FitzKvProjectionStore(kv, route, identity)
     {
         public Task StageAsync(ProjectionWriteBatch batch, string value, CancellationToken ct) =>
             GetBatchTransaction(batch).PutAsync(ValueKey(batch.Identity), Encoding.UTF8.GetBytes(value), ct);

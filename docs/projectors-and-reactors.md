@@ -66,7 +66,7 @@ Three roles keep the layers apart:
 Shared application setup supplies the identity and binds the write port to a scoped adapter.
 
 ```csharp
-var balance = new CheckpointIdentity("AccountProjector", EventStreamPattern.ForTenant("ledger"));
+var balance = new ProjectorIdentity("AccountProjector", EventStreamPattern.ForTenant("ledger"));
 portia.AddProjector<AccountProjector, IAccountProjectionRepository>(balance);
 services.AddScoped<IAccountProjectionRepository, FitzAccountRepository>();
 ```
@@ -77,8 +77,8 @@ If only one of several public constructors takes the port, mark it with
 `[ActivatorUtilitiesConstructor]`. Host startup rejects missing, duplicate, or non-scoped write
 port registrations and separate registrations of the projector. When a scope resolves the writer,
 Portia checks the adapter before loading progress. Query handlers use a separate read port and
-the shared identity. Register live and manual rebuilds with `CheckpointIdentity`, and use
-`CheckpointIdentity.ForVersion` for stores that support automatic activation.
+the same declaration's `Checkpoint`. Use `ForGeneration` to select live or candidate history and
+`ForVersion` for stores that support automatic activation.
 
 The adapter can use Fitz KV, Cassie, or a SQL database through ADO.NET. `RelationalProjectionStore`
 owns batch lifecycle, checkpoint comparison, and commit evidence. Its adapter supplies the native
@@ -321,8 +321,8 @@ Use `ObserveAsync` when a caller wants the snapshot even if freshness is behind 
 Accounts exposes `ReadWithFreshnessAsync(tenant, accountId, ct)` for those callers and returns
 the captured balance and freshness as a `Result<ProjectionObservation<AccountReadModel?>>`.
 
-1. Create one `CheckpointIdentity` in application setup and use its name, source, and generation
-   for both reads and worker registration. Call `BindTenant(tenant)` before reading. It binds a
+1. Declare one `ProjectorIdentity` in application setup. Use it for worker registration and pass
+   its `Checkpoint` to readers. Call `BindTenant(tenant)` before reading. It binds a
    tenant template or checks that the tenant matches a fixed realm. In one storage snapshot, read
    the model, the checkpoint, and the last applied `DomainEventPosition` committed with it.
 2. Pass the repository's `Result<ProjectionSnapshot<TModel>>` to
@@ -508,7 +508,7 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore,
     readonly FitzKvProjectionTable<Uuid, AccountReadModel> _balances;
 
     public FitzAccountRepository(IKvClient kv, string route)
-        : base(kv, route, AccountsPortiaExtensions.ProjectorName)
+        : base(kv, route, AccountsPortiaExtensions.BalanceProjection)
     {
         _balances = new(this, static id => FitzKvProjectionKey.Text("balance", id.ToString()),
             "balance-v1", AccountsJsonContext.Default.AccountReadModel,
@@ -547,7 +547,7 @@ Core's feature file registers the typed workloads, which name no provider. The p
 ```csharp
 // Core: Features/Accounts/AccountsPortiaExtensions.cs
 var ledger = EventStreamPattern.ForTenant("ledger");
-var balance = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName, ledger);
+var balance = AccountsPortiaExtensions.BalanceProjection;
 builder.AddProjector<AccountProjector, IAccountProjectionRepository>(balance)
     .AddReactor<WelcomeMailer>("WelcomeMailer", ledger);
 ```
@@ -594,8 +594,8 @@ of a global projector's pattern. These reads are always read-only, so a query ne
 projector writes under.
 They are refused while a batch is open on the same adapter instance: that read would see only
 committed data. A write method uses the table writer or `GetBatchTransaction(batch)` to see staged changes.
-The name must be the ID the projector is registered under with `AddProjector`, which is also its
-checkpoint name. A hosted projector whose adapter was built for any other name stops the host
+Pass the same `ProjectorIdentity` to the adapter and to `AddProjector`. Its name is also the checkpoint
+name. A hosted projector whose adapter was built for any other name stops the host
 when it starts, and an adapter driven outside hosting throws on its first checkpoint load, rather
 than committing data to a resource its reads never open.
 
@@ -683,12 +683,10 @@ public sealed class TeamProjector(ITeamProjectionRepository teams)
 
 ```csharp
 // Acme.Teams.Adapters.Fitz: Features/Teams/Repositories/FitzTeamRepository.cs
-public sealed class FitzTeamRepository(IKvClient kv)
-    : FitzKvProjectionStore(kv, "kv://directory/teams/projection", Projector),
+public sealed class FitzTeamRepository(IKvClient kv, ProjectorIdentity projector)
+    : FitzKvProjectionStore(kv, "kv://directory/teams/projection", projector),
       ITeamProjectionRepository, ITeamReadRepository
 {
-    public const string Projector = "TeamProjector";
-
     static readonly KvDirectoryIndex<Team> ByName = new(
         "by_name", 1, static team => [team.Name.ToUpperInvariant()]);
 
@@ -724,11 +722,11 @@ public sealed class FitzTeamRepository(IKvClient kv)
 
 ```csharp
 // Core: Features/Teams/TeamsPortiaExtensions.cs
-var directory = new CheckpointIdentity(FitzTeamRepository.Projector, EventStreamPattern.ForTenant("teams"));
+var directory = new ProjectorIdentity("TeamProjector", EventStreamPattern.ForTenant("teams"));
 builder.AddProjector<TeamProjector, ITeamProjectionRepository>(directory);
 
 // Host composition
-services.AddScoped(sp => new FitzTeamRepository(sp.GetRequiredService<IFitzClientAccessor>().Client.Kv));
+services.AddScoped(sp => new FitzTeamRepository(sp.GetRequiredService<IFitzClientAccessor>().Client.Kv, directory));
 services.AddScoped<ITeamProjectionRepository>(sp => sp.GetRequiredService<FitzTeamRepository>());
 services.AddScoped<ITeamReadRepository>(sp => sp.GetRequiredService<FitzTeamRepository>());
 services.AddPortia().AddFitz(configuration.GetSection("Fitz"));

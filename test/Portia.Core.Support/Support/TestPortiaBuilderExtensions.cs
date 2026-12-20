@@ -19,6 +19,6 @@ public static class TestPortiaBuilderExtensions
     )
         where TProjector : class, IProjector =>
         typeof(TProjector) == typeof(TestProjector)
-            ? builder.AddProjector<TProjector, ITestProjectionRepository>(identity, configure)
-            : builder.AddProjector<TProjector, IProjectionStore>(identity, configure);
+            ? builder.AddProjector<TProjector, ITestProjectionRepository>(new ProjectorIdentity(identity), configure)
+            : builder.AddProjector<TProjector, IProjectionStore>(new ProjectorIdentity(identity), configure);
 }

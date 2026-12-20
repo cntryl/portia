@@ -38,10 +38,10 @@ Shared setup creates the automatic generation once and gives it to the adapter, 
 
 ```csharp
 var source = EventStreamPattern.ForPattern(tenant.Value, "ledger");
-var balance = CheckpointIdentity.ForVersion("AccountBalances", source, AccountBalances.SchemaVersion);
+var balance = new ProjectorIdentity("AccountBalances", source).ForVersion(AccountBalances.SchemaVersion);
 
 services.AddScoped<IAccountBalanceRows>(scope =>
-    new AccountBalances(scope.GetRequiredService<CassieProjectionDatabase>(), balance));
+    new AccountBalances(scope.GetRequiredService<CassieProjectionDatabase>(), balance.Checkpoint));
 portia.AddProjector<AccountBalancesProjector, IAccountBalanceRows>(balance);
 ```
 

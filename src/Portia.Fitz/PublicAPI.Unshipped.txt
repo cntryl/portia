@@ -27,3 +27,7 @@ Cntryl.Portia.FitzKvProjectionTable<TKey, TValue>.FitzKvProjectionTable(Cntryl.P
 Cntryl.Portia.FitzKvProjectionTable<TKey, TValue>.ReadAsync(Cntryl.Fitz.IKvTransaction! transaction, TKey key, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<TValue?>
 Cntryl.Portia.FitzKvProjectionTable<TKey, TValue>.ReadSnapshotAsync(Cntryl.Portia.CheckpointIdentity! identity, TKey key, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.ProjectionSnapshot<TValue?>!>>
 static Cntryl.Portia.FitzKvProjectionKey.Text(string! prefix, string! key) -> System.ReadOnlyMemory<byte>
+*REMOVED*Cntryl.Portia.FitzKvProjectionStore.FitzKvProjectionStore(Cntryl.Fitz.IKvClient! client, string! route, string! componentName) -> void
+Cntryl.Portia.FitzKvProjectionStore.FitzKvProjectionStore(Cntryl.Fitz.IKvClient! client, string! route, Cntryl.Portia.ProjectorIdentity! projector) -> void
+*REMOVED*Cntryl.Portia.FitzKvProjectionStore.FitzKvProjectionStore(Cntryl.Fitz.IKvClient! client, string! route, string! componentName, Cntryl.Fitz.KvDurability durability) -> void
+Cntryl.Portia.FitzKvProjectionStore.FitzKvProjectionStore(Cntryl.Fitz.IKvClient! client, string! route, Cntryl.Portia.ProjectorIdentity! projector, Cntryl.Fitz.KvDurability durability) -> void

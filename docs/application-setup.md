@@ -74,7 +74,7 @@ library can reference `Cntryl.Portia.Abstractions` and the analyzers without a h
 
 ```csharp
 // Features/Accounts/AccountsPortiaExtensions.cs in Core
-public static PortiaBuilder AddAccountsFeature(this PortiaBuilder builder, CheckpointIdentity balance) =>
+public static PortiaBuilder AddAccountsFeature(this PortiaBuilder builder, ProjectorIdentity balance) =>
     builder.AddRequestHandler<DepositFundsHandler>()
         .AddRequestAuthorizer<TenantRequestAuthorizer>(AuthorizationStage.Principal)
         .AddRequestAuthorizer<AccountRequestAuthorizer>()
@@ -83,7 +83,7 @@ public static PortiaBuilder AddAccountsFeature(this PortiaBuilder builder, Check
         .AddReactor<DepositReceiptReactor>("deposit-receipts", balance.Pattern);
 
 // Shared application setup
-var balance = new CheckpointIdentity("AccountProjector", EventStreamPattern.ForTenant("ledger"));
+var balance = new ProjectorIdentity("AccountProjector", EventStreamPattern.ForTenant("ledger"));
 var portia = services.AddPortia().AddAccountsFeature(balance);
 services.AddAccountRepositories(); // The Adapter's extension registers AccountRepository.
 services.AddScoped<IAccountProjectionRepository>(scope => scope.GetRequiredService<AccountRepository>());
@@ -531,7 +531,7 @@ from the source pattern:
 ```csharp
 // Core feature file: Features/Accounts/AccountsPortiaExtensions.cs
 var ledger = EventStreamPattern.ForTenant("ledger");
-var balance = new CheckpointIdentity("AccountProjector", ledger);
+var balance = new ProjectorIdentity("AccountProjector", ledger);
 builder.AddProjector<AccountProjector, IAccountProjectionRepository>(balance)
     .AddReactor<DepositReceiptReactor>("deposit-receipts", ledger);
 

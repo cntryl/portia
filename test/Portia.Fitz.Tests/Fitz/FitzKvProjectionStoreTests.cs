@@ -732,7 +732,7 @@ public sealed class FitzKvProjectionStoreTests
     // A minimal derived repository: it writes its own domain keys through the shared transaction,
     // exactly as a real projection repository is meant to.
     sealed class TotalsRepository(IKvClient client, string route, string componentName = "orders")
-        : FitzKvProjectionStore(client, route, componentName)
+        : FitzKvProjectionStore(client, route, new ProjectorIdentity(componentName, EventStreamPattern.ForTenant("orders")))
     {
         public static ReadOnlyMemory<byte> DataKey(string name) => Encoding.UTF8.GetBytes("total\0" + name);
 

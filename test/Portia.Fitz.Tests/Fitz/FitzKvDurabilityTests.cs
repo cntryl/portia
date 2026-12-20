@@ -172,7 +172,7 @@ public sealed class FitzKvDurabilityTests
         .Build();
 
     sealed class Projection(IKvClient client, KvDurability durability)
-        : FitzKvProjectionStore(client, Route, "orders", durability)
+        : FitzKvProjectionStore(client, Route, new ProjectorIdentity(Identity), durability)
     {
         public Task WriteAsync(ProjectionWriteBatch batch) => GetBatchTransaction(batch).PutAsync("value"u8.ToArray(), new byte[] { 42 });
     }

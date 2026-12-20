@@ -208,7 +208,7 @@ public sealed partial class ComponentHostingTests
         var clock = new ManualClock();
         var services = ConsumerHost.CreateServices();
         _ = services.AddSingleton<TimeProvider>(clock);
-        _ = services.AddPortia().AddProjector<FirstProjector, IAccountRepository>(new CheckpointIdentity("first-projector", FirstProjector.Source, rebuildId)).AddWorkers()
+        _ = services.AddPortia().AddProjector<FirstProjector, IAccountRepository>(new ProjectorIdentity("first-projector", FirstProjector.Source, rebuildId)).AddWorkers()
             .UseSingleProcessWorkloads();
         await using var provider = ConsumerHost.Build(services);
         var storage = provider.GetRequiredService<ConsumerHost.ProjectionStorage>();

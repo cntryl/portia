@@ -21,7 +21,7 @@ public static class AccountsStorage
     public static PortiaBuilder AddAccountsFitzStorage(this PortiaBuilder builder, IConfiguration configuration)
     {
         var route = configuration["Accounts:ProjectionRoute"] ?? "kv://portia/accounts/read-model";
-        var identity = BalanceProjection(configuration["Accounts:ProjectionGeneration"]);
+        var identity = AccountsPortiaExtensions.BalanceProjection.ForGeneration(configuration["Accounts:ProjectionGeneration"]);
         builder.AddAccountStorage(identity, configuration.GetValue<bool>("Accounts:ShareBalanceReads"), FitzBalanceVerificationLimit);
         _ = builder.Services.AddFitzAccountRepositories(route);
         return ExposeProjection<FitzAccountRepository>(builder);
@@ -41,7 +41,7 @@ public static class AccountsStorage
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        var identity = BalanceProjection(generation);
+        var identity = AccountsPortiaExtensions.BalanceProjection.ForGeneration(generation);
         builder.AddAccountStorage(identity, shareBalanceReads);
         _ = builder.AddPostgresAccountRepositories(connectionString);
         return ExposeProjection<PostgresAccountRepository>(builder);
@@ -57,10 +57,9 @@ public static class AccountsStorage
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        var identity = CheckpointIdentity.ForVersion(AccountsPortiaExtensions.ProjectorName,
-            EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea), CassieAccountRepository.SchemaVersion);
+        var identity = AccountsPortiaExtensions.BalanceProjection.BindTenant(tenant).ForVersion(CassieAccountRepository.SchemaVersion);
         builder.AddAccountStorage(identity, shareBalanceReads);
-        _ = builder.Services.AddCassieAccountRepositories(identity);
+        _ = builder.Services.AddCassieAccountRepositories(identity.Checkpoint);
         return ExposeProjection<CassieAccountRepository>(builder, includeDirectory: true)
             .AddCassie(connectionString, readOnly: readOnly);
     }
@@ -85,12 +84,9 @@ public static class AccountsStorage
         return builder.ExposeProjectionStore<TStore>([.. ports]);
     }
 
-    static CheckpointIdentity BalanceProjection(string? generation) =>
-        new(AccountsPortiaExtensions.ProjectorName, EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea), generation);
-
     static void AddAccountStorage(
         this PortiaBuilder builder,
-        CheckpointIdentity identity,
+        ProjectorIdentity identity,
         bool shareBalanceReads,
         int? verificationLimit = null
     )
@@ -98,7 +94,7 @@ public static class AccountsStorage
         var services = builder.Services;
 
         if (builder.HasPort<IAccountReadRepository>())
-            throw new InvalidOperationException($"{AccountsPortiaExtensions.ProjectorName} already has a registered read repository.");
+            throw new InvalidOperationException($"{AccountsPortiaExtensions.BalanceProjection.Name} already has a registered read repository.");
 
         _ = builder.AddAccountProjection(identity);
 
@@ -113,7 +109,7 @@ public static class AccountsStorage
             services.AddKeyedSingleton<SemaphoreSlim>(BalanceSnapshots, (_, _) => new SemaphoreSlim(slots, slots));
 
         services.AddScoped(provider => new AccountProjectionReader(provider.GetRequiredService<IDomainEventReader>(),
-            () => provider.GetRequiredService<IAccountProjectionView>(), provider.GetRequiredService<ProjectionFreshnessObserver>(), identity,
+            () => provider.GetRequiredService<IAccountProjectionView>(), provider.GetRequiredService<ProjectionFreshnessObserver>(), identity.Checkpoint,
             provider.GetKeyedService<LocalReadCache<AccountSnapshotKey, Result<AccountProjectionEntry?>>>(BalanceSnapshots),
             provider.GetKeyedService<SemaphoreSlim>(BalanceSnapshots)));
         services.AddScoped<IAccountReadRepository>(static provider => provider.GetRequiredService<AccountProjectionReader>());

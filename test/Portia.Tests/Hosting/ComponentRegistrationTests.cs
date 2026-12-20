@@ -80,7 +80,7 @@ public sealed class ComponentRegistrationTests
         // Arrange
         var services = new ServiceCollection();
         var builder = services.AddPortia()
-            .AddProjector<TestProjector, ITestProjectionRepository>(new CheckpointIdentity("projector", TestProjector.Source))
+            .AddProjector<TestProjector, ITestProjectionRepository>(new ProjectorIdentity("projector", TestProjector.Source))
             .AddReactor<TestReactor>("reactor", TestReactor.Source);
         var options = new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true };
 

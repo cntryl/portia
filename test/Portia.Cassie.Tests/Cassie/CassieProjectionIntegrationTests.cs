@@ -199,7 +199,7 @@ public sealed partial class CassieProjectionIntegrationTests(FitzBrokerFixture b
         services.AddScoped<IProjectionStore>(_ => throw new InvalidOperationException("Unexpected store resolution."));
         services.AddSingleton(failures);
         services.AddPortia().AddCassie(database.Source.ConnectionString, database.Checkpoints)
-            .AddProjector<AccountProjector, AccountRepository>(identity,
+            .AddProjector<AccountProjector, AccountRepository>(new ProjectorIdentity(identity),
                 configure: options =>
                 {
                     options.Processing = new ProjectionRunOptions { MaxBatchSize = batchSize };

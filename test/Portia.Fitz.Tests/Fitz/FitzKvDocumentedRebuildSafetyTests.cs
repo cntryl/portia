@@ -86,7 +86,7 @@ public sealed class FitzKvDocumentedRebuildSafetyProof(FitzBrokerFixture broker)
     }
 
     sealed class DocumentedBalanceRepository(IKvClient client, string route)
-        : FitzKvProjectionStore(client, route, "AccountProjector")
+        : FitzKvProjectionStore(client, route, new ProjectorIdentity("AccountProjector", EventStreamPattern.ForTenant()))
     {
         internal List<string> WriteRoutes { get; } = [];
 

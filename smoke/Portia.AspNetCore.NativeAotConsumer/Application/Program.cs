@@ -44,7 +44,7 @@ var smokeStore = new SmokeProjectionStore();
 void AddSmokeProjection(PortiaBuilder portia)
 {
     _ = portia.Services.AddScoped<ISmokeProjection>(_ => smokeStore);
-    _ = portia.AddProjector<SmokeProjector, ISmokeProjection>(new CheckpointIdentity("SmokeProjector", source));
+    _ = portia.AddProjector<SmokeProjector, ISmokeProjection>(new ProjectorIdentity("SmokeProjector", source));
 }
 
 var builder = WebApplication.CreateSlimBuilder(args);

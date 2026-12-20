@@ -10,5 +10,5 @@ static class TestPortiaBuilderExtensions
         Action<WorkloadOptions>? configure = null
     )
         where TProjector : class, IProjector =>
-        builder.AddProjector<TProjector, IAccountRepository>(new CheckpointIdentity(name, source), configure);
+        builder.AddProjector<TProjector, IAccountRepository>(new ProjectorIdentity(name, source), configure);
 }

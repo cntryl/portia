@@ -392,15 +392,48 @@ public sealed class RegistrationConflictTests
         // Arrange
         var services = new ServiceCollection();
         var identity = new CheckpointIdentity("repeated", EventStreamPattern.ForPattern("test", "repeated"));
-        var builder = services.AddPortia().AddProjector<RepeatedProjector, IProjectionStore>(identity);
+        var builder = services.AddPortia().AddProjector<RepeatedProjector, IProjectionStore>(new ProjectorIdentity(identity));
         _ = services.AddScoped<IProjectionStore, InMemoryProjectionStore>();
 
         // Act
-        var error = Record.Exception(() => builder.AddProjector<RepeatedProjector, IProjectionStore>(identity));
+        var error = Record.Exception(() => builder.AddProjector<RepeatedProjector, IProjectionStore>(new ProjectorIdentity(identity)));
 
         // Assert
         Assert.Null(error);
         _ = Assert.Single(services, item => item.ServiceType == typeof(WorkloadRegistration));
+    }
+
+    /// <summary>A typed registration selects the existing checkpoint with the same durable identity.</summary>
+    [Fact]
+    public async Task ShouldResumeExistingCheckpointGivenTypedProjectionRegistration()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var pattern = EventStreamPattern.ForPattern("test", "repeated");
+        var legacy = new CheckpointIdentity("repeated", pattern);
+        var store = new InMemoryProjectionStore();
+        var point = new ProjectionCheckpoint(new EventCursor("existing"));
+        await using (var batch = await store.BeginAsync(new ProjectionBatchContext(legacy,
+                         ProjectionCheckpoint.Start), ct))
+        {
+            await batch.CommitAsync(point, ct);
+        }
+        var services = new ServiceCollection();
+        _ = services.AddScoped<IProjectionStore>(_ => store);
+        var builder = services.AddPortia().AddProjector<RepeatedProjector, IProjectionStore>(
+            new ProjectorIdentity("repeated", pattern));
+        builder.ValidateProjectorComposition();
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var registration = scope.ServiceProvider.GetRequiredService<ProjectorRegistration>();
+
+        // Act
+        var loaded = await ((IWorkloadDescriptor)registration).LoadCheckpoint(scope.ServiceProvider,
+            new ProjectionRunOptions(), ct);
+
+        // Assert
+        Assert.Equal(legacy, ((IWorkloadDescriptor)registration).ProjectionIdentity);
+        Assert.Equal(point, loaded);
     }
 
     /// <summary>A projector cannot be redeclared with a different durable identity.</summary>
@@ -410,11 +443,11 @@ public sealed class RegistrationConflictTests
         // Arrange
         var pattern = EventStreamPattern.ForPattern("test", "repeated");
         var builder = new ServiceCollection().AddPortia()
-            .AddProjector<RepeatedProjector, IProjectionStore>(new CheckpointIdentity("repeated", pattern));
+            .AddProjector<RepeatedProjector, IProjectionStore>(new ProjectorIdentity("repeated", pattern));
 
         // Act
         var error = Record.Exception(() => builder.AddProjector<RepeatedProjector, IProjectionStore>(
-            new CheckpointIdentity("repeated", pattern, "candidate")));
+            new ProjectorIdentity("repeated", pattern, "candidate")));
 
         // Assert
         Assert.Contains("Conflicting workload registration",
@@ -432,7 +465,7 @@ public sealed class RegistrationConflictTests
         // Arrange
         var builder = Host.CreateApplicationBuilder();
         _ = builder.Services.AddPortia().AddProjector<RepeatedProjector, IProjectionStore>(
-            new CheckpointIdentity("balances", EventStreamPattern.ForPattern("test", "repeated")));
+            new ProjectorIdentity("balances", EventStreamPattern.ForPattern("test", "repeated")));
 
         for (var i = 0; i < count; i++)
             builder.Services.Add(ServiceDescriptor.Describe(typeof(IProjectionStore), typeof(InMemoryProjectionStore), lifetime));
@@ -458,7 +491,7 @@ public sealed class RegistrationConflictTests
         _ = builder.Services.AddScoped(_ => new RepeatedProjector(new InMemoryProjectionStore()));
         _ = builder.Services.AddScoped<IProjectionStore, InMemoryProjectionStore>();
         _ = builder.Services.AddPortia().AddProjector<RepeatedProjector, IProjectionStore>(
-            new CheckpointIdentity("repeated", EventStreamPattern.ForPattern("test", "repeated")));
+            new ProjectorIdentity("repeated", EventStreamPattern.ForPattern("test", "repeated")));
         using var host = builder.Build();
 
         // Act
@@ -478,7 +511,7 @@ public sealed class RegistrationConflictTests
         var builder = Host.CreateApplicationBuilder();
         _ = builder.Services.AddScoped<IStorelessProjection, StorelessProjectionStore>();
         _ = builder.Services.AddPortia().AddProjector<StorelessProjector, IStorelessProjection>(
-            new CheckpointIdentity("storeless", EventStreamPattern.ForPattern("test", "repeated")));
+            new ProjectorIdentity("storeless", EventStreamPattern.ForPattern("test", "repeated")));
         using var host = builder.Build();
 
         // Act
@@ -504,7 +537,7 @@ public sealed class RegistrationConflictTests
         {
             _ = builder.Services.AddScoped<IBalanceProjection>(_ => separate);
             _ = builder.Services.AddScoped<IOpeningBalance, OpeningBalance>();
-            _ = builder.AddProjector<BalanceProjector, IBalanceProjection>(identity);
+            _ = builder.AddProjector<BalanceProjector, IBalanceProjection>(new ProjectorIdentity(identity));
         }, TestContext.Current.CancellationToken));
 
         // Assert
@@ -539,7 +572,7 @@ public sealed class RegistrationConflictTests
                 resolutions++;
                 return store = new BalanceProjectionStore();
             });
-            _ = builder.AddProjector<BalanceProjector, IBalanceProjection>(identity);
+            _ = builder.AddProjector<BalanceProjector, IBalanceProjection>(new ProjectorIdentity(identity));
         }, ct);
 
         // Assert

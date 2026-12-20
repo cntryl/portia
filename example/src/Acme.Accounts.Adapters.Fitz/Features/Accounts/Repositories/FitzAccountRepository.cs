@@ -14,7 +14,7 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
 
     /// <summary>Creates the projection repository for one configured Fitz KV base route.</summary>
     public FitzAccountRepository(IKvClient client, string route)
-        : base(client, route, AccountsPortiaExtensions.ProjectorName)
+        : base(client, route, AccountsPortiaExtensions.BalanceProjection)
     {
         _source = new(this, static _ => SourceKey, Format, AccountsJsonContext.Default.DomainEventPosition,
             static (_, source) => source.Stream is not null, batchLimit: 1);

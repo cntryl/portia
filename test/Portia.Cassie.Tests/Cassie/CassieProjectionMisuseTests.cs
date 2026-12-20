@@ -23,7 +23,7 @@ public sealed partial class CassieProjectionMisuseTests
             new ProbeRepository(sp.GetRequiredService<CassieProjectionDatabase>(), "Probe"));
         _ = services.AddPortia().AddCassie(UnreachableServer)
             .RequireCassieSchema("Probe")
-            .AddProjector<TypedProbeProjector, CassieProjectionStore>(Identity)
+            .AddProjector<TypedProbeProjector, CassieProjectionStore>(new ProjectorIdentity(Identity))
             .AddWorkers().UseSingleProcessWorkloads();
         await using var provider = services.BuildServiceProvider();
 
@@ -48,7 +48,7 @@ public sealed partial class CassieProjectionMisuseTests
         _ = services.AddSingleton<IDomainEventReader>(new InMemoryEventStore());
         var identity = versioned ? DeclaredIdentity : Identity;
         var builder = services.AddPortia().AddCassie(UnreachableServer)
-            .AddProjector<TypedProbeProjector, CassieProjectionStore>(identity);
+            .AddProjector<TypedProbeProjector, CassieProjectionStore>(new ProjectorIdentity(identity));
         _ = services.AddScoped<CassieProjectionStore>(scope =>
         {
             var database = scope.GetRequiredService<CassieProjectionDatabase>();
@@ -86,7 +86,7 @@ public sealed partial class CassieProjectionMisuseTests
             return versioned ? new DeclaredRepository(database, identity) : new ProbeRepository(database, "Probe");
         });
         _ = services.AddPortia().AddCassie(UnreachableServer, readOnly: true)
-            .AddProjector<TypedProbeProjector, CassieProjectionStore>(identity)
+            .AddProjector<TypedProbeProjector, CassieProjectionStore>(new ProjectorIdentity(identity))
             .AddWorkers().UseSingleProcessWorkloads();
         await using var provider = services.BuildServiceProvider();
         var worker = provider.GetServices<IHostedService>().OfType<BackgroundService>().OfType<IHostedLifecycleService>().Single();
@@ -175,7 +175,7 @@ public sealed partial class CassieProjectionMisuseTests
         _ = services.AddPortia().AddCassie(UnreachableServer)
             .AddCassieSchema("Probe", static (_, _) => ValueTask.CompletedTask)
             .RequireCassieSchema("Probe")
-            .AddProjector<TypedProbeProjector, CassieProjectionStore>(Identity)
+            .AddProjector<TypedProbeProjector, CassieProjectionStore>(new ProjectorIdentity(Identity))
             .AddWorkers().UseSingleProcessWorkloads();
 
         // Act
@@ -205,7 +205,7 @@ public sealed partial class CassieProjectionMisuseTests
         _ = services.AddScoped<CassieProjectionStore>(scope =>
             new DeclaredRepository(scope.GetRequiredService<CassieProjectionDatabase>(), DeclaredIdentity));
         _ = services.AddPortia().AddCassie(UnreachableServer)
-            .AddProjector<TypedProbeProjector, CassieProjectionStore>(configured)
+            .AddProjector<TypedProbeProjector, CassieProjectionStore>(new ProjectorIdentity(configured))
             .AddWorkers().UseSingleProcessWorkloads();
         await using var provider = services.BuildServiceProvider();
         var worker = Assert.IsAssignableFrom<IHostedLifecycleService>(

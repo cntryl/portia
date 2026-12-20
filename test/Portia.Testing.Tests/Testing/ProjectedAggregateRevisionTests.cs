@@ -20,7 +20,7 @@ public sealed class ProjectedAggregateRevisionTests
         await using var app = new ApplicationFixture(portia =>
         {
             _ = portia.Services.AddScoped(_ => rows);
-            _ = portia.AddProjector<OrderLineRevisionProjector, ProjectedOrderLines>(new CheckpointIdentity("order-lines", OrderLineRevisionProjector.Source));
+            _ = portia.AddProjector<OrderLineRevisionProjector, ProjectedOrderLines>(new ProjectorIdentity("order-lines", OrderLineRevisionProjector.Source));
         });
         var executor = app.Services.GetRequiredService<IAggregateExecutor>();
         var context = new RequestDispatchContext(RequestActor.System);

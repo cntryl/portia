@@ -133,7 +133,7 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
         if (shape.Projectors > 0)
         {
             var identity = new CheckpointIdentity("scale-projector-0", pattern);
-            var store = new ProjectionProbe(client.Kv, shape.ProjectionRoute, identity.ComponentName);
+            var store = new ProjectionProbe(client.Kv, shape.ProjectionRoute, new ProjectorIdentity(identity));
 
             try
             {
@@ -161,5 +161,5 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
         return new ProjectionCheckpoint(await events.GetTailCursorAsync(EventStreamPattern.ForPattern(tenant, area), ct));
     }
 
-    sealed class ProjectionProbe(IKvClient kv, string route, string component) : FitzKvProjectionStore(kv, route, component);
+    sealed class ProjectionProbe(IKvClient kv, string route, ProjectorIdentity projector) : FitzKvProjectionStore(kv, route, projector);
 }
