@@ -171,6 +171,7 @@ Cntryl.Portia.Result<T>.WithoutValue() -> Cntryl.Portia.Result
 Cntryl.Portia.ProjectionRebuildStrategy
 Cntryl.Portia.ProjectionRebuildStrategy.InPlace = 1 -> Cntryl.Portia.ProjectionRebuildStrategy
 Cntryl.Portia.ProjectionRebuildStrategy.SideBySide = 0 -> Cntryl.Portia.ProjectionRebuildStrategy
-Cntryl.Portia.ProjectorIdentity.ForVersion(long version, Cntryl.Portia.ProjectionRebuildStrategy strategy = Cntryl.Portia.ProjectionRebuildStrategy.SideBySide) -> Cntryl.Portia.ProjectorIdentity!
+Cntryl.Portia.ProjectorIdentity.ForVersion(long version, Cntryl.Portia.ProjectionRebuildStrategy strategy = Cntryl.Portia.ProjectionRebuildStrategy.SideBySide, long? generation = null) -> Cntryl.Portia.ProjectorIdentity!
 Cntryl.Portia.ProjectorIdentity.ProjectorIdentity(Cntryl.Portia.CheckpointIdentity! checkpoint, Cntryl.Portia.ProjectionRebuildStrategy? rebuildStrategy) -> void
 Cntryl.Portia.ProjectorIdentity.RebuildStrategy.get -> Cntryl.Portia.ProjectionRebuildStrategy?
+Cntryl.Portia.ProjectorIdentity.ModelVersion.get -> long?

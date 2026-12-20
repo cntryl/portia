@@ -11,6 +11,7 @@ namespace Cntryl.Portia;
 public abstract partial class CassieProjectionStore
 {
     readonly long? _version;
+    readonly long? _modelVersion;
     readonly CheckpointIdentity? _boundProjection;
     readonly string[] _ownedTables = [];
     readonly string _binding = "";
@@ -48,6 +49,7 @@ public abstract partial class CassieProjectionStore
             throw new ArgumentException("Declare at least one table and list each table once.", nameof(tables));
 
         _version = schemaVersion;
+        _modelVersion = projector.ModelVersion;
         _boundProjection = identity;
         _binding = string.Join(',', _ownedTables);
         _prepareSchema = prepareSchema;
@@ -89,24 +91,25 @@ public abstract partial class CassieProjectionStore
     )
     {
         var identity = VersionedIdentity;
-        var expected = new Dictionary<string, (long Version, string Binding)>(StringComparer.Ordinal);
-        AddDependency(this);
+        var expected = new Dictionary<string, (long ModelVersion, string Binding)>(StringComparer.Ordinal);
+        var primary = AddDependency(this);
 
         if (dependsOn is not null)
         {
             foreach (var store in dependsOn)
-                AddDependency(store);
+                _ = AddDependency(store);
         }
 
         var keys = expected.Keys.ToArray();
         var parameters = string.Join(", ", Enumerable.Range(0, keys.Length).Select(static index => $"@key{index}"));
         await _database.InitializeVersionsAsync(ct).ConfigureAwait(false);
         await using var read = await OpenReadCoreAsync(ct).ConfigureAwait(false);
+        var pinned = await ResolveServingAsync().ConfigureAwait(false);
 
-        if (!await IsReadyAsync().ConfigureAwait(false))
+        if (pinned is null)
             return Unavailable();
 
-        read.VersionedIdentity = identity;
+        read.VersionedIdentity = CheckpointIdentity.ForVersion(identity.ComponentName, identity.Pattern, pinned[primary]);
         Result<T> result;
 
         try
@@ -127,35 +130,43 @@ public abstract partial class CassieProjectionStore
 
         async ValueTask<bool> IsReadyAsync()
         {
+            var current = await ResolveServingAsync().ConfigureAwait(false);
+            return current is not null && pinned.All(item => current[item.Key] == item.Value);
+        }
+
+        async ValueTask<Dictionary<string, long>?> ResolveServingAsync()
+        {
             await using var command = read.CreateCommand(
-                $"SELECT identity, requested, prepared, active, binding FROM {_database.VersionTable} WHERE identity IN ({parameters})");
+                $"SELECT identity, requested, prepared, active, binding, model_version FROM {_database.VersionTable} WHERE identity IN ({parameters})");
 
             for (var index = 0; index < keys.Length; index++)
                 _ = command.Parameters.Add(new CassieParameter { ParameterName = $"key{index}", Value = keys[index] });
 
             await using var rows = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-            var ready = 0;
+            var ready = new Dictionary<string, long>(StringComparer.Ordinal);
 
             while (await rows.ReadAsync(ct).ConfigureAwait(false))
             {
-                var (version, binding) = expected[rows.GetString(0)];
+                var key = rows.GetString(0);
+                var (modelVersion, binding) = expected[key];
+                var active = rows.GetInt64(3);
 
-                if (rows.GetInt64(1) != version || rows.GetInt64(2) != version || rows.GetInt64(3) != version ||
-                    rows.GetString(4) != binding)
+                if (active == 0 || rows.GetInt64(1) != active || rows.GetInt64(2) != active ||
+                    rows.GetString(4) != binding || rows.GetInt64(5) != modelVersion)
                 {
-                    return false;
+                    return null;
                 }
 
-                ready++;
+                ready.Add(key, active);
             }
 
-            return ready == keys.Length;
+            return ready.Count == keys.Length ? ready : null;
         }
 
-        void AddDependency(CassieProjectionStore store)
+        string AddDependency(CassieProjectionStore store)
         {
             if (store is null || !ReferenceEquals(store._database, _database) ||
-                store._boundProjection is not { } bound || store._version is not { } version)
+                store._boundProjection is not { } bound || store._modelVersion is not { } version)
             {
                 throw new ArgumentException("Dependencies must be bound versioned stores sharing this projection database.", nameof(dependsOn));
             }
@@ -166,6 +177,8 @@ public abstract partial class CassieProjectionStore
 
             if (!expected.TryAdd(key, requirement) && expected[key] != requirement)
                 throw new ArgumentException($"Conflicting version or binding for projection '{bound.ComponentName}'.", nameof(dependsOn));
+
+            return key;
         }
 
         Result<T> Unavailable() => Result<T>.Failure(RequestError.Unavailable(
@@ -173,6 +186,7 @@ public abstract partial class CassieProjectionStore
     }
 
     ProjectionRebuildStrategy IVersionedProjectionStore.RebuildStrategy => ProjectionRebuildStrategy.InPlace;
+    long? IVersionedProjectionStore.ModelVersion => _modelVersion;
 
     void IVersionedProjectionStore.ValidateVersion(long? version)
     {
@@ -198,6 +212,7 @@ public abstract partial class CassieProjectionStore
     {
         EnsureBoundIdentity(identity);
         _database.RequireWritable();
+        var modelVersion = _modelVersion.GetValueOrDefault();
 
         if (_version != version || reader is not IProjectionRebuildSource source)
         {
@@ -217,7 +232,7 @@ public abstract partial class CassieProjectionStore
                 await PrepareAsync().ConfigureAwait(false);
         }
 
-        _versionState = new VersionState(identity, key, row, source);
+        _versionState = new VersionState(identity, key, row, source, reader);
 
         async ValueTask PrepareAsync()
         {
@@ -246,7 +261,7 @@ public abstract partial class CassieProjectionStore
             var row = await ReadVersionAsync(connection, key, ct).ConfigureAwait(false);
 
             if (row is { } observed && (observed.Requested > version ||
-                    observed.Binding != _binding ||
+                    observed.Binding != _binding || observed.Requested == version && observed.ModelVersion != modelVersion ||
                     observed.Owner == owner.Id && observed.Requested != version))
             {
                 throw VersionChanged();
@@ -254,7 +269,8 @@ public abstract partial class CassieProjectionStore
 
             var target = row?.Requested == version
                 ? row.Target : await source.CaptureRebuildTargetAsync(identity.Pattern, ct).ConfigureAwait(false);
-
+            var targetSource = row?.Requested == version
+                ? row.TargetSource : await source.ReadRebuildTargetAsync(identity.Pattern, target, ct).ConfigureAwait(false);
 
             if (row is { } previous && source.Compare(identity.Pattern, target, previous.Target) < 0)
                 throw IncompleteHistory();
@@ -270,25 +286,25 @@ public abstract partial class CassieProjectionStore
                 owner.Fence = fence;
                 await using var claim = row is null
                     ? Command(connection, null,
-                        $"INSERT INTO {_database.VersionTable} (identity, requested, binding, active, prepared, target, owner, fence, write_count, reached) "
-                        + "VALUES (@identity, @version, @binding, 0, 0, @target, @owner, @fence, 0, FALSE) ON CONFLICT (identity) DO NOTHING",
-                        ("identity", key), ("version", version), ("binding", _binding),
-                        ("target", target.Value ?? ""), ("owner", owner.Id), ("fence", fence))
+                        $"INSERT INTO {_database.VersionTable} (identity, requested, model_version, binding, active, prepared, target, target_source, owner, fence, write_count, reached) "
+                        + "VALUES (@identity, @version, @model, @binding, 0, 0, @target, @target_source, @owner, @fence, 0, FALSE) ON CONFLICT (identity) DO NOTHING",
+                        ("identity", key), ("version", version), ("model", modelVersion), ("binding", _binding),
+                        ("target", target.Value ?? ""), ("target_source", (object?)EncodeSource(targetSource) ?? DBNull.Value), ("owner", owner.Id), ("fence", fence))
                     : row.Requested == version
                         ? Command(connection, null,
                             $"UPDATE {_database.VersionTable} SET owner = @owner, fence = @fence "
                             + "WHERE identity = @identity AND fence = @expected",
                             ("owner", owner.Id), ("fence", fence), ("identity", key), ("expected", row.Fence))
                         : Command(connection, null,
-                            $"UPDATE {_database.VersionTable} SET requested = @version, target = @target, "
+                            $"UPDATE {_database.VersionTable} SET requested = @version, model_version = @model, target = @target, target_source = @target_source, "
                             + "owner = @owner, fence = @fence, reached = FALSE WHERE identity = @identity AND fence = @expected",
-                            ("version", version), ("target", target.Value ?? ""),
-                            ("owner", owner.Id), ("fence", fence), ("identity", key), ("expected", row.Fence));
+                            ("version", version), ("model", modelVersion), ("target", target.Value ?? ""),
+                            ("target_source", (object?)EncodeSource(targetSource) ?? DBNull.Value), ("owner", owner.Id), ("fence", fence), ("identity", key), ("expected", row.Fence));
 
                 if (await claim.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1)
                     throw VersionChanged();
 
-                row = new VersionRow(version, _binding, row?.Active ?? 0, row?.Prepared ?? 0, target, owner.Id, fence);
+                row = new VersionRow(version, modelVersion, _binding, row?.Active ?? 0, row?.Prepared ?? 0, target, targetSource, owner.Id, fence);
             }
 
             owner.Fence = row.Fence;
@@ -300,7 +316,7 @@ public abstract partial class CassieProjectionStore
     async ValueTask<VersionRow?> ReadVersionAsync(CassieConnection connection, string key, CancellationToken ct)
     {
         await using var select = Command(connection, null,
-            $"SELECT requested, binding, active, prepared, target, owner, fence FROM {_database.VersionTable} WHERE identity = @identity",
+            $"SELECT requested, binding, active, prepared, target, owner, fence, model_version, target_source FROM {_database.VersionTable} WHERE identity = @identity",
             ("identity", key));
         await using var row = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
 
@@ -308,8 +324,8 @@ public abstract partial class CassieProjectionStore
             return null;
 
         var target = row.GetString(4);
-        return new VersionRow(row.GetInt64(0), row.GetString(1), row.GetInt64(2), row.GetInt64(3),
-            target.Length == 0 ? EventCursor.Start : new EventCursor(target), row.GetString(5), row.GetInt64(6));
+        return new VersionRow(row.GetInt64(0), row.GetInt64(7), row.GetString(1), row.GetInt64(2), row.GetInt64(3),
+            target.Length == 0 ? EventCursor.Start : new EventCursor(target), DecodeSource(row, 8), row.GetString(5), row.GetInt64(6));
     }
 
     async ValueTask VerifyRetainedHistoryAsync(
@@ -340,7 +356,16 @@ public abstract partial class CassieProjectionStore
                            .WithCancellation(ct).ConfigureAwait(false))
         {
             if (source.Compare(identity.Pattern, record.NextCursor, row.Target) == 0)
+            {
+                if (DomainEventPosition.FromRecord(record) != row.TargetSource ||
+                    prior is { Cursor.Length: > 0 } &&
+                    (prior.Value.Source is not { } evidence || !await evidence.MatchesAsync(reader, ct).ConfigureAwait(false)))
+                {
+                    throw IncompleteHistory();
+                }
+
                 return;
+            }
         }
 
         throw IncompleteHistory();
@@ -485,6 +510,19 @@ public abstract partial class CassieProjectionStore
         }
 
         await using var connection = await _database.DataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        var current = await ReadVersionAsync(connection, state.Key, ct).ConfigureAwait(false);
+        var activated = state.Row with { Active = state.Row.Requested, Prepared = state.Row.Requested };
+
+        // A previous publication may have committed before its acknowledgment was lost.
+        if (current == activated)
+        {
+            _versionState = state with { Row = activated };
+            return;
+        }
+
+        if (current != state.Row with { Prepared = state.Row.Requested })
+            throw VersionChanged();
+
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
         var committed = await ReadCheckpointAsync(connection, transaction, GetProjectionKey(state.Identity), ct)
             .ConfigureAwait(false);
@@ -492,17 +530,26 @@ public abstract partial class CassieProjectionStore
         if ((committed?.Cursor ?? "") != (checkpoint.Cursor.Value ?? ""))
             throw VersionChanged();
 
+        if (await state.Source.ReadRebuildTargetAsync(state.Identity.Pattern, state.Row.Target, ct)
+                .ConfigureAwait(false) != state.Row.TargetSource ||
+            committed is { Cursor.Length: > 0 } &&
+            (committed.Value.Source is not { } lastSource || !await lastSource.MatchesAsync(state.Reader, ct).ConfigureAwait(false)))
+        {
+            throw IncompleteHistory();
+        }
+
         await using var select = Command(connection, transaction,
             $"UPDATE {_database.VersionTable} SET active = @requested "
             + "WHERE identity = @identity AND requested = @requested AND prepared = @requested "
-            + "AND fence = @fence AND (reached = TRUE OR target = '')",
-            ("requested", state.Row.Requested),
+            + "AND active = @predecessor AND fence = @fence AND (reached = TRUE OR target = '')",
+            ("requested", state.Row.Requested), ("predecessor", state.Row.Active),
             ("identity", state.Key), ("fence", state.Row.Fence));
 
         if (await select.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1)
             throw VersionChanged();
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
+        _versionState = state with { Row = activated };
     }
 
     async ValueTask FenceVersionWriteAsync(
@@ -529,7 +576,22 @@ public abstract partial class CassieProjectionStore
         new($"Projection '{_componentName}' no longer owns the requested generation or its schema binding has changed.");
 
     sealed record VersionRow(
-        long Requested, string Binding, long Active, long Prepared, EventCursor Target, string Owner, long Fence);
+        long Requested,
+        long ModelVersion,
+        string Binding,
+        long Active,
+        long Prepared,
+        EventCursor Target,
+        DomainEventPosition? TargetSource,
+        string Owner,
+        long Fence
+    );
 
-    sealed record VersionState(CheckpointIdentity Identity, string Key, VersionRow Row, IProjectionRebuildSource Source);
+    sealed record VersionState(
+        CheckpointIdentity Identity,
+        string Key,
+        VersionRow Row,
+        IProjectionRebuildSource Source,
+        IDomainEventReader Reader
+    );
 }

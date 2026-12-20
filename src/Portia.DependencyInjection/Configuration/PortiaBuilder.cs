@@ -412,7 +412,8 @@ public sealed partial class PortiaBuilder
         {
             Subscriptions = ProjectorDispatch<TProjector>.Subscriptions,
             SourceEventTypes = ProjectorDispatch<TProjector>.EventTypes,
-            RebuildStrategy = identity.RebuildStrategy
+            RebuildStrategy = identity.RebuildStrategy,
+            ModelVersion = identity.ModelVersion
         };
         var registered = _catalog.Workloads.ContainsKey(typeof(TProjector));
         _ = AddWorkload(new WorkloadRegistration(descriptor, identity.Name,

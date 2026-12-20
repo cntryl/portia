@@ -14,7 +14,8 @@ public sealed class CassieProjectionReadSession : IAsyncDisposable
     readonly CassieProjectionStore _repository;
     CassieProjectionActivityGate.ReadLease? _lease;
 
-    internal CheckpointIdentity? VersionedIdentity { get; set; }
+    /// <summary>Gets the serving generation pinned for this versioned read.</summary>
+    public CheckpointIdentity? VersionedIdentity { get; internal set; }
 
     internal CassieProjectionReadSession(
         CassieConnection connection,

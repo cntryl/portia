@@ -109,8 +109,8 @@ public sealed class CassieProjectionDatabase : IDisposable
             if (!ReadOnly)
             {
                 var versionSql = $"CREATE TABLE IF NOT EXISTS {VersionTable} "
-                                 + "(identity TEXT PRIMARY KEY, requested BIGINT NOT NULL, binding TEXT NOT NULL, "
-                                 + "active BIGINT NOT NULL, prepared BIGINT NOT NULL, target TEXT NOT NULL, "
+                                 + "(identity TEXT PRIMARY KEY, requested BIGINT NOT NULL, model_version BIGINT NOT NULL, binding TEXT NOT NULL, "
+                                 + "active BIGINT NOT NULL, prepared BIGINT NOT NULL, target TEXT NOT NULL, target_source TEXT, "
                                  + "owner TEXT NOT NULL, fence BIGINT NOT NULL, write_count BIGINT NOT NULL, reached BOOLEAN NOT NULL)";
                 await CassieManagedSchemaPreparation.PrepareMetadataAsync(this, VersionTable, versionSql, ct).ConfigureAwait(false);
                 var ownershipSql = $"CREATE TABLE IF NOT EXISTS {OwnedTables} "
@@ -120,7 +120,7 @@ public sealed class CassieProjectionDatabase : IDisposable
 
             await using var connection = await DataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
             await using var command = connection.CreateCommand();
-            command.CommandText = $"SELECT prepared FROM {VersionTable} WHERE 1 = 0";
+            command.CommandText = $"SELECT prepared, model_version, target_source FROM {VersionTable} WHERE 1 = 0";
 
             try
             {

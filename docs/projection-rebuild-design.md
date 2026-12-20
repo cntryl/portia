@@ -1,7 +1,7 @@
 # Rebuild a Cassie read model when its shape changes
 
 A projector can rebuild its Cassie tables from committed Fitz events when you increase
-its version. It takes the read model offline, recreates its tables with the current
+its generation. It takes the read model offline, recreates its tables with the declared
 schema, and resumes reads after replay reaches a recorded source position. The event
 store remains the source of truth throughout the rebuild.
 
@@ -35,7 +35,8 @@ public sealed class AccountBalances(CassieProjectionDatabase database, Projector
 }
 ```
 
-Shared setup creates the automatic generation once and gives it to the adapter, worker, and readers.
+Shared setup declares the model version and generation for the adapter and worker. A reader uses its
+model version to resolve the currently compatible serving generation.
 
 ```csharp
 var source = EventStreamPattern.ForPattern(tenant.Value, "ledger");
@@ -58,12 +59,19 @@ with other tenants cannot use this table-level rebuild. For simultaneous serving
 register a parallel projector with its own name, tables, and checkpoint. It can use the
 same database or a separate one. [Choose a Cassie database per read model](cassie-projections.md#choose-a-database-per-read-model)
 
-Use `GetBatchProjectionKey(batch)` in model writes and `GetProjectionKey(VersionedIdentity)`
-in query predicates. Run model queries through `ReadVersionedAsync` and return its
+Use `GetBatchProjectionKey(batch)` in model writes and `GetProjectionKey(read.VersionedIdentity!)`
+in raw query predicates inside the versioned read callback. Typed row and page reads use the pinned
+identity automatically. Run model queries through `ReadVersionedAsync` and return its
 result to the caller. Materialize the query result
 inside that callback. Portia checks readiness before the query and again before returning
 its value. A read that overlaps a rebuild returns retryable `RequestError.Unavailable`,
 even if Cassie resolves the query against the replacement table during the overlap.
+
+To roll back, declare the earlier shape with a generation greater than the last requested
+generation. For example, `ForVersion(1, ProjectionRebuildStrategy.InPlace, generation: 3)`
+replays shape 1 after generation 2. A generation is tied to its first declared shape.
+Portia verifies the replay target and previous checkpoint against the retained source before
+resetting the model, and verifies the committed replay evidence before publication.
 
 ## What commits and what callers see
 

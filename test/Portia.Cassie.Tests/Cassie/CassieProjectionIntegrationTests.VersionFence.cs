@@ -53,8 +53,8 @@ public sealed partial class CassieProjectionIntegrationTests
         await using var cleanup = new TypedTableCleanup(connection, legacy);
         await using var command = connection.CreateCommand();
         command.CommandText = $"INSERT INTO {database.Persistence.VersionTable} "
-            + "(identity, requested, binding, active, prepared, target, owner, fence, write_count, reached) "
-            + "VALUES ('retained', 2, 'accounts', 2, 2, '', 'owner', 7, 9, TRUE)";
+            + "(identity, requested, model_version, binding, active, prepared, target, owner, fence, write_count, reached) "
+            + "VALUES ('retained', 2, 2, 'accounts', 2, 2, '', 'owner', 7, 9, TRUE)";
         _ = await command.ExecuteNonQueryAsync(ct);
         command.CommandText = $"ALTER TABLE {database.Persistence.VersionTable} RENAME TO {legacy}";
         _ = await command.ExecuteNonQueryAsync(ct);
@@ -136,6 +136,84 @@ public sealed partial class CassieProjectionIntegrationTests
         Assert.Equal(unrelatedCheckpoint, await unrelatedStore.LoadCheckpointAsync(unrelated, ct));
         Assert.Equal(new AccountReadModel(account.ToString(), 1_125),
             await unrelatedStore.GetAsync(unrelated, account.ToString(), ct));
+
+        Projector Bind(VersionedAccountRepository store) =>
+            ProjectorDispatch<VersionedAccountProjector>.Create(new VersionedAccountProjector(store), store, store.BoundIdentity);
+    }
+
+    /// <summary>Rollback builds the earlier schema in a newer generation and keeps stale owners fenced.</summary>
+    [Fact]
+    public async Task ShouldServeCompatibleReadersGivenEarlierModelInFreshGeneration()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+        await using var client = await broker.CreateClientAsync();
+        var events = new FitzEventStore(client.Stream, TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueChanged>(1, "test.value.changed")));
+        var stream = new EventStreamAddress("versioned-rollback-" + Uuid.CreateVersion4(), "accounts", "one");
+        var pattern = EventStreamPattern.ForPattern(stream.Realm, stream.Area);
+        var declaration = new ProjectorIdentity("VersionedAccounts", pattern);
+        var account = Uuid.CreateVersion4();
+        await events.AppendAsync(stream, 0,
+            [DomainEventSeed.Attach(new ValueChanged(500), account, 1)], ct);
+        var runner = new ProjectorRunner(events);
+        await using var initial = new VersionedAccountRepository(database,
+            CheckpointIdentity.ForVersion("VersionedAccounts", pattern, 1));
+        await using var updated = new VersionedAccountRepository(database,
+            CheckpointIdentity.ForVersion("VersionedAccounts", pattern, 2));
+        await using var rollback = new VersionedAccountRepository(database,
+            declaration.ForVersion(1, ProjectionRebuildStrategy.InPlace, generation: 3));
+        _ = await runner.RunAsync(Bind(initial), ProjectionCheckpoint.Start, ct: ct);
+        _ = await runner.RunAsync(Bind(updated), ProjectionCheckpoint.Start, ct: ct);
+        await events.AppendAsync(stream, 1,
+            [DomainEventSeed.Attach(new ValueChanged(950), account, 2)], ct);
+
+        // Act
+        var rebuilt = await runner.RunAsync(Bind(rollback), ProjectionCheckpoint.Start, ct: ct);
+        var pinned = await initial.ReadAsync(ct);
+        var incompatible = await updated.ReadAsync(ct);
+        var stale = await Record.ExceptionAsync(() =>
+            runner.RunAsync(Bind(updated), ProjectionCheckpoint.Start, ct: ct).AsTask());
+
+        // Assert
+        Assert.Equal(await events.GetTailCursorAsync(pattern, ct), rebuilt.Cursor);
+        Assert.Equal("version:3", rollback.BoundIdentity.RebuildId);
+        Assert.Equal(950L, pinned.Value);
+        Assert.Equal(RequestErrorKind.Unavailable, incompatible.Error?.Kind);
+        Assert.IsType<ProjectionConcurrencyException>(stale);
+
+        Projector Bind(VersionedAccountRepository store) =>
+            ProjectorDispatch<VersionedAccountProjector>.Create(new VersionedAccountProjector(store), store, store.BoundIdentity);
+    }
+
+    /// <summary>A projection must confirm the previous source before replacing its tables.</summary>
+    [Fact]
+    public async Task ShouldRefuseRebuildGivenDifferentEventAtPriorCheckpointOffset()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+        var original = new InMemoryEventStore();
+        var restored = new InMemoryEventStore();
+        var stream = new EventStreamAddress("versioned-restored", "accounts", "one");
+        var pattern = EventStreamPattern.ForPattern(stream.Realm, stream.Area);
+        var account = Uuid.CreateVersion4();
+        await original.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueChanged(500), account, 1)], ct);
+        await restored.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueChanged(975), account, 1)], ct);
+        await using var initial = new VersionedAccountRepository(database,
+            CheckpointIdentity.ForVersion("VersionedAccounts", pattern, 1));
+        await using var replacement = new VersionedAccountRepository(database,
+            CheckpointIdentity.ForVersion("VersionedAccounts", pattern, 2));
+        _ = await new ProjectorRunner(original).RunAsync(Bind(initial), ProjectionCheckpoint.Start, ct: ct);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() =>
+            new ProjectorRunner(new RestoredSource(original, restored)).RunAsync(Bind(replacement), ProjectionCheckpoint.Start, ct: ct).AsTask());
+
+        // Assert
+        Assert.Contains("source history", Assert.IsType<InvalidOperationException>(failure).Message, StringComparison.Ordinal);
+        Assert.Equal(500L, await ReadLegacyBalanceAsync(database, ct));
 
         Projector Bind(VersionedAccountRepository store) =>
             ProjectorDispatch<VersionedAccountProjector>.Create(new VersionedAccountProjector(store), store, store.BoundIdentity);
@@ -482,6 +560,47 @@ public sealed partial class CassieProjectionIntegrationTests
         return (long)(await command.ExecuteScalarAsync(ct))!;
     }
 
+    sealed class RestoredSource(InMemoryEventStore original, InMemoryEventStore restored)
+        : IDomainEventReader, IProjectionRebuildSource
+    {
+        public IAsyncEnumerable<DomainEventRecord> ReadAsync(EventStreamAddress stream, ulong fromOffset, CancellationToken ct) =>
+            restored.ReadAsync(stream, fromOffset, ct);
+
+        public async IAsyncEnumerable<DomainEventRecord> ReadAsync(
+            EventStreamPattern pattern,
+            EventCursor cursor,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct
+        )
+        {
+            await foreach (var record in original.ReadAsync(pattern, cursor, ct))
+            {
+                var replacement = await restored.ReadRecordAsync(record.Stream, record.ResourceOffset, ct)
+                                  ?? throw new InvalidOperationException("The restored source has a gap.");
+                yield return replacement with { NextCursor = record.NextCursor };
+            }
+        }
+
+        public int Compare(EventStreamPattern pattern, EventCursor left, EventCursor right) =>
+            original.Compare(pattern, left, right);
+
+        public ValueTask<EventCursor> CaptureRebuildTargetAsync(EventStreamPattern pattern, CancellationToken ct) =>
+            original.GetTailCursorAsync(pattern, ct);
+
+        public async ValueTask<DomainEventPosition?> ReadRebuildTargetAsync(
+            EventStreamPattern pattern,
+            EventCursor target,
+            CancellationToken ct
+        )
+        {
+            if (await ((IProjectionRebuildSource)original).ReadRebuildTargetAsync(pattern, target, ct) is not { } anchor)
+                return null;
+
+            var record = await restored.ReadRecordAsync(anchor.Stream, anchor.Offset, ct)
+                         ?? throw new InvalidOperationException("The restored source has a gap.");
+            return DomainEventPosition.FromRecord(record);
+        }
+    }
+
     internal sealed class VersionedAccountProjector(VersionedAccountRepository store, Action? onWrite = null)
         : IProjectorHandler<ValueChanged>
     {
@@ -495,17 +614,26 @@ public sealed partial class CassieProjectionIntegrationTests
 
     internal sealed class VersionedAccountRepository(
         Database database,
-        CheckpointIdentity identity,
+        ProjectorIdentity projector,
         Func<CancellationToken, ValueTask>? beforeSchema = null,
         bool loseBatchReply = false
     )
-        : CassieProjectionStore(database.Persistence, new ProjectorIdentity(identity, ProjectionRebuildStrategy.InPlace),
-            [database.VersionedAccounts],
-            (schema, ct) => PrepareAsync(database, identity.Version!.Value, schema, beforeSchema, ct)), IProjectionStore
+        : CassieProjectionStore(database.Persistence, projector, [database.VersionedAccounts],
+            (schema, ct) => PrepareAsync(database, projector.ModelVersion!.Value, schema, beforeSchema, ct)), IProjectionStore
     {
+        public VersionedAccountRepository(
+            Database database,
+            CheckpointIdentity identity,
+            Func<CancellationToken, ValueTask>? beforeSchema = null,
+            bool loseBatchReply = false
+        )
+            : this(database, new ProjectorIdentity(identity, ProjectionRebuildStrategy.InPlace), beforeSchema, loseBatchReply)
+        {
+        }
+
         internal CheckpointIdentity BoundIdentity => VersionedIdentity;
         string Table => database.VersionedAccounts;
-        string BalanceColumn => VersionedIdentity.Version == 1 ? "legacy_balance" : "balance";
+        string BalanceColumn => ((IVersionedProjectionStore)this).ModelVersion == 1 ? "legacy_balance" : "balance";
 
         async ValueTask<IProjectionBatch> IProjectionStore.BeginAsync(ProjectionBatchContext context, CancellationToken ct)
         {
@@ -536,7 +664,7 @@ public sealed partial class CassieProjectionIntegrationTests
             _ = command.Parameters.Add(new Cntryl.Cassie.Commands.CassieParameter
             {
                 ParameterName = "identity",
-                Value = GetProjectionKey(VersionedIdentity)
+                Value = GetProjectionKey(read.VersionedIdentity!)
             });
             return (long?)await command.ExecuteScalarAsync(token) ?? 0;
         }, ct);

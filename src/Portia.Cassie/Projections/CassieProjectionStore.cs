@@ -215,7 +215,7 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
                     ("identity", key));
                 var inserted = await create.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 checkpoint = inserted == 1
-                    ? ("", 0L)
+                    ? ("", 0L, null)
                     : await ReadCheckpointAsync(connection, transaction, key, ct).ConfigureAwait(false)
                       ?? throw new ProjectionConcurrencyException("Cassie could not initialize the projection checkpoint; reload progress.");
             }
@@ -249,7 +249,7 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
         }
     }
 
-    async ValueTask<(string Cursor, long Revision)?> ReadCheckpointAsync(
+    async ValueTask<(string Cursor, long Revision, DomainEventPosition? Source)?> ReadCheckpointAsync(
         CassieConnection connection,
         CassieTransaction? transaction,
         string key,
@@ -257,9 +257,9 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
     )
     {
         await using var read = Command(connection, transaction,
-            $"SELECT cursor, revision FROM {_database.CheckpointTable} WHERE identity = @identity", ("identity", key));
+            $"SELECT cursor, revision, source_event FROM {_database.CheckpointTable} WHERE identity = @identity", ("identity", key));
         await using var values = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        return await values.ReadAsync(ct).ConfigureAwait(false) ? (values.GetString(0), values.GetInt64(1)) : null;
+        return await values.ReadAsync(ct).ConfigureAwait(false) ? (values.GetString(0), values.GetInt64(1), DecodeSource(values, 2)) : null;
     }
 
     /// <summary>Discards a leaked batch when its repository scope ends.</summary>
