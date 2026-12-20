@@ -26,10 +26,11 @@ public static partial class PortiaHttpBinding
     /// <param name="context">The current HTTP request.</param>
     /// <returns>Execution state carrying the caller's principal and the endpoint's ingress facts.</returns>
     public static RequestDispatchContext CreateDispatchContext(HttpContext context)
-        => new(context.User, new HttpInvocation(context.Request.Method,
-            context.Request.PathBase.Add(context.Request.Path).Value ?? "/",
-            (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText,
-            context.TraceIdentifier), timeProvider: context.RequestServices.GetService<TimeProvider>());
+        => new RequestDispatchContext(context.User, new HttpInvocation(context.Request.Method,
+                context.Request.PathBase.Add(context.Request.Path).Value ?? "/",
+                (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText,
+                context.TraceIdentifier), timeProvider: context.RequestServices.GetService<TimeProvider>())
+            .WithValidatedTransportCredential(ReadAuthenticatedBearerCredential(context));
 
     /// <summary>Gets the application's frozen Portia JSON options.</summary>
     /// <param name="context">The current HTTP request.</param>

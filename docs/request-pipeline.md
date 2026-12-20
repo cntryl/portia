@@ -295,6 +295,8 @@ the parent. Without a separately supplied token, Portia uses the credential kept
 validated ingress and carries the parent's correlation and cause. An in-process child keeps
 that credential within its execution context. Actor claims and durable request metadata never
 contain this credential. The receiving worker checks it again before dispatching the child.
+For HTTP dispatch, the authentication result must retain its access token for the same request
+principal, and that token must match the request's Bearer header.
 
 ## One permission authorizer for many request types
 
