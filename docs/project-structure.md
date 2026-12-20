@@ -256,6 +256,9 @@ and registration checks. The layout package enables the convention by default.
 </ItemGroup>
 ```
 
+See the [audit of analyzer intent](analyzer-intent-audit.md) for the planned
+severity and scope decisions and the limits of source-pattern warnings.
+
 The package exports the project directory, project name, root namespace, and `IsTestProject` to
 Roslyn. It recognizes `.Common`, `.Core`, `.Host`, `.Shared`, and the entry-point suffixes
 `.Host.Api`, `.Host.Worker`, and `.Host.Mcp` (also `.Api`, `.Worker`, and `.Mcp`);
