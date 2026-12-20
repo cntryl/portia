@@ -191,13 +191,6 @@ Cntryl.Portia.IRequestPermissionScopeResolver<TRequest>.ResolveScopeAsync(Cntryl
 Cntryl.Portia.RequestActorView.RequireIssuedIdentity(string! denialMessage) -> Cntryl.Portia.Result<Cntryl.Portia.ActorAttribution!>
 Cntryl.Portia.RequestError.ToValueTask<T>() -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<T>>
 Cntryl.Portia.Result<T>.WithoutValue() -> Cntryl.Portia.Result
-Cntryl.Portia.ProjectionRebuildStrategy
-Cntryl.Portia.ProjectionRebuildStrategy.InPlace = 1 -> Cntryl.Portia.ProjectionRebuildStrategy
-Cntryl.Portia.ProjectionRebuildStrategy.SideBySide = 0 -> Cntryl.Portia.ProjectionRebuildStrategy
-Cntryl.Portia.ProjectorIdentity.ForVersion(long version, Cntryl.Portia.ProjectionRebuildStrategy strategy = Cntryl.Portia.ProjectionRebuildStrategy.SideBySide, long? generation = null) -> Cntryl.Portia.ProjectorIdentity!
-Cntryl.Portia.ProjectorIdentity.ProjectorIdentity(Cntryl.Portia.CheckpointIdentity! checkpoint, Cntryl.Portia.ProjectionRebuildStrategy? rebuildStrategy) -> void
-Cntryl.Portia.ProjectorIdentity.RebuildStrategy.get -> Cntryl.Portia.ProjectionRebuildStrategy?
-Cntryl.Portia.ProjectorIdentity.ModelVersion.get -> long?
 Cntryl.Portia.CheckpointIdentity.Version.get -> long?
 Cntryl.Portia.IProjectionRebuildSource
 Cntryl.Portia.IProjectionRebuildSource.CaptureRebuildTargetAsync(Cntryl.Portia.EventStreamPattern! pattern, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.EventCursor>
@@ -213,3 +206,10 @@ Cntryl.Portia.ProjectionVersionOwner.Fence.get -> long?
 Cntryl.Portia.ProjectionVersionOwner.Fence.set -> void
 Cntryl.Portia.ProjectionVersionOwner.Id.get -> string!
 Cntryl.Portia.ProjectionVersionOwner.ProjectionVersionOwner() -> void
+Cntryl.Portia.ProjectionRebuildStrategy
+Cntryl.Portia.ProjectionRebuildStrategy.InPlace = 1 -> Cntryl.Portia.ProjectionRebuildStrategy
+Cntryl.Portia.ProjectionRebuildStrategy.SideBySide = 0 -> Cntryl.Portia.ProjectionRebuildStrategy
+Cntryl.Portia.ProjectorIdentity.ForVersion(long version, Cntryl.Portia.ProjectionRebuildStrategy strategy = Cntryl.Portia.ProjectionRebuildStrategy.SideBySide, long? generation = null) -> Cntryl.Portia.ProjectorIdentity!
+Cntryl.Portia.ProjectorIdentity.ProjectorIdentity(Cntryl.Portia.CheckpointIdentity! checkpoint, Cntryl.Portia.ProjectionRebuildStrategy? rebuildStrategy) -> void
+Cntryl.Portia.ProjectorIdentity.RebuildStrategy.get -> Cntryl.Portia.ProjectionRebuildStrategy?
+Cntryl.Portia.ProjectorIdentity.ModelVersion.get -> long?
