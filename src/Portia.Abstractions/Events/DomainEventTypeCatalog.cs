@@ -62,6 +62,15 @@ public sealed class DomainEventTypeCatalog
     public bool TryResolve(string name, int version, out Type? type) =>
         _types.TryGetValue((name, version), out type);
 
+    internal IEnumerable<(string Name, int Version)> DescribeExcludedEvents(IReadOnlyList<Type> eventTypes)
+    {
+        foreach (var (type, identity) in _discriminators)
+        {
+            if (!eventTypes.Any(handled => handled.IsAssignableFrom(type)))
+                yield return identity;
+        }
+    }
+
     internal int LatestRegisteredVersion(string name)
     {
         var latest = 0;

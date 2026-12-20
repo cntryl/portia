@@ -586,7 +586,8 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         var ct = TestContext.Current.CancellationToken;
         await using var client = await _broker.CreateClientAsync();
         const string eventName = "test.value.changed";
-        var serializer = TestJson.DomainSerializer(new DomainEventTypeCatalog().Register<ValueChanged>(1, eventName));
+        var serializer = TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueChanged>(1, eventName).Register<WidgetNamed>(1, "test.widget.named"));
         var store = new FitzEventStore(client.Stream, serializer);
         var aggregateId = Uuid.CreateVersion4();
         var stream = new EventStreamAddress("portia-integration", $"event-filter-{aggregateId}", aggregateId.ToString());
@@ -608,14 +609,11 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         var nextEvent = new ValueChanged(3);
         nextEvent.AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), aggregateId, 3, DateTimeOffset.UtcNow));
         await nextStore.AppendAsync(stream, 2, [nextEvent], ct);
+        var matching = new WidgetNamed("Widget");
+        matching.AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), aggregateId, 4, DateTimeOffset.UtcNow));
+        await store.AppendAsync(stream, 3, [matching], ct);
         var pattern = EventStreamPattern.ForPattern(stream.Realm, stream.Area);
-        var options = new StreamReadOptions
-        {
-            Filter = new StreamFilterSet
-            {
-                Clauses = [new StreamFilterClause { Kind = StreamFilterClauseKind.NotEquals, Value = "1:test.value.changed" }]
-            }
-        };
+        var options = new StreamReadOptions { Filter = store.CreateProcessorFilter([typeof(WidgetNamed)]) };
 
         // Act
         var page = await client.Stream.ReadAsync(pattern.ToString(), 0, StreamReadMode.Replay, options, ct).FirstAsync(ct);
@@ -637,6 +635,11 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
             {
                 Assert.Equal(StreamReadItemKind.Event, item.Kind);
                 Assert.Equal(nextEvent.Metadata, nextSerializer.Deserialize(Assert.IsType<StreamRecord>(item.Record).Body).Metadata);
+            },
+            item =>
+            {
+                Assert.Equal(StreamReadItemKind.Event, item.Kind);
+                Assert.Equal(matching.Metadata, serializer.Deserialize(Assert.IsType<StreamRecord>(item.Record).Body).Metadata);
             });
     }
 

@@ -99,6 +99,9 @@ public sealed class JsonDomainEventSerializer : IDomainEventSerializer
             : new DomainEventSchemaResolver(catalog, upcastersByKey);
     }
 
+    internal IEnumerable<(string Name, int Version)> DescribeExcludedEvents(IReadOnlyList<Type> eventTypes) =>
+        _catalog.DescribeExcludedEvents(eventTypes);
+
     /// <inheritdoc />
     public ReadOnlyMemory<byte> Serialize(DomainEvent ev) => Serialize(ev, out _);
 

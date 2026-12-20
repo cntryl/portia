@@ -73,6 +73,26 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         _wakeups = new FitzEventWakeups(streams, _clock);
     }
 
+    internal StreamFilterSet? CreateProcessorFilter(IReadOnlyList<Type> eventTypes)
+    {
+        if (_serializer is not JsonDomainEventSerializer serializer || eventTypes.Count == 0)
+            return null;
+
+        // Exclude only exact schema versions with a known incompatible CLR type. Untagged records
+        // and versions absent from this catalog still take the ordinary deserialization path.
+        var clauses = serializer.DescribeExcludedEvents(eventTypes)
+            .Select(discriminator => new StreamFilterClause
+            {
+                Kind = StreamFilterClauseKind.NotEquals,
+                Value = EncodeDiscriminator(discriminator)
+            })
+            .ToArray();
+        return clauses.Length == 0 ? null : new StreamFilterSet { Clauses = clauses };
+    }
+
+    static string EncodeDiscriminator((string Name, int Version) discriminator) =>
+        string.Create(CultureInfo.InvariantCulture, $"{discriminator.Version}:{discriminator.Name}");
+
     internal IDisposable WatchConnection(Func<ConnectionState> state, TimeSpan? interval = null) =>
         _wakeups.WatchConnection(state, interval);
 
@@ -558,8 +578,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             {
                 var domainEvent = events[index];
                 batch[index] = _serializer is JsonDomainEventSerializer json
-                    ? (json.Serialize(domainEvent, out var discriminator),
-                        string.Create(CultureInfo.InvariantCulture, $"{discriminator.Version}:{discriminator.Name}"))
+                    ? (json.Serialize(domainEvent, out var discriminator), EncodeDiscriminator(discriminator))
                     : (_serializer.Serialize(domainEvent), null);
             }
 
