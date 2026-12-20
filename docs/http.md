@@ -228,13 +228,14 @@ app.MapPortiaOpenApi();
 
 This serves `v1` and `partner` at `/openapi/{documentName}.json` and in YAML with either
 `.yml` or `.yaml`. Portia also enriches documents registered directly with ASP.NET Core when
-served by `MapOpenApi`. Declare those names with Portia as well to use the cached routes and
-YAML export. Apply authorization to the document routes themselves when their descriptions are
+served by `MapOpenApi`, which uses the specification version selected in its matching ASP.NET
+Core options. Declare those names with Portia as well to use the cached routes and YAML export.
+Apply authorization to the document routes themselves when their descriptions are
 restricted to a particular audience.
 
 Each declared document uses Portia's descriptions and security schemes. Distinct operations
-need distinct operation IDs across the documents served or exported by Portia. A shared method
-and path can keep its ID in several documents. For changes to a finished document, use an
+need distinct operation IDs across the documents served or exported by Portia. The same endpoint
+can keep its ID in several documents. For changes to a finished document, use an
 [OpenAPI Overlay](https://spec.openapis.org/overlay/latest.html).
 
 ## Export YAML to disk

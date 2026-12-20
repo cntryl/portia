@@ -66,8 +66,7 @@ sealed class PortiaOpenApiDocumentCache(IServiceProvider services, IOptions<Port
                 {
                     candidates.Add(sibling, await RenderAsync(sibling, ct).ConfigureAwait(false));
                 }
-                catch (Exception error) when (error is not OperationCanceledException && !ct.IsCancellationRequested &&
-                                              !FatalFailure.Contains(error))
+                catch (Exception error) when (!ct.IsCancellationRequested && !FatalFailure.Contains(error))
                 {
                     // The sibling's caller will see its generation error. A valid document can still be served.
                 }
@@ -99,13 +98,22 @@ sealed class PortiaOpenApiDocumentCache(IServiceProvider services, IOptions<Port
             .GetOpenApiDocumentAsync(ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         var operations = new List<DocumentOperation>();
+        var ids = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var (path, item) in document.Paths)
         {
             foreach (var (method, operation) in item.Operations ?? [])
             {
-                if (!string.IsNullOrWhiteSpace(operation.OperationId))
-                    operations.Add(new DocumentOperation(operation.OperationId, method.Method, path));
+                if (string.IsNullOrWhiteSpace(operation.OperationId))
+                    continue;
+
+                if (!ids.Add(operation.OperationId))
+                    throw new InvalidOperationException($"OpenAPI operationId '{operation.OperationId}' is duplicated in document '{name}'.");
+
+                var endpoint = operation.Metadata?.TryGetValue(PortiaOpenApiOperationTransformer.EndpointDescriptionId, out var id) == true
+                    ? id as string
+                    : null;
+                operations.Add(new DocumentOperation(operation.OperationId, method.Method, path, endpoint));
             }
         }
 
@@ -120,14 +128,11 @@ sealed class PortiaOpenApiDocumentCache(IServiceProvider services, IOptions<Port
 
         foreach (var group in byId)
         {
-            // A shared endpoint can appear in several documents with the same method, path, and ID.
-            if (!group.Select(item => (item.operation.Method, item.operation.Path)).Distinct().Skip(1).Any())
+            if (!group.Select(item => (item.operation.Method, item.operation.Path, item.operation.Endpoint)).Distinct().Skip(1).Any())
                 continue;
 
             var names = group.Select(item => item.Key).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-            var message = names.Length == 1
-                ? $"OpenAPI operationId '{group.Key}' is duplicated in document '{names[0]}'."
-                : $"OpenAPI operationId '{group.Key}' is duplicated across documents '{string.Join("', '", names)}'.";
+            var message = $"OpenAPI operationId '{group.Key}' is duplicated across documents '{string.Join("', '", names)}'.";
 
             foreach (var name in names)
                 _ = conflicts.TryAdd(name, message);
@@ -148,7 +153,7 @@ sealed class PortiaOpenApiDocumentCache(IServiceProvider services, IOptions<Port
         return buffer.ToArray();
     }
 
-    readonly record struct DocumentOperation(string Id, string Method, string Path);
+    readonly record struct DocumentOperation(string Id, string Method, string Path, string? Endpoint);
 
     sealed record RenderedDocument(ReadOnlyMemory<byte> Json, ReadOnlyMemory<byte> Yaml, IReadOnlyList<DocumentOperation> Operations);
 }

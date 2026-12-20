@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.OpenApi;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.OpenApi;
 
@@ -11,14 +12,21 @@ namespace Cntryl.Portia;
 public sealed class OpenApiNamedDocumentTests
 {
     /// <summary>ASP.NET's group filter places a Portia endpoint in its namesake document.</summary>
-    [Fact]
-    public async Task ShouldEnrichGivenGroupedEndpointInNativeNamedDocument()
+    [Theory]
+    [InlineData(false, "contractMetadataRequest")]
+    [InlineData(true, "explicitGroupedId")]
+    public async Task ShouldEnrichGivenGroupedEndpointInNativeNamedDocument(bool configureId, string expectedId)
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         var builder = CreateBuilder();
-        Func<IServiceCollection, string, IServiceCollection> addOpenApi = OpenApiServiceCollectionExtensions.AddOpenApi;
-        _ = addOpenApi(builder.Services, "public");
+        Func<IServiceCollection, string, Action<OpenApiOptions>, IServiceCollection> addOpenApi =
+            OpenApiServiceCollectionExtensions.AddOpenApi;
+        _ = addOpenApi(builder.Services, "public", options =>
+        {
+            if (configureId)
+                _ = options.AddOperationTransformer(AssignOperationId("explicitGroupedId"));
+        });
         var portia = builder.Services.AddPortia().AddHttp(ConfigurePortia);
         _ = portia.AddRequestHandler<ContractMetadataHandler>();
         await using var app = builder.Build();
@@ -36,9 +44,42 @@ public sealed class OpenApiNamedDocumentTests
         Assert.False(v1.RootElement.GetProperty("paths").TryGetProperty("/grouped", out _));
         var operation = named.RootElement.GetProperty("paths").GetProperty("/grouped").GetProperty("get");
         Assert.True(operation.TryGetProperty("operationId", out var id), "The grouped operation is missing Portia's operation ID.");
-        Assert.Equal("contractMetadataRequest", id.GetString());
+        Assert.Equal(expectedId, id.GetString());
         Assert.Equal("bearer", named.RootElement.GetProperty("components").GetProperty("securitySchemes")
             .GetProperty("token").GetProperty("scheme").GetString());
+    }
+
+    /// <summary>Applying Portia's metadata respects the version selected for native generation.</summary>
+    [Fact]
+    public async Task ShouldKeepConfiguredSpecVersionGivenNativeNamedDocument()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var builder = CreateBuilder();
+        Func<IServiceCollection, string, Action<OpenApiOptions>, IServiceCollection> addOpenApi =
+            OpenApiServiceCollectionExtensions.AddOpenApi;
+        _ = addOpenApi(builder.Services, "public", options =>
+        {
+            options.OpenApiVersion = OpenApiSpecVersion.OpenApi3_0;
+            _ = options.AddDocumentTransformer((document, _, _) =>
+            {
+                document.Info.Version = "2026.12";
+                return Task.CompletedTask;
+            });
+        });
+        _ = builder.Services.AddPortia().AddHttp();
+        await using var app = builder.Build();
+        _ = app.MapOpenApi("/native-openapi/{documentName}.json");
+        _ = app.MapGet("/health", () => Results.Ok()).WithGroupName("public");
+        await app.StartAsync(ct);
+        using var client = app.GetTestClient();
+
+        // Act
+        using var document = JsonDocument.Parse(await client.GetStringAsync("/native-openapi/public.json", ct));
+
+        // Assert
+        Assert.StartsWith("3.0.", document.RootElement.GetProperty("openapi").GetString(), StringComparison.Ordinal);
+        Assert.Equal("2026.12", document.RootElement.GetProperty("info").GetProperty("version").GetString());
     }
 
     /// <summary>The historical default document remains byte-identical for a single document host.</summary>
@@ -140,6 +181,28 @@ public sealed class OpenApiNamedDocumentTests
         }
     }
 
+    /// <summary>Separate endpoint registrations remain distinct even when they have the same method and path.</summary>
+    [Fact]
+    public async Task ShouldRejectReusedIdGivenDistinctEndpointsWithSameMethodAndPath()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = CreateNamedApp();
+        _ = app.MapGet("/health", () => Results.Ok()).RequireHost("public.example").WithGroupName("public")
+            .AddOpenApiOperationTransformer(AssignOperationId("health"));
+        _ = app.MapGet("/health", () => Results.Ok()).RequireHost("partner.example").WithGroupName("partner")
+            .AddOpenApiOperationTransformer(AssignOperationId("health"));
+        await app.StartAsync(ct);
+        using var client = app.GetTestClient();
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => client.GetAsync("/openapi/public.json", ct));
+
+        // Assert
+        Assert.Contains("operationId 'health' is duplicated across documents",
+            Assert.IsType<InvalidOperationException>(failure).Message, StringComparison.Ordinal);
+    }
+
     /// <summary>An invalid local document leaves another document available.</summary>
     [Fact]
     public async Task ShouldServeOtherDocumentGivenLocalOperationIdCollision()
@@ -161,6 +224,28 @@ public sealed class OpenApiNamedDocumentTests
         Assert.Equal(System.Net.HttpStatusCode.OK, healthy.StatusCode);
         Assert.Contains("operationId 'httpGetWidget' is duplicated", Assert.IsType<InvalidOperationException>(failure).Message,
             StringComparison.Ordinal);
+    }
+
+    /// <summary>Cancellation local to one document leaves independently generated documents available.</summary>
+    [Fact]
+    public async Task ShouldServeSelectedDocumentGivenSiblingGenerationCanceledIndependently()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = CreateNamedApp(options => options.ConfigureDocument = document =>
+        {
+            if (document.Info.Version == "public")
+                throw new OperationCanceledException(new CancellationToken(true));
+        });
+        _ = app.MapGet("/partner-health", () => Results.Ok()).WithGroupName("partner");
+        await app.StartAsync(ct);
+        using var client = app.GetTestClient();
+
+        // Act
+        using var healthy = await client.GetAsync("/openapi/partner.json", ct);
+
+        // Assert
+        Assert.Equal(System.Net.HttpStatusCode.OK, healthy.StatusCode);
     }
 
     /// <summary>Pre-start export and HTTP serve identical YAML for the selected document.</summary>
@@ -212,7 +297,14 @@ public sealed class OpenApiNamedDocumentTests
         _ = app.MapPortiaGet<HttpGetWidget, string>("/partner-widgets/{widget_id}")
             .WithName("partnerWidget").WithGroupName("partner");
 
-    static WebApplication CreateNamedApp()
+    static Func<OpenApiOperation, OpenApiOperationTransformerContext, CancellationToken, Task> AssignOperationId(string id) =>
+        (operation, _, _) =>
+        {
+            operation.OperationId = id;
+            return Task.CompletedTask;
+        };
+
+    static WebApplication CreateNamedApp(Action<PortiaOpenApiOptions>? configure = null)
     {
         var builder = CreateBuilder();
         _ = builder.Services.AddHttpTests();
@@ -221,6 +313,7 @@ public sealed class OpenApiNamedDocumentTests
         {
             _ = options.OpenApi.AddDocument("public").AddDocument("partner");
             ConfigurePortia(options);
+            configure?.Invoke(options.OpenApi);
         });
         var app = builder.Build();
         _ = app.MapPortiaOpenApi();

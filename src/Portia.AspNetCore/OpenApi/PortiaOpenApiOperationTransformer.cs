@@ -12,6 +12,8 @@ namespace Cntryl.Portia;
 
 sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
 {
+    internal const string EndpointDescriptionId = "Cntryl.Portia.EndpointDescriptionId";
+
     const string RequestAuthorizationExtensionName = "x-authorization";
 
     static readonly ConditionalWeakTable<OpenApiDocument, DefaultErrorResponses> DefaultErrorResponsesByDocument = [];
@@ -28,6 +30,8 @@ sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
         CancellationToken cancellationToken
     )
     {
+        operation.Metadata ??= new Dictionary<string, object>(StringComparer.Ordinal);
+        operation.Metadata[EndpointDescriptionId] = context.Description.ActionDescriptor.Id;
         var metadata = context.Description.ActionDescriptor.EndpointMetadata?.OfType<PortiaOpenApiOperation>()
             .SingleOrDefault();
 
@@ -77,8 +81,8 @@ sealed class PortiaOpenApiOperationTransformer : IOpenApiOperationTransformer
                 operation.Responses[status] = response;
         }
 
-        operation.OperationId = endpointMetadata.OfType<IEndpointNameMetadata>().LastOrDefault()?.EndpointName ??
-                                metadata.OperationId;
+        operation.OperationId ??= endpointMetadata.OfType<IEndpointNameMetadata>().LastOrDefault()?.EndpointName
+                                 ?? metadata.OperationId;
         operation.Parameters = [];
         var httpOptions = context.ApplicationServices.GetRequiredService<IOptions<PortiaHttpOptions>>().Value;
         var descriptions = httpOptions.OpenApi;

@@ -38,19 +38,23 @@ public static class HttpPortiaBuilderExtensions
         PortiaCrossOrigin.AddCorsDecisions(services);
         _ = services.AddSingleton<PortiaOpenApiDocumentCache>();
         _ = services.AddSingleton<IAdditionalOpenApiDocumentNameResolver, PortiaOpenApiDocumentNames>();
-        _ = services.AddOpenApi(PortiaOpenApiOptions.DefaultDocumentName);
+        _ = services.AddOpenApi(PortiaOpenApiOptions.DefaultDocumentName,
+            options => options.OpenApiVersion = OpenApiSpecVersion.OpenApi3_1);
         _ = services.ConfigureAll<OpenApiOptions>(options =>
         {
-            options.OpenApiVersion = OpenApiSpecVersion.OpenApi3_1;
             _ = options.AddSchemaTransformer<PortiaOpenApiSchemaTransformer>();
             _ = options.AddOperationTransformer<PortiaOpenApiOperationTransformer>();
             _ = options.AddDocumentTransformer((document, context, cancellationToken) =>
             {
                 _ = cancellationToken;
-                document.Info.Title =
-                    context.ApplicationServices.GetRequiredService<IHostEnvironment>().ApplicationName;
-                document.Info.Version = context.DocumentName;
                 var portia = context.ApplicationServices.GetRequiredService<IOptions<PortiaHttpOptions>>().Value.OpenApi;
+
+                if (portia.DocumentNames.Contains(context.DocumentName, StringComparer.Ordinal))
+                {
+                    document.Info.Title = context.ApplicationServices.GetRequiredService<IHostEnvironment>().ApplicationName;
+                    document.Info.Version = context.DocumentName;
+                }
+
                 portia.ConfigureDocument?.Invoke(document);
                 portia.ApplySecuritySchemes(document);
                 var duplicate = document.Paths
