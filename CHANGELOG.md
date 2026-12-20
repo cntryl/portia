@@ -6,6 +6,10 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+- Retire analyzer warning `PORTIA104`. Request handlers still translate precise transient failures
+  at the request boundary and propagate cancellation and unknown commit outcomes.
+  [Request failure handling](docs/request-pipeline.md)
+
 ## 0.25.0
 
 - Replace `ICallable` on RPC contracts with `[RequestTransport("callable")]`. Keep each request's
