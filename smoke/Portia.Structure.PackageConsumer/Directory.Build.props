@@ -1,0 +1,10 @@
+<Project>
+  <Import Project="../../Directory.Build.props"/>
+
+  <ItemGroup Condition="'$(PortiaOmitLayoutAnalyzers)' != 'true'">
+    <PackageReference Include="Cntryl.Portia.Analyzers.Layout" Version="$(PortiaSmokePackageVersion)"
+      Condition="'$(PortiaSmokePackageVersion)' != ''" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../../src/Portia.Analyzers.Layout/Portia.Analyzers.Layout.csproj"
+      Condition="'$(PortiaSmokePackageVersion)' == ''" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

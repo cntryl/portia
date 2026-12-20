@@ -739,7 +739,7 @@ public sealed class ApplicationStructureAnalyzerTests
 
         // Act
         var placement = ApplicationAnalyzerCompilation.Analyze("Shop.Common", new ApplicationStructureAnalyzer(), files);
-        var contract = ApplicationAnalyzerCompilation.Analyze("Shop.Common", new ApplicationContractAnalyzer(), files);
+        var contract = ApplicationAnalyzerCompilation.Analyze("Shop.Common", [new ApplicationContractAnalyzer(), new ApplicationLayoutContractAnalyzer()], files);
 
         // Assert
         _ = Assert.Single(placement, item => item.Id == "PORTIA204");

@@ -7,7 +7,7 @@
     <IncludeBuildOutput>false</IncludeBuildOutput>
     <!-- MSBuildWorkspace uses this path to match ordinary project references to compiler inputs. -->
     <ProduceReferenceAssembly>true</ProduceReferenceAssembly>
-    <!-- Shipped inside Cntryl.Portia.Analyzers under analyzers/dotnet/cs. -->
+    <!-- Shipped inside Cntryl.Portia.Analyzers.Layout under analyzers/dotnet/cs. -->
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
