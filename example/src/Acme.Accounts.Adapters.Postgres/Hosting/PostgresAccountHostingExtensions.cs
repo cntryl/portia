@@ -12,12 +12,16 @@ public static class PostgresAccountHostingExtensions
     const string SchemaDependency = "accounts.postgres-schema";
 
     /// <summary>Registers the scoped repository, its ports, and schema initialization for workers.</summary>
-    public static PortiaBuilder AddPostgresAccountRepositories(this PortiaBuilder builder, string connectionString)
+    public static PortiaBuilder AddPostgresAccountRepositories(
+        this PortiaBuilder builder,
+        string connectionString,
+        ProjectorIdentity? declaration = null
+    )
     {
         builder.Services.TryAddKeyedSingleton<DbDataSource>(AccountsPortiaExtensions.BalanceProjection,
             (_, _) => NpgsqlDataSource.Create(connectionString));
-        builder.Services.TryAddScoped(static provider => new PostgresAccountRepository(
-            provider.GetRequiredKeyedService<DbDataSource>(AccountsPortiaExtensions.BalanceProjection)));
+        builder.Services.TryAddScoped(provider => new PostgresAccountRepository(
+            provider.GetRequiredKeyedService<DbDataSource>(AccountsPortiaExtensions.BalanceProjection), declaration));
 
         return builder.ConfigureWorker(SchemaDependency, _ =>
             builder.RequireDependency<PostgresProjectionDependency>(SchemaDependency,

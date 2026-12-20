@@ -10,6 +10,9 @@ alerts are as breaking to change as an API.
   projections into a fresh generation when their checkpoints lack this evidence.
   [Fitz KV projections](docs/projectors-and-reactors.md#fitz-kv-persistence)
 
+- Application-owned PostgreSQL projections can publish fenced side-by-side generations and
+  pin a compatible read snapshot. [Relational projection versioning](docs/projection-versioning-design.md#application-owned-relational-providers)
+
 - Cassie versions declare model shape separately from generation. Compatible readers pin the
   active generation, and rollback rebuilds the earlier shape under a fresh generation. Version
   metadata now includes model and source evidence. Rebuild in a fresh database namespace when replacing the

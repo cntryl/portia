@@ -198,3 +198,18 @@ Cntryl.Portia.ProjectorIdentity.ForVersion(long version, Cntryl.Portia.Projectio
 Cntryl.Portia.ProjectorIdentity.ProjectorIdentity(Cntryl.Portia.CheckpointIdentity! checkpoint, Cntryl.Portia.ProjectionRebuildStrategy? rebuildStrategy) -> void
 Cntryl.Portia.ProjectorIdentity.RebuildStrategy.get -> Cntryl.Portia.ProjectionRebuildStrategy?
 Cntryl.Portia.ProjectorIdentity.ModelVersion.get -> long?
+Cntryl.Portia.CheckpointIdentity.Version.get -> long?
+Cntryl.Portia.IProjectionRebuildSource
+Cntryl.Portia.IProjectionRebuildSource.CaptureRebuildTargetAsync(Cntryl.Portia.EventStreamPattern! pattern, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.EventCursor>
+Cntryl.Portia.IProjectionRebuildSource.ReadRebuildTargetAsync(Cntryl.Portia.EventStreamPattern! pattern, Cntryl.Portia.EventCursor target, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.DomainEventPosition?>
+Cntryl.Portia.IVersionedProjectionStore
+Cntryl.Portia.IVersionedProjectionStore.ActivateVersionAsync(Cntryl.Portia.ProjectionCheckpoint checkpoint, bool sourceDrained, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.IVersionedProjectionStore.ModelVersion.get -> long?
+Cntryl.Portia.IVersionedProjectionStore.PrepareVersionAsync(Cntryl.Portia.CheckpointIdentity! identity, long version, Cntryl.Portia.ProjectionVersionOwner! owner, Cntryl.Portia.IDomainEventReader! source, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.IVersionedProjectionStore.RebuildStrategy.get -> Cntryl.Portia.ProjectionRebuildStrategy
+Cntryl.Portia.IVersionedProjectionStore.ValidateVersion(long? version) -> void
+Cntryl.Portia.ProjectionVersionOwner
+Cntryl.Portia.ProjectionVersionOwner.Fence.get -> long?
+Cntryl.Portia.ProjectionVersionOwner.Fence.set -> void
+Cntryl.Portia.ProjectionVersionOwner.Id.get -> string!
+Cntryl.Portia.ProjectionVersionOwner.ProjectionVersionOwner() -> void
