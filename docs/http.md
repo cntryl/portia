@@ -428,18 +428,18 @@ declined and the request runs synchronously. The receipt confirms enqueue accept
 correlation ID. Crash recovery depends on the queue provider. Fitz can lose an accepted request on
 broker crash because it persists queue changes in the background. See [choosing Fitz queue
 delivery](fitz.md#queue-acceptance-and-crash-recovery). To publish, register `IRequestQueuePublisher`
-and supply wildcard route values explicitly on the endpoint:
+and supply wildcard values the request and its contract leave unresolved. For Fitz, an
+`ITenantRequest` supplies the realm after normal request authorization.
 
 ```csharp
 app.MapPortiaPost<DepositFunds>("/tenants/{tenant}/accounts/{account_id}/deposits")
     .WithPortiaRouteValues(context => new RequestRouteValues(
-        Realm: context.User.FindFirstValue("tenant_id"),
         Resource: context.Request.RouteValues["account_id"]!.ToString()));
 ```
 
-The request's configured concrete route segments remain authoritative. For a wildcard realm, derive
-`Realm` from the authenticated principal in this resolver, as above, never from the request body: the
-queue route decides which tenant's worker runs the request. A `null` realm fails the mapping. One
+Fitz rejects values that disagree with the declared route or the target tenant. For requests that
+have a wildcard realm and carry no tenant, derive the realm from the authenticated principal in the
+resolver. A missing wildcard value fails the mapping. One
 well-formed, nonempty Bearer credential may be carried to the queue
 and is validated again when the work executes. Authentication schemes and token validation
 remain application-owned.
