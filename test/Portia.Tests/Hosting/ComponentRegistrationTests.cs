@@ -156,6 +156,7 @@ public sealed class ComponentRegistrationTests
         var reactor = registration.Resolve(provider);
 
         _ = Assert.IsType<DispatchedReactor<TestReactor>>(reactor);
+        Assert.Equal([typeof(ValueChanged), typeof(ValueIncremented)], reactor.EventTypes);
     }
 
     /// <summary>
@@ -185,9 +186,11 @@ public sealed class ComponentRegistrationTests
         // Assert
         var registration = Assert.Single(provider.GetServices<ProjectorRegistration>(),
             r => r.ProjectorType == typeof(TestProjector));
-        _ = await runner.RunAsync(registration.Resolve(provider), ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken);
+        var projector = registration.Resolve(provider);
+        _ = await runner.RunAsync(projector, ProjectionCheckpoint.Start, ct: TestContext.Current.CancellationToken);
 
         Assert.Equal(42, target.Projection.Value);
+        Assert.Equal([typeof(ValueChanged), typeof(ValueIncremented)], projector.EventTypes);
     }
 
     /// <summary>

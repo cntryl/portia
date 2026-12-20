@@ -10,7 +10,8 @@ public static class ReactorDispatch<T> where T : class, IReactor
     sealed record Dispatch(
         Func<T, IReadOnlyList<IReactorContext>, CancellationToken, ValueTask<Result>> Invoke,
         bool Batch,
-        IReadOnlyList<string> Subscriptions);
+        IReadOnlyList<string> Subscriptions,
+        IReadOnlyList<Type> EventTypes);
 
     static Dispatch? Registered;
 
@@ -33,8 +34,28 @@ public static class ReactorDispatch<T> where T : class, IReactor
     )
     {
         ArgumentNullException.ThrowIfNull(dispatch);
-        var registration = new Dispatch(dispatch, batch, Array.AsReadOnly(subscriptions));
+        Install(new Dispatch(dispatch, batch, Array.AsReadOnly(subscriptions), []));
+    }
 
+    /// <summary>Installs generated reaction dispatch and its exact handler input types.</summary>
+    /// <param name="dispatch">Applies one ordered unit of events to the reactor.</param>
+    /// <param name="batch">Whether the reactor accepts bounded batches.</param>
+    /// <param name="subscriptions">Generated handler types and their descriptions.</param>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1000", Justification = "The generated dispatch is stored per closed reactor type.")]
+    public static void RegisterGenerated(
+        Func<T, IReadOnlyList<IReactorContext>, CancellationToken, ValueTask<Result>> dispatch,
+        bool batch,
+        params (Type EventType, string Description)[] subscriptions
+    )
+    {
+        ArgumentNullException.ThrowIfNull(dispatch);
+        Install(new Dispatch(dispatch, batch,
+            Array.AsReadOnly(subscriptions.Select(subscription => subscription.Description).ToArray()),
+            Array.AsReadOnly(subscriptions.Select(subscription => subscription.EventType).ToArray())));
+    }
+
+    static void Install(Dispatch registration)
+    {
         if (Interlocked.CompareExchange(ref Registered, registration, null) is not null)
             throw new InvalidOperationException($"Dispatch already registered for {typeof(T)}.");
     }
@@ -42,7 +63,7 @@ public static class ReactorDispatch<T> where T : class, IReactor
     internal static Reactor Create(T handler, IProjectionCheckpointStore store, string name, EventStreamPattern source)
     {
         var dispatch = Required;
-        return new DispatchedReactor<T>(handler, dispatch.Invoke, dispatch.Batch, store, source, name);
+        return new DispatchedReactor<T>(handler, dispatch.Invoke, dispatch.Batch, store, source, name) { EventTypes = dispatch.EventTypes };
     }
 }
 

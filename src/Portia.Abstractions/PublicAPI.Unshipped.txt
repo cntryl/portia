@@ -6,3 +6,4 @@ Cntryl.Portia.WorkloadPartition.WorkloadPartition(System.Collections.Generic.IEn
 Cntryl.Portia.IWorkloadPartitionCoordinator
 Cntryl.Portia.IWorkloadPartitionCoordinator.ReconciliationInterval.get -> System.TimeSpan
 Cntryl.Portia.IWorkloadPartitionCoordinator.RunPartitionsAsync(System.Func<System.Collections.Generic.IReadOnlyCollection<Cntryl.Portia.WorkloadIdentity!>!>! workloads, System.Func<System.Func<Cntryl.Portia.WorkloadPartition!>!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! run, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static Cntryl.Portia.ReactorDispatch<T>.RegisterGenerated(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.IReactorContext!>!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, bool batch, params (System.Type! EventType, string! Description)[]! subscriptions) -> void

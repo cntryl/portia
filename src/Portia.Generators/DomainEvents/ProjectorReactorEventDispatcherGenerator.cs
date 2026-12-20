@@ -106,16 +106,17 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
         {
             var description = SymbolDisplay.FormatLiteral(
                 handler.DisplayType + (handler.Batch ? " [batch]" : " [single]"), true);
-            return processor.Projector ? $"(typeof({handler.Type}), {description})" : description;
+            return $"(typeof({handler.Type}), {description})";
         }));
         var batchRegistration = processor.Projector
             ? ""
             : (processor.Handlers.Any(handler => handler.Batch) ? "true" : "false") + ", ";
+        var registration = processor.Projector ? "Register" : "RegisterGenerated";
         Line(source, 0, $"internal static class {adapter}");
         Line(source, 0, "{");
         Line(source, 1, "[global::System.Runtime.CompilerServices.ModuleInitializer]");
         Line(source, 1,
-            $"internal static void Register() => global::Cntryl.Portia.{role}Dispatch<{target}>.Register(Dispatch, {batchRegistration}{subscriptions});");
+            $"internal static void Register() => global::Cntryl.Portia.{role}Dispatch<{target}>.{registration}(Dispatch, {batchRegistration}{subscriptions});");
         _ = source.Append('\n');
         AppendDispatch(source, processor, target, context.CancellationToken);
         _ = source.Append('\n');

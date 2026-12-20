@@ -31,6 +31,7 @@ abstract class Projector
     internal CheckpointIdentity Identity { get; private set; }
     internal IProjectionStore Store { get; }
     internal Type? ApplicationType { get; set; }
+    internal IReadOnlyList<Type> EventTypes { get; init; } = [];
 
     internal void ValidateStore(bool requireWritable = true)
     {

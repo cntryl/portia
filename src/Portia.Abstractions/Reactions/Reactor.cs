@@ -49,6 +49,7 @@ abstract class Reactor
 
     internal Type ComponentType => ApplicationType ?? GetType();
     internal Type? ApplicationType { get; set; }
+    internal IReadOnlyList<Type> EventTypes { get; init; } = [];
     internal ReactionEffectIdentity EffectIdentity => new(Name, _boundIdentity);
 
     /// <summary>

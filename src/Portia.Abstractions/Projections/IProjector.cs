@@ -39,7 +39,10 @@ public static class ProjectorDispatch<T> where T : class, IProjector
     }
 
     internal static Projector Create(T projector, IProjectionStore store, CheckpointIdentity identity)
-        => new DispatchedProjector<T>(projector, Required.Invoke, store, identity);
+    {
+        var dispatch = Required;
+        return new DispatchedProjector<T>(projector, dispatch.Invoke, store, identity) { EventTypes = dispatch.EventTypes };
+    }
 }
 
 /// <summary>Runs one application projector's generated dispatch as Portia's projector.</summary>
