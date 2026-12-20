@@ -188,6 +188,29 @@ worker can own a workload before that pass finishes. An event awaiting the first
 the durable stream until the processor catches up. The benchmark measures ownership and readiness
 separately and starts its append probes after readiness.
 
+### Qualify a large application's installation burst
+
+The Fitz installation qualification starts the worker with 512 Portia HTTP mappings and
+473 distinct processors across 40 source areas. Its bootstrap commits 10,000 facts for an
+initial user, roles, permission assignments, and domain baselines. One worker handles the
+single installation tenant with 0.5 CPU, 512 MiB of memory, and no swap.
+
+```sh
+dotnet test --project test/Portia.Fitz.Tests -c Release \
+  --filter-method '*ShouldSettleInstallationGivenHundredsOfProcessorsAndRoutes'
+```
+
+The test verifies all 473 checkpoints and 118,250 committed projection rows and reactor
+effects against Fitz. It reports source emission time, time from fresh worker launch to
+durable catch-up, and peak cgroup memory. It exercises route registration with a shared
+request contract. The broker runs separately from the worker budget. See the setup below
+for the dedicated broker and worker image settings.
+
+A pinned Linux Arm64 run committed the burst in 11.67 seconds. All checkpoints reached
+their source tails 299.39 seconds after worker launch, and the worker peaked at 113.7 MiB.
+All 118,250 writes and effects were present, with zero reported processor exceptions,
+lease losses, or worker restarts. This is the baseline with unfiltered processor reads.
+
 ### Qualify worker memory
 
 Build the Release benchmark from the repository root. The short run exercises Docker, probe

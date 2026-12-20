@@ -3,6 +3,9 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json.Serialization;
 using Cntryl.Fitz;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -287,11 +290,14 @@ sealed class ScaleHost : IAsyncDisposable
         TimeSpan? leaseTtl = null,
         bool operations = false,
         FitzClient? coordination = null,
-        int? worker = null
+        int? worker = null,
+        ScaleInstallation? installation = null
     )
     {
         ScaleShape.Current = shape;
-        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+        var api = installation is null ? null : WebApplication.CreateBuilder();
+        IHostApplicationBuilder builder = api is not null ? api : Host.CreateApplicationBuilder(
+            new HostApplicationBuilderSettings { DisableDefaults = true });
         builder.Logging.AddProvider(exceptions);
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
         var services = builder.Services;
@@ -300,9 +306,7 @@ sealed class ScaleHost : IAsyncDisposable
         services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(
             Enumerable.Range(0, shape.Tenants).Select(index => new TenantId(shape.Tenant(index)))));
         services.AddSingleton<IKvClient>(client.Kv);
-        services.AddSingleton<IEventStore>(new FitzEventStore(client.Stream, new JsonDomainEventSerializer(
-            new DomainEventTypeCatalog().Register<ScaleBenchmarkEvent>(1, "benchmark.scale_event"),
-            null, ScaleBenchmarkJsonContext.Default.Options)));
+        services.AddSingleton<IEventStore>(CreateEventStore(client));
         var portia = services.AddPortia().AddFitz(client, fitz => fitz.DisableRequestWorkers()
             .UseCoordinationWhen(coordination)
             .UseFleet(new FleetRunOptions
@@ -325,9 +329,32 @@ sealed class ScaleHost : IAsyncDisposable
             _ = AddReactor.MakeGenericMethod(type).Invoke(null, [portia, $"scale-reactor-{slot}"]);
         }
 
-        _ = portia.AddWorkers();
-        _host = builder.Build();
+        if (api is not null && installation is not null)
+        {
+            services.AddSingleton(installation);
+            _ = portia.AddRequestHandler<ScaleInstallationStatusHandler>()
+                .AddBootstrap<ScaleInstallationBootstrap>("install-baseline").AddHttp().AddWorkers();
+            _ = api.WebHost.UseUrls("http://127.0.0.1:0");
+            var app = api.Build();
+
+            for (var route = 0; route < installation.ApiRoutes; route++)
+                _ = app.MapGroup($"/installation/{route}").MapPortiaGet<ScaleInstallationStatus, int>("/status");
+
+            ApiRouteCount = ((IEndpointRouteBuilder)app).DataSources.Sum(source => source.Endpoints.Count);
+            _host = app;
+        }
+        else
+        {
+            _ = portia.AddWorkers();
+            _host = ((HostApplicationBuilder)builder).Build();
+        }
     }
+
+    internal static FitzEventStore CreateEventStore(FitzClient client) => new(client.Stream, new JsonDomainEventSerializer(
+        new DomainEventTypeCatalog().Register<ScaleBenchmarkEvent>(1, "benchmark.scale_event"),
+        null, ScaleBenchmarkJsonContext.Default.Options));
+
+    internal int ApiRouteCount { get; }
 
     internal IEventStore Events => _host.Services.GetRequiredService<IEventStore>();
 

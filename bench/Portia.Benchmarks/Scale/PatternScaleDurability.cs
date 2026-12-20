@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Cntryl.Fitz;
 using Cntryl.Portia.Testing;
 
@@ -22,12 +23,45 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
         var token = deadline.Token;
         var pattern = EventStreamPattern.ForPattern(tenant, area);
         var tail = await events.GetTailCursorAsync(pattern, token);
-
-        if (tail == EventCursor.Start || shape.ProcessorsInArea(area) == 0)
-            throw new InvalidOperationException("The scale probe has no source event or matching processors.");
-
-        var requests = new List<(KvGetBatchRequest Request, CheckpointIdentity? Projector)>();
+        var targets = TargetsFor(tenant, area, pattern);
+        await WaitForProgressAsync(tail, targets, token);
         var key = probe.ToByteArray();
+        var added = targets.Select(target => new KvGetBatchRequest(target.Effects, key)).ToArray();
+        await CheckEffectsAsync(added, token);
+        _effects.AddRange(added);
+    }
+
+    internal async Task<(long CaughtUp, int Effects)> VerifyInstallationAsync(ScaleInstallation installation, CancellationToken ct)
+    {
+        var tenant = shape.Tenant(0);
+
+        for (var index = 0; index < shape.Areas; index++)
+        {
+            var area = shape.Area(index);
+            var pattern = EventStreamPattern.ForPattern(tenant, area);
+            var tail = await events.GetTailCursorAsync(pattern, ct);
+            await WaitForProgressAsync(tail, TargetsFor(tenant, area, pattern), ct);
+        }
+
+        var caughtUp = Stopwatch.GetTimestamp();
+        var count = 0;
+
+        for (var index = 0; index < shape.Areas; index++)
+        {
+            var area = shape.Area(index);
+            var pattern = EventStreamPattern.ForPattern(tenant, area);
+            var targets = TargetsFor(tenant, area, pattern);
+            var keys = installation.FactsForArea(index).Select(probe => probe.ToByteArray()).ToArray();
+            await CheckEffectsAsync(targets.SelectMany(target => keys.Select(key => new KvGetBatchRequest(target.Effects, key))), ct);
+            count += targets.Count * keys.Length;
+        }
+
+        return (caughtUp, count);
+    }
+
+    List<DurableTarget> TargetsFor(string tenant, string area, EventStreamPattern pattern)
+    {
+        var targets = new List<DurableTarget>();
 
         for (var slot = 0; slot < shape.Projectors; slot++)
         {
@@ -36,8 +70,7 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
 
             var identity = new CheckpointIdentity($"scale-projector-{slot}", pattern);
             var route = FitzKvCheckpoints.ProjectionRoute(shape.ProjectionRoute, identity);
-            requests.Add((new KvGetBatchRequest(route, FitzKvCheckpoints.Key(identity)), identity));
-            _effects.Add(new KvGetBatchRequest(route, key));
+            targets.Add(new DurableTarget(new KvGetBatchRequest(route, FitzKvCheckpoints.Key(identity)), identity, route));
         }
 
         var checkpointRoute = operations ? OperationsRoute : shape.CheckpointRoute;
@@ -48,14 +81,24 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
                 continue;
 
             var identity = new CheckpointIdentity($"scale-reactor-{slot}", pattern);
-            requests.Add((new KvGetBatchRequest(FitzKvCheckpoints.WorkloadRoute(checkpointRoute, identity),
-                FitzKvCheckpoints.Key(identity)), null));
-            _effects.Add(new KvGetBatchRequest(ScaleShape.EffectRoute(tenant, slot), key));
+            var route = FitzKvCheckpoints.WorkloadRoute(checkpointRoute, identity);
+            targets.Add(new DurableTarget(new KvGetBatchRequest(route, FitzKvCheckpoints.Key(identity)), null,
+                ScaleShape.EffectRoute(tenant, slot)));
         }
+
+        return targets;
+    }
+
+    sealed record DurableTarget(KvGetBatchRequest Checkpoint, CheckpointIdentity? Projector, string Effects);
+
+    async Task WaitForProgressAsync(EventCursor tail, IReadOnlyList<DurableTarget> requests, CancellationToken token)
+    {
+        if (tail == EventCursor.Start || requests.Count == 0)
+            throw new InvalidOperationException("The scale probe has no source event or matching processors.");
 
         foreach (var batch in requests.Chunk(64))
         {
-            var reads = Array.ConvertAll(batch, entry => entry.Request);
+            var reads = Array.ConvertAll(batch, entry => entry.Checkpoint);
 
             while (true)
             {
@@ -73,7 +116,6 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
             }
         }
 
-        await CheckEffectsAsync(_effects.TakeLast(requests.Count), token);
     }
 
     async Task CheckEffectsAsync(IEnumerable<KvGetBatchRequest> expected, CancellationToken ct)

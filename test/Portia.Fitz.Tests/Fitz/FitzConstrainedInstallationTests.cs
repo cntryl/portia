@@ -1,0 +1,34 @@
+namespace Cntryl.Portia;
+
+/// <summary>Qualifies application startup at the processor and route counts of a large installation.</summary>
+[Trait("Category", "FleetQualification")]
+public sealed class FitzConstrainedInstallationTests
+{
+    /// <summary>A constrained worker settles a large installation while hosting the application routes.</summary>
+    [Fact]
+    public async Task ShouldSettleInstallationGivenHundredsOfProcessorsAndRoutes()
+    {
+        // Arrange
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromMinutes(8));
+        var ct = deadline.Token;
+        var shape = new ScaleShape(Guid.NewGuid().ToString("N"), 215, 258, 40, 1);
+        var broker = await ScaleBroker.EnsureAsync(ct);
+
+        // Act
+        var installed = await PatternScaleFleet.QualifyInstallationAsync(shape, broker.Endpoint, 10_000, 512, ct);
+
+        // Assert
+        Assert.Equal(512, installed.Routes);
+        Assert.Equal(473, installed.Ready);
+        Assert.Equal(118_250, installed.DurableEffects);
+        Assert.Equal(installed.DurableEffects, installed.Handled);
+        Assert.InRange(installed.PeakMemoryBytes, 1, 512L * 1024 * 1024 - 1);
+        Assert.True(installed.LimitsVerified);
+        Assert.Equal(0, installed.LeaseLosses);
+        Assert.Empty(installed.ProcessorErrors);
+        TestContext.Current.TestOutputHelper!.WriteLine(
+            $"10,000 installation events committed in {installed.Emit.TotalSeconds:F2}s. " +
+            $"Durable catch-up in {installed.CatchUp.TotalSeconds:F2}s with {installed.PeakMemoryBytes / 1_048_576.0:F1} MiB peak.");
+    }
+}
