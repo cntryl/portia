@@ -41,7 +41,7 @@ public sealed class JsonRequestSerializer : IRequestSerializer, IRequestDeserial
             contract.Type != registration.RequestType)
         {
             throw new InvalidOperationException(
-                $"The request JSON contract '{discriminator.Name}' version {discriminator.Version} for '{registration.RequestType}' is unavailable in the RPC deserializer.");
+                $"The request JSON contract '{discriminator.Name}' version {discriminator.Version} for '{registration.RequestType}' is unavailable in the configured deserializer.");
         }
     }
 
