@@ -32,10 +32,6 @@ static class FitzRouting
     ///     segments included, using the same <c>"*"</c> sentinel as the route declaration itself),
     ///     not one resolved call's concrete route.
     /// </summary>
-    public static string ResolveRpcWorkerPattern<TRequest>(RequestTransportCatalog catalog)
-        where TRequest : IRequestBase =>
-        ResolveRpcWorkerPattern(catalog.Require(typeof(TRequest), RequestTransportId.Callable).Route);
-
     internal static string ResolveRpcWorkerPattern(RequestRouteAttribute route) =>
         $"rpc://{PatternSegment(route.Realm, nameof(route.Realm))}/{PatternSegment(route.Area, nameof(route.Area))}" +
         $"/{PatternSegment(route.Resource, nameof(route.Resource))}/{PatternSegment(route.Operation, nameof(route.Operation))}";
@@ -54,18 +50,33 @@ static class FitzRouting
     ) =>
         ResolveRoute(catalog.Require(request.GetType(), RequestTransportId.Queue).Route, "queue", request, routeValues, false);
 
-    internal static bool MatchesQueueDelivery(RequestRouteAttribute declared, string route, IRequest request)
-    {
-        const string prefix = "queue://";
+    internal static bool MatchesRpcDelivery(RequestRouteAttribute declared, string route, IRequestBase request) =>
+        MatchesDelivery(declared, route, request, "rpc://", includeOperation: true);
 
+    internal static bool MatchesQueueDelivery(RequestRouteAttribute declared, string route, IRequest request) =>
+        MatchesDelivery(declared, route, request, "queue://", includeOperation: false);
+
+    internal static bool MatchesNoticeDelivery(RequestRouteAttribute declared, string route, IRequest request) =>
+        MatchesDelivery(declared, route, request, "notice://", includeOperation: false);
+
+    static bool MatchesDelivery(
+        RequestRouteAttribute declared,
+        string route,
+        IRequestBase request,
+        string prefix,
+        bool includeOperation
+    )
+    {
         if (!route.StartsWith(prefix, StringComparison.Ordinal))
             return false;
 
-        return route[prefix.Length..].Split('/') is [var realm, var area, var resource]
-            && Matches(declared.Realm, realm)
-            && Matches(declared.Area, area)
-            && Matches(declared.Resource, resource)
-            && (request is not ITenantRequest tenant || realm == tenant.Tenant.Value);
+        var segments = route[prefix.Length..].Split('/');
+        return segments.Length == (includeOperation ? 4 : 3)
+            && Matches(declared.Realm, segments[0])
+            && Matches(declared.Area, segments[1])
+            && Matches(declared.Resource, segments[2])
+            && (!includeOperation || Matches(declared.Operation, segments[3]))
+            && (request is not ITenantRequest tenant || segments[0] == tenant.Tenant.Value);
 
         static bool Matches(string pattern, string value) =>
             value.Length is > 0 and <= MaximumSegmentLength &&

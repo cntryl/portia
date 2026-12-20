@@ -117,5 +117,63 @@ public sealed class FitzRoutingTests
         Assert.Equal(expected, matches);
     }
 
+    /// <summary>An RPC delivery matches the received request's concrete tenant and declared segments.</summary>
+    [Theory]
+    [InlineData("rpc://tenant-a/routing/probe/run", true)]
+    [InlineData("rpc://tenant-b/routing/probe/run", false)]
+    [InlineData("rpc://tenant-a/routing/probe/list", false)]
+    [InlineData("rpc://tenant-a/routing/probe", false)]
+    public void ShouldValidateRpcDeliveryGivenConcreteRoute(string route, bool expected)
+    {
+        // Arrange
+        var request = new TenantRoutingProbe(new TenantId("tenant-a"));
+        var declared = new RequestRouteAttribute("*", "routing", "probe", "run");
+
+        // Act
+        var matches = FitzRouting.MatchesRpcDelivery(declared, route, request);
+
+        // Assert
+        Assert.Equal(expected, matches);
+    }
+
+    /// <summary>A notice delivery matches its three declared route segments and tenant.</summary>
+    [Theory]
+    [InlineData("notice://tenant-a/routing/probe", true)]
+    [InlineData("notice://tenant-b/routing/probe", false)]
+    [InlineData("notice://tenant-a/routing/other", false)]
+    [InlineData("notice://tenant-a/routing/probe/run", false)]
+    public void ShouldValidateNoticeDeliveryGivenConcreteRoute(string route, bool expected)
+    {
+        // Arrange
+        var request = new TenantRoutingProbe(new TenantId("tenant-a"));
+        var declared = new RequestRouteAttribute("*", "routing", "probe", "run");
+
+        // Act
+        var matches = FitzRouting.MatchesNoticeDelivery(declared, route, request);
+
+        // Assert
+        Assert.Equal(expected, matches);
+    }
+
+    /// <summary>The actual request type equals the one selected for the worker.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShouldMatchExactRpcContractGivenRelatedRequest(bool exact)
+    {
+        // Arrange
+        var request = exact ? new ContractProbe() : new DerivedContractProbe();
+
+        // Act
+        var matches = FitzRpcRequestServer.IsSelectedContract<ContractProbe>(request);
+
+        // Assert
+        Assert.Equal(exact, matches);
+    }
+
+    record ContractProbe : IRequest;
+
+    sealed record DerivedContractProbe : ContractProbe;
+
     sealed record TenantRoutingProbe(TenantId Tenant) : IRequest, ITenantRequest;
 }

@@ -19,6 +19,9 @@ public sealed class FitzRpcRequestServer(
 {
     internal static RequestError UnexpectedRequestContract { get; } = RequestError.Validation("Unexpected request contract.");
 
+    internal static bool IsSelectedContract<TRequest>(IRequestBase request) where TRequest : IRequestBase =>
+        request.GetType() == typeof(TRequest);
+
     // Resolving the fallback catalog opens a scope and re-reads every generated descriptor, so it
     // happens once for the life of the server even when two registrations race.
     readonly Lazy<RequestTransportCatalog> _catalog = new(() => catalog ?? Compose(scopeFactory),
@@ -145,8 +148,9 @@ public sealed class FitzRpcRequestServer(
     public ValueTask<RpcWorkerRegistration> RegisterAsync<TRequest>(CancellationToken ct = default)
         where TRequest : IRequest
     {
-        var pattern = FitzRouting.ResolveRpcWorkerPattern<TRequest>(Catalog());
-        var requestName = Catalog().Require(typeof(TRequest), RequestTransportId.Callable).Discriminator.Name;
+        var registration = Catalog().Require(typeof(TRequest), RequestTransportId.Callable);
+        var pattern = FitzRouting.ResolveRpcWorkerPattern(registration.Route);
+        var requestName = registration.Discriminator.Name;
 
         return new ValueTask<RpcWorkerRegistration>(_rpc.RegisterWorkerAsync(
             pattern,
@@ -180,7 +184,8 @@ public sealed class FitzRpcRequestServer(
                 }
 
 
-                if (envelope.Request is not TRequest typed)
+                if (!IsSelectedContract<TRequest>(envelope.Request) ||
+                    !FitzRouting.MatchesRpcDelivery(registration.Route, request.Route, envelope.Request))
                 {
                     var failure = UnexpectedRequestContract;
                     using var process = PortiaTelemetry.StartProcess(requestName, invocation, envelope.TraceContext);
@@ -211,7 +216,7 @@ public sealed class FitzRpcRequestServer(
 
                 try
                 {
-                    _ = await RequestDispatch.SendAsync(actorValidator, bus, typed,
+                    _ = await RequestDispatch.SendAsync(actorValidator, bus, (TRequest)envelope.Request,
                             envelope.ToDelivery(invocation, scope.ServiceProvider.GetService<TimeProvider>()),
                             async (outcome, token) =>
                             {
@@ -249,7 +254,11 @@ public sealed class FitzRpcRequestServer(
     /// </remarks>
     public ValueTask<RpcWorkerRegistration> RegisterAsync<TRequest, TOut>(CancellationToken ct = default)
         where TRequest : IRequest<TOut>
-        => RegisterAsync<TRequest, TOut>(FitzRouting.ResolveRpcWorkerPattern<TRequest>(Catalog()), null, ct);
+    {
+        var declared = Catalog().Require(typeof(TRequest), RequestTransportId.Callable).Route;
+        return RegisterAsync<TRequest, TOut>(FitzRouting.ResolveRpcWorkerPattern(declared),
+            (request, route) => FitzRouting.MatchesRpcDelivery(declared, route, request) ? null : UnexpectedRequestContract, ct);
+    }
 
     internal ValueTask<RpcWorkerRegistration> RegisterAsync<TRequest, TOut>(
         string pattern,
@@ -292,8 +301,8 @@ public sealed class FitzRpcRequestServer(
                 }
 
 
-                var failure = envelope.Request is TRequest typed
-                    ? reject?.Invoke(typed, request.Route)
+                var failure = IsSelectedContract<TRequest>(envelope.Request)
+                    ? reject?.Invoke((TRequest)envelope.Request, request.Route)
                     : UnexpectedRequestContract;
 
                 if (failure is not null)
