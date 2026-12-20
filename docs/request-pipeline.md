@@ -67,8 +67,8 @@ error. The sampled request span retains the original exception and callers recei
 Caller cancellation still propagates as cancellation. Applications can return their own
 `Unavailable` result when a provider-specific read failure or preflight check calls for it.
 
-Each dispatch makes at most one handler attempt. The caller can retry with the original business operation ID
-when the application supports exact retries. Keep unresolved writes explicit. An
+Each dispatch makes at most one handler attempt. The caller can retry with the original business
+operation ID when the application supports exact retries. Keep unresolved writes explicit. An
 `EventStreamCommitUnknownException` propagates through the bus even when its cause was transient,
 and the caller reconciles the original operation. [Unknown commits](aggregates.md#resolve-append-conflicts-and-unknown-commits)
 
