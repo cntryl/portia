@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
 namespace Cntryl.Portia;
@@ -14,8 +15,11 @@ sealed class RequestScheduleStartupService(
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
+        var catalog = services.GetService<RequestTransportCatalog>()
+            ?? new RequestTransportCatalog(services.GetServices<RequestTransportRegistration>());
+
         foreach (var declaration in declarations)
-            declaration.Validate();
+            declaration.Validate(catalog);
 
         _scheduler = services.GetService(typeof(IRequestScheduler)) as IRequestScheduler
                      ?? throw new InvalidOperationException(

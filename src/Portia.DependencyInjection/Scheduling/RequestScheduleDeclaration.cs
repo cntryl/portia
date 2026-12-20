@@ -5,13 +5,16 @@ sealed class RequestScheduleDeclaration<TRequest>(TRequest request, RequestSched
 {
     public bool EnqueueOnFiring => options.Spec.EnqueueOnFiring;
 
-    public void Validate()
+    public void Validate(RequestTransportCatalog catalog)
     {
         if (!options.TryGetSystemIdentity(out _))
         {
             throw new InvalidOperationException(
                 $"Startup schedule for '{typeof(TRequest)}' requires one explicit Portia system actor with an issued subject.");
         }
+
+        if (EnqueueOnFiring)
+            RequestScheduleSpec.RequireHandoffTransports(request, catalog.Get(request.GetType()));
     }
 
     public ValueTask<string> EnsureAsync(IRequestScheduler scheduler, CancellationToken ct) =>

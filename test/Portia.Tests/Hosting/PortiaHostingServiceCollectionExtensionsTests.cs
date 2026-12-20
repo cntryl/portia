@@ -124,6 +124,47 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
         Assert.Empty(scheduler.Requests);
     }
 
+    /// <summary>Invalid handoff capability stops startup before the first durable schedule write.</summary>
+    [Fact]
+    public async Task ShouldLeaveSchedulesUnchangedGivenLaterHandoffWithoutQueueCapability()
+    {
+        // Arrange
+        var scheduler = new RecordingStartupScheduler();
+        var registration = new RequestTransportRegistration(typeof(FitzHostedRequest),
+            [RequestTransportId.Schedule], new RequestRouteAttribute("*", "startup", "schedule", "run"),
+            new DiscriminatorAttribute("test.startup.schedule"));
+        var services = new ServiceCollection();
+        _ = services.AddSingleton(new RequestTransportCatalog([registration]));
+        _ = services.AddSingleton<IRequestScheduler>(scheduler);
+        var spec = new RequestScheduleSpec("0 0 * * *");
+        _ = services.AddPortia()
+            .AddRequestSchedule(new FitzHostedRequest(), new RequestScheduleOptions(spec, RequestActor.System)
+            {
+                RouteValues = new RequestRouteValues("first")
+            })
+            .AddRequestSchedule(new FitzHostedRequest(),
+                new RequestScheduleOptions(spec with { EnqueueOnFiring = true }, RequestActor.System)
+                {
+                    RouteValues = new RequestRouteValues("second")
+                })
+            .AddWorkers().UseSingleProcessWorkloads();
+
+        using var provider = services.BuildServiceProvider();
+        var hosted = provider.GetServices<IHostedService>().OfType<RequestScheduleStartupService>().Single();
+        var ct = TestContext.Current.CancellationToken;
+
+        // Act
+        var error = await Record.ExceptionAsync(async () =>
+        {
+            await hosted.StartAsync(ct);
+            await hosted.StartedAsync(ct);
+        });
+
+        // Assert
+        Assert.Equal(RequestTransportId.Queue, Assert.IsType<InvalidRequestTransportException>(error).Transport);
+        Assert.Empty(scheduler.Requests);
+    }
+
     /// <summary>Provider persistence failures propagate and stop worker startup.</summary>
     [Fact]
     public async Task ShouldFailWorkerStartupGivenSchedulePersistenceFails()

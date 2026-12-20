@@ -225,7 +225,8 @@ for other firings. Schedule metric labels omit raw routes and tenant IDs.
 Set `EnqueueOnFiring` on a schedule using `RequestScheduleDeliveryMode.One`, the default. The
 request must implement both `ISchedulable` and `IQueuable`. Register both transports in the request
 catalog and the application's `IScheduledRequestQueueHandoff` on the schedule worker. Fitz and the
-in-memory scheduler check both capabilities before replacing an existing definition.
+in-memory scheduler check both capabilities before replacing an existing definition. Worker startup
+checks every declared handoff before saving any schedule.
 
 ```csharp
 services.AddScoped<IScheduledRequestQueueHandoff, AccountScheduleQueueHandoff>();
