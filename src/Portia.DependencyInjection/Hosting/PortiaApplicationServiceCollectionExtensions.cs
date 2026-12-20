@@ -56,7 +56,8 @@ public static class PortiaApplicationServiceCollectionExtensions
             provider.GetServices<RequestGuardRegistration>(),
             provider.GetServices<RequestTransportRegistration>(),
             provider.GetRequiredService<PortiaBuilder>().AuthorizationRequirement(),
-            provider.GetRequiredService<PortiaBuilder>().RequestActorAuthorizationRequired));
+            provider.GetRequiredService<PortiaBuilder>().RequestActorAuthorizationRequired,
+            provider.GetRequiredService<PortiaBuilder>().ActorPolicies));
         services.TryAddSingleton<PortiaStartupValidationRegistry>();
         services.AddOptions<PortiaStartupOptions>();
         services.TryAddSingleton<PortiaDependencyStartup>();

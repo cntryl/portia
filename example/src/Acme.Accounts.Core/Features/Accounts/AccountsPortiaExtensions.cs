@@ -32,6 +32,7 @@ public static class AccountsPortiaExtensions
 
         return builder.AddEventStreamSource<AccountOpened>(EventStreamPattern.ForTenant(StreamArea))
             .RequireAuthorization()
+            .AddRequestActorPolicy<IAccountRequest>(RequestActorPolicy.Authenticated)
             .AddRequestAuthorizer<TenantRequestAuthorizer>(AuthorizationStage.Principal)
             .AddRequestFeature(static feature => feature
                 .AddRequestHandler<OpenAccountHandler>()
@@ -41,9 +42,10 @@ public static class AccountsPortiaExtensions
 
     /// <summary>Registers the balance directory when the host supplies its read port.</summary>
     public static PortiaBuilder AddAccountBalanceDirectory(this PortiaBuilder builder) =>
-        builder.AddRequestFeature(static feature => feature
-            .AddRequestHandler<ListAccountBalancesHandler>()
-            .AddRequestAuthorizer<AccountBalanceDirectoryAuthorizer>());
+        builder.AddRequestActorPolicy<ListAccountBalances>(RequestActorPolicy.Authenticated)
+            .AddRequestFeature(static feature => feature
+                .AddRequestHandler<ListAccountBalancesHandler>()
+                .AddRequestAuthorizer<AccountBalanceDirectoryAuthorizer>());
 
     /// <summary>Registers the provider-neutral balance projector.</summary>
     public static PortiaBuilder AddAccountProjection(this PortiaBuilder builder, ProjectorIdentity identity) =>

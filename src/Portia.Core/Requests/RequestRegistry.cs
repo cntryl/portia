@@ -12,6 +12,7 @@ public sealed class RequestRegistry
     readonly Dictionary<Type, RequestHandlerRegistration> _handlers = [];
 
     readonly Dictionary<Type, string> _names = [];
+    readonly Dictionary<Type, RequestActorPolicy> _actorPolicies = [];
 
     // Registrations are fixed for the life of the process, so the applicable set for a request
     // type is computed once instead of re-filtered and re-allocated on every dispatch.
@@ -60,7 +61,8 @@ public sealed class RequestRegistry
         IEnumerable<RequestGuardRegistration> guards,
         IEnumerable<RequestTransportRegistration> requests,
         RequestAuthorizationRequirement? authorization,
-        bool requestActorAuthorizationRequired = false
+        bool requestActorAuthorizationRequired = false,
+        IReadOnlyDictionary<Type, RequestActorPolicy>? actorPolicies = null
     )
     {
         ArgumentNullException.ThrowIfNull(handlers);
@@ -170,12 +172,37 @@ public sealed class RequestRegistry
         ScopedPermissionRequestTypes = _handlers.Keys
             .Where(type => scopedAuthorizers.Any(authorizer => authorizer.ScopeType.IsAssignableFrom(type)))
             .ToFrozenSet();
+        var conflictingActorPolicies = new HashSet<Type>();
+
+        if (actorPolicies is { Count: > 0 })
+        {
+            foreach (var type in _handlers.Keys)
+            {
+                var selected = actorPolicies.Where(item => item.Key.IsAssignableFrom(type))
+                    .Select(item => item.Value).Distinct().ToArray();
+
+                if (selected.Length == 0)
+                    continue;
+
+                if (selected is not [var policy] || ActorClassificationCount(type) > 1 ||
+                    LegacyActorPolicy(type) is { } legacy && policy != legacy)
+                {
+                    _ = conflictingActorPolicies.Add(type);
+                    continue;
+                }
+
+                _actorPolicies.Add(type, policy);
+            }
+        }
+
+        ConflictingActorPolicyTypes = conflictingActorPolicies.ToFrozenSet();
         RequiresAuthorization = authorization is not null;
         var unprotected = authorization is null
             ? FrozenSet<Type>.Empty
             : _handlers.Values
                 .Where(registration => registration.Permission is null &&
                                        !authorization.AllowsAnonymous(registration.RequestType) &&
+                                       !_actorPolicies.ContainsKey(registration.RequestType) &&
                                        !_authorizers.Any(authorizer =>
                                            authorizer.ScopeType.IsAssignableFrom(registration.RequestType)))
                 .Select(registration => registration.RequestType)
@@ -185,14 +212,14 @@ public sealed class RequestRegistry
             ? _handlers.Keys.Where(type =>
             {
                 var count = ActorClassificationCount(type);
-                return count > 1 || (requestActorAuthorizationRequired && count == 0);
+                return count > 1 || (requestActorAuthorizationRequired && count == 0 && !_actorPolicies.ContainsKey(type));
             }).ToFrozenSet()
             : FrozenSet<Type>.Empty;
         MissingActorAuthorizationTypes = authorization is null
             ? FrozenSet<Type>.Empty
             : _handlers.Keys.Where(type =>
             {
-                if (ActorClassificationCount(type) != 1)
+                if (_actorPolicies.ContainsKey(type) || ActorClassificationCount(type) != 1)
                     return false;
 
                 if (typeof(IPublicRequest).IsAssignableFrom(type))
@@ -206,7 +233,7 @@ public sealed class RequestRegistry
                     authorizer.ScopeType.IsAssignableFrom(type));
             }).ToFrozenSet();
         UnprotectedRequestTypes = unprotected.Concat(InvalidActorClassificationTypes)
-            .Concat(MissingActorAuthorizationTypes).ToFrozenSet();
+            .Concat(MissingActorAuthorizationTypes).Concat(ConflictingActorPolicyTypes).ToFrozenSet();
     }
 
     internal static InvalidOperationException ConflictingAuthorizationRole(Type type) => new(
@@ -227,6 +254,17 @@ public sealed class RequestRegistry
     internal IReadOnlySet<Type> InvalidActorClassificationTypes { get; }
 
     internal IReadOnlySet<Type> MissingActorAuthorizationTypes { get; }
+
+    internal IReadOnlySet<Type> ConflictingActorPolicyTypes { get; }
+
+    internal RequestActorPolicy? ActorPolicy(Type type) =>
+        _actorPolicies.TryGetValue(type, out var policy) ? policy : null;
+
+    static RequestActorPolicy? LegacyActorPolicy(Type type) =>
+        typeof(IAuthenticatedRequest).IsAssignableFrom(type) ? RequestActorPolicy.Authenticated
+        : typeof(ISystemRequest).IsAssignableFrom(type) ? RequestActorPolicy.System
+        : typeof(IPublicRequest).IsAssignableFrom(type) ? RequestActorPolicy.Public
+        : null;
 
     static int ActorClassificationCount(Type type) =>
         (typeof(IAuthenticatedRequest).IsAssignableFrom(type) ? 1 : 0) +
@@ -251,7 +289,8 @@ public sealed class RequestRegistry
                     .. registry._guards.Where(registration => registration.ScopeType.IsAssignableFrom(type))
                 ],
                 registry.UnprotectedRequestTypes.Contains(type),
-                registry.TenantRequestTypes.Contains(type)),
+                registry.TenantRequestTypes.Contains(type),
+                registry.ActorPolicy(type)),
         this);
 
     // A declared permission joins the list at its own stage. The sort is stable, so the declared check

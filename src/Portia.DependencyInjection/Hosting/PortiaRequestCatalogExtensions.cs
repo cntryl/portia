@@ -68,22 +68,23 @@ public static class PortiaRequestCatalogExtensions
     {
         var handler = registry.FindHandler(type);
         var authorizers = registry.Policies(type).Authorizers;
+        var composed = registry.ActorPolicy(type);
         var authenticated = typeof(IAuthenticatedRequest).IsAssignableFrom(type);
         var system = typeof(ISystemRequest).IsAssignableFrom(type);
         var isPublic = typeof(IPublicRequest).IsAssignableFrom(type);
-        var actor = (authenticated, system, isPublic) switch
+        var actor = composed?.ToString().ToLowerInvariant() ?? ((authenticated, system, isPublic) switch
         {
             (true, false, false) => "authenticated",
             (false, true, false) => "system",
             (false, false, true) => "public",
             (false, false, false) => "unspecified",
             _ => "ambiguous"
-        };
+        });
 
         var description = new JsonObject
         {
             ["actor"] = actor,
-            ["standardActorPolicy"] = authorizers.Any(item => item.AuthorizerType == typeof(AuthenticatedRequestActorAuthorizer)
+            ["standardActorPolicy"] = composed.HasValue || authorizers.Any(item => item.AuthorizerType == typeof(AuthenticatedRequestActorAuthorizer)
                 || item.AuthorizerType == typeof(SystemRequestActorAuthorizer)),
             ["permission"] = handler?.StaticPermission,
             ["dynamicPermission"] = handler is { StaticPermission: null, Permission: not null },
