@@ -265,11 +265,11 @@ public sealed class QueueRunner(
 
     static void ValidateScope(IQueueDeliveryScope scope) => scope.Options.Validate();
 
-    static ValueTask ReleaseAsync(IQueueDeliveryScope scope, IQueuedRequest queued, CancellationToken ct)
+    static ValueTask ReleaseAsync(IQueueDeliveryScope scope, IQueuedRequest queued, CancellationToken ct, bool requireBackoff = false)
     {
         ct.ThrowIfCancellationRequested();
         queued.ReservationCancellation.ThrowIfCancellationRequested();
-        return scope.Options.RetryDelay is { } delay
+        return scope.Options.RetryDelay is { } delay && (!requireBackoff || delay > TimeSpan.Zero)
             ? queued.RetryAsync(delay, ct)
             : queued.AbandonAsync(ct);
     }
@@ -298,15 +298,23 @@ public sealed class QueueRunner(
         if (!ct.IsCancellationRequested && queued.ReservationCancellation.IsCancellationRequested)
             return RequestDeliveryOutcome.Fault;
 
-        var permanent = exception is JsonException ||
-                        RequestEnvelopeFailure.GetKind(exception) is RequestEnvelopeFailureKind.Permanent;
+        var kind = RequestEnvelopeFailure.GetKind(exception);
+
+        if (kind is RequestEnvelopeFailureKind.NewerContractVersion)
+        {
+            // Keep the original delivery available to a compatible worker and use the transport's backoff in immediate-retry mode.
+            await ReleaseAsync(scope, queued, ct, requireBackoff: true).ConfigureAwait(false);
+            return RequestDeliveryOutcome.Abandoned;
+        }
+
+        var permanent = exception is JsonException || kind is RequestEnvelopeFailureKind.Permanent;
         var terminal = permanent
             ? QueuedRequestTerminalReason.DeserializationFailure
             : QueuedRequestTerminalReason.RetryLimitReached;
 
         if (permanent || IsRetryLimitReached(scope, queued))
         {
-            if (!permanent && RequestEnvelopeFailure.GetKind(exception) is null)
+            if (!permanent && kind is null)
             {
                 PortiaTelemetry.RecordRunnerFault(nameof(QueueRunner), RunnerFaultStage.Execution, exception, _logger);
             }
