@@ -652,6 +652,68 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         Assert.Equal(original.Metadata, roundTripped.Metadata);
     }
 
+    /// <summary>Uses the event name and schema version for filtering and preserves untagged writes.</summary>
+    [Fact]
+    public async Task ShouldFilterTaggedEventGivenMixedWriterHistory()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await _broker.CreateClientAsync();
+        const string eventName = "test.value.changed";
+        var serializer = TestJson.DomainSerializer(new DomainEventTypeCatalog().Register<ValueChanged>(1, eventName));
+        var store = new FitzEventStore(client.Stream, serializer);
+        var aggregateId = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress("portia-integration", $"event-filter-{aggregateId}", aggregateId.ToString());
+        var route = stream.ToString();
+        var oldEvent = new ValueChanged(1);
+        oldEvent.AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), aggregateId, 1, DateTimeOffset.UtcNow));
+
+        await using (var session = await client.Stream.BeginAsync(route, ct: ct))
+        {
+            _ = await session.AppendAsync(0, serializer.Serialize(oldEvent), Encoding.UTF8.GetBytes(route), ct: ct);
+            await session.CommitAsync(StreamCommitMode.Sync, ct);
+        }
+
+        var newEvent = new ValueChanged(2);
+        newEvent.AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), aggregateId, 2, DateTimeOffset.UtcNow));
+        await store.AppendAsync(stream, 1, [newEvent], ct);
+        var nextSerializer = TestJson.DomainSerializer(new DomainEventTypeCatalog().Register<ValueChanged>(2, eventName));
+        var nextStore = new FitzEventStore(client.Stream, nextSerializer);
+        var nextEvent = new ValueChanged(3);
+        nextEvent.AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), aggregateId, 3, DateTimeOffset.UtcNow));
+        await nextStore.AppendAsync(stream, 2, [nextEvent], ct);
+        var pattern = EventStreamPattern.ForPattern(stream.Realm, stream.Area);
+        var options = new StreamReadOptions
+        {
+            Filter = new StreamFilterSet
+            {
+                Clauses = [new StreamFilterClause { Kind = StreamFilterClauseKind.NotEquals, Value = "1:test.value.changed" }]
+            }
+        };
+
+        // Act
+        var page = await client.Stream.ReadAsync(pattern.ToString(), 0, StreamReadMode.Replay, options, ct).FirstAsync(ct);
+
+        // Assert
+        Assert.Collection(page.Items,
+            item =>
+            {
+                Assert.Equal(StreamReadItemKind.Event, item.Kind);
+                Assert.Equal(oldEvent.Metadata, serializer.Deserialize(Assert.IsType<StreamRecord>(item.Record).Body).Metadata);
+            },
+            item =>
+            {
+                Assert.Equal(StreamReadItemKind.Filtered, item.Kind);
+                Assert.Equal(StreamFilteredReason.ServerFilter, item.Reason);
+                Assert.Equal(1UL, item.Offset);
+            },
+            item =>
+            {
+                Assert.Equal(StreamReadItemKind.Event, item.Kind);
+                Assert.Equal(nextEvent.Metadata, nextSerializer.Deserialize(Assert.IsType<StreamRecord>(item.Record).Body).Metadata);
+            });
+    }
+
     /// <summary>
     ///     Verifies schema evolution against real, persisted bytes rather than an in-memory JSON
     ///     round trip: an event written by an old serializer configuration (only the old CLR type

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Text;
@@ -551,11 +552,16 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
 
             var route = stream.ToString();
             var streamMetadata = Encoding.UTF8.GetBytes(route);
-            var batch = new ReadOnlyMemory<byte>[events.Count];
+            var batch = new (ReadOnlyMemory<byte> Body, string? Discriminator)[events.Count];
 
             for (var index = 0; index < batch.Length; index++)
-                batch[index] = _serializer.Serialize(events[index]);
-
+            {
+                var domainEvent = events[index];
+                batch[index] = _serializer is JsonDomainEventSerializer json
+                    ? (json.Serialize(domainEvent, out var discriminator),
+                        string.Create(CultureInfo.InvariantCulture, $"{discriminator.Version}:{discriminator.Name}"))
+                    : (_serializer.Serialize(domainEvent), null);
+            }
 
             IStreamSession session;
 
@@ -581,9 +587,10 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                     var expectedOffset = checked(expectedStreamPosition + (ulong)index);
                     _ = await session.AppendAsync(
                         expectedOffset,
-                        batch[index],
+                        batch[index].Body,
                         streamMetadata,
-                        ct: ct).ConfigureAwait(false);
+                        batch[index].Discriminator,
+                        ct).ConfigureAwait(false);
                 }
 
                 commitRequested = true;
@@ -685,7 +692,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         string route,
         byte[] streamMetadata,
         ulong offset,
-        ReadOnlyMemory<byte>[] batch,
+        (ReadOnlyMemory<byte> Body, string? Discriminator)[] batch,
         CancellationToken ct
     )
     {
@@ -707,7 +714,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                     if (item.Kind != StreamReadItemKind.Event || item.Record is not { } record ||
                         record.Offset != offset || record.Route != route ||
                         record.Metadata is not { } metadata || !metadata.Span.SequenceEqual(streamMetadata) ||
-                        !record.Body.Span.SequenceEqual(batch[index].Span))
+                        !record.Body.Span.SequenceEqual(batch[index].Body.Span))
                     {
                         return false;
                     }

@@ -100,22 +100,24 @@ public sealed class JsonDomainEventSerializer : IDomainEventSerializer
     }
 
     /// <inheritdoc />
-    public ReadOnlyMemory<byte> Serialize(DomainEvent ev)
+    public ReadOnlyMemory<byte> Serialize(DomainEvent ev) => Serialize(ev, out _);
+
+    internal ReadOnlyMemory<byte> Serialize(DomainEvent ev, out (string Name, int Version) discriminator)
     {
         ArgumentNullException.ThrowIfNull(ev);
 
         var type = ev.GetType();
-        var (name, version) = _catalog.Describe(type);
+        discriminator = _catalog.Describe(type);
         var metadata = JsonSerializer.SerializeToUtf8Bytes(ev.Metadata,
             PortiaCoreJsonContext.Default.DomainEventMetadata);
         var payload = JsonSerializer.SerializeToUtf8Bytes(ev, _options.GetTypeInfo(type));
-        var capacity = checked(metadata.Length + payload.Length + name.Length * 6 + 64);
+        var capacity = checked(metadata.Length + payload.Length + discriminator.Name.Length * 6 + 64);
         var buffer = new ArrayBufferWriter<byte>(capacity);
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartObject();
-            writer.WriteString("name", name);
-            writer.WriteNumber("version", version);
+            writer.WriteString("name", discriminator.Name);
+            writer.WriteNumber("version", discriminator.Version);
             writer.WritePropertyName("metadata");
             writer.WriteRawValue(metadata, true);
             writer.WritePropertyName("payload");
