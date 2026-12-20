@@ -7,4 +7,4 @@ namespace Acme.Accounts.Common.Features.Accounts.Queries;
 /// <param name="AccountId">The account identity.</param>
 [Discriminator("accounts.get_account", 1)]
 public sealed record GetAccount(TenantId Tenant, Uuid AccountId)
-    : IRequest<AccountReadModel>, IReadOnlyRequest, IAccountRequest, ICallable;
+    : IRequest<AccountReadModel>, IReadOnlyRequest, IAccountRequest;

@@ -330,7 +330,7 @@ sealed class McpResourceEntry<TRequest, TOut>(
     Func<IReadOnlyDictionary<string, string>, TRequest> bind,
     McpResourceOptions<TOut> options)
     : McpResourceEntry(typeof(TRequest), options, template)
-    where TRequest : IRequest<TOut>, ICallable
+    where TRequest : IRequest<TOut>
 {
     internal override string MimeType => options.MediaType!;
 
@@ -399,7 +399,7 @@ sealed class McpPromptEntry<TRequest, TOut>(
     Func<TOut, IReadOnlyList<McpPromptMessage>> render,
     McpPromptOptions options)
     : McpPromptEntry(typeof(TRequest), options, name)
-    where TRequest : IRequest<TOut>, ICallable
+    where TRequest : IRequest<TOut>
 {
     internal override async ValueTask<GetPromptResult> GetAsync(
         IReadOnlyDictionary<string, string> values,

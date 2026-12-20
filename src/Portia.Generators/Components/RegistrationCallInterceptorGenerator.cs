@@ -276,16 +276,14 @@ public sealed partial class RegistrationCallInterceptorGenerator : IIncrementalG
     )
     {
         var diagnosticLocation = DiagnosticLocation.From(invocation.GetLocation());
-        var callable = type.AllInterfaces.Any(candidate =>
-            SymbolNames.Is(candidate, "Cntryl.Portia.ICallable"));
         var request = type.AllInterfaces.FirstOrDefault(candidate =>
             candidate.OriginalDefinition.ToDisplayString() is "Cntryl.Portia.IRequest"
                 or "Cntryl.Portia.IRequest<TOut>");
 
-        if (!callable || request is null)
+        if (request is null)
         {
             return new Call(InterceptableLocationModel.From(location), "MCP tool", null,
-                "the request must implement IRequest or IRequest<T> and ICallable", diagnosticLocation);
+                "the request must implement IRequest or IRequest<T>", diagnosticLocation);
         }
 
 

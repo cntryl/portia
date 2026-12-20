@@ -27,11 +27,10 @@ return services.AddPortia()
         .Destructive());
 ```
 
-`AddMcpTool<TRequest>()` requires `IRequest` or `IRequest<T>` plus `ICallable`. The existing
-`ICallable` marker gates RPC, queue, and MCP ingress; an HTTP route is opted in by its own `MapPortia*`
-call. Declaring a tool
-does not start a server, so the same shared setup remains safe in API, worker, test, and migration
-hosts.
+`AddMcpTool<TRequest>()` selects a concrete `IRequest` or `IRequest<T>` for MCP.
+The same request can be exposed over HTTP from its own `MapPortia*` call. Shared
+tool declarations can run in API, worker, test, and migration hosts. The host activates
+MCP separately.
 
 By default, the request's `Discriminator` name is the MCP tool name and its XML summary is the
 model-facing description. The request's existing Portia JSON contract is the complete input schema.
@@ -52,7 +51,7 @@ documentation when a property summary is absent) for input-field descriptions. F
 /// <summary>Finds an account by its identifier.</summary>
 public sealed record GetAccount(
     /// <param name="AccountId">The account identifier to look up.</param>
-    string AccountId) : IRequest<AccountView>, ICallable;
+    string AccountId) : IRequest<AccountView>;
 ```
 
 The generated JSON contract remains authoritative for field names and types. Property descriptions
@@ -125,7 +124,7 @@ works for policies that judge only the caller; an implementation that overrides 
 
 ## Resources and prompts
 
-Resources and prompts explicitly bind strings to an `IRequest<T>` that implements `ICallable`.
+Resources and prompts explicitly bind strings to an `IRequest<T>`.
 Portia dispatches that request through `IRequestBus` for every read or get. The registration's
 visibility controls discovery and guessed lookups; the request's authorizers still control tenant
 and object access. Each declaration must call `Authenticated()`, `Public()`, or
