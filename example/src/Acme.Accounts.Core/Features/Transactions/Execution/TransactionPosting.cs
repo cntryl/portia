@@ -4,6 +4,7 @@ using Acme.Accounts.Common.Features.Transactions.Events;
 using Acme.Accounts.Common.Features.Transactions.Models;
 using Acme.Accounts.Core.Features.Accounts;
 using Acme.Accounts.Core.Features.Transactions.Aggregates;
+using Acme.Accounts.Core.Features.Transactions.Ports;
 
 namespace Acme.Accounts.Core.Features.Transactions.Execution;
 
@@ -11,7 +12,8 @@ sealed class TransactionPosting(
     IAggregateReader reader,
     IAggregateExecutor aggregates,
     IAccountOperations operations,
-    IDomainEventReader events
+    IDomainEventReader events,
+    IPostingPeriodHint? periodHint = null
 )
 {
     internal async ValueTask<Result> PostAsync(
@@ -72,7 +74,7 @@ sealed class TransactionPosting(
 
         try
         {
-            var settled = await SettlePendingAsync(tenant, terms.AccountId, id, terms.AmountCents, null, context, ct)
+            var settled = await SettlePendingAsync(tenant, terms.AccountId, id, terms.AmountCents, transaction.StartPeriod, null, context, ct)
                 .ConfigureAwait(false);
             return settled.IsSuccess ? Result.Success : settled.Error;
         }
@@ -100,9 +102,10 @@ sealed class TransactionPosting(
         {
             var admission = await AdmitAsync(request, preflight, ct).ConfigureAwait(false);
             account = admission.IsSuccess ? admission.Value : null;
+            var startPeriod = account is null ? 0 : await FindStartPeriodAsync(request.Tenant, request.AccountId, ct).ConfigureAwait(false);
             started = await aggregates.ExecuteAsync<Transaction, bool>(transaction,
                 current => AggregateOutcome.CommitOnSuccess(current.IsNew && !admission.IsSuccess
-                    ? admission.Error! : current.Request(request.AccountId, amount, actor)), context, ct).ConfigureAwait(false);
+                    ? admission.Error! : current.Request(request.AccountId, amount, actor, startPeriod)), context, ct).ConfigureAwait(false);
         }
         else
         {
@@ -115,7 +118,7 @@ sealed class TransactionPosting(
         if (started.Value)
             return Result.Success;
 
-        var settled = await SettlePendingAsync(request.Tenant, request.AccountId, request.RequestId, amount, account, context, ct)
+        var settled = await SettlePendingAsync(request.Tenant, request.AccountId, request.RequestId, amount, transaction.StartPeriod, account, context, ct)
             .ConfigureAwait(false);
 
         if (!settled.IsSuccess)
@@ -129,24 +132,32 @@ sealed class TransactionPosting(
         Uuid accountId,
         Uuid transactionId,
         long amount,
+        long startPeriod,
         Account? account,
         IExecutionContext context,
         CancellationToken ct
     )
     {
-        account ??= await reader.HydrateAsync(new Account(tenant, accountId), ct).ConfigureAwait(false);
-        var opening = await ReadOpeningBalanceAsync(tenant, accountId, account, ct).ConfigureAwait(false);
+        var carry = 0L;
 
-        if (!opening.IsSuccess)
-            return opening.Error;
+        if (startPeriod == 0)
+        {
+            account ??= await reader.HydrateAsync(new Account(tenant, accountId), ct).ConfigureAwait(false);
+            var opening = await ReadOpeningBalanceAsync(tenant, accountId, account, ct).ConfigureAwait(false);
 
-        var carry = opening.Value;
+            if (!opening.IsSuccess)
+                return opening.Error;
 
-        for (long period = 0; ; period = checked(period + 1))
+            carry = opening.Value;
+        }
+
+        for (var period = startPeriod; ; period = checked(period + 1))
         {
             var owner = new BalancePeriod(tenant, accountId, period);
             var decision = await aggregates.ExecuteAsync<BalancePeriod, BalancePeriod.Decision>(owner,
-                current => AggregateOutcome.CommitOnSuccess(current.Decide(transactionId, amount, carry)),
+                current => AggregateOutcome.CommitOnSuccess(current.IsNew && period == startPeriod && startPeriod > 0
+                    ? RequestError.Unavailable("The original posting period is missing from the ledger.")
+                    : current.Decide(transactionId, amount, carry)),
                 context, ct).ConfigureAwait(false);
 
             if (!decision.IsSuccess)
@@ -161,6 +172,23 @@ sealed class TransactionPosting(
             return await aggregates.ExecuteAsync<Transaction, bool>(new Transaction(tenant, transactionId),
                 current => AggregateOutcome.Commit<bool>(current.Resolve(outcome)), context, ct).ConfigureAwait(false);
         }
+    }
+
+    async ValueTask<long> FindStartPeriodAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
+    {
+        if (periodHint is null)
+            return 0;
+
+        var candidate = await periodHint.ReadAsync(tenant, accountId, ct).ConfigureAwait(false);
+
+        if (candidate is not > 0)
+            return 0;
+
+        // A nonzero period can open only after its predecessor sealed and supplied its closing balance.
+        var owner = new BalancePeriod(tenant, accountId, candidate.Value);
+        var opening = await events.ReadRecordAsync(owner.Stream, 0, ct).ConfigureAwait(false);
+        return opening is { ResourceOffset: 0, Event: BalancePeriodOpened opened } &&
+            opening.Stream == owner.Stream && opened.Metadata.AggregateId == owner.Id ? candidate.Value : 0;
     }
 
     async ValueTask<Result<Account>> AdmitAsync(

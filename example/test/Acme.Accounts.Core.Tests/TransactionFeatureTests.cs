@@ -6,6 +6,7 @@ using Acme.Accounts.Common.Features.Transactions.Models;
 using Acme.Accounts.Common.Features.Transactions.Queries;
 using Acme.Accounts.Core.Features.Transactions;
 using Acme.Accounts.Core.Features.Transactions.Aggregates;
+using Acme.Accounts.Core.Features.Transactions.Ports;
 using Microsoft.Extensions.Configuration;
 
 namespace Acme.Accounts.Core.Tests;
@@ -323,6 +324,99 @@ public sealed class TransactionFeatureTests
             : [EventAssert.Expect<BalancePeriodOpened>(), settlement], ct);
     }
 
+    /// <summary>A proven hint bounds ledger reads by the rollout lag while an unproven hint falls back.</summary>
+    [Theory]
+    [InlineData(null, 0, 9)]
+    [InlineData(5L, 5, 4)]
+    [InlineData(8L, 8, 1)]
+    [InlineData(12L, 0, 9)]
+    public async Task ShouldBoundLedgerReadsGivenAdvisoryPeriod(long? candidate, int start, int expectedReads)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var hint = new PostingPeriodHint();
+        var reads = 0;
+        await using var app = CreateApplication(new AdvisoryBalance(), portia =>
+        {
+            _ = portia.Services.AddSingleton<IPostingPeriodHint>(hint);
+            var original = portia.Services.Last(service => service.ServiceType == typeof(IAggregateReader));
+            _ = portia.Services.Remove(original);
+            _ = portia.Services.AddScoped<IAggregateReader>(scope => new CountingReader(
+                (IAggregateReader)original.ImplementationFactory!(scope),
+                stream => stream.Resource.StartsWith($"balance-{account}-", StringComparison.Ordinal),
+                () => reads++));
+        });
+        Assert.True((await app.SendAsync(new OpenAccount(Tenant, account), RequestActor.System, ct)).IsSuccess);
+
+
+        for (var i = 0; i <= 8 * BalancePeriod.DecisionsPerPeriod; i++)
+            Assert.True((await app.SendAsync(new DepositFunds(Tenant, account, 1, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
+
+        reads = 0;
+        hint.Period = candidate;
+        var request = new DepositFunds(Tenant, account, 125, Uuid.CreateVersion4());
+
+        // Act
+        var posted = await app.SendAsync(request, RequestActor.System, ct);
+
+        // Assert
+        Assert.True(posted.IsSuccess);
+        Assert.Equal(expectedReads, reads);
+        var events = app.Services.GetRequiredService<IDomainEventReader>();
+        var intent = await events.ReadRecordAsync(Transaction.StreamFor(Tenant, request.RequestId), 0, ct);
+        Assert.Equal(start, Assert.IsType<TransactionRequested>(intent?.Event).StartPeriod);
+    }
+
+    /// <summary>A newer hint cannot reroute an unresolved posting after its original period seals.</summary>
+    [Fact]
+    public async Task ShouldRetainOriginalRoutingGivenLostResponseAndPeriodRollover()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var hint = new PostingPeriodHint();
+        var interrupt = 1;
+        var balance = new AdvisoryBalance
+        {
+            Read = _ => ValueTask.FromResult<Result<AccountReadModel>>(new AccountReadModel(account, 500))
+        };
+        await using var app = CreateApplication(balance, portia =>
+        {
+            _ = portia.Services.AddSingleton<IPostingPeriodHint>(hint);
+            var original = portia.Services.Last(service => service.ServiceType == typeof(IAggregateWriter));
+            _ = portia.Services.Remove(original);
+            _ = portia.Services.AddScoped<IAggregateWriter>(scope => new InterruptDebitWriter(
+                (IAggregateWriter)original.ImplementationFactory!(scope), () => Interlocked.Exchange(ref interrupt, 0) == 1));
+        });
+        Assert.True((await app.SendAsync(new OpenAccount(Tenant, account), RequestActor.System, ct)).IsSuccess);
+
+        for (var i = 1; i < 2 * BalancePeriod.DecisionsPerPeriod; i++)
+            Assert.True((await app.SendAsync(new DepositFunds(Tenant, account, 10, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
+
+        hint.Period = 1;
+        var request = new WithdrawFunds(Tenant, account, Uuid.CreateVersion4(), 125);
+        var lost = await Record.ExceptionAsync(async () => await app.SendAsync(request, RequestActor.System, ct));
+        var successor = new DepositFunds(Tenant, account, 10, Uuid.CreateVersion4());
+        Assert.True((await app.SendAsync(successor, RequestActor.System, ct)).IsSuccess);
+        hint.Period = 2;
+
+        // Act
+        var replay = await app.SendAsync(request, RequestActor.System, ct);
+        await app.RunUntilIdleAsync([Tenant], ct);
+
+        // Assert
+        Assert.IsType<EventStreamCommitUnknownException>(lost);
+        Assert.True(replay.IsSuccess);
+        var events = app.Services.GetRequiredService<IDomainEventReader>();
+        await EventAssert.StreamAsync(events, Transaction.StreamFor(Tenant, request.RequestId),
+            [EventAssert.Expect<TransactionRequested>(intent => intent.StartPeriod == 1),
+                EventAssert.Expect<TransactionPosted>(posting => posting.AmountCents == -125)], ct);
+        await EventAssert.StreamAsync(events, BalancePeriod.StreamFor(Tenant, account, 2),
+            [EventAssert.Expect<BalancePeriodOpened>(),
+                EventAssert.Expect<BalanceSettled>(decision => decision.TransactionId == successor.RequestId)], ct);
+    }
+
     /// <summary>Distinct refusals close a statement period and exact retries never cross into its successor.</summary>
     [Fact]
     public async Task ShouldCarryBalanceGivenLostRefusalAtPeriodClose()
@@ -475,12 +569,24 @@ public sealed class TransactionFeatureTests
         }
     }
 
-    sealed class CountingReader(IAggregateReader inner, EventStreamAddress stream, Action seen) : IAggregateReader
+    sealed class PostingPeriodHint : IPostingPeriodHint
     {
+        internal long? Period { get; set; }
+
+        public ValueTask<long?> ReadAsync(TenantId tenant, Uuid accountId, CancellationToken ct) => ValueTask.FromResult(Period);
+    }
+
+    sealed class CountingReader(IAggregateReader inner, Func<EventStreamAddress, bool> matches, Action seen) : IAggregateReader
+    {
+        internal CountingReader(IAggregateReader inner, EventStreamAddress stream, Action seen)
+            : this(inner, candidate => candidate == stream, seen)
+        {
+        }
+
         public ValueTask<TAggregate> HydrateAsync<TAggregate>(TAggregate aggregate, CancellationToken ct = default)
             where TAggregate : Aggregate
         {
-            if (aggregate.Stream == stream)
+            if (matches(aggregate.Stream))
                 seen();
 
             return inner.HydrateAsync(aggregate, ct);
