@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using Microsoft.Extensions.Hosting;
 
@@ -75,6 +76,95 @@ public sealed class TenantRequestAuthorizerTests
         Assert.True(result.IsSuccess);
     }
 
+    /// <summary>Trusted system dispatch still requires the application to serve the request tenant.</summary>
+    [Fact]
+    public async Task ShouldRejectSystemDispatchGivenInactiveTenant()
+    {
+        // Arrange
+        var directory = new FixedTenantDirectory(new TenantId("other"));
+        await using var app = CreateApplication(directory);
+
+        // Act
+        var result = await app.SendAsync(new TenantScopedCommand(Acme), RequestActor.System, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(RequestErrorKind.Validation, result.Error?.Kind);
+    }
+
+    /// <summary>HTTP handoff authorization checks the directory before enqueueing work.</summary>
+    [Fact]
+    public async Task ShouldRejectPreflightGivenInactiveTenant()
+    {
+        // Arrange
+        await using var app = CreateApplication(new FixedTenantDirectory());
+        var bus = app.Services.GetRequiredService<IRequestBus>();
+        var context = bus.CreateContext(RequestActor.System);
+
+        // Act
+        var result = await bus.AuthorizeAsync(new TenantScopedCommand(Acme), context, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(RequestErrorKind.Validation, result.Error?.Kind);
+    }
+
+    /// <summary>A hosted tenant request requires the same directory used by tenant workloads.</summary>
+    [Fact]
+    public async Task ShouldRejectStartupGivenTenantHandlerWithoutDirectory()
+    {
+        // Arrange
+        var builder = Host.CreateApplicationBuilder();
+        _ = builder.Services.AddPortia().AddRequestHandler<TenantScopedCommandHandler>();
+        using var host = builder.Build();
+
+        // Act
+        var error = await Record.ExceptionAsync(() => host.StartAsync(TestContext.Current.CancellationToken));
+
+        // Assert
+        var failure = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains(nameof(ITenantDirectory), failure.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(TenantScopedCommand), failure.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>Partial membership evidence leaves admission unknown until a complete lookup succeeds.</summary>
+    [Fact]
+    public async Task ShouldDeferThenResumeDispatchGivenInterruptedSnapshot()
+    {
+        // Arrange
+        var directory = new SnapshotDirectory { Interrupted = true };
+        await using var app = CreateApplication(directory);
+        var ct = TestContext.Current.CancellationToken;
+        var request = new TenantScopedCommand(Acme);
+
+        // Act
+        var interrupted = await app.SendAsync(request, RequestActor.System, ct);
+        directory.Interrupted = false;
+        var active = await app.SendAsync(request, RequestActor.System, ct);
+
+        // Assert
+        Assert.Equal(RequestErrorKind.Unavailable, interrupted.Error?.Kind);
+        Assert.True(interrupted.Error?.IsTransient);
+        Assert.True(active.IsSuccess);
+    }
+
+    /// <summary>Composition refuses two competing tenant directory registrations.</summary>
+    [Fact]
+    public async Task ShouldRejectStartupGivenCompetingDirectories()
+    {
+        // Arrange
+        var builder = Host.CreateApplicationBuilder();
+        _ = builder.Services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(Acme));
+        _ = builder.Services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory());
+        _ = builder.Services.AddPortia().AddRequestHandler<TenantScopedCommandHandler>();
+        using var host = builder.Build();
+
+        // Act
+        var error = await Record.ExceptionAsync(() => host.StartAsync(TestContext.Current.CancellationToken));
+
+        // Assert
+        var failure = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains("Found 2 unkeyed registrations", failure.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>Hosted startup fails when the authorizer is selected but no resolver is registered.</summary>
     [Fact]
     public async Task ShouldRequireResolverAtStartupGivenTenantScopedHandlerWithoutResolver()
@@ -101,6 +191,7 @@ public sealed class TenantRequestAuthorizerTests
         // Arrange
         var builder = Host.CreateApplicationBuilder();
         _ = builder.Services.AddSingleton<IActorTenantResolver>(new ClaimTenantResolver("tenant_id"));
+        _ = builder.Services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(Acme));
         _ = builder.Services.AddPortia().AddRequestHandler<TenantScopedCommandHandler>()
             .AddRequestAuthorizer<TenantRequestAuthorizer>();
         using var host = builder.Build();
@@ -116,11 +207,35 @@ public sealed class TenantRequestAuthorizerTests
         Assert.Null(exception);
     }
 
-    static ApplicationFixture CreateApplication() => new(builder =>
+    static ApplicationFixture CreateApplication(ITenantDirectory? directory = null) => new(builder =>
     {
+        _ = builder.Services.AddSingleton<ITenantDirectory>(directory ?? new FixedTenantDirectory(Acme));
         _ = builder.Services.AddSingleton<IActorTenantResolver>(new ClaimTenantResolver("tenant_id"));
         _ = builder.AddRequestHandler<TenantScopedCommandHandler>().AddRequestAuthorizer<TenantRequestAuthorizer>();
     });
+
+    sealed class SnapshotDirectory : ITenantDirectory
+    {
+        internal bool Interrupted { get; set; }
+
+        public async IAsyncEnumerable<TenantId> GetActiveTenantsAsync(
+            [EnumeratorCancellation] CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+            yield return Acme;
+            await Task.Yield();
+
+            if (Interrupted)
+                throw new IOException("snapshot interrupted");
+        }
+
+        public async IAsyncEnumerable<TenantLifecycleChange> WatchAsync(
+            [EnumeratorCancellation] CancellationToken ct = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            yield break;
+        }
+    }
 
     static ClaimsPrincipal Actor(string? tenant) => new(new ClaimsIdentity(
         tenant is null ? [new Claim("sub", "user")] : [new Claim("sub", "user"), new Claim("tenant_id", tenant)],

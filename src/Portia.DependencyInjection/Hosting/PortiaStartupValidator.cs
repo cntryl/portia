@@ -50,6 +50,20 @@ sealed class PortiaStartupValidator(
                 "IActorTenantResolver is required by TenantRequestAuthorizer. Register the application's resolver, such as new ClaimTenantResolver(\"tenant_id\"), so the authorizer can compare each request's tenant with the actor's.");
         }
 
+        if (requests.TenantRequestTypes.Count != 0)
+        {
+            var directoryCount = builder.Services.Count(service =>
+                service.ServiceType == typeof(ITenantDirectory) && !service.IsKeyedService);
+
+            if (directoryCount != 1)
+            {
+                var types = requests.TenantRequestTypes.Select(type => type.FullName).Order(StringComparer.Ordinal);
+                throw new InvalidOperationException(
+                    $"Exactly one ITenantDirectory is required by tenant request types: {string.Join(", ", types)}. " +
+                    $"Found {directoryCount} unkeyed registrations. Register the same directory used for tenant workloads.");
+            }
+        }
+
         if (builder.AuthorizationRequired && !requests.RequiresAuthorization)
         {
             throw new InvalidOperationException(

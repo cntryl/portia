@@ -39,6 +39,11 @@ alerts are as breaking to change as an API.
   when its pattern matches no registered producer for the events it handles.
   [Projector composition](docs/projectors-and-reactors.md)
 
+- Use the same `ITenantDirectory` for tenant request admission and workload participation.
+  Tenant requests require a complete participation result after actor authorization, including
+  trusted system execution and queued requests.
+  [Tenant participation](docs/request-policy-design.md#one-tenant-directory-for-participation)
+
 ## 0.24.10
 
 - Run Fitz, Cassie, and Sqrzl test and qualification workflows from `:latest` instead of

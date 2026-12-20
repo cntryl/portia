@@ -93,8 +93,8 @@ stale privilege data, public and system isolation, cancellation, and denied stre
 | Which process runs a tenant workload | The selected workload coordinator and its existing placement fences. |
 
 Use the same tenant directory for admission and workload participation. For a fixed deployment,
-Accounts registers the tenant once. The separate Accounts tenant-scope implementation disappears
-and its guard uses the shared admission policy. A deployment can still apply a feature-specific
+Accounts registers the tenant once in `FixedTenantDirectory`. The request boundary and worker
+coordinator both use this directory. A deployment can still apply a feature-specific
 rule if serving an active tenant requires another decision. Granting actor membership through the
 directory would conflate two authorities.
 
@@ -107,8 +107,8 @@ underlying data. Do not turn a stale cache into a permission grant. An applicati
 revocation at the instant of a write must obtain an authoritative outcome in that write's
 consistency boundary.
 
-Keeping an optional guard that queries the directory would leave two sources of participation
-in Accounts and would not let startup detect conflicting scope registrations. The shared
-participation contract is a **000.026** change. Qualify snapshot/watch gaps, startup before
-initialization, repeated activation and revocation, queued work that outlives membership,
-trusted system work, and actor and resource authorization on active tenants.
+Startup requires one unkeyed tenant directory when the application registers a tenant request.
+Admission reads a complete snapshot unless the directory provides its own lookup. A partial
+snapshot or failed lookup cannot admit a request, even if the target tenant appeared before
+the interruption. Request actor and resource checks still run first. A worker rechecks
+participation when it dispatches work accepted earlier.

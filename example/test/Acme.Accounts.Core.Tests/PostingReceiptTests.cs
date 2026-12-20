@@ -1,7 +1,6 @@
 using System;
 using Acme.Accounts.Common.Features.Transactions.Commands;
 using Acme.Accounts.Common.Features.Transactions.Events;
-using Acme.Accounts.Core.Features.Accounts.Ports;
 using Acme.Accounts.Core.Features.Transactions;
 using Acme.Accounts.Core.Features.Transactions.Aggregates;
 using Microsoft.Extensions.Configuration;
@@ -209,7 +208,6 @@ public sealed class PostingReceiptTests
     }
 
     internal sealed class RecordPostingReceiptHandler(
-        IAccountTenantScope tenants,
         IDomainEventReader events,
         IAggregateExecutor aggregates
     ) : IRequestHandler<RecordPostingReceipt>
@@ -219,7 +217,7 @@ public sealed class PostingReceiptTests
             var request = context.Request;
             var source = request.Source;
 
-            if (!tenants.Serves(request.Tenant) || request.TransactionId == Uuid.Empty
+            if (request.TransactionId == Uuid.Empty
                 || source.Stream != Transaction.StreamFor(request.Tenant, request.TransactionId)
                 || source.EventId == Uuid.Empty || context.CausationId != source.EventId)
             {

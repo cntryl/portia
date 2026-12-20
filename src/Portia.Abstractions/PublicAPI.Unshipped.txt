@@ -177,3 +177,8 @@ override Cntryl.Portia.ProjectorIdentity.GetHashCode() -> int
 override Cntryl.Portia.ProjectorIdentity.ToString() -> string!
 static Cntryl.Portia.ProjectorIdentity.operator !=(Cntryl.Portia.ProjectorIdentity? left, Cntryl.Portia.ProjectorIdentity? right) -> bool
 static Cntryl.Portia.ProjectorIdentity.operator ==(Cntryl.Portia.ProjectorIdentity? left, Cntryl.Portia.ProjectorIdentity? right) -> bool
+Cntryl.Portia.ITenantDirectory.GetParticipationAsync(Cntryl.Portia.TenantId tenant, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.TenantParticipation>
+Cntryl.Portia.TenantParticipation
+Cntryl.Portia.TenantParticipation.Active = 2 -> Cntryl.Portia.TenantParticipation
+Cntryl.Portia.TenantParticipation.Inactive = 1 -> Cntryl.Portia.TenantParticipation
+Cntryl.Portia.TenantParticipation.Unknown = 0 -> Cntryl.Portia.TenantParticipation

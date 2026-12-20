@@ -73,6 +73,70 @@ public sealed class EventSourcedTenantDirectoryRegistrationTests
         Assert.Same(fixedDirectory, provider.GetRequiredService<ITenantDirectory>());
     }
 
+    /// <summary>One committed removal closes request admission and cancels the active workload.</summary>
+    [Fact]
+    public async Task ShouldCloseAdmissionAndStopWorkGivenTenantRevocation()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var events = new InMemoryEventStore();
+        var tenant = new TenantId("acme");
+        await RegisterAsync(events, tenant.Value);
+        await using var app = new ApplicationFixture(builder =>
+        {
+            _ = builder.Services.AddSingleton<IDomainEventReader>(events);
+            _ = builder.AddEventSourcedTenantDirectory<TenantRegistered, TenantDeregistered>(
+                Registry, GetTenantId);
+            _ = builder.AddRequestHandler<TenantScopedCommandHandler>();
+        });
+        var directory = app.Services.GetRequiredService<ITenantDirectory>();
+        var runner = new MultiTenantRunner(directory);
+        var started = new TaskCompletionSource<TenantId>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopped = new TaskCompletionSource<TenantId>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var run = runner.RunAsync(
+            (id, token) =>
+            {
+                started.TrySetResult(id);
+                return Task.Delay(Timeout.InfiniteTimeSpan, token);
+            },
+            (id, _) =>
+            {
+                stopped.TrySetResult(id);
+                return Task.CompletedTask;
+            }, lifetime.Token);
+        var request = new TenantScopedCommand(tenant);
+        var revoked = new TenantDeregistered(tenant.Value);
+        revoked.AttachMetadata(new DomainEventMetadata(Uuid.CreateVersion4(), Uuid.CreateVersion4(), 2,
+            DateTimeOffset.UnixEpoch));
+
+        // Act
+        Result active;
+        Result inactive;
+        TenantId initialWork;
+        TenantId stoppedWork;
+
+        try
+        {
+            initialWork = await started.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            active = await app.SendAsync(request, RequestActor.System, ct);
+            await events.AppendAsync(new EventStreamAddress("global", "tenants", "registry"), 1, [revoked], ct);
+            inactive = await app.SendAsync(request, RequestActor.System, ct);
+            stoppedWork = await stopped.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        }
+        finally
+        {
+            await lifetime.CancelAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        }
+
+        // Assert
+        Assert.Equal(tenant, initialWork);
+        Assert.Equal(tenant, stoppedWork);
+        Assert.True(active.IsSuccess);
+        Assert.Equal(RequestErrorKind.Validation, inactive.Error?.Kind);
+    }
+
     static async Task RegisterAsync(InMemoryEventStore events, string tenant)
     {
         var ev = new TenantRegistered(tenant);

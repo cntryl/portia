@@ -137,7 +137,7 @@ answer without a request context or surrounding I/O is a candidate for the rule'
 helper that mixes responsibilities, trace the policy, reads, and committed outcome before moving
 it. Preserve authorization and decision ownership when separating them.
 [Accounts projection row](../example/src/Acme.Accounts.Core/Features/Accounts/Models/AccountProjectionEntry.cs) ·
-[Account tenant guard](../example/src/Acme.Accounts.Core/Features/Accounts/Execution/AccountTenantGuard.cs)
+[Tenant participation](request-policy-design.md#one-tenant-directory-for-participation)
 
 ### Place dependencies by what they do
 

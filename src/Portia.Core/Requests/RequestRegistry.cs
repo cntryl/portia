@@ -161,6 +161,7 @@ public sealed class RequestRegistry
         }
 
 
+        TenantRequestTypes = _handlers.Keys.Where(typeof(ITenantRequest).IsAssignableFrom).ToFrozenSet();
         PermissionRequestTypes = _handlers.Values
             .Where(registration => registration.Permission is not null)
             .Select(registration => registration.RequestType)
@@ -219,6 +220,7 @@ public sealed class RequestRegistry
 
     // This can only be known after generated registrations from every feature assembly compose.
     // Hosting validates the resulting immutable set without resolving a scoped evaluator.
+    internal IReadOnlySet<Type> TenantRequestTypes { get; }
     internal IReadOnlySet<Type> PermissionRequestTypes { get; }
     internal IReadOnlySet<Type> ScopedPermissionRequestTypes { get; }
 
@@ -248,7 +250,8 @@ public sealed class RequestRegistry
                 [
                     .. registry._guards.Where(registration => registration.ScopeType.IsAssignableFrom(type))
                 ],
-                registry.UnprotectedRequestTypes.Contains(type)),
+                registry.UnprotectedRequestTypes.Contains(type),
+                registry.TenantRequestTypes.Contains(type)),
         this);
 
     // A declared permission joins the list at its own stage. The sort is stable, so the declared check
