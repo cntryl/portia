@@ -53,6 +53,14 @@ public sealed class RequestActorView
     /// <summary>Applies each identity's role mapping to the role lookup.</summary>
     public bool IsInRole(string role) => _principal.IsInRole(role);
 
+    /// <summary>Requires one unambiguous authenticated subject and issuer for an application decision.</summary>
+    /// <param name="denialMessage">The operation-specific denial when the actor cannot be attributed.</param>
+    /// <returns>The issued identity, or a forbidden result.</returns>
+    public Result<ActorAttribution> RequireIssuedIdentity(string denialMessage) =>
+        ActorAttribution.TryFromAuthenticatedActor(this, out var attribution)
+            ? Result<ActorAttribution>.Success(attribution)
+            : RequestError.Forbidden(denialMessage);
+
     /// <summary>Creates a mutable principal for an API that requires one.</summary>
     public ClaimsPrincipal ToClaimsPrincipal() => Copy(_principal);
 

@@ -44,6 +44,10 @@ alerts are as breaking to change as an API.
   trusted system execution and queued requests.
   [Tenant participation](docs/request-policy-design.md#one-tenant-directory-for-participation)
 
+- Use `RequireIssuedIdentity` for operation-specific actor attribution, `ToValueTask<T>` for
+  synchronous handler failures, and `WithoutValue` to retain a typed request's outcome.
+  [Request pipeline](docs/request-pipeline.md#what-will-surprise-you)
+
 ## 0.24.10
 
 - Run Fitz, Cassie, and Sqrzl test and qualification workflows from `:latest` instead of

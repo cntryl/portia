@@ -7,10 +7,10 @@ namespace Acme.Accounts.Core.Features.Accounts.Execution;
 public sealed class OpenStartupAccount(IRequestBus requests, WorkloadContext workload, Uuid accountId) : IBootstrapHandler
 {
     /// <inheritdoc />
-    public ValueTask<Result> HandleAsync(CancellationToken ct)
+    public async ValueTask<Result> HandleAsync(CancellationToken ct)
     {
         var tenant = workload.Tenant ?? throw new InvalidOperationException("Account bootstrap requires a tenant.");
-        IUnaryRequest request = new OpenAccount(tenant, accountId);
-        return requests.SendAsync(request, RequestActor.System, ct);
+        var result = await requests.SendAsync(new OpenAccount(tenant, accountId), RequestActor.System, ct).ConfigureAwait(false);
+        return result.WithoutValue();
     }
 }

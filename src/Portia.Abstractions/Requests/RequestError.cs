@@ -32,6 +32,10 @@ public sealed class RequestError(RequestErrorKind kind, string message, bool isT
     /// </remarks>
     public bool IsTransient { get; } = isTransient;
 
+    /// <summary>Returns this error as an already completed handler failure.</summary>
+    /// <typeparam name="T">The value a successful handler would produce.</typeparam>
+    public ValueTask<Result<T>> ToValueTask<T>() => ValueTask.FromResult(Result<T>.Failure(this));
+
     /// <summary>Creates a <see cref="RequestErrorKind.Validation" /> error: the input was rejected.</summary>
     /// <param name="message">The error message.</param>
     /// <param name="isTransient">Whether retrying the request might succeed.</param>

@@ -13,11 +13,13 @@ public sealed class OpenAccountHandler(IAggregateExecutor aggregates, IAccountOp
     {
         var request = context.Request;
 
-        if (!ActorAttribution.TryFromAuthenticatedActor(context.Actor, out var owner))
-            return ValueTask.FromResult<Result<PortiaCreateOutcome>>(RequestError.Forbidden("Opening an account requires an issued actor identity."));
+        var owner = context.Actor.RequireIssuedIdentity("Opening an account requires an issued actor identity.");
+
+        if (!owner.IsSuccess)
+            return owner.Error.ToValueTask<PortiaCreateOutcome>();
 
         return aggregates.ExecuteAsync<Account, PortiaCreateOutcome>(new Account(request.Tenant, request.AccountId),
             account => AggregateOutcome.CommitOnSuccess(
-                account.Open(owner, operations.IsAvailable(request.Tenant))), context, ct);
+                account.Open(owner.Value, operations.IsAvailable(request.Tenant))), context, ct);
     }
 }

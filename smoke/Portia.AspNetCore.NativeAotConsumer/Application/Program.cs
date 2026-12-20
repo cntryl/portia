@@ -606,13 +606,13 @@ sealed class SmokeAccountReads : IAccountReadRepository
         TenantId tenant,
         Uuid accountId,
         CancellationToken ct
-    ) => ValueTask.FromResult<Result<ProjectionObservation<AccountReadModel?>>>(RequestError.Unavailable("No projection configured."));
+    ) => RequestError.Unavailable("No projection configured.").ToValueTask<ProjectionObservation<AccountReadModel?>>();
 
     public ValueTask<Result<AccountReadModel>> ReadCaughtUpAsync(TenantId tenant, Uuid accountId, CancellationToken ct) =>
         GetAsync(tenant, accountId, ct);
 
     public ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct) =>
-        ValueTask.FromResult<Result<AccountReadModel>>(RequestError.Unavailable("No projection configured."));
+        RequestError.Unavailable("No projection configured.").ToValueTask<AccountReadModel>();
 }
 
 sealed class SmokeRequests;
