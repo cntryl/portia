@@ -412,7 +412,7 @@ constructor dependencies. [Aggregate decisions](aggregates.md)
 It also registers a startup validator in every host. Resolving the configured JSON options and
 `IDomainEventSerializer` at startup validates the default serializer's upcaster identities,
 duplicates, and transition chains before an API-only host serves a request; replacing the domain
-event serializer opts out of that JSON-specific policy.
+event serializer opts out of that JSON-specific policy. [Event evolution and rollout](event-evolution.md)
 If any selected handler carries `[RequiresPermission]`, hosted startup also requires a registered
 `IPermissionEvaluator` and names every permission-protected request type when it is missing. The check examines
 the completed cross-assembly registration graph without constructing a scoped evaluator. Direct

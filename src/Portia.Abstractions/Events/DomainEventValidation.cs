@@ -5,8 +5,11 @@ static class DomainEventValidation
     public static void Validate(DomainEvent ev)
     {
         ArgumentNullException.ThrowIfNull(ev);
-        var metadata = ev.Metadata;
+        ValidateMetadata(ev.Metadata);
+    }
 
+    internal static void ValidateMetadata(DomainEventMetadata metadata)
+    {
         if (metadata.EventId == Uuid.Empty || metadata.AggregateId == Uuid.Empty)
             throw new InvalidOperationException("Event and aggregate identities cannot be empty.");
 

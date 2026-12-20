@@ -62,6 +62,19 @@ public sealed class DomainEventTypeCatalog
     public bool TryResolve(string name, int version, out Type? type) =>
         _types.TryGetValue((name, version), out type);
 
+    internal int LatestRegisteredVersion(string name)
+    {
+        var latest = 0;
+
+        foreach (var (registeredName, version) in _types.Keys)
+        {
+            if (string.Equals(name, registeredName, StringComparison.Ordinal))
+                latest = Math.Max(latest, version);
+        }
+
+        return latest;
+    }
+
     /// <summary>Gets the generated discriminator for a concrete event type.</summary>
     /// <param name="eventType">The concrete event type to look up.</param>
     /// <returns>The logical name and schema version registered for that type.</returns>
