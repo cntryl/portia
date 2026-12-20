@@ -7,4 +7,5 @@ namespace Cntryl.Portia;
 /// <param name="UserId">The identity of the user to welcome.</param>
 [RequestRoute("*", "identity", "users", "welcome")]
 [Discriminator("test.identity.send-welcome")]
-public sealed record SendWelcomeEmail(Uuid UserId) : IRequest, ICallable, IQueuable, INotifiable, ISchedulable;
+[RequestTransport("callable")]
+public sealed record SendWelcomeEmail(Uuid UserId) : IRequest, IQueuable, INotifiable, ISchedulable;

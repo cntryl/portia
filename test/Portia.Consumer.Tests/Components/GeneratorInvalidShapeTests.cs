@@ -145,7 +145,8 @@ public sealed class GeneratorInvalidShapeTests
         const string source = """
                               using Cntryl.Portia;
                               using Microsoft.AspNetCore.Routing;
-                              file sealed record GetOrder(int Id) : IRequest, ICallable;
+                              [RequestTransport("callable")]
+                              file sealed record GetOrder(int Id) : IRequest;
                               public static class Endpoints
                               {
                                   public static void Map(IEndpointRouteBuilder app) => app.MapPortiaGet<GetOrder>("/orders/{id}");
@@ -305,13 +306,14 @@ public sealed class GeneratorInvalidShapeTests
         const string source = """
                               using Cntryl.Portia;
                               using Microsoft.AspNetCore.Routing;
+                              [RequestTransport("callable")]
                               public sealed record Probe(
                                   double NotANumber = double.NaN,
                                   double Positive = double.PositiveInfinity,
                                   double Negative = double.NegativeInfinity,
                                   float Single = float.NaN,
                                   float SinglePositive = float.PositiveInfinity,
-                                  float SingleNegative = float.NegativeInfinity) : IRequest, ICallable;
+                                  float SingleNegative = float.NegativeInfinity) : IRequest;
                               public static class Endpoints
                               {
                                   public static void Map(IEndpointRouteBuilder app) => app.MapPortiaGet<Probe>("/probe");

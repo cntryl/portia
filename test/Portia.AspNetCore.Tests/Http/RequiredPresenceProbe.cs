@@ -6,10 +6,10 @@ namespace Cntryl.Portia;
 sealed record RequiredPresenceRequest(
     [property: JsonRequired] string? Marker = null,
     [property: Required] string? Name = "fallback",
-    [property: Required] int Count = 0) : IRequest<string>, ICallable;
+    [property: Required] int Count = 0) : IRequest<string>;
 
 sealed record RequiredHeaderPresenceRequest([property: Required] string? Region = null)
-    : IRequest<string>, ICallable, IReadOnlyRequest;
+    : IRequest<string>, IReadOnlyRequest;
 
 sealed class RequiredHeaderPresenceHandler : IRequestHandler<RequiredHeaderPresenceRequest, string>
 {

@@ -119,14 +119,16 @@ public sealed class RegistrationInterceptorIncrementalTests
                                       /// <summary>Finds an account.</summary>
                                       /// <param name="AccountId">The stable account key.</param>
                                       [Discriminator("account.find", 1)]
-                                      public sealed record FindAccount(string AccountId) : IRequest<string>, ICallable;
+                                      [RequestTransport("callable")]
+                                      public sealed record FindAccount(string AccountId) : IRequest<string>;
                                       """;
         const string editedRequest = """
                                      using Cntryl.Portia;
                                      /// <summary>Finds an account by its public identifier.</summary>
                                      /// <param name="AccountId">The public account key.</param>
                                      [Discriminator("account.find", 1)]
-                                     public sealed record FindAccount(string AccountId) : IRequest<string>, ICallable;
+                                     [RequestTransport("callable")]
+                                     public sealed record FindAccount(string AccountId) : IRequest<string>;
                                      """;
         const string composition = """
                                    using Cntryl.Portia;
@@ -210,7 +212,8 @@ public sealed class RegistrationInterceptorIncrementalTests
                                         /// <param name="Zulu">The high range code.</param>
                                         /// <param name="Beta">The low range code.</param>
                                         [Discriminator("stable.lookup", 1)]
-                                        public sealed record StableLookup(string Zulu, string Beta) : IRequest<string>, ICallable;
+                                        [RequestTransport("callable")]
+                                        public sealed record StableLookup(string Zulu, string Beta) : IRequest<string>;
                                         public static class Composition
                                         {
                                             public static PortiaBuilder Compose(IServiceCollection services) => services.AddPortia().AddMcpTool<StableLookup>();
@@ -223,7 +226,8 @@ public sealed class RegistrationInterceptorIncrementalTests
                                                 /// <param name="Zulu">The high range code.</param>
                                                 /// <param name="Beta">The low range code.</param>
                                                 [Discriminator("stable.lookup", 1)]
-                                                public sealed record StableLookup(string Beta, string Zulu) : IRequest<string>, ICallable;
+                                                [RequestTransport("callable")]
+                                                public sealed record StableLookup(string Beta, string Zulu) : IRequest<string>;
                                                 public static class Composition
                                                 {
                                                     public static PortiaBuilder Compose(IServiceCollection services) => services.AddPortia().AddMcpTool<StableLookup>();
@@ -257,7 +261,8 @@ public sealed class RegistrationInterceptorIncrementalTests
                               using Microsoft.Extensions.DependencyInjection;
                               [RequestRoute("test", "generators", "outcome", "only")]
                               [Discriminator("outcome.only", 1)]
-                              public sealed record OutcomeOnlyRequest : IRequest<int>, ICallable;
+                              [RequestTransport("callable")]
+                              public sealed record OutcomeOnlyRequest : IRequest<int>;
                               public static class Composition
                               {
                                   public static PortiaBuilder Compose(IServiceCollection services) => services.AddPortia();

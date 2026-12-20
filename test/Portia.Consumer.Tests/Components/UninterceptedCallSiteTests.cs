@@ -25,13 +25,14 @@ public sealed class UninterceptedCallSiteTests
                        using Cntryl.Portia.Testing;
                        using Microsoft.AspNetCore.Builder;
                        using Microsoft.AspNetCore.Routing;
-                       public sealed record Binding : IRequest, ICallable;
+                       [RequestTransport("callable")]
+                       public sealed record Binding : IRequest;
                        public static class Scenario
                        {
                            // A generic forwarder: there is no concrete request type at the call site the
                            // generator sees, so it cannot emit a binding for it.
                            static void Map<TRequest>(IEndpointRouteBuilder app, string pattern)
-                               where TRequest : IRequest, ICallable
+                               where TRequest : IRequest
                                => PortiaEndpointRouteBuilderExtensions.MapPortiaPost<TRequest>(app, pattern);
                            public static void Run()
                            {
@@ -61,7 +62,8 @@ public sealed class UninterceptedCallSiteTests
                               using Cntryl.Portia.Testing;
                               using Microsoft.AspNetCore.Builder;
                               using Microsoft.AspNetCore.Routing;
-                              public sealed record Feed : IStreamRequest<string>, ICallable;
+                              [RequestTransport("callable")]
+                              public sealed record Feed : IStreamRequest<string>;
                               public static class Scenario
                               {
                                   public static void Run()
@@ -96,7 +98,8 @@ public sealed class UninterceptedCallSiteTests
                                  using Cntryl.Portia;
                                  using Cntryl.Portia.Testing;
                                  using Microsoft.AspNetCore.Builder;
-                                 public sealed record Binding : IRequest, ICallable;
+                                 [RequestTransport("callable")]
+                                 public sealed record Binding : IRequest;
                                  public static class Scenario
                                  {
                                      public static void Run() =>

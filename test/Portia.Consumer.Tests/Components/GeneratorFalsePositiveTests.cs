@@ -22,12 +22,14 @@ public sealed class GeneratorFalsePositiveTests
                               namespace A.@class
                               {
                                   [RequestRoute("a", "b", "c", "d")][Discriminator("p1", 1)]
-                                  public sealed record Ping : IRequest, ICallable;
+                                  [RequestTransport("callable")]
+                                  public sealed record Ping : IRequest;
                               }
                               namespace B
                               {
                                   [RequestRoute("a", "b", "c", "e")][Discriminator("p2", 1)]
-                                  public sealed record Ping : IRequest, ICallable;
+                                  [RequestTransport("callable")]
+                                  public sealed record Ping : IRequest;
                               }
                               """;
 
@@ -45,7 +47,8 @@ public sealed class GeneratorFalsePositiveTests
         const string source = """
                               using Cntryl.Portia;
                               using Microsoft.AspNetCore.Routing;
-                              public sealed record Quote(decimal Limit = decimal.MaxValue, decimal Floor = decimal.MinValue) : IRequest<string>, ICallable;
+                              [RequestTransport("callable")]
+                              public sealed record Quote(decimal Limit = decimal.MaxValue, decimal Floor = decimal.MinValue) : IRequest<string>;
                               public static class Endpoints
                               {
                                   public static void Map(IEndpointRouteBuilder app) => app.MapPortiaGet<Quote, string>("/quotes");
@@ -66,7 +69,8 @@ public sealed class GeneratorFalsePositiveTests
         const string source = """
                               using Cntryl.Portia;
                               using Microsoft.AspNetCore.Routing;
-                              public sealed class Create : IRequest, ICallable { public required string Name { get; init; } }
+                              [RequestTransport("callable")]
+                              public sealed class Create : IRequest { public required string Name { get; init; } }
                               public static class Endpoints
                               {
                                   public static void Map(IEndpointRouteBuilder app) => app.MapPortiaPost<Create>("/things");
@@ -88,7 +92,8 @@ public sealed class GeneratorFalsePositiveTests
                               using System;
                               using Cntryl.Portia;
                               using Microsoft.AspNetCore.Routing;
-                              public readonly record struct GetThing(Guid Id) : IRequest<string>, ICallable;
+                              [RequestTransport("callable")]
+                              public readonly record struct GetThing(Guid Id) : IRequest<string>;
                               public static class Endpoints
                               {
                                   public static void Map(IEndpointRouteBuilder app) => app.MapPortiaGet<GetThing, string>("/things/{id}");
@@ -110,7 +115,8 @@ public sealed class GeneratorFalsePositiveTests
         const string source = """
                               using Cntryl.Portia;
                               using Microsoft.AspNetCore.Routing;
-                              public sealed record GetCode(string Code) : IRequest<string>, ICallable;
+                              [RequestTransport("callable")]
+                              public sealed record GetCode(string Code) : IRequest<string>;
                               public static class Endpoints
                               {
                                   public static void Map(IEndpointRouteBuilder app) => app.MapPortiaGet<GetCode, string>("/codes/{code:regex(^[a-z]?$)}");
@@ -131,7 +137,8 @@ public sealed class GeneratorFalsePositiveTests
         const string source = """
                               using Cntryl.Portia;
                               using Microsoft.AspNetCore.Routing;
-                              public sealed record GetCode(string Code) : IRequest<string>, ICallable;
+                              [RequestTransport("callable")]
+                              public sealed record GetCode(string Code) : IRequest<string>;
                               public static class Endpoints
                               {
                                   public static void Map(IEndpointRouteBuilder app)
@@ -157,7 +164,8 @@ public sealed class GeneratorFalsePositiveTests
                               using Cntryl.Portia;
                               using Microsoft.AspNetCore.Builder;
                               using Microsoft.AspNetCore.Routing;
-                              public sealed record GetA(string Id) : IRequest<string>, ICallable;
+                              [RequestTransport("callable")]
+                              public sealed record GetA(string Id) : IRequest<string>;
                               public static class Endpoints
                               {
                                   public static void Map(IEndpointRouteBuilder app)

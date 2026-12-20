@@ -246,12 +246,15 @@ public sealed class ReflectionDisabledConsumerTests
 
 [Discriminator("test.bodyless-create")]
 [RequestRoute("test", "http", "create", "bodyless")]
-sealed record BodylessCreate : IRequest<PortiaCreateOutcome>, ICallable;
+[RequestTransport("callable")]
+sealed record BodylessCreate : IRequest<PortiaCreateOutcome>;
 
 [Discriminator("test.nullable-create")]
 [RequestRoute("test", "http", "create", "nullable")]
-sealed record NullableCreate : IRequest<PortiaCreateOutcome<string?>>, ICallable;
+[RequestTransport("callable")]
+sealed record NullableCreate : IRequest<PortiaCreateOutcome<string?>>;
 
 [Discriminator("test.ordinary-create")]
 [RequestRoute("test", "http", "create", "ordinary")]
-sealed record OrdinaryCreate : IRequest<PortiaCreateOutcome<string?>>, ICallable;
+[RequestTransport("callable")]
+sealed record OrdinaryCreate : IRequest<PortiaCreateOutcome<string?>>;

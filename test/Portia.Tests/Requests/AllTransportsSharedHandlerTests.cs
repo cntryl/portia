@@ -116,5 +116,5 @@ public sealed class AllTransportsSharedHandlerTests
     }
 }
 
-// Opts into every transport marker at once — the one thing that's actually different per
+// Opts into every transport capability at once — the one thing that's actually different per
 // transport is which marker interfaces a request declares, never the handler.

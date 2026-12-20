@@ -9,7 +9,7 @@ second JSON property:
 ```csharp
 [Discriminator("orders.rename", 1)]
 public sealed record RenameOrder(Uuid OrderId, Uuid CommandId, ulong ExpectedRevision,
-    string Name) : IRequest, ICallable, IIdentifiedRequest
+    string Name) : IRequest, IIdentifiedRequest
 {
     Uuid IIdentifiedRequest.RequestId => CommandId;
 }

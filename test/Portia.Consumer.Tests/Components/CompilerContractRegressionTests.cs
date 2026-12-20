@@ -31,9 +31,12 @@ public sealed class CompilerContractRegressionTests
                        using Microsoft.AspNetCore.Builder;
                        using Microsoft.AspNetCore.Routing;
                        using static Cntryl.Portia.PortiaEndpointRouteBuilderExtensions;
-                       public sealed record Command : IRequest, ICallable;
-                       public sealed record Query : IRequest<string>, ICallable;
-                       public sealed record Feed : IStreamRequest<string>, ICallable;
+                       [RequestTransport("callable")]
+                       public sealed record Command : IRequest;
+                       [RequestTransport("callable")]
+                       public sealed record Query : IRequest<string>;
+                       [RequestTransport("callable")]
+                       public sealed record Feed : IStreamRequest<string>;
                        public static class Endpoints { public static void Configure() { {{statement}} } }
                        """;
 
@@ -88,7 +91,8 @@ public sealed class CompilerContractRegressionTests
                                       using Microsoft.AspNetCore.Builder;
                                       using Microsoft.AspNetCore.Routing;
                                       using static Cntryl.Portia.PortiaEndpointRouteBuilderExtensions;
-                                      public sealed record Command : IRequest, ICallable;
+                                      [RequestTransport("callable")]
+                                      public sealed record Command : IRequest;
                                       """;
 
     /// <summary>Output is independent of declaration order, and namespaces that differ only by '_' and '.' stay distinct.</summary>
@@ -116,7 +120,8 @@ public sealed class CompilerContractRegressionTests
         const string source = """
                               using Cntryl.Portia;
                               using Microsoft.AspNetCore.Routing;
-                              public sealed record Command : IRequest, ICallable;
+                              [RequestTransport("callable")]
+                              public sealed record Command : IRequest;
                               /// <summary>See <see cref="PortiaEndpointRouteBuilderExtensions.MapPortiaGet{Command}(IEndpointRouteBuilder, string)"/>.</summary>
                               public static class Documentation { }
                               """;

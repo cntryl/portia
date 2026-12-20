@@ -951,7 +951,7 @@ public sealed class McpPrimitiveTests
         Assert.DoesNotContain("TaskCanceledException", error.Message, StringComparison.Ordinal);
     }
 
-    public sealed record SlowRead : IRequest<string>, ICallable;
+    public sealed record SlowRead : IRequest<string>;
 
     public sealed class SlowReadHandler : IRequestHandler<SlowRead, string>
     {

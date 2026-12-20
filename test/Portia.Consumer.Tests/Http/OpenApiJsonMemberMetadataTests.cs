@@ -12,7 +12,7 @@ public sealed class OpenApiJsonMemberMetadataTests
         var assembly = HttpConsumerScenario.Compile(
             """
             public sealed record Binding([property: JsonNumberHandling(JsonNumberHandling.Strict)] int Count)
-                : IRequest<string>, ICallable;
+                : IRequest<string>;
             """,
             "request.Count.ToString(CultureInfo.InvariantCulture)",
             """
@@ -44,7 +44,7 @@ public sealed class OpenApiJsonMemberMetadataTests
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
             """
-            public sealed record Binding : IRequest<Page>, ICallable;
+            public sealed record Binding : IRequest<Page>;
             public sealed record Page([property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] double Value);
             """,
             "new Page(double.NaN)",
@@ -83,7 +83,7 @@ public sealed class OpenApiJsonMemberMetadataTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(int Count) : IRequest<string>, ICallable;",
+            "public sealed record Binding(int Count) : IRequest<string>;",
             "request.Count.ToString(CultureInfo.InvariantCulture)",
             """
             app.MapPortiaGet<Binding, string>("/binding");
@@ -110,7 +110,7 @@ public sealed class OpenApiJsonMemberMetadataTests
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
             """
-            public sealed record Binding(Page Payload) : IRequest<Page>, ICallable;
+            public sealed record Binding(Page Payload) : IRequest<Page>;
             [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString | JsonNumberHandling.WriteAsString)]
             public sealed record Page(int Total, [property: JsonNumberHandling(JsonNumberHandling.Strict)] int Version);
             """,
@@ -168,7 +168,7 @@ public sealed class OpenApiJsonMemberMetadataTests
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
             """
-            public sealed record Binding : IRequest<Page>, ICallable;
+            public sealed record Binding : IRequest<Page>;
             public sealed record Page(int Total);
             """,
             "new Page(42)",
@@ -219,7 +219,7 @@ public sealed class OpenApiJsonMemberMetadataTests
         var assembly = HttpConsumerScenario.Compile(
             """
             public sealed record Binding(
-                [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] int Value) : IRequest<string>, ICallable;
+                [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] int Value) : IRequest<string>;
             """,
             "request.Value.ToString(CultureInfo.InvariantCulture)",
             """
@@ -245,7 +245,7 @@ public sealed class OpenApiJsonMemberMetadataTests
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
             """
-            public sealed record Binding : IRequest<Page>, ICallable;
+            public sealed record Binding : IRequest<Page>;
             public sealed record Page(int TotalCount);
             """,
             "new Page(42)",
@@ -290,7 +290,7 @@ public sealed class OpenApiJsonMemberMetadataTests
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
             """
-            public sealed record Binding : IRequest<Page>, ICallable;
+            public sealed record Binding : IRequest<Page>;
             public sealed record Page(
                 [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] int Number,
                 [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString | JsonNumberHandling.WriteAsString)] int Quoted,
@@ -339,7 +339,7 @@ public sealed class OpenApiJsonMemberMetadataTests
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
             """
-            public sealed record Binding : IRequest<Page>, ICallable;
+            public sealed record Binding : IRequest<Page>;
             public sealed record Page(
                 [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] int Number,
                 [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString | JsonNumberHandling.WriteAsString)] int Quoted);
@@ -371,7 +371,7 @@ public sealed class OpenApiJsonMemberMetadataTests
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
             """
-            public sealed record Binding : IRequest<Page>, ICallable;
+            public sealed record Binding : IRequest<Page>;
             public sealed record Page(
                 int? Total,
                 [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString | JsonNumberHandling.WriteAsString)] int[] Quoted,
@@ -468,7 +468,7 @@ public sealed class OpenApiJsonMemberMetadataTests
     static Assembly CompileGeneratedNumberHandlingScenario() =>
         HttpConsumerScenario.Compile(
             """
-            public sealed record Binding(int Top, Page<Child> Page) : IRequest<string>, ICallable;
+            public sealed record Binding(int Top, Page<Child> Page) : IRequest<string>;
             public sealed record Page<T>(int TotalCount, T Item);
             public sealed record Child(int Count);
             """,
@@ -492,7 +492,7 @@ public sealed class OpenApiJsonMemberMetadataTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(int Value) : IRequest<string>, ICallable;",
+            "public sealed record Binding(int Value) : IRequest<string>;",
             "request.Value.ToString(CultureInfo.InvariantCulture)",
             $$"""
               app.MapPortiaPost<Binding, string>("/binding"){{(acceptsForm ? ".DisableAntiforgery()" : "")}};
@@ -538,7 +538,7 @@ public sealed class OpenApiJsonMemberMetadataTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(int Value) : IRequest<string>, ICallable;",
+            "public sealed record Binding(int Value) : IRequest<string>;",
             "request.Value.ToString(CultureInfo.InvariantCulture)",
             """
             app.MapPortiaPost<Binding, string>("/binding").DisableAntiforgery();
@@ -578,8 +578,8 @@ public sealed class OpenApiJsonMemberMetadataTests
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
             parameterless
-                ? "public sealed record Binding : IRequest<string>, ICallable { public int Value { get; init; } }"
-                : "public sealed record Binding(int Value) : IRequest<string>, ICallable;",
+                ? "public sealed record Binding : IRequest<string> { public int Value { get; init; } }"
+                : "public sealed record Binding(int Value) : IRequest<string>;",
             "request.Value.ToString(CultureInfo.InvariantCulture)",
             """
                 app.MapPortiaPost<Binding, string>("/binding", c => c
@@ -617,7 +617,7 @@ public sealed class OpenApiJsonMemberMetadataTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding([property: JsonIgnore] int Value) : IRequest<string>, ICallable;",
+            "public sealed record Binding([property: JsonIgnore] int Value) : IRequest<string>;",
             "request.Value.ToString(CultureInfo.InvariantCulture)",
             """
             app.MapPortiaPost<Binding, string>("/binding", c => c
@@ -646,7 +646,7 @@ public sealed class OpenApiJsonMemberMetadataTests
             """
             public sealed record Binding(
                 [property: JsonNumberHandling(JsonNumberHandling.AllowReadingFromString | JsonNumberHandling.WriteAsString)] int First,
-                int Second) : IRequest<string>, ICallable;
+                int Second) : IRequest<string>;
             """,
             "request.First.ToString(CultureInfo.InvariantCulture) + \",\" + request.Second.ToString(CultureInfo.InvariantCulture)",
             """

@@ -54,7 +54,7 @@ start at the beginning. The default limit is 50 and the portable ceiling is 200.
 can apply a smaller limit in request validation.
 
 ```csharp
-public sealed record ListOrders(PageRequest Page) : IRequest<Page<OrderView>>, IReadOnlyRequest, ICallable;
+public sealed record ListOrders(PageRequest Page) : IRequest<Page<OrderView>>, IReadOnlyRequest;
 
 app.MapPortiaGet<ListOrders, Page<OrderView>>("/orders");
 ```
@@ -196,8 +196,8 @@ and `allowedScopeKinds`. A fixed check publishes `name` and `scope`.
 ## Choosing where the document is served
 
 The routes are served only when the application explicitly calls `MapPortiaOpenApi()`.
-Each `MapPortia*` call opts a request into HTTP. Use `ICallable` and a request route when the
-application also exposes the request through RPC. Serve the document in the environments where
+Each `MapPortia*` call opts a request into HTTP. Declare `[RequestTransport("callable")]` and a request
+route for RPC, then select the request in the receiving host. Serve the document in the environments where
 clients should discover these routes.
 The application can instead map the composed document wherever it wants, with Portia's operation
 IDs, parameters, and responses included. ASP.NET Core's own `MapOpenApi` composes it per request;

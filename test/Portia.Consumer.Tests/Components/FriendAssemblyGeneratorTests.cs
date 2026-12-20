@@ -30,7 +30,8 @@ public sealed class FriendAssemblyGeneratorTests
                                          [assembly: InternalsVisibleTo("{{friendAssembly}}")]
                                          namespace Shared;
                                          [Discriminator("friend.changed", 1)] public sealed record Changed : DomainEvent;
-                                         public sealed record Query(int Id) : IRequest, ICallable;
+                                         [RequestTransport("callable")]
+                                         public sealed record Query(int Id) : IRequest;
                                          public static class Composition
                                          {
                                              public static PortiaBuilder Register(IServiceCollection services) => services.AddPortia();

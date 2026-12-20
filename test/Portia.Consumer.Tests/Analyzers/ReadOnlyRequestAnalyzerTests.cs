@@ -154,7 +154,7 @@ public sealed class ReadOnlyRequestAnalyzerTests
                        using Cntryl.Portia;
                        using Microsoft.AspNetCore.Routing;
                        namespace App;
-                       public record Write : {{request}}, ICallable;
+                       public record Write : {{request}};
                        public static class Routes
                        {
                            public static void Map(IEndpointRouteBuilder app) => app.{{mapping}}("/");
@@ -180,9 +180,9 @@ public sealed class ReadOnlyRequestAnalyzerTests
                               using System.Threading;
                               using System.Threading.Tasks;
                               namespace App;
-                              public record Read : IRequest<int>, IReadOnlyRequest, ICallable;
-                              public record Watch : IStreamRequest<int>, IReadOnlyRequest, ICallable;
-                              [AllowGetSideEffects] public record Audit : IRequest<int>, ICallable;
+                              public record Read : IRequest<int>, IReadOnlyRequest;
+                              public record Watch : IStreamRequest<int>, IReadOnlyRequest;
+                              [AllowGetSideEffects] public record Audit : IRequest<int>;
                               public sealed class AuditHandler(IRequestBus bus) : IRequestHandler<Audit, int>
                               {
                                   public ValueTask<Result<int>> HandleAsync(IRequestContext<Audit> context, CancellationToken ct) => throw null!;

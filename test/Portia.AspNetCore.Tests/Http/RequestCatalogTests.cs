@@ -432,7 +432,8 @@ interface ICatalogRequest : IRequestBase;
 [RequestRoute("*", "catalog-tests", "records", "read")]
 [Discriminator("test.catalog.read", 2)]
 [RequiresPermission("records:read")]
-sealed record CatalogRead : IRequest, ICallable, IReadOnlyRequest, ICatalogRequest;
+[RequestTransport("callable")]
+sealed record CatalogRead : IRequest, IReadOnlyRequest, ICatalogRequest;
 
 sealed class CatalogReadHandler : IRequestHandler<CatalogRead>
 {
@@ -459,7 +460,8 @@ sealed class CatalogLocalHandler : IRequestHandler<CatalogLocal>
 [RequestRoute("*", "catalog-tests", "records", "dynamic")]
 [Discriminator("test.catalog.dynamic", 1)]
 [RequiresPermission("records:{Id}")]
-sealed record CatalogDynamic(int Id) : IRequest, ICallable;
+[RequestTransport("callable")]
+sealed record CatalogDynamic(int Id) : IRequest;
 
 sealed class CatalogDynamicHandler : IRequestHandler<CatalogDynamic>
 {

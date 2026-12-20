@@ -9,7 +9,7 @@ public sealed class GeneratedHttpMappingContractTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(int Id) : IRequest<string>, ICallable;",
+            "public sealed record Binding(int Id) : IRequest<string>;",
             "request.Id.ToString(CultureInfo.InvariantCulture)",
             "PortiaEndpointRouteBuilderExtensions.MapPortiaGet<Binding, string>(app, \"/binding/{id}\");");
 
@@ -26,7 +26,7 @@ public sealed class GeneratedHttpMappingContractTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding([property: JsonConverter(typeof(HexConverter))] int Value) : IRequest<string>, ICallable;",
+            "public sealed record Binding([property: JsonConverter(typeof(HexConverter))] int Value) : IRequest<string>;",
             "request.Value.ToString(CultureInfo.InvariantCulture)",
             "app.MapPortiaPost<Binding, string>(\"/binding\");");
 
@@ -44,7 +44,7 @@ public sealed class GeneratedHttpMappingContractTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(int Value) : IRequest<string>, ICallable;",
+            "public sealed record Binding(int Value) : IRequest<string>;",
             "request.Value.ToString(CultureInfo.InvariantCulture)",
             "app.MapPortiaPost<Binding, string>(\"/binding\");",
             """
@@ -69,7 +69,7 @@ public sealed class GeneratedHttpMappingContractTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(int Value) : IRequest<string>, ICallable;",
+            "public sealed record Binding(int Value) : IRequest<string>;",
             "request.Value.ToString(CultureInfo.InvariantCulture)",
             "app.MapPortiaPost<Binding, string>(\"/binding\");",
             "builder.Services.AddPortia().ConfigureJson(options => options.NumberHandling = JsonNumberHandling.Strict);");
@@ -90,7 +90,7 @@ public sealed class GeneratedHttpMappingContractTests
                               using Cntryl.Portia;
                               using Cntryl.Portia.Testing;
                               using Microsoft.AspNetCore.Routing;
-                              public sealed record Binding(int Value) : IRequest<string>, ICallable, IQueuable;
+                              public sealed record Binding(int Value) : IRequest<string>, IQueuable;
                               public static class Scenario
                               {
                                   public static void Map(IEndpointRouteBuilder app) => app.MapPortiaPost<Binding, string>("/binding");

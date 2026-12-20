@@ -599,7 +599,8 @@ sealed class SmokeReadiness : IHealthCheck
 
 [Discriminator("portia.smoke.native-aot.request")]
 [RequestRoute("portia-smoke", "requests", "native-aot", "get")]
-sealed record SmokeRequest([System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.StringLength(64, MinimumLength = 1)] string Name) : IRequest<SmokePayload>, ICallable, IReadOnlyRequest, ISmokeRequest;
+[RequestTransport("callable")]
+sealed record SmokeRequest([System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.StringLength(64, MinimumLength = 1)] string Name) : IRequest<SmokePayload>, IReadOnlyRequest, ISmokeRequest;
 
 sealed class SmokeAccountReads : IAccountReadRepository
 {
@@ -701,7 +702,8 @@ sealed record SmokeTextVariant(string Description) : SmokeVariant;
 
 [Discriminator("portia.smoke.native-aot.upload")]
 [RequestRoute("portia-smoke", "requests", "native-aot", "upload")]
-sealed record SmokeUpload(int Length) : IRequest<int>, ICallable, ISmokeRequest;
+[RequestTransport("callable")]
+sealed record SmokeUpload(int Length) : IRequest<int>, ISmokeRequest;
 
 sealed class SmokeUploadHandler : IRequestHandler<SmokeUpload, int>
 {
@@ -711,10 +713,11 @@ sealed class SmokeUploadHandler : IRequestHandler<SmokeUpload, int>
 
 [Discriminator("portia.smoke.native-aot.quote")]
 [RequestRoute("portia-smoke", "requests", "native-aot", "quote")]
+[RequestTransport("callable")]
 sealed record SmokeQuote(
     [property: DecimalStringRange("1", "2", MinimumIsExclusive = true)] DecimalString Amount,
     [property: DecimalStringRange(maximum: "10")] DecimalString? Limit = null
-) : IRequest<DecimalString>, ICallable, IReadOnlyRequest;
+) : IRequest<DecimalString>, IReadOnlyRequest;
 
 sealed class SmokeQuoteHandler : IRequestHandler<SmokeQuote, DecimalString>
 {
@@ -724,7 +727,8 @@ sealed class SmokeQuoteHandler : IRequestHandler<SmokeQuote, DecimalString>
 
 [Discriminator("portia.smoke.native-aot.page")]
 [RequestRoute("portia-smoke", "requests", "native-aot", "page")]
-sealed record SmokePage(PageRequest Page) : IRequest<Page<string>>, ICallable, IReadOnlyRequest;
+[RequestTransport("callable")]
+sealed record SmokePage(PageRequest Page) : IRequest<Page<string>>, IReadOnlyRequest;
 
 sealed class SmokePageHandler : IRequestHandler<SmokePage, Page<string>>
 {
@@ -736,10 +740,11 @@ sealed class SmokePageHandler : IRequestHandler<SmokePage, Page<string>>
 
 [Discriminator("portia.smoke.native-aot.schedule")]
 [RequestRoute("portia-smoke", "requests", "native-aot", "schedule")]
+[RequestTransport("callable")]
 sealed record SmokeSchedule(
     [property: JsonPropertyName("plan")] string Mode,
     [property: RequiredWhen(nameof(SmokeSchedule.Mode), "scheduled")] string? Schedule = null) :
-    IRequest<string>, ICallable;
+    IRequest<string>;
 
 sealed class SmokeScheduleHandler : IRequestHandler<SmokeSchedule, string>
 {
@@ -767,8 +772,9 @@ sealed class SmokeArchiveHandler : IRequestHandler<SmokeArchive>
 
 [Discriminator("portia.smoke.native-aot.create")]
 [RequestRoute("portia-smoke", "requests", "native-aot", "create")]
+[RequestTransport("callable")]
 sealed record SmokeCreate(bool Repeated) :
-    IRequest<PortiaCreateOutcome<SmokeResource>>, ICallable;
+    IRequest<PortiaCreateOutcome<SmokeResource>>;
 
 sealed record SmokeResource(string Id);
 
@@ -789,7 +795,8 @@ sealed class SmokeCreateHandler : IRequestHandler<SmokeCreate, PortiaCreateOutco
 
 [Discriminator("portia.smoke.native-aot.replace")]
 [RequestRoute("portia-smoke", "requests", "native-aot", "replace")]
-sealed record SmokeReplace(string Resource) : IRequest<PortiaCreateOutcome<SmokeResource>>, ICallable;
+[RequestTransport("callable")]
+sealed record SmokeReplace(string Resource) : IRequest<PortiaCreateOutcome<SmokeResource>>;
 
 sealed class SmokeReplaceHandler : IRequestHandler<SmokeReplace, PortiaCreateOutcome<SmokeResource>>
 {
@@ -829,7 +836,8 @@ sealed record SmokeCatalogConfirmed : DomainEvent;
 
 [Discriminator("smoke.binding")]
 [RequestRoute("public", "smoke", "binding", "read")]
-sealed class SmokeBinding(int a, int b) : IRequest<string>, ICallable
+[RequestTransport("callable")]
+sealed class SmokeBinding(int a, int b) : IRequest<string>
 {
     public int B { get; } = b;
     public int A { get; } = a;

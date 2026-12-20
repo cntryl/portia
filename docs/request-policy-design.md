@@ -14,8 +14,8 @@ Ordinary request declarations use the concrete shape interfaces. Retain the shar
 `IRequestBase` constraint for reusable request families, authorizers, and guards. It does not
 provide a dispatch overload for a request with an unknown shape.
 
-Move `ICallable` and `IQueuable` to explicit exposure registration at the ingress or route
-composition. Each route binds one request contract and validates its serializability and shape
+Select RPC and queue exposure at route composition. RPC contracts declare their
+`RequestTransport("callable")` capability directly. Each route binds one request contract and validates its serializability and shape
 before publishing the route. In-process requests run through the same authorization policy.
 Worker routes use the current delivery contracts and keep their sender, actor validation, and
 terminal handling semantics. Schedule-to-queue and the later RPC migration follow
@@ -30,7 +30,7 @@ handler registration stays with its transport. It already has the route and deli
 
 | Accounts request | Current declaration and registration | Target |
 | --- | --- | --- |
-| `GetAccount` | Typed unary, read-only, tenant-bound account request, callable marker, discriminator, plus endpoint and authorization composition. | The contract keeps its shape, read-only intent, account and tenant inputs, and wire name. HTTP and MCP register their exposure. The host selects the actor and account-grant policies. |
+| `GetAccount` | Typed unary, read-only, tenant-bound account request with a discriminator. The host composes exposure and authorization. | The contract keeps its shape, read-only intent, account and tenant inputs, and wire name. HTTP and MCP register their exposure. The host selects the actor and account-grant policies. |
 | `WithdrawFunds` | Unary with a tenant, account and replay ID. Accounts composes its handler, HTTP exposure, and authorization. | Keep the identified tenant command and the current authorization rules. Adding a queue route is a composition choice that requires its own authenticated ingress. |
 | An internal receipt command | The request uses a system marker and an authorizer checks the system actor. | The handler registration selects system-only dispatch. A reactor can dispatch it with trusted context. Remote transport exposure requires a separate declaration and actor validation. |
 

@@ -2,4 +2,5 @@ namespace Cntryl.Portia;
 
 [RequestRoute("*", "http-binding-tests", "ping", "ping")]
 [Discriminator("test.http.ping")]
-sealed record HttpSendPing : IRequest, ICallable, IQueuable;
+[RequestTransport("callable")]
+sealed record HttpSendPing : IRequest, IQueuable;

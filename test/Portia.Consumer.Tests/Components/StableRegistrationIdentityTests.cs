@@ -13,7 +13,8 @@ public sealed class StableRegistrationIdentityTests
                                      namespace Requests
                                      {
                                          [RequestRoute("consumer", "collisions", "*", "run")]
-                                         public sealed record Component : IRequest<int>, ICallable;
+                                         [RequestTransport("callable")]
+                                         public sealed record Component : IRequest<int>;
                                      }
                                      namespace Handlers
                                      {

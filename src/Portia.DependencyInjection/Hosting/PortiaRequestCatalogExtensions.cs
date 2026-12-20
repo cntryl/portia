@@ -44,7 +44,7 @@ public static class PortiaRequestCatalogExtensions
                 ["discriminator"] = descriptor?.Discriminator.Name,
                 ["schemaVersion"] = descriptor?.Discriminator.Version,
                 ["handled"] = registration is not null,
-                ["callable"] = typeof(ICallable).IsAssignableFrom(type),
+                ["callable"] = descriptor?.Transports.Contains(RequestTransportId.Callable) == true,
                 ["readOnly"] = typeof(IReadOnlyRequest).IsAssignableFrom(type),
                 ["authorization"] = DescribeAuthorization(registry, type),
                 ["transports"] = new JsonArray(descriptor?.Transports.Select(item => item.Value)

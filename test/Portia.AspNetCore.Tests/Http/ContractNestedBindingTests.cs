@@ -34,7 +34,7 @@ public sealed class ContractNestedBindingTests
 
 sealed record ContractNestedBindingModel(string Name);
 
-sealed record ContractNestedBindingRequest(ContractNestedBindingModel Payload) : IRequest<string>, ICallable;
+sealed record ContractNestedBindingRequest(ContractNestedBindingModel Payload) : IRequest<string>;
 
 sealed class ContractNestedBindingHandler : IRequestHandler<ContractNestedBindingRequest, string>
 {

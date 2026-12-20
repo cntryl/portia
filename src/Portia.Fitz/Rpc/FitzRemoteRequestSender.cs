@@ -42,7 +42,7 @@ public sealed class FitzRemoteRequestSender(
         RemoteRequestOptions? options = null,
         CancellationToken ct = default
     )
-        where TRequest : IRequest, ICallable
+        where TRequest : IRequest
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -101,7 +101,7 @@ public sealed class FitzRemoteRequestSender(
         RemoteRequestOptions? options = null,
         CancellationToken ct = default
     )
-        where TRequest : IRequest<TOut>, ICallable
+        where TRequest : IRequest<TOut>
     {
         ArgumentNullException.ThrowIfNull(request);
 

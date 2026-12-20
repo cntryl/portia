@@ -55,7 +55,7 @@ public sealed class ImmutableExampleTests
     }
 }
 
-sealed class DefaultedImmutableRequest(string? text = null) : IRequest<string>, ICallable
+sealed class DefaultedImmutableRequest(string? text = null) : IRequest<string>
 {
     [System.ComponentModel.DataAnnotations.Required]
     public string? Text { get; } = text;
@@ -70,7 +70,7 @@ sealed class DefaultedImmutableHandler : IRequestHandler<DefaultedImmutableReque
         ValueTask.FromResult(Result<string>.Success(context.Request.Text!));
 }
 
-sealed class ImmutableExampleRequest(string text, string? note, int count = 7) : IRequest<string>, ICallable
+sealed class ImmutableExampleRequest(string text, string? note, int count = 7) : IRequest<string>
 {
     public string? Note { get; } = note;
     public int Count { get; } = count;

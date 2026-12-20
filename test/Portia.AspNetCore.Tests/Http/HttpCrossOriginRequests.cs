@@ -2,19 +2,23 @@ namespace Cntryl.Portia;
 
 [RequestRoute("*", "http-cross-origin-tests", "replace", "put")]
 [Discriminator("test.http.cross-origin.replace")]
-sealed record HttpCrossOriginReplace(string Value = "replaced") : IRequest<string>, ICallable;
+[RequestTransport("callable")]
+sealed record HttpCrossOriginReplace(string Value = "replaced") : IRequest<string>;
 
 [RequestRoute("*", "http-cross-origin-tests", "patch", "patch")]
 [Discriminator("test.http.cross-origin.patch")]
-sealed record HttpCrossOriginPatch(string Value = "patched") : IRequest<string>, ICallable;
+[RequestTransport("callable")]
+sealed record HttpCrossOriginPatch(string Value = "patched") : IRequest<string>;
 
 [RequestRoute("*", "http-cross-origin-tests", "remove", "delete")]
 [Discriminator("test.http.cross-origin.remove")]
-sealed record HttpCrossOriginRemove(string Value = "removed") : IRequest<string>, ICallable;
+[RequestTransport("callable")]
+sealed record HttpCrossOriginRemove(string Value = "removed") : IRequest<string>;
 
 [RequestRoute("*", "http-cross-origin-tests", "custom", "post")]
 [Discriminator("test.http.cross-origin.custom")]
-sealed record HttpCrossOriginCustom(string Value = "custom") : IRequest<string>, ICallable;
+[RequestTransport("callable")]
+sealed record HttpCrossOriginCustom(string Value = "custom") : IRequest<string>;
 
 sealed class HttpCrossOriginReplaceHandler : IRequestHandler<HttpCrossOriginReplace, string>
 {

@@ -47,8 +47,9 @@ sealed class ApplicationFixture(Dictionary<string, CSharpCompilation> inputs)
             Add("Common", $"Features/{feature}/Commands/Change{i}.cs", $$"""
                 [Discriminator("feature{{i % features}}.change_{{i}}", 1)]
                 [RequestRoute("app", "bench", "change", "run{{i}}")]
+                [RequestTransport("callable")]
                 public sealed record Change{{i}}([property: System.ComponentModel.Description("quantity")]
-                    [property: System.ComponentModel.DataAnnotations.Range(0, 100)] int Id = 1) : IRequest, ICallable;
+                    [property: System.ComponentModel.DataAnnotations.Range(0, 100)] int Id = 1) : IRequest;
                 """);
             Add("Core", $"Features/{feature}/Handlers/Change{i}Handler.cs", $$"""
                 public sealed class Change{{i}}Handler : IRequestHandler<Bench.Common.Features.{{feature}}.Commands.Change{{i}}>
@@ -184,7 +185,7 @@ sealed class ApplicationFixture(Dictionary<string, CSharpCompilation> inputs)
             "helper" => ("Core", AggregateFixture.HelperPath, AggregateFixture.OriginalValue, AggregateFixture.EditedValue),
             "incomplete" => ("Core", "Change0Handler.cs", "=> 1;", "=> ;"),
             "metadata" => ("Common", "Change0.cs", "\"quantity\"", "\"units\""),
-            "reference" => ("Common", "Change0.cs", ": IRequest, ICallable;", ": IRequest, ICallable { public int Revision { get; init; } }"),
+            "reference" => ("Common", "Change0.cs", ": IRequest;", ": IRequest { public int Revision { get; init; } }"),
             _ => throw new ArgumentException("Unknown application edit: " + edit, nameof(edit))
         };
         var compilation = result[role];

@@ -14,7 +14,7 @@ using Cntryl.Portia;
 public sealed record CreateItem(
     [Required, StringLength(120), Display(Name = "Item name")]
     string? Name,
-    [Range(1, 100)] int Quantity = 1) : IRequest<Item>, ICallable;
+    [Range(1, 100)] int Quantity = 1) : IRequest<Item>;
 ```
 
 Matching constructor-parameter annotations describe and validate the corresponding member. A positional

@@ -72,7 +72,7 @@ public sealed class CreatedHttpResponseTests
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
             """
-            public sealed record Binding(string AccountId) : IRequest<PortiaCreateOutcome<string>>, ICallable;
+            public sealed record Binding(string AccountId) : IRequest<PortiaCreateOutcome<string>>;
             """,
             "PortiaCreateOutcome<string>.Created(request.AccountId)",
             """
@@ -98,7 +98,7 @@ public sealed class CreatedHttpResponseTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(string Name) : IRequest<PortiaCreateOutcome<Payload>>, ICallable; public sealed record Payload(string AccountId, string Name);",
+            "public sealed record Binding(string Name) : IRequest<PortiaCreateOutcome<Payload>>; public sealed record Payload(string AccountId, string Name);",
             "PortiaCreateOutcome<Payload>.Created(new Payload(\"server/id#1\", request.Name))",
             $$"""
             app.MapPortiaPost<Binding, PortiaCreateOutcome<Payload>>("/accounts",
@@ -121,7 +121,7 @@ public sealed class CreatedHttpResponseTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(string AccountId) : IRequest<PortiaCreateOutcome<Payload>>, ICallable; public sealed record Payload(string AccountId);",
+            "public sealed record Binding(string AccountId) : IRequest<PortiaCreateOutcome<Payload>>; public sealed record Payload(string AccountId);",
             "PortiaCreateOutcome<Payload>.Created(new Payload(\"payload-id\"))",
             "app.MapPortiaPost<Binding, PortiaCreateOutcome<Payload>>(\"/accounts\", endpoint => endpoint.Created(\"/accounts/{account_id}\"));",
             resultType: "PortiaCreateOutcome<Payload>");
@@ -140,7 +140,7 @@ public sealed class CreatedHttpResponseTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(string AccountId) : IRequest<PortiaCreateOutcome<Payload>>, ICallable; public sealed record Payload(string AccountId);",
+            "public sealed record Binding(string AccountId) : IRequest<PortiaCreateOutcome<Payload>>; public sealed record Payload(string AccountId);",
             "PortiaCreateOutcome<Payload>.Created(new Payload(\"payload-id\"))",
             "app.MapPortiaPost<Binding, PortiaCreateOutcome<Payload>>(\"/accounts/{account_id}\", endpoint => endpoint.Created(\"/accounts/{account_id}\").OnBind(_ => new Binding(\"request-id\")).Parameter<string>(\"account_id\", PortiaHttpParameterLocation.Route));",
             resultType: "PortiaCreateOutcome<Payload>");
@@ -158,7 +158,7 @@ public sealed class CreatedHttpResponseTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(string? AccountId, string Value) : IRequest<PortiaCreateOutcome<Payload>>, ICallable; public sealed record Payload(string AccountId); public static class Probe { public static bool HandlerRan { get; private set; } public static Payload CreatePayload() { HandlerRan = true; return new Payload(\"payload-id\"); } }",
+            "public sealed record Binding(string? AccountId, string Value) : IRequest<PortiaCreateOutcome<Payload>>; public sealed record Payload(string AccountId); public static class Probe { public static bool HandlerRan { get; private set; } public static Payload CreatePayload() { HandlerRan = true; return new Payload(\"payload-id\"); } }",
             "PortiaCreateOutcome<Payload>.Created(Probe.CreatePayload())",
             "app.MapPortiaPost<Binding, PortiaCreateOutcome<Payload>>(\"/accounts\", endpoint => endpoint.Created(\"/accounts/{account_id}\"));",
             resultType: "PortiaCreateOutcome<Payload>");
@@ -179,7 +179,7 @@ public sealed class CreatedHttpResponseTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(string Name) : IRequest<PortiaCreateOutcome<Payload>>, ICallable; public sealed record Payload(string? AccountId); public static class Probe { public static bool HandlerRan { get; private set; } public static Payload CreatePayload() { HandlerRan = true; return new Payload(null); } }",
+            "public sealed record Binding(string Name) : IRequest<PortiaCreateOutcome<Payload>>; public sealed record Payload(string? AccountId); public static class Probe { public static bool HandlerRan { get; private set; } public static Payload CreatePayload() { HandlerRan = true; return new Payload(null); } }",
             "PortiaCreateOutcome<Payload>.Created(Probe.CreatePayload())",
             "app.MapPortiaPost<Binding, PortiaCreateOutcome<Payload>>(\"/accounts\", endpoint => endpoint.Created(\"/accounts/{account_id}\"));",
             resultType: "PortiaCreateOutcome<Payload>");
@@ -201,7 +201,7 @@ public sealed class CreatedHttpResponseTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(string AccountId, bool Repeated) : IRequest<PortiaCreateOutcome>, ICallable;",
+            "public sealed record Binding(string AccountId, bool Repeated) : IRequest<PortiaCreateOutcome>;",
             "request.Repeated ? PortiaCreateOutcome.Repeated() : PortiaCreateOutcome.Created()",
             "app.MapPortiaPost<Binding, PortiaCreateOutcome>(\"/accounts\", endpoint => endpoint.Created(\"/accounts/{account_id}\"));",
             resultType: "PortiaCreateOutcome");
@@ -221,7 +221,7 @@ public sealed class CreatedHttpResponseTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(string AccountId) : IRequest<PortiaCreateOutcome>, ICallable;",
+            "public sealed record Binding(string AccountId) : IRequest<PortiaCreateOutcome>;",
             "PortiaCreateOutcome.Created()",
             "app.MapPortiaPost<Binding, PortiaCreateOutcome>(\"/accounts\", endpoint => endpoint.Created(\"/accounts/{account_id}\")); app.MapPortiaOpenApi();",
             resultType: "PortiaCreateOutcome");
@@ -274,7 +274,7 @@ public sealed class CreatedHttpResponseTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(string Value) : IRequest<PortiaCreateOutcome<string>?>, ICallable;",
+            "public sealed record Binding(string Value) : IRequest<PortiaCreateOutcome<string>?>;",
             "null",
             """
             app.MapPortiaPost<Binding, PortiaCreateOutcome<string>?>("/accounts",
@@ -296,7 +296,7 @@ public sealed class CreatedHttpResponseTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(string Value) : IRequest<PortiaCreateOutcome<string?>>, ICallable;",
+            "public sealed record Binding(string Value) : IRequest<PortiaCreateOutcome<string?>>;",
             "PortiaCreateOutcome<string?>.Created(null)",
             """
             app.MapPortiaPost<Binding, PortiaCreateOutcome<string?>>("/accounts",
@@ -412,7 +412,7 @@ public sealed class CreatedHttpResponseTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(string Value) : IRequest<PortiaCreateOutcome<ThingResult>>, ICallable; public sealed record ThingResult([property: System.ComponentModel.Description(\"The id.\")][property: System.ComponentModel.DataAnnotations.Required] Guid ThingId);",
+            "public sealed record Binding(string Value) : IRequest<PortiaCreateOutcome<ThingResult>>; public sealed record ThingResult([property: System.ComponentModel.Description(\"The id.\")][property: System.ComponentModel.DataAnnotations.Required] Guid ThingId);",
             "PortiaCreateOutcome<ThingResult>.Created(new ThingResult(Guid.Parse(\"7a9d6df8-f6f8-4a27-9abe-4f6696de3a43\")))",
             "app.MapPortiaPost<Binding, PortiaCreateOutcome<ThingResult>>(\"/things\", endpoint => endpoint.Created(\"/things/1\")); app.MapPortiaOpenApi();",
             resultType: "PortiaCreateOutcome<ThingResult>");
@@ -469,7 +469,7 @@ public sealed class CreatedHttpResponseTests
     {
         // Arrange
         var assembly = HttpConsumerScenario.Compile(
-            "public sealed record Binding(int Id) : IRequest<string>, ICallable;",
+            "public sealed record Binding(int Id) : IRequest<string>;",
             "request.Id.ToString(CultureInfo.InvariantCulture)",
             "app.MapPortiaGet<Binding, string>(\"/accounts/{id}\"); app.MapPortiaOpenApi();");
 
@@ -489,7 +489,7 @@ public sealed class CreatedHttpResponseTests
     public async Task ShouldRejectCreatedGivenOrdinaryResultType()
     {
         // Arrange
-        const string declaration = "public sealed record Binding(string Value) : IRequest<string>, ICallable;";
+        const string declaration = "public sealed record Binding(string Value) : IRequest<string>;";
         var assembly = HttpConsumerScenario.Compile(declaration, "request.Value",
             "app.MapPortiaPost<Binding, string>(\"/accounts\", endpoint => endpoint.Created(\"/accounts/{id}\"));");
 
@@ -503,6 +503,6 @@ public sealed class CreatedHttpResponseTests
     }
 
     static System.Reflection.Assembly CreateScenario(string mapping, string handle) => HttpConsumerScenario.Compile(
-        "public sealed record Binding(string Id, string Value) : IRequest<PortiaCreateOutcome<Payload>>, ICallable; public sealed record Payload(string Name);",
+        "public sealed record Binding(string Id, string Value) : IRequest<PortiaCreateOutcome<Payload>>; public sealed record Payload(string Name);",
         handle, mapping, resultType: "PortiaCreateOutcome<Payload>");
 }

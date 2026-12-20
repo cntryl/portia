@@ -739,7 +739,7 @@ public sealed class PortiaFitzBuilderTests
     }
 
     static RequestTransportRegistration CallableTransport<TRequest>(params RequestTransportId[] transports)
-        where TRequest : IRequest, ICallable =>
+        where TRequest : IRequest =>
         new(typeof(TRequest), [RequestTransportId.Callable, .. transports],
             new RequestRouteAttribute("app", "accounts", "*", "run"),
             new DiscriminatorAttribute("test.fitz." + typeof(TRequest).Name),

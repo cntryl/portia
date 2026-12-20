@@ -209,7 +209,7 @@ sealed record SdkBuildFixture(string Directory, string[] Projects, int Features,
                 var command = $"Change{index:D2}";
                 Code(common, folder + "/Commands", command, $$"""
                     [Discriminator("{{discriminator}}.change_{{index}}", 1)]
-                    public sealed record {{command}}(int Quantity) : IRequest, ICallable;
+                    public sealed record {{command}}(int Quantity) : IRequest;
                     """);
                 var path = Code(core, folder + "/Handlers", command + "Handler", $$"""
                     using {{contract}}.Commands;

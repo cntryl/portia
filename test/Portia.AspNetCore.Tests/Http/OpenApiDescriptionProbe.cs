@@ -9,8 +9,9 @@ sealed record OpenApiDescribedNode(
 
 [Discriminator("test.openapi.descriptions")]
 [RequestRoute("test", "openapi", "descriptions", "echo")]
+[RequestTransport("callable")]
 sealed record OpenApiDescribedRequest(int Limit, OpenApiDescribedNode Payload)
-    : IRequest<OpenApiDescribedNode>, ICallable;
+    : IRequest<OpenApiDescribedNode>;
 
 sealed class OpenApiDescribedHandler : IRequestHandler<OpenApiDescribedRequest, OpenApiDescribedNode>
 {
@@ -22,8 +23,9 @@ sealed class OpenApiDescribedHandler : IRequestHandler<OpenApiDescribedRequest, 
 
 [Discriminator("test.openapi.descriptions.other")]
 [RequestRoute("test", "openapi", "descriptions", "other")]
+[RequestTransport("callable")]
 sealed record OpenApiOtherDescribedRequest(int Limit, OpenApiDescribedNode Payload)
-    : IRequest<OpenApiDescribedNode>, ICallable;
+    : IRequest<OpenApiDescribedNode>;
 
 sealed class OpenApiOtherDescribedHandler : IRequestHandler<OpenApiOtherDescribedRequest, OpenApiDescribedNode>
 {
@@ -43,10 +45,11 @@ sealed record OpenApiAnnotatedNode(
 [System.ComponentModel.Description("Attributed request.")]
 [Discriminator("test.openapi.annotated")]
 [RequestRoute("test", "openapi", "annotated", "echo")]
+[RequestTransport("callable")]
 sealed record OpenApiAnnotatedRequest(
     [property: System.ComponentModel.Description("Attributed limit.")]
     int Limit,
-    OpenApiAnnotatedNode Payload) : IRequest<OpenApiAnnotatedNode>, ICallable;
+    OpenApiAnnotatedNode Payload) : IRequest<OpenApiAnnotatedNode>;
 
 sealed class OpenApiAnnotatedHandler : IRequestHandler<OpenApiAnnotatedRequest, OpenApiAnnotatedNode>
 {
@@ -67,7 +70,8 @@ sealed record OpenApiTitleView(
 
 [Discriminator("test.openapi.titles")]
 [RequestRoute("test", "openapi", "titles", "get")]
-sealed record OpenApiTitleRequest : IRequest<OpenApiTitleView>, ICallable, IReadOnlyRequest;
+[RequestTransport("callable")]
+sealed record OpenApiTitleRequest : IRequest<OpenApiTitleView>, IReadOnlyRequest;
 
 sealed class OpenApiTitleHandler : IRequestHandler<OpenApiTitleRequest, OpenApiTitleView>
 {

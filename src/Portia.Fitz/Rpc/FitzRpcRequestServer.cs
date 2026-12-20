@@ -101,10 +101,10 @@ public sealed class FitzRpcRequestServer(
     /// <param name="ct">A token that can cancel the operation.</param>
     /// <returns>A registration that can later unregister the worker.</returns>
     public ValueTask<RpcWorkerRegistration> RegisterAsync<TRequest>(CancellationToken ct = default)
-        where TRequest : IRequest, ICallable
+        where TRequest : IRequest
     {
         var pattern = FitzRouting.ResolveRpcWorkerPattern<TRequest>(Catalog());
-        var requestName = Catalog().Get(typeof(TRequest)).Discriminator.Name;
+        var requestName = Catalog().Require(typeof(TRequest), RequestTransportId.Callable).Discriminator.Name;
 
         return new ValueTask<RpcWorkerRegistration>(_rpc.RegisterWorkerAsync(
             pattern,
@@ -202,7 +202,7 @@ public sealed class FitzRpcRequestServer(
     /// <param name="ct">A token that can cancel the operation.</param>
     /// <returns>A registration that can later unregister the worker.</returns>
     public ValueTask<RpcWorkerRegistration> RegisterAsync<TRequest, TOut>(CancellationToken ct = default)
-        where TRequest : IRequest<TOut>, ICallable
+        where TRequest : IRequest<TOut>
         => RegisterAsync<TRequest, TOut>(FitzRouting.ResolveRpcWorkerPattern<TRequest>(Catalog()), null, ct);
 
     internal ValueTask<RpcWorkerRegistration> RegisterAsync<TRequest, TOut>(
@@ -210,9 +210,9 @@ public sealed class FitzRpcRequestServer(
         Func<TRequest, string, RequestError?>? reject,
         CancellationToken ct
     )
-        where TRequest : IRequest<TOut>, ICallable
+        where TRequest : IRequest<TOut>
     {
-        var requestName = Catalog().Get(typeof(TRequest)).Discriminator.Name;
+        var requestName = Catalog().Require(typeof(TRequest), RequestTransportId.Callable).Discriminator.Name;
 
         return new ValueTask<RpcWorkerRegistration>(_rpc.RegisterWorkerAsync(
             pattern,

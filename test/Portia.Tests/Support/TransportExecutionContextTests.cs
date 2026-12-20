@@ -72,7 +72,7 @@ public sealed class TransportExecutionContextTests
 
     /// <summary>A routed request used only by these transport tests.</summary>
     /// <param name="Amount">An arbitrary payload value bound from the route.</param>
-    public sealed record TransportCommand(int Amount) : IRequest, ICallable;
+    public sealed record TransportCommand(int Amount) : IRequest;
 
     sealed class IgnoreTerminalRequest : IQueuedRequestTerminalHandler
     {

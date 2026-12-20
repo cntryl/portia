@@ -8,7 +8,7 @@ public interface IRequestRpcRegistrar
     /// <param name="ct">Cancels registration.</param>
     /// <returns>Owns the worker registration.</returns>
     ValueTask<IAsyncDisposable> RegisterAsync<TRequest>(CancellationToken ct = default)
-        where TRequest : IRequest, ICallable;
+        where TRequest : IRequest;
 
     /// <summary>Registers a callable request with a result.</summary>
     /// <typeparam name="TRequest">The request type.</typeparam>
@@ -16,5 +16,5 @@ public interface IRequestRpcRegistrar
     /// <param name="ct">Cancels registration.</param>
     /// <returns>Owns the worker registration.</returns>
     ValueTask<IAsyncDisposable> RegisterAsync<TRequest, TOut>(CancellationToken ct = default)
-        where TRequest : IRequest<TOut>, ICallable;
+        where TRequest : IRequest<TOut>;
 }
