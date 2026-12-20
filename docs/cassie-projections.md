@@ -118,41 +118,54 @@ startup with a `NotSupportedException` naming the table. To adopt the source-evi
 an older checkpoint schema, build into a fresh projection database and replay retained events.
 Hosting stops when a projector is registered under a name other than the one its store adapter passes
 to the base constructor.
-Register application-owned initialization with `AddCassieSchema` and call
-`RequireCassieSchema(name)` once for each required schema. The initialization callback receives a scoped service provider
-and a cancellation token. It can run the application's migration code through the registered
-`CassieDataSource`; Portia cannot infer the SQL from a projector. List shared schema names as
-dependencies after the callback. Startup rejects missing, duplicate, or cyclic registrations
-before connecting, then initializes dependencies before their dependents, once per service
-provider. If initialization fails, a later call retries the plan, so callbacks must tolerate being run again
-after an earlier callback succeeded. Await initialization and stop application work before disposing
-the host or its service provider. For example, the account initializer creates this native Cassie
-table:
+### Shared startup schemas
 
-```sql
-CREATE TABLE account_balances (
-    account_key TEXT PRIMARY KEY,
-    balance_cents BIGINT NOT NULL
-);
-```
-
-One initializer for that schema is:
+Use the versioned `AddCassieSchema` overload for application DDL that several hosts can
+run against the same database. Give the schema a stable SQL identifier and a positive
+version. All hosts that manage the same objects use the same identifier and version.
+Group objects that must change atomically under one identifier. Use different identifiers
+for disjoint object groups, and declare dependencies in the registration when one group
+requires another. Startup rejects missing, duplicate, or cyclic dependencies before
+attempting schema preparation.
 
 ```csharp
-static async ValueTask InitializeAccountsAsync(IServiceProvider services, CancellationToken ct)
+services.AddPortia()
+    .AddCassie(connectionString)
+    .AddCassieSchema("account_balances", 1, InitializeAccountsAsync)
+    .RequireCassieSchema("account_balances");
+
+static async ValueTask InitializeAccountsAsync(CassieProjectionSchema schema, CancellationToken ct)
 {
-    var source = services.GetRequiredService<CassieDataSource>();
-    await using var connection = await source.OpenConnectionAsync(ct);
-    await using var command = connection.CreateCommand();
-    command.CommandText = """
+    await using var command = schema.CreateCommand("""
         CREATE TABLE IF NOT EXISTS account_balances (
             account_key TEXT PRIMARY KEY,
             balance_cents BIGINT NOT NULL
         )
-        """;
+        """);
     await command.ExecuteNonQueryAsync(ct);
 }
 ```
+
+Portia owns the transaction. Execute the schema SQL through the supplied context and
+keep external effects outside the callback. One writer holds the preparation claim for
+each schema. If the claim expires, a replacement can take over. The DDL and the fenced
+readiness receipt commit together, so an old writer cannot publish its changes after
+takeover. After an unconfirmed result, a new initialization reads the receipt before
+attempting the callback again. Cassie may still report serialization conflicts while
+creating the shared receipt table for the first time or applying independent catalog
+changes. Portia rereads the claim and receipt after those conflicts.
+
+Read-only hosts register the version they need and require read access to
+`portia_schema_preparations` in addition to their projection tables and metadata.
+They wait for the committed receipt within the startup deadline. A startup that requests
+an older version than one already claimed or prepared fails, so roll out incompatible
+schema changes with the affected readers and writers stopped.
+
+The overload that receives an `IServiceProvider` runs deployment-managed initialization
+in each writable host. Use it when the application owns coordination or can safely repeat
+the callback. This overload can run application migration code through its scoped
+services. Versioned projection rebuilds still use their own generation-specific
+preparation receipt.
 
 For Cassie AWS IAM authentication, omit `Password` and pass a
 `CassiePasswordProviderOptions` instance to `AddCassie`. Set `ConnectionString`
