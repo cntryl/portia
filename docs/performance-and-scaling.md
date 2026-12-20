@@ -278,6 +278,21 @@ memory limit. Shard placement differed between the two runs, so the reported pea
 measurements include that variation. Mixed-host smoke separately exercises operational journal
 fencing in both takeover directions.
 
+The same bounded-dispatch build also passed the constrained fleet qualification with
+three, six, and nine workers. Each worker had 0.5 CPU, 512 MiB of memory, and no swap.
+The test used the same Fitz and runtime images and Cassie image
+`sha256:cfcaa5e8e85144a0e92653a544c302064197a9cd08715ea31fe2938d3bae2a50`.
+It exercised cold startup, dependency recovery under memory pressure, lease renewal under
+sustained CPU load, owner loss, and worker restart. Each profile recovered all 256 shards,
+rejected a stale reactor journal write, verified every expected effect and projected value,
+and reached the original workload placement after restart.
+
+| Workers | Initial shard coverage | Recovery after owner loss | Elapsed to original placement | Highest pressure sample | Skipped / completed firings |
+|---:|---:|---:|---:|---:|---:|
+| 3 | 14.2 s | 17.5 s | 6 min 46.4 s | 450 MiB | 1 / 5 |
+| 6 | 10.7 s | 15.8 s | 6 min 39.1 s | 472 MiB | 1 / 5 |
+| 9 | 9.8 s | 17.8 s | 6 min 42.1 s | 453 MiB | 2 / 4 |
+
 ### Queue delivery and tenant membership
 
 Each queue runner reserves and dispatches one delivery at a time, acknowledging successful work
