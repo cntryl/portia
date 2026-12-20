@@ -12,6 +12,28 @@ public sealed partial class CassieProjectionMisuseTests
     const string UnreachableServer = "Host=127.0.0.1;Port=1;Database=postgres;Username=root;Password=unused";
     static readonly CheckpointIdentity Identity = new("Probe", EventStreamPattern.ForPattern("misuse", "accounts"));
 
+    /// <summary>Cassie versioned stores require the projector to select the in-place strategy explicitly.</summary>
+    [Fact]
+    public async Task ShouldRejectSideBySideDeclarationGivenInPlaceStore()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddPortia().AddCassie(UnreachableServer);
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<CassieProjectionDatabase>();
+        var declaration = new ProjectorIdentity(Identity).ForVersion(1, ProjectionRebuildStrategy.SideBySide);
+
+        // Act
+        var error = Record.Exception(() => new StrategyProbeRepository(database, declaration));
+
+        // Assert
+        Assert.Contains("in-place", Assert.IsType<ArgumentException>(error).Message, StringComparison.Ordinal);
+    }
+
+    sealed class StrategyProbeRepository(CassieProjectionDatabase database, ProjectorIdentity declaration)
+        : CassieProjectionStore(database, declaration, ["probe"], static (_, _) => ValueTask.CompletedTask);
+
     /// <summary>A typed Cassie projector must declare the application schema it initializes.</summary>
     [Fact]
     public async Task ShouldRejectMissingTypedCassieSchemaGivenProjectorComposition()
@@ -205,7 +227,7 @@ public sealed partial class CassieProjectionMisuseTests
         _ = services.AddScoped<CassieProjectionStore>(scope =>
             new DeclaredRepository(scope.GetRequiredService<CassieProjectionDatabase>(), DeclaredIdentity));
         _ = services.AddPortia().AddCassie(UnreachableServer)
-            .AddTestProjector<TypedProbeProjector, CassieProjectionStore>(new ProjectorIdentity(configured))
+            .AddTestProjector<TypedProbeProjector, CassieProjectionStore>(new ProjectorIdentity(configured, ProjectionRebuildStrategy.InPlace))
             .AddWorkers().UseSingleProcessWorkloads();
         await using var provider = services.BuildServiceProvider();
         var worker = Assert.IsAssignableFrom<IHostedLifecycleService>(
@@ -221,20 +243,30 @@ public sealed partial class CassieProjectionMisuseTests
         Assert.Contains("bound to", failure.Message, StringComparison.Ordinal);
     }
 
-    /// <summary>The supplied generation must match the adapter’s declared schema version.</summary>
+    /// <summary>The hosted projector and Cassie must agree on the rebuild strategy.</summary>
     [Fact]
-    public async Task ShouldRejectAdapterGivenIdentityWithDifferentSchemaVersion()
+    public async Task ShouldRejectStartupGivenSideBySideDeclarationForCassie()
     {
         // Arrange
-        await using var source = new CassieDataSource(UnreachableServer);
-        using var database = new CassieProjectionDatabase(source);
-        var identity = CheckpointIdentity.ForVersion(DeclaredIdentity.ComponentName, DeclaredIdentity.Pattern, 1);
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IDomainEventReader>(new InMemoryEventStore());
+        _ = services.AddScoped<CassieProjectionStore>(scope =>
+            new DeclaredRepository(scope.GetRequiredService<CassieProjectionDatabase>(), DeclaredIdentity));
+        _ = services.AddPortia().AddCassie(UnreachableServer)
+            .AddTestProjector<TypedProbeProjector, CassieProjectionStore>(new ProjectorIdentity(DeclaredIdentity))
+            .AddWorkers().UseSingleProcessWorkloads();
+        await using var provider = services.BuildServiceProvider();
+        var worker = Assert.IsAssignableFrom<IHostedLifecycleService>(
+            Assert.Single(provider.GetServices<IHostedService>().OfType<BackgroundService>()));
 
         // Act
-        var error = Record.Exception(() => new DeclaredRepository(database, identity));
+        var error = await Record.ExceptionAsync(() => worker.StartingAsync(TestContext.Current.CancellationToken));
 
         // Assert
-        Assert.Contains("schema version 2", Assert.IsType<ArgumentException>(error).Message, StringComparison.Ordinal);
+        var failure = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains(DeclaredIdentity.ComponentName, failure.Message, StringComparison.Ordinal);
+        Assert.Contains("SideBySide", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("InPlace", failure.Message, StringComparison.Ordinal);
     }
 
     /// <summary>Dependency declarations are validated before connecting to Cassie.</summary>
@@ -333,7 +365,7 @@ public sealed partial class CassieProjectionMisuseTests
     static readonly CheckpointIdentity DeclaredIdentity = CheckpointIdentity.ForVersion("declared", Identity.Pattern, 2);
 
     internal sealed class DeclaredRepository(CassieProjectionDatabase database, CheckpointIdentity identity)
-        : CassieProjectionStore(database, identity, 2, ["declared"], static (_, _) => ValueTask.CompletedTask)
+        : CassieProjectionStore(database, new ProjectorIdentity(identity, ProjectionRebuildStrategy.InPlace), ["declared"], static (_, _) => ValueTask.CompletedTask)
     {
         public ValueTask<Result<int>> JoinAsync(IReadOnlyCollection<CassieProjectionStore> dependsOn, CancellationToken ct) =>
             ReadVersionedAsync(static (_, _) => ValueTask.FromResult(1), dependsOn, ct);

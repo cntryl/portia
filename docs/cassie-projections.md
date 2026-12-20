@@ -19,8 +19,9 @@ Three roles keep Core free of the provider:
   connects Cassie, and selects the read and write port bindings.
 
 ```csharp
-var balance = AccountsPortiaExtensions.BalanceProjection.BindTenant(tenant).ForVersion(CassieAccountRepository.SchemaVersion);
-services.AddCassieAccountRepositories(balance.Checkpoint);
+var balance = AccountsPortiaExtensions.BalanceProjection.BindTenant(tenant)
+    .ForVersion(AccountsPortiaExtensions.BalanceVersion, ProjectionRebuildStrategy.InPlace);
+services.AddCassieAccountRepositories(balance);
 services.AddScoped<IAccountProjectionRepository>(scope => scope.GetRequiredService<CassieAccountRepository>());
 services.AddScoped<IAccountProjectionView>(scope => scope.GetRequiredService<CassieAccountRepository>());
 
@@ -38,8 +39,9 @@ requires. Startup rejects missing declarations, duplicate declarations, and depe
 Call `AddWorkers()` in the worker host.
 
 For [versioned projections](projection-rebuild-design.md#register-the-model), create the identity
-with `CheckpointIdentity.ForVersion` and pass it to the adapter and readers. The adapter
-declares its schema version, owned tables, and preparation callback. For a query host using
+with `ProjectorIdentity.ForVersion(version, ProjectionRebuildStrategy.InPlace)`. Pass the
+identity to the adapter and projector registration, and use its checkpoint when a reader
+needs the checkpoint identity. The adapter declares its owned tables and preparation callback. For a query host using
 read-only credentials, set `readOnly: true` on `AddCassie` and grant `SELECT` on the
 pre-provisioned model and metadata. A worker that uses this database for projections
 requires a writable configuration and rejects a read-only binding at startup.

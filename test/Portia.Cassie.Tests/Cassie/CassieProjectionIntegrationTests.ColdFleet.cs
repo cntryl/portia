@@ -145,9 +145,9 @@ public sealed partial class CassieProjectionIntegrationTests
                     WorkerId = workerId,
                     ShardCount = 32
                 }).UseKvCheckpoints($"kv://{fleet}/checkpoints/reactions").DisableRequestWorkers())
-                .AddTestProjector<ConcurrentPreparationProjector, ConcurrentPreparationRepository>(new ProjectorIdentity(models[0]))
-                .AddTestProjector<SecondModel, ConcurrentPreparationRepository>(new ProjectorIdentity(models[1]))
-                .AddTestProjector<ThirdModel, ConcurrentPreparationRepository>(new ProjectorIdentity(models[2]))
+                .AddTestProjector<ConcurrentPreparationProjector, ConcurrentPreparationRepository>(new ProjectorIdentity(models[0], ProjectionRebuildStrategy.InPlace))
+                .AddTestProjector<SecondModel, ConcurrentPreparationRepository>(new ProjectorIdentity(models[1], ProjectionRebuildStrategy.InPlace))
+                .AddTestProjector<ThirdModel, ConcurrentPreparationRepository>(new ProjectorIdentity(models[2], ProjectionRebuildStrategy.InPlace))
                 .AddReactor<FirstReaction>("reaction0", pattern)
                 .AddReactor<SecondReaction>("reaction1", pattern)
                 .AddReactor<ThirdReaction>("reaction2", pattern)

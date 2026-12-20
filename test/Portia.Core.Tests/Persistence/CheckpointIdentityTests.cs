@@ -198,4 +198,24 @@ public sealed class CheckpointIdentityTests
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
     }
+
+    /// <summary>Binding an explicit rebuild strategy retains the checkpoint used by existing workers.</summary>
+    [Fact]
+    public void ShouldBindStableVersionCheckpointGivenInPlaceStrategy()
+    {
+        // Arrange
+        var tenant = new TenantId("acme");
+        var source = EventStreamPattern.ForTenant("balances");
+        var declaration = new ProjectorIdentity("daily-balance", source)
+            .ForVersion(4, ProjectionRebuildStrategy.InPlace);
+        var expected = CheckpointIdentity.ForVersion("daily-balance", source.BindTenant(tenant), 4);
+
+        // Act
+        var bound = declaration.BindTenant(tenant);
+
+        // Assert
+        Assert.Equal(expected, bound.Checkpoint);
+        Assert.Equal(ProjectionRebuildStrategy.InPlace, bound.RebuildStrategy);
+    }
+
 }

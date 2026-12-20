@@ -57,9 +57,9 @@ public static class AccountsStorage
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        var identity = AccountsPortiaExtensions.BalanceProjection.BindTenant(tenant).ForVersion(CassieAccountRepository.SchemaVersion);
+        var identity = AccountsPortiaExtensions.BalanceProjection.BindTenant(tenant).ForVersion(AccountsPortiaExtensions.BalanceVersion, ProjectionRebuildStrategy.InPlace);
         builder.AddAccountStorage(identity, shareBalanceReads);
-        _ = builder.Services.AddCassieAccountRepositories(identity.Checkpoint);
+        _ = builder.Services.AddCassieAccountRepositories(identity);
         return ExposeProjection<CassieAccountRepository>(builder, includeDirectory: true)
             .AddCassie(connectionString, readOnly: readOnly);
     }

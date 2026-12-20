@@ -307,7 +307,7 @@ public sealed partial class CassieProjectionIntegrationTests
     }
 
     internal sealed class VersionedTypedRepository(Database database, CheckpointIdentity identity, Action? onRead = null)
-        : CassieProjectionStore(database.Persistence, identity, SchemaVersion,
+        : CassieProjectionStore(database.Persistence, new ProjectorIdentity(identity, ProjectionRebuildStrategy.InPlace),
             [database.VersionedAccounts], (schema, ct) => Table(database.VersionedAccounts).CreateSchemaAsync(schema, ct))
     {
         internal const long SchemaVersion = 1;

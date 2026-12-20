@@ -4,13 +4,10 @@ using System.Linq;
 namespace Acme.Accounts.Adapters.Cassie.Features.Accounts.Repositories;
 
 /// <summary>Stores the typed Accounts read model and evidence in a versioned Cassie projection.</summary>
-public sealed class CassieAccountRepository(CassieProjectionDatabase database, CheckpointIdentity identity)
-    : CassieProjectionStore(database, identity, SchemaVersion, [TableName], PrepareAsync),
+public sealed class CassieAccountRepository(CassieProjectionDatabase database, ProjectorIdentity identity)
+    : CassieProjectionStore(database, identity, [TableName], PrepareAsync),
         IAccountProjectionView, IAccountProjectionRepository, IAccountBalanceDirectory
 {
-    /// <summary>The deployed Accounts balance schema version.</summary>
-    public const long SchemaVersion = 1;
-
     const string TableName = "account_ledger_balances";
     static readonly CassieProjectionTable<AccountProjectionEntry, Uuid> Balances = CreateTable();
     static readonly CassieProjectionPageOrder[] BalanceOrder = [new("balance_cents", descending: true), new("account_id")];

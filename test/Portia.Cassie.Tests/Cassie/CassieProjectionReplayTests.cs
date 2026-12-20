@@ -49,7 +49,7 @@ public sealed class CassieProjectionReplayTests
         {
             _ = builder.Services.AddScoped(_ => new VersionedTypedRepository(database, identity));
             _ = builder
-                .AddTestProjector<TypedVersionProjector, VersionedTypedRepository>(new ProjectorIdentity(identity),
+                .AddTestProjector<TypedVersionProjector, VersionedTypedRepository>(new ProjectorIdentity(identity, ProjectionRebuildStrategy.InPlace),
                     configure: options => options.Processing = new ProjectionRunOptions
                     {
                         MaxEventsPerPass = 1

@@ -8,7 +8,7 @@ namespace Acme.Accounts.Adapters.Cassie.Hosting;
 public static class CassieAccountHostingExtensions
 {
     /// <summary>Registers the scoped Cassie repository.</summary>
-    public static IServiceCollection AddCassieAccountRepositories(this IServiceCollection services, CheckpointIdentity identity)
+    public static IServiceCollection AddCassieAccountRepositories(this IServiceCollection services, ProjectorIdentity identity)
     {
         services.TryAddScoped(provider => new CassieAccountRepository(
             provider.GetRequiredService<CassieProjectionDatabase>(), identity));
