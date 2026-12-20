@@ -43,6 +43,8 @@ public abstract partial class FitzKvProjectionStore
 
         if (previous is not null && previous.Owner == owner.Id && previous.ModelVersion == modelVersion)
         {
+            await VerifyCurrentWriteFenceAsync(identity, previous, ct).ConfigureAwait(false);
+
             if (snapshot.Candidate == previous)
                 await VerifyTargetAsync(identity, previous, source, ct).ConfigureAwait(false);
 
@@ -92,7 +94,7 @@ public abstract partial class FitzKvProjectionStore
                 throw IncompleteSource();
 
             await VerifyTargetAsync(identity, discarded, source, ct).ConfigureAwait(false);
-            await SealAsync(GenerationIdentity(identity, discarded.Generation), discarded, ct).ConfigureAwait(false);
+            await SealAsync(GenerationIdentity(identity, discarded.Generation), discarded, null, ct).ConfigureAwait(false);
         }
 
         var fence = await ClaimWriteFenceAsync(identity, owner, previous?.Fence, modelVersion, ct).ConfigureAwait(false);
@@ -148,11 +150,21 @@ public abstract partial class FitzKvProjectionStore
         if (_prepared is not { } prepared || prepared.Identity != identity)
             throw VersionChanged();
 
-        var fence = await ReadFenceAsync(transaction, ct).ConfigureAwait(false);
+        ValidateWriteFence(await ReadFenceAsync(transaction, ct).ConfigureAwait(false), prepared.Build);
+    }
 
+    async ValueTask VerifyCurrentWriteFenceAsync(CheckpointIdentity identity, FitzProjectionBuild build, CancellationToken ct)
+    {
+        // The resource fence can advance before a takeover updates the manifest.
+        var stored = await FitzKvCheckpoints.GetAsync(_client, FitzKvCheckpoints.ProjectionRoute(_route, identity), FenceKey, ct)
+            .ConfigureAwait(false);
+        ValidateWriteFence(DecodeFence(stored), build);
+    }
+
+    void ValidateWriteFence(FitzProjectionGenerationFence? fence, FitzProjectionBuild build)
+    {
         if (fence is not { Sealed: false } ||
-            fence.Owner != prepared.Build.Owner || fence.Fence != prepared.Build.Fence ||
-            fence.ModelVersion != prepared.Build.ModelVersion)
+            fence.Owner != build.Owner || fence.Fence != build.Fence || fence.ModelVersion != build.ModelVersion)
         {
             throw VersionChanged();
         }
@@ -179,20 +191,26 @@ public abstract partial class FitzKvProjectionStore
         var manifest = await LoadManifestAsync(route, ct).ConfigureAwait(false);
 
         if (manifest.Active == build)
+        {
+            await VerifyCurrentWriteFenceAsync(identity, build, ct).ConfigureAwait(false);
             return;
+        }
 
         await using var transaction = await FitzKvCheckpoints.BeginAsync(_client, route, KvMode.ReadWrite,
             "Projection generation publication", identity, ct).ConfigureAwait(false);
         manifest = DecodeManifest(await transaction.GetAsync(ManifestKey, ct).ConfigureAwait(false));
 
         if (manifest.Active == build)
+        {
+            await VerifyCurrentWriteFenceAsync(identity, build, ct).ConfigureAwait(false);
             return;
+        }
 
         if (manifest.Candidate != build || manifest.Active?.Generation != build.Predecessor)
             throw VersionChanged();
 
         await using var candidate = await BeginReadAsync(identity, ct).ConfigureAwait(false);
-        await ValidateWriteFenceAsync(candidate, identity, ct).ConfigureAwait(false);
+        ValidateWriteFence(await ReadFenceAsync(candidate, ct).ConfigureAwait(false), build);
         var (durable, evidence) = await ReadProgressAsync(candidate, identity, ct).ConfigureAwait(false);
 
         if (durable != checkpoint)
@@ -204,7 +222,7 @@ public abstract partial class FitzKvProjectionStore
         // A publication that loses its acknowledgment can be retried. A predecessor already fenced
         // by an interrupted publication stays readable, but its obsolete writer cannot reopen it.
         if (manifest.Active is { } serving)
-            await SealAsync(GenerationIdentity(identity, serving.Generation), serving, ct).ConfigureAwait(false);
+            await SealAsync(GenerationIdentity(identity, serving.Generation), serving, reader, ct).ConfigureAwait(false);
 
         await transaction.PutAsync(ManifestKey, JsonSerializer.SerializeToUtf8Bytes(
             manifest with { Active = build, Candidate = null }, FitzJsonContext.Default.FitzProjectionVersionManifest), ct)
@@ -212,7 +230,12 @@ public abstract partial class FitzKvProjectionStore
         await transaction.CommitAsync(KvDurability.Sync, ct).ConfigureAwait(false);
     }
 
-    async ValueTask SealAsync(CheckpointIdentity identity, FitzProjectionBuild serving, CancellationToken ct)
+    async ValueTask SealAsync(
+        CheckpointIdentity identity,
+        FitzProjectionBuild serving,
+        IDomainEventReader? predecessorSource,
+        CancellationToken ct
+    )
     {
         await using var transaction = await FitzKvCheckpoints.BeginAsync(_client,
             FitzKvCheckpoints.ProjectionRoute(_route, identity), KvMode.ReadWrite, "Projection writer retirement", identity, ct)
@@ -222,6 +245,13 @@ public abstract partial class FitzKvProjectionStore
             fence.ModelVersion != serving.ModelVersion || fence.Fence < serving.Fence)
         {
             throw VersionChanged();
+        }
+
+        if (predecessorSource is not null)
+        {
+            // A live predecessor can advance past the candidate's captured target before cutover.
+            var (checkpoint, evidence) = await ReadProgressAsync(transaction, identity, ct).ConfigureAwait(false);
+            await VerifyProgressSourceAsync(checkpoint, evidence, predecessorSource, ct).ConfigureAwait(false);
         }
 
         if (fence.Sealed)
@@ -322,10 +352,12 @@ public abstract partial class FitzKvProjectionStore
             value.Target is { } target && (target.Length == 0) == (value.TargetSource is null);
     }
 
-    static async ValueTask<FitzProjectionGenerationFence?> ReadFenceAsync(IKvTransaction transaction, CancellationToken ct)
+    static async ValueTask<FitzProjectionGenerationFence?> ReadFenceAsync(IKvTransaction transaction, CancellationToken ct) =>
+        DecodeFence(await transaction.GetAsync(FenceKey, ct).ConfigureAwait(false));
+
+    static FitzProjectionGenerationFence? DecodeFence(KvGetResult result)
     {
-        var fence = Decode(await transaction.GetAsync(FenceKey, ct).ConfigureAwait(false),
-            FitzJsonContext.Default.FitzProjectionGenerationFence);
+        var fence = Decode(result, FitzJsonContext.Default.FitzProjectionGenerationFence);
 
         if (fence is { } value &&
             (value.Format != VersionFormat || value.ModelVersion <= 0 || value.Fence <= 0 || string.IsNullOrEmpty(value.Owner)))

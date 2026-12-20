@@ -196,6 +196,42 @@ public sealed class FitzProjectionVersionTests(FitzBrokerFixture broker)
         Assert.Contains("retained replay source", Assert.IsType<InvalidOperationException>(failure).Message, StringComparison.Ordinal);
     }
 
+    /// <summary>An empty replay target cannot hide the replacement of history the predecessor later processed.</summary>
+    [Fact]
+    public async Task ShouldPreservePredecessorGivenReplacedSourceAfterEmptyCapture()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await broker.CreateClientAsync();
+        var pattern = EventStreamPattern.ForPattern("versioned-" + Uuid.CreateVersion4(), "orders");
+        var stream = new EventStreamAddress(pattern.Realm, "orders", "one");
+        var declaration = new ProjectorIdentity("orders", pattern);
+        var current = new VersionedOrdersRepository(client.Kv, declaration.ForVersion(1));
+        var candidate = new VersionedOrdersRepository(client.Kv, declaration.ForVersion(1, generation: 2));
+        var original = new InMemoryEventStore();
+        var restored = new InMemoryEventStore();
+        var liveRun = new ProjectionRunOptions { VersionOwner = new ProjectionVersionOwner() };
+        var liveRunner = new ProjectorRunner(original);
+        var start = await liveRunner.RunAsync(Bind(current), ProjectionCheckpoint.Start, liveRun, ct);
+        var nextOwner = new ProjectionVersionOwner();
+        var nextIdentity = candidate.Declaration.Checkpoint;
+        await ((IVersionedProjectionStore)candidate).PrepareVersionAsync(nextIdentity, 2, nextOwner, original, ct);
+        await original.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueChanged(7), Uuid.CreateVersion4(), 1)], ct);
+        var liveCheckpoint = await liveRunner.RunAsync(Bind(current), start, liveRun, ct);
+        await restored.AppendAsync(stream, 0, [DomainEventSeed.Attach(new ValueChanged(11), Uuid.CreateVersion4(), 1)], ct);
+        var replacement = new RestoredSource(original, (await restored.ReadRecordAsync(stream, 0, ct))!);
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => new ProjectorRunner(replacement)
+            .RunAsync(Bind(candidate), start, new ProjectionRunOptions { VersionOwner = nextOwner }, ct).AsTask());
+
+        // Assert
+        var reason = Assert.IsType<InvalidOperationException>(Assert.IsType<ProcessorFailureException>(failure).InnerException);
+        Assert.Contains("retained replay source", reason.Message, StringComparison.Ordinal);
+        Assert.Equal(new PinnedBalance(current.Declaration.Checkpoint, "7"), (await current.ReadAsync(ct)).Value);
+        await using var oldBatch = await current.BeginAsync(new ProjectionBatchContext(current.Declaration.Checkpoint, liveCheckpoint), ct);
+    }
+
     /// <summary>A durable resource fence governs writes even if the publication record still names the predecessor.</summary>
     [Theory]
     [InlineData(false)]
@@ -238,31 +274,91 @@ public sealed class FitzProjectionVersionTests(FitzBrokerFixture broker)
         Assert.Equal(identity.Checkpoint, (await next.ReadAsync(ct)).Value.Identity);
     }
 
-    /// <summary>A retry can recognize the exact publication even if its original owner lost the response.</summary>
+    /// <summary>An old worker cannot claim a successful idle pass after the native fence has moved.</summary>
     [Fact]
-    public async Task ShouldRecognizeDurablePublicationGivenUnconfirmedLocalResult()
+    public async Task ShouldRejectIdleOwnerGivenInterruptedActiveTakeover()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         await using var client = await broker.CreateClientAsync();
+        await using var nextClient = await broker.CreateClientAsync();
         var pattern = EventStreamPattern.ForPattern("versioned-" + Uuid.CreateVersion4(), "orders");
         var identity = new ProjectorIdentity("orders", pattern).ForVersion(1);
         var first = new VersionedOrdersRepository(client.Kv, identity);
-        var retry = new VersionedOrdersRepository(client.Kv, identity);
-        var source = new FitzEventStore(client.Stream, TestJson.DomainSerializer(new DomainEventTypeCatalog()));
-        var owner = new ProjectionVersionOwner();
-        var firstVersion = (IVersionedProjectionStore)first;
-        var retryVersion = (IVersionedProjectionStore)retry;
-        var checkpoint = ProjectionCheckpoint.Start;
-        await firstVersion.PrepareVersionAsync(identity.Checkpoint, 1, owner, source, ct);
-        await retryVersion.PrepareVersionAsync(identity.Checkpoint, 1, owner, source, ct);
-        await firstVersion.ActivateVersionAsync(checkpoint, true, ct);
+        var manifestRoute = FitzKvCheckpoints.VersionRoute(VersionedOrdersRepository.Route, identity.Checkpoint);
+        var next = new VersionedOrdersRepository(new InterruptManifestCommit(nextClient.Kv, manifestRoute, false), identity);
+        var source = new InMemoryEventStore();
+        var runner = new ProjectorRunner(source);
+        var options = new ProjectionRunOptions { VersionOwner = new ProjectionVersionOwner() };
+        var checkpoint = await runner.RunAsync(Bind(first), ProjectionCheckpoint.Start, options, ct);
+        var nextOwner = new ProjectionVersionOwner();
+        var nextVersion = (IVersionedProjectionStore)next;
+        var interrupted = await Record.ExceptionAsync(() =>
+            nextVersion.PrepareVersionAsync(identity.Checkpoint, 1, nextOwner, source, ct).AsTask());
 
         // Act
-        await retryVersion.ActivateVersionAsync(checkpoint, true, ct);
+        var idle = await Record.ExceptionAsync(() => runner.RunAsync(Bind(first), checkpoint, options, ct).AsTask());
+        var oldActivation = await Record.ExceptionAsync(() =>
+            ((IVersionedProjectionStore)first).ActivateVersionAsync(checkpoint, true, ct).AsTask());
 
         // Assert
-        Assert.Equal(identity.Checkpoint, (await retry.ReadAsync(ct)).Value.Identity);
+        Assert.Equal("Manifest commit interrupted.", Assert.IsType<IOException>(interrupted).Message);
+        Assert.IsType<ProjectionConcurrencyException>(idle);
+        Assert.IsType<ProjectionConcurrencyException>(oldActivation);
+        Assert.Equal(identity.Checkpoint, (await first.ReadAsync(ct)).Value.Identity);
+    }
+
+    /// <summary>A retry recovers publication whether the manifest write committed before its response was lost.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldRecoverPublicationGivenInterruptedActivation(bool commitManifest)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await broker.CreateClientAsync();
+        await using var nextClient = await broker.CreateClientAsync();
+        var pattern = EventStreamPattern.ForPattern("versioned-" + Uuid.CreateVersion4(), "orders");
+        var declaration = new ProjectorIdentity("orders", pattern);
+        var v1 = declaration.ForVersion(1);
+        var v2 = declaration.ForVersion(1, generation: 2);
+        var current = new VersionedOrdersRepository(client.Kv, v1);
+        var manifestRoute = FitzKvCheckpoints.VersionRoute(VersionedOrdersRepository.Route, v2.Checkpoint);
+        var interceptor = new InterruptManifestCommit(nextClient.Kv, manifestRoute, commitManifest, armed: false);
+        var candidate = new VersionedOrdersRepository(interceptor, v2, adjustment: 10);
+        var events = new InMemoryEventStore();
+        await events.AppendAsync(new EventStreamAddress(pattern.Realm, "orders", "one"), 0,
+            [DomainEventSeed.Attach(new ValueChanged(7), Uuid.CreateVersion4(), 1)], ct);
+        var runner = new ProjectorRunner(events);
+        var currentCheckpoint = await runner.RunAsync(Bind(current), ProjectionCheckpoint.Start, ct: ct);
+        var options = new ProjectionRunOptions
+        {
+            VersionOwner = new ProjectionVersionOwner(),
+            ObserveStage = stage =>
+            {
+                if (stage == "activate_version")
+                    interceptor.Arm();
+            }
+        };
+
+        // Act
+        var interrupted = await Record.ExceptionAsync(() =>
+            runner.RunAsync(Bind(candidate), ProjectionCheckpoint.Start, options, ct).AsTask());
+        var beforeRetry = (await current.ReadAsync(ct)).Value;
+        var oldBatch = await Record.ExceptionAsync(async () =>
+        {
+            await using var batch = await current.BeginAsync(new ProjectionBatchContext(v1.Checkpoint, currentCheckpoint), ct);
+        });
+        var durable = await candidate.LoadCheckpointAsync(v2.Checkpoint, ct);
+        await ((IVersionedProjectionStore)candidate).ActivateVersionAsync(durable, true, ct);
+
+        // Assert
+        var failure = Assert.IsType<ProcessorFailureException>(interrupted);
+        Assert.Equal("Manifest commit interrupted.", Assert.IsType<IOException>(failure.InnerException).Message);
+        Assert.Equal(commitManifest ? new PinnedBalance(v2.Checkpoint, "17") : new PinnedBalance(v1.Checkpoint, "7"), beforeRetry);
+        Assert.IsType<ProjectionConcurrencyException>(oldBatch);
+        Assert.Equal(currentCheckpoint, durable);
+        Assert.Equal(new PinnedBalance(v2.Checkpoint, "17"), (await current.ReadAsync(ct)).Value);
     }
 
     static Projector Bind(VersionedOrdersRepository repository) =>
@@ -318,8 +414,18 @@ public sealed class FitzProjectionVersionTests(FitzBrokerFixture broker)
         public IAsyncEnumerable<DomainEventRecord> ReadAsync(EventStreamAddress stream, ulong fromOffset, CancellationToken ct) =>
             original.ReadAsync(stream, fromOffset, ct);
 
-        public IAsyncEnumerable<DomainEventRecord> ReadAsync(EventStreamPattern pattern, EventCursor cursor, CancellationToken ct) =>
-            original.ReadAsync(pattern, cursor, ct);
+        public async IAsyncEnumerable<DomainEventRecord> ReadAsync(
+            EventStreamPattern pattern,
+            EventCursor cursor,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct
+        )
+        {
+            await foreach (var prior in original.ReadAsync(pattern, cursor, ct))
+            {
+                yield return prior.Stream == record.Stream && prior.ResourceOffset == record.ResourceOffset
+                    ? record with { NextCursor = prior.NextCursor } : prior;
+            }
+        }
 
         public int Compare(EventStreamPattern pattern, EventCursor left, EventCursor right) => _original.Compare(pattern, left, right);
 
@@ -339,14 +445,16 @@ public sealed class FitzProjectionVersionTests(FitzBrokerFixture broker)
         }
     }
 
-    sealed class InterruptManifestCommit(IKvClient inner, string manifestRoute, bool commitManifest) : IKvClient
+    sealed class InterruptManifestCommit(IKvClient inner, string manifestRoute, bool commitManifest, bool armed = true) : IKvClient
     {
-        int _interrupted;
+        int _armed = armed ? 1 : 0;
+
+        public void Arm() => Volatile.Write(ref _armed, 1);
 
         public async Task<IKvTransaction> BeginAsync(string route, KvMode mode = KvMode.ReadWrite, CancellationToken ct = default)
         {
             var transaction = await inner.BeginAsync(route, mode, ct);
-            return route == manifestRoute && mode == KvMode.ReadWrite && Interlocked.Exchange(ref _interrupted, 1) == 0
+            return route == manifestRoute && mode == KvMode.ReadWrite && Interlocked.Exchange(ref _armed, 0) == 1
                 ? new InterruptedTransaction(transaction, commitManifest)
                 : transaction;
         }

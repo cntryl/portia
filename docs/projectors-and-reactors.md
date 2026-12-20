@@ -766,8 +766,9 @@ the shape under a higher generation.
 
 Fitz opens a separate KV resource for each build. Projection batches commit rows, checkpoints,
 and source evidence synchronously. Portia captures a replay target, checks the retained source,
-and publishes the exact ready build against its predecessor. A successor fences the old writer
-through that generation's resource. The predecessor stays available to reads during replay.
+and publishes the exact ready build against its predecessor. When retiring the predecessor's
+writer, Portia verifies its latest checkpoint against the candidate's event source under the
+same native transaction that seals the fence. The predecessor stays available to reads during replay.
 A publication interrupted after fencing the predecessor leaves it readable until the replacement
 finishes publication.
 
