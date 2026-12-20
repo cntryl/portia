@@ -393,9 +393,10 @@ public sealed class ApplicationLayoutBoundaryAnalyzer : DiagnosticAnalyzer
     }
 
     static bool IsComponentRegistration(IMethodSymbol method) =>
-        SymbolNames.Is(method.ContainingType, "Cntryl.Portia.PortiaBuilder")
+        (SymbolNames.Is(method.ContainingType, "Cntryl.Portia.PortiaBuilder") ||
+         SymbolNames.Is(method.ContainingType, "Cntryl.Portia.IRequestFeatureRegistration"))
         && method.Name is "AddRequestHandler" or "AddProjector" or "AddReactor" or "AddRequestAuthorizer"
-            or "AddRequestGuard" or "AddRequestPipelineBehavior" or "AddRequestGroup";
+            or "AddRequestGuard" or "AddRequestPipelineBehavior";
 
     static void AnalyzeStub(SyntaxNodeAnalysisContext context)
     {

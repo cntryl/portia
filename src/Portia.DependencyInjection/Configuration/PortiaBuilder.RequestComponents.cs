@@ -36,24 +36,19 @@ public sealed partial class PortiaBuilder
     public PortiaBuilder AddRequestGuard<TGuard>() where TGuard : class =>
         AddRequestComponent<TGuard>(RequestComponentRole.Guard);
 
-    /// <summary>Registers the request roles explicitly declared for the selected feature group.</summary>
-    /// <typeparam name="TGroup">The feature's request group marker.</typeparam>
+    /// <summary>Validates and registers a feature's selected request components together.</summary>
+    /// <param name="configure">Selects the feature components at the composition site.</param>
     /// <returns>This builder, for chaining.</returns>
-    public PortiaBuilder AddRequestGroup<TGroup>() where TGroup : class
+    public PortiaBuilder AddRequestFeature(Action<IRequestFeatureRegistration> configure)
     {
-        var register = GeneratedRequestGroup<TGroup>.Load() ?? throw new InvalidOperationException(
-            $"No generated request group metadata exists for '{typeof(TGroup)}'. Declare group members and enable Portia.Generators in their assembly.");
+        ArgumentNullException.ThrowIfNull(configure);
 
         lock (_generatedRegistrationGate)
         {
-            if (_generatedRegistrations.Contains(register))
-                return this;
-
             var registrations = new RequestComponentRegistration();
-            register(registrations);
-            ValidateGroupRoleSeparation(registrations);
+            configure(registrations);
+            ValidateRoleSeparation(registrations);
             ApplyRequestComponents(registrations);
-            _ = _generatedRegistrations.Add(register);
         }
 
         return this;
@@ -96,7 +91,7 @@ public sealed partial class PortiaBuilder
     {
         ValidateRequestComponents(registrations);
 
-        if (registrations.SharedEvents is { } events)
+        foreach (var events in registrations.SharedEvents)
             _ = AddGeneratedComponentEvents(events);
 
         foreach (var handler in registrations.Handlers)
@@ -115,7 +110,7 @@ public sealed partial class PortiaBuilder
             _ = AddGeneratedRequest(request);
     }
 
-    void ValidateGroupRoleSeparation(RequestComponentRegistration registrations)
+    void ValidateRoleSeparation(RequestComponentRegistration registrations)
     {
         if (registrations.Guards.Count != 0)
         {

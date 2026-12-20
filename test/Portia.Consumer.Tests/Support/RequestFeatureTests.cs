@@ -1,21 +1,38 @@
-using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Cntryl.Portia.Consumer;
 
-public sealed class RequestGroupTests
+public sealed class RequestFeatureTests
 {
     [Fact]
-    public async Task ShouldDispatchOnlySelectedGroupsGivenTwoHosts()
+    public void ShouldRejectEntireFeatureGivenConflictingAuthorizerStage()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        var portia = services.AddPortia().AddRequestAuthorizer<FeatureOneAuthorizer>();
+        var before = services.ToArray();
+
+        // Act
+        var error = Record.Exception(() => portia.AddRequestFeature(feature => feature
+            .AddRequestHandler<FeatureOneHandler>()
+            .AddRequestAuthorizer<FeatureOneAuthorizer>(AuthorizationStage.Principal)));
+
+        // Assert
+        Assert.Contains("conflicting stages", Assert.IsType<InvalidOperationException>(error).Message);
+        Assert.Equal(before, services.ToArray());
+    }
+
+    [Fact]
+    public async Task ShouldDispatchOnlySelectedFeaturesGivenTwoHosts()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
-        await using var first = new ApplicationFixture(builder => builder.AddRequestGroup<FeatureOneRequests>()
-            .AddRequestGroup<FeatureOneRequests>()
+        await using var first = new ApplicationFixture(builder => builder.AddFeatureOneRequests()
+            .AddFeatureOneRequests()
             .AddRequestHandler<FeatureOneHandler>()
             .AddRequestAuthorizer<FeatureOneAuthorizer>(AuthorizationStage.Principal)
             .AddRequestPipelineBehavior<FeatureOneBehavior>(-20));
-        await using var second = new ApplicationFixture(builder => builder.AddRequestGroup<FeatureTwoRequests>());
+        await using var second = new ApplicationFixture(builder => builder.AddFeatureTwoRequests());
 
         // Act
         var one = await first.SendAsync(new FeatureOneRequest(10), RequestActor.System, ct);
@@ -41,10 +58,28 @@ public sealed class RequestGroupTests
         Assert.Empty(second.Services.GetServices<RequestPipelineBehaviorRegistration>());
     }
 
+    [Fact]
+    public async Task ShouldRegisterEventsFromBothAssembliesGivenOneFeatureSelection()
+    {
+        // Arrange
+        await using var application = new ApplicationFixture(builder => builder.AddRequestFeature(static feature => feature
+            .AddRequestHandler<FeatureOneHandler>()
+            .AddRequestHandler<FeatureTwoHandler>()));
+        var events = application.Services.GetRequiredService<DomainEventTypeCatalog>();
+
+        // Act
+        var first = events.Describe(typeof(FeatureOneObserved));
+        var second = events.Describe(typeof(FeatureTwoObserved));
+
+        // Assert
+        Assert.Equal(("FeatureOneObserved", 1), first);
+        Assert.Equal(("FeatureTwoObserved", 1), second);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void ShouldRejectEntireGroupGivenConflictingExplicitSelection(bool authorizer)
+    public void ShouldRejectEntireFeatureGivenConflictingExplicitSelection(bool authorizer)
     {
         // Arrange
         var services = new ServiceCollection();
@@ -53,7 +88,7 @@ public sealed class RequestGroupTests
         var before = services.ToArray();
 
         // Act
-        var error = Record.Exception(() => portia.AddRequestGroup<FeatureOneRequests>());
+        var error = Record.Exception(() => portia.AddFeatureOneRequests());
 
         // Assert
         Assert.Contains(authorizer ? "conflicting stages" : "conflicting orders", Assert.IsType<InvalidOperationException>(error).Message);
@@ -61,7 +96,7 @@ public sealed class RequestGroupTests
     }
 
     [Fact]
-    public void ShouldRejectEntireGroupGivenComponentAlreadySelectedInConflictingRole()
+    public void ShouldRejectEntireFeatureGivenComponentAlreadySelectedInConflictingRole()
     {
         // Arrange
         var services = new ServiceCollection();
@@ -69,7 +104,7 @@ public sealed class RequestGroupTests
         var before = services.ToArray();
 
         // Act
-        var error = Record.Exception(() => portia.AddRequestGroup<FeatureOneRequests>());
+        var error = Record.Exception(() => portia.AddFeatureOneRequests());
 
         // Assert
         Assert.Contains("both a request authorizer and a request guard", Assert.IsType<InvalidOperationException>(error).Message);
@@ -77,7 +112,7 @@ public sealed class RequestGroupTests
     }
 
     [Fact]
-    public void ShouldRejectEntireGroupGivenConflictingHandlersWithinGroup()
+    public void ShouldRejectEntireFeatureGivenConflictingHandlersWithinGroup()
     {
         // Arrange
         var feature = GeneratorCompilation.Compile("""
@@ -85,20 +120,18 @@ public sealed class RequestGroupTests
             using System.Threading;
             using System.Threading.Tasks;
             public sealed record Submit : IRequest;
-            public sealed class Orders;
-            [RequestGroupMember<Orders>(RequestComponentRole.Handler)]
             public sealed class First : IRequestHandler<Submit>
             {
                 public ValueTask<Result> HandleAsync(IRequestContext<Submit> context, CancellationToken ct) => default;
             }
-            [RequestGroupMember<Orders>(RequestComponentRole.Handler)]
             public sealed class Second : IRequestHandler<Submit>
             {
                 public ValueTask<Result> HandleAsync(IRequestContext<Submit> context, CancellationToken ct) => default;
             }
             public static class Composition
             {
-                public static void Add(PortiaBuilder builder) => builder.AddRequestGroup<Orders>();
+                public static void Add(PortiaBuilder builder) => builder.AddRequestFeature(static feature => feature
+                    .AddRequestHandler<First>().AddRequestHandler<Second>());
             }
             """, new RegistrationCallInterceptorGenerator());
         var select = feature.GetType("Composition")!.GetMethod("Add")!.CreateDelegate<Action<PortiaBuilder>>();
@@ -114,31 +147,4 @@ public sealed class RequestGroupTests
         Assert.Equal(before, services.ToArray());
     }
 
-    [Theory]
-    [InlineData("RequestComponentRole.Authorizer", "does not implement")]
-    [InlineData("RequestComponentRole.Handler, Stage = AuthorizationStage.Principal", "only authorizers")]
-    [InlineData("RequestComponentRole.Handler, Order = 1", "only behaviors")]
-    public void ShouldDiagnoseInvalidGroupMemberGivenInvalidRoleOrSettings(string declaration, string reason)
-    {
-        // Arrange
-        var source = $$"""
-            using System.Threading;
-            using System.Threading.Tasks;
-            using Cntryl.Portia;
-            public sealed class Orders;
-            public sealed record Submit : IRequest;
-            [RequestGroupMember<Orders>({{declaration}})]
-            public sealed class SubmitHandler : IRequestHandler<Submit>
-            {
-                public ValueTask<Result> HandleAsync(IRequestContext<Submit> context, CancellationToken ct) => default;
-            }
-            """;
-
-        // Act
-        var diagnostics = GeneratorCompilation.Diagnostics(source, new RegistrationCallInterceptorGenerator());
-
-        // Assert
-        var invalid = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PORTIA018");
-        Assert.Contains(reason, invalid.GetMessage(CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase);
-    }
 }

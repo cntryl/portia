@@ -82,7 +82,9 @@ _ = portia.ConfigureJson(options =>
             ? typeof(string[])
             : type == typeof(SmokeCount) ? typeof(int) : null;
     })
-    .AddRequestGroup<SmokeRequests>()
+    .AddRequestFeature(static feature => feature
+        .AddRequestHandler<SmokeUnmappedHandler>()
+        .AddRequestHandler<SmokeRequestHandler>())
     .AddRequestHandler<SmokeUploadHandler>()
     .AddRequestHandler<SmokeBindingHandler>()
     .AddRequestHandler<SmokeQuoteHandler>()
@@ -218,7 +220,7 @@ using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
     using var unmapped = await client.GetAsync("/smoke-unmapped");
 
     if (!local.IsSuccess || unmapped.StatusCode != HttpStatusCode.NotFound)
-        throw new InvalidOperationException("Selecting a request group exposed a request without an HTTP mapping.");
+        throw new InvalidOperationException("Selecting a request feature exposed a request without an HTTP mapping.");
 
     if (!string.Equals(exportedYaml, await client.GetStringAsync("/openapi/v1.yml"), StringComparison.Ordinal))
         throw new InvalidOperationException("Exported native OpenAPI YAML differs from the served document.");
@@ -615,18 +617,14 @@ sealed class SmokeAccountReads : IAccountReadRepository
         RequestError.Unavailable("No projection configured.").ToValueTask<AccountReadModel>();
 }
 
-sealed class SmokeRequests;
-
 sealed record SmokeUnmapped : IRequest;
 
-[RequestGroupMember<SmokeRequests>(RequestComponentRole.Handler)]
 sealed class SmokeUnmappedHandler : IRequestHandler<SmokeUnmapped>
 {
     public ValueTask<Result> HandleAsync(IRequestContext<SmokeUnmapped> context, CancellationToken ct) =>
         ValueTask.FromResult(Result.Success);
 }
 
-[RequestGroupMember<SmokeRequests>(RequestComponentRole.Handler)]
 sealed class SmokeRequestHandler : IRequestHandler<SmokeRequest, SmokePayload>
 {
     public ValueTask<Result<SmokePayload>> HandleAsync(IRequestContext<SmokeRequest> context, CancellationToken ct) =>

@@ -1,7 +1,6 @@
 namespace Acme.Accounts.Core.Features.Accounts.Authorization;
 
 /// <summary>Requires the balance directory role.</summary>
-[RequestGroupMember<AccountsPortiaExtensions.BalanceDirectoryRequests>(RequestComponentRole.Authorizer)]
 public sealed class AccountBalanceDirectoryAuthorizer : IRequestAuthorizer<ListAccountBalances>
 {
     /// <summary>The role that can read the tenant-wide balance directory.</summary>

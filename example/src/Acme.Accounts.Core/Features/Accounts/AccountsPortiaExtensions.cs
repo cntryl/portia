@@ -1,4 +1,6 @@
+using Acme.Accounts.Core.Features.Accounts.Authorization;
 using Acme.Accounts.Core.Features.Accounts.Execution;
+using Acme.Accounts.Core.Features.Accounts.Handlers;
 using Acme.Accounts.Core.Features.Accounts.Projectors;
 
 namespace Acme.Accounts.Core.Features.Accounts;
@@ -6,10 +8,6 @@ namespace Acme.Accounts.Core.Features.Accounts;
 /// <summary>One explicit feature composition shared by API, worker, and application tests.</summary>
 public static class AccountsPortiaExtensions
 {
-    internal sealed class AccountRequests;
-
-    internal sealed class BalanceDirectoryRequests;
-
     /// <summary>The stream area shared by the account aggregate and balance projector.</summary>
     public const string StreamArea = "ledger";
 
@@ -32,12 +30,17 @@ public static class AccountsPortiaExtensions
         return builder.AddEventStreamSource<AccountOpened>(EventStreamPattern.ForTenant(StreamArea))
             .RequireAuthorization()
             .AddRequestAuthorizer<TenantRequestAuthorizer>(AuthorizationStage.Principal)
-            .AddRequestGroup<AccountRequests>();
+            .AddRequestFeature(static feature => feature
+                .AddRequestHandler<OpenAccountHandler>()
+                .AddRequestHandler<GetAccountHandler>()
+                .AddRequestAuthorizer<AccountRequestAuthorizer>());
     }
 
     /// <summary>Registers the balance directory when the host supplies its read port.</summary>
     public static PortiaBuilder AddAccountBalanceDirectory(this PortiaBuilder builder) =>
-        builder.AddRequestGroup<BalanceDirectoryRequests>();
+        builder.AddRequestFeature(static feature => feature
+            .AddRequestHandler<ListAccountBalancesHandler>()
+            .AddRequestAuthorizer<AccountBalanceDirectoryAuthorizer>());
 
     /// <summary>Registers the provider-neutral balance projector.</summary>
     public static PortiaBuilder AddAccountProjection(this PortiaBuilder builder, ProjectorIdentity identity) =>

@@ -1,7 +1,7 @@
 namespace Cntryl.Portia;
 
 /// <summary>Selects one role declared by a request component.</summary>
-public enum RequestComponentRole
+enum RequestComponentRole
 {
     /// <summary>Handles requests.</summary>
     Handler,

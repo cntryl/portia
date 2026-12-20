@@ -203,7 +203,6 @@ sealed record SdkBuildFixture(string Directory, string[] Projects, int Features,
             var contract = common + ".Features." + feature;
             var discriminator = feature.ToLowerInvariant();
             var firstHandler = "";
-            var membership = grouped ? $"[RequestGroupMember<{feature}PortiaExtensions.FeatureRequests>(RequestComponentRole.Handler)]" : "";
 
             for (var index = 0; index < profile.Handlers; index++)
             {
@@ -215,7 +214,6 @@ sealed record SdkBuildFixture(string Directory, string[] Projects, int Features,
                 var path = Code(core, folder + "/Handlers", command + "Handler", $$"""
                     using {{contract}}.Commands;
 
-                    {{membership}}
                     public sealed class {{command}}Handler : IRequestHandler<{{command}}>
                     {
                         public ValueTask<Result> HandleAsync(IRequestContext<{{command}}> context, CancellationToken ct) =>
@@ -270,15 +268,13 @@ sealed record SdkBuildFixture(string Directory, string[] Projects, int Features,
                         ValueTask.FromResult(Result.Success);
                 }
                 """);
-            var registrations = grouped ? "builder.AddRequestGroup<FeatureRequests>();" :
-                string.Concat(Enumerable.Range(0, profile.Handlers)
-                    .Select(index => $"\n        builder.AddRequestHandler<Handlers.Change{index:D2}Handler>();"));
-            var marker = grouped ? "internal sealed class FeatureRequests;" : "";
+            var handlers = Enumerable.Range(0, profile.Handlers).Select(index => $"AddRequestHandler<Handlers.Change{index:D2}Handler>()");
+            var registrations = grouped
+                ? "builder.AddRequestFeature(static feature => feature." + string.Join("\n            .", handlers) + ");"
+                : string.Concat(handlers.Select(handler => $"\n        builder.{handler};"));
             Code(core, folder, feature + "PortiaExtensions", $$"""
                 public static class {{feature}}PortiaExtensions
                 {
-                    {{marker}}
-
                     public static PortiaBuilder Add{{feature}}(this PortiaBuilder builder)
                     {
                         {{registrations}}

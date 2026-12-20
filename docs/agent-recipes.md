@@ -113,7 +113,7 @@ prompt when a feature adds or extends an aggregate.
 3. Keep actor and resource access in the authorization pipeline. Give preflight guards read-only
    dependencies. Keep the consistency rule inside the authoritative command where concurrent
    changes are considered. [Request pipeline](request-pipeline.md)
-4. Declare membership in the feature's selected request group, or register a component directly when
+4. Select the component in the feature's `AddRequestFeature` declaration, or register it directly when
    the host selects it independently. Verify the rule through the
    public command entry point if dispatch, authorization, or HTTP mapping changed. Run the affected
    tests with the repository's warnings and analyzers enabled. [Accounts composition] ·
