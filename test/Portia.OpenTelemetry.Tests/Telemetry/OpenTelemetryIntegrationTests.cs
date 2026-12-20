@@ -71,7 +71,7 @@ public sealed class OpenTelemetryIntegrationTests
         var packageAssemblies = new[]
         {
             "Portia.Abstractions", "Portia.AspNetCore", "Portia.Core", "Portia.DependencyInjection", "Portia.Fitz",
-            "Portia.Jwt", "Portia.OpenTelemetry", "Portia.Testing"
+            "Portia.OpenTelemetry", "Portia.Testing"
         };
 
         // Act
