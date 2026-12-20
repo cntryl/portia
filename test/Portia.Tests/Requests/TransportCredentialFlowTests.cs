@@ -7,17 +7,20 @@ public sealed class TransportCredentialFlowTests
 {
     /// <summary>Only a validated transport ingress can supply the implicit credential for a child send.</summary>
     [Theory]
-    [InlineData(true, false, true, null)]
-    [InlineData(true, false, true, "explicit-queue-fixture")]
-    [InlineData(true, true, true, null)]
-    [InlineData(false, false, true, null)]
-    [InlineData(false, true, true, null)]
-    [InlineData(true, false, false, null)]
+    [InlineData(true, false, true, null, false)]
+    [InlineData(true, false, true, "explicit-queue-fixture", false)]
+    [InlineData(true, true, true, null, false)]
+    [InlineData(false, false, true, null, false)]
+    [InlineData(false, true, true, null, false)]
+    [InlineData(true, false, false, null, false)]
+    [InlineData(true, false, true, null, true)]
+    [InlineData(true, true, true, null, true)]
     public async Task ShouldForwardOnlyValidatedCredentialGivenExplicitParent(
         bool validated,
         bool throughLocalChild,
         bool authenticated,
-        string? queueCredential
+        string? queueCredential,
+        bool leadingAnonymousIdentity
     )
     {
         // Arrange
@@ -38,6 +41,10 @@ public sealed class TransportCredentialFlowTests
         var actor = authenticated
             ? new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "delegated-actor")], "test"))
             : RequestActor.Anonymous;
+
+        if (leadingAnonymousIdentity)
+            actor = new ClaimsPrincipal([new ClaimsIdentity(), .. actor.Identities]);
+
         const string credential = "validated-ingress-fixture";
         var metadata = RequestMetadata.Create();
         var delivery = new RequestDelivery("test.forward_notice", new QueueInvocation("queue://test/work/notice", 1),
