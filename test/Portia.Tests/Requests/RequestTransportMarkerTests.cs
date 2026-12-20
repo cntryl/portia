@@ -222,7 +222,7 @@ public sealed class RequestTransportMarkerTests
             RequestNoticeOptions? options = null,
             CancellationToken ct = default
         )
-            where TRequest : IRequest, INotifiable
+            where TRequest : IRequest
         {
             LastMetadata = options?.Metadata ?? RequestMetadata.FromRequest(request);
             return ValueTask.CompletedTask;
@@ -237,13 +237,13 @@ public sealed class RequestTransportMarkerTests
             TRequest request,
             RequestScheduleOptions options,
             CancellationToken ct = default
-        ) where TRequest : IRequest, ISchedulable => throw new NotSupportedException();
+        ) where TRequest : IRequest => throw new NotSupportedException();
 
         public ValueTask<string> ScheduleAsync<TRequest>(
             TRequest request,
             RequestScheduleOptions options,
             CancellationToken ct = default
-        ) where TRequest : IRequest, ISchedulable
+        ) where TRequest : IRequest
         {
             LastMetadata = options.Metadata ?? RequestMetadata.FromRequest(request);
             return ValueTask.FromResult("schedule-id");

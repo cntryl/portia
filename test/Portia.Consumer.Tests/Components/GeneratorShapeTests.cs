@@ -49,7 +49,8 @@ public sealed class GeneratorShapeTests
                        using Microsoft.Extensions.DependencyInjection;
                        [RequestRoute("app", "jobs", "requests", "run")]
                        [Discriminator("test.notice_options")]
-                       public sealed record Notice : IRequest, INotifiable;
+                       [RequestTransport("notice")]
+                       public sealed record Notice : IRequest;
                        public static class Scenario
                        {
                            public static void Run(IServiceCollection services, INoticeRequestSender sender,
@@ -116,7 +117,8 @@ public sealed class GeneratorShapeTests
                        using Microsoft.Extensions.DependencyInjection;
                        [RequestRoute("app", "jobs", "daily", "run")]
                        [Discriminator("test.scheduled")]
-                       public sealed record Scheduled : IRequest, ISchedulable;
+                       [RequestTransport("schedule")]
+                       public sealed record Scheduled : IRequest;
                        public static class Scenario
                        {
                            public static void Run(IServiceCollection services, IRequestScheduler scheduler, IExecutionContext parent)

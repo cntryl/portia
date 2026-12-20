@@ -125,6 +125,10 @@ alerts are as breaking to change as an API.
 - Schedule senders and startup declarations take `RequestScheduleOptions` with an explicit
   system identity. The durable definition carries the authenticated subject and issuer.
 
+- Declare notice and schedule delivery with `RequestTransport("notice")` and
+  `RequestTransport("schedule")` on the request contract. The outbound senders require the
+  corresponding capability in the transport catalog.
+
 ## 0.24.10
 
 - Run Fitz, Cassie, and Sqrzl test and qualification workflows from `:latest` instead of

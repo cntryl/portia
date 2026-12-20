@@ -15,11 +15,13 @@ public sealed class InMemoryRequestTransportTests
         var route = new RequestRouteAttribute("test", "shared", "action", "run");
         await using var provider = new ServiceCollection().BuildServiceProvider();
         var scheduler = new InMemoryRequestTransports(provider.GetRequiredService<IServiceScopeFactory>(), [
+            new(typeof(IdentifiedCommand), [RequestTransportId.Schedule], route,
+                new DiscriminatorAttribute("test.shared.existing-schedule")),
             new(typeof(UniversalAction), [registered], route, new DiscriminatorAttribute("test.shared.action"))
         ]);
         var spec = new RequestScheduleSpec("0 * * * *");
         var ct = TestContext.Current.CancellationToken;
-        var id = await scheduler.EnsureAsync(new UniversalAction(1),
+        var id = await scheduler.EnsureAsync(new IdentifiedCommand(Uuid.CreateVersion4()),
             new RequestScheduleOptions(spec, RequestActor.System), ct);
         var prior = scheduler.Schedules[id];
         var replacement = spec with { EnqueueOnFiring = true };

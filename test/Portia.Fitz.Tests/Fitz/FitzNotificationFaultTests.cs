@@ -17,7 +17,7 @@ public sealed class FitzNotificationFaultTests
     {
         // Arrange
         var request = new IdentifiedCommand(Uuid.CreateVersion4());
-        var serializer = TestJson.Serializer(typeof(IdentifiedCommand));
+        var serializer = TestJson.Serializer(RequestTransportId.Schedule, typeof(IdentifiedCommand));
         var client = new TestScheduleClient();
         var scheduler = new FitzRequestScheduler(client, serializer);
 

@@ -68,7 +68,7 @@ public sealed class HttpDispatchCredentialTests
             TRequest request,
             RequestNoticeOptions? options = null,
             CancellationToken ct = default
-        ) where TRequest : IRequest, INotifiable
+        ) where TRequest : IRequest
         {
             Token = options?.ActorToken;
             return ValueTask.CompletedTask;

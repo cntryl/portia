@@ -22,11 +22,12 @@ public sealed class FitzNoticeRequestSender(
         TRequest request,
         RequestNoticeOptions? options = null,
         CancellationToken ct = default
-    ) where TRequest : IRequest, INotifiable
+    ) where TRequest : IRequest
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var requestName = _catalog.Get(request.GetType()).Discriminator.Name;
+        var registration = _catalog.Require(request.GetType(), RequestTransportId.Notice);
+        var requestName = registration.Discriminator.Name;
         using var activity = PortiaTelemetry.StartSend(requestName, "notice", "fitz");
         var started = PortiaTelemetry.StartTimestamp();
         var outcome = "success";
@@ -34,7 +35,7 @@ public sealed class FitzNoticeRequestSender(
         try
         {
             ct.ThrowIfCancellationRequested();
-            var route = FitzRouting.ResolveNoticeRoute(_catalog, request, options?.RouteValues ?? RequestRouteValues.None);
+            var route = FitzRouting.ResolveNoticeRoute(registration.Route, request, options?.RouteValues ?? RequestRouteValues.None);
             var body = _serializer.Serialize(request, options?.ActorToken, options?.Metadata ?? RequestMetadata.FromRequest(request),
                 PortiaTelemetry.CaptureTraceContext());
             await _notice.PublishAsync(route, body, ct).ConfigureAwait(false);

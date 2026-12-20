@@ -1473,6 +1473,7 @@ public sealed class HttpBindingTests : IAsyncDisposable
         _ = builder.Services.AddHttpTests();
         var scheduler = new RecordingStartupScheduler();
         _ = builder.Services.AddSingleton<IRequestScheduler>(scheduler);
+        _ = builder.Services.AddSingleton(TestJson.Catalog(RequestTransportId.Schedule, typeof(FitzHostedRequest)));
         _ = builder.Services.AddPortia()
             .AddRequestSchedule(new FitzHostedRequest(),
                 new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.System)
@@ -1507,6 +1508,7 @@ public sealed class HttpBindingTests : IAsyncDisposable
         _ = builder.Services.AddHttpTests();
         var scheduler = new RecordingStartupScheduler();
         _ = builder.Services.AddSingleton<IRequestScheduler>(scheduler);
+        _ = builder.Services.AddSingleton(TestJson.Catalog(RequestTransportId.Schedule, typeof(FitzHostedRequest)));
         _ = builder.Services.AddPortia()
             .AddRequestSchedule(new FitzHostedRequest(),
                 new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.System)
@@ -1541,6 +1543,7 @@ public sealed class HttpBindingTests : IAsyncDisposable
         _ = builder.Services.AddHttpTests();
         var scheduler = new RecordingStartupScheduler();
         _ = builder.Services.AddSingleton<IRequestScheduler>(scheduler);
+        _ = builder.Services.AddSingleton(TestJson.Catalog(RequestTransportId.Schedule, typeof(FitzHostedRequest)));
         _ = builder.Services.AddPortia()
             .AddRequestSchedule(new FitzHostedRequest(),
                 new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.System)
@@ -1575,6 +1578,7 @@ public sealed class HttpBindingTests : IAsyncDisposable
         _ = builder.Services.AddHttpTests();
         var scheduler = new RecordingStartupScheduler();
         _ = builder.Services.AddSingleton<IRequestScheduler>(scheduler);
+        _ = builder.Services.AddSingleton(TestJson.Catalog(RequestTransportId.Schedule, typeof(FitzHostedRequest)));
         _ = builder.Services.AddPortia()
             .AddRequestSchedule(new FitzHostedRequest(),
                 new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.System)

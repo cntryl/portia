@@ -24,7 +24,7 @@ public sealed class FitzRequestScheduler(
         TRequest request,
         RequestScheduleOptions options,
         CancellationToken ct = default
-    ) where TRequest : IRequest, ISchedulable =>
+    ) where TRequest : IRequest =>
         CreateAsync(request, options, stable: true, ct);
 
     /// <inheritdoc />
@@ -32,7 +32,7 @@ public sealed class FitzRequestScheduler(
         TRequest request,
         RequestScheduleOptions options,
         CancellationToken ct = default
-    ) where TRequest : IRequest, ISchedulable =>
+    ) where TRequest : IRequest =>
         CreateAsync(request, options, stable: false, ct);
 
     /// <inheritdoc />
@@ -47,14 +47,15 @@ public sealed class FitzRequestScheduler(
         RequestScheduleOptions options,
         bool stable,
         CancellationToken ct
-    ) where TRequest : IRequest, ISchedulable
+    ) where TRequest : IRequest
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(options);
-        var route = FitzRouting.ResolveScheduleRoute(_catalog, request, options.RouteValues);
         var spec = options.Spec;
         spec.ValidateQueueHandoff();
-        var registration = _catalog.Get(request.GetType());
+        var registration = spec.EnqueueOnFiring
+            ? _catalog.Get(request.GetType())
+            : _catalog.Require(request.GetType(), RequestTransportId.Schedule);
 
         if (spec.EnqueueOnFiring)
             RequestScheduleSpec.RequireHandoffTransports(request, registration);
@@ -62,6 +63,7 @@ public sealed class FitzRequestScheduler(
         if (!options.TryGetSystemIdentity(out var identity))
             throw new ArgumentException("Scheduled requests require one explicit system actor with an issued subject.", nameof(options));
 
+        var route = FitzRouting.ResolveScheduleRoute(registration.Route, request, options.RouteValues);
         var metadata = options.ResolveMetadata(request, route, stable);
         var requestName = registration.Discriminator.Name;
         using var activity = PortiaTelemetry.StartSend(requestName, "schedule", "fitz");

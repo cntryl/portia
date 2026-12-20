@@ -90,10 +90,12 @@ public sealed class ExplicitRegistrationConsumerTests
                               public sealed record QueueAccount(int Amount) : IRequest;
                               [RequestRoute("app", "accounts", "*", "notice")]
                               [Discriminator("app.accounts.notice")]
-                              public sealed record NoticeAccount(int Amount) : IRequest, INotifiable;
+                              [RequestTransport("notice")]
+                              public sealed record NoticeAccount(int Amount) : IRequest;
                               [RequestRoute("app", "accounts", "*", "schedule")]
                               [Discriminator("app.accounts.schedule")]
-                              public sealed record ScheduleAccount(int Amount) : IRequest, ISchedulable;
+                              [RequestTransport("schedule")]
+                              public sealed record ScheduleAccount(int Amount) : IRequest;
                               public static class Scenario
                               {
                                   public static ValueTask<RemoteRequestOutcome> Call(IRemoteRequestSender sender)

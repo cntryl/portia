@@ -355,7 +355,8 @@ static partial class Program
 
     [RequestRoute("qualification", "work", "tick", "run")]
     [Discriminator("qualification.tick")]
-    internal sealed record FleetTick : IRequest, ISchedulable;
+    [RequestTransport("schedule")]
+    internal sealed record FleetTick : IRequest;
 
     internal sealed class FleetTickHandler : IRequestHandler<FleetTick>
     {

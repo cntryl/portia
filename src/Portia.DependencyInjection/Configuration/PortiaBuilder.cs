@@ -335,7 +335,7 @@ public sealed partial class PortiaBuilder
     public PortiaBuilder AddRequestSchedule<TRequest>(
         TRequest request,
         RequestScheduleOptions options
-    ) where TRequest : IRequest, ISchedulable
+    ) where TRequest : IRequest
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(options);

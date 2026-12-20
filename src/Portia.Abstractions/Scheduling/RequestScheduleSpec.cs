@@ -10,7 +10,7 @@ public sealed record RequestScheduleSpec(
     string Cron,
     RequestScheduleDeliveryMode DeliveryMode = RequestScheduleDeliveryMode.One)
 {
-    /// <summary>Hands each firing to the application's queue handoff. Requires single delivery and a queuable request.</summary>
+    /// <summary>Hands each firing to the application's queue handoff. Requires single delivery and declared queue and schedule capabilities.</summary>
     public bool EnqueueOnFiring { get; init; }
 
     internal void ValidateQueueHandoff()
@@ -21,7 +21,7 @@ public sealed record RequestScheduleSpec(
 
     internal static void RequireHandoffTransports(IRequest request, RequestTransportRegistration registration)
     {
-        if (request is not ISchedulable || !registration.Transports.Contains(RequestTransportId.Schedule))
+        if (!registration.Transports.Contains(RequestTransportId.Schedule))
             throw new InvalidRequestTransportException(request, RequestTransportId.Schedule);
 
         if (!registration.Transports.Contains(RequestTransportId.Queue))

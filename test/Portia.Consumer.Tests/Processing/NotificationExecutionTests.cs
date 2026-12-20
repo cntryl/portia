@@ -357,6 +357,54 @@ public sealed class NotificationExecutionTests
         Assert.Empty(wire.Cancellations);
     }
 
+    [Fact]
+    public async Task ShouldRefuseNoticeGivenCatalogWithoutNoticeCapability()
+    {
+        // Arrange
+        var registration = new RequestTransportRegistration(typeof(BrokerExecutionContextTests.Command),
+            [RequestTransportId.Schedule], new RequestRouteAttribute("context", "work", "*", "execute"),
+            new DiscriminatorAttribute("consumer.context.command"));
+        var wire = new Wire();
+        var sender = new FitzNoticeRequestSender(wire, new JsonRequestSerializer([registration], ConsumerJson.Options()));
+        var request = new BrokerExecutionContextTests.Command(2);
+        var options = new RequestNoticeOptions { RouteValues = new RequestRouteValues(Resource: "actual") };
+
+        // Act
+        var error = await Record.ExceptionAsync(() =>
+            sender.PublishAsync(request, options, TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        Assert.Contains("'notice'", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+        Assert.True(wire.Body.IsEmpty);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldRefuseScheduleGivenCatalogWithoutScheduleCapability(bool ensure)
+    {
+        // Arrange
+        var registration = new RequestTransportRegistration(typeof(BrokerExecutionContextTests.Command),
+            [RequestTransportId.Notice], new RequestRouteAttribute("context", "work", "*", "execute"),
+            new DiscriminatorAttribute("consumer.context.command"));
+        var wire = new Wire();
+        var scheduler = new FitzRequestScheduler(wire, new JsonRequestSerializer([registration], ConsumerJson.Options()));
+        var request = new BrokerExecutionContextTests.Command(2);
+        var options = new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.System)
+        {
+            RouteValues = new RequestRouteValues(Resource: "actual")
+        };
+        var ct = TestContext.Current.CancellationToken;
+
+        // Act
+        var error = await Record.ExceptionAsync(() =>
+            ensure ? scheduler.EnsureAsync(request, options, ct).AsTask() : scheduler.ScheduleAsync(request, options, ct).AsTask());
+
+        // Assert
+        Assert.Contains("'schedule'", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+        Assert.True(wire.Body.IsEmpty);
+    }
+
     sealed class Wire : INoticeClient, IScheduleClient
     {
         public ReadOnlyMemory<byte> Body { get; private set; }

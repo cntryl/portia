@@ -9,7 +9,7 @@ public sealed class FitzScheduleQueueHandoffTests
     public async Task ShouldRejectQueueHandoffGivenBroadcastSchedule()
     {
         // Arrange
-        var serializer = TestJson.Serializer(typeof(UniversalAction));
+        var serializer = TestJson.Serializer(RequestTransportId.Schedule, typeof(UniversalAction));
         var client = new TestScheduleClient();
         var scheduler = new FitzRequestScheduler(client, serializer);
         var spec = new RequestScheduleSpec("* * * * *", RequestScheduleDeliveryMode.Broadcast) { EnqueueOnFiring = true };

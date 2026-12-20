@@ -123,7 +123,7 @@ public sealed class TransportCredentialFlowTests
             TRequest request,
             RequestNoticeOptions? options = null,
             CancellationToken ct = default
-        ) where TRequest : IRequest, INotifiable
+        ) where TRequest : IRequest
         {
             Publication = options;
             return ValueTask.CompletedTask;
