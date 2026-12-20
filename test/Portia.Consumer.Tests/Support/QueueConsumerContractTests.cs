@@ -583,7 +583,7 @@ public sealed class QueueConsumerContractTests
     {
         // Arrange
         var registration = new RequestTransportRegistration(typeof(ScopeRequest),
-            [new RequestTransportId("callable")],
+            [RequestTransportId.Callable],
             new RequestRouteAttribute("consumer", "scopes", "delivery", "run"),
             new DiscriminatorAttribute("consumer.scopes.scope-request"));
         var serializer = new JsonRequestSerializer([registration], ConsumerJson.Options());

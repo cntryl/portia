@@ -43,40 +43,74 @@ public sealed class NotificationExecutionTests
         Assert.Null(envelope.TraceContext);
     }
 
-    [Fact]
-    public async Task ShouldUseConcreteRouteAndIndependentIdentitiesGivenScheduledHandoff()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldUseConcreteRouteAndIndependentIdentitiesGivenNotificationDispatch(bool scheduled)
     {
         // Arrange
         var serializer = ConsumerJson.CreateSerializer();
-        var parent = new RequestContext<BrokerExecutionContextTests.Command>(
-            new BrokerExecutionContextTests.Command(1), RequestActor.System);
+        var parent =
+            new RequestContext<BrokerExecutionContextTests.Command>(new BrokerExecutionContextTests.Command(1),
+                RequestActor.System);
+        var routeValues = new RequestRouteValues(Resource: "actual");
         var wire = new Wire();
         var ct = TestContext.Current.CancellationToken;
-        _ = await new FitzRequestScheduler(wire, serializer).ScheduleChildAsync(new BrokerExecutionContextTests.Command(2), parent,
-            new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.CreateSystem("scheduler"))
-            {
-                RouteValues = new RequestRouteValues(Resource: "actual")
-            }, ct);
+        var handler = new BrokerExecutionContextTests.Handler();
+        await using var provider = BrokerExecutionContextTests.Services(handler).BuildServiceProvider();
+        var scopes = new DependencyInjectionRequestDeliveryScopeFactory(provider.GetRequiredService<IServiceScopeFactory>());
+        IRequestNotificationConsumer consumer;
+
+        if (scheduled)
+        {
+            _ = await new FitzRequestScheduler(wire, serializer).ScheduleChildAsync(new BrokerExecutionContextTests.Command(2), parent,
+                new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.CreateSystem("scheduler"))
+                {
+                    RouteValues = routeValues
+                }, ct);
+            consumer = new FitzScheduledRequestConsumer(wire, serializer, "schedule://context/work/*/execute",
+                ConsumerJson.Catalog(), new AllowScheduledRequestActorValidator());
+        }
+        else
+        {
+            await new FitzNoticeRequestSender(wire, serializer).PublishChildAsync(new BrokerExecutionContextTests.Command(2),
+                parent, new RequestNoticeOptions { RouteValues = routeValues, ActorToken = "credential" }, ct);
+            consumer = new FitzNoticeRequestConsumer(wire, serializer, "notice://context/work/*",
+                ConsumerJson.Catalog());
+        }
 
         // Act
-        var deliveries = await DeliverAsync(wire, serializer);
+        await new RequestNotificationRunner(consumer, scopes).RunAsync(ct);
 
         // Assert
-        Assert.Equal(2, deliveries.Count);
-        Assert.NotEqual(deliveries[0].Metadata.RequestId, deliveries[1].Metadata.RequestId);
-        Assert.NotEqual(parent.CauseId, deliveries[0].Metadata.CausationId);
-        Assert.All(deliveries, delivery =>
+        Assert.Equal(2, handler.Contexts.Count);
+        Assert.NotEqual(handler.Contexts[0].ExecutionId, handler.Contexts[1].ExecutionId);
+        Assert.All(handler.Contexts, context =>
         {
-            Assert.Equal(parent.CorrelationId, delivery.Metadata.CorrelationId);
-            Assert.Equal(deliveries[0].Metadata.CausationId, delivery.Metadata.CausationId);
-            Assert.Equal(wire.Route, delivery.ScheduleRoute);
-            Assert.Equal("actual", delivery.RouteValues.Resource);
-            Assert.True(RequestActor.IsSystem(delivery.Actor));
+            Assert.Equal(parent.CorrelationId, context.CorrelationId);
+            Assert.Equal(scheduled ? handler.Contexts[0].CausationId : parent.CauseId, context.CausationId);
+            Assert.Equal(scheduled
+                    ? new ScheduleInvocation(wire.Route) { MessagingSystem = "fitz" }
+                    : new NoticeInvocation(wire.Route) { MessagingSystem = "fitz" },
+                context.Invocation);
         });
-        var stored = Encoding.UTF8.GetString(wire.Body.Span);
-        Assert.DoesNotContain("actor_token", stored, StringComparison.Ordinal);
-        Assert.DoesNotContain("credential", stored, StringComparison.Ordinal);
-        Assert.Contains("scheduler", stored, StringComparison.Ordinal);
+
+        if (scheduled)
+        {
+            var stored = Encoding.UTF8.GetString(wire.Body.Span);
+            Assert.DoesNotContain("actor_token", stored, StringComparison.Ordinal);
+            Assert.DoesNotContain("credential", stored, StringComparison.Ordinal);
+            Assert.Contains("scheduler", stored, StringComparison.Ordinal);
+            Assert.NotEqual(parent.CauseId, handler.Contexts[0].CausationId);
+            Assert.NotEqual(handler.Contexts[0].RequestId, handler.Contexts[1].RequestId);
+            Assert.All(handler.Contexts, context => Assert.True(RequestActor.IsSystem(context.Actor)));
+        }
+        else
+        {
+            var template = serializer.DeserializeEnvelope(wire.Body);
+            Assert.All(handler.Contexts,
+                context => Assert.Equal(template.Metadata.RequestId, context.RequestId));
+        }
     }
 
     [Fact]
@@ -163,28 +197,25 @@ public sealed class NotificationExecutionTests
             {
                 RouteValues = new RequestRouteValues(Resource: "actual")
             }, TestContext.Current.CancellationToken);
+        var consumer = new FitzScheduledRequestConsumer(
+            wire, serializer, "schedule://context/work/*/execute", ConsumerJson.Catalog(),
+            new AllowScheduledRequestActorValidator());
 
         // Act
-        var stored = JsonSerializer.Deserialize(wire.Body.Span, FitzJsonContext.Default.FitzScheduledRequestEnvelope)!;
-        var envelope = serializer.DeserializeEnvelope(stored.RequestEnvelope);
+        await using var enumerator = consumer.ReadAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal("consumer.context.command", envelope.Name);
+        Assert.True(await enumerator.MoveNextAsync());
+        Assert.Equal("consumer.context.command", enumerator.Current.Name);
     }
 
     [Theory]
-    [InlineData(1, 0, "scheduler", "portia")]
-    [InlineData(2, 1, "scheduler", "portia")]
-    [InlineData(2, 0, "", "portia")]
-    [InlineData(2, 0, "   ", "portia")]
-    [InlineData(2, 0, "scheduler", "")]
-    [InlineData(2, 0, "scheduler", "   ")]
-    public async Task ShouldRejectFiredScheduleGivenUnsupportedFormatOrIncompleteIdentity(
-        int version,
-        int queueDeliveryMode,
-        string subject,
-        string issuer
-    )
+    [InlineData(2, "scheduler", "portia")]
+    [InlineData(1, "", "portia")]
+    [InlineData(1, "   ", "portia")]
+    [InlineData(1, "scheduler", "")]
+    [InlineData(1, "scheduler", "   ")]
+    public async Task ShouldRejectFiredScheduleGivenIncompleteSystemIdentity(int version, string subject, string issuer)
     {
         // Arrange
         var serializer = ConsumerJson.CreateSerializer();
@@ -192,13 +223,18 @@ public sealed class NotificationExecutionTests
         var request = serializer.Serialize(new BrokerExecutionContextTests.Command(2), null,
             RequestMetadata.Create(), null);
         await wire.InjectScheduleAsync("schedule://context/work/actual/execute", JsonSerializer.SerializeToUtf8Bytes(
-            new { version, queue_delivery_mode = queueDeliveryMode, system_subject = subject, system_issuer = issuer, request_envelope = request.ToArray() }));
+            new { version, system_subject = subject, system_issuer = issuer, request_envelope = request.ToArray() }));
+        var consumer = new FitzScheduledRequestConsumer(wire, serializer, "schedule://context/work/*/execute",
+            ConsumerJson.Catalog(), new AllowScheduledRequestActorValidator());
 
         // Act
-        var deliveries = await DeliverAsync(wire, serializer);
+        await using var enumerator = consumer.ReadAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
 
+
+        // The entry is dropped rather than dispatched, and dropping it does not end the
+        // subscription; the recorded runner fault carries why (see FitzNotificationFaultTests).
         // Assert
-        Assert.Empty(deliveries);
+        Assert.False(await enumerator.MoveNextAsync());
     }
 
     [Fact]
@@ -210,30 +246,59 @@ public sealed class NotificationExecutionTests
         await wire.InjectScheduleAsync("schedule://context/work/actual/execute",
             serializer.Serialize(new BrokerExecutionContextTests.Command(2), "legacy-bearer-token",
                 RequestMetadata.Create(), null));
+        var consumer = new FitzScheduledRequestConsumer(wire, serializer, "schedule://context/work/*/execute",
+            ConsumerJson.Catalog(), new AllowScheduledRequestActorValidator());
 
         // Act
-        var deliveries = await DeliverAsync(wire, serializer);
+        await using var enumerator = consumer.ReadAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
 
+
+        // A legacy entry is never dispatched, and one of them no longer stops every other
+        // schedule on the route; FitzNotificationFaultTests covers the reported diagnostic.
         // Assert
-        Assert.Empty(deliveries);
+        Assert.False(await enumerator.MoveNextAsync());
     }
 
-    [Fact]
-    public async Task ShouldUseSingleRecipientGivenStoredSchedule()
+    [Theory]
+    [InlineData(RequestScheduleDeliveryMode.One, ScheduleDeliveryMode.Once)]
+    [InlineData(RequestScheduleDeliveryMode.Broadcast, ScheduleDeliveryMode.Broadcast)]
+    public async Task ShouldCarryDeliveryModeUntranslatedGivenRequestedMode(
+        RequestScheduleDeliveryMode requested,
+        ScheduleDeliveryMode expected
+    )
     {
         // Arrange
         var wire = new Wire();
 
         // Act
         var id = await new FitzRequestScheduler(wire, ConsumerJson.CreateSerializer()).ScheduleAsync(new BrokerExecutionContextTests.Command(2),
-            new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.CreateSystem("scheduler"))
+            new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *", requested), RequestActor.CreateSystem("scheduler"))
             {
                 RouteValues = new RequestRouteValues(Resource: "actual")
             }, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(ScheduleDeliveryMode.Once, wire.Mode);
+        Assert.Equal(expected, wire.Mode);
         Assert.Equal("schedule", id);
+    }
+
+    [Fact]
+    public async Task ShouldRejectScheduleBeforePersistingGivenUndefinedDeliveryMode()
+    {
+        // Arrange
+        var wire = new Wire();
+
+        // Act
+        var error = await Record.ExceptionAsync(() =>
+            new FitzRequestScheduler(wire, ConsumerJson.CreateSerializer()).ScheduleAsync(new BrokerExecutionContextTests.Command(2),
+                new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *", (RequestScheduleDeliveryMode)42), RequestActor.CreateSystem("scheduler"))
+                {
+                    RouteValues = new RequestRouteValues(Resource: "actual")
+                }, TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        _ = Assert.IsType<ArgumentOutOfRangeException>(error);
+        Assert.True(wire.Body.IsEmpty);
     }
 
     [Fact]
@@ -292,6 +357,27 @@ public sealed class NotificationExecutionTests
         Assert.Empty(wire.Cancellations);
     }
 
+    [Fact]
+    public async Task ShouldRefuseNoticeGivenCatalogWithoutNoticeCapability()
+    {
+        // Arrange
+        var registration = new RequestTransportRegistration(typeof(BrokerExecutionContextTests.Command),
+            [RequestTransportId.Schedule], new RequestRouteAttribute("context", "work", "*", "execute"),
+            new DiscriminatorAttribute("consumer.context.command"));
+        var wire = new Wire();
+        var sender = new FitzNoticeRequestSender(wire, new JsonRequestSerializer([registration], ConsumerJson.Options()));
+        var request = new BrokerExecutionContextTests.Command(2);
+        var options = new RequestNoticeOptions { RouteValues = new RequestRouteValues(Resource: "actual") };
+
+        // Act
+        var error = await Record.ExceptionAsync(() =>
+            sender.PublishAsync(request, options, TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        Assert.Contains("'notice'", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+        Assert.True(wire.Body.IsEmpty);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -299,7 +385,7 @@ public sealed class NotificationExecutionTests
     {
         // Arrange
         var registration = new RequestTransportRegistration(typeof(BrokerExecutionContextTests.Command),
-            [RequestTransportId.Queue], new RequestRouteAttribute("context", "work", "*", "execute"),
+            [RequestTransportId.Notice], new RequestRouteAttribute("context", "work", "*", "execute"),
             new DiscriminatorAttribute("consumer.context.command"));
         var wire = new Wire();
         var scheduler = new FitzRequestScheduler(wire, new JsonRequestSerializer([registration], ConsumerJson.Options()));
@@ -315,35 +401,11 @@ public sealed class NotificationExecutionTests
             ensure ? scheduler.EnsureAsync(request, options, ct).AsTask() : scheduler.ScheduleAsync(request, options, ct).AsTask());
 
         // Assert
-        Assert.Contains("'schedule'", Assert.IsType<InvalidRequestTransportException>(error).Message, StringComparison.Ordinal);
+        Assert.Contains("'schedule'", Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
         Assert.True(wire.Body.IsEmpty);
     }
 
-    static async Task<IReadOnlyList<ScheduledRequestQueueDelivery>> DeliverAsync(Wire wire, JsonRequestSerializer serializer)
-    {
-        var recorder = new RecordingHandoff();
-        var services = new ServiceCollection();
-        _ = services.AddScoped<IScheduledRequestActorValidator, AllowScheduledRequestActorValidator>();
-        _ = services.AddSingleton<IScheduledRequestQueueHandoff>(recorder);
-        await using var provider = services.BuildServiceProvider();
-        var consumer = new FitzScheduledRequestConsumer(wire, serializer, "schedule://context/work/*/execute",
-            ConsumerJson.Catalog(), provider.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System);
-        await consumer.RunAsync(TestContext.Current.CancellationToken);
-        return recorder.Deliveries.ToArray();
-    }
-
-    sealed class RecordingHandoff : IScheduledRequestQueueHandoff
-    {
-        internal System.Collections.Concurrent.ConcurrentQueue<ScheduledRequestQueueDelivery> Deliveries { get; } = new();
-
-        public ValueTask EnqueueAsync(ScheduledRequestQueueDelivery delivery, CancellationToken ct = default)
-        {
-            Deliveries.Enqueue(delivery);
-            return ValueTask.CompletedTask;
-        }
-    }
-
-    sealed class Wire : IScheduleClient
+    sealed class Wire : INoticeClient, IScheduleClient
     {
         public ReadOnlyMemory<byte> Body { get; private set; }
         public string Route { get; private set; } = "";
@@ -354,12 +416,21 @@ public sealed class NotificationExecutionTests
         // Delivers a schedule notification through the shared subscription, as the broker would.
         public Task InjectScheduleAsync(string route, ReadOnlyMemory<byte> body) => PublishAsync(route, body);
 
+        public Task UnsubscribeAllAsync(CancellationToken ct = default) => throw new NotSupportedException();
+
         public Task PublishAsync(string route, ReadOnlyMemory<byte> body, CancellationToken ct = default)
         {
             Route = route;
             Body = body;
             return Task.CompletedTask;
         }
+
+        public Task PublishWithAckAsync(string route, ReadOnlyMemory<byte> body, CancellationToken ct = default) =>
+            PublishAsync(route, body, ct);
+
+        Task<NoticeSubscription> INoticeClient.SubscribeAsync(string selector, CancellationToken ct)
+            => Task.FromResult(new NoticeSubscription(selector, Repeat(new NoticeMessage(Route, Body), ct),
+                _ => ValueTask.CompletedTask, Task.CompletedTask));
 
         public async Task<string?> CreateAsync(
             string route,

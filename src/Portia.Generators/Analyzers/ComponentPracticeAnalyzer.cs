@@ -45,7 +45,9 @@ public sealed class ComponentPracticeAnalyzer : DiagnosticAnalyzer
     static readonly string[] EffectTypes =
     [
         "Cntryl.Portia.IRequestBus",
+        "Cntryl.Portia.IRemoteRequestSender",
         "Cntryl.Portia.IRequestQueuePublisher",
+        "Cntryl.Portia.INoticeRequestSender",
         "Cntryl.Portia.IRequestScheduler",
         "Cntryl.Portia.IAggregateWriter",
         "Cntryl.Portia.IAggregateExecutor",
@@ -84,7 +86,9 @@ public sealed class ComponentPracticeAnalyzer : DiagnosticAnalyzer
     static readonly string[] PreflightForbiddenTypes =
     [
         "Cntryl.Portia.IRequestBus",
+        "Cntryl.Portia.IRemoteRequestSender",
         "Cntryl.Portia.IRequestQueuePublisher",
+        "Cntryl.Portia.INoticeRequestSender",
         "Cntryl.Portia.IRequestScheduler",
         "Cntryl.Portia.IAggregateWriter",
         "Cntryl.Portia.IAggregateExecutor",

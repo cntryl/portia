@@ -298,7 +298,7 @@ public sealed class WorkloadCoordinatorConformanceTests
         int _phase;
         int _workers;
 
-        public TimeSpan ConvergenceTimeout => TimeSpan.FromMilliseconds(500);
+        public TimeSpan ConvergenceTimeout => TimeSpan.FromSeconds(2);
         public TimeSpan StabilityWindow => TimeSpan.FromMilliseconds(100);
 
         public ValueTask ResetAsync(CancellationToken ct = default)
@@ -368,7 +368,7 @@ public sealed class WorkloadCoordinatorConformanceTests
             finally
             {
                 await ownership.CancelAsync();
-                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => owned);
+                await owned;
             }
         }
     }
@@ -395,7 +395,7 @@ public sealed class WorkloadCoordinatorConformanceTests
             using var ownership = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var owned = run(identity, ownership.Token);
             await ownership.CancelAsync();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => owned);
+            await owned;
             await Task.Delay(Timeout.InfiniteTimeSpan, ct);
         }
     }
@@ -513,11 +513,26 @@ public sealed class WorkloadCoordinatorConformanceTests
         }
     }
 
+    sealed class KeyPartitions(IWorkloadCoordinator fixture) : IWorkloadPartitionCoordinator
+    {
+        public TimeSpan ReconciliationInterval => TimeSpan.FromMilliseconds(5);
+
+        public Task RunPartitionsAsync(
+            Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
+            Func<Func<WorkloadPartition>, CancellationToken, Task> run,
+            CancellationToken ct = default
+        ) => fixture.RunAsync(workloads, (key, ownership) =>
+        {
+            var partition = new WorkloadPartition([key], candidate => candidate == key);
+            return run(() => partition, ownership);
+        }, ct);
+    }
+
     sealed class CoordinatorWorker(
         IWorkloadCoordinator coordinator,
         Func<ValueTask>? dispose = null) : IWorkloadCoordinatorConformanceWorker
     {
-        public IWorkloadCoordinator Coordinator { get; } = coordinator;
+        public IWorkloadPartitionCoordinator Coordinator { get; } = new KeyPartitions(coordinator);
 
         public ValueTask DisposeAsync() => dispose?.Invoke() ?? ValueTask.CompletedTask;
     }

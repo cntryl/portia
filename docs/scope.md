@@ -9,6 +9,12 @@ This page records Portia's current boundaries and its decisions for later releas
   `PublishAot=true`. This proves the supported Portia path, while an application's own
   serializers, converters, generated contexts, and other dependencies remain that application's
   responsibility.
+- Portia generates JSON metadata for supported application contracts. Keep that generated
+  path when refining serialization so registering an ordinary request or event does not require
+  a hand-written `JsonSerializerContext`.
+- Limit API cleanup to implementation details with a supported application entry point.
+  Keep the infrastructure packages and the application-facing transport and validation
+  capabilities. Check known consumers and qualification coverage before narrowing a public seam.
 - The pinned Cntryl.Fitz packages advertise `IsAotCompatible`; NativeAOT compatibility for an
   application that uses `Cntryl.Portia.Fitz` still depends on its own serializers, converters, and other
   dependencies.
@@ -72,16 +78,15 @@ This page records Portia's current boundaries and its decisions for later releas
 
 ## Request transport decisions
 
-The target request transports are an authorized queue and a schedule trigger that hands off work
-to that queue. The transition uses the breaking releases tracked in #582. Existing deployments
-continue to use their configured transports until they migrate.
+Portia supports typed application RPC, authorized queues, request notices, and scheduled
+requests. A schedule can execute a request directly, broadcast it, or hand it off to a queue.
 
 | Transport | Target | Execution and recovery boundary |
 | --- | --- | --- |
 | Queue | Keep typed queue submission and execution. | Bind the tenant and concrete route to the request, validate the carried identity on each delivery, and authorize execution through `IRequestBus`. Acknowledge completed work under its reservation. Retries preserve the logical operation identity. Fitz can lose accepted work during a broker crash. The application owns idempotency and durable recovery. [Queue delivery](fitz.md#queue-acceptance-and-crash-recovery) |
-| Schedule | Merge request execution into the queue path for single-recipient triggers. | Validate the stored scheduled actor and fired route before one bounded queue handoff. Preserve request metadata and let the queue path validate its own credential and authorize execution. A live firing can be missed before acceptance. A successful handoff establishes queue acceptance with Fitz's existing best-effort crash contract. [Schedule handoff](fitz.md#hand-off-single-schedule-firings-to-a-queue) |
-| Request notice | Retire the generic live request transport after migration. | Current notices can fan out and dispatch through the bus, with no delivery settlement or replay. Use native notices for optional signals or explicitly addressed queues for independently handled work. Internal event wakeups continue to recover from the durable source. [Fitz notifications](design-decisions.md#fitz-notifications-are-wakeups) |
-| Application RPC | Retire the generic Fitz request/reply transport after migration. | HTTP supplies a typed request/reply path with its own authentication and the same bus authorization. A lost reply can leave an operation's outcome unknown, so a migration must preserve the original operation identity and reconciliation. [Request identities](request-identities.md) |
+| Schedule | Keep direct execution, broadcast, and queue handoff. | Validate the scheduled actor and fired route. Direct execution uses request-bus authorization. A queue handoff preserves the original request metadata and leaves queue execution to its own authorization path. Live firings can be missed before queue acceptance. |
+| Request notice | Keep typed notice submission and execution. | Live notices can fan out and dispatch through the request bus with execution authorization. They have no delivery settlement or replay. Internal event wakeups recover from the durable source. [Fitz notifications](design-decisions.md#fitz-notifications-are-wakeups) |
+| Application RPC | Keep typed Fitz request/reply. | Validate the caller and route and authorize execution through the request bus. A lost reply can leave the outcome unknown. Preserve the logical operation ID and reconcile before retrying. [RPC requests](fitz.md#send-rpc-requests) |
 
 Processor-status RPC continues under the operations port. Bind each request to its exact
 workload and tenant, authenticate the operator, and apply the configured role and scoped read
@@ -91,8 +96,7 @@ authenticated durable reader covers owner movement and availability failures. [O
 The Accounts sample disables Fitz request workers. Repository coverage for these transports lives
 in the provider tests. The deployment in #541 reported lost live schedule firings under pressure.
 #551 and #552 show the subsequent requirements for single-recipient handoff, bounded admission,
-and independent queue authorization. Usage of the generic RPC, notice, and direct or broadcast
-schedule paths outside this repository remains unknown.
+and independent queue authorization.
 
 Before removing a transport, inventory its registered routes and durable schedule definitions,
 confirm a migration with known consumers, and run a reference scenario for each retained transport
@@ -104,32 +108,19 @@ When changing routes, stop the old schedule and account for any firing already i
 before enabling the replacement. Exercise a migration where the outgoing schedule has already
 issued a firing, and reconcile it under the original logical identity.
 
-The migration work is tracked in [scheduled request execution](https://github.com/cntryl/portia/issues/604),
-[request notices](https://github.com/cntryl/portia/issues/605), and
-[application RPC](https://github.com/cntryl/portia/issues/606).
-
 ## Optional deployment integrations
 
-Move each of these families to a separately released integration repository in **001.000**.
-The repository dependency audit found no runtime dependency from Portia's core packages.
-The names below describe packages and consumers present in this repository. External use
-requires a separate inventory before moving the packages.
+Portia ships optional provider packages in this repository. Hosting an application only
+requires the providers it uses. Keep each provider's contracts, implementation, tests,
+and matching testing fakes available in the Portia release.
 
-| Family | Repository users and dependency boundary | Decision |
-| --- | --- | --- |
-| Communications (SES, Azure Communication Services, Twilio) | Provider test projects and the testing package's mail and SMS fakes. Providers use internal correlation helpers in their own abstractions assembly and public Portia primitives. | Move the provider packages, their contracts, tests and matching fakes together. The application continues to own send IDs, retry, and delivery outcome tracking. |
-| Object storage (S3, Azure Blob, GCS) | Provider tests and the testing package's object storage fake. Providers use their abstraction assembly's internal rules; their Portia dependency is through public primitives. | Move the object-storage providers, contracts, tests and fake together. Preserve tenant isolation and the supported native upload and download operations. |
-| Data protection (including AWS) | Shop sample and the packed consumer, plus integration tests. The family shares internal key-management helpers among its own assemblies and uses the Secrets AWS adapter. | Move its contracts, runtime and AWS adapter together. Preserve interoperability, existing key ownership and recovery. Qualify the Shop path and keep supported protected data readable. |
-| Secrets (AWS) | The AWS data-protection adapter and provider tests. The Secrets AWS adapter depends on the public Secrets interface. | Move both packages with their tests and coordinate their release with the data-protection adapter. |
-| JWT request actor validation | Request and OpenTelemetry tests. The adapter implements Portia's public actor validation contract. | Move the optional validator and its tests. Keep the actor-validation contract in Portia and preserve issuer, audience, lifetime, service identity, and telemetry behavior. |
-
-The testing package's external-service fakes should follow their corresponding contracts.
-The provider moves must preserve published package identity where feasible, document package
-ownership and version compatibility, and test packed consumers before the core release drops
-the implementations. Restore and run a packed consumer for each family against the companion
-feed and the selected Portia version. Restore the packed core and testing consumers without
-the companion feed to confirm their transitive packages contain no adapter SDKs. Cloud SDK
-upgrades can then follow each integration's release cadence.
+| Family | Supported providers and responsibilities |
+| --- | --- |
+| Communications | SES, Azure Communication Services, and Twilio. Applications own send IDs, retries, and delivery outcome tracking. |
+| Object storage | S3, Azure Blob, and GCS. Preserve tenant isolation and supported native uploads and downloads. |
+| Data protection | Portia data protection and its AWS adapter. Preserve interoperability, existing key ownership, and recovery. |
+| Secrets | AWS Secrets Manager. Keep its public contract and the AWS data-protection integration. |
+| Request actor validation | JWT. Preserve issuer, audience, lifetime, service identity, and telemetry behavior. |
 
 ## Processor operations
 

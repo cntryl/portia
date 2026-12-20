@@ -1,1 +1,8 @@
 #nullable enable
+Cntryl.Portia.WorkloadPartition
+Cntryl.Portia.WorkloadPartition.Contains(Cntryl.Portia.WorkloadIdentity! identity) -> bool
+Cntryl.Portia.WorkloadPartition.Keys.get -> System.Collections.Generic.IEnumerable<Cntryl.Portia.WorkloadIdentity!>!
+Cntryl.Portia.WorkloadPartition.WorkloadPartition(System.Collections.Generic.IEnumerable<Cntryl.Portia.WorkloadIdentity!>! keys, System.Func<Cntryl.Portia.WorkloadIdentity!, bool>! contains) -> void
+Cntryl.Portia.IWorkloadPartitionCoordinator
+Cntryl.Portia.IWorkloadPartitionCoordinator.ReconciliationInterval.get -> System.TimeSpan
+Cntryl.Portia.IWorkloadPartitionCoordinator.RunPartitionsAsync(System.Func<System.Collections.Generic.IReadOnlyCollection<Cntryl.Portia.WorkloadIdentity!>!>! workloads, System.Func<System.Func<Cntryl.Portia.WorkloadPartition!>!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! run, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!

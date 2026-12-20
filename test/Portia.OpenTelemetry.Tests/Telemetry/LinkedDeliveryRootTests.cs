@@ -79,6 +79,9 @@ public sealed class LinkedDeliveryRootTests
     [InlineData("queue", "valid")]
     [InlineData("queue", "absent")]
     [InlineData("queue", "invalid")]
+    [InlineData("notice", "valid")]
+    [InlineData("notice", "absent")]
+    [InlineData("notice", "invalid")]
     [InlineData("schedule", "valid")]
     [InlineData("schedule", "absent")]
     [InlineData("schedule", "invalid")]
@@ -99,6 +102,7 @@ public sealed class LinkedDeliveryRootTests
         RequestInvocation invocation = transport switch
         {
             "queue" => new QueueInvocation("queue://tests", 2),
+            "notice" => new NoticeInvocation("notice://tests"),
             _ => new ScheduleInvocation("schedule://tests")
         };
         var context = propagation switch

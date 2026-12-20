@@ -106,7 +106,7 @@ public sealed class ReflectionDisabledConsumerTests
     {
         // Arrange
         var options = new JsonSerializerOptions(ReflectionDisabledJsonContext.Default.Options);
-        var registration = new RequestTransportRegistration(typeof(CreateGreeting), [new RequestTransportId("fixture-serialization")],
+        var registration = new RequestTransportRegistration(typeof(CreateGreeting), [RequestTransportId.Callable],
             new RequestRouteAttribute("public", "greetings", "messages", "create"),
             new DiscriminatorAttribute("greetings.create"));
         var requests = new JsonRequestSerializer([registration], options);
@@ -239,22 +239,22 @@ public sealed class ReflectionDisabledConsumerTests
     sealed record MissingSecond : IRequest;
 
     static RequestTransportRegistration Registration<T>() where T : IRequest => new(typeof(T),
-        [new RequestTransportId("fixture-serialization")],
+        [RequestTransportId.Callable],
         new RequestRouteAttribute("test", "missing", "roots", typeof(T).Name),
         new DiscriminatorAttribute(typeof(T).Name));
 }
 
 [Discriminator("test.bodyless-create")]
 [RequestRoute("test", "http", "create", "bodyless")]
-[RequestTransport("fixture-serialization")]
+[RequestTransport("callable")]
 sealed record BodylessCreate : IRequest<PortiaCreateOutcome>;
 
 [Discriminator("test.nullable-create")]
 [RequestRoute("test", "http", "create", "nullable")]
-[RequestTransport("fixture-serialization")]
+[RequestTransport("callable")]
 sealed record NullableCreate : IRequest<PortiaCreateOutcome<string?>>;
 
 [Discriminator("test.ordinary-create")]
 [RequestRoute("test", "http", "create", "ordinary")]
-[RequestTransport("fixture-serialization")]
+[RequestTransport("callable")]
 sealed record OrdinaryCreate : IRequest<PortiaCreateOutcome<string?>>;

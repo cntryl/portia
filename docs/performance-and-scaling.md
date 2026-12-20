@@ -131,7 +131,7 @@ A per-tenant registration creates one logical workload for every active tenant. 
 and `M` per-tenant processors there are `N x M` workloads, but the broker cost does not scale with
 that product:
 
-- Hosted coordination limits concurrent synchronous tenant-start callbacks to
+- `MultiTenantRunner.RunAsync` limits concurrent synchronous tenant-start callbacks to
   `MultiTenantRunnerOptions.MaximumConcurrentStarts` (effective cgroup processor count,
   capped at eight, by default).
   It releases a slot when a callback returns its workload task, so tenant scopes and synchronous
@@ -241,12 +241,57 @@ write or incomplete recovery returns a nonzero exit code. A successful run ends 
 The full qualification allows 15 minutes for each startup and 100 minutes for the whole run.
 `--startup`, `--limit` and `--probe` take seconds. The qualification has no throughput target.
 
-In a local qualification with .NET 11.0.1 on Linux Arm64 containers, the three cold starts took
-89.7, 101.1 and 88.8 seconds. Over the starts and the 30-minute soak the highest worker peak was
-363.5 MiB (29.0% headroom). After the busiest worker lost its 78,518 workloads, the seven
-survivors restored readiness in 16.7 seconds. All 3,732 expected effects were present and the
-two stale writes were rejected. These measurements describe one run. Placement varies with the
-tenant namespace, and the same Docker Desktop broker was serving another run during startup.
+Use `--prior-worker` with the benchmark DLL from the previous build to exercise a rolling
+upgrade with two local workers against the same Fitz broker. Worker 0 runs the prior build and
+worker 1 runs the current build. Run with `--victim 0` and `--victim 1` to exercise both directions.
+Use 24 tenants for the smoke run. The verifier requires the selected victim to own workloads. With `--operations`, the
+verifier reads the successor's operational reactor checkpoint and attempts a stale journal write
+using the prior session. The regular run checks stale standalone reactor checkpoint writes.
+
+```sh
+dotnet "$bench" pattern-scale --smoke --tenants 24 --workers 2 --kill-worker \
+  --prior-worker "$prior_bench" --victim 0
+```
+
+A matched Linux Arm64 run compared the callback scheduler at `49ce42f0` with bounded
+shard dispatch at `f059dfc4`. Both used the same corrected verifier, Fitz image
+`sha256:c3dd5bc8e124e63273f6e988066b3d863cc166fb1bc8578e7df0a958820ab30d`, and
+.NET 11.0.1 runtime image
+`sha256:5cc5fe85eb117efd296c76547c44d24ff2aea1e90000a881f0a1c15748efda60`.
+The two runs used eight workers with 0.5 CPU, 512 MiB and no swap per worker, a ten-second
+shard lease, and a 30-minute soak. Startup advanced all 473,000 workloads to ready in each
+round. The matched profile used standalone checkpoints.
+
+| Measurement | Callback scheduler | Bounded shard dispatch |
+|---|---:|---:|
+| Cold start to ready, three rounds | 74.4 s, 71.4 s, 71.9 s | 56.2 s, 62.3 s, 67.3 s |
+| Highest worker peak across cold starts | 313 MiB | 211 MiB |
+| Highest worker peak during the soak | 363 MiB | 255 MiB |
+| Lost shard owner's active workloads | 77,572 | 65,274 |
+| Readiness restored after owner loss | 15.6 s | 12.7 s |
+| Highest worker peak during takeover | 363 MiB | 262 MiB |
+| Total elapsed | 2,082.7 s | 2,087.0 s |
+
+Each run verified all 3,732 expected durable effects after recovery with no duplicate handling
+observed. Stale projector and reactor checkpoint writes were rejected. No worker hit its
+memory limit. Shard placement differed between the two runs, so the reported peak and takeover
+measurements include that variation. Mixed-host smoke separately exercises operational journal
+fencing in both takeover directions.
+
+The same bounded-dispatch build also passed the constrained fleet qualification with
+three, six, and nine workers. Each worker had 0.5 CPU, 512 MiB of memory, and no swap.
+The test used the same Fitz and runtime images and Cassie image
+`sha256:cfcaa5e8e85144a0e92653a544c302064197a9cd08715ea31fe2938d3bae2a50`.
+It exercised cold startup, dependency recovery under memory pressure, lease renewal under
+sustained CPU load, owner loss, and worker restart. Each profile recovered all 256 shards,
+rejected a stale reactor journal write, verified every expected effect and projected value,
+and reached the original workload placement after restart.
+
+| Workers | Initial shard coverage | Recovery after owner loss | Elapsed to original placement | Highest pressure sample | Skipped / completed firings |
+|---:|---:|---:|---:|---:|---:|
+| 3 | 14.2 s | 17.5 s | 6 min 46.4 s | 450 MiB | 1 / 5 |
+| 6 | 10.7 s | 15.8 s | 6 min 39.1 s | 472 MiB | 1 / 5 |
+| 9 | 9.8 s | 17.8 s | 6 min 42.1 s | 453 MiB | 2 / 4 |
 
 ### Queue delivery and tenant membership
 
@@ -255,7 +300,7 @@ and leaving failures unacknowledged for the transport. Scale queue throughput wi
 processes and independently routed consumers. Portia does not expose in-process prefetch, delivery
 parallelism, or a hidden workload scheduler.
 
-`IResumableTenantDirectory` is an optional capability. Hosted coordination opens one cursor and
+`IResumableTenantDirectory` is an optional capability. `MultiTenantRunner` opens one cursor and
 reuses it across watch failures, so an `EventSourcedTenantDirectory` resumes at its next in-process
 offset and observes removals that occurred while disconnected. Separate cursors progress
 independently. Cursor progress is not persisted across process restarts. Snapshot/watch-only
@@ -288,8 +333,9 @@ faulting pass that repeatedly stops at the same event count points to an unreada
 lifecycle event. Successful catch-up passes while processor lag remains flat or rises instead point
 to processor checkpoint progress, not tenant discovery. No duration by itself proves a stalled
 checkpoint: confirm that event counts and processor lag fail to advance across repeated samples.
-For large tenant lifecycle histories, register `AddEventSourcedTenantDirectory<TStartEvent,TStopEvent>`
-and select `UseKvTenantSnapshots` with a dedicated `kv://` base route. The store commits
+For large tenant lifecycle histories, construct `EventSourcedTenantDirectory` through
+`TenantDirectorySnapshots.Create<TStartEvent,TStopEvent>` and pass a
+`FitzKvTenantDirectorySnapshotStore` backed by a dedicated `kv://` base route. The store commits
 the active roster as bounded chunks and publishes the lifecycle cursor in a manifest in the same
 conditional KV transaction. The Fitz adapter encodes and stages one chunk at a time, avoiding a
 second roster-sized buffer on the client. The reader fetches the manifest and chunks within one
@@ -305,8 +351,8 @@ after a crash. Each KV store exposes an explicit durability constructor for appl
 synchronous persistence; reactor registration also accepts `UseKvCheckpoints(route, KvDurability.Sync)`.
 
 Normal tenant removal has one `MultiTenantRunnerOptions.TenantStopTimeout` deadline shared by
-workload cancellation and the stop callback. Cleanup that exceeds the deadline faults the tenant
-run. Host shutdown uses the shared `ShutdownGrace` budget.
+workload cancellation and the stop callback. Ignoring that deadline faults the runner with
+`TenantStopTimeoutException`; host shutdown continues to use the shared `ShutdownGrace` budget.
 
 ## Persistence and delivery boundaries
 
@@ -352,7 +398,7 @@ custom binder and are replayed from the start after bounded buffering.
 | `IEventStore` | `FitzEventStore` | `InMemoryEventStore`, `EventStoreConformance` | Implement and run conformance for another backend |
 | `IProjectionStore` | `FitzKvProjectionStore` is an abstract Fitz-KV base | `ProjectionStoreConformance` | Supply the projection data operations and atomic checkpoint commit |
 | `IProjectionCheckpointStore` | `FitzKvCheckpointStore` | `InMemoryProjectionCheckpointStore` | Supply durable reactor progress without Fitz |
-| `IWorkloadCoordinator` | Fitz fleet coordination; `SingleProcessWorkloadCoordinator` for one replica only | `WorkloadCoordinatorConformance` | Run distributed conformance before scaling a custom coordinator beyond one replica |
+| `IWorkloadPartitionCoordinator` | Fitz fleet coordination | `WorkloadCoordinatorConformance` | Run distributed conformance before scaling a custom coordinator beyond one replica |
 | `IPermissionEvaluator` | None | `TestPermissionEvaluator` | Register the application's permission policy when any permission-protected request is selected |
 | `ITenantDirectory` | `EventSourcedTenantDirectory<TStartEvent,TStopEvent>`; also supports resumable cursors | In-process fakes in the test suites | Define authoritative membership events, mapping, and registration |
 

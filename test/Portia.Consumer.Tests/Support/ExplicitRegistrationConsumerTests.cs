@@ -80,18 +80,30 @@ public sealed class ExplicitRegistrationConsumerTests
                               using Cntryl.Portia;
                               using Cntryl.Portia.Testing;
                               using Microsoft.Extensions.DependencyInjection;
+                              [RequestRoute("app", "accounts", "*", "deposit")]
+                              [Discriminator("app.accounts.call")]
+                              [RequestTransport("callable")]
+                              public sealed record CallAccount(int Amount) : IRequest;
                               [RequestRoute("app", "accounts", "*", "queue")]
                               [Discriminator("app.accounts.queue")]
                               [RequestTransport("queue")]
                               public sealed record QueueAccount(int Amount) : IRequest;
+                              [RequestRoute("app", "accounts", "*", "notice")]
+                              [Discriminator("app.accounts.notice")]
+                              [RequestTransport("notice")]
+                              public sealed record NoticeAccount(int Amount) : IRequest;
                               [RequestRoute("app", "accounts", "*", "schedule")]
                               [Discriminator("app.accounts.schedule")]
                               [RequestTransport("schedule")]
                               public sealed record ScheduleAccount(int Amount) : IRequest;
                               public static class Scenario
                               {
+                                  public static ValueTask<RemoteRequestOutcome> Call(IRemoteRequestSender sender)
+                                      => sender.SendAsync(new CallAccount(10));
                                   public static ValueTask Queue(IRequestQueuePublisher sender)
                                       => sender.EnqueueAsync(new QueueAccount(10));
+                                  public static ValueTask Notice(INoticeRequestSender sender)
+                                      => sender.PublishAsync(new NoticeAccount(10));
                                   public static ValueTask<string> Schedule(IRequestScheduler sender, RequestScheduleSpec spec)
                                       => sender.ScheduleAsync(new ScheduleAccount(10),
                                           new RequestScheduleOptions(spec, RequestActor.System));
@@ -105,8 +117,10 @@ public sealed class ExplicitRegistrationConsumerTests
                                           .OfType<RequestTransportRegistration>()
                                           .Select(registration => registration.RequestType)
                                           .ToArray();
-                                      return requests.Length == 2
+                                      return requests.Length == 4
+                                          && requests.Contains(typeof(CallAccount))
                                           && requests.Contains(typeof(QueueAccount))
+                                          && requests.Contains(typeof(NoticeAccount))
                                           && requests.Contains(typeof(ScheduleAccount));
                                   }
                               }

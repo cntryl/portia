@@ -94,9 +94,13 @@ public sealed class CompleteWorkflowTests
             using var http = app.GetTestClient();
             using var response = await http.PostAsJsonAsync("/accounts/" + id, new { amount = 7 }, cancellationToken: TestContext.Current.CancellationToken);
             Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-            using var secondResponse = await http.PostAsJsonAsync("/accounts/" + id,
-                new { amount = 11 }, cancellationToken: TestContext.Current.CancellationToken);
-            Assert.True(secondResponse.IsSuccessStatusCode, await secondResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            var serializer = requestSerializer;
+            var server = new FitzRpcRequestServer(client.Rpc, app.Services.GetRequiredService<IServiceScopeFactory>());
+            await using var registrations = await server.RegisterRequestsAsync([typeof(DepositAccount)], TestContext.Current.CancellationToken);
+            var sender = new FitzRemoteRequestSender(client.Rpc, serializer, serializer);
+            var outcome = await sender.SendAsync(new DepositAccount(id, 11),
+                new RemoteRequestOptions { RouteValues = route }, TestContext.Current.CancellationToken);
+            Assert.True(Assert.IsType<RemoteRequestOutcome.Completed>(outcome).Result.IsSuccess);
             var publisher = app.Services.GetRequiredService<IRequestQueuePublisher>();
             await publisher.EnqueueAsync(new DepositAccount(id, 13), new RequestQueueOptions { RouteValues = route }, TestContext.Current.CancellationToken);
             await effects.WaitForAsync("business", 4, id);

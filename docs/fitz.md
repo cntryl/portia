@@ -17,12 +17,12 @@ managed request workers by transport when a host supplies a different inbound co
 
 | Capability | Application contract and delivery |
 | --- | --- |
-| Workload coordination | `IWorkloadCoordinator` controls placement and checkpoint fencing. Fitz uses renewable leases tied to live sessions. |
+| Workload coordination | `IWorkloadPartitionCoordinator` places shards through renewable Fitz leases tied to live sessions. Checkpoint and journal writes enforce their own fences. |
 | Streams | `IEventStore` provides ordered committed events, expected positions, and unknown commit outcomes. |
 | KV | Use the existing projection, checkpoint, tenant snapshot, and operations contracts. An application's repository owns native query semantics. Transactional projectors commit model writes and their checkpoint together. |
 | Queues | `IRequestQueuePublisher` and `IRequestQueueConsumer` expose typed work. Fitz acceptance is best effort across crashes. Use durable intent and stable operation IDs for required work. |
-| Notices | The managed Fitz client exposes native live signals. Processor wakeups still use the Fitz event-store adapter and recover from committed progress. |
-| Processor status | `IProcessorStatusClient` reads authorized status from the exact owner or the durable-reader fallback. |
+| Notices | `INoticeRequestSender`, `IRequestNotificationConsumer`, and event wakeups provide live notification. Processors read committed events to recover after a missed wakeup. |
+| RPC | `IRemoteRequestSender` distinguishes completed requests, confirmed non-dispatch, forwarded cancellation, and unknown outcomes. |
 | Schedules | `IRequestScheduler` ensures, schedules, and cancels definitions. Fitz persists definitions and delivers their firings live. |
 
 Fitz-specific adapters take `IFitzClientAccessor` explicitly. Use `Client.Kv`, `Client.Stream`, or
@@ -39,37 +39,38 @@ timeout. Fitz builds with the earlier 300-second default need
 `FITZ_KV_IDLE_TRANSACTION_TTL_SECS=20` explicitly.
 
 `ApplicationFixture` provides broker-free outbound transports via `InMemoryRequestTransports`. Tests
-can inspect accepted queue publications and current schedule definitions. Use broker integration
-tests for reservations, schedule firings, and unknown transport outcomes.
+can inspect accepted queue and notice publications and current schedule definitions. Its remote sender
+enters a fresh receiver scope and runs the ordinary request pipeline. Use broker integration tests
+for notification delivery, reservations, schedule firings, and unknown transport outcomes.
 
-## Lease boundaries
+## Send RPC requests
 
-Portia owns projector, reactor, and bootstrap placement when a host configures `AddFitz` and
-`UseFleet`. Lease loss cancels the hosted assignment. A fresh grant allows work to resume,
-and the existing checkpoint and journal fences govern durable writes.
+Declare `[RequestTransport("callable")]`, `RequestRoute`, and the stable `Discriminator`
+on the unary request contract. A receiving host chooses that contract with
+`AddRpcRoute<TRequest>()`. Portia checks the handler, composed actor policy, and serializers
+before opening the configured routes. Direct consumers can pass the exact request types to
+`FitzRpcRequestServer.RegisterRequestsAsync` for the same batch validation. Custom serializers
+own the request and outcome formats they implement. The typed sender checks the generated RPC
+capability before sending.
 
-The fleet runner, its membership and lease adapters, and the in-memory lease substitute are
-internal. In the Portia repository, direct callers are the framework and its tests. For
-application-owned leases, inject `IFitzClientAccessor` into an infrastructure adapter and
-use `Client.Lease`. Own the lease lifecycle and any durable write fencing in that adapter.
+Use `SendAsync` for requests without a value and `SendForResultAsync` for requests
+that return one. Both operations return a transport outcome. A completed outcome
+contains the handler's result, including business refusals.
 
-## Migrate application RPC to HTTP
+```csharp
+var outcome = await sender.SendForResultAsync<TRequest, TResult>(request, ct: ct);
+```
 
-Expose the existing request handler through an authenticated HTTP route. Put the logical
-operation ID in the request contract and use the same value when changing transports.
-With Accounts, the caller can read `GET /tenants/{tenant}/accounts/{account_id}/postings/{transaction_id}`
-after a lost reply. Pending means the terminal transaction fact has not yet committed.
-Retry the original terms and operation ID if recovery is still needed. Route access and
-posting status are subject to the application's tenant and account policy.
+Fitz resolves the route from the request contract and uses the request tenant when the
+contract has one. Supply undetermined route segments through `RemoteRequestOptions.RouteValues`.
+The same options object can carry a credential for the receiver to validate and logical
+`Metadata` for a retry. Use `SendChildAsync` or `SendChildForResultAsync` with the parent
+execution to derive causation and correlation and forward its validated credential. An explicit
+credential overrides it, and the receiver validates either credential before dispatch.
 
-Update clients before removing the old worker exposure. The Accounts hosts have no
-application RPC routes. Indexed organization uses of the old sender and worker selector
-were Portia test fixtures. HTTP smoke request contracts do not require an RPC capability
-to expose a route.
-
-Processor status continues through `IProcessorStatusClient`. The worker verifies exact
-shard ownership and tenant/workload binding before returning status. A missing owner can
-fall back to the authenticated durable reader. A denied request remains denied.
+A confirmed non-dispatch means the handler did not run for that send. A forwarded cancellation
+signal and an unknown outcome both leave the business effect unresolved. Reconcile the effect
+before retrying a request that can commit changes.
 
 ## Events and KV durability
 
@@ -83,25 +84,15 @@ state can be lost after a broker crash. Rebuild derived data from events and mak
 safe to replay.
 See [projectors and reactors](projectors-and-reactors.md#fitz-kv-persistence) for repository wiring.
 
-## Migrate request notices
+## Live notice publication
 
-Portia removed the generic Fitz request-notice sender and worker. Accounts and the packed sample
-consumers use no request-notice contracts. The repository's notice-only transport tests migrate
-to native signals. Request dispatch tests use the retained queue and schedule contracts.
-
-- For an optional signal such as cache invalidation, publish app-owned bytes through
-  `IFitzClientAccessor.Client.Notice.PublishAsync` and subscribe with `SubscribeAsync`.
-  An offline subscriber can miss a signal. The application owns the signal payload and
-  subscriber behavior.
-- For work that each subscriber must handle independently, give each subscriber a queue
-  contract and a concrete route. Publish one request per recipient through `IRequestQueuePublisher`.
-  Keep each recipient's logical request identity across retries and let the queue worker validate
-  the credential and authorize the request at execution. The application owns the durable fan-out
-  intent and reconciliation if it needs crash recovery.
-
-Replace the publisher and subscribers before removing the old request declaration and worker
-configuration. Fitz event-store wakeups still resume the processor from durable progress after
-reconnect or overflow.
+Declare `[RequestTransport("notice")]` on the request contract and publish it through
+`INoticeRequestSender.PublishAsync`. Pass `RequestNoticeOptions`
+for route values, an explicit credential, or an existing logical identity. `PublishChildAsync`
+derives metadata from its parent and uses the parent's validated credential when the caller
+omits a credential. Each receiving worker checks the delivery route against the request declaration and revalidates
+the credential. A notice published
+without a connected subscriber is lost.
 
 ## Queue publication options
 
@@ -159,6 +150,19 @@ The .NET reserved-item contract exposes no durable attempt count. Fitz deliverie
 Use the broker setting to select broker retry policy; Portia adds no duplicate attempt counter.
 See the [broker queue contract](https://github.com/cntryl/fitz/blob/main/docs/clients/spec/queue-rpc.md#retry-limit-and-dead-letters).
 
+## Declare RPC exposure
+
+Call `AddRpcRoute<TRequest>()` from the Fitz worker composition for each request to serve.
+The host requires a local handler, a generated callable descriptor, and a composed actor policy.
+The route, discriminator, and result shape come from the request contract. Each worker checks
+the decoded request's exact type and the concrete delivery route before dispatch. Other callable
+handlers stay available to the local bus. Fitz connection setup also registers the outbound sender.
+
+Replace `AddRpcWorkers()` with the explicit route selections. If you host a
+`FitzRpcRequestServer` directly, pass the exact request types to `RegisterRequestsAsync` or
+register each request through the typed `RegisterAsync` method. Keep the returned
+registration alive while serving the route.
+
 ## Declare queue exposure
 
 Declare `[RequestTransport("queue")]` on the request contract. Use `AddQueueRoute<TRequest>()`
@@ -186,19 +190,15 @@ participant refuses work. See the [broker persistence contract](https://github.c
 
 ## Schedule declared work
 
-Declare both `[RequestTransport("schedule")]` and `[RequestTransport("queue")]` on a scheduled
-request. Define durable cron schedules in shared setup. Worker hosts check both capabilities and
-upsert definitions sequentially during startup. Register the scheduled actor validator and queue
-handoff on the schedule worker.
+Declare `[RequestTransport("schedule")]` on a scheduled request. Define durable cron schedules in
+shared setup. Worker hosts upsert them sequentially during startup.
 
 ```csharp
-services.AddScoped<IScheduledRequestActorValidator, AccountScheduledActorValidator>();
-services.AddScoped<IScheduledRequestQueueHandoff, AccountScheduleQueueHandoff>();
 services.AddPortia()
     .AddRequestSchedule(new ReconcileAccounts(),
         new RequestScheduleOptions(new RequestScheduleSpec("0 */5 * * *"),
             RequestActor.CreateSystem("account-scheduler")))
-    .AddFitz(configuration.GetSection("Fitz"), fitz => fitz.AddQueueRoute<ReconcileAccounts>())
+    .AddFitz(configuration.GetSection("Fitz"))
     .AddWorkers();
 ```
 
@@ -216,8 +216,9 @@ add reservations, acknowledgment and redelivery, with best-effort persistence in
 Applications that require crash-safe work admission need durable intent and recovery independent
 of queue acceptance; see [queue acceptance and crash recovery](fitz.md#queue-acceptance-and-crash-recovery).
 
-Query `GetProcessorStatus` with the exact schedule route to see completed and lost counts,
-the last confirmed queue handoff, and the worker observation ID.
+For direct dispatch, workers skip firings during sustained host pressure or when local admission is full.
+Query `GetProcessorStatus` with the exact schedule route to see completed, skipped, and lost counts,
+the last successful dispatch or confirmed queue handoff, and the worker observation ID.
 An observation covers firings seen by
 that worker process. Counts reset on restart, and a missing observation gives no evidence about
 other workers. Each worker retains exact counts for configured routes and the first 1,024 additional
@@ -228,6 +229,24 @@ Both label startup declarations by their ordinal in registration order and use `
 for other firings. Schedule metric labels omit raw routes and tenant IDs.
 
 ### Hand off single schedule firings to a queue
+
+Set `EnqueueOnFiring` on a schedule using `RequestScheduleDeliveryMode.One`, the default. The
+request must declare both schedule and queue delivery. Register both transports in the request
+catalog and the application's `IScheduledRequestQueueHandoff` on the schedule worker. Fitz and the
+in-memory scheduler check both capabilities before replacing an existing definition. Worker startup
+checks every declared schedule's capability, including queue delivery for handoffs, before saving
+any schedule.
+
+```csharp
+services.AddScoped<IScheduledRequestQueueHandoff, AccountScheduleQueueHandoff>();
+services.AddPortia()
+    .AddRequestSchedule(new ReconcileAccounts(),
+        new RequestScheduleOptions(
+            new RequestScheduleSpec("0 */5 * * *") { EnqueueOnFiring = true },
+            RequestActor.CreateSystem("account-scheduler")))
+    .AddFitz(configuration.GetSection("Fitz"))
+    .AddWorkers();
+```
 
 The scheduled actor validator approves the identity before the handoff runs. The handoff receives
 the request, fired route, route values, approved principal, and logical request metadata. For a
@@ -250,18 +269,6 @@ by the worker's concurrency ceiling. The reader can hold one more firing while w
 slot. A subscription failure leaves that bounded set of deferred tasks running. The hosted
 listener resubscribes with the same capacity. A sustained burst can still exhaust Fitz's live
 delivery buffer before work reaches the queue.
-
-#### Replace direct or broadcast definitions
-
-Inventory persisted schedules with the managed Fitz schedule client. Add the queue handler, actor
-validator, and handoff before replacing a definition. Use the same logical operation identity when
-reconciling a firing already issued by the old definition. An acknowledged request or a durable
-application outcome determines whether the caller must resume it.
-
-Use `EnsureAsync` to replace the definition at the original route. When moving routes, cancel the
-old definition, reconcile issued firings, then enable the replacement. For a prior broadcast use
-case, give each independent recipient its own queue request and durable operation identity.
-The worker reports older direct envelopes as unsupported and records them as lost before dispatch.
 
 #### Acceptable loss and what the worker reports
 

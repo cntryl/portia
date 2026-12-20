@@ -504,7 +504,9 @@ public sealed partial class RegistrationCallInterceptorGenerator : IIncrementalG
 
         if (ownerName is not ("Cntryl.Portia.RequestBusExtensions"
             or "Cntryl.Portia.IRequestBus"
+            or "Cntryl.Portia.IRemoteRequestSender"
             or "Cntryl.Portia.IRequestQueuePublisher"
+            or "Cntryl.Portia.INoticeRequestSender"
             or "Cntryl.Portia.IRequestScheduler"
             or "Cntryl.Portia.RequestSenderContextExtensions"
             or "Cntryl.Portia.PortiaBuilder"))

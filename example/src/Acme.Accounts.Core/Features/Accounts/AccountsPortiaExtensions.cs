@@ -45,7 +45,6 @@ public static class AccountsPortiaExtensions
         builder.AddRequestActorPolicy<ListAccountBalances>(RequestActorPolicy.Authenticated)
             .AddRequestFeature(static feature => feature
                 .AddRequestHandler<ListAccountBalancesHandler>()
-                .AddRequestGuard<ListAccountBalancesGuard>()
                 .AddRequestAuthorizer<AccountBalanceDirectoryAuthorizer>());
 
     /// <summary>Registers the provider-neutral balance projector.</summary>

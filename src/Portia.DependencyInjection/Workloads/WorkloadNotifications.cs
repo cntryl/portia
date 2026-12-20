@@ -2,6 +2,12 @@ using Microsoft.Extensions.Logging;
 
 namespace Cntryl.Portia;
 
+// Providers with a shared reader can wake a dispatcher without a pending task per subscription.
+interface IWorkloadWakeSubscription
+{
+    bool TryWatch(Action wake);
+}
+
 sealed class WorkloadNotifications(
     IDomainEventNotifier notifier,
     WorkloadRegistration registration,

@@ -33,7 +33,7 @@ portia.AddWorkers(); // In the worker entry point.
 ```
 
 `AddFitz()` supplies one event store through `IEventStore`, `IDomainEventReader`,
-and `IDomainEventWriter`, plus processor status, outbound queue, and scheduling clients.
+and `IDomainEventWriter`, plus outbound RPC, queue, notice, and scheduling clients.
 Portia's JSON event serializer is also available without Fitz.
 By default, `AddFitz()` declares listeners for every transport exposed by selected handlers;
 it does not start them in the API host. Multiple distinct queue routes create independent consumers.
@@ -126,7 +126,7 @@ no entries for those handlers in the baseline and 740 in the expanded build, inc
 constructors and `HandleAsync` methods. The size increase depends on the components in the library.
 
 Registering a handler also contributes its request's transport descriptor. For outgoing requests,
-`AddPortia()` contributes transports inferred from typed send, stream, queue, and schedule calls.
+`AddPortia()` contributes transports inferred from typed send, stream, queue, notice, and schedule calls.
 The generator applies shared event registrations once per builder and contributing assembly. This includes
 the assembly's own declared events and external event types referenced by its component code. Use
 `RegisterDynamicRequest<T>()` or `AddEvent<T>()` when runtime selection hides the type from analysis.
@@ -167,7 +167,7 @@ app.Run();
 
 HTTP endpoints remain explicit and support the existing ASP.NET conventions. The API
 can execute a command directly or publish work. Merely sharing the application
-setup starts no queue, projector, or reactor worker. Configure HTTP authentication
+setup starts no queue, RPC, projector, or reactor worker. Configure HTTP authentication
 and authorization using the application's normal ASP.NET setup.
 
 For a create endpoint, opt into `Location` with a URI template and return a
@@ -224,7 +224,7 @@ on every request until it is resolved.
 Compose the API, MCP, and worker normally. Hosts can launch before Fitz or Cassie. HTTP listeners
 bind first so the load balancer can reach the probes while Portia waits. An otherwise-authorized
 request to a Portia API or MCP HTTP endpoint receives `503` before dispatch or session creation.
-Workers wait before ensuring schedules, acquiring leases, or starting workloads.
+Workers wait before registering RPC, ensuring schedules, acquiring leases, or starting workloads.
 MCP stdio waits before accepting protocol input and writes startup diagnostics to stderr.
 
 ```csharp
@@ -405,8 +405,10 @@ release, takeover follows the provider's normal lease expiry. A canceled wait le
 in progress. Calling again joins the same drain.
 
 The API deployment can scale with HTTP demand, while worker replicas compete for
-queue work and run processors. Infrastructure autoscaling configuration remains deployment-owned.
-A scheduled firing uses one authorized queue handoff. Non-transient scheduled identity rejection drops the firing. A thrown validator
+queue work and serve RPC. Infrastructure autoscaling configuration remains deployment-owned.
+Notice subscriptions are fanout on each replica; scheduled delivery follows the
+schedule's one/broadcast policy. Those transports are not interchangeable with a
+competing queue. Non-transient scheduled identity rejection drops the firing. A thrown validator
 failure or transient `RequestError` retries the live firing until validation succeeds or the host
 stops, with delay doubling from one second to a 30-second cap. Retries wait off the route's read loop, so later
 firings are validated and delivered meanwhile, and a retried firing can arrive after firings that fired
@@ -506,8 +508,8 @@ portia.AddWorkers(options => options.MaxConcurrentPasses = 15);
 
 Use one stable name per shared provider across replicas. Keep tenant IDs and secrets out of
 names. The built-in names are `events`, `projections`, and `operations`. For Fitz sends, declare
-`fitz.queue`, `fitz.schedule`, or `fitz.notice` for native optional signals to apply explicit
-full or busy responses to the corresponding dependency. Fitz uses the application
+`fitz.queue`, `fitz.notice`, or `fitz.schedule` to apply explicit full or busy responses to the
+corresponding dependency. Fitz uses the application
 client to read and write `kv://realm/area/portia-admission` for `lease://realm/area/*`. Grant KV
 access to that dedicated resource or set `ShareAdmissionHints = false` on `FleetRunOptions`
 for local control. [Worker admission](workload-execution-design.md#dependency-admission)
@@ -540,13 +542,20 @@ for reactors it is also the stable effect identity, so changing a registration n
 a persistence migration. Projector options also accept `Processing`
 (`ProjectionRunOptions`, including a rebuild ID) and a positive `PollInterval`.
 
+### Workload coordination
+
 `AddWorkers()` runs every declared workload under one hosted service and fails at startup unless
-exactly one `IWorkloadCoordinator` is registered. `UseSingleProcessWorkloads()` registers one that
+exactly one workload coordinator is registered. `UseSingleProcessWorkloads()` registers an
+`IWorkloadCoordinator` that
 owns every workload in this process, which is correct only for a single worker replica; register a
 distributed coordinator such as Fitz's instead of it before scaling workers past one replica.
 
-Fitz implements `IWorkloadCoordinator` and consumes these same declarations. There is
-no second component list or per-component lease route. Component workloads require either
+Fitz implements `IWorkloadPartitionCoordinator` and consumes these same declarations. A custom
+partition coordinator registers under the same interface. For each ownership grant, pass the
+worker a snapshot function for the partition's `WorkloadPartition` and the ownership token.
+Return a new snapshot when its membership changes. Cancel and await the driver before voluntarily
+releasing the partition. Portia schedules bounded passes using the snapshot and shared worker budget.
+Component workloads require either
 `Fitz:ApplicationName` or an explicit `UseFleet(...)` only when the effective coordinator is Fitz;
 request-only listeners and workloads using an application-supplied coordinator do not. The
 application name separates applications sharing a broker. Keep it identical across the

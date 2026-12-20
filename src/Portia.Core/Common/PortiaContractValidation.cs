@@ -4,6 +4,7 @@ namespace Cntryl.Portia;
 
 static class PortiaContractValidation
 {
+    static readonly RequiredAttribute Required = new();
 
     internal static RequestError? Validate(
         PortiaContractMetadataRegistry? contracts,
@@ -73,6 +74,13 @@ static class PortiaContractValidation
                 {
                     if (!IsValid(member, rule, memberValue))
                         errors.Add(memberPath + ": " + rule.FormatErrorMessage(member.Title ?? member.Name));
+                }
+
+                if (member.RequiredWhen.Count != 0 && use != PortiaContractUse.Output && !Required.IsValid(memberValue) &&
+                    member.RequiredWhen.Any(rule =>
+                        string.Equals(rule.GetSelector(value), rule.Value, StringComparison.Ordinal)))
+                {
+                    errors.Add(memberPath + ": " + Required.FormatErrorMessage(member.Title ?? member.Name));
                 }
 
                 if (errors.Count >= 256)

@@ -38,6 +38,38 @@ public sealed class GeneratorShapeTests
         Assert.Contains("RequestTransportId(\"queue\")", generated, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("sender.PublishAsync(new Notice())")]
+    [InlineData("sender.PublishChildAsync(new Notice(), parent)")]
+    public void ShouldRegisterOutboundNoticeRequestGivenPublication(string invocation)
+    {
+        // Arrange
+        var source = $$"""
+                       using Cntryl.Portia;
+                       using Microsoft.Extensions.DependencyInjection;
+                       [RequestRoute("app", "jobs", "requests", "run")]
+                       [Discriminator("test.notice_options")]
+                       [RequestTransport("notice")]
+                       public sealed record Notice : IRequest;
+                       public static class Scenario
+                       {
+                           public static void Run(IServiceCollection services, INoticeRequestSender sender,
+                               IExecutionContext parent)
+                           {
+                               var builder = services.AddPortia();
+                               _ = {{invocation}};
+                           }
+                       }
+                       """;
+
+        // Act
+        var generated = GeneratorCompilation.GeneratedSource(source, new RegistrationCallInterceptorGenerator());
+
+        // Assert
+        Assert.Contains("test.notice_options", generated, StringComparison.Ordinal);
+        Assert.Contains("RequestTransportId(\"notice\")", generated, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void ShouldDiscoverTransportMarkerGivenExternalAnnotatedMarker()
     {

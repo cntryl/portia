@@ -17,7 +17,7 @@ public sealed class FitzNotificationFaultTests
     {
         // Arrange
         var request = new IdentifiedCommand(Uuid.CreateVersion4());
-        var serializer = TestJson.ScheduleSerializer(typeof(IdentifiedCommand));
+        var serializer = TestJson.Serializer(RequestTransportId.Schedule, typeof(IdentifiedCommand));
         var client = new TestScheduleClient();
         var scheduler = new FitzRequestScheduler(client, serializer);
 
@@ -41,26 +41,26 @@ public sealed class FitzNotificationFaultTests
     {
         // Arrange
         var request = new IdentifiedCommand(Uuid.CreateVersion4());
-        var serializer = TestJson.ScheduleSerializer(typeof(IdentifiedCommand));
+        var serializer = TestJson.Serializer(typeof(IdentifiedCommand));
         var envelope = serializer.Serialize(request, null, RequestMetadata.FromRequest(request), null);
         var payload = JsonSerializer.SerializeToUtf8Bytes(
-            new FitzScheduledRequestEnvelope(FitzScheduledRequestEnvelope.QueueVersion, "portia:system", "Portia",
-                envelope.ToArray())
-            {
-                QueueDeliveryMode = FitzScheduledRequestEnvelope.SingleRecipient
-            }, FitzJsonContext.Default.FitzScheduledRequestEnvelope);
-        var handoff = new RecordingScheduledHandoff();
-        await using var provider = RecordingScheduledHandoff.CreateProvider(new AllowScheduledRequestActorValidator(), handoff);
+            new FitzScheduledRequestEnvelope(1, "portia:system", "Portia",
+                envelope.ToArray()), FitzJsonContext.Default.FitzScheduledRequestEnvelope);
         var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(payload, 2), serializer,
-            "schedule://test/identity/command/apply", serializer.Catalog,
-            provider.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System);
+            "schedule://test/identity/command/apply",
+            TestJson.Catalog(RequestTransportId.Schedule, typeof(IdentifiedCommand)),
+            new AllowScheduledRequestActorValidator());
 
         // Act
-        await consumer.RunAsync(TestContext.Current.CancellationToken);
+        var deliveries = new List<RequestNotification>();
+
+        await foreach (var delivery in consumer.ReadAsync(TestContext.Current.CancellationToken))
+            deliveries.Add(delivery);
 
         // Assert
-        Assert.Equal(2, handoff.Deliveries.Count);
-        Assert.All(handoff.Deliveries, delivery => Assert.Equal(RequestMetadata.FromRequest(request), delivery.Metadata));
+
+        Assert.Equal(2, deliveries.Count);
+        Assert.All(deliveries, delivery => Assert.Equal(RequestMetadata.FromRequest(request), delivery.Metadata));
     }
 
     /// <summary>Transient validator results and exceptions retry the same firing in fresh scopes.</summary>
@@ -70,31 +70,30 @@ public sealed class FitzNotificationFaultTests
     public async Task ShouldRetryWithInjectedClockAndFreshScopesGivenTransientScheduledValidation(bool throws)
     {
         // Arrange
-        var serializer = TestJson.ScheduleSerializer(typeof(UniversalAction));
+        var serializer = TestJson.Serializer(typeof(UniversalAction));
         var payload = ScheduledPayload(serializer);
         var tracker = new ValidatorTracker { ThrowFirst = throws, FailFirstTransiently = !throws };
         var services = new ServiceCollection();
         _ = services.AddSingleton(tracker);
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
-        var handoff = new RecordingScheduledHandoff();
-        _ = services.AddSingleton<IScheduledRequestQueueHandoff>(handoff);
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         var clock = new ManualTestClock();
         var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(payload), serializer,
             "schedule://test/shared/action/run",
-            TestJson.ScheduleSerializer(typeof(UniversalAction)).Catalog,
+            TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), clock);
+        await using var enumerator = consumer.ReadAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
 
         // Act
-        var move = consumer.RunAsync(TestContext.Current.CancellationToken);
+        var move = enumerator.MoveNextAsync().AsTask();
 
         // Assert
         Assert.Equal(TimeSpan.FromSeconds(1), await clock.WaitForDelayAsync(TestContext.Current.CancellationToken));
         Assert.Equal(1, tracker.Disposed);
         clock.Advance(TimeSpan.FromSeconds(1));
 
-        await move;
-        _ = Assert.IsType<UniversalAction>(Assert.Single(handoff.Deliveries).Request);
+        Assert.True(await move);
+        _ = Assert.IsType<UniversalAction>(enumerator.Current.Request);
         Assert.Equal(2, tracker.Instances.Count);
         Assert.Equal(2, tracker.Instances.Distinct().Count());
         Assert.Equal(2, tracker.Disposed);
@@ -105,25 +104,24 @@ public sealed class FitzNotificationFaultTests
     public async Task ShouldCancelRetryGivenScheduledValidatorFailingTransiently()
     {
         // Arrange
-        var serializer = TestJson.ScheduleSerializer(typeof(UniversalAction));
+        var serializer = TestJson.Serializer(typeof(UniversalAction));
         var tracker = new ValidatorTracker { AlwaysTransient = true };
         var services = new ServiceCollection();
         _ = services.AddSingleton(tracker);
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
-        var handoff = new RecordingScheduledHandoff();
-        _ = services.AddSingleton<IScheduledRequestQueueHandoff>(handoff);
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         var clock = new ManualTestClock();
         var status = new ScheduleRuntimeStatusRegistry();
         const string route = "schedule://test/shared/action/run";
         var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(ScheduledPayload(serializer)),
             serializer, route,
-            TestJson.ScheduleSerializer(typeof(UniversalAction)).Catalog,
+            TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), clock, scheduleStatus: status);
         using var cancellation = new CancellationTokenSource();
+        await using var enumerator = consumer.ReadAsync(cancellation.Token).GetAsyncEnumerator(TestContext.Current.CancellationToken);
 
         // Act
-        var move = consumer.RunAsync(cancellation.Token);
+        var move = enumerator.MoveNextAsync().AsTask();
         var delay = await clock.WaitForDelayAsync(TestContext.Current.CancellationToken);
         await cancellation.CancelAsync();
         var failure = await Record.ExceptionAsync(() => move);
@@ -140,22 +138,21 @@ public sealed class FitzNotificationFaultTests
     public async Task ShouldKeepRetryingUntilValidatorRecoversGivenTransientScheduledValidation()
     {
         // Arrange
-        var serializer = TestJson.ScheduleSerializer(typeof(UniversalAction));
+        var serializer = TestJson.Serializer(typeof(UniversalAction));
         var tracker = new ValidatorTracker { TransientAttempts = 3 };
         var services = new ServiceCollection();
         _ = services.AddSingleton(tracker);
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
-        var handoff = new RecordingScheduledHandoff();
-        _ = services.AddSingleton<IScheduledRequestQueueHandoff>(handoff);
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         var clock = new ManualTestClock();
         var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(ScheduledPayload(serializer)),
             serializer, "schedule://test/shared/action/run",
-            TestJson.ScheduleSerializer(typeof(UniversalAction)).Catalog,
+            TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), clock);
+        await using var enumerator = consumer.ReadAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
 
         // Act
-        var move = consumer.RunAsync(TestContext.Current.CancellationToken);
+        var move = enumerator.MoveNextAsync().AsTask();
 
         // Assert
         Assert.Equal(TimeSpan.FromSeconds(1), await clock.WaitForDelayAsync(TestContext.Current.CancellationToken));
@@ -166,7 +163,7 @@ public sealed class FitzNotificationFaultTests
         Assert.False(move.IsCompleted);
         clock.Advance(TimeSpan.FromSeconds(4));
 
-        await move;
+        Assert.True(await move);
         Assert.Equal(4, tracker.Attempts);
         Assert.Equal(4, tracker.Disposed);
     }
@@ -176,23 +173,22 @@ public sealed class FitzNotificationFaultTests
     public async Task ShouldCapBackoffAndCancelGivenScheduledValidationAlwaysTransient()
     {
         // Arrange
-        var serializer = TestJson.ScheduleSerializer(typeof(UniversalAction));
+        var serializer = TestJson.Serializer(typeof(UniversalAction));
         var tracker = new ValidatorTracker { AlwaysTransient = true };
         var services = new ServiceCollection();
         _ = services.AddSingleton(tracker);
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
-        var handoff = new RecordingScheduledHandoff();
-        _ = services.AddSingleton<IScheduledRequestQueueHandoff>(handoff);
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         var clock = new ManualTestClock();
         var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(ScheduledPayload(serializer)),
             serializer, "schedule://test/shared/action/run",
-            TestJson.ScheduleSerializer(typeof(UniversalAction)).Catalog,
+            TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), clock);
         using var cancellation = new CancellationTokenSource();
+        await using var enumerator = consumer.ReadAsync(cancellation.Token).GetAsyncEnumerator(TestContext.Current.CancellationToken);
 
         // Act
-        var move = consumer.RunAsync(cancellation.Token);
+        var move = enumerator.MoveNextAsync().AsTask();
 
         // Assert
         foreach (var seconds in new[] { 1, 2, 4, 8, 16 })
@@ -216,33 +212,31 @@ public sealed class FitzNotificationFaultTests
     public async Task ShouldDeliverLaterFiringGivenEarlierFiringWaitingToRetryValidation()
     {
         // Arrange
-        var serializer = TestJson.ScheduleSerializer(typeof(UniversalAction));
+        var serializer = TestJson.Serializer(typeof(UniversalAction));
         var tracker = new ValidatorTracker { FailFirstTransiently = true };
         var services = new ServiceCollection();
         _ = services.AddSingleton(tracker);
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
-        var handoff = new RecordingScheduledHandoff();
-        _ = services.AddSingleton<IScheduledRequestQueueHandoff>(handoff);
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         var clock = new ManualTestClock();
         var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(ScheduledPayload(serializer), 2),
             serializer, "schedule://test/shared/action/run",
-            TestJson.ScheduleSerializer(typeof(UniversalAction)).Catalog,
+            TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), clock);
 
         // Act
-        var run = consumer.RunAsync(TestContext.Current.CancellationToken);
-        await handoff.FirstDelivery.WaitAsync(TestContext.Current.CancellationToken);
+        await using var enumerator = consumer.ReadAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Single(handoff.Deliveries);
+        Assert.True(await enumerator.MoveNextAsync());
         Assert.Equal(2, tracker.Attempts);
         Assert.Equal(TimeSpan.FromSeconds(1), await clock.WaitForDelayAsync(TestContext.Current.CancellationToken));
 
+        var move = enumerator.MoveNextAsync().AsTask();
         clock.Advance(TimeSpan.FromSeconds(1));
-        await run;
+        Assert.True(await move);
         Assert.Equal(3, tracker.Attempts);
-        Assert.Equal(2, handoff.Deliveries.Count);
+        Assert.False(await enumerator.MoveNextAsync());
     }
 
     /// <summary>A malformed nested request is dropped before actor validation can enter its retry loop.</summary>
@@ -250,12 +244,9 @@ public sealed class FitzNotificationFaultTests
     public async Task ShouldNotValidateActorGivenMalformedScheduledRequestEnvelope()
     {
         // Arrange
-        var serializer = TestJson.ScheduleSerializer(typeof(UniversalAction));
+        var serializer = TestJson.Serializer(typeof(UniversalAction));
         var payload = JsonSerializer.SerializeToUtf8Bytes(
-            new FitzScheduledRequestEnvelope(FitzScheduledRequestEnvelope.QueueVersion, "scheduler", "portia", [123])
-            {
-                QueueDeliveryMode = FitzScheduledRequestEnvelope.SingleRecipient
-            },
+            new FitzScheduledRequestEnvelope(1, "scheduler", "portia", [123]),
             FitzJsonContext.Default.FitzScheduledRequestEnvelope);
         var tracker = new ValidatorTracker { AlwaysTransient = true };
         var outcomes = new List<string>();
@@ -280,19 +271,17 @@ public sealed class FitzNotificationFaultTests
         var services = new ServiceCollection();
         _ = services.AddSingleton(tracker);
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
-        var handoff = new RecordingScheduledHandoff();
-        _ = services.AddSingleton<IScheduledRequestQueueHandoff>(handoff);
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(payload), serializer,
             "schedule://test/shared/action/run",
-            TestJson.ScheduleSerializer(typeof(UniversalAction)).Catalog,
+            TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), new ManualTestClock());
 
         // Act
-        await consumer.RunAsync(TestContext.Current.CancellationToken);
+        await using var enumerator = consumer.ReadAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Empty(handoff.Deliveries);
+        Assert.False(await enumerator.MoveNextAsync());
         Assert.Equal(0, tracker.Attempts);
         Assert.Equal(["lost"], outcomes);
     }
@@ -302,24 +291,22 @@ public sealed class FitzNotificationFaultTests
     public async Task ShouldDropNotificationGivenNonTransientValidatorRejection()
     {
         // Arrange
-        var serializer = TestJson.ScheduleSerializer(typeof(UniversalAction));
+        var serializer = TestJson.Serializer(typeof(UniversalAction));
         var tracker = new ValidatorTracker { AlwaysRejected = true };
         var services = new ServiceCollection();
         _ = services.AddSingleton(tracker);
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
-        var handoff = new RecordingScheduledHandoff();
-        _ = services.AddSingleton<IScheduledRequestQueueHandoff>(handoff);
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(ScheduledPayload(serializer)),
             serializer, "schedule://test/shared/action/run",
-            TestJson.ScheduleSerializer(typeof(UniversalAction)).Catalog,
+            TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), new ManualTestClock());
 
         // Act
-        await consumer.RunAsync(TestContext.Current.CancellationToken);
+        await using var enumerator = consumer.ReadAsync(TestContext.Current.CancellationToken).GetAsyncEnumerator(TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Empty(handoff.Deliveries);
+        Assert.False(await enumerator.MoveNextAsync());
         Assert.Equal(1, tracker.Disposed);
     }
 
@@ -328,31 +315,29 @@ public sealed class FitzNotificationFaultTests
     public async Task ShouldResolveAndDisposeDistinctScopedValidatorsGivenScheduledNotifications()
     {
         // Arrange
-        var serializer = TestJson.ScheduleSerializer(typeof(UniversalAction));
+        var serializer = TestJson.Serializer(typeof(UniversalAction));
         var request = serializer.Serialize(new UniversalAction(1), null, RequestMetadata.Create(), null);
         var payload = JsonSerializer.SerializeToUtf8Bytes(
-            new FitzScheduledRequestEnvelope(FitzScheduledRequestEnvelope.QueueVersion, "scheduler", "portia", request.ToArray())
-            {
-                QueueDeliveryMode = FitzScheduledRequestEnvelope.SingleRecipient
-            },
+            new FitzScheduledRequestEnvelope(1, "scheduler", "portia", request.ToArray()),
             FitzJsonContext.Default.FitzScheduledRequestEnvelope);
         var tracker = new ValidatorTracker();
         var services = new ServiceCollection();
         _ = services.AddSingleton(tracker);
         _ = services.AddScoped<IScheduledRequestActorValidator, ScopedValidator>();
-        var handoff = new RecordingScheduledHandoff();
-        _ = services.AddSingleton<IScheduledRequestQueueHandoff>(handoff);
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(payload, 2), serializer,
             "schedule://test/shared/action/run",
-            TestJson.ScheduleSerializer(typeof(UniversalAction)).Catalog,
+            TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
             provider.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System);
 
+        var delivered = 0;
+
         // Act
-        await consumer.RunAsync(TestContext.Current.CancellationToken);
+        await foreach (var _ in consumer.ReadAsync(TestContext.Current.CancellationToken))
+            delivered++;
 
         // Assert
-        Assert.Equal(2, handoff.Deliveries.Count);
+        Assert.Equal(2, delivered);
         Assert.Equal(2, tracker.Instances.Count);
         Assert.Equal(2, tracker.Instances.Distinct().Count());
         Assert.Equal(2, tracker.Disposed);
@@ -363,7 +348,7 @@ public sealed class FitzNotificationFaultTests
     public async Task ShouldReportValidationFaultGivenUnwrappedScheduleRequest()
     {
         // Arrange
-        var serializer = TestJson.ScheduleSerializer(typeof(UniversalAction));
+        var serializer = TestJson.Serializer(typeof(UniversalAction));
         var payload = serializer.Serialize(new UniversalAction(1), "unwrapped-token", RequestMetadata.Create(), null);
 
         // Act
@@ -378,15 +363,12 @@ public sealed class FitzNotificationFaultTests
     public async Task ShouldReportValidationFaultGivenIncompleteSystemIdentity()
     {
         // Arrange
-        var serializer = TestJson.ScheduleSerializer(typeof(UniversalAction));
+        var serializer = TestJson.Serializer(typeof(UniversalAction));
         var request = serializer.Serialize(new UniversalAction(1), null, RequestMetadata.Create(), null);
 
         // Act
         var payload = JsonSerializer.SerializeToUtf8Bytes(
-            new FitzScheduledRequestEnvelope(FitzScheduledRequestEnvelope.QueueVersion, "   ", "Portia", request.ToArray())
-            {
-                QueueDeliveryMode = FitzScheduledRequestEnvelope.SingleRecipient
-            },
+            new FitzScheduledRequestEnvelope(1, "   ", "Portia", request.ToArray()),
             FitzJsonContext.Default.FitzScheduledRequestEnvelope);
 
         // Assert
@@ -415,13 +397,13 @@ public sealed class FitzNotificationFaultTests
                 lost.Add(((string)values[0].Value!, (string)values[1].Value!, (string)values[2].Value!));
         });
         listener.Start();
-        var handoff = new RecordingScheduledHandoff();
-        await using var provider = RecordingScheduledHandoff.CreateProvider(new AllowScheduledRequestActorValidator(), handoff);
         var consumer = new FitzScheduledRequestConsumer(new TestScheduleClient(payload), serializer,
-            "schedule://test/shared/action/run", TestJson.ScheduleSerializer(typeof(UniversalAction)).Catalog,
-            provider.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System);
-        await consumer.RunAsync(TestContext.Current.CancellationToken);
-        Assert.Empty(handoff.Deliveries);
+            "schedule://test/shared/action/run",
+            TestJson.Catalog(RequestTransportId.Schedule, typeof(UniversalAction)),
+            new AllowScheduledRequestActorValidator());
+
+        await foreach (var _ in consumer.ReadAsync())
+            Assert.Fail("A schedule entry that cannot be translated must not be dispatched.");
 
         listener.RecordObservableInstruments();
         lock (lost)
@@ -432,10 +414,7 @@ public sealed class FitzNotificationFaultTests
     {
         var request = serializer.Serialize(new UniversalAction(1), null, RequestMetadata.Create(), null);
         return JsonSerializer.SerializeToUtf8Bytes(
-            new FitzScheduledRequestEnvelope(FitzScheduledRequestEnvelope.QueueVersion, "scheduler", "portia", request.ToArray())
-            {
-                QueueDeliveryMode = FitzScheduledRequestEnvelope.SingleRecipient
-            },
+            new FitzScheduledRequestEnvelope(1, "scheduler", "portia", request.ToArray()),
             FitzJsonContext.Default.FitzScheduledRequestEnvelope);
     }
 

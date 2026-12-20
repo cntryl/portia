@@ -52,8 +52,13 @@ public sealed class FitzRequestScheduler(
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(options);
         var spec = options.Spec;
-        var registration = _catalog.Get(request.GetType());
-        RequestScheduleSpec.RequireHandoffTransports(request, registration);
+        spec.ValidateQueueHandoff();
+        var registration = spec.EnqueueOnFiring
+            ? _catalog.Get(request.GetType())
+            : _catalog.Require(request.GetType(), RequestTransportId.Schedule);
+
+        if (spec.EnqueueOnFiring)
+            RequestScheduleSpec.RequireHandoffTransports(request, registration);
 
         if (!options.TryGetSystemIdentity(out var identity))
             throw new ArgumentException("Scheduled requests require one explicit system actor with an issued subject.", nameof(options));
@@ -70,14 +75,14 @@ public sealed class FitzRequestScheduler(
             ct.ThrowIfCancellationRequested();
             var traceContext = stable ? null : PortiaTelemetry.CaptureTraceContext();
             var requestEnvelope = _serializer.Serialize(request, null, metadata, traceContext);
-            var scheduled = new FitzScheduledRequestEnvelope(FitzScheduledRequestEnvelope.QueueVersion,
-                identity.Subject, identity.Issuer, requestEnvelope.ToArray())
+            var version = spec.EnqueueOnFiring ? FitzScheduledRequestEnvelope.QueueVersion : FitzScheduledRequestEnvelope.DirectVersion;
+            var scheduled = new FitzScheduledRequestEnvelope(version, identity.Subject, identity.Issuer, requestEnvelope.ToArray())
             {
-                QueueDeliveryMode = FitzScheduledRequestEnvelope.SingleRecipient
+                QueueDeliveryMode = spec.EnqueueOnFiring ? spec.DeliveryMode : null
             };
             var body = JsonSerializer.SerializeToUtf8Bytes(scheduled, FitzJsonContext.Default.FitzScheduledRequestEnvelope);
             var scheduleId = await _schedule
-                .CreateAsync(route, spec.Cron, ScheduleDeliveryMode.Once, body.ToArray(), ct)
+                .CreateAsync(route, spec.Cron, ToFitzDeliveryMode(spec.DeliveryMode), body.ToArray(), ct)
                 .ConfigureAwait(false);
             var acceptedRoute = scheduleId ??
                            throw new InvalidOperationException("Scheduling the request did not return an identity.");
@@ -101,4 +106,11 @@ public sealed class FitzRequestScheduler(
             PortiaTelemetry.TransportFinished(started, "schedule", "schedule", outcome);
         }
     }
+
+    static ScheduleDeliveryMode ToFitzDeliveryMode(RequestScheduleDeliveryMode mode) => mode switch
+    {
+        RequestScheduleDeliveryMode.One => ScheduleDeliveryMode.Once,
+        RequestScheduleDeliveryMode.Broadcast => ScheduleDeliveryMode.Broadcast,
+        _ => throw new ArgumentOutOfRangeException(nameof(mode))
+    };
 }

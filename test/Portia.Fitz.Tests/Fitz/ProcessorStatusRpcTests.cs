@@ -138,6 +138,26 @@ public sealed class ProcessorStatusRpcTests
         Assert.DoesNotContain(workload.Name, route, StringComparison.Ordinal);
     }
 
+    /// <summary>The built-in status contract is available only through its workload owner.</summary>
+    [Fact]
+    public async Task ShouldRejectGeneralStatusRegistrationGivenNoWorkloadOwnership()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        ProcessorStatusRegistration.Add(services.AddPortia());
+        await using var provider = services.BuildServiceProvider();
+        var server = new FitzRpcRequestServer(new InMemoryRpcClient(),
+            provider.GetRequiredService<IServiceScopeFactory>());
+
+        // Act
+        var failure = await Record.ExceptionAsync(async () =>
+            await server.RegisterRequestsAsync([typeof(GetProcessorStatus)], TestContext.Current.CancellationToken));
+
+        // Assert
+        var error = Assert.IsType<InvalidOperationException>(failure);
+        Assert.Contains(nameof(GetProcessorStatus), error.Message, StringComparison.Ordinal);
+    }
+
     /// <summary>An owned endpoint rejects an invalid identity or a request intended for a different shard.</summary>
     [Theory]
     [InlineData(" ", "tenant-a")]
@@ -210,7 +230,7 @@ public sealed class ProcessorStatusRpcTests
         var server = new FitzRpcRequestServer(rpc, readerProvider.GetRequiredService<IServiceScopeFactory>(), catalog);
         await using var reader = await server.RegisterAsync<GetProcessorStatus, ProcessorStatus>(readerRoute, null, ct);
         var sender = new FitzRemoteRequestSender(rpc, serializer, serializer, catalog);
-        var client = new FitzProcessorStatusClient(sender.SendForResultAsync<GetProcessorStatus, ProcessorStatus>, () => application, clock);
+        var client = new FitzProcessorStatusClient(sender, () => application, clock);
         var initial = await client.GetAsync(identity.Name, identity.Tenant, actorScope, ct);
 
         if (cancelOwnership)
@@ -266,7 +286,7 @@ public sealed class ProcessorStatusRpcTests
             provider.GetRequiredService<IServiceScopeFactory>(), catalog, () => "application");
         await using var owned = await registrar.RegisterAsync(identity, ct);
         var sender = new FitzRemoteRequestSender(rpc, serializer, serializer, catalog);
-        var client = new FitzProcessorStatusClient(sender.SendForResultAsync<GetProcessorStatus, ProcessorStatus>, () => "application");
+        var client = new FitzProcessorStatusClient(sender, () => "application");
 
         // Act
         var result = await client.GetAsync(identity.Name, actorToken: "actor", ct: ct);
@@ -294,6 +314,7 @@ public sealed class ProcessorStatusRpcTests
         _ = application.AddGeneratedRequest(new RequestTransportRegistration(typeof(GetProcessorStatus),
             [RequestTransportId.Callable], new RequestRouteAttribute("*", "*", "*", "status"),
             new DiscriminatorAttribute("portia.processor_status", 1),
+            static (registrar, ct) => registrar.RegisterAsync<GetProcessorStatus, ProcessorStatus>(ct),
             typeof(ProcessorStatus)));
         _ = application.AddJsonContext(static options => new ProcessorStatusJsonContext(options));
         _ = services.AddSingleton(static provider => new JsonRequestSerializer(
@@ -312,7 +333,7 @@ public sealed class ProcessorStatusRpcTests
             provider.GetRequiredService<IServiceScopeFactory>(),
             catalog, () => "application", timeProvider: clock);
         var sender = new FitzRemoteRequestSender(rpc, serializer, serializer, catalog);
-        var client = new FitzProcessorStatusClient(sender.SendForResultAsync<GetProcessorStatus, ProcessorStatus>, () => "application");
+        var client = new FitzProcessorStatusClient(sender, () => "application");
 
         // Act
         var first = await registrar.RegisterAsync(identity, TestContext.Current.CancellationToken);
@@ -344,7 +365,7 @@ public sealed class ProcessorStatusRpcTests
         await using var registrar = new FitzProcessorStatusRpcRegistrar(rpc,
             provider.GetRequiredService<IServiceScopeFactory>(), catalog, () => "application");
         var sender = new FitzRemoteRequestSender(rpc, serializer, serializer, catalog);
-        var client = new FitzProcessorStatusClient(sender.SendForResultAsync<GetProcessorStatus, ProcessorStatus>, () => "application");
+        var client = new FitzProcessorStatusClient(sender, () => "application");
 
         // Act
         var endpoint = await registrar.RegisterAsync(identity, TestContext.Current.CancellationToken);
@@ -378,7 +399,7 @@ public sealed class ProcessorStatusRpcTests
         await using var registrar = new FitzProcessorStatusRpcRegistrar(rpc,
             provider.GetRequiredService<IServiceScopeFactory>(), catalog, () => "application");
         var sender = new FitzRemoteRequestSender(rpc, serializer, serializer, catalog);
-        var client = new FitzProcessorStatusClient(sender.SendForResultAsync<GetProcessorStatus, ProcessorStatus>, () => "application");
+        var client = new FitzProcessorStatusClient(sender, () => "application");
         await using var released = await registrar.RegisterAsync(balances, ct);
         await using var ledger = await registrar.RegisterAsync(new WorkloadIdentity("ledger", tenant), ct);
         await released.DisposeAsync();
@@ -467,6 +488,7 @@ public sealed class ProcessorStatusRpcTests
         _ = application.AddGeneratedRequest(new RequestTransportRegistration(typeof(GetProcessorStatus),
             [RequestTransportId.Callable], new RequestRouteAttribute("*", "*", "*", "status"),
             new DiscriminatorAttribute("portia.processor_status", 1),
+            static (registrar, ct) => registrar.RegisterAsync<GetProcessorStatus, ProcessorStatus>(ct),
             typeof(ProcessorStatus)));
         _ = application.AddJsonContext(static options => new ProcessorStatusJsonContext(options));
         _ = services.AddSingleton(static provider => new JsonRequestSerializer(

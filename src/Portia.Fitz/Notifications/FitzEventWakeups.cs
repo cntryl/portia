@@ -157,6 +157,7 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
         Task _run = Task.CompletedTask;
         FitzWakeupSubscription<StreamCommitEvent>? _wakeups;
         int _logicalSubscribers;
+        int _passiveSubscribers;
 
         public SharedWakeupSubscription(FitzEventWakeups owner, string pattern)
         {
@@ -370,13 +371,18 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
             }
             finally
             {
+                TaskCompletionSource? next = null;
+
                 lock (_gate)
                 {
                     if (ReferenceEquals(_pump, reservation))
-                        _pump = null;
+                        _pump = next = _passiveSubscribers > 0 && !_closed && _failure is null ? NewSignal() : null;
                 }
 
                 _ = reservation.TrySetResult();
+
+                if (next is not null)
+                    _ = Task.Run(() => PumpAsync(next));
             }
         }
 
@@ -386,6 +392,7 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
         void Broadcast(List<string>? routes)
         {
             var woken = new List<TaskCompletionSource>();
+            var callbacks = new List<Action>();
 
             lock (_gate)
             {
@@ -404,11 +411,17 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
 
                     woken.Add(signal.Changed);
                     signal.Changed = NewSignal();
+
+                    if (signal.Callbacks is { } registered)
+                        callbacks.AddRange(registered);
                 }
             }
 
             foreach (var changed in woken)
                 _ = changed.TrySetResult();
+
+            foreach (var callback in callbacks)
+                callback();
         }
 
         static bool Matches(string route, EventStreamPattern pattern)
@@ -431,6 +444,7 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
         void Fail(Exception exception)
         {
             TaskCompletionSource[] waiting;
+            Action[] callbacks;
 
             lock (_gate)
             {
@@ -439,12 +453,54 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
 
                 _failure = exception;
                 waiting = [.. _signals.Values.Select(signal => signal.Changed)];
+                callbacks = [.. _signals.Values.SelectMany(signal => signal.Callbacks ?? [])];
             }
 
             _ = _started.TrySetException(exception);
 
             foreach (var changed in waiting)
                 _ = changed.TrySetResult();
+
+            foreach (var callback in callbacks)
+                callback();
+        }
+
+        bool TryWatch(Signal signal, Action wake, ref long version)
+        {
+            TaskCompletionSource? start = null;
+            bool alreadyChanged;
+
+            lock (_gate)
+            {
+                if (_closed || signal.Closed || _failure is not null)
+                    return false;
+
+                if ((signal.Callbacks ??= []).Add(wake))
+                    _passiveSubscribers++;
+
+                alreadyChanged = version < signal.Version;
+                version = signal.Version;
+
+                if (_pump is null)
+                    _pump = start = NewSignal();
+            }
+
+            if (start is not null)
+                _ = PumpAsync(start);
+
+            if (alreadyChanged)
+                wake();
+
+            return true;
+        }
+
+        void StopWatching(Signal signal, Action wake)
+        {
+            lock (_gate)
+            {
+                if (signal.Callbacks?.Remove(wake) == true)
+                    _passiveSubscribers--;
+            }
         }
 
         public void Wait(Signal signal, ref long version, out Task changed, out Exception? failure, out bool closed)
@@ -511,15 +567,17 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
             internal bool Closed { get; set; }
             internal TaskCompletionSource Changed { get; set; } = NewSignal();
             internal Task? Waiting { get; set; }
+            internal HashSet<Action>? Callbacks { get; set; }
         }
 
-        public sealed class Subscription : IDomainEventSubscription
+        public sealed class Subscription : IDomainEventSubscription, IWorkloadWakeSubscription
         {
             readonly SharedWakeupSubscription _owner;
             readonly Signal _signal;
             readonly SemaphoreSlim _wait = new(1, 1);
             long _observedVersion;
             int _disposed;
+            Action? _wake;
 
             public Subscription(SharedWakeupSubscription owner, Signal signal, long observedVersion)
             {
@@ -529,6 +587,18 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
             }
 
             public Task StartedAsync(CancellationToken ct) => _owner.StartedAsync(ct);
+
+            public bool TryWatch(Action wake)
+            {
+                if (Volatile.Read(ref _disposed) != 0)
+                    return false;
+
+                if (_wake is not null && _wake != wake)
+                    _owner.StopWatching(_signal, _wake);
+
+                _wake = wake;
+                return _owner.TryWatch(_signal, wake, ref _observedVersion);
+            }
 
             public async ValueTask WaitAsync(CancellationToken ct = default)
             {
@@ -565,6 +635,9 @@ sealed class FitzEventWakeups(IStreamClient streams, TimeProvider clock)
             {
                 if (Interlocked.Exchange(ref _disposed, 1) != 0)
                     return ValueTask.CompletedTask;
+
+                if (_wake is not null)
+                    _owner.StopWatching(_signal, _wake);
 
                 return new ValueTask(_owner._owner.Release(_owner, _signal));
             }

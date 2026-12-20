@@ -28,6 +28,8 @@ sealed partial class WorkloadPassTransition(
     OperationalSession? _session;
     (OperationalTarget Target, OperationalSession Session)? _pendingJournal;
 
+    internal void EndOwnership() => _pendingJournal?.Session.EndOwnershipWait();
+
     internal async ValueTask<Decision> StepAsync(bool woken, CancellationToken ct)
     {
         if (ct.IsCancellationRequested)
@@ -41,11 +43,18 @@ sealed partial class WorkloadPassTransition(
             try
             {
                 var processing = registration.Processing;
-                await acquisition.Session.AcquireAsync(acquisition.Target, registration.Descriptor.Kind,
+                var wait = await acquisition.Session.TryAcquireAsync(acquisition.Target, registration.Descriptor.Kind,
                     new OperationalProcessingSettings(processing.MaxBatchSize, processing.MaxEventsPerPass,
                         registration.FailureAttemptLimit, registration.PollInterval.Ticks,
                         registration.MaximumFailureDelay.Ticks),
                     null, ct, acquireAttempt).ConfigureAwait(false);
+
+                if (wait is not null)
+                {
+                    var remaining = wait.NextRetryAt - clock.GetUtcNow();
+                    return new Decision(Action.Delay, remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero, woken);
+                }
+
                 _session = acquisition.Session;
                 _pendingJournal = null;
                 return new Decision(Action.Continue, Woken: woken);

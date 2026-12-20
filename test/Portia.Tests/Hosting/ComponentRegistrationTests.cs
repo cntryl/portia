@@ -208,15 +208,19 @@ public sealed class ComponentRegistrationTests
         var registrations = provider.GetServices<RequestTransportRegistration>().ToList();
 
         // Assert
+        var createUser = Assert.Single(registrations, r => r.RequestType == typeof(CreateUser));
+        Assert.True(createUser.Transports.SetEquals([RequestTransportId.Callable]));
+        Assert.Equal("*", createUser.Route.Realm);
+        Assert.Equal("identity", createUser.Route.Area);
+        Assert.Equal("users", createUser.Route.Resource);
+        Assert.Equal("create", createUser.Route.Operation);
+
         var sendWelcomeEmail = Assert.Single(registrations, r => r.RequestType == typeof(SendWelcomeEmail));
         Assert.True(sendWelcomeEmail.Transports.SetEquals(
         [
-            RequestTransportId.Callable, RequestTransportId.Queue,
+            RequestTransportId.Callable, RequestTransportId.Queue, RequestTransportId.Notice,
             RequestTransportId.Schedule
         ]));
-        Assert.Equal("*", sendWelcomeEmail.Route.Realm);
-        Assert.Equal("identity", sendWelcomeEmail.Route.Area);
-        Assert.Equal("users", sendWelcomeEmail.Route.Resource);
         Assert.Equal("welcome", sendWelcomeEmail.Route.Operation);
 
         var custom = Assert.Single(registrations, r => r.RequestType == typeof(CustomTransportRequest));
