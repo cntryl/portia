@@ -465,18 +465,11 @@ Cntryl.Portia.RequestRouteValues.Realm.init -> void
 Cntryl.Portia.RequestRouteValues.RequestRouteValues(string? Realm = null, string? Area = null, string? Resource = null, string? Operation = null) -> void
 Cntryl.Portia.RequestRouteValues.Resource.get -> string?
 Cntryl.Portia.RequestRouteValues.Resource.init -> void
-Cntryl.Portia.RequestScheduleDeliveryMode
-Cntryl.Portia.RequestScheduleDeliveryMode.Broadcast = 1 -> Cntryl.Portia.RequestScheduleDeliveryMode
-Cntryl.Portia.RequestScheduleDeliveryMode.One = 0 -> Cntryl.Portia.RequestScheduleDeliveryMode
 Cntryl.Portia.RequestScheduleSpec
 Cntryl.Portia.RequestScheduleSpec.<Clone>$() -> Cntryl.Portia.RequestScheduleSpec!
 Cntryl.Portia.RequestScheduleSpec.Cron.get -> string!
 Cntryl.Portia.RequestScheduleSpec.Cron.init -> void
-Cntryl.Portia.RequestScheduleSpec.Deconstruct(out string! Cron, out Cntryl.Portia.RequestScheduleDeliveryMode DeliveryMode) -> void
-Cntryl.Portia.RequestScheduleSpec.DeliveryMode.get -> Cntryl.Portia.RequestScheduleDeliveryMode
-Cntryl.Portia.RequestScheduleSpec.DeliveryMode.init -> void
 Cntryl.Portia.RequestScheduleSpec.Equals(Cntryl.Portia.RequestScheduleSpec? other) -> bool
-Cntryl.Portia.RequestScheduleSpec.RequestScheduleSpec(string! Cron, Cntryl.Portia.RequestScheduleDeliveryMode DeliveryMode = Cntryl.Portia.RequestScheduleDeliveryMode.One) -> void
 Cntryl.Portia.RequestSenderContextExtensions
 Cntryl.Portia.RequestTraceContext
 Cntryl.Portia.RequestTraceContext.<Clone>$() -> Cntryl.Portia.RequestTraceContext!
@@ -1305,8 +1298,6 @@ static Cntryl.Portia.BootstrapPrerequisiteResult.Failed(string? reason = null) -
 Cntryl.Portia.RequestDeliveryOutcome.Skipped = 6 -> Cntryl.Portia.RequestDeliveryOutcome
 Cntryl.Portia.IScheduledRequestQueueHandoff
 Cntryl.Portia.IScheduledRequestQueueHandoff.EnqueueAsync(Cntryl.Portia.ScheduledRequestQueueDelivery! delivery, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-Cntryl.Portia.RequestScheduleSpec.EnqueueOnFiring.get -> bool
-Cntryl.Portia.RequestScheduleSpec.EnqueueOnFiring.init -> void
 Cntryl.Portia.ScheduledRequestQueueDelivery
 Cntryl.Portia.ScheduledRequestQueueDelivery.<Clone>$() -> Cntryl.Portia.ScheduledRequestQueueDelivery!
 Cntryl.Portia.ScheduledRequestQueueDelivery.Actor.get -> System.Security.Claims.ClaimsPrincipal!
@@ -1525,3 +1516,5 @@ Cntryl.Portia.TenantDirectorySnapshot
 Cntryl.Portia.TenantDirectorySnapshot.ActiveTenants.get -> System.Collections.Generic.IReadOnlyList<Cntryl.Portia.TenantId>!
 Cntryl.Portia.TenantDirectorySnapshot.Cursor.get -> Cntryl.Portia.EventCursor
 Cntryl.Portia.TenantDirectorySnapshot.TenantDirectorySnapshot(Cntryl.Portia.EventCursor cursor, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.TenantId>! activeTenants) -> void
+Cntryl.Portia.RequestScheduleSpec.Deconstruct(out string! Cron) -> void
+Cntryl.Portia.RequestScheduleSpec.RequestScheduleSpec(string! Cron) -> void

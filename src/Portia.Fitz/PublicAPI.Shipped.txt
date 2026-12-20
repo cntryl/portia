@@ -27,9 +27,6 @@ Cntryl.Portia.FitzRpcRequestServer
 Cntryl.Portia.FitzRpcRequestServer.FitzRpcRequestServer(Cntryl.Fitz.IRpcClient! rpc, Microsoft.Extensions.DependencyInjection.IServiceScopeFactory! scopeFactory, Cntryl.Portia.RequestTransportCatalog? catalog = null) -> void
 Cntryl.Portia.FitzRpcRequestServer.RegisterAsync<TRequest, TOut>(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Fitz.RpcWorkerRegistration!>
 Cntryl.Portia.FitzRpcRequestServer.RegisterAsync<TRequest>(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Fitz.RpcWorkerRegistration!>
-Cntryl.Portia.FitzScheduledRequestConsumer
-Cntryl.Portia.FitzScheduledRequestConsumer.FitzScheduledRequestConsumer(Cntryl.Fitz.IScheduleClient! schedule, Cntryl.Portia.IRequestDeserializer! serializer, string! route, Cntryl.Portia.RequestTransportCatalog! catalog, Cntryl.Portia.IScheduledRequestActorValidator! actorValidator, Microsoft.Extensions.Logging.ILogger<Cntryl.Portia.FitzScheduledRequestConsumer!>? logger = null, System.TimeProvider? timeProvider = null) -> void
-Cntryl.Portia.FitzScheduledRequestConsumer.ReadAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<Cntryl.Portia.RequestNotification>!
 Cntryl.Portia.FleetPartitionTerminationTimeoutException
 Cntryl.Portia.FleetPartitionTerminationTimeoutException.FleetPartitionTerminationTimeoutException(System.Collections.Generic.IReadOnlyCollection<string!>! partitions, System.TimeSpan timeout) -> void
 Cntryl.Portia.FleetPartitionTerminationTimeoutException.Partitions.get -> System.Collections.Generic.IReadOnlyList<string!>!

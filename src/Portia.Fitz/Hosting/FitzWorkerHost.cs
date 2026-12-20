@@ -15,5 +15,4 @@ sealed record FitzWorkerHost(
     string ScheduleQueueDependency,
     ILogger<FitzRequestQueueConsumer>? QueueLogger,
     ILogger<FitzScheduledRequestConsumer>? ScheduleLogger,
-    ILogger<QueueRunner>? QueueRunnerLogger,
-    ILogger<RequestNotificationRunner>? NotificationLogger);
+    ILogger<QueueRunner>? QueueRunnerLogger);

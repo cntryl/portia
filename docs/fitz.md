@@ -211,15 +211,19 @@ participant refuses work. See the [broker persistence contract](https://github.c
 
 ## Schedule declared work
 
-Declare `[RequestTransport("schedule")]` on a scheduled request. Define durable cron schedules in
-shared setup. Worker hosts upsert them sequentially during startup.
+Declare both `[RequestTransport("schedule")]` and `[RequestTransport("queue")]` on a scheduled
+request. Define durable cron schedules in shared setup. Worker hosts check both capabilities and
+upsert definitions sequentially during startup. Register the scheduled actor validator and queue
+handoff on the schedule worker.
 
 ```csharp
+services.AddScoped<IScheduledRequestActorValidator, AccountScheduledActorValidator>();
+services.AddScoped<IScheduledRequestQueueHandoff, AccountScheduleQueueHandoff>();
 services.AddPortia()
     .AddRequestSchedule(new ReconcileAccounts(),
         new RequestScheduleOptions(new RequestScheduleSpec("0 */5 * * *"),
             RequestActor.CreateSystem("account-scheduler")))
-    .AddFitz(configuration.GetSection("Fitz"))
+    .AddFitz(configuration.GetSection("Fitz"), fitz => fitz.AddQueueRoute<ReconcileAccounts>())
     .AddWorkers();
 ```
 
@@ -237,9 +241,8 @@ add reservations, acknowledgment and redelivery, with best-effort persistence in
 Applications that require crash-safe work admission need durable intent and recovery independent
 of queue acceptance; see [queue acceptance and crash recovery](fitz.md#queue-acceptance-and-crash-recovery).
 
-For direct dispatch, workers skip firings during sustained host pressure or when local admission is full.
-Query `GetProcessorStatus` with the exact schedule route to see completed, skipped, and lost counts,
-the last successful dispatch or confirmed queue handoff, and the worker observation ID.
+Query `GetProcessorStatus` with the exact schedule route to see completed and lost counts,
+the last confirmed queue handoff, and the worker observation ID.
 An observation covers firings seen by
 that worker process. Counts reset on restart, and a missing observation gives no evidence about
 other workers. Each worker retains exact counts for configured routes and the first 1,024 additional
@@ -250,24 +253,6 @@ Both label startup declarations by their ordinal in registration order and use `
 for other firings. Schedule metric labels omit raw routes and tenant IDs.
 
 ### Hand off single schedule firings to a queue
-
-Set `EnqueueOnFiring` on a schedule using `RequestScheduleDeliveryMode.One`, the default. The
-request must declare both schedule and queue delivery. Register both transports in the request
-catalog and the application's `IScheduledRequestQueueHandoff` on the schedule worker. Fitz and the
-in-memory scheduler check both capabilities before replacing an existing definition. Worker startup
-checks every declared schedule's capability, including queue delivery for handoffs, before saving
-any schedule.
-
-```csharp
-services.AddScoped<IScheduledRequestQueueHandoff, AccountScheduleQueueHandoff>();
-services.AddPortia()
-    .AddRequestSchedule(new ReconcileAccounts(),
-        new RequestScheduleOptions(
-            new RequestScheduleSpec("0 */5 * * *") { EnqueueOnFiring = true },
-            RequestActor.CreateSystem("account-scheduler")))
-    .AddFitz(configuration.GetSection("Fitz"))
-    .AddWorkers();
-```
 
 The scheduled actor validator approves the identity before the handoff runs. The handoff receives
 the request, fired route, route values, approved principal, and logical request metadata. For a
@@ -290,6 +275,18 @@ by the worker's concurrency ceiling. The reader can hold one more firing while w
 slot. A subscription failure leaves that bounded set of deferred tasks running. The hosted
 listener resubscribes with the same capacity. A sustained burst can still exhaust Fitz's live
 delivery buffer before work reaches the queue.
+
+#### Replace direct or broadcast definitions
+
+Inventory persisted schedules with the managed Fitz schedule client. Add the queue handler, actor
+validator, and handoff before replacing a definition. Use the same logical operation identity when
+reconciling a firing already issued by the old definition. An acknowledged request or a durable
+application outcome determines whether the caller must resume it.
+
+Use `EnsureAsync` to replace the definition at the original route. When moving routes, cancel the
+old definition, reconcile issued firings, then enable the replacement. For a prior broadcast use
+case, give each independent recipient its own queue request and durable operation identity.
+The worker reports older direct envelopes as unsupported and records them as lost before dispatch.
 
 #### Acceptable loss and what the worker reports
 
