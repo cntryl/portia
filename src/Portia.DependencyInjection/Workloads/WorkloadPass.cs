@@ -213,10 +213,18 @@ sealed class WorkloadPass(
             var probe = await descriptor.LoadCheckpoint(provider, processing, ct).ConfigureAwait(false);
 
             observation?.Set("loading", "source_probe", next: "check_source");
-            var needsJournal = _versionOwner is not null
-                               || recorded is not null && (!IsQuiet(recorded, probe) || retentionDue?.Invoke(recorded) == true)
-                               || await HasEventsAsync(provider, pattern, probe, ct).ConfigureAwait(false);
-            return needsJournal ? new Result(Disposition.AcquireJournal, target) : new Result(Disposition.WaitForEvents);
+
+            try
+            {
+                var needsJournal = _versionOwner is not null
+                                   || recorded is not null && (!IsQuiet(recorded, probe) || retentionDue?.Invoke(recorded) == true)
+                                   || await HasEventsAsync(provider, pattern, probe, ct).ConfigureAwait(false);
+                return needsJournal ? new Result(Disposition.AcquireJournal, target) : new Result(Disposition.WaitForEvents);
+            }
+            catch (NewerEventSchemaVersionException schema)
+            {
+                throw new ProcessorFailureException(target.Identity, probe, ProcessorFailureStage.Reading, innerException: schema);
+            }
         }
 
         session?.BeginPass();

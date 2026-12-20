@@ -28,7 +28,8 @@ sealed partial class PortiaWorkloadService(
     IWorkerHostPressureSampler? hostPressureSampler = null,
     WorkerAdmission? workerAdmission = null,
     IEnumerable<ITransientExceptionClassifier>? transientExceptionClassifiers = null,
-    IEnumerable<IWorkloadPartitionCoordinator>? partitionCoordinators = null) : BackgroundService, IHostedLifecycleService
+    IEnumerable<IWorkloadPartitionCoordinator>? partitionCoordinators = null,
+    PortiaWorkerDrain? drain = null) : BackgroundService, IHostedLifecycleService
 {
     [LoggerMessage(Level = LogLevel.Error,
         Message = "Workload {Component} stopped because the operational journal cannot fit its required control state. Check the Fitz client and broker frame limits")]
@@ -219,6 +220,35 @@ sealed partial class PortiaWorkloadService(
     public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (drain is null)
+        {
+            await RunWorkerAsync(stoppingToken).ConfigureAwait(false);
+            return;
+        }
+
+        using var workerLifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, drain.Token);
+        Exception? failure = null;
+
+        try
+        {
+            await RunWorkerAsync(workerLifetime.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (workerLifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            failure = exception;
+            throw;
+        }
+        finally
+        {
+            drain.Complete(failure);
+        }
+    }
+
+    async Task RunWorkerAsync(CancellationToken stoppingToken)
     {
         if (startup is not null && !await startup.WaitForAdmissionAsync(stoppingToken).ConfigureAwait(false))
             return;
