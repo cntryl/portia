@@ -59,9 +59,10 @@ public sealed class PortiaFitzBuilderTests
         _ = services.AddSingleton<IRequestActorValidator, TestRequestActorValidator>();
         var application = services.AddPortia();
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Queue]));
         _ = application.AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")),
-            fitz => _ = fitz.AddQueueWorkers()).AddWorkers();
+            fitz => _ = fitz.AddQueueRoute<FitzHostedRequest>()).AddWorkers();
 
         // Act
         await using var provider = services.BuildServiceProvider();
@@ -71,6 +72,30 @@ public sealed class PortiaFitzBuilderTests
             Assert.Single(provider.GetServices<IHostedService>(), service => service is FitzApplicationWorkers));
 
         await lifecycle.StartingAsync(TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>Exposure never supplies a default actor policy to a request.</summary>
+    [Fact]
+    public async Task ShouldRejectQueueStartupGivenMissingComposedActorPolicy()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+        _ = services.AddSingleton<IRequestActorValidator, TestRequestActorValidator>();
+        var application = services.AddPortia();
+        _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Queue]));
+        _ = application.AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")),
+            fitz => _ = fitz.AddQueueRoute<FitzHostedRequest>()).AddWorkers();
+        await using var provider = services.BuildServiceProvider();
+        var worker = provider.GetServices<IHostedService>().OfType<FitzApplicationWorkers>().Single();
+
+        // Act
+        var error = await Record.ExceptionAsync(() => worker.StartingAsync(TestContext.Current.CancellationToken));
+
+        // Assert
+        var failure = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains("requires a composed actor policy", failure.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(FitzHostedRequest), failure.Message, StringComparison.Ordinal);
     }
 
     /// <summary>A scoped terminal observer remains available to queue workers.</summary>
@@ -83,9 +108,10 @@ public sealed class PortiaFitzBuilderTests
         _ = services.AddScoped<IQueuedRequestTerminalHandler, TestTerminalHandler>();
         var application = services.AddPortia();
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Queue]));
         _ = application.AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")),
-            fitz => _ = fitz.AddQueueWorkers()).AddWorkers();
+            fitz => _ = fitz.AddQueueRoute<FitzHostedRequest>()).AddWorkers();
 
         // Act
         await using var provider = services.BuildServiceProvider();
@@ -110,6 +136,7 @@ public sealed class PortiaFitzBuilderTests
         _ = services.AddScoped<IScheduledRequestQueueHandoff>(_ => throw new InvalidOperationException("No firing yet."));
         var application = services.AddPortia();
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Queue, RequestTransportId.Schedule]));
         await using var client = new FitzClient(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")));
         _ = application.AddFitz(client, fitz =>
@@ -140,9 +167,10 @@ public sealed class PortiaFitzBuilderTests
         _ = services.AddScoped<IQueuedRequestTerminalHandler, TestTerminalHandler>();
         var application = services.AddPortia();
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Queue]));
         await using var client = new FitzClient(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")));
-        _ = application.AddFitz(client, fitz => _ = fitz.AddQueueWorkers())
+        _ = application.AddFitz(client, fitz => _ = fitz.AddQueueRoute<FitzHostedRequest>())
             .RemoveRequiredDependency("fitz").AddWorkers();
         await using var provider = services.BuildServiceProvider();
 
@@ -174,9 +202,10 @@ public sealed class PortiaFitzBuilderTests
         _ = services.AddScoped<IQueuedRequestTerminalHandler, TestTerminalHandler>();
         var application = services.AddPortia();
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Queue]));
         await using var client = new FitzClient(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")));
-        _ = application.AddFitz(client, fitz => _ = fitz.AddQueueWorkers())
+        _ = application.AddFitz(client, fitz => _ = fitz.AddQueueRoute<FitzHostedRequest>())
             .RemoveRequiredDependency("fitz").AddWorkers();
         await using var provider = services.BuildServiceProvider();
         var validation = provider.GetRequiredService<PortiaStartupValidationRegistry>().BeginEndpointValidation();
@@ -245,6 +274,7 @@ public sealed class PortiaFitzBuilderTests
         _ = services.AddSingleton<IRequestActorValidator, TestRequestActorValidator>();
         var application = services.AddPortia();
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Callable]));
         _ = application.AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")),
             fitz => _ = fitz.AddRpcWorkers()).AddWorkers();
@@ -268,9 +298,10 @@ public sealed class PortiaFitzBuilderTests
         _ = services.Configure<QueueRunnerOptions>(options => options.TerminalAttempt = 2);
         var application = services.AddPortia();
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Queue]));
         _ = application.AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")),
-            fitz => _ = fitz.AddQueueWorkers()).AddWorkers();
+            fitz => _ = fitz.AddQueueRoute<FitzHostedRequest>()).AddWorkers();
 
         // Act
         await using var provider = services.BuildServiceProvider();
@@ -308,13 +339,13 @@ public sealed class PortiaFitzBuilderTests
         var fitz = new PortiaFitzBuilder(new ServiceCollection().AddPortia());
 
         // Act
-        _ = fitz.AddQueueWorkers();
+        _ = fitz.AddQueueRoute<FitzHostedRequest>();
 
         // Assert
         var error = Assert.Throws<InvalidOperationException>(() => _ = fitz.Workers);
 
-        Assert.Contains("AddQueueWorkers()", error.Message, StringComparison.Ordinal);
-        Assert.Contains("no queuable request handlers", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("AddQueueRoute", error.Message, StringComparison.Ordinal);
+        Assert.Contains("without a matching handler and queue contract", error.Message, StringComparison.Ordinal);
     }
 
     /// <summary>Invalid explicit intent must fail before attempting to connect to infrastructure.</summary>
@@ -325,9 +356,10 @@ public sealed class PortiaFitzBuilderTests
         var builder = Host.CreateApplicationBuilder();
         var application = builder.Services.AddPortia();
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Callable]));
         _ = application
-            .AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")), fitz => _ = fitz.AddQueueWorkers())
+            .AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")), fitz => _ = fitz.AddQueueRoute<FitzHostedRequest>())
             .AddWorkers();
 
         // Act
@@ -336,7 +368,7 @@ public sealed class PortiaFitzBuilderTests
         // Assert
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(TestContext.Current.CancellationToken));
 
-        Assert.Contains("AddQueueWorkers()", error.Message, StringComparison.Ordinal);
+        Assert.Contains("AddQueueRoute", error.Message, StringComparison.Ordinal);
     }
 
     /// <summary>Every explicitly composed selector must resolve independently.</summary>
@@ -347,17 +379,18 @@ public sealed class PortiaFitzBuilderTests
         var services = new ServiceCollection();
         var application = services.AddPortia();
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Queue]));
         var fitz = new PortiaFitzBuilder(application);
 
         // Act
-        _ = fitz.AddQueueWorkers().AddNoticeWorkers();
+        _ = fitz.AddQueueRoute<FitzHostedRequest>().AddNoticeWorkers();
 
         // Assert
         var error = Assert.Throws<InvalidOperationException>(() => _ = fitz.Workers);
 
         Assert.Contains("AddNoticeWorkers()", error.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain("AddQueueWorkers()", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("AddQueueRoute", error.Message, StringComparison.Ordinal);
     }
 
     /// <summary>Default discovery may legitimately find no inbound request handlers.</summary>
@@ -382,6 +415,7 @@ public sealed class PortiaFitzBuilderTests
         var services = new ServiceCollection();
         var application = services.AddPortia();
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedRequest(
             Transport<FitzHostedRequest>([RequestTransportId.Callable, RequestTransportId.Queue]));
         var fitz = new PortiaFitzBuilder(application);
@@ -390,9 +424,7 @@ public sealed class PortiaFitzBuilderTests
         _ = fitz.UseFleet(new FleetRunOptions { MembershipSelector = "lease://app/members/*" });
 
         // Assert
-        Assert.Equal(
-            [new FitzRpcWorkerDefinition(), new FitzQueueWorkerDefinition("queue://app/accounts/*")],
-            fitz.Workers);
+        Assert.IsType<FitzRpcWorkerDefinition>(Assert.Single(fitz.Workers));
     }
 
     /// <summary>A workload-only deployment can explicitly opt out of the default request listeners.</summary>
@@ -403,6 +435,7 @@ public sealed class PortiaFitzBuilderTests
         var services = new ServiceCollection();
         var application = services.AddPortia();
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Queue]));
         var fitz = new PortiaFitzBuilder(application);
 
@@ -413,6 +446,45 @@ public sealed class PortiaFitzBuilderTests
         Assert.Empty(fitz.Workers);
     }
 
+    /// <summary>A registered request contract does not publish a queue route by itself.</summary>
+    [Fact]
+    public void ShouldSkipQueueWorkersGivenHandlerWithoutRouteExposure()
+    {
+        // Arrange
+        var application = new ServiceCollection().AddPortia();
+        _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
+        _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Queue]));
+        var fitz = new PortiaFitzBuilder(application).AddRequestWorkers();
+
+        // Act
+        var workers = fitz.Workers;
+
+        // Assert
+        Assert.Empty(workers);
+    }
+
+    /// <summary>A shared route accepts the contracts that the host explicitly selected.</summary>
+    [Fact]
+    public void ShouldSelectOnlyExposedContractGivenTwoHandlersOnSameQueueRoute()
+    {
+        // Arrange
+        var application = new ServiceCollection().AddPortia();
+        _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddGeneratedHandler(new RequestRegistration<FitzOutboundOnlyRequest, FitzOutboundOnlyHandler>());
+        _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Queue]));
+        _ = application.AddGeneratedRequest(Transport<FitzOutboundOnlyRequest>([RequestTransportId.Queue]));
+        var fitz = new PortiaFitzBuilder(application).AddQueueRoute<FitzHostedRequest>();
+
+        // Act
+        var workers = fitz.Workers;
+
+        // Assert
+        var queue = Assert.IsType<FitzQueueWorkerDefinition>(Assert.Single(workers));
+        Assert.Equal("queue://app/accounts/*", queue.Route);
+        Assert.Equal(typeof(FitzHostedRequest), Assert.Single(queue.ExposedContracts.Keys));
+    }
+
     /// <summary>All declared transports are activated once while outbound-only requests are excluded.</summary>
     [Fact]
     public void ShouldCreateDeclaredWorkersOnceGivenSelectedHandlersWhenRequestWorkersAreAdded()
@@ -421,6 +493,7 @@ public sealed class PortiaFitzBuilderTests
         var services = new ServiceCollection();
         var application = services.AddPortia();
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([
             RequestTransportId.Callable, RequestTransportId.Queue, RequestTransportId.Notice,
             RequestTransportId.Schedule
@@ -429,17 +502,17 @@ public sealed class PortiaFitzBuilderTests
         var fitz = new PortiaFitzBuilder(application);
 
         // Act
-        _ = fitz.AddRequestWorkers().AddRequestWorkers();
+        _ = fitz.AddRequestWorkers().AddRequestWorkers().AddQueueRoute<FitzHostedRequest>();
 
         // Assert
         Assert.Equal(
             [
-                new FitzRpcWorkerDefinition(),
-                new FitzQueueWorkerDefinition("queue://app/accounts/*"),
-                new FitzNoticeWorkerDefinition("notice://app/accounts/*"),
-                new FitzScheduleWorkerDefinition("schedule://app/accounts/*/run")
+                new FitzRpcWorkerDefinition().Key,
+                "queue:queue://app/accounts/*",
+                new FitzNoticeWorkerDefinition("notice://app/accounts/*").Key,
+                new FitzScheduleWorkerDefinition("schedule://app/accounts/*/run").Key
             ],
-            fitz.Workers);
+            fitz.Workers.Select(worker => worker.Key));
     }
 
     /// <summary>Worker declaration is application intent and must not depend on composition order.</summary>
@@ -450,15 +523,18 @@ public sealed class PortiaFitzBuilderTests
         var services = new ServiceCollection();
         var application = services.AddPortia();
         var fitz = new PortiaFitzBuilder(application);
-        _ = fitz.AddRequestWorkers();
+        _ = fitz.AddRequestWorkers().AddQueueRoute<FitzHostedRequest>();
 
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
 
         // Act
         _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Queue]));
 
         // Assert
-        Assert.Equal([new FitzQueueWorkerDefinition("queue://app/accounts/*")], fitz.Workers);
+        var queue = Assert.IsType<FitzQueueWorkerDefinition>(Assert.Single(fitz.Workers));
+        Assert.Equal("queue://app/accounts/*", queue.Route);
+        Assert.Equal(typeof(FitzHostedRequest), Assert.Single(queue.ExposedContracts.Keys));
     }
 
     /// <summary>A deployment can activate one transport kind without repeating request types.</summary>
@@ -469,15 +545,18 @@ public sealed class PortiaFitzBuilderTests
         var services = new ServiceCollection();
         var application = services.AddPortia();
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedRequest(
             Transport<FitzHostedRequest>([RequestTransportId.Callable, RequestTransportId.Queue]));
         var fitz = new PortiaFitzBuilder(application);
 
         // Act
-        _ = fitz.AddQueueWorkers();
+        _ = fitz.AddQueueRoute<FitzHostedRequest>();
 
         // Assert
-        Assert.Equal([new FitzQueueWorkerDefinition("queue://app/accounts/*")], fitz.Workers);
+        var queue = Assert.IsType<FitzQueueWorkerDefinition>(Assert.Single(fitz.Workers));
+        Assert.Equal("queue://app/accounts/*", queue.Route);
+        Assert.Equal(typeof(FitzHostedRequest), Assert.Single(queue.ExposedContracts.Keys));
     }
 
     /// <summary>Transport-specific selectors compose after the first one narrows the default.</summary>
@@ -488,21 +567,22 @@ public sealed class PortiaFitzBuilderTests
         var services = new ServiceCollection();
         var application = services.AddPortia();
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([
             RequestTransportId.Callable, RequestTransportId.Queue, RequestTransportId.Notice
         ]));
         var fitz = new PortiaFitzBuilder(application);
 
         // Act
-        _ = fitz.AddQueueWorkers().AddNoticeWorkers();
+        _ = fitz.AddQueueRoute<FitzHostedRequest>().AddNoticeWorkers();
 
         // Assert
         Assert.Equal(
             [
-                new FitzQueueWorkerDefinition("queue://app/accounts/*"),
-                new FitzNoticeWorkerDefinition("notice://app/accounts/*")
+                "queue:queue://app/accounts/*",
+                new FitzNoticeWorkerDefinition("notice://app/accounts/*").Key
             ],
-            fitz.Workers);
+            fitz.Workers.Select(worker => worker.Key));
     }
 
     /// <summary>The first resolved worker set is the immutable hosting plan for that deployment.</summary>
@@ -513,9 +593,10 @@ public sealed class PortiaFitzBuilderTests
         var services = new ServiceCollection();
         var application = services.AddPortia();
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
+        _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([RequestTransportId.Queue]));
         var fitz = new PortiaFitzBuilder(application);
-        _ = fitz.AddQueueWorkers();
+        _ = fitz.AddQueueRoute<FitzHostedRequest>();
 
         var first = fitz.Workers;
         _ = application.AddGeneratedHandler(
@@ -526,7 +607,9 @@ public sealed class PortiaFitzBuilderTests
 
         // Assert
         Assert.Same(first, fitz.Workers);
-        Assert.Equal([new FitzQueueWorkerDefinition("queue://app/accounts/*")], fitz.Workers);
+        var queue = Assert.IsType<FitzQueueWorkerDefinition>(Assert.Single(fitz.Workers));
+        Assert.Equal("queue://app/accounts/*", queue.Route);
+        Assert.Equal(typeof(FitzHostedRequest), Assert.Single(queue.ExposedContracts.Keys));
     }
 
     /// <summary>The RPC server must not expose inferred requests that have no selected local handler.</summary>

@@ -38,6 +38,8 @@ public sealed class FitzRequestQueueConsumer(
 
     readonly IRequestDeserializer _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
 
+    internal IReadOnlyDictionary<Type, RequestRouteAttribute>? ExposedContracts { get; init; }
+
     /// <inheritdoc />
     public async IAsyncEnumerable<IQueuedRequest> ReadAsync([EnumeratorCancellation] CancellationToken ct = default)
     {
@@ -61,7 +63,7 @@ public sealed class FitzRequestQueueConsumer(
             {
                 foreach (var item in items)
                 {
-                    reservations.Add(new FitzQueuedRequest(item, _serializer, _catalog, visibilityTimeoutSeconds,
+                    reservations.Add(new FitzQueuedRequest(item, _serializer, _catalog, ExposedContracts, visibilityTimeoutSeconds,
                         _renewalInterval, _clock, logger, ct));
                 }
 
@@ -127,6 +129,7 @@ public sealed class FitzRequestQueueConsumer(
             IQueueReservedItem item,
             IRequestDeserializer serializer,
             RequestTransportCatalog catalog,
+            IReadOnlyDictionary<Type, RequestRouteAttribute>? exposedContracts,
             ulong leaseSeconds,
             TimeSpan interval,
             TimeProvider clock,
@@ -138,7 +141,7 @@ public sealed class FitzRequestQueueConsumer(
             _logger = logger;
             _defaultRetryDelay = TimeSpan.FromSeconds(leaseSeconds);
             _envelope = new Lazy<DeserializedRequest>(() => serializer.DeserializeEnvelope(item.Body));
-            _request = new Lazy<IRequest>(() => Validate(_envelope.Value.Request, catalog));
+            _request = new Lazy<IRequest>(() => Validate(_envelope.Value.Request, catalog, exposedContracts, item.Route));
             _stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
             _lost = CancellationTokenSource.CreateLinkedTokenSource(ct);
             _lostToken = _lost.Token;
@@ -250,13 +253,24 @@ public sealed class FitzRequestQueueConsumer(
             }
         }
 
-        static IRequest Validate(IRequestBase requestBase, RequestTransportCatalog catalog)
+        static IRequest Validate(
+            IRequestBase requestBase,
+            RequestTransportCatalog catalog,
+            IReadOnlyDictionary<Type, RequestRouteAttribute>? exposedContracts,
+            string route
+        )
         {
             var request = requestBase as IRequest
                           ?? throw new InvalidOperationException("Only no-result requests can be queued.");
 
-            if (!catalog.Get(request.GetType()).Transports.Contains(RequestTransportId.Queue))
+            var type = request.GetType();
+
+            if (exposedContracts is not null &&
+                (!exposedContracts.TryGetValue(type, out var declared) || !FitzRouting.MatchesQueueDelivery(declared, route, request)) ||
+                !catalog.Get(type).Transports.Contains(RequestTransportId.Queue))
+            {
                 throw new InvalidRequestTransportException(request, RequestTransportId.Queue);
+            }
 
             return request;
         }

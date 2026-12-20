@@ -166,13 +166,14 @@ public sealed class SharedDeploymentTests
         _ = services.AddScoped<IQueuedRequestTerminalHandler, IgnoreTerminalRequest>();
         _ = services.AddAccounts();
         return services.AddPortia()
+            .AddRequestActorPolicy<DepositAccount>(RequestActorPolicy.Authenticated)
             .AddTestProjector<FirstProjector>("first-projector", FirstProjector.Source,
                 o => { o.PollInterval = TimeSpan.FromMilliseconds(10); })
             .AddFitz(client, fitz =>
             {
                 _ = fitz.UseFleet(new FleetRunOptions { MembershipSelector = $"lease://app-{first}/members/*" });
 
-                _ = fitz.AddRequestWorkers();
+                _ = fitz.AddRequestWorkers().AddQueueRoute<DepositAccount>();
             });
     }
 

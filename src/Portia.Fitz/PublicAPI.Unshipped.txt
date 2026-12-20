@@ -33,3 +33,5 @@ Cntryl.Portia.FitzKvProjectionStore.FitzKvProjectionStore(Cntryl.Fitz.IKvClient!
 Cntryl.Portia.FitzKvProjectionStore.FitzKvProjectionStore(Cntryl.Fitz.IKvClient! client, string! route, Cntryl.Portia.ProjectorIdentity! projector, Cntryl.Fitz.KvDurability durability) -> void
 *REMOVED*Cntryl.Portia.FitzKvProjectionStore.ReadCheckpointAsync(Cntryl.Fitz.IKvTransaction! transaction, Cntryl.Portia.CheckpointIdentity! identity, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ProjectionCheckpoint>
 Cntryl.Portia.FitzKvProjectionStore.ReadProgressAsync(Cntryl.Fitz.IKvTransaction! transaction, Cntryl.Portia.CheckpointIdentity! identity, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<(Cntryl.Portia.ProjectionCheckpoint Checkpoint, Cntryl.Portia.DomainEventPosition? Source)>
+*REMOVED*Cntryl.Portia.PortiaFitzBuilder.AddQueueWorkers() -> Cntryl.Portia.PortiaFitzBuilder!
+Cntryl.Portia.PortiaFitzBuilder.AddQueueRoute<TRequest>() -> Cntryl.Portia.PortiaFitzBuilder!

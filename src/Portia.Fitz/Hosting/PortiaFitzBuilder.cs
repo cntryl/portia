@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -16,6 +17,7 @@ public sealed class PortiaFitzBuilder
     readonly PortiaBuilder _application;
     readonly HashSet<string> _capabilities = [with(StringComparer.Ordinal)];
     readonly HashSet<RequestTransportId> _requiredWorkerTransports = [];
+    readonly HashSet<Type> _queueRequests = [];
     readonly HashSet<RequestTransportId> _workerTransports = [.. AllBuiltInTransports];
     readonly Lazy<IReadOnlyList<FitzWorkerDefinition>> _workers;
     string? _checkpointRoute;
@@ -203,7 +205,7 @@ public sealed class PortiaFitzBuilder
         return this;
     }
 
-    /// <summary>Activates every transport declared by requests with selected handlers.</summary>
+    /// <summary>Activates selected request workers. Queue routes are selected with <see cref="AddQueueRoute{TRequest}" />.</summary>
     /// <returns>This builder, for chaining.</returns>
     public PortiaFitzBuilder AddRequestWorkers() => EnableWorkers(AllBuiltInTransports, false);
 
@@ -211,9 +213,14 @@ public sealed class PortiaFitzBuilder
     /// <returns>This builder, for chaining.</returns>
     public PortiaFitzBuilder AddRpcWorkers() => EnableWorkers([RequestTransportId.Callable], true);
 
-    /// <summary>Activates queue listeners for all selected handlers accepting queuable requests.</summary>
+    /// <summary>Exposes a no-result request through its declared Fitz queue route.</summary>
+    /// <typeparam name="TRequest">The request contract to accept from the queue.</typeparam>
     /// <returns>This builder, for chaining.</returns>
-    public PortiaFitzBuilder AddQueueWorkers() => EnableWorkers([RequestTransportId.Queue], true);
+    public PortiaFitzBuilder AddQueueRoute<TRequest>() where TRequest : IRequest
+    {
+        _ = _queueRequests.Add(typeof(TRequest));
+        return EnableWorkers([RequestTransportId.Queue], false);
+    }
 
     /// <summary>Activates notice listeners for all selected handlers accepting notifiable requests.</summary>
     /// <returns>This builder, for chaining.</returns>
@@ -253,6 +260,7 @@ public sealed class PortiaFitzBuilder
     {
         _workerTransports.Clear();
         _requiredWorkerTransports.Clear();
+        _queueRequests.Clear();
         _workerSelectionExplicit = true;
         return this;
     }
@@ -465,10 +473,37 @@ public sealed class PortiaFitzBuilder
         // Each transport supplies the definition it wants built, so a new worker kind is a new
         // record and a line here rather than another arm in a switch over stringly-typed kinds.
 
-        AddTransport(RequestTransportId.Queue, FitzQueueWorkerDefinition.For);
+        AddQueues();
         AddTransport(RequestTransportId.Notice, FitzNoticeWorkerDefinition.For);
         AddTransport(RequestTransportId.Schedule, FitzScheduleWorkerDefinition.For);
         return workers;
+
+        void AddQueues()
+        {
+            if (!_workerTransports.Contains(RequestTransportId.Queue) || _queueRequests.Count == 0)
+                return;
+
+            var contracts = SelectedRequests(RequestTransportId.Queue).ToDictionary(item => item.RequestType);
+            var routes = new HashSet<string>(StringComparer.Ordinal);
+            var exposure = new Dictionary<Type, RequestRouteAttribute>();
+
+            foreach (var request in _queueRequests)
+            {
+                if (!contracts.TryGetValue(request, out var contract))
+                {
+                    throw new InvalidOperationException(
+                        $"AddQueueRoute selected '{request.FullName}' without a matching handler and queue contract.");
+                }
+
+                exposure.Add(request, contract.Route);
+                _ = routes.Add(FitzRoutedWorkerDefinition.Format(FitzQueueWorkerDefinition.QueueScheme, contract.Route, false));
+            }
+
+            var exposedContracts = exposure.ToFrozenDictionary();
+
+            foreach (var route in routes)
+                AddWorker(new FitzQueueWorkerDefinition(route, exposedContracts));
+        }
 
         void AddTransport(RequestTransportId transport, Func<RequestRouteAttribute, FitzWorkerDefinition> create)
         {
@@ -489,7 +524,6 @@ public sealed class PortiaFitzBuilder
     void ValidateRequiredWorkers()
     {
         Require(RequestTransportId.Callable, "AddRpcWorkers()", "callable");
-        Require(RequestTransportId.Queue, "AddQueueWorkers()", "queuable");
         Require(RequestTransportId.Notice, "AddNoticeWorkers()", "notifiable");
         Require(RequestTransportId.Schedule, "AddScheduledWorkers()", "schedulable");
 

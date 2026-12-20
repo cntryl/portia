@@ -30,10 +30,13 @@ public sealed class FitzCombinedWorkerFailureTests(FitzBrokerFixture broker)
         _ = services.AddSingleton<IQueuedRequestTerminalHandler>(observer);
         // Supply exact test descriptors without adding compilation-wide inferred outbound routes.
         var application = new PortiaBuilder(services);
-        _ = application.AddGeneratedHandler(new RequestRegistration<UniversalAction, UniversalActionHandler>());
+        var handler = new RequestRegistration<UniversalAction, UniversalActionHandler>();
+        _ = application.AddGeneratedHandler(handler);
         _ = application.AddGeneratedRequest(descriptor);
+        _ = services.AddSingleton(new RequestRegistry([handler], [], [], [], [descriptor], null,
+            actorPolicies: new Dictionary<Type, RequestActorPolicy> { [typeof(UniversalAction)] = RequestActorPolicy.Authenticated }));
         var configuration = new PortiaFitzBuilder(application);
-        _ = configuration.AddQueueWorkers();
+        _ = configuration.AddQueueRoute<UniversalAction>();
 
         if (withHealthyNoticeListener)
             _ = configuration.AddNoticeWorkers();

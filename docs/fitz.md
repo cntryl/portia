@@ -107,6 +107,15 @@ The .NET reserved-item contract exposes no durable attempt count. Fitz deliverie
 Use the broker setting to select broker retry policy; Portia adds no duplicate attempt counter.
 See the [broker queue contract](https://github.com/cntryl/fitz/blob/main/docs/clients/spec/queue-rpc.md#retry-limit-and-dead-letters).
 
+## Declare queue exposure
+
+Use `AddQueueRoute<TRequest>()` in the Fitz worker composition and select an actor policy for the
+request. The worker uses the request's declared route, generated contract, and configured
+serializer. A registered handler becomes callable from that queue only after the worker host
+selects it. Workers check the selected contract against each delivery's concrete route. A delivery
+can reach a worker through an overlapping subscription and still uses the request's own route
+and tenant declaration.
+
 ## Queue acceptance and crash recovery
 
 Fitz acknowledges queue operations without waiting for background persistence. This keeps broker
