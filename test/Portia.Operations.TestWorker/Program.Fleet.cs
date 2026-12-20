@@ -98,8 +98,8 @@ static partial class Program
                 WorkerId = worker
             }).UseOperations(Route))
             .AddRequestHandler<FleetTickHandler>()
-            .AddRequestSchedule(new FleetTick(), new RequestScheduleSpec("* * * * *"),
-                RequestRouteValues.None, RequestActor.CreateSystem("qualification-scheduler"))
+            .AddRequestSchedule(new FleetTick(),
+                new RequestScheduleOptions(new RequestScheduleSpec("* * * * *"), RequestActor.CreateSystem("qualification-scheduler")))
             .AddBootstrap<FleetBootstrap>("bootstrap", WorkloadScope.Global,
                 options => options.AddPrerequisite<FleetPrerequisite>());
 

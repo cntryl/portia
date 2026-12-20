@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using System.Text.Json;
 
 namespace Cntryl.Portia;
@@ -23,55 +22,18 @@ public sealed class FitzRequestScheduler(
     /// <inheritdoc />
     public ValueTask<string> EnsureAsync<TRequest>(
         TRequest request,
-        RequestScheduleSpec spec,
-        RequestRouteValues routeValues,
-        ClaimsPrincipal actor,
+        RequestScheduleOptions options,
         CancellationToken ct = default
-    )
-        where TRequest : IRequest, ISchedulable
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(spec);
-        ArgumentNullException.ThrowIfNull(routeValues);
-        ArgumentNullException.ThrowIfNull(actor);
-        var route = FitzRouting.ResolveScheduleRoute(_catalog, request, routeValues);
-        var id = Uuid.CreateVersion5(Uuid.UrlNamespace, "portia:schedule:" + route);
-        var metadata = request is IIdentifiedRequest
-            ? RequestMetadata.FromRequest(request)
-            : new RequestMetadata(id, id);
-        return CreateAsync(request, spec, actor, metadata, route, false, ct);
-    }
+    ) where TRequest : IRequest, ISchedulable =>
+        CreateAsync(request, options, stable: true, ct);
 
     /// <inheritdoc />
     public ValueTask<string> ScheduleAsync<TRequest>(
         TRequest request,
-        RequestScheduleSpec spec,
-        RequestRouteValues routeValues,
-        ClaimsPrincipal actor,
+        RequestScheduleOptions options,
         CancellationToken ct = default
-    )
-        where TRequest : IRequest, ISchedulable
-        => ScheduleAsync(request, spec, routeValues, actor, RequestMetadata.FromRequest(request), ct);
-
-    /// <inheritdoc />
-    public async ValueTask<string> ScheduleAsync<TRequest>(
-        TRequest request,
-        RequestScheduleSpec spec,
-        RequestRouteValues routeValues,
-        ClaimsPrincipal actor,
-        RequestMetadata metadata,
-        CancellationToken ct = default
-    )
-        where TRequest : IRequest, ISchedulable
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(spec);
-        ArgumentNullException.ThrowIfNull(routeValues);
-        ArgumentNullException.ThrowIfNull(actor);
-        var route = FitzRouting.ResolveScheduleRoute(_catalog, request, routeValues);
-        return await CreateAsync(request, spec, actor, metadata, route, true, ct)
-            .ConfigureAwait(false);
-    }
+    ) where TRequest : IRequest, ISchedulable =>
+        CreateAsync(request, options, stable: false, ct);
 
     /// <inheritdoc />
     public async ValueTask CancelAsync(string scheduleId, CancellationToken ct = default)
@@ -82,29 +44,25 @@ public sealed class FitzRequestScheduler(
 
     async ValueTask<string> CreateAsync<TRequest>(
         TRequest request,
-        RequestScheduleSpec spec,
-        ClaimsPrincipal actor,
-        RequestMetadata metadata,
-        string route,
-        bool propagateTraceContext,
+        RequestScheduleOptions options,
+        bool stable,
         CancellationToken ct
     ) where TRequest : IRequest, ISchedulable
     {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(options);
+        var route = FitzRouting.ResolveScheduleRoute(_catalog, request, options.RouteValues);
+        var spec = options.Spec;
         spec.ValidateQueueHandoff(request);
         var registration = _catalog.Get(request.GetType());
 
         if (spec.EnqueueOnFiring)
             RequestScheduleSpec.RequireHandoffTransports(request, registration);
 
-        if (!RequestActor.IsSystem(actor))
-        {
-            throw new ArgumentException("Scheduled requests must execute as an explicit Portia system identity.",
-                nameof(actor));
-        }
+        if (!options.TryGetSystemIdentity(out var identity))
+            throw new ArgumentException("Scheduled requests require one explicit system actor with an issued subject.", nameof(options));
 
-        var subject = actor.FindFirst(ClaimTypes.NameIdentifier)
-                      ?? throw new ArgumentException("A scheduled system identity requires a subject.", nameof(actor));
-
+        var metadata = options.ResolveMetadata(request, route, stable);
         var requestName = registration.Discriminator.Name;
         using var activity = PortiaTelemetry.StartSend(requestName, "schedule", "fitz");
         var started = PortiaTelemetry.StartTimestamp();
@@ -112,10 +70,11 @@ public sealed class FitzRequestScheduler(
 
         try
         {
-            var traceContext = propagateTraceContext ? PortiaTelemetry.CaptureTraceContext() : null;
+            ct.ThrowIfCancellationRequested();
+            var traceContext = stable ? null : PortiaTelemetry.CaptureTraceContext();
             var requestEnvelope = _serializer.Serialize(request, null, metadata, traceContext);
             var version = spec.EnqueueOnFiring ? FitzScheduledRequestEnvelope.QueueVersion : FitzScheduledRequestEnvelope.DirectVersion;
-            var scheduled = new FitzScheduledRequestEnvelope(version, subject.Value, subject.Issuer, requestEnvelope.ToArray())
+            var scheduled = new FitzScheduledRequestEnvelope(version, identity.Subject, identity.Issuer, requestEnvelope.ToArray())
             {
                 QueueDeliveryMode = spec.EnqueueOnFiring ? spec.DeliveryMode : null
             };
@@ -123,10 +82,10 @@ public sealed class FitzRequestScheduler(
             var scheduleId = await _schedule
                 .CreateAsync(route, spec.Cron, ToFitzDeliveryMode(spec.DeliveryMode), body.ToArray(), ct)
                 .ConfigureAwait(false);
-            var identity = scheduleId ??
+            var acceptedRoute = scheduleId ??
                            throw new InvalidOperationException("Scheduling the request did not return an identity.");
             PortiaTelemetry.RecordOutcome(activity, true, null);
-            return identity;
+            return acceptedRoute;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

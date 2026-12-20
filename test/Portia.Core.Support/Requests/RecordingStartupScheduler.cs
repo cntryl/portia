@@ -1,5 +1,3 @@
-using System.Security.Claims;
-
 namespace Cntryl.Portia;
 
 public sealed class RecordingStartupScheduler : IRequestScheduler
@@ -9,25 +7,20 @@ public sealed class RecordingStartupScheduler : IRequestScheduler
 
     public ValueTask<string> EnsureAsync<TRequest>(
         TRequest request,
-        RequestScheduleSpec spec,
-        RequestRouteValues routeValues,
-        ClaimsPrincipal actor,
+        RequestScheduleOptions options,
         CancellationToken ct = default
     ) where TRequest : IRequest, ISchedulable
     {
         if (Failure is not null)
             return ValueTask.FromException<string>(Failure);
 
-        Requests.Add(routeValues.Realm!);
-        return ValueTask.FromResult(routeValues.Realm!);
+        Requests.Add(options.RouteValues.Realm!);
+        return ValueTask.FromResult(options.RouteValues.Realm!);
     }
 
     public ValueTask<string> ScheduleAsync<TRequest>(
         TRequest request,
-        RequestScheduleSpec spec,
-        RequestRouteValues routeValues,
-        ClaimsPrincipal actor,
-        RequestMetadata metadata,
+        RequestScheduleOptions options,
         CancellationToken ct = default
     ) where TRequest : IRequest, ISchedulable =>
         throw new NotSupportedException();

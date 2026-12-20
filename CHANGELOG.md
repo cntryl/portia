@@ -108,16 +108,21 @@ alerts are as breaking to change as an API.
   classes, `RequestGroupMember` attributes, and `AddRequestGroup`.
   [Application setup](docs/application-setup.md)
 
-- Remote RPC senders use `SendAsync` for commands and `SendForResultAsync` for
-  value-returning requests. Pass optional route values, credentials, and metadata in
-  `RemoteRequestOptions`. Both entry points report the transport outcome.
+- Migrate result-only calls and `SendWithOutcomeAsync` to `SendAsync` for commands or
+  `SendForResultAsync` for value-returning requests. Pass route values, credentials, and metadata
+  in `RemoteRequestOptions`. Both entry points report the transport outcome.
 
-- Queue publishers accept one `RequestQueueOptions` argument on `EnqueueAsync` for
-  routing, the credential, logical metadata, delay, and message lifetime. Use
-  `EnqueueChildAsync` to send work with inherited causation.
+- Migrate `EnqueueWithOptionsAsync` and the queue publication overloads to
+  `EnqueueAsync(request, options, ct)`. `RequestQueueOptions` carries routing, a credential,
+  logical metadata, delay, and message lifetime. `EnqueueChildAsync` derives causal metadata
+  and can inherit the validated parent credential.
 
-- Notice senders accept one `RequestNoticeOptions` argument on `PublishAsync`. Use
-  `PublishChildAsync` to carry causal metadata and the validated parent credential.
+- Migrate the notice publication overloads to `PublishAsync(request, options, ct)` with
+  `RequestNoticeOptions`. `PublishChildAsync` derives causal metadata and can inherit the
+  validated parent credential.
+
+- Schedule senders and startup declarations take `RequestScheduleOptions` with an explicit
+  system identity. The durable definition carries the authenticated subject and issuer.
 
 ## 0.24.10
 

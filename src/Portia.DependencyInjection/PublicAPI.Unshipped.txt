@@ -40,3 +40,5 @@ Cntryl.Portia.PortiaBuilder.AddRequestActorPolicy<TRequest>(Cntryl.Portia.Reques
 Cntryl.Portia.PortiaBuilder.AddRequestAuthorizer<TAuthorizer>() -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.IRequestFeatureRegistration.AddScopedPermissionPolicy<TRequest, TResolver>(Cntryl.Portia.RequestPermissionPolicy<TRequest>! permissions) -> Cntryl.Portia.IRequestFeatureRegistration!
 Cntryl.Portia.PortiaBuilder.AddScopedPermissionPolicy<TRequest, TResolver>(Cntryl.Portia.RequestPermissionPolicy<TRequest>! permissions) -> Cntryl.Portia.PortiaBuilder!
+*REMOVED*Cntryl.Portia.PortiaBuilder.AddRequestSchedule<TRequest>(TRequest request, Cntryl.Portia.RequestScheduleSpec! spec, Cntryl.Portia.RequestRouteValues! routeValues, System.Security.Claims.ClaimsPrincipal! actor) -> Cntryl.Portia.PortiaBuilder!
+Cntryl.Portia.PortiaBuilder.AddRequestSchedule<TRequest>(TRequest request, Cntryl.Portia.RequestScheduleOptions! options) -> Cntryl.Portia.PortiaBuilder!

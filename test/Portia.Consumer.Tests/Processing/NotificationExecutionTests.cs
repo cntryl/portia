@@ -17,9 +17,11 @@ public sealed class NotificationExecutionTests
         {
             var wire = new Wire();
             using var activity = new Activity("host-start").Start();
-            _ = await new FitzRequestScheduler(wire, ConsumerJson.CreateSerializer()).EnsureAsync(
-                new BrokerExecutionContextTests.Command(2), new RequestScheduleSpec("0 0 * * *"),
-                new RequestRouteValues(Resource: "actual"), RequestActor.CreateSystem("scheduler"));
+            _ = await new FitzRequestScheduler(wire, ConsumerJson.CreateSerializer()).EnsureAsync(new BrokerExecutionContextTests.Command(2),
+                new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.CreateSystem("scheduler"))
+                {
+                    RouteValues = new RequestRouteValues(Resource: "actual")
+                });
             return (wire.Route, wire.Body.ToArray());
         }
 
@@ -61,9 +63,11 @@ public sealed class NotificationExecutionTests
 
         if (scheduled)
         {
-            _ = await new FitzRequestScheduler(wire, serializer).ScheduleAsync(
-                new BrokerExecutionContextTests.Command(2),
-                new RequestScheduleSpec("0 0 * * *"), routeValues, RequestActor.CreateSystem("scheduler"), parent, ct);
+            _ = await new FitzRequestScheduler(wire, serializer).ScheduleChildAsync(new BrokerExecutionContextTests.Command(2), parent,
+                new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.CreateSystem("scheduler"))
+                {
+                    RouteValues = routeValues
+                }, ct);
             consumer = new FitzScheduledRequestConsumer(wire, serializer, "schedule://context/work/*/execute",
                 ConsumerJson.Catalog(), new AllowScheduledRequestActorValidator());
         }
@@ -114,17 +118,71 @@ public sealed class NotificationExecutionTests
     {
         // Arrange
         var wire = new Wire();
-
-        // Act
+        var scheduler = new FitzRequestScheduler(wire, ConsumerJson.CreateSerializer());
         var user = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(ClaimTypes.NameIdentifier, "alice", ClaimValueTypes.String, "accounts")], "jwt"));
+        var request = new BrokerExecutionContextTests.Command(2);
+        var options = new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), user)
+        {
+            RouteValues = new RequestRouteValues(Resource: "actual")
+        };
+
+        // Act
+        var error = await Record.ExceptionAsync(() =>
+            scheduler.ScheduleAsync(request, options, TestContext.Current.CancellationToken).AsTask());
 
         // Assert
-        _ = await Assert.ThrowsAsync<ArgumentException>(() =>
-            new FitzRequestScheduler(wire, ConsumerJson.CreateSerializer())
-                .ScheduleAsync(new BrokerExecutionContextTests.Command(2), new RequestScheduleSpec("0 0 * * *"),
-                    new RequestRouteValues(Resource: "actual"), user, TestContext.Current.CancellationToken).AsTask());
+        _ = Assert.IsType<ArgumentException>(error);
+        Assert.True(wire.Body.IsEmpty);
+    }
 
+    [Fact]
+    public async Task ShouldUseAuthenticatedSystemAttributionGivenUnrelatedAnonymousClaims()
+    {
+        // Arrange
+        var wire = new Wire();
+        var scheduler = new FitzRequestScheduler(wire, ConsumerJson.CreateSerializer());
+        var actor = new ClaimsPrincipal([
+            new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "anonymous-fixture")]),
+            .. RequestActor.CreateSystem("scheduler", "operations-fixture").Identities
+        ]);
+        var request = new BrokerExecutionContextTests.Command(2);
+        var options = new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), actor)
+        {
+            RouteValues = new RequestRouteValues(Resource: "actual")
+        };
+
+        // Act
+        _ = await scheduler.EnsureAsync(request, options, TestContext.Current.CancellationToken);
+
+        // Assert
+        using var stored = JsonDocument.Parse(wire.Body);
+        Assert.Equal("scheduler", stored.RootElement.GetProperty("system_subject").GetString());
+        Assert.Equal("operations-fixture", stored.RootElement.GetProperty("system_issuer").GetString());
+    }
+
+    [Fact]
+    public async Task ShouldRejectScheduleGivenAmbiguousSystemAttribution()
+    {
+        // Arrange
+        var wire = new Wire();
+        var scheduler = new FitzRequestScheduler(wire, ConsumerJson.CreateSerializer());
+        var actor = new ClaimsPrincipal([
+            .. RequestActor.CreateSystem("first-system").Identities,
+            .. RequestActor.CreateSystem("second-system").Identities
+        ]);
+        var request = new BrokerExecutionContextTests.Command(2);
+        var options = new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), actor)
+        {
+            RouteValues = new RequestRouteValues(Resource: "actual")
+        };
+
+        // Act
+        var error = await Record.ExceptionAsync(() =>
+            scheduler.ScheduleAsync(request, options, TestContext.Current.CancellationToken).AsTask());
+
+        // Assert
+        _ = Assert.IsType<ArgumentException>(error);
         Assert.True(wire.Body.IsEmpty);
     }
 
@@ -134,11 +192,11 @@ public sealed class NotificationExecutionTests
         // Arrange
         var serializer = ConsumerJson.CreateSerializer();
         var wire = new Wire();
-        _ = await new FitzRequestScheduler(wire, serializer).ScheduleAsync(
-            new BrokerExecutionContextTests.Command(2),
-            new RequestScheduleSpec("0 0 * * *"),
-            new RequestRouteValues(Resource: "actual"),
-            RequestActor.CreateSystem("scheduler"), TestContext.Current.CancellationToken);
+        _ = await new FitzRequestScheduler(wire, serializer).ScheduleAsync(new BrokerExecutionContextTests.Command(2),
+            new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.CreateSystem("scheduler"))
+            {
+                RouteValues = new RequestRouteValues(Resource: "actual")
+            }, TestContext.Current.CancellationToken);
         var consumer = new FitzScheduledRequestConsumer(
             wire, serializer, "schedule://context/work/*/execute", ConsumerJson.Catalog(),
             new AllowScheduledRequestActorValidator());
@@ -213,11 +271,11 @@ public sealed class NotificationExecutionTests
         var wire = new Wire();
 
         // Act
-        var id = await new FitzRequestScheduler(wire, ConsumerJson.CreateSerializer()).ScheduleAsync(
-            new BrokerExecutionContextTests.Command(2),
-            new RequestScheduleSpec("0 0 * * *", requested),
-            new RequestRouteValues(Resource: "actual"),
-            RequestActor.CreateSystem("scheduler"), TestContext.Current.CancellationToken);
+        var id = await new FitzRequestScheduler(wire, ConsumerJson.CreateSerializer()).ScheduleAsync(new BrokerExecutionContextTests.Command(2),
+            new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *", requested), RequestActor.CreateSystem("scheduler"))
+            {
+                RouteValues = new RequestRouteValues(Resource: "actual")
+            }, TestContext.Current.CancellationToken);
 
         // Assert
         Assert.Equal(expected, wire.Mode);
@@ -232,11 +290,11 @@ public sealed class NotificationExecutionTests
 
         // Act
         var error = await Record.ExceptionAsync(() =>
-            new FitzRequestScheduler(wire, ConsumerJson.CreateSerializer()).ScheduleAsync(
-                new BrokerExecutionContextTests.Command(2),
-                new RequestScheduleSpec("0 0 * * *", (RequestScheduleDeliveryMode)42),
-                new RequestRouteValues(Resource: "actual"),
-                RequestActor.CreateSystem("scheduler"), TestContext.Current.CancellationToken).AsTask());
+            new FitzRequestScheduler(wire, ConsumerJson.CreateSerializer()).ScheduleAsync(new BrokerExecutionContextTests.Command(2),
+                new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *", (RequestScheduleDeliveryMode)42), RequestActor.CreateSystem("scheduler"))
+                {
+                    RouteValues = new RequestRouteValues(Resource: "actual")
+                }, TestContext.Current.CancellationToken).AsTask());
 
         // Assert
         _ = Assert.IsType<ArgumentOutOfRangeException>(error);
@@ -251,11 +309,11 @@ public sealed class NotificationExecutionTests
 
         // Act
         var error = await Record.ExceptionAsync(() =>
-            new FitzRequestScheduler(wire, ConsumerJson.CreateSerializer()).ScheduleAsync(
-                new BrokerExecutionContextTests.Command(2),
-                new RequestScheduleSpec("0 0 * * *"),
-                new RequestRouteValues(Resource: "actual"),
-                RequestActor.CreateSystem("scheduler"), TestContext.Current.CancellationToken).AsTask());
+            new FitzRequestScheduler(wire, ConsumerJson.CreateSerializer()).ScheduleAsync(new BrokerExecutionContextTests.Command(2),
+                new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.CreateSystem("scheduler"))
+                {
+                    RouteValues = new RequestRouteValues(Resource: "actual")
+                }, TestContext.Current.CancellationToken).AsTask());
 
         // Assert
         var invalid = Assert.IsType<InvalidOperationException>(error);
@@ -268,11 +326,11 @@ public sealed class NotificationExecutionTests
         // Arrange
         var wire = new Wire();
         var scheduler = new FitzRequestScheduler(wire, ConsumerJson.CreateSerializer());
-        var id = await scheduler.ScheduleAsync(
-            new BrokerExecutionContextTests.Command(2),
-            new RequestScheduleSpec("0 0 * * *"),
-            new RequestRouteValues(Resource: "actual"),
-            RequestActor.CreateSystem("scheduler"), TestContext.Current.CancellationToken);
+        var id = await scheduler.ScheduleAsync(new BrokerExecutionContextTests.Command(2),
+            new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.CreateSystem("scheduler"))
+            {
+                RouteValues = new RequestRouteValues(Resource: "actual")
+            }, TestContext.Current.CancellationToken);
 
         // Act
         await scheduler.CancelAsync(id, TestContext.Current.CancellationToken);

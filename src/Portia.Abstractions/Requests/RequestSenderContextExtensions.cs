@@ -1,5 +1,3 @@
-using System.Security.Claims;
-
 namespace Cntryl.Portia;
 
 /// <summary>Starts child work using explicit causal context and separately supplied transport credentials.</summary>
@@ -94,33 +92,29 @@ public static class RequestSenderContextExtensions
         }, ct);
     }
 
-    /// <summary>Creates a schedule template caused by the current execution.</summary>
+    /// <summary>Creates a schedule template caused by the parent execution.</summary>
     /// <typeparam name="TRequest">The concrete request type.</typeparam>
     /// <param name="sender">The scheduler that stores the template.</param>
     /// <param name="request">The request to schedule.</param>
-    /// <param name="spec">When and how the request fires.</param>
-    /// <param name="routeValues">
-    ///     Values for any route segment the request's
-    ///     <see cref="RequestRouteAttribute" /> left as <see cref="RequestRouteAttribute.Wildcard" />.
-    /// </param>
-    /// <param name="actor">
-    ///     The explicit system identity under which every firing executes. User and
-    ///     anonymous identities are rejected and no bearer credential is persisted.
-    /// </param>
-    /// <param name="parent">The execution this request inherits correlation and causation from.</param>
-    /// <param name="ct">A token that can cancel the operation.</param>
-    /// <returns>An identity that can later cancel the schedule.</returns>
-    public static ValueTask<string> ScheduleAsync<TRequest>(
+    /// <param name="parent">The execution that caused this request.</param>
+    /// <param name="options">The definition, explicit system identity, and optional routing.</param>
+    /// <param name="ct">Cancels the operation.</param>
+    /// <returns>The concrete route, which can later cancel or replace the schedule.</returns>
+    public static ValueTask<string> ScheduleChildAsync<TRequest>(
         this IRequestScheduler sender,
         TRequest request,
-        RequestScheduleSpec spec,
-        RequestRouteValues routeValues,
-        ClaimsPrincipal actor,
         IExecutionContext parent,
+        RequestScheduleOptions options,
         CancellationToken ct = default
-    )
-        where TRequest : IRequest, ISchedulable
-        => sender.ScheduleAsync(request, spec, routeValues, actor, ChildMetadata(request, parent), ct);
+    ) where TRequest : IRequest, ISchedulable
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        if (options.Metadata is not null)
+            throw new ArgumentException("Use ScheduleAsync when supplying explicit request metadata.", nameof(options));
+
+        return sender.ScheduleAsync(request, options with { Metadata = ChildMetadata(request, parent) }, ct);
+    }
 
     static RemoteRequestOptions RemoteChildOptions(
         IRequestBase request,

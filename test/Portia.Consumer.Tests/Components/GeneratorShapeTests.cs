@@ -102,9 +102,11 @@ public sealed class GeneratorShapeTests
 
     [Theory]
     [InlineData(
-        "builder.AddRequestSchedule(new Scheduled(), new RequestScheduleSpec(\"0 0 * * *\"), RequestRouteValues.None, RequestActor.System)")]
+        "builder.AddRequestSchedule(new Scheduled(), new RequestScheduleOptions(new RequestScheduleSpec(\"0 0 * * *\"), RequestActor.System))")]
     [InlineData(
-        "scheduler.EnsureAsync(new Scheduled(), new RequestScheduleSpec(\"0 0 * * *\"), RequestRouteValues.None, RequestActor.System)")]
+        "scheduler.EnsureAsync(new Scheduled(), new RequestScheduleOptions(new RequestScheduleSpec(\"0 0 * * *\"), RequestActor.System))")]
+    [InlineData(
+        "scheduler.ScheduleChildAsync(new Scheduled(), parent, new RequestScheduleOptions(new RequestScheduleSpec(\"0 0 * * *\"), RequestActor.System))")]
     public void ShouldRegisterOutboundSchedulableRequestGivenScheduleDeclarationOrEnsure(string invocation)
     {
         // Arrange
@@ -116,7 +118,7 @@ public sealed class GeneratorShapeTests
                        public sealed record Scheduled : IRequest, ISchedulable;
                        public static class Scenario
                        {
-                           public static void Run(IServiceCollection services, IRequestScheduler scheduler)
+                           public static void Run(IServiceCollection services, IRequestScheduler scheduler, IExecutionContext parent)
                            {
                                var builder = services.AddPortia();
                                _ = {{invocation}};

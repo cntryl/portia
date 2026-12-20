@@ -106,7 +106,7 @@ public sealed partial class RegistrationCallInterceptorGenerator : IIncrementalG
         };
         return name is "SendAsync" or "SendForResultAsync" or "StreamAsync" or "DispatchAsync"
             or "DispatchStreamAsync" or "EnqueueAsync" or "EnqueueChildAsync" or "PublishAsync"
-            or "PublishChildAsync" or "ScheduleAsync" or "EnsureAsync" or "AddRequestSchedule";
+            or "PublishChildAsync" or "ScheduleAsync" or "ScheduleChildAsync" or "EnsureAsync" or "AddRequestSchedule";
     }
 
     static bool IsRegistrationSyntax(SyntaxNode node) => node switch

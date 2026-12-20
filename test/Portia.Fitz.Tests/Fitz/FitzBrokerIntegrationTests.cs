@@ -211,15 +211,13 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         try
         {
             Assert.Equal(route, await first.EnsureAsync(new UniversalAction(1),
-                new RequestScheduleSpec("0 0 * * *"), RequestRouteValues.None,
-                RequestActor.CreateSystem("replica"), TestContext.Current.CancellationToken));
+                new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.CreateSystem("replica")), TestContext.Current.CancellationToken));
             Assert.Equal(route, await second.EnsureAsync(new UniversalAction(1),
-                new RequestScheduleSpec("0 0 * * *"), RequestRouteValues.None,
-                RequestActor.CreateSystem("replica"), TestContext.Current.CancellationToken));
+                new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.CreateSystem("replica")), TestContext.Current.CancellationToken));
             Assert.Single(await firstClient.Schedule.ListBySelectorAsync(route, TestContext.Current.CancellationToken));
 
-            _ = await second.EnsureAsync(new UniversalAction(2), new RequestScheduleSpec("0 1 * * *"),
-                RequestRouteValues.None, RequestActor.CreateSystem("replica"), TestContext.Current.CancellationToken);
+            _ = await second.EnsureAsync(new UniversalAction(2),
+                new RequestScheduleOptions(new RequestScheduleSpec("0 1 * * *"), RequestActor.CreateSystem("replica")), TestContext.Current.CancellationToken);
             var updated = Assert.Single(await firstClient.Schedule.ListBySelectorAsync(route, TestContext.Current.CancellationToken));
             var outer = JsonSerializer.Deserialize(updated.Payload.Span,
                 FitzJsonContext.Default.FitzScheduledRequestEnvelope)!;
@@ -254,8 +252,12 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         var scheduler = new FitzRequestScheduler(client.Schedule, serializer, catalog);
         var request = new IdentifiedCommand(Uuid.CreateVersion4());
         var metadata = new RequestMetadata(request.CommandId, Uuid.CreateVersion4(), Uuid.CreateVersion4());
-        var route = await scheduler.ScheduleAsync(request, new RequestScheduleSpec("0 0 * * *") { EnqueueOnFiring = true },
-            new RequestRouteValues(realm), RequestActor.CreateSystem("scheduler"), metadata, ct);
+        var route = await scheduler.ScheduleAsync(request,
+            new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *") { EnqueueOnFiring = true }, RequestActor.CreateSystem("scheduler"))
+            {
+                RouteValues = new RequestRouteValues(realm),
+                Metadata = metadata
+            }, ct);
         ReadOnlyMemory<byte> body;
 
         try
@@ -337,8 +339,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         try
         {
             scheduleId = await scheduler.ScheduleAsync(new UniversalAction(73),
-                new RequestScheduleSpec("0 0 * * *"), RequestRouteValues.None,
-                RequestActor.CreateSystem("telemetry-test"), TestContext.Current.CancellationToken);
+                new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.CreateSystem("telemetry-test")), TestContext.Current.CancellationToken);
             var stored = Assert.Single(await client.Schedule.ListBySelectorAsync(route, TestContext.Current.CancellationToken));
             var scheduled = JsonSerializer.Deserialize(stored.Payload.Span,
                 FitzJsonContext.Default.FitzScheduledRequestEnvelope)!;
