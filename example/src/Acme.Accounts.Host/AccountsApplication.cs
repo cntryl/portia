@@ -46,7 +46,7 @@ public static class AccountsApplication
             null or "Fitz" => application.AddAccountsFitzStorage(configuration),
             "Postgres" => application.AddAccountsPostgresStorage(configuration.GetConnectionString("AccountsProjection")
                 ?? throw new InvalidOperationException("Configuration value 'ConnectionStrings:AccountsProjection' is required."),
-                generation: configuration["Accounts:ProjectionGeneration"],
+                generation: configuration.GetValue<long?>("Accounts:ProjectionGeneration"),
                 shareBalanceReads: configuration.GetValue<bool>("Accounts:ShareBalanceReads")),
             "Cassie" when configuration["Accounts:ProjectionGeneration"] is not null =>
                 throw new InvalidOperationException("Cassie uses the repository's declared version. Clear 'Accounts:ProjectionGeneration'."),

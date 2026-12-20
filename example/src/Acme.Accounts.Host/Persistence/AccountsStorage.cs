@@ -32,20 +32,21 @@ public static class AccountsStorage
     /// <summary>Registers account projections backed by the configured PostgreSQL data source.</summary>
     /// <param name="builder">The shared Portia application composition.</param>
     /// <param name="connectionString">The connection string for the Accounts projection database.</param>
-    /// <param name="generation">The candidate generation this host reads or writes.</param>
+    /// <param name="generation">The ordered generation a worker on this host builds. Queries follow publication.</param>
     /// <param name="shareBalanceReads">Whether concurrent reads of the same projection snapshot share the load.</param>
     /// <returns>The same builder for further composition.</returns>
     public static PortiaBuilder AddAccountsPostgresStorage(
         this PortiaBuilder builder,
         string connectionString,
-        string? generation = null,
+        long? generation = null,
         bool shareBalanceReads = false
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        var identity = AccountsPortiaExtensions.BalanceProjection.ForGeneration(generation);
+        var identity = AccountsPortiaExtensions.BalanceProjection.ForVersion(AccountsPortiaExtensions.BalanceVersion,
+            generation: generation);
         builder.AddAccountStorage(identity, shareBalanceReads);
-        _ = builder.AddPostgresAccountRepositories(connectionString);
+        _ = builder.AddPostgresAccountRepositories(connectionString, identity);
         return ExposeProjection<PostgresAccountRepository>(builder);
     }
 

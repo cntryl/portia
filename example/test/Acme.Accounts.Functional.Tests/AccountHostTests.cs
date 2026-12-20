@@ -5,7 +5,6 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
-using System.Security.Claims;
 using System.Text.Json;
 using Acme.Accounts.Common.Features.Transactions.Commands;
 using Acme.Accounts.Common.Features.Transactions.Events;
@@ -864,60 +863,90 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
                 EventAssert.Expect<TransactionPosted>(posting => posting.AccountId == account && posting.AmountCents == 125)], ct);
     }
 
-    /// <summary>A replacement read model stays unavailable until its own worker catches up.</summary>
+    /// <summary>The running read-only API follows PostgreSQL publication and subsequent projection work.</summary>
     [Fact]
-    public async Task ShouldServeCandidateBalanceGivenProvedCutover()
+    public async Task ShouldFollowPublishedPostgresGenerationGivenExistingApi()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         var account = Uuid.CreateVersion4();
         await using var test = await fixture.CreateTestAsync(AddFitzAndPostgresAsync, ct);
         var database = test.GetResource<PostgresTestDatabase>();
-        await using var liveApi = await test.StartWebHostAsync<AccountsApi>("live-api", Settings, ct);
-        await using var live = await test.StartHostAsync<AccountsWorker>("live-worker", Settings, ct);
-        using var client = AuthenticatedClient(liveApi, account);
+        var readOnly = await database.CreateReadOnlyConnectionStringAsync(ct);
+        await using var api = await test.StartWebHostAsync<AccountsApi>("api", PostgresSettings(readOnly), ct);
+        using var client = AuthenticatedClient(api, account);
         using var opened = await OpenFundedAsync(client, account, ct);
+        using var uninitialized = await client.GetAsync(Route(account), ct);
+        await using var live = await test.StartHostAsync<AccountsWorker>("original-worker", PostgresSettings(database.ConnectionString), ct);
         _ = await WaitForBalanceAsync(client, account, 500, ct);
-        var candidateApiOptions = PostgresSettings(await database.CreateReadOnlyConnectionStringAsync(ct), "replacement");
-        await using var candidateApi = await test.StartWebHostAsync<AccountsApi>("candidate-api", candidateApiOptions, ct);
-        using var candidateClient = AuthenticatedClient(candidateApi, account);
-        using var uninitialized = await candidateClient.GetAsync(Route(account), ct);
-        await using var candidateScope = candidateApi.Services.CreateAsyncScope();
-        var accounts = candidateScope.ServiceProvider.GetRequiredService<IAccountReadRepository>();
-        var uninitializedSnapshot = await accounts.ReadWithFreshnessAsync(new TenantId(Tenant), account, ct);
-        await using var source = NpgsqlDataSource.Create(database.ConnectionString);
-        await PostgresAccountRepository.InitializeAsync(source, ct);
-        using var behind = await candidateClient.GetAsync(Route(account), ct);
-        const string operatorRole = "accounts-operator";
-        var candidateSettings = PostgresSettings(database.ConnectionString, "replacement", "portia-accounts-cutover").Settings!;
-        var candidateOptions = new PortiaHostOptions
-        {
-            Settings = new Dictionary<string, string>(candidateSettings, StringComparer.Ordinal)
-            {
-                ["PORTIA_SYSTEM_ADMIN_ROLE"] = operatorRole
-            }
-        };
-        var actor = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, "cutover-operator"), new Claim(ClaimTypes.Role, operatorRole)], "test"));
+        await using var scope = api.Services.CreateAsyncScope();
+        var repository = scope.ServiceProvider.GetRequiredService<PostgresAccountRepository>();
+        var declaration = AccountsPortiaExtensions.BalanceProjection.BindTenant(new TenantId(Tenant));
+        var first = declaration.ForVersion(AccountsPortiaExtensions.BalanceVersion).Checkpoint;
+        var next = declaration.ForVersion(AccountsPortiaExtensions.BalanceVersion, generation: 2).Checkpoint;
+        var initial = (await repository.ReadAsync(first, account, ct)).Value;
+        var candidateOptions = PostgresSettings(database.ConnectionString, 2, "portia-accounts-cutover");
 
         // Act
         await using var candidate = await test.StartHostAsync<AccountsWorker>("candidate-worker", candidateOptions, ct);
-        await using var scope = candidate.Services.CreateAsyncScope();
-        var bus = scope.ServiceProvider.GetRequiredService<IRequestBus>();
-        var status = await PortiaTest.WaitForOutcomeAsync("the replacement tenant projection to catch up",
-            token => bus.SendAsync(new GetProcessorStatus(AccountsPortiaExtensions.BalanceProjection.Name, Tenant), actor, token),
-            result => result.IsSuccess && result.Value.Progress?.IsCaughtUp == true, ct: ct);
-        var balance = await WaitForBalanceAsync(candidateClient, account, 500, ct);
+        var published = await PortiaTest.WaitForOutcomeAsync("the existing API to resolve the published PostgreSQL generation",
+            token => repository.ReadAsync(first, account, token),
+            result => result.IsSuccess && result.Value.Identity == next, ct: ct);
+        using var deposit = await DepositAsync(client, account, 125, ct);
+        var updated = await WaitForBalanceAsync(client, account, 625, ct);
+        var accounts = scope.ServiceProvider.GetRequiredService<IAccountReadRepository>();
+        var caughtUp = await PortiaTest.WaitForOutcomeAsync("the original API to confirm the published balance is caught up",
+            token => accounts.ReadCaughtUpAsync(new TenantId(Tenant), account, token),
+            result => result.IsSuccess && result.Value.BalanceCents == 625, ct: ct);
 
         // Assert
         Assert.Equal(HttpStatusCode.Created, opened.StatusCode);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, uninitialized.StatusCode);
-        Assert.False(uninitializedSnapshot.IsSuccess);
-        Assert.Equal("The selected balance projection has not been initialized.", uninitializedSnapshot.Error.Message);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, behind.StatusCode);
-        Assert.True(status.Value.Progress?.IsCaughtUp);
-        Assert.Equal(new AccountReadModel(account, 500), balance);
-        Assert.Equal(balance, await ReadBalanceAsync(client, account, ct));
+        Assert.Equal(first, initial.Identity);
+        Assert.Equal(initial.Model, published.Value.Model);
+        Assert.Equal(initial.Source, published.Value.Source);
+        Assert.Equal(HttpStatusCode.NoContent, deposit.StatusCode);
+        Assert.Equal(new AccountReadModel(account, 625), updated);
+        Assert.Equal(updated, caughtUp.Value);
+    }
+
+    /// <summary>An API built for the prior model shape reports retryable unavailability after publication.</summary>
+    [Fact]
+    public async Task ShouldReportUnavailableGivenIncompatiblePublishedPostgresModel()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        await using var test = await fixture.CreateTestAsync(AddFitzAndPostgresAsync, ct);
+        var database = test.GetResource<PostgresTestDatabase>();
+        var readOnly = await database.CreateReadOnlyConnectionStringAsync(ct);
+        await using var api = await test.StartWebHostAsync<AccountsApi>("api", PostgresSettings(readOnly), ct);
+        using var client = AuthenticatedClient(api, account);
+        using var opened = await OpenFundedAsync(client, account, ct);
+        await using var live = await test.StartHostAsync<AccountsWorker>("original-worker", PostgresSettings(database.ConnectionString), ct);
+        var initial = await WaitForBalanceAsync(client, account, 500, ct);
+        var events = api.Services.GetRequiredService<IDomainEventReader>();
+        await using var source = NpgsqlDataSource.Create(database.ConnectionString);
+        var replacement = AccountsPortiaExtensions.BalanceProjection.ForVersion(AccountsPortiaExtensions.BalanceVersion + 1);
+        await using var candidate = new ApplicationFixture(builder =>
+        {
+            _ = builder.Services.AddSingleton(events);
+            _ = builder.Services.AddScoped<IAccountProjectionRepository>(_ => new PostgresAccountRepository(source, replacement));
+            _ = builder.AddEventStreamSource<AccountOpened>(replacement.Checkpoint.Pattern)
+                .AddEventStreamSource<TransactionPosted>(replacement.Checkpoint.Pattern)
+                .AddEventStreamSource<BalanceSettled>(replacement.Checkpoint.Pattern)
+                .AddAccountProjection(replacement);
+        });
+
+        // Act
+        await candidate.RunUntilIdleAsync([new TenantId(Tenant)], ct);
+        using var incompatible = await client.GetAsync(Route(account), ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Created, opened.StatusCode);
+        Assert.Equal(new AccountReadModel(account, 500), initial);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, incompatible.StatusCode);
+        Assert.Equal("true", Assert.Single(incompatible.Headers.GetValues(ResultHttpExtensions.TransientHeaderName)));
     }
 
     /// <summary>A different event history cannot reuse the old balance even at the same source position.</summary>
@@ -1066,7 +1095,7 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
 
     static PortiaHostOptions PostgresSettings(
         string connectionString,
-        string? generation = null,
+        long? generation = null,
         string applicationName = "portia-accounts-tests"
     )
     {
@@ -1078,7 +1107,7 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         };
 
         if (generation is not null)
-            settings["Accounts:ProjectionGeneration"] = generation;
+            settings["Accounts:ProjectionGeneration"] = generation.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         return new PortiaHostOptions { Settings = settings };
     }
