@@ -5,6 +5,21 @@ namespace Cntryl.Portia;
 /// <summary>Verifies deployment-level Fitz listener discovery from selected request handlers.</summary>
 public sealed class PortiaFitzBuilderTests
 {
+    /// <summary>Fitz composition keeps native notices separate from the request worker surface.</summary>
+    [Fact]
+    public void ShouldOmitRequestNoticeTransportGivenFitzComposition()
+    {
+        // Arrange
+        var services = new ServiceCollection();
+
+        // Act
+        _ = services.AddPortia().AddFitz(new ClientConfig(new Uri("ws://127.0.0.1:1/ws")));
+
+        // Assert
+        Assert.DoesNotContain(services, entry => entry.ServiceType.Name == "INoticeRequestSender");
+        Assert.Null(typeof(PortiaFitzBuilder).GetMethod("AddNoticeWorkers"));
+    }
+
     /// <summary>An application-supplied coordinator owns workload identity independently of Fitz.</summary>
     [Fact]
     public async Task ShouldAllowWorkloadsGivenCustomCoordinatorWithoutFleetIdentity()
@@ -413,7 +428,7 @@ public sealed class PortiaFitzBuilderTests
 
     /// <summary>Every explicitly composed selector must resolve independently.</summary>
     [Fact]
-    public void ShouldIdentifyMissingNoticeHandlersGivenQueueAndNoticeSelectorsWhenWorkersAreResolved()
+    public void ShouldIdentifyMissingScheduleHandlersGivenQueueAndScheduleSelectorsWhenWorkersAreResolved()
     {
         // Arrange
         var services = new ServiceCollection();
@@ -424,12 +439,12 @@ public sealed class PortiaFitzBuilderTests
         var fitz = new PortiaFitzBuilder(application);
 
         // Act
-        _ = fitz.AddQueueRoute<FitzHostedRequest>().AddNoticeWorkers();
+        _ = fitz.AddQueueRoute<FitzHostedRequest>().AddScheduledWorkers();
 
         // Assert
         var error = Assert.Throws<InvalidOperationException>(() => _ = fitz.Workers);
 
-        Assert.Contains("AddNoticeWorkers()", error.Message, StringComparison.Ordinal);
+        Assert.Contains("AddScheduledWorkers()", error.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("AddQueueRoute", error.Message, StringComparison.Ordinal);
     }
 
@@ -457,14 +472,14 @@ public sealed class PortiaFitzBuilderTests
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
         _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedRequest(
-            Transport<FitzHostedRequest>([RequestTransportId.Notice, RequestTransportId.Queue]));
+            Transport<FitzHostedRequest>([RequestTransportId.Schedule, RequestTransportId.Queue]));
         var fitz = new PortiaFitzBuilder(application);
 
         // Act
         _ = fitz.UseFleet(new FleetRunOptions { MembershipSelector = "lease://app/members/*" });
 
         // Assert
-        Assert.IsType<FitzNoticeWorkerDefinition>(Assert.Single(fitz.Workers));
+        Assert.IsType<FitzScheduleWorkerDefinition>(Assert.Single(fitz.Workers));
     }
 
     /// <summary>A workload-only deployment can explicitly opt out of the default request listeners.</summary>
@@ -626,7 +641,7 @@ public sealed class PortiaFitzBuilderTests
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
         _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedRequest(CallableTransport<FitzHostedRequest>(
-            RequestTransportId.Queue, RequestTransportId.Notice, RequestTransportId.Schedule));
+            RequestTransportId.Queue, RequestTransportId.Schedule));
         _ = application.AddGeneratedRequest(Transport<FitzOutboundOnlyRequest>([RequestTransportId.Queue]));
         var fitz = new PortiaFitzBuilder(application);
 
@@ -639,7 +654,6 @@ public sealed class PortiaFitzBuilderTests
             [
                 "rpc:",
                 "queue:queue://app/accounts/*",
-                new FitzNoticeWorkerDefinition("notice://app/accounts/*").Key,
                 new FitzScheduleWorkerDefinition("schedule://app/accounts/*/run").Key
             ],
             fitz.Workers.Select(worker => worker.Key));
@@ -699,18 +713,18 @@ public sealed class PortiaFitzBuilderTests
         _ = application.AddGeneratedHandler(new RequestRegistration<FitzHostedRequest, FitzHostedHandler>());
         _ = application.AddRequestActorPolicy<FitzHostedRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedRequest(Transport<FitzHostedRequest>([
-            RequestTransportId.Callable, RequestTransportId.Queue, RequestTransportId.Notice
+            RequestTransportId.Callable, RequestTransportId.Queue, RequestTransportId.Schedule
         ]));
         var fitz = new PortiaFitzBuilder(application);
 
         // Act
-        _ = fitz.AddQueueRoute<FitzHostedRequest>().AddNoticeWorkers();
+        _ = fitz.AddQueueRoute<FitzHostedRequest>().AddScheduledWorkers();
 
         // Assert
         Assert.Equal(
             [
                 "queue:queue://app/accounts/*",
-                new FitzNoticeWorkerDefinition("notice://app/accounts/*").Key
+                new FitzScheduleWorkerDefinition("schedule://app/accounts/*/run").Key
             ],
             fitz.Workers.Select(worker => worker.Key));
     }

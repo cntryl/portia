@@ -140,7 +140,7 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
             [RequestTransportId.Schedule], new RequestRouteAttribute("*", "startup", "schedule", "first"),
             new DiscriminatorAttribute("test.startup.schedule-first"));
         var second = new RequestTransportRegistration(typeof(FitzHostedRequest),
-            [handoff ? RequestTransportId.Schedule : RequestTransportId.Notice],
+            [handoff ? RequestTransportId.Schedule : RequestTransportId.Callable],
             new RequestRouteAttribute("*", "startup", "schedule", "second"),
             new DiscriminatorAttribute("test.startup.schedule-second"));
         var services = new ServiceCollection();

@@ -218,7 +218,7 @@ public sealed class ComponentRegistrationTests
         var sendWelcomeEmail = Assert.Single(registrations, r => r.RequestType == typeof(SendWelcomeEmail));
         Assert.True(sendWelcomeEmail.Transports.SetEquals(
         [
-            RequestTransportId.Callable, RequestTransportId.Queue, RequestTransportId.Notice,
+            RequestTransportId.Callable, RequestTransportId.Queue,
             RequestTransportId.Schedule
         ]));
         Assert.Equal("welcome", sendWelcomeEmail.Route.Operation);

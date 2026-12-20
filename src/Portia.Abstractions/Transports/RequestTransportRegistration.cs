@@ -3,7 +3,7 @@ namespace Cntryl.Portia;
 /// <summary>
 ///     Describes one out-of-process-reachable request discovered at compile time — its route and
 ///     which transports it declared itself reachable through — so a host can wire up the RPC
-///     workers, queue consumers, notice consumers, and schedule consumers it actually needs without
+///     workers, queue consumers, and schedule consumers it actually needs without
 ///     runtime assembly scanning or reflection.
 /// </summary>
 /// <param name="requestType">The concrete request type.</param>

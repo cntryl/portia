@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 namespace Cntryl.Portia;
 
 /// <summary>
-///     Dispatches one-way request notifications (Fitz notice fanout, a fired Fitz schedule entry) to
+///     Dispatches one-way request notifications such as a fired Fitz schedule entry to
 ///     the request bus, so a command's handler is the same regardless of origin. There is no queueing
 ///     or redelivery for this transport shape — a failed dispatch is simply lost, not retried.
 /// </summary>

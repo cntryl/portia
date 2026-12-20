@@ -27,9 +27,6 @@ public readonly record struct RequestTransportId
     /// <summary>Gets the built-in queue capability.</summary>
     public static RequestTransportId Queue => new("queue");
 
-    /// <summary>Gets the built-in notification capability.</summary>
-    public static RequestTransportId Notice => new("notice");
-
     /// <summary>Gets the built-in scheduling capability.</summary>
     public static RequestTransportId Schedule => new("schedule");
 

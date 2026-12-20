@@ -44,23 +44,6 @@ public sealed class RequestTransportMarkerTests
         Assert.Equal(typeof(RequestQueueOptions), enqueue.GetParameters()[1].ParameterType);
     }
 
-    /// <summary>Live notices use one provider-implemented publication method.</summary>
-    [Fact]
-    public void ShouldRequireSingleNoticePublicationGivenSenderContract()
-    {
-        // Arrange
-        var notice = typeof(INoticeRequestSender);
-
-        // Act
-        var methods = notice.GetMethods();
-
-        // Assert
-        var publish = Assert.Single(methods);
-        Assert.True(publish.IsAbstract);
-        Assert.Equal("PublishAsync", publish.Name);
-        Assert.Equal(typeof(RequestNoticeOptions), publish.GetParameters()[1].ParameterType);
-    }
-
     /// <summary>Default transport helpers carry the caller's typed operation identity.</summary>
     [Fact]
     public async Task ShouldPreserveTypedIdentityGivenDefaultTransportHelpers()
@@ -68,7 +51,6 @@ public sealed class RequestTransportMarkerTests
         // Arrange
         var remote = new FakeRemoteRequestSender();
         var queue = new FakeRequestQueuePublisher();
-        var notice = new FakeNoticeRequestSender();
         var scheduler = new FakeRequestScheduler();
         var request = new IdentifiedCommand(Uuid.CreateVersion4());
         var route = new RequestRouteValues();
@@ -81,7 +63,6 @@ public sealed class RequestTransportMarkerTests
             ct: TestContext.Current.CancellationToken);
         var querySendId = remote.LastMetadata!.RequestId;
         await ((IRequestQueuePublisher)queue).EnqueueAsync(request, new RequestQueueOptions { RouteValues = route }, TestContext.Current.CancellationToken);
-        await ((INoticeRequestSender)notice).PublishAsync(request, new RequestNoticeOptions { RouteValues = route }, TestContext.Current.CancellationToken);
         _ = await ((IRequestScheduler)scheduler).ScheduleAsync(request,
             new RequestScheduleOptions(new RequestScheduleSpec("* * * * *"), RequestActor.System) { RouteValues = route }, TestContext.Current.CancellationToken);
 
@@ -89,7 +70,6 @@ public sealed class RequestTransportMarkerTests
         Assert.Equal(request.CommandId, sendId);
         Assert.Equal(query.CommandId, querySendId);
         Assert.Equal(request.CommandId, queue.LastMetadata!.RequestId);
-        Assert.Equal(request.CommandId, notice.LastMetadata!.RequestId);
         Assert.Equal(request.CommandId, scheduler.LastMetadata!.RequestId);
     }
 
@@ -122,7 +102,6 @@ public sealed class RequestTransportMarkerTests
         // Arrange
         IRemoteRequestSender remoteSender = new FakeRemoteRequestSender();
         IRequestQueuePublisher queuePublisher = new FakeRequestQueuePublisher();
-        INoticeRequestSender noticeSender = new FakeNoticeRequestSender();
         IRequestScheduler scheduler = new FakeRequestScheduler();
         var request = new SendWelcomeEmail(Uuid.CreateVersion4());
         var routeValues = new RequestRouteValues("tenant-123");
@@ -130,7 +109,6 @@ public sealed class RequestTransportMarkerTests
         var sendResult = await remoteSender.SendAsync(request, new RemoteRequestOptions { RouteValues = routeValues },
             TestContext.Current.CancellationToken);
         await queuePublisher.EnqueueAsync(request, new RequestQueueOptions { RouteValues = routeValues }, TestContext.Current.CancellationToken);
-        await noticeSender.PublishAsync(request, new RequestNoticeOptions { RouteValues = routeValues }, TestContext.Current.CancellationToken);
 
         // Act
         var scheduleId = await scheduler.ScheduleAsync(request,
@@ -204,22 +182,6 @@ public sealed class RequestTransportMarkerTests
         public ValueTask EnqueueAsync<TRequest>(
             TRequest request,
             RequestQueueOptions? options = null,
-            CancellationToken ct = default
-        )
-            where TRequest : IRequest
-        {
-            LastMetadata = options?.Metadata ?? RequestMetadata.FromRequest(request);
-            return ValueTask.CompletedTask;
-        }
-    }
-
-    sealed class FakeNoticeRequestSender : INoticeRequestSender
-    {
-        public RequestMetadata? LastMetadata { get; private set; }
-
-        public ValueTask PublishAsync<TRequest>(
-            TRequest request,
-            RequestNoticeOptions? options = null,
             CancellationToken ct = default
         )
             where TRequest : IRequest

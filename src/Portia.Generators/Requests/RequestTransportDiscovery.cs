@@ -178,7 +178,7 @@ static class RequestTransportDiscovery
             return null;
         }
 
-        // A streamed request has no RPC, queue, notice, or schedule transport at all today —
+        // A streamed request has no RPC, queue, or schedule transport at all today —
         // only MapPortiaGetStream/MapPortiaGetSse exist for it, wired directly by the HTTP
         // binding generator without going through this transport table.
         if (IsStream(symbol))

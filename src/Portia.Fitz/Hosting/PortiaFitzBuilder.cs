@@ -12,7 +12,7 @@ namespace Cntryl.Portia;
 public sealed class PortiaFitzBuilder
 {
     static readonly RequestTransportId[] AllBuiltInTransports =
-        [RequestTransportId.Callable, RequestTransportId.Queue, RequestTransportId.Notice, RequestTransportId.Schedule];
+        [RequestTransportId.Callable, RequestTransportId.Queue, RequestTransportId.Schedule];
 
     readonly PortiaBuilder _application;
     readonly HashSet<string> _capabilities = [with(StringComparer.Ordinal)];
@@ -167,7 +167,7 @@ public sealed class PortiaFitzBuilder
         return this;
     }
 
-    /// <summary>Registers outbound RPC, queue, notice, and scheduling clients without starting listeners.</summary>
+    /// <summary>Registers outbound RPC, queue, and scheduling clients without starting listeners.</summary>
     internal PortiaFitzBuilder AddRequestClients()
     {
         if (!_capabilities.Add("clients"))
@@ -193,10 +193,6 @@ public sealed class PortiaFitzBuilder
             () => Fleet?.ShardCount ?? FleetRunOptions.DefaultShardCount));
         services.TryAddSingleton<IRequestQueuePublisher>(provider => new FitzRequestQueuePublisher(
             provider.GetRequiredService<FitzApplicationConnection>().Client.Queue,
-            provider.GetRequiredService<IRequestSerializer>(),
-            provider.GetRequiredService<RequestTransportCatalog>()));
-        services.TryAddSingleton<INoticeRequestSender>(provider => new FitzNoticeRequestSender(
-            provider.GetRequiredService<FitzApplicationConnection>().Client.Notice,
             provider.GetRequiredService<IRequestSerializer>(),
             provider.GetRequiredService<RequestTransportCatalog>()));
         services.TryAddSingleton<IRequestScheduler>(provider => new FitzRequestScheduler(
@@ -227,10 +223,6 @@ public sealed class PortiaFitzBuilder
         _ = _queueRequests.Add(typeof(TRequest));
         return EnableWorkers([RequestTransportId.Queue], false);
     }
-
-    /// <summary>Activates notice listeners for all selected handlers accepting notifiable requests.</summary>
-    /// <returns>This builder, for chaining.</returns>
-    public PortiaFitzBuilder AddNoticeWorkers() => EnableWorkers([RequestTransportId.Notice], true);
 
     /// <summary>Activates schedule listeners for all selected handlers accepting schedulable requests.</summary>
     /// <returns>This builder, for chaining.</returns>
@@ -476,7 +468,6 @@ public sealed class PortiaFitzBuilder
         // record and a line here rather than another arm in a switch over stringly-typed kinds.
         AddRpc();
         AddQueues();
-        AddTransport(RequestTransportId.Notice, FitzNoticeWorkerDefinition.For);
         AddTransport(RequestTransportId.Schedule, FitzScheduleWorkerDefinition.For);
         return workers;
 
@@ -544,7 +535,6 @@ public sealed class PortiaFitzBuilder
 
     void ValidateRequiredWorkers()
     {
-        Require(RequestTransportId.Notice, "AddNoticeWorkers()", "notifiable");
         Require(RequestTransportId.Schedule, "AddScheduledWorkers()", "schedulable");
 
         void Require(RequestTransportId transport, string selector, string capability)
