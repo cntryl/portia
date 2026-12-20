@@ -67,3 +67,17 @@ bus returns transient `Unavailable`. Reconcile any steps the application already
 reuse the original operation identity when retrying on a host with the required reader. An
 unknown event name, invalid envelope, or missing reader for a historical version still fails
 explicitly. [Command replay across versions](../test/Portia.Tests/Requests/EventSchemaDispatchTests.cs)
+
+## Deploy queued request readers before publishers
+
+Deploy workers that accept the new request schema before publishing it. Keep earlier contracts
+readable for the lifetime of queued or scheduled requests already in flight.
+
+An older worker that receives a recognized request name at a newer version releases the original
+delivery for a compatible worker. It bypasses Portia's terminal-attempt callback at that point,
+before dispatch. A configured positive retry delay applies. With the default or immediate retry
+setting, Fitz uses the reservation-duration delay or lets the reservation expire on a broker
+without delayed NACK support. The original request ID, broker retry policy, and expiry still apply.
+After decoding, a compatible worker validates the actor, authorizes execution, and applies normal
+handler failure policy using the transport's actual attempt count when available.
+[Queue retry and crash recovery](fitz.md#queue-retry-limits)

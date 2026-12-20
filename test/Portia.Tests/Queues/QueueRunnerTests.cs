@@ -671,6 +671,69 @@ public sealed class QueueRunnerTests
         Assert.False(queued.Completed);
     }
 
+    /// <summary>A newer request remains eligible for a compatible worker after an old worker reaches its retry limit.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(6)]
+    public async Task ShouldReleaseRequestGivenNewerSchemaAtAndAfterTerminalAttempt(int? retrySeconds)
+    {
+        // Arrange
+        const string contract = "test.change-value";
+        var route = new RequestRouteAttribute("test", "test", "value", "change");
+        var writer = new JsonRequestSerializer(
+            [new RequestTransportRegistration(typeof(ChangeValue), [RequestTransportId.Queue], route,
+                new DiscriminatorAttribute(contract, 2))], TestJson.Options());
+        var reader = new JsonRequestSerializer(
+            [new RequestTransportRegistration(typeof(ChangeValue), [RequestTransportId.Queue], route,
+                new DiscriminatorAttribute(contract, 1))], TestJson.Options());
+        var request = new ChangeValue(1);
+        var metadata = RequestMetadata.Create();
+        var retryDelay = retrySeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : (TimeSpan?)null;
+        var stored = writer.Serialize(request, "valid-token", metadata, null);
+        var first = new FakeQueuedRequest(request, attempt: 2, metadata: metadata, readRequest: ReadOnOldHost);
+        var retried = new FakeQueuedRequest(request, attempt: 3, metadata: metadata, readRequest: ReadOnOldHost);
+        var later = new FakeQueuedRequest(request, attempt: 4, metadata: metadata, readRequest: ReadOnOldHost);
+        var next = new FakeQueuedRequest(new ChangeValue(7));
+        var handler = new ChangeValueHandler();
+        using var busHost = PortiaTestBus.Create(handler);
+        var terminal = new RecordingTerminalHandler();
+        var runner = new QueueRunner(new FakeQueueConsumer([first, retried, later, next]), RequestDeliveryScopes.FixedQueue(
+            busHost.Bus, new TestRequestActorValidator(),
+            new QueueRunnerOptions { TerminalAttempt = 3, RetryDelay = retryDelay }, terminal));
+        DeserializedRequest? decoded = null;
+        var compatible = new FakeQueuedRequest(request, attempt: 5, metadata: metadata,
+            readRequest: () => (IRequest)(decoded = writer.DeserializeEnvelope(stored)).Request);
+        var compatibleHandler = new ChangeValueHandler();
+        using var compatibleHost = PortiaTestBus.Create(compatibleHandler);
+        var compatibleRunner = new QueueRunner(new FakeQueueConsumer([compatible]), RequestDeliveryScopes.FixedQueue(
+            compatibleHost.Bus, new TestRequestActorValidator(), new QueueRunnerOptions { TerminalAttempt = 3 }, terminal));
+        var ct = TestContext.Current.CancellationToken;
+
+        // Act
+        await runner.RunAsync(ct);
+        await compatibleRunner.RunAsync(ct);
+
+        // Assert
+        Assert.Empty(terminal.Failures);
+        var explicitDelay = retrySeconds is > 0;
+        Assert.All([first, retried, later], delivery =>
+        {
+            Assert.Equal(explicitDelay ? 0 : 1, delivery.AbandonmentCount);
+            Assert.Equal(explicitDelay ? 1 : 0, delivery.Retries);
+            Assert.Equal(explicitDelay ? retryDelay : null, delivery.RetryDelay);
+            Assert.False(delivery.Completed);
+        });
+        Assert.True(next.Completed);
+        Assert.Equal(7, handler.LastValue);
+        Assert.True(compatible.Completed);
+        Assert.Equal(1, compatibleHandler.LastValue);
+        Assert.Equal(metadata, decoded?.Metadata);
+        Assert.Equal("valid-token", decoded?.ActorToken);
+
+        IRequest ReadOnOldHost() => (IRequest)reader.DeserializeEnvelope(stored).Request;
+    }
+
     /// <summary>A retryable read failure reaches the callback at threshold and remains transport-owned.</summary>
     [Fact]
     public async Task ShouldAbandonRetryableEnvelopeFailureAtTerminalAttemptGivenHandler()
@@ -1377,6 +1440,7 @@ public sealed class QueueRunnerTests
         RequestTraceContext? traceContext = null,
         RequestMetadata? metadata = null,
         bool throwOnRetry = false,
+        Func<IRequest>? readRequest = null,
         CancellationToken reservation = default) : IQueuedRequest
     {
         public CancellationToken ReservationCancellation => reservation;
@@ -1405,7 +1469,7 @@ public sealed class QueueRunnerTests
                 ? throw new InvalidRequestTransportException(request, RequestTransportId.Queue)
                 : throwOnDispatch
                     ? new ThrowingChangeValue(0)
-                    : request;
+                    : readRequest?.Invoke() ?? request;
 
         public string? ActorToken { get; } = actorToken;
 

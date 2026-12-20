@@ -63,14 +63,17 @@ public sealed class JsonRequestSerializerContractTests
         var serializer = TestJson.Serializer(typeof(UniversalAction));
         var envelope = Envelope(serializer);
 
-        // Act
         envelope["contract"] = "test.shared.not-deployed-here";
 
+        // Act
+        var failure = Record.Exception(() => serializer.DeserializeEnvelope(Bytes(envelope)));
+
         // Assert
-        var error = Assert.Throws<InvalidOperationException>(() => serializer.DeserializeEnvelope(Bytes(envelope)));
+        var error = Assert.IsType<InvalidOperationException>(failure);
 
         Assert.Contains("Unknown request contract", error.Message, StringComparison.Ordinal);
         Assert.Contains("test.shared.not-deployed-here", error.Message, StringComparison.Ordinal);
+        Assert.Equal(RequestEnvelopeFailureKind.Retryable, RequestEnvelopeFailure.GetKind(error));
     }
 
     /// <summary>
@@ -84,14 +87,16 @@ public sealed class JsonRequestSerializerContractTests
         // Arrange
         var serializer = TestJson.Serializer(typeof(UniversalAction));
         var envelope = Envelope(serializer);
-
-        // Act
         envelope["contract_version"] = 99;
 
+        // Act
+        var failure = Record.Exception(() => serializer.DeserializeEnvelope(Bytes(envelope)));
+
         // Assert
-        var error = Assert.Throws<InvalidOperationException>(() => serializer.DeserializeEnvelope(Bytes(envelope)));
+        var error = Assert.IsType<InvalidOperationException>(failure);
 
         Assert.Contains("version 99", error.Message, StringComparison.Ordinal);
+        Assert.Equal(RequestEnvelopeFailureKind.NewerContractVersion, RequestEnvelopeFailure.GetKind(error));
     }
 
     /// <summary>
