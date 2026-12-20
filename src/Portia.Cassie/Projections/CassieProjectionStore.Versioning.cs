@@ -231,6 +231,11 @@ public abstract partial class CassieProjectionStore
             else
                 await PrepareAsync().ConfigureAwait(false);
         }
+        else if (row.Active != version)
+        {
+            // The preparation receipt proves the DDL committed. Verify the retained target before resuming replay.
+            await VerifyRebuildTargetAsync(identity, row, source, ct).ConfigureAwait(false);
+        }
 
         _versionState = new VersionState(identity, key, row, source, reader);
 
@@ -490,6 +495,17 @@ public abstract partial class CassieProjectionStore
     InvalidOperationException IncompleteHistory() =>
         new($"Projection '{_componentName}' cannot rebuild because its recorded source history is incomplete.");
 
+    async ValueTask VerifyRebuildTargetAsync(
+        CheckpointIdentity identity,
+        VersionRow row,
+        IProjectionRebuildSource source,
+        CancellationToken ct
+    )
+    {
+        if (await source.ReadRebuildTargetAsync(identity.Pattern, row.Target, ct).ConfigureAwait(false) != row.TargetSource)
+            throw IncompleteHistory();
+    }
+
     async ValueTask IVersionedProjectionStore.ActivateVersionAsync(
         ProjectionCheckpoint checkpoint,
         bool sourceDrained,
@@ -530,9 +546,9 @@ public abstract partial class CassieProjectionStore
         if ((committed?.Cursor ?? "") != (checkpoint.Cursor.Value ?? ""))
             throw VersionChanged();
 
-        if (await state.Source.ReadRebuildTargetAsync(state.Identity.Pattern, state.Row.Target, ct)
-                .ConfigureAwait(false) != state.Row.TargetSource ||
-            committed is { Cursor.Length: > 0 } &&
+        await VerifyRebuildTargetAsync(state.Identity, state.Row, state.Source, ct).ConfigureAwait(false);
+
+        if (committed is { Cursor.Length: > 0 } &&
             (committed.Value.Source is not { } lastSource || !await lastSource.MatchesAsync(state.Reader, ct).ConfigureAwait(false)))
         {
             throw IncompleteHistory();
@@ -555,11 +571,12 @@ public abstract partial class CassieProjectionStore
     async ValueTask FenceVersionWriteAsync(
         CassieConnection connection,
         CassieTransaction transaction,
+        VersionState? state,
         ProjectionCheckpoint checkpoint,
         CancellationToken ct
     )
     {
-        if (_versionState is not { } state)
+        if (state is null)
             return;
 
         var reached = state.Source.Compare(state.Identity.Pattern, checkpoint.Cursor, state.Row.Target) >= 0;
