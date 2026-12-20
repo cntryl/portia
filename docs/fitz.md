@@ -75,6 +75,14 @@ state can be lost after a broker crash. Rebuild derived data from events and mak
 safe to replay.
 See [projectors and reactors](projectors-and-reactors.md#fitz-kv-persistence) for repository wiring.
 
+## Live notice publication
+
+Publish a notice through `INoticeRequestSender.PublishAsync`. Pass `RequestNoticeOptions`
+for route values, an explicit credential, or an existing logical identity. `PublishChildAsync`
+derives metadata from its parent and uses the parent's validated credential when the caller
+omits a credential. Each receiving worker revalidates the credential. A notice published
+without a connected subscriber is lost.
+
 ## Queue publication options
 
 Pass `RequestQueueOptions` to `EnqueueAsync` when a request needs routing, a credential, or delivery controls:

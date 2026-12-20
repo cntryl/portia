@@ -250,3 +250,23 @@ Cntryl.Portia.RemoteRequestOptions.Metadata.get -> Cntryl.Portia.RequestMetadata
 Cntryl.Portia.RemoteRequestOptions.Metadata.init -> void
 Cntryl.Portia.RemoteRequestOptions.RouteValues.get -> Cntryl.Portia.RequestRouteValues!
 Cntryl.Portia.RemoteRequestOptions.RouteValues.init -> void
+*REMOVED*Cntryl.Portia.INoticeRequestSender.PublishAsync<TRequest>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.RequestMetadata! metadata, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+*REMOVED*Cntryl.Portia.INoticeRequestSender.PublishAsync<TRequest>(TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+*REMOVED*static Cntryl.Portia.RequestSenderContextExtensions.PublishAsync<TRequest>(this Cntryl.Portia.INoticeRequestSender! sender, TRequest request, Cntryl.Portia.RequestRouteValues! routeValues, string? actorToken, Cntryl.Portia.IExecutionContext! parent, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.INoticeRequestSender.PublishAsync<TRequest>(TRequest request, Cntryl.Portia.RequestNoticeOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.RequestNoticeOptions
+Cntryl.Portia.RequestNoticeOptions.RequestNoticeOptions() -> void
+Cntryl.Portia.RequestNoticeOptions.ActorToken.get -> string?
+Cntryl.Portia.RequestNoticeOptions.ActorToken.init -> void
+Cntryl.Portia.RequestNoticeOptions.Metadata.get -> Cntryl.Portia.RequestMetadata?
+Cntryl.Portia.RequestNoticeOptions.Metadata.init -> void
+Cntryl.Portia.RequestNoticeOptions.RouteValues.get -> Cntryl.Portia.RequestRouteValues!
+Cntryl.Portia.RequestNoticeOptions.RouteValues.init -> void
+static Cntryl.Portia.RequestSenderContextExtensions.PublishChildAsync<TRequest>(this Cntryl.Portia.INoticeRequestSender! sender, TRequest request, Cntryl.Portia.IExecutionContext! parent, Cntryl.Portia.RequestNoticeOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.RequestNoticeOptions.<Clone>$() -> Cntryl.Portia.RequestNoticeOptions!
+Cntryl.Portia.RequestNoticeOptions.Equals(Cntryl.Portia.RequestNoticeOptions? other) -> bool
+override Cntryl.Portia.RequestNoticeOptions.Equals(object? obj) -> bool
+override Cntryl.Portia.RequestNoticeOptions.GetHashCode() -> int
+override Cntryl.Portia.RequestNoticeOptions.ToString() -> string!
+static Cntryl.Portia.RequestNoticeOptions.operator !=(Cntryl.Portia.RequestNoticeOptions? left, Cntryl.Portia.RequestNoticeOptions? right) -> bool
+static Cntryl.Portia.RequestNoticeOptions.operator ==(Cntryl.Portia.RequestNoticeOptions? left, Cntryl.Portia.RequestNoticeOptions? right) -> bool

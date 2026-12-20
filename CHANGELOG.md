@@ -106,6 +106,9 @@ alerts are as breaking to change as an API.
   routing, the credential, logical metadata, delay, and message lifetime. Use
   `EnqueueChildAsync` to send work with inherited causation.
 
+- Notice senders accept one `RequestNoticeOptions` argument on `PublishAsync`. Use
+  `PublishChildAsync` to carry causal metadata and the validated parent credential.
+
 ## 0.24.10
 
 - Run Fitz, Cassie, and Sqrzl test and qualification workflows from `:latest` instead of

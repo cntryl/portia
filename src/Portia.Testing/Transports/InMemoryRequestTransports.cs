@@ -45,12 +45,11 @@ public sealed class InMemoryRequestTransports(
     /// <inheritdoc />
     public ValueTask PublishAsync<TRequest>(
         TRequest request,
-        RequestRouteValues routeValues,
-        string? actorToken,
-        RequestMetadata metadata,
+        RequestNoticeOptions? options = null,
         CancellationToken ct = default
     ) where TRequest : IRequest, INotifiable =>
-        Capture(_notices, request, routeValues, actorToken, metadata, null, ct);
+        Capture(_notices, request, options?.RouteValues ?? RequestRouteValues.None, options?.ActorToken,
+            options?.Metadata ?? RequestMetadata.FromRequest(request), null, ct);
 
     /// <inheritdoc />
     public async ValueTask<RemoteRequestOutcome> SendAsync<TRequest>(

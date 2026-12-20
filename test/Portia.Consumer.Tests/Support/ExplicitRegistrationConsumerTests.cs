@@ -99,7 +99,7 @@ public sealed class ExplicitRegistrationConsumerTests
                                   public static ValueTask Queue(IRequestQueuePublisher sender)
                                       => sender.EnqueueAsync(new QueueAccount(10));
                                   public static ValueTask Notice(INoticeRequestSender sender)
-                                      => sender.PublishAsync(new NoticeAccount(10), new RequestRouteValues(), null);
+                                      => sender.PublishAsync(new NoticeAccount(10));
                                   public static ValueTask<string> Schedule(IRequestScheduler sender, RequestScheduleSpec spec)
                                       => sender.ScheduleAsync(new ScheduleAccount(10), spec, new RequestRouteValues(), RequestActor.System);
 

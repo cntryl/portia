@@ -18,27 +18,13 @@ public sealed class FitzNoticeRequestSender(
     readonly IRequestSerializer _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
 
     /// <inheritdoc />
-    public ValueTask PublishAsync<TRequest>(
-        TRequest request,
-        RequestRouteValues routeValues,
-        string? actorToken,
-        CancellationToken ct = default
-    )
-        where TRequest : IRequest, INotifiable
-        => PublishAsync(request, routeValues, actorToken, RequestMetadata.FromRequest(request), ct);
-
-    /// <inheritdoc />
     public async ValueTask PublishAsync<TRequest>(
         TRequest request,
-        RequestRouteValues routeValues,
-        string? actorToken,
-        RequestMetadata metadata,
+        RequestNoticeOptions? options = null,
         CancellationToken ct = default
-    )
-        where TRequest : IRequest, INotifiable
+    ) where TRequest : IRequest, INotifiable
     {
         ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(routeValues);
 
         var requestName = _catalog.Get(request.GetType()).Discriminator.Name;
         using var activity = PortiaTelemetry.StartSend(requestName, "notice", "fitz");
@@ -47,8 +33,10 @@ public sealed class FitzNoticeRequestSender(
 
         try
         {
-            var route = FitzRouting.ResolveNoticeRoute(_catalog, request, routeValues);
-            var body = _serializer.Serialize(request, actorToken, metadata, PortiaTelemetry.CaptureTraceContext());
+            ct.ThrowIfCancellationRequested();
+            var route = FitzRouting.ResolveNoticeRoute(_catalog, request, options?.RouteValues ?? RequestRouteValues.None);
+            var body = _serializer.Serialize(request, options?.ActorToken, options?.Metadata ?? RequestMetadata.FromRequest(request),
+                PortiaTelemetry.CaptureTraceContext());
             await _notice.PublishAsync(route, body, ct).ConfigureAwait(false);
             PortiaTelemetry.RecordOutcome(activity, true, null);
         }

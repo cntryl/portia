@@ -47,7 +47,7 @@ public sealed class InMemoryRequestTransportTests
 
         // Act
         await queue.EnqueueAsync(request, new RequestQueueOptions { Metadata = metadata }, ct);
-        await notice.PublishAsync(request, RequestRouteValues.None, null, metadata, ct);
+        await notice.PublishAsync(request, new RequestNoticeOptions { Metadata = metadata }, ct);
 
         // Assert
         Assert.Same(metadata, Assert.Single(observed.Queued).Metadata);
