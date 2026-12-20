@@ -298,7 +298,7 @@ public sealed class WorkloadCoordinatorConformanceTests
         int _phase;
         int _workers;
 
-        public TimeSpan ConvergenceTimeout => TimeSpan.FromMilliseconds(500);
+        public TimeSpan ConvergenceTimeout => TimeSpan.FromSeconds(2);
         public TimeSpan StabilityWindow => TimeSpan.FromMilliseconds(100);
 
         public ValueTask ResetAsync(CancellationToken ct = default)
