@@ -6,6 +6,10 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+- Internalize the Fitz fleet runner, membership and lease adapters, and in-memory lease substitute.
+  Use hosted Portia coordination for processor and bootstrap workloads. Use the managed Fitz
+  client for application-owned leases. [Fitz lease boundaries](docs/fitz.md#lease-boundaries)
+
 - Remove `RequiredWhen`. Use a typed request guard or typed request cases and publish the condition
   in the application schema. [Conditional input requirements](docs/contract-attributes.md#conditional-input-requirements)
 

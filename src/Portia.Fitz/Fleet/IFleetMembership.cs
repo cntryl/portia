@@ -1,7 +1,7 @@
 namespace Cntryl.Portia;
 
 /// <summary>Owns renewable worker membership and its authoritative inventory observer.</summary>
-public interface IFleetMembership
+interface IFleetMembership
 {
     /// <summary>Runs the callback with an owned observer while membership is held; cancels and observes it before returning.</summary>
     /// <param name="options">The membership selector and its lease and timeout settings.</param>

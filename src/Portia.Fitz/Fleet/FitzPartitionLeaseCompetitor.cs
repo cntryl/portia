@@ -5,7 +5,7 @@ namespace Cntryl.Portia;
 ///     fleet and leased notification workers need, via <see cref="IPartitionLeaseCompetitor" />.
 /// </summary>
 /// <param name="client">The underlying Fitz lease client to compete through.</param>
-public sealed class FitzPartitionLeaseCompetitor(ILeaseClient client) : IPartitionLeaseCompetitor
+sealed class FitzPartitionLeaseCompetitor(ILeaseClient client) : IPartitionLeaseCompetitor
 {
     readonly ILeaseClient _client = client ?? throw new ArgumentNullException(nameof(client));
 
