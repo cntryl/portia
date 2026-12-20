@@ -14,6 +14,7 @@ static class ProcessorStatusRegistration
         application.Services.TryAddSingleton<ScheduleRuntimeStatusRegistry>();
         _ = application.AddGeneratedHandler(
             new RequestRegistration<GetProcessorStatus, ProcessorStatusHandler, ProcessorStatus>());
+        _ = application.AddRequestActorPolicy<IProcessorStatusRequest>(RequestActorPolicy.Authenticated);
         _ = application.AddGeneratedAuthorizer(
             new RequestAuthorizerRegistration<IProcessorStatusRequest, ProcessorStatusAuthorizer>(AuthorizationStage
                 .Principal));

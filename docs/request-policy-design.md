@@ -43,11 +43,9 @@ policy together. A new route with a missing policy, a marker and policy that dis
 old sender that supplies no required actor proof must fail closed. Enabling the route must
 never implicitly supply public policy.
 
-During migration, `AddRequestActorPolicy<TRequest>` selects the policy in application composition.
-An explicit declaration may also target a shared request family. Multiple applicable declarations
-must agree. An existing actor marker and an explicit declaration must agree while both appear on
-a migrated request. Portia checks the selected actor before permission checks and application
-authorizers, and the request catalog reports the effective policy.
+`AddRequestActorPolicy<TRequest>` selects the policy in application composition. A declaration may
+target a shared request family. Applicable declarations must agree. Portia checks the selected
+actor before permission checks and application authorizers. The catalog reports the effective policy.
 
 ## Fail-closed request authorization
 

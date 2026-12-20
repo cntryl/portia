@@ -1,3 +1,4 @@
+using Cntryl.Portia.Features.Orders.Commands;
 using Cntryl.Portia.Features.Orders.Handlers;
 
 namespace Cntryl.Portia.Features.Orders;
@@ -7,5 +8,6 @@ public static class OrdersPortiaExtensions
 {
     /// <summary>Registers the private order reference handler.</summary>
     public static PortiaBuilder AddOrders(this PortiaBuilder builder) =>
-        builder.AddRequestHandler<ProtectOrderReferenceHandler>();
+        builder.AddRequestActorPolicy<ProtectOrderReference>(RequestActorPolicy.System)
+            .AddRequestHandler<ProtectOrderReferenceHandler>();
 }

@@ -74,7 +74,7 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
     : IDisposable
 {
     static readonly string[] CombinedAnalyzerDiagnostics =
-        ["PORTIA200", "PORTIA209", "PORTIA211", "PORTIA102", "PORTIA108", "PORTIA033"];
+        ["PORTIA200", "PORTIA209", "PORTIA211", "PORTIA102", "PORTIA108"];
 
     int _executed;
     bool _completed;
@@ -273,12 +273,17 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
                                                          On<ReplayEvent>(_ => throw new InvalidOperationException());
                                                      }
                                                  }
+                                                 public static class RequestPolicies
+                                                 {
+                                                     public static void Add(PortiaBuilder builder) =>
+                                                         builder.AddRequestActorPolicy<StubRequest>(RequestActorPolicy.System);
+                                                 }
                                                  public sealed class StubHandler : IRequestHandler<StubRequest> { public ValueTask<Result> HandleAsync(IRequestContext<StubRequest> context, CancellationToken ct) => throw new NotImplementedException(); }
                                                  public sealed class ReadOnlyHandler(IAggregateExecutor executor) : IRequestHandler<ReadOnly> { public ValueTask<Result> HandleAsync(IRequestContext<ReadOnly> context, CancellationToken ct) => throw new NotImplementedException(); }
                                                  """, CompilerHost.ParseOptions,
             "/benchmark/Bench." + role + "/Features/Work/Models/Controls.cs", cancellationToken: ct);
         var command = CSharpSyntaxTree.ParseText(
-            "using Cntryl.Portia; namespace Bench.Core.Features.Work.Commands; public sealed record StubRequest : IRequest, ISystemRequest;",
+            "using Cntryl.Portia; namespace Bench.Core.Features.Work.Commands; public sealed record StubRequest : IRequest;",
             CompilerHost.ParseOptions, "/benchmark/Bench.Core/Features/Work/Commands/StubRequest.cs",
             cancellationToken: ct);
         var compilation = generated.AddSyntaxTrees(control, command);
@@ -287,7 +292,7 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
             compilation = AddAllocationWorkload(compilation, spec.Operation, size, ct);
 
         var analyzers = CompilerHost.CreateAnalyzers(spec.Component);
-        var options = new CompilationWithAnalyzersOptions(new AnalyzerOptions([], new FixtureOptions(role, requireRequestActor: true)),
+        var options = new CompilationWithAnalyzersOptions(new AnalyzerOptions([], new FixtureOptions(role)),
             null, concurrentAnalysis: spec.Component == "all", logAnalyzerExecutionTime: false,
             reportSuppressedDiagnostics: false);
         var driver = compilation.WithAnalyzers([.. analyzers], options);
@@ -321,7 +326,6 @@ sealed partial class BenchmarkCase(Func<ValueTask> execute, Func<Task<Evidence>>
                 nameof(ApplicationContractAnalyzer) => "PORTIA209",
                 nameof(ApplicationBoundaryAnalyzer) => "PORTIA214",
                 nameof(ApplicationLayoutBoundaryAnalyzer) => "PORTIA211",
-                nameof(RequestActorAnalyzer) => "PORTIA033",
                 nameof(ReadOnlyRequestAnalyzer) => "PORTIA034",
                 nameof(ComponentPracticeAnalyzer) => "PORTIA102",
                 nameof(AggregateOnHandlerAnalyzer) => "PORTIA108",

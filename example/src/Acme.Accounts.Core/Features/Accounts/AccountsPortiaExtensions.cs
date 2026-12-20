@@ -31,7 +31,7 @@ public static class AccountsPortiaExtensions
         services.TryAddSingleton<ITenantDirectory>(_ => new FixedTenantDirectory(tenant));
 
         return builder.AddEventStreamSource<AccountOpened>(EventStreamPattern.ForTenant(StreamArea))
-            .RequireAuthorization()
+            .RequireRequestActors()
             .AddRequestActorPolicy<IAccountRequest>(RequestActorPolicy.Authenticated)
             .AddRequestAuthorizer<TenantRequestAuthorizer>(AuthorizationStage.Principal)
             .AddRequestFeature(static feature => feature

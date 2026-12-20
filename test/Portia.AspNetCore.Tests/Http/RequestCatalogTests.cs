@@ -72,7 +72,9 @@ public sealed class RequestCatalogTests
         _ = builder.Services.AddPortia().RequireRequestActors()
             .AddHttp(options => options.OpenApi.IncludeRequestAuthorization = include)
             .AddRequestAuthorizer<CatalogFamilyAuthorizer>().AddRequestHandler<CatalogReadHandler>()
-            .AddRequestHandler<CatalogDynamicHandler>();
+            .AddRequestHandler<CatalogDynamicHandler>()
+            .AddRequestActorPolicy<CatalogRead>(RequestActorPolicy.Authenticated)
+            .AddRequestActorPolicy<CatalogDynamic>(RequestActorPolicy.Authenticated);
         await using var app = builder.Build();
         _ = app.MapPortiaGet<CatalogRead>("/records");
         _ = app.MapPortiaPost<CatalogDynamic>("/records/dynamic");
@@ -115,7 +117,9 @@ public sealed class RequestCatalogTests
         _ = builder.Services.AddSingleton<IScopedPermissionEvaluator, CatalogScopedPermissionEvaluator>();
         _ = builder.Services.AddSingleton(new CatalogScopeTrace());
         _ = builder.Services.AddPortia().AddHttp(options => options.OpenApi.IncludeRequestAuthorization = true)
-            .AddRequestHandler<CatalogPublicPutHandler>().AddRequestHandler<CatalogInternalPutHandler>()
+            .AddRequestHandler<CatalogPublicPutHandler>()
+            .AddRequestActorPolicy<CatalogPublicPut>(RequestActorPolicy.Public).AddRequestHandler<CatalogInternalPutHandler>()
+            .AddRequestActorPolicy<CatalogInternalPut>(RequestActorPolicy.System)
             .AddRequestAuthorizer<CatalogPutAuthorizer>();
         await using var app = builder.Build();
         _ = app.MapPortiaPutByBody("/choices", "selectCatalogCase", "mode")
@@ -168,7 +172,8 @@ public sealed class RequestCatalogTests
         _ = builder.Services.AddSingleton(trace);
         _ = builder.Services.AddSingleton<IScopedPermissionEvaluator, CatalogScopedPermissionEvaluator>();
         _ = builder.Services.AddPortia().AddHttp(options => options.OpenApi.IncludeRequestAuthorization = true)
-            .AddRequestHandler<CatalogChangeStatusHandler>().AddRequestAuthorizer<CatalogStatusAuthorizer>();
+            .AddRequestHandler<CatalogChangeStatusHandler>()
+            .AddRequestActorPolicy<CatalogChangeStatus>(RequestActorPolicy.Public).AddRequestAuthorizer<CatalogStatusAuthorizer>();
         await using var app = builder.Build();
         MapStatus(app, "SetCatalogStatus");
         MapStatus(app.MapGroup("/other"), "SetOtherCatalogStatus");
@@ -364,7 +369,8 @@ public sealed class RequestCatalogTests
         _ = builder.Services.AddSingleton(trace);
         _ = builder.Services.AddSingleton<IScopedPermissionEvaluator, CatalogCardEvaluator>();
         _ = builder.Services.AddPortia().AddHttp(options => options.OpenApi.IncludeRequestAuthorization = true)
-            .AddRequestHandler<CatalogEditCardHandler>().AddRequestAuthorizer<CatalogCardAuthorizer>();
+            .AddRequestHandler<CatalogEditCardHandler>()
+            .AddRequestActorPolicy<CatalogEditCard>(RequestActorPolicy.Public).AddRequestAuthorizer<CatalogCardAuthorizer>();
         var app = builder.Build();
         _ = app.MapPortiaPost<CatalogEditCard>("/cards/edit");
         _ = app.MapPortiaOpenApi();
@@ -384,7 +390,8 @@ public sealed class RequestCatalogTests
         _ = builder.WebHost.UseTestServer();
         _ = builder.Services.AddSingleton(new CatalogScopeTrace());
         _ = builder.Services.AddPortia()
-            .AddRequestHandler<CatalogChangeStatusHandler>().AddRequestAuthorizer<CatalogStatusAuthorizer>();
+            .AddRequestHandler<CatalogChangeStatusHandler>()
+            .AddRequestActorPolicy<CatalogChangeStatus>(RequestActorPolicy.Public).AddRequestAuthorizer<CatalogStatusAuthorizer>();
         await using var app = builder.Build();
 
         // Act
@@ -402,7 +409,7 @@ interface ICatalogRequest : IRequestBase;
 [RequestRoute("*", "catalog-tests", "records", "read")]
 [Discriminator("test.catalog.read", 2)]
 [RequiresPermission("records:read")]
-sealed record CatalogRead : IRequest, ICallable, IReadOnlyRequest, IAuthenticatedRequest, ICatalogRequest;
+sealed record CatalogRead : IRequest, ICallable, IReadOnlyRequest, ICatalogRequest;
 
 sealed class CatalogReadHandler : IRequestHandler<CatalogRead>
 {
@@ -429,7 +436,7 @@ sealed class CatalogLocalHandler : IRequestHandler<CatalogLocal>
 [RequestRoute("*", "catalog-tests", "records", "dynamic")]
 [Discriminator("test.catalog.dynamic", 1)]
 [RequiresPermission("records:{Id}")]
-sealed record CatalogDynamic(int Id) : IRequest, ICallable, IAuthenticatedRequest;
+sealed record CatalogDynamic(int Id) : IRequest, ICallable;
 
 sealed class CatalogDynamicHandler : IRequestHandler<CatalogDynamic>
 {
@@ -437,8 +444,8 @@ sealed class CatalogDynamicHandler : IRequestHandler<CatalogDynamic>
         ValueTask.FromResult(Result.Success);
 }
 
-sealed record CatalogPublicPut(string Mode) : IRequest, IPublicRequest;
-sealed record CatalogInternalPut(string Mode) : IRequest, ISystemRequest;
+sealed record CatalogPublicPut(string Mode) : IRequest;
+sealed record CatalogInternalPut(string Mode) : IRequest;
 
 sealed class CatalogPublicPutHandler : IRequestHandler<CatalogPublicPut>
 {
@@ -475,7 +482,7 @@ sealed class CatalogPutAuthorizer :
     ) => throw new InvalidOperationException("Metadata must not execute authorizers.");
 }
 
-sealed record CatalogChangeStatus(string Status) : IRequest, IPublicRequest;
+sealed record CatalogChangeStatus(string Status) : IRequest;
 
 sealed class CatalogChangeStatusHandler : IRequestHandler<CatalogChangeStatus>
 {
@@ -537,7 +544,7 @@ sealed class CatalogScopedPermissionEvaluator(CatalogScopeTrace trace) : IScoped
     }
 }
 
-sealed record CatalogEditCard(string CardId) : IRequest, IPublicRequest;
+sealed record CatalogEditCard(string CardId) : IRequest;
 
 sealed class CatalogEditCardHandler(CatalogCardTrace trace) : IRequestHandler<CatalogEditCard>
 {

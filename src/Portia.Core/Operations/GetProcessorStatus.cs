@@ -1,6 +1,6 @@
 namespace Cntryl.Portia;
 
-interface IProcessorStatusRequest : IAuthenticatedRequest
+interface IProcessorStatusRequest : IRequestBase
 {
     string Processor { get; }
 

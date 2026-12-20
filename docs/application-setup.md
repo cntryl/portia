@@ -453,29 +453,24 @@ Enable the standard actor policies at each host's composition root:
 services.AddPortia().RequireRequestActors();
 ```
 
-Declare one actor marker per request, directly or through a request-family interface. The
-request still declares its shape with `IRequest`, `IRequest<T>`, or `IStreamRequest<T>`.
+Select one actor policy per registered handler. The request still declares its shape with
+`IRequest`, `IRequest<T>`, or `IStreamRequest<T>`. Use
+`AddRequestActorPolicy<TRequest>(RequestActorPolicy.Authenticated)` in feature composition, or
+target the feature's request-family interface to apply the same policy to every member.
 
-| Marker | Principal admitted by the standard policy |
+| Policy | Principal admitted |
 | --- | --- |
-| `IPublicRequest` | An anonymous or signed-in principal. Any applicable permission, resource, or signed-link checks still apply. |
-| `IAuthenticatedRequest` | Exactly one authenticated identity with a nonblank, unambiguous subject and issuer. An attributable Portia system principal qualifies. |
-| `ISystemRequest` | An attributable Portia system principal recognized by `RequestActor.IsSystem`. |
+| `Public` | An anonymous or signed-in principal. Applicable permission, resource, and signed-link checks still apply. |
+| `Authenticated` | One authenticated identity with an unambiguous subject and issuer. An attributable system principal qualifies. |
+| `System` | An attributable Portia system principal recognized by `RequestActor.IsSystem`. |
 
-These policies use the principal supplied by the host after credential validation. Request-specific
-authorizers continue to enforce access to the requested operation or resource. The framework uses
-the same subject and issuer for admission and event attribution. A principal with multiple
-authenticated identities or conflicting subject claims cannot be recorded as a single actor.
+The host validates credentials before Portia applies the actor policy and runs the application
+authorizers. The same subject and issuer identify events committed by the request. A host that
+uses `RequireRequestActors()` rejects missing or conflicting policies at startup and dispatch.
 
-Select transport independently. A local system command needs only its handler. Add `ICallable`
-to enable a remote call, with the route and registration required by the transport. Use
-`ISchedulable` for a scheduled system command. Add `<PortiaRequireRequestActor>true</PortiaRequireRequestActor>`
-to a contracts project's MSBuild properties to report missing or conflicting actor markers as
-`PORTIA033` at build time.
-
-When migrating application-owned markers, bind requests and custom authorizers to the Portia
-interfaces together. Preserve application-specific registrations in existing composition helpers.
-Tests that discover application contracts by assembly should use a type defined in the application.
+Select transport independently. A local system command needs its handler and actor policy.
+Remote calls additionally require the transport's exposure and route composition. Scheduled
+requests keep the schedule declaration and its actor validation.
 
 ## Declaring read-only requests
 

@@ -399,6 +399,8 @@ public sealed partial class OperationalValidationAuthorityTests
 
         var application = services.AddPortia().RequireRequestActors().AddRequestHandler<ReserveInventoryHandler>()
             .AddRequestHandler<CompleteOrderReservationHandler>()
+            .AddRequestActorPolicy<ReserveInventory>(RequestActorPolicy.System)
+            .AddRequestActorPolicy<CompleteOrderReservation>(RequestActorPolicy.System)
             .AddReactor<ReservationReactor>("reservations", EventStreamPattern.ForPattern("authority", "orders"));
 
         if (forbidReservation)
@@ -561,10 +563,10 @@ public sealed partial class OperationalValidationAuthorityTests
     }
 
     internal sealed record ReserveInventory(Uuid InventoryId, Uuid RequestId)
-        : IRequest<ReservationOutcome>, IIdentifiedRequest, ISystemRequest;
+        : IRequest<ReservationOutcome>, IIdentifiedRequest;
 
     internal sealed record CompleteOrderReservation(Uuid OrderId, ReservationOutcome Outcome, Uuid RequestId)
-        : IRequest, IIdentifiedRequest, ISystemRequest;
+        : IRequest, IIdentifiedRequest;
 
     internal sealed class ReservationAuthorizer : IRequestAuthorizer<ReserveInventory>
     {

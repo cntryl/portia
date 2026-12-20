@@ -19,7 +19,7 @@ public sealed class LayeredCoreAnalyzerTests
                                  using System.Threading.Tasks;
                                  namespace Shop.Core.Features.Invoices;
                                  [Discriminator("invoices.refresh", 1)]
-                                 public sealed record Refresh : IRequest, ISystemRequest;
+                                 public sealed record Refresh : IRequest;
                                  public sealed class RefreshHandler : IRequestHandler<Refresh>
                                  {
                                      public ValueTask<Result> HandleAsync(
@@ -28,7 +28,8 @@ public sealed class LayeredCoreAnalyzerTests
                                  public static class InvoicesPortiaExtensions
                                  {
                                      public static void Add(PortiaBuilder builder) =>
-                                         builder.AddRequestHandler<RefreshHandler>();
+                                         builder.AddRequestActorPolicy<Refresh>(RequestActorPolicy.System)
+                                             .AddRequestHandler<RefreshHandler>();
                                  }
                                  """;
 

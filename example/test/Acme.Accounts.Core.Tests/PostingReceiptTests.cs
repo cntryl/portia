@@ -161,7 +161,7 @@ public sealed class PostingReceiptTests
         _ = builder.Services.AddSingleton<IEventStore>(store);
         _ = builder.Services.AddSingleton<IAccountReadRepository>(new InMemoryAccountRepository(Tenant, null));
         _ = builder.AddAccountsFeature(Tenant, new ConfigurationBuilder().Build()).AddTransactionsFeature()
-            .AddRequestAuthorizer<RecordPostingReceiptAuthorizer>(AuthorizationStage.Principal)
+            .AddRequestActorPolicy<RecordPostingReceipt>(RequestActorPolicy.System)
             .AddRequestHandler<RecordPostingReceiptHandler>()
             .AddReactor<PostingReceiptReactor>(ReactorName, EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea));
     });
@@ -197,7 +197,7 @@ public sealed class PostingReceiptTests
 
     internal sealed record RecordPostingReceipt(
         TenantId Tenant, Uuid AccountId, Uuid TransactionId, DomainEventPosition Source, Uuid RequestId
-    ) : IRequest, IIdentifiedRequest, ISystemRequest, ITenantRequest;
+    ) : IRequest, IIdentifiedRequest, ITenantRequest;
 
     internal sealed class PostingReceiptReactor(IRequestBus bus) : IReactorHandler<TransactionPosted>
     {
@@ -240,14 +240,6 @@ public sealed class PostingReceiptTests
                 receipt => AggregateOutcome.CommitOnSuccess(receipt.Record(posted.AccountId, posted.AmountCents, source)),
                 context, ct);
         }
-    }
-
-    internal sealed class RecordPostingReceiptAuthorizer : IRequestAuthorizer<ISystemRequest>
-    {
-        public ValueTask<Result> AuthorizeAsync(IRequestContext<ISystemRequest> context, CancellationToken ct) =>
-            ValueTask.FromResult(RequestActor.IsSystem(context.Actor)
-                ? Result.Success
-                : Result.Failure(RequestError.Forbidden("Posting receipts require the system actor.")));
     }
 
     [Discriminator("receipts.posting_receipt_recorded", 1)]

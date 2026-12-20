@@ -16,11 +16,16 @@ public sealed class ApplicationBoundaryAnalyzerTests
                               using System.Threading.Tasks;
                               namespace Shop.Core.Features.Orders.Handlers;
                               [Discriminator("orders.refresh", 1)]
-                              public sealed record Refresh : IRequest, ISystemRequest;
+                              public sealed record Refresh : IRequest;
                               public sealed class RefreshHandler : IRequestHandler<Refresh>
                               {
                                   public ValueTask<Result> HandleAsync(
                                       IRequestContext<Refresh> context, CancellationToken ct) => default;
+                              }
+                              public static class ActorComposition
+                              {
+                                  public static void Add(PortiaBuilder builder) =>
+                                      builder.AddRequestActorPolicy<Refresh>(RequestActorPolicy.System);
                               }
                               """;
 
@@ -42,7 +47,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
                               using System.Threading.Tasks;
                               namespace Shop.Core.Features.Orders;
                               [Discriminator("orders.refresh", 1)]
-                              public sealed record Refresh : IRequest, ISystemRequest;
+                              public sealed record Refresh : IRequest;
                               public sealed class RefreshHandler : IRequestHandler<Refresh>
                               {
                                   public ValueTask<Result> HandleAsync(
@@ -51,7 +56,8 @@ public sealed class ApplicationBoundaryAnalyzerTests
                               public static class OrdersPortiaExtensions
                               {
                                   public static void Add(PortiaBuilder builder) =>
-                                      builder.AddRequestHandler<RefreshHandler>();
+                                      builder.AddRequestActorPolicy<Refresh>(RequestActorPolicy.System)
+                                          .AddRequestHandler<RefreshHandler>();
                               }
                               """;
 
@@ -76,14 +82,18 @@ public sealed class ApplicationBoundaryAnalyzerTests
             using System.Threading;
             using System.Threading.Tasks;
             namespace Shop.Core.Features.Orders;
-            public sealed record Refresh : IRequest, ISystemRequest;
+            public sealed record Refresh : IRequest;
             public sealed class RefreshHandler : IRequestHandler<Refresh>
             {
                 public ValueTask<Result> HandleAsync(IRequestContext<Refresh> context, CancellationToken ct) => default;
             }
             public static class OrdersPortiaExtensions
             {
-                public static void Add(PortiaBuilder builder) { {{selection}} }
+                public static void Add(PortiaBuilder builder)
+                {
+                    builder.AddRequestActorPolicy<Refresh>(RequestActorPolicy.System);
+                    {{selection}}
+                }
             }
             """;
 

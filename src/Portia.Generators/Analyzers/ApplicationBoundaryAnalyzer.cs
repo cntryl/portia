@@ -34,12 +34,13 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                 return;
 
             var registeredHandlers = new ConcurrentBag<INamedTypeSymbol>();
+            var systemPolicies = new ConcurrentBag<INamedTypeSymbol>();
             var hydrationCalls = project.Role == "Core"
                 ? new HydrationCallGraph(start.Compilation.Assembly)
                 : null;
             start.RegisterCompilationEndAction(end =>
             {
-                ReportInternalRequestRegistrations(end, registeredHandlers);
+                ReportInternalRequestRegistrations(end, registeredHandlers, systemPolicies);
                 hydrationCalls?.Report(end);
             });
             start.RegisterOperationAction(operation =>
@@ -60,6 +61,14 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 
                 if (method.Name == "AddRequestHandler")
                     registeredHandlers.Add(member);
+
+                if (method.Name == "AddRequestActorPolicy" &&
+                    invocation.Arguments.FirstOrDefault()?.Value.ConstantValue is { HasValue: true } selected &&
+                    method.Parameters[0].Type.GetMembers("System").FirstOrDefault() is IFieldSymbol { ConstantValue: { } system } &&
+                    Equals(selected.Value, system))
+                {
+                    systemPolicies.Add(member);
+                }
             }, OperationKind.Invocation);
         });
     }
@@ -168,18 +177,19 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 
     static void ReportInternalRequestRegistrations(
         CompilationAnalysisContext context,
-        ConcurrentBag<INamedTypeSymbol> registeredHandlers
+        ConcurrentBag<INamedTypeSymbol> registeredHandlers,
+        ConcurrentBag<INamedTypeSymbol> systemPolicies
     )
     {
         var registered = new HashSet<ISymbol>(registeredHandlers, SymbolEqualityComparer.Default);
+        var system = new HashSet<ISymbol>(systemPolicies, SymbolEqualityComparer.Default);
 
         foreach (var handler in context.Compilation.GetSymbolsWithName(_ => true, SymbolFilter.Type)
                      .OfType<INamedTypeSymbol>()
                      .Where(type => !type.IsAbstract && type.DeclaringSyntaxReferences.Length != 0
                                     && ApplicationProject.Requests(type).Any(request =>
                                         request.TypeArguments[0] is INamedTypeSymbol requestType
-                                        && requestType.AllInterfaces.Any(iface =>
-                                            SymbolNames.Is(iface, "Cntryl.Portia.ISystemRequest")))))
+                                        && (system.Contains(requestType) || requestType.AllInterfaces.Any(system.Contains)))))
         {
             if (!registered.Contains(handler))
             {
