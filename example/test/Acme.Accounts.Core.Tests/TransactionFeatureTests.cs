@@ -40,7 +40,7 @@ public sealed class TransactionFeatureTests
         // Assert
         Assert.True(result.IsSuccess);
         Assert.Equal(1, reads);
-        Assert.Equal(125, (await ReadPostingAsync(app, request.RequestId, ct)).AmountCents);
+        await AssertPostingAsync(app, request.RequestId, 125, ct);
     }
 
     /// <summary>A new request rechecks its transaction after admission and can confirm a competing commit.</summary>
@@ -71,7 +71,7 @@ public sealed class TransactionFeatureTests
         // Assert
         Assert.True(result.IsSuccess);
         Assert.Equal(2, balance.Reads);
-        Assert.Equal(-125, (await ReadPostingAsync(app, request.RequestId, ct)).AmountCents);
+        await AssertPostingAsync(app, request.RequestId, -125, ct);
 
         ProjectionObservation<AccountReadModel?> Observation(long cents) => new(new AccountReadModel(account, cents),
             new ProjectionFreshness(ProjectionFreshnessStatus.CaughtUp, 0, 0, null));
@@ -122,8 +122,8 @@ public sealed class TransactionFeatureTests
         Assert.Equal(2, balance.Reads);
         var projected = await app.SendAsync(new GetAccount(Tenant, account), RequestActor.System, ct);
         Assert.Equal(-50, projected.Value.BalanceCents);
-        Assert.Equal(-425, (await ReadPostingAsync(app, first.RequestId, ct)).AmountCents);
-        Assert.Equal(-125, (await ReadPostingAsync(app, second.RequestId, ct)).AmountCents);
+        await AssertPostingAsync(app, first.RequestId, -425, ct);
+        await AssertPostingAsync(app, second.RequestId, -125, ct);
     }
 
     /// <summary>An unconfirmed projection leaves the transaction stream empty.</summary>
@@ -150,7 +150,7 @@ public sealed class TransactionFeatureTests
         Assert.Equal(RequestErrorKind.Unavailable, result.Error?.Kind);
         Assert.Equal("The balance projection could not be confirmed as caught up.", result.Error?.Message);
         var events = app.Services.GetRequiredService<IDomainEventReader>();
-        Assert.Null(await events.ReadRecordAsync(Transaction.StreamFor(Tenant, withdrawal), 0, ct));
+        await EventAssert.StreamAsync(events, Transaction.StreamFor(Tenant, withdrawal), [], ct);
     }
 
     /// <summary>A caught-up balance can discourage a debit when the shortfall is already visible.</summary>
@@ -175,7 +175,7 @@ public sealed class TransactionFeatureTests
         // Assert
         Assert.Equal(RequestErrorKind.Conflict, result.Error?.Kind);
         var events = app.Services.GetRequiredService<IDomainEventReader>();
-        Assert.Null(await events.ReadRecordAsync(Transaction.StreamFor(Tenant, withdrawal), 0, ct));
+        await EventAssert.StreamAsync(events, Transaction.StreamFor(Tenant, withdrawal), [], ct);
     }
 
     /// <summary>A debit with a lost acknowledgment can be retried without applying the posting twice.</summary>
@@ -212,7 +212,7 @@ public sealed class TransactionFeatureTests
         _ = Assert.IsType<EventStreamCommitUnknownException>(unknown);
         Assert.True(replay.IsSuccess);
         Assert.Equal(1, balance.Reads);
-        Assert.Equal(-125, (await ReadPostingAsync(app, withdrawal, ct)).AmountCents);
+        await AssertPostingAsync(app, withdrawal, -125, ct);
     }
 
     static ApplicationFixture CreateApplication(AdvisoryBalance balance, Action<PortiaBuilder>? configure = null) => new(portia =>
@@ -227,14 +227,9 @@ public sealed class TransactionFeatureTests
         configure?.Invoke(portia);
     });
 
-    static async ValueTask<TransactionPosted> ReadPostingAsync(ApplicationFixture app, Uuid id, CancellationToken ct)
-    {
-        var events = app.Services.GetRequiredService<IDomainEventReader>();
-        var stream = Transaction.StreamFor(Tenant, id);
-        var posting = Assert.IsType<TransactionPosted>((await events.ReadRecordAsync(stream, 0, ct))?.Event);
-        Assert.Null(await events.ReadRecordAsync(stream, 1, ct));
-        return posting;
-    }
+    static ValueTask AssertPostingAsync(ApplicationFixture app, Uuid id, long amount, CancellationToken ct) =>
+        EventAssert.StreamAsync(app.Services.GetRequiredService<IDomainEventReader>(), Transaction.StreamFor(Tenant, id),
+            [EventAssert.Expect<TransactionPosted>(posting => posting.AmountCents == amount)], ct);
 
     sealed class AdvisoryBalance
     {

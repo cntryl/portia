@@ -67,16 +67,11 @@ public sealed class AccountFeatureTests
         Assert.True(credited.IsSuccess);
         Assert.True(creditedAgain.IsSuccess);
         var events = app.Services.GetRequiredService<IDomainEventReader>();
-        var stream = new Account(Tenant, AccountId).Stream;
-        Assert.IsType<AccountOpened>((await events.ReadRecordAsync(stream, 0, ct))?.Event);
-        Assert.Null(await events.ReadRecordAsync(stream, 1, ct));
-
-        foreach (var id in new[] { first.RequestId, second.RequestId })
-        {
-            var posting = Transaction.StreamFor(Tenant, id);
-            Assert.IsType<TransactionPosted>((await events.ReadRecordAsync(posting, 0, ct))?.Event);
-            Assert.Null(await events.ReadRecordAsync(posting, 1, ct));
-        }
+        await EventAssert.StreamAsync(events, Account.StreamFor(Tenant, AccountId), [EventAssert.Expect<AccountOpened>()], ct);
+        await EventAssert.StreamAsync(events, Transaction.StreamFor(Tenant, first.RequestId),
+            [EventAssert.Expect<TransactionPosted>(posting => posting.AccountId == AccountId && posting.AmountCents == first.AmountCents)], ct);
+        await EventAssert.StreamAsync(events, Transaction.StreamFor(Tenant, second.RequestId),
+            [EventAssert.Expect<TransactionPosted>(posting => posting.AccountId == AccountId && posting.AmountCents == second.AmountCents)], ct);
     }
 
     /// <summary>A pause preserves the outcome of a deposit that already committed.</summary>
@@ -137,7 +132,7 @@ public sealed class AccountFeatureTests
         // Assert
         Assert.Equal(RequestErrorKind.NotFound, result.Error?.Kind);
         var events = fixture.Services.GetRequiredService<IDomainEventReader>();
-        Assert.Null(await events.ReadRecordAsync(Transaction.StreamFor(Tenant, deposit.RequestId), 0, ct));
+        await EventAssert.StreamAsync(events, Transaction.StreamFor(Tenant, deposit.RequestId), [], ct);
     }
 
     /// <summary>The original deposit binds its amount and actor to its operation identity.</summary>

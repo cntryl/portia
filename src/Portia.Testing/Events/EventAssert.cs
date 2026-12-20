@@ -5,9 +5,71 @@ using System.Runtime.CompilerServices;
 
 namespace Cntryl.Portia.Testing;
 
-/// <summary>Compares public instance fields and publicly readable, non-indexed properties recursively, ignoring Portia metadata.</summary>
+/// <summary>Asserts committed stream contents and compares event payloads independently of Portia metadata.</summary>
 public static class EventAssert
 {
+    /// <summary>Expects an exact event type and, optionally, a matching payload or metadata.</summary>
+    /// <typeparam name="TEvent">The expected concrete event type.</typeparam>
+    /// <param name="predicate">An optional check that receives the event after its type matches.</param>
+    /// <returns>An expectation for one record in a committed stream.</returns>
+    public static EventExpectation Expect<TEvent>(Predicate<TEvent>? predicate = null) where TEvent : DomainEvent =>
+        new(typeof(TEvent), predicate is null ? null : ev => predicate((TEvent)ev));
+
+    /// <summary>Checks exactly the expected records, in physical offset order, for one committed stream.</summary>
+    /// <param name="reader">The event reader for the application under test.</param>
+    /// <param name="stream">The owning aggregate's stream.</param>
+    /// <param name="expected">The events expected from offset zero, including any audits.</param>
+    /// <param name="ct">Cancels the stream read.</param>
+    /// <exception cref="OperationCanceledException"><paramref name="ct" /> is canceled.</exception>
+    /// <exception cref="InvalidOperationException">A record's stream, offset, type, payload, or the stream length differs.</exception>
+    public static async ValueTask StreamAsync(
+        IDomainEventReader reader,
+        EventStreamAddress stream,
+        IReadOnlyList<EventExpectation> expected,
+        CancellationToken ct = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        ArgumentNullException.ThrowIfNull(stream);
+        ArgumentNullException.ThrowIfNull(expected);
+        ct.ThrowIfCancellationRequested();
+        var offset = 0;
+
+        await foreach (var record in reader.ReadAsync(stream, ct).WithCancellation(ct).ConfigureAwait(false))
+        {
+            ct.ThrowIfCancellationRequested();
+
+            if (record.Stream != stream)
+                throw new InvalidOperationException($"Stream '{stream}' received a record from '{record.Stream}' at offset {offset}.");
+
+            if (record.ResourceOffset != (ulong)offset)
+                throw new InvalidOperationException($"Stream '{stream}' expected offset {offset}, found offset {record.ResourceOffset}.");
+
+            var actualType = record.Event.GetType();
+
+            if (offset == expected.Count)
+                throw new InvalidOperationException($"Stream '{stream}' expected length {expected.Count}, found extra {actualType.Name} at offset {offset}.");
+
+            var expectation = expected[offset];
+
+            if (expectation.EventType != actualType)
+                throw new InvalidOperationException($"Stream '{stream}' offset {offset}: expected {expectation.EventType.Name}, found {actualType.Name}.");
+
+            if (expectation.Predicate is { } predicate && !predicate(record.Event))
+                throw new InvalidOperationException($"Stream '{stream}' offset {offset}: {actualType.Name} did not match the predicate.");
+
+            offset++;
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        if (offset != expected.Count)
+        {
+            throw new InvalidOperationException(
+                $"Stream '{stream}' expected length {expected.Count}, reached the end at offset {offset} while expecting {expected[offset].EventType.Name}.");
+        }
+    }
+
     /// <summary>Asserts that two events have the same type and business payload.</summary>
     /// <param name="expected">The expected event.</param>
     /// <param name="actual">The observed event.</param>
