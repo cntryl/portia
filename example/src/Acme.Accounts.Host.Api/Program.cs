@@ -2,6 +2,8 @@ using Acme.Accounts.Common.Features.Accounts.Commands;
 using Acme.Accounts.Common.Features.Accounts.Models;
 using Acme.Accounts.Common.Features.Accounts.Queries;
 using Acme.Accounts.Common.Features.Transactions.Commands;
+using Acme.Accounts.Common.Features.Transactions.Models;
+using Acme.Accounts.Common.Features.Transactions.Queries;
 using Acme.Accounts.Host;
 using Acme.Accounts.Host.Api;
 using Acme.Accounts.Host.Authentication;
@@ -29,6 +31,7 @@ app.MapPortiaPost<OpenAccount, PortiaCreateOutcome>("/tenants/{tenant}/accounts/
     endpoint => endpoint.Created("/tenants/{tenant}/accounts/{account_id}", includePayload: false));
 app.MapPortiaPost<DepositFunds>("/tenants/{tenant}/accounts/{account_id}/deposits");
 app.MapPortiaPost<WithdrawFunds>("/tenants/{tenant}/accounts/{account_id}/withdrawals");
+app.MapPortiaGet<GetPostingStatus, PostingStatus>("/tenants/{tenant}/accounts/{account_id}/postings/{transaction_id}");
 var balance = app.MapPortiaGet<GetAccount, AccountReadModel>("/tenants/{tenant}/accounts/{account_id}", endpoint =>
 {
     if (conditionalBalance)

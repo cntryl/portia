@@ -73,6 +73,39 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         Assert.Equal(0, balance.BalanceCents);
     }
 
+    /// <summary>The posting status route checks tenant and account access before returning a committed posting.</summary>
+    [Fact]
+    public async Task ShouldAuthorizePostingStatusGivenCommittedDeposit()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var otherAccount = Uuid.CreateVersion4();
+        var posting = Uuid.CreateVersion4();
+        await using var test = await fixture.CreateTestAsync(fitz.AddBrokerAsync, ct);
+        await using var api = await test.StartWebHostAsync<AccountsApi>("api", Settings, ct);
+        using var owner = AuthenticatedClient(api, account);
+        using var other = AuthenticatedClient(api, otherAccount);
+        using var opened = await OpenAsync(owner, account, ct);
+        using var deposit = await owner.PostAsJsonAsync(Route(account) + "/deposits",
+            new { amount_cents = 125, deposit_id = posting.ToString() }, ct);
+        var path = Route(account) + $"/postings/{posting}";
+
+        // Act
+        using var found = await owner.GetAsync(path, ct);
+        using var forbidden = await other.GetAsync(path, ct);
+        using var missing = await other.GetAsync(Route(otherAccount) + $"/postings/{posting}", ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Created, opened.StatusCode);
+        Assert.True(deposit.IsSuccessStatusCode);
+        Assert.Equal(HttpStatusCode.OK, found.StatusCode);
+        using var body = JsonDocument.Parse(await found.Content.ReadAsStringAsync(ct));
+        Assert.Equal(125, body.RootElement.GetProperty("amount_cents").GetInt64());
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
     /// <summary>A conditional GET revalidates the balance and preserves request admission and errors.</summary>
     [Fact]
     public async Task ShouldReturnBodylessNotModifiedGivenMatchingVerifiedBalance()

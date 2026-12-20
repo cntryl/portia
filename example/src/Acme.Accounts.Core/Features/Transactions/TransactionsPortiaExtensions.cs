@@ -2,6 +2,7 @@ using Acme.Accounts.Common.Features.Transactions.Events;
 using Acme.Accounts.Core.Features.Accounts;
 using Acme.Accounts.Core.Features.Transactions.Execution;
 using Acme.Accounts.Core.Features.Transactions.Handlers;
+using Acme.Accounts.Core.Features.Transactions.Reactors;
 
 namespace Acme.Accounts.Core.Features.Transactions;
 
@@ -15,8 +16,11 @@ public static class TransactionsPortiaExtensions
         var ledger = EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea);
         return builder.AddEventStreamSource<TransactionPosted>(ledger)
             .AddEventStreamSource<BalanceSettled>(ledger)
+            .AddEventStreamSource<TransactionRequested>(ledger)
+            .AddReactor<ReconcilePosting>("ReconcilePosting", ledger)
             .AddRequestFeature(static feature => feature
                 .AddRequestHandler<DepositFundsHandler>()
+                .AddRequestHandler<GetPostingStatusHandler>()
                 .AddRequestHandler<WithdrawFundsHandler>());
     }
 }
