@@ -79,7 +79,11 @@ public sealed class GeneratorStabilityTests
                           """;
 
     static readonly Assembly[] RoslynAssemblies =
-        [typeof(DomainEventCatalogGenerator).Assembly, typeof(RequestHttpBindingGenerator).Assembly];
+        [
+            typeof(DomainEventCatalogGenerator).Assembly,
+            typeof(RequestHttpBindingGenerator).Assembly,
+            typeof(ApplicationStructureAnalyzer).Assembly
+        ];
 
     static IIncrementalGenerator[] AllGenerators() => Create<IIncrementalGenerator>();
 
@@ -101,7 +105,7 @@ public sealed class GeneratorStabilityTests
     {
         // Arrange
         const int expectedGenerators = 8;
-        const int expectedAnalyzers = 9;
+        const int expectedAnalyzers = 11;
 
         // Act
         var generators = AllGenerators();
