@@ -6,17 +6,17 @@ namespace Cntryl.Portia;
 public sealed class FitzCombinedWorkerFailureTests(FitzBrokerFixture broker)
 {
     /// <summary>A healthy sibling listener must not hide a terminal observer failure from the host.</summary>
-    /// <param name="withHealthyScheduleListener">Whether another listener remains healthy and pending.</param>
+    /// <param name="withHealthyNoticeListener">Whether another listener remains healthy and pending.</param>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ShouldFaultCombinedHostGivenFailingTerminalObserver(bool withHealthyScheduleListener)
+    public async Task ShouldFaultCombinedHostGivenFailingTerminalObserver(bool withHealthyNoticeListener)
     {
         // Arrange
         await using var client = await broker.CreateClientAsync();
         var resource = "pass2-host-fatal-" + Uuid.CreateVersion4();
         var descriptor = new RequestTransportRegistration(typeof(UniversalAction),
-            [RequestTransportId.Queue, RequestTransportId.Schedule],
+            [RequestTransportId.Queue, RequestTransportId.Notice],
             new RequestRouteAttribute("test", "pass2-workers", resource, "run"),
             new DiscriminatorAttribute("test.shared.universal-action"));
         var serializer = new JsonRequestSerializer([descriptor], TestJson.Options());
@@ -27,8 +27,6 @@ public sealed class FitzCombinedWorkerFailureTests(FitzBrokerFixture broker)
         _ = services.AddSingleton(busHost.Bus);
         _ = services.AddSingleton<IRequestActorValidator>(new TestRequestActorValidator());
         _ = services.AddSingleton<IRequestDeserializer>(serializer);
-        _ = services.AddSingleton<IScheduledRequestActorValidator, AllowScheduledRequestActorValidator>();
-        _ = services.AddSingleton<IScheduledRequestQueueHandoff, RecordingScheduledHandoff>();
         _ = services.AddSingleton<IQueuedRequestTerminalHandler>(observer);
         // Supply exact test descriptors without adding compilation-wide inferred outbound routes.
         var application = new PortiaBuilder(services);
@@ -40,8 +38,8 @@ public sealed class FitzCombinedWorkerFailureTests(FitzBrokerFixture broker)
         var configuration = new PortiaFitzBuilder(application);
         _ = configuration.AddQueueRoute<UniversalAction>();
 
-        if (withHealthyScheduleListener)
-            _ = configuration.AddScheduledWorkers();
+        if (withHealthyNoticeListener)
+            _ = configuration.AddNoticeWorkers();
 
         await using var provider = services.BuildServiceProvider();
         await using var connection = new FitzApplicationConnection(client, false);

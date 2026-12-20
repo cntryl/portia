@@ -12,10 +12,13 @@ sealed record FitzScheduleWorkerDefinition(string Route) : FitzRoutedWorkerDefin
         if (!Route.Contains('*', StringComparison.Ordinal))
             host.ScheduleStatus?.Register(Route);
 
-        return new FitzScheduledRequestConsumer(host.Client.Schedule, host.Serializer, Route, host.Catalog,
-            host.Scopes, host.Clock, host.ScheduleLogger, host.ScheduleStatus, host.Admission, host.ScheduleQueueDependency)
-        {
-            MaintainSubscription = true
-        }.RunAsync;
+        return new RequestNotificationRunner(
+            new FitzScheduledRequestConsumer(host.Client.Schedule, host.Serializer, Route, host.Catalog,
+                host.Scopes, host.Clock, host.ScheduleLogger, host.ScheduleStatus, host.Admission, host.ScheduleQueueDependency)
+            {
+                MaintainSubscription = true
+            },
+            new DependencyInjectionRequestDeliveryScopeFactory(host.Scopes), host.NotificationLogger,
+            host.Admission, host.ScheduleStatus, host.Clock).RunAsync;
     }
 }

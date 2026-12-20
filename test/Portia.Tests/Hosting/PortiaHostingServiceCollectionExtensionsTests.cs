@@ -22,7 +22,7 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
         // Arrange
         var scheduler = new RecordingStartupScheduler();
         var services = new ServiceCollection();
-        _ = services.AddSingleton(TestJson.ScheduleCatalog(typeof(FitzHostedRequest)));
+        _ = services.AddSingleton(TestJson.Catalog(RequestTransportId.Schedule, typeof(FitzHostedRequest)));
         _ = services.AddSingleton<IRequestScheduler>(scheduler);
         _ = services.AddPortia().AddRequestSchedule(new FitzHostedRequest(),
             new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.System)
@@ -46,7 +46,7 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
         // Arrange
         var scheduler = new RecordingStartupScheduler();
         var services = new ServiceCollection();
-        _ = services.AddSingleton(TestJson.ScheduleCatalog(typeof(FitzHostedRequest)));
+        _ = services.AddSingleton(TestJson.Catalog(RequestTransportId.Schedule, typeof(FitzHostedRequest)));
         _ = services.AddSingleton<IRequestScheduler>(scheduler);
         _ = services.AddPortia()
             .AddRequestSchedule(new FitzHostedRequest(),
@@ -79,7 +79,7 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
     {
         // Arrange
         var services = new ServiceCollection();
-        _ = services.AddSingleton(TestJson.ScheduleCatalog(typeof(FitzHostedRequest)));
+        _ = services.AddSingleton(TestJson.Catalog(RequestTransportId.Schedule, typeof(FitzHostedRequest)));
         _ = services.AddPortia().AddRequestSchedule(new FitzHostedRequest(),
             new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), RequestActor.System)
             {
@@ -106,7 +106,7 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
         // Arrange
         var scheduler = new RecordingStartupScheduler();
         var services = new ServiceCollection();
-        _ = services.AddSingleton(TestJson.ScheduleCatalog(typeof(FitzHostedRequest)));
+        _ = services.AddSingleton(TestJson.Catalog(RequestTransportId.Schedule, typeof(FitzHostedRequest)));
         _ = services.AddSingleton<IRequestScheduler>(scheduler);
         _ = services.AddPortia().AddRequestSchedule(new FitzHostedRequest(),
             new RequestScheduleOptions(new RequestScheduleSpec("0 0 * * *"), new ClaimsPrincipal())
@@ -137,10 +137,10 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
         // Arrange
         var scheduler = new RecordingStartupScheduler();
         var first = new RequestTransportRegistration(typeof(UniversalAction),
-            [RequestTransportId.Schedule, RequestTransportId.Queue], new RequestRouteAttribute("*", "startup", "schedule", "first"),
+            [RequestTransportId.Schedule], new RequestRouteAttribute("*", "startup", "schedule", "first"),
             new DiscriminatorAttribute("test.startup.schedule-first"));
         var second = new RequestTransportRegistration(typeof(FitzHostedRequest),
-            [handoff ? RequestTransportId.Schedule : RequestTransportId.Callable],
+            [handoff ? RequestTransportId.Schedule : RequestTransportId.Notice],
             new RequestRouteAttribute("*", "startup", "schedule", "second"),
             new DiscriminatorAttribute("test.startup.schedule-second"));
         var services = new ServiceCollection();
@@ -153,7 +153,7 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
                 RouteValues = new RequestRouteValues("first")
             })
             .AddRequestSchedule(new FitzHostedRequest(),
-                new RequestScheduleOptions(spec, RequestActor.System)
+                new RequestScheduleOptions(spec with { EnqueueOnFiring = handoff }, RequestActor.System)
                 {
                     RouteValues = new RequestRouteValues("second")
                 })
@@ -182,7 +182,7 @@ public sealed class PortiaHostingServiceCollectionExtensionsTests
     {
         // Arrange
         var services = new ServiceCollection();
-        _ = services.AddSingleton(TestJson.ScheduleCatalog(typeof(FitzHostedRequest)));
+        _ = services.AddSingleton(TestJson.Catalog(RequestTransportId.Schedule, typeof(FitzHostedRequest)));
         _ = services.AddSingleton<IRequestScheduler>(new RecordingStartupScheduler
         { Failure = new IOException("broker unavailable") });
         _ = services.AddPortia().AddRequestSchedule(new FitzHostedRequest(),

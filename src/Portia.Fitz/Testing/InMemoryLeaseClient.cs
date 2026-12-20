@@ -13,7 +13,7 @@ namespace Cntryl.Portia.Testing;
 ///     <see cref="ILeaseClient" />, so this is an honest, fully-substitutable stand-in with no
 ///     throwing "not supported" members.
 /// </summary>
-sealed class InMemoryLeaseClient : IPartitionLeaseCompetitor
+public sealed class InMemoryLeaseClient : IPartitionLeaseCompetitor
 {
     readonly HashSet<string> _acquisitionFailures = [];
     readonly Dictionary<string, SemaphoreSlim> _locks = [];

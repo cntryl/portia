@@ -148,7 +148,7 @@ public sealed class DeliveryScopeTests
             {
                 ct.ThrowIfCancellationRequested();
                 yield return new RequestNotification(request, null, RequestMetadata.Create(),
-                    new ScheduleInvocation("schedule://test/work/item/run"));
+                    new NoticeInvocation("notice://test/work/item"));
             }
 
             await Task.Delay(Timeout.InfiniteTimeSpan, ct);

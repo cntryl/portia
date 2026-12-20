@@ -506,6 +506,7 @@ public sealed partial class RegistrationCallInterceptorGenerator : IIncrementalG
             or "Cntryl.Portia.IRequestBus"
             or "Cntryl.Portia.IRemoteRequestSender"
             or "Cntryl.Portia.IRequestQueuePublisher"
+            or "Cntryl.Portia.INoticeRequestSender"
             or "Cntryl.Portia.IRequestScheduler"
             or "Cntryl.Portia.RequestSenderContextExtensions"
             or "Cntryl.Portia.PortiaBuilder"))

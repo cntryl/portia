@@ -15,7 +15,7 @@ public sealed class InMemoryRequestTransportTests
         var route = new RequestRouteAttribute("test", "shared", "action", "run");
         await using var provider = new ServiceCollection().BuildServiceProvider();
         var scheduler = new InMemoryRequestTransports(provider.GetRequiredService<IServiceScopeFactory>(), [
-            new(typeof(IdentifiedCommand), [RequestTransportId.Schedule, RequestTransportId.Queue], route,
+            new(typeof(IdentifiedCommand), [RequestTransportId.Schedule], route,
                 new DiscriminatorAttribute("test.shared.existing-schedule")),
             new(typeof(UniversalAction), [registered], route, new DiscriminatorAttribute("test.shared.action"))
         ]);
@@ -24,7 +24,7 @@ public sealed class InMemoryRequestTransportTests
         var id = await scheduler.EnsureAsync(new IdentifiedCommand(Uuid.CreateVersion4()),
             new RequestScheduleOptions(spec, RequestActor.System), ct);
         var prior = scheduler.Schedules[id];
-        var replacement = new RequestScheduleSpec("0 1 * * *");
+        var replacement = spec with { EnqueueOnFiring = true };
 
         // Act
         var error = await Record.ExceptionAsync(() => scheduler.EnsureAsync(new UniversalAction(2),
@@ -35,13 +35,14 @@ public sealed class InMemoryRequestTransportTests
         Assert.Same(prior, Assert.Single(scheduler.Schedules).Value);
     }
 
-    /// <summary>Queue publication preserves logical request identity.</summary>
+    /// <summary>Queue and notice publication preserve logical request identity.</summary>
     [Fact]
-    public async Task ShouldCaptureIdentityGivenQueuePublication()
+    public async Task ShouldCaptureIdentityGivenQueueAndNoticePublications()
     {
         // Arrange
         await using var app = new ApplicationFixture(builder => builder.AddRequestHandler<UniversalActionHandler>());
         var queue = app.Services.GetRequiredService<IRequestQueuePublisher>();
+        var notice = app.Services.GetRequiredService<INoticeRequestSender>();
         var observed = app.Services.GetRequiredService<InMemoryRequestTransports>();
         var request = new UniversalAction(42);
         var metadata = RequestMetadata.FromRequest(request);
@@ -49,9 +50,11 @@ public sealed class InMemoryRequestTransportTests
 
         // Act
         await queue.EnqueueAsync(request, new RequestQueueOptions { Metadata = metadata }, ct);
+        await notice.PublishAsync(request, new RequestNoticeOptions { Metadata = metadata }, ct);
 
         // Assert
         Assert.Same(metadata, Assert.Single(observed.Queued).Metadata);
+        Assert.Same(metadata, Assert.Single(observed.Notices).Metadata);
     }
 
     /// <summary>Ensuring a definition keeps one cancellation identity.</summary>

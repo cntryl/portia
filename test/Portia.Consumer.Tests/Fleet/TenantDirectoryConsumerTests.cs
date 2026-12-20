@@ -3,22 +3,6 @@ namespace Cntryl.Portia.Consumer;
 public sealed class TenantDirectoryConsumerTests
 {
     [Fact]
-    public void ShouldExposeOnlyTenantExtensionPointsGivenHostedCoordination()
-    {
-        // Arrange
-        var core = typeof(FixedTenantDirectory).Assembly;
-        var abstractions = typeof(ITenantDirectory).Assembly;
-
-        // Act
-        var exported = core.GetExportedTypes();
-
-        // Assert
-        Assert.DoesNotContain(exported, type => type.Name is "MultiTenantRunner" or "TenantStopTimeoutException" or "TenantDirectorySnapshots");
-        Assert.Same(abstractions, typeof(ITenantDirectorySnapshotStore).Assembly);
-        Assert.Same(abstractions, typeof(TenantDirectorySnapshot).Assembly);
-    }
-
-    [Fact]
     public void ShouldCompileOptionalCursorAndRunnerOptionsGivenExternalConsumer() =>
         _ = GeneratorCompilation.Compile("""
                                          using System;
@@ -44,14 +28,12 @@ public sealed class TenantDirectoryConsumerTests
                                          }
                                          public static class Scenario
                                          {
-                                             public static ITenantDirectory CreateDirectory() => new Directory();
-
-                                             public static MultiTenantRunnerOptions Options() => new()
+                                             public static MultiTenantRunner Run() => new(new Directory(), new MultiTenantRunnerOptions
                                              {
                                                  RestartInterval = TimeSpan.FromSeconds(1),
                                                  ShutdownGrace = TimeSpan.FromSeconds(5),
                                                  TenantStopTimeout = TimeSpan.FromSeconds(5)
-                                             };
+                                             });
                                          }
                                          """);
 

@@ -72,14 +72,14 @@ This page records Portia's current boundaries and its decisions for later releas
 
 ## Request transport decisions
 
-Portia supports typed application RPC, authorized queues, and schedule triggers that hand work
-off to a queue. The transport changes are tracked in #582.
+Portia supports typed application RPC, authorized queues, request notices, and scheduled
+requests. A schedule can execute a request directly, broadcast it, or hand it off to a queue.
 
 | Transport | Target | Execution and recovery boundary |
 | --- | --- | --- |
 | Queue | Keep typed queue submission and execution. | Bind the tenant and concrete route to the request, validate the carried identity on each delivery, and authorize execution through `IRequestBus`. Acknowledge completed work under its reservation. Retries preserve the logical operation identity. Fitz can lose accepted work during a broker crash. The application owns idempotency and durable recovery. [Queue delivery](fitz.md#queue-acceptance-and-crash-recovery) |
-| Schedule | Merge request execution into the queue path for single-recipient triggers. | Validate the stored scheduled actor and fired route before one bounded queue handoff. Preserve request metadata and let the queue path validate its own credential and authorize execution. A live firing can be missed before acceptance. A successful handoff establishes queue acceptance with Fitz's existing best-effort crash contract. [Schedule handoff](fitz.md#hand-off-single-schedule-firings-to-a-queue) |
-| Request notice | Retire the generic live request transport after migration. | Current notices can fan out and dispatch through the bus, with no delivery settlement or replay. Use native notices for optional signals or explicitly addressed queues for independently handled work. Internal event wakeups continue to recover from the durable source. [Fitz notifications](design-decisions.md#fitz-notifications-are-wakeups) |
+| Schedule | Keep direct execution, broadcast, and queue handoff. | Validate the scheduled actor and fired route. Direct execution uses request-bus authorization. A queue handoff preserves the original request metadata and leaves queue execution to its own authorization path. Live firings can be missed before queue acceptance. |
+| Request notice | Keep typed notice submission and execution. | Live notices can fan out and dispatch through the request bus with execution authorization. They have no delivery settlement or replay. Internal event wakeups recover from the durable source. [Fitz notifications](design-decisions.md#fitz-notifications-are-wakeups) |
 | Application RPC | Keep typed Fitz request/reply. | Validate the caller and route and authorize execution through the request bus. A lost reply can leave the outcome unknown. Preserve the logical operation ID and reconcile before retrying. [RPC requests](fitz.md#send-rpc-requests) |
 
 Processor-status RPC continues under the operations port. Bind each request to its exact
@@ -90,8 +90,7 @@ authenticated durable reader covers owner movement and availability failures. [O
 The Accounts sample disables Fitz request workers. Repository coverage for these transports lives
 in the provider tests. The deployment in #541 reported lost live schedule firings under pressure.
 #551 and #552 show the subsequent requirements for single-recipient handoff, bounded admission,
-and independent queue authorization. Usage of the generic RPC, notice, and direct or broadcast
-schedule paths outside this repository remains unknown.
+and independent queue authorization.
 
 Before removing a transport, inventory its registered routes and durable schedule definitions,
 confirm a migration with known consumers, and run a reference scenario for each retained transport
@@ -102,9 +101,6 @@ an explicit operation. Use its concrete route and verify that the replacement ta
 When changing routes, stop the old schedule and account for any firing already in progress
 before enabling the replacement. Exercise a migration where the outgoing schedule has already
 issued a firing, and reconcile it under the original logical identity.
-
-The migration work is tracked in [scheduled request execution](https://github.com/cntryl/portia/issues/604)
-and [request notices](https://github.com/cntryl/portia/issues/605).
 
 ## Optional deployment integrations
 

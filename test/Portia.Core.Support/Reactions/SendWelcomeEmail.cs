@@ -9,5 +9,6 @@ namespace Cntryl.Portia;
 [Discriminator("test.identity.send-welcome")]
 [RequestTransport("callable")]
 [RequestTransport("queue")]
+[RequestTransport("notice")]
 [RequestTransport("schedule")]
 public sealed record SendWelcomeEmail(Uuid UserId) : IRequest;

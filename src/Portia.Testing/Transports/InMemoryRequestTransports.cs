@@ -11,14 +11,18 @@ namespace Cntryl.Portia.Testing;
 public sealed class InMemoryRequestTransports(
     IServiceScopeFactory scopes,
     IEnumerable<RequestTransportRegistration> registrations)
-    : IRequestQueuePublisher, IRemoteRequestSender, IRequestScheduler
+    : IRequestQueuePublisher, INoticeRequestSender, IRemoteRequestSender, IRequestScheduler
 {
     readonly RequestTransportCatalog _catalog = new(registrations);
     readonly ConcurrentQueue<TestRequestPublication> _queued = new();
+    readonly ConcurrentQueue<TestRequestPublication> _notices = new();
     readonly ConcurrentDictionary<string, TestRequestSchedule> _schedules = new(StringComparer.Ordinal);
 
     /// <summary>Gets a snapshot of accepted queue publications and their delivery options.</summary>
     public IReadOnlyList<TestRequestPublication> Queued => _queued.ToArray();
+
+    /// <summary>Gets a snapshot of published notices.</summary>
+    public IReadOnlyList<TestRequestPublication> Notices => _notices.ToArray();
 
     /// <summary>Gets a snapshot of current schedule definitions by cancellation identity.</summary>
     public IReadOnlyDictionary<string, TestRequestSchedule> Schedules => new Dictionary<string, TestRequestSchedule>(_schedules);
@@ -38,6 +42,19 @@ public sealed class InMemoryRequestTransports(
             : null;
         return Capture(_queued, request, options?.RouteValues ?? RequestRouteValues.None, options?.ActorToken,
             options?.Metadata ?? RequestMetadata.FromRequest(request), delivery, ct);
+    }
+
+    /// <inheritdoc />
+    public ValueTask PublishAsync<TRequest>(
+        TRequest request,
+        RequestNoticeOptions? options = null,
+        CancellationToken ct = default
+    ) where TRequest : IRequest
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        _ = _catalog.Require(request.GetType(), RequestTransportId.Notice);
+        return Capture(_notices, request, options?.RouteValues ?? RequestRouteValues.None, options?.ActorToken,
+            options?.Metadata ?? RequestMetadata.FromRequest(request), null, ct);
     }
 
     /// <inheritdoc />
@@ -166,7 +183,10 @@ public sealed class InMemoryRequestTransports(
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(options);
         var spec = options.Spec;
-        RequestScheduleSpec.RequireHandoffTransports(request, _catalog.Get(request.GetType()));
+        spec.ValidateQueueHandoff();
+
+        if (spec.EnqueueOnFiring)
+            RequestScheduleSpec.RequireHandoffTransports(request, _catalog.Get(request.GetType()));
 
         var route = Route(request, options.RouteValues, "schedule");
         var metadata = options.ResolveMetadata(request, route, stable);

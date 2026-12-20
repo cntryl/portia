@@ -3,7 +3,7 @@ namespace Cntryl.Portia;
 /// <summary>
 ///     Builds Fitz wire routes from a request's <see cref="RequestRouteAttribute" />, deciding per
 ///     Fitz domain which segments the wire route actually carries (RPC and schedule routes carry
-///     all four segments; Fitz queue routes carry only realm/area/resource — Portia's
+///     all four segments; Fitz queue and notice routes carry only realm/area/resource — Portia's
 ///     route contract stays uniform, Fitz's domain-specific route shapes are this adapter's
 ///     concern, not the contract's).
 /// </summary>
@@ -56,6 +56,9 @@ static class FitzRouting
     internal static bool MatchesQueueDelivery(RequestRouteAttribute declared, string route, IRequest request) =>
         MatchesDelivery(declared, route, request, "queue://", includeOperation: false);
 
+    internal static bool MatchesNoticeDelivery(RequestRouteAttribute declared, string route, IRequest request) =>
+        MatchesDelivery(declared, route, request, "notice://", includeOperation: false);
+
     static bool MatchesDelivery(
         RequestRouteAttribute declared,
         string route,
@@ -79,6 +82,17 @@ static class FitzRouting
             value.Length is > 0 and <= MaximumSegmentLength &&
             value.All(IsSegmentCharacter) && (pattern == RequestRouteAttribute.Wildcard || pattern == value);
     }
+
+    /// <summary>
+    ///     Builds a 3-segment Fitz notice route: <c>notice://{realm}/{area}/{resource}</c>. The
+    ///     request's declared operation, if any, is not part of a Fitz notice route.
+    /// </summary>
+    public static string ResolveNoticeRoute(
+        RequestRouteAttribute route,
+        IRequestBase request,
+        RequestRouteValues routeValues
+    ) =>
+        ResolveRoute(route, "notice", request, routeValues, false);
 
     /// <summary>
     ///     Builds a 4-segment Fitz schedule route: <c>schedule://{realm}/{area}/{resource}/{operation}</c>.

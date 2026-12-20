@@ -11,7 +11,7 @@ namespace Cntryl.Portia;
 /// <param name="membership">Owns this worker's renewable membership and inventory.</param>
 /// <param name="logger">Reports membership and partition failures and assignment changes.</param>
 /// <param name="timeProvider">Schedules reconciliation and cancellable retry backoff.</param>
-sealed partial class FleetPartitionRunner(
+public sealed partial class FleetPartitionRunner(
     IPartitionLeaseCompetitor leases,
     IFleetMembership membership,
     ILogger<FleetPartitionRunner>? logger = null,

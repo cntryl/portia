@@ -57,14 +57,20 @@ Every contract carries generated JSON metadata; no request needs a serializer ro
 
 ## Conditional input requirements
 
-Use a typed request guard when one value makes another input necessary. Leave the conditional
-member nullable with a null default so omission reaches the guard. The guard checks the
-effective deserialized values after authorization and returns a validation result.
+Use `RequiredWhen` on a readable constructor-bound nullable input whose omitted value is null.
+The selector is a separate constructor-bound string with no default. The match is ordinal.
 
-Expose the corresponding input rule in the application's schema. The
-[HTTP smoke consumer](../smoke/Portia.AspNetCore.NativeAotConsumer/Application/Program.cs) uses
-OpenAPI `if` and `then` on the request body and an ordinal match in the guard. Use typed request
-cases when each variant has a distinct payload.
+```csharp
+public sealed record ScheduleJob(
+    string Mode,
+    [RequiredWhen(nameof(ScheduleJob.Mode), "scheduled")] DateTimeOffset? SendAt = null)
+    : IRequest;
+```
+
+A scheduled job must supply `SendAt`. For strings, the requirement also rejects empty and
+whitespace-only values. Other selector values leave the property optional. HTTP keeps both members
+in the generated JSON body. The generated input schema uses each member's effective JSON name in
+`if` and `then`.
 
 ## Supported facts
 
@@ -133,13 +139,20 @@ The syntax permits a leading minus, an integer, and an optional decimal point fo
 The value must fit in `decimal` exactly. Exponents, grouping, leading integer zeros, and values
 that would round are rejected. The scalar exposes its `decimal Value` to the application.
 
-For an application-owned bound, keep the property typed as `DecimalString` and compare
-its `Value` in a typed request guard. For an optional bound, keep the nullable property and its
-null default. Describe the bound and whether it is inclusive on the property with `Description`
-so the OpenAPI and MCP descriptions share the same wording. The string schema represents the
-wire syntax. The application guard enforces the exact numeric bound after authorization.
-The [Accounts balance directory](../example/src/Acme.Accounts.Core/Features/Accounts/Execution/ListAccountBalancesGuard.cs)
-uses this approach for its optional nonnegative filter.
+```csharp
+public sealed record SetRate(
+    [DecimalStringRange("0", "1", MinimumIsExclusive = true)] DecimalString Rate)
+    : IRequest;
+
+public sealed record SetDepositLimits(
+    [DecimalStringRange("0", MinimumIsExclusive = true)] DecimalString OpeningDeposit,
+    [DecimalStringRange(maximum: "100.25")] DecimalString Adjustment)
+    : IRequest;
+```
+
+Supply at least one bound. Bounds are inclusive by default. OpenAPI and MCP publish the string
+pattern and the supplied bounds with their exclusivity flags in `x-range`. Monetary units,
+arithmetic, and rounding belong to the application.
 
 ## Typed examples
 

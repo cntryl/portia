@@ -92,7 +92,7 @@ public sealed class ConsumerRecoveryTests
             await foreach (var request in ReadAsync(ct))
             {
                 yield return new RequestNotification(request, null, RequestMetadata.Create(),
-                    new ScheduleInvocation("schedule://test/work/item/run"));
+                    new NoticeInvocation("notice://test/work/item"));
             }
         }
 

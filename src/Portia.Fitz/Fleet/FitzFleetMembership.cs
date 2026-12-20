@@ -2,7 +2,7 @@ namespace Cntryl.Portia;
 
 /// <summary>Holds a renewable worker lease and owns its fleet inventory observer for that lease's lifetime.</summary>
 /// <param name="client">The concrete application's Fitz lease client.</param>
-sealed class FitzFleetMembership(ILeaseClient client) : IFleetMembership
+public sealed class FitzFleetMembership(ILeaseClient client) : IFleetMembership
 {
     readonly ILeaseClient _client = client ?? throw new ArgumentNullException(nameof(client));
 

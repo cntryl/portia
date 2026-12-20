@@ -153,6 +153,7 @@ Cntryl.Portia.IExecutionContext.CauseId.get -> Cntryl.Portia.Uuid
 Cntryl.Portia.IExecutionContext.CorrelationId.get -> Cntryl.Portia.Uuid
 Cntryl.Portia.IExecutionContext.ExecutionId.get -> Cntryl.Portia.Uuid
 Cntryl.Portia.IExecutionContext.StartedAt.get -> System.DateTimeOffset
+Cntryl.Portia.INoticeRequestSender
 Cntryl.Portia.IPermissionEvaluator
 Cntryl.Portia.IPermissionEvaluator.EvaluateAsync(System.Security.Claims.ClaimsPrincipal! actor, string! permission, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
 Cntryl.Portia.IProjectionBatch
@@ -262,6 +263,12 @@ Cntryl.Portia.MultiTenantRunnerOptions.ShutdownGrace.get -> System.TimeSpan
 Cntryl.Portia.MultiTenantRunnerOptions.ShutdownGrace.set -> void
 Cntryl.Portia.MultiTenantRunnerOptions.TenantStopTimeout.get -> System.TimeSpan
 Cntryl.Portia.MultiTenantRunnerOptions.TenantStopTimeout.set -> void
+Cntryl.Portia.NoticeInvocation
+Cntryl.Portia.NoticeInvocation.Deconstruct(out string! Route) -> void
+Cntryl.Portia.NoticeInvocation.Equals(Cntryl.Portia.NoticeInvocation? other) -> bool
+Cntryl.Portia.NoticeInvocation.NoticeInvocation(string! Route) -> void
+Cntryl.Portia.NoticeInvocation.Route.get -> string!
+Cntryl.Portia.NoticeInvocation.Route.init -> void
 Cntryl.Portia.PortiaTelemetry
 Cntryl.Portia.ProjectionBatchContext
 Cntryl.Portia.ProjectionBatchContext.<Clone>$() -> Cntryl.Portia.ProjectionBatchContext!
@@ -465,11 +472,18 @@ Cntryl.Portia.RequestRouteValues.Realm.init -> void
 Cntryl.Portia.RequestRouteValues.RequestRouteValues(string? Realm = null, string? Area = null, string? Resource = null, string? Operation = null) -> void
 Cntryl.Portia.RequestRouteValues.Resource.get -> string?
 Cntryl.Portia.RequestRouteValues.Resource.init -> void
+Cntryl.Portia.RequestScheduleDeliveryMode
+Cntryl.Portia.RequestScheduleDeliveryMode.Broadcast = 1 -> Cntryl.Portia.RequestScheduleDeliveryMode
+Cntryl.Portia.RequestScheduleDeliveryMode.One = 0 -> Cntryl.Portia.RequestScheduleDeliveryMode
 Cntryl.Portia.RequestScheduleSpec
 Cntryl.Portia.RequestScheduleSpec.<Clone>$() -> Cntryl.Portia.RequestScheduleSpec!
 Cntryl.Portia.RequestScheduleSpec.Cron.get -> string!
 Cntryl.Portia.RequestScheduleSpec.Cron.init -> void
+Cntryl.Portia.RequestScheduleSpec.Deconstruct(out string! Cron, out Cntryl.Portia.RequestScheduleDeliveryMode DeliveryMode) -> void
+Cntryl.Portia.RequestScheduleSpec.DeliveryMode.get -> Cntryl.Portia.RequestScheduleDeliveryMode
+Cntryl.Portia.RequestScheduleSpec.DeliveryMode.init -> void
 Cntryl.Portia.RequestScheduleSpec.Equals(Cntryl.Portia.RequestScheduleSpec? other) -> bool
+Cntryl.Portia.RequestScheduleSpec.RequestScheduleSpec(string! Cron, Cntryl.Portia.RequestScheduleDeliveryMode DeliveryMode = Cntryl.Portia.RequestScheduleDeliveryMode.One) -> void
 Cntryl.Portia.RequestSenderContextExtensions
 Cntryl.Portia.RequestTraceContext
 Cntryl.Portia.RequestTraceContext.<Clone>$() -> Cntryl.Portia.RequestTraceContext!
@@ -626,6 +640,12 @@ override Cntryl.Portia.HttpInvocation.GetHashCode() -> int
 override Cntryl.Portia.HttpInvocation.ToString() -> string!
 override Cntryl.Portia.HttpInvocation.TraceRelationship.get -> Cntryl.Portia.RequestTraceRelationship
 override Cntryl.Portia.HttpInvocation.TransportName.get -> string!
+override Cntryl.Portia.NoticeInvocation.<Clone>$() -> Cntryl.Portia.NoticeInvocation!
+override Cntryl.Portia.NoticeInvocation.Equals(object? obj) -> bool
+override Cntryl.Portia.NoticeInvocation.GetHashCode() -> int
+override Cntryl.Portia.NoticeInvocation.ToString() -> string!
+override Cntryl.Portia.NoticeInvocation.TraceRelationship.get -> Cntryl.Portia.RequestTraceRelationship
+override Cntryl.Portia.NoticeInvocation.TransportName.get -> string!
 override Cntryl.Portia.ProjectionBatchContext.Equals(object? obj) -> bool
 override Cntryl.Portia.ProjectionBatchContext.GetHashCode() -> int
 override Cntryl.Portia.ProjectionBatchContext.ToString() -> string!
@@ -686,6 +706,7 @@ override Cntryl.Portia.WorkloadIdentity.GetHashCode() -> int
 override Cntryl.Portia.WorkloadIdentity.ToString() -> string!
 override sealed Cntryl.Portia.DirectInvocation.Equals(Cntryl.Portia.RequestInvocation? other) -> bool
 override sealed Cntryl.Portia.HttpInvocation.Equals(Cntryl.Portia.RequestInvocation? other) -> bool
+override sealed Cntryl.Portia.NoticeInvocation.Equals(Cntryl.Portia.RequestInvocation? other) -> bool
 override sealed Cntryl.Portia.QueueInvocation.Equals(Cntryl.Portia.RequestInvocation? other) -> bool
 override sealed Cntryl.Portia.RpcInvocation.Equals(Cntryl.Portia.RequestInvocation? other) -> bool
 override sealed Cntryl.Portia.ScheduleInvocation.Equals(Cntryl.Portia.RequestInvocation? other) -> bool
@@ -723,6 +744,8 @@ static Cntryl.Portia.EventStreamPattern.operator !=(Cntryl.Portia.EventStreamPat
 static Cntryl.Portia.EventStreamPattern.operator ==(Cntryl.Portia.EventStreamPattern? left, Cntryl.Portia.EventStreamPattern? right) -> bool
 static Cntryl.Portia.HttpInvocation.operator !=(Cntryl.Portia.HttpInvocation? left, Cntryl.Portia.HttpInvocation? right) -> bool
 static Cntryl.Portia.HttpInvocation.operator ==(Cntryl.Portia.HttpInvocation? left, Cntryl.Portia.HttpInvocation? right) -> bool
+static Cntryl.Portia.NoticeInvocation.operator !=(Cntryl.Portia.NoticeInvocation? left, Cntryl.Portia.NoticeInvocation? right) -> bool
+static Cntryl.Portia.NoticeInvocation.operator ==(Cntryl.Portia.NoticeInvocation? left, Cntryl.Portia.NoticeInvocation? right) -> bool
 static Cntryl.Portia.PortiaTelemetry.ActivitySource.get -> System.Diagnostics.ActivitySource!
 static Cntryl.Portia.PortiaTelemetry.Meter.get -> System.Diagnostics.Metrics.Meter!
 static Cntryl.Portia.ProjectionBatchContext.operator !=(Cntryl.Portia.ProjectionBatchContext? left, Cntryl.Portia.ProjectionBatchContext? right) -> bool
@@ -767,6 +790,7 @@ static Cntryl.Portia.RequestScheduleSpec.operator ==(Cntryl.Portia.RequestSchedu
 static Cntryl.Portia.RequestTraceContext.operator !=(Cntryl.Portia.RequestTraceContext? left, Cntryl.Portia.RequestTraceContext? right) -> bool
 static Cntryl.Portia.RequestTraceContext.operator ==(Cntryl.Portia.RequestTraceContext? left, Cntryl.Portia.RequestTraceContext? right) -> bool
 static Cntryl.Portia.RequestTransportId.Callable.get -> Cntryl.Portia.RequestTransportId
+static Cntryl.Portia.RequestTransportId.Notice.get -> Cntryl.Portia.RequestTransportId
 static Cntryl.Portia.RequestTransportId.Queue.get -> Cntryl.Portia.RequestTransportId
 static Cntryl.Portia.RequestTransportId.Schedule.get -> Cntryl.Portia.RequestTransportId
 static Cntryl.Portia.RequestTransportId.operator !=(Cntryl.Portia.RequestTransportId left, Cntryl.Portia.RequestTransportId right) -> bool
@@ -1074,6 +1098,12 @@ Cntryl.Portia.DecimalStringJsonConverter
 Cntryl.Portia.DecimalStringJsonConverter.DecimalStringJsonConverter() -> void
 override Cntryl.Portia.DecimalStringJsonConverter.Read(ref System.Text.Json.Utf8JsonReader reader, System.Type! typeToConvert, System.Text.Json.JsonSerializerOptions! options) -> Cntryl.Portia.DecimalString
 override Cntryl.Portia.DecimalStringJsonConverter.Write(System.Text.Json.Utf8JsonWriter! writer, Cntryl.Portia.DecimalString value, System.Text.Json.JsonSerializerOptions! options) -> void
+Cntryl.Portia.DecimalStringRangeAttribute
+Cntryl.Portia.DecimalStringRangeAttribute.MaximumIsExclusive.get -> bool
+Cntryl.Portia.DecimalStringRangeAttribute.MaximumIsExclusive.init -> void
+Cntryl.Portia.DecimalStringRangeAttribute.MinimumIsExclusive.get -> bool
+Cntryl.Portia.DecimalStringRangeAttribute.MinimumIsExclusive.init -> void
+override Cntryl.Portia.DecimalStringRangeAttribute.IsValid(object? value) -> bool
 Cntryl.Portia.DecimalString.DecimalString() -> void
 static Cntryl.Portia.DecimalString.operator !=(Cntryl.Portia.DecimalString left, Cntryl.Portia.DecimalString right) -> bool
 static Cntryl.Portia.DecimalString.operator ==(Cntryl.Portia.DecimalString left, Cntryl.Portia.DecimalString right) -> bool
@@ -1081,6 +1111,17 @@ override Cntryl.Portia.DecimalString.GetHashCode() -> int
 ~override Cntryl.Portia.DecimalString.Equals(object obj) -> bool
 Cntryl.Portia.DecimalString.Equals(Cntryl.Portia.DecimalString other) -> bool
 Cntryl.Portia.DecimalString.Deconstruct(out decimal Value) -> void
+Cntryl.Portia.RequiredWhenAttribute
+Cntryl.Portia.RequiredWhenAttribute.RequiredWhenAttribute(string! selector, string! value) -> void
+Cntryl.Portia.RequiredWhenAttribute.Selector.get -> string!
+Cntryl.Portia.RequiredWhenAttribute.Value.get -> string!
+Cntryl.Portia.PortiaContractMemberMetadata.RequiredWhen.get -> System.Collections.Generic.IReadOnlyList<Cntryl.Portia.PortiaRequiredWhen!>!
+Cntryl.Portia.PortiaContractMemberMetadata.RequiredWhen.init -> void
+Cntryl.Portia.PortiaRequiredWhen
+Cntryl.Portia.PortiaRequiredWhen.PortiaRequiredWhen(string! selector, string! value, System.Func<object!, string?>! getSelector) -> void
+Cntryl.Portia.PortiaRequiredWhen.GetSelector.get -> System.Func<object!, string?>!
+Cntryl.Portia.PortiaRequiredWhen.Selector.get -> string!
+Cntryl.Portia.PortiaRequiredWhen.Value.get -> string!
 Cntryl.Portia.RequestErrorKind.Unavailable = 5 -> Cntryl.Portia.RequestErrorKind
 static Cntryl.Portia.RequestError.Unavailable(string! message) -> Cntryl.Portia.RequestError!
 Cntryl.Portia.DomainEventMetadata.TraceParent.init -> void
@@ -1298,6 +1339,8 @@ static Cntryl.Portia.BootstrapPrerequisiteResult.Failed(string? reason = null) -
 Cntryl.Portia.RequestDeliveryOutcome.Skipped = 6 -> Cntryl.Portia.RequestDeliveryOutcome
 Cntryl.Portia.IScheduledRequestQueueHandoff
 Cntryl.Portia.IScheduledRequestQueueHandoff.EnqueueAsync(Cntryl.Portia.ScheduledRequestQueueDelivery! delivery, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.RequestScheduleSpec.EnqueueOnFiring.get -> bool
+Cntryl.Portia.RequestScheduleSpec.EnqueueOnFiring.init -> void
 Cntryl.Portia.ScheduledRequestQueueDelivery
 Cntryl.Portia.ScheduledRequestQueueDelivery.<Clone>$() -> Cntryl.Portia.ScheduledRequestQueueDelivery!
 Cntryl.Portia.ScheduledRequestQueueDelivery.Actor.get -> System.Security.Claims.ClaimsPrincipal!
@@ -1328,6 +1371,9 @@ Cntryl.Portia.RequestQueueOptions.RouteValues.get -> Cntryl.Portia.RequestRouteV
 Cntryl.Portia.RequestQueueOptions.RouteValues.init -> void
 Cntryl.Portia.MultiTenantRunnerOptions.MaximumConcurrentStarts.get -> int
 Cntryl.Portia.MultiTenantRunnerOptions.MaximumConcurrentStarts.set -> void
+Cntryl.Portia.DecimalStringRangeAttribute.DecimalStringRangeAttribute(string? minimum = null, string? maximum = null) -> void
+Cntryl.Portia.DecimalStringRangeAttribute.Maximum.get -> string?
+Cntryl.Portia.DecimalStringRangeAttribute.Minimum.get -> string?
 Cntryl.Portia.IPortiaComponentRegistration.AddRequestAuthorizer<TRequest, TAuthorizer>() -> void
 Cntryl.Portia.IPortiaComponentRegistration.AddRequestGuard<TRequest, TGuard>() -> void
 Cntryl.Portia.IReactorPrincipalProvider.GetPrincipal(string! reactorName) -> System.Security.Claims.ClaimsPrincipal!
@@ -1507,14 +1553,22 @@ override Cntryl.Portia.RequestScheduleOptions.ToString() -> string!
 static Cntryl.Portia.RequestScheduleOptions.operator !=(Cntryl.Portia.RequestScheduleOptions? left, Cntryl.Portia.RequestScheduleOptions? right) -> bool
 static Cntryl.Portia.RequestScheduleOptions.operator ==(Cntryl.Portia.RequestScheduleOptions? left, Cntryl.Portia.RequestScheduleOptions? right) -> bool
 static Cntryl.Portia.RequestSenderContextExtensions.ScheduleChildAsync<TRequest>(this Cntryl.Portia.IRequestScheduler! sender, TRequest request, Cntryl.Portia.IExecutionContext! parent, Cntryl.Portia.RequestScheduleOptions! options, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<string!>
+Cntryl.Portia.INoticeRequestSender.PublishAsync<TRequest>(TRequest request, Cntryl.Portia.RequestNoticeOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.RequestNoticeOptions
+Cntryl.Portia.RequestNoticeOptions.RequestNoticeOptions() -> void
+Cntryl.Portia.RequestNoticeOptions.ActorToken.get -> string?
+Cntryl.Portia.RequestNoticeOptions.ActorToken.init -> void
+Cntryl.Portia.RequestNoticeOptions.Metadata.get -> Cntryl.Portia.RequestMetadata?
+Cntryl.Portia.RequestNoticeOptions.Metadata.init -> void
+Cntryl.Portia.RequestNoticeOptions.RouteValues.get -> Cntryl.Portia.RequestRouteValues!
+Cntryl.Portia.RequestNoticeOptions.RouteValues.init -> void
+static Cntryl.Portia.RequestSenderContextExtensions.PublishChildAsync<TRequest>(this Cntryl.Portia.INoticeRequestSender! sender, TRequest request, Cntryl.Portia.IExecutionContext! parent, Cntryl.Portia.RequestNoticeOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.RequestNoticeOptions.<Clone>$() -> Cntryl.Portia.RequestNoticeOptions!
+Cntryl.Portia.RequestNoticeOptions.Equals(Cntryl.Portia.RequestNoticeOptions? other) -> bool
+override Cntryl.Portia.RequestNoticeOptions.Equals(object? obj) -> bool
+override Cntryl.Portia.RequestNoticeOptions.GetHashCode() -> int
+override Cntryl.Portia.RequestNoticeOptions.ToString() -> string!
+static Cntryl.Portia.RequestNoticeOptions.operator !=(Cntryl.Portia.RequestNoticeOptions? left, Cntryl.Portia.RequestNoticeOptions? right) -> bool
+static Cntryl.Portia.RequestNoticeOptions.operator ==(Cntryl.Portia.RequestNoticeOptions? left, Cntryl.Portia.RequestNoticeOptions? right) -> bool
 static Cntryl.Portia.RequestSenderContextExtensions.SendChildAsync<TRequest>(this Cntryl.Portia.IRemoteRequestSender! sender, TRequest request, Cntryl.Portia.IExecutionContext! parent, Cntryl.Portia.RemoteRequestOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RemoteRequestOutcome!>
 static Cntryl.Portia.RequestSenderContextExtensions.SendChildForResultAsync<TRequest, TOut>(this Cntryl.Portia.IRemoteRequestSender! sender, TRequest request, Cntryl.Portia.IExecutionContext! parent, Cntryl.Portia.RemoteRequestOptions? options = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RemoteRequestOutcome<TOut>!>
-Cntryl.Portia.ITenantDirectorySnapshotStore
-Cntryl.Portia.ITenantDirectorySnapshotStore.LoadAsync(Cntryl.Portia.EventStreamPattern! pattern, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.TenantDirectorySnapshot?>
-Cntryl.Portia.ITenantDirectorySnapshotStore.TrySaveAsync(Cntryl.Portia.EventStreamPattern! pattern, Cntryl.Portia.EventCursor? expectedCursor, Cntryl.Portia.TenantDirectorySnapshot! snapshot, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
-Cntryl.Portia.TenantDirectorySnapshot
-Cntryl.Portia.TenantDirectorySnapshot.ActiveTenants.get -> System.Collections.Generic.IReadOnlyList<Cntryl.Portia.TenantId>!
-Cntryl.Portia.TenantDirectorySnapshot.Cursor.get -> Cntryl.Portia.EventCursor
-Cntryl.Portia.TenantDirectorySnapshot.TenantDirectorySnapshot(Cntryl.Portia.EventCursor cursor, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.TenantId>! activeTenants) -> void
-Cntryl.Portia.RequestScheduleSpec.Deconstruct(out string! Cron) -> void
-Cntryl.Portia.RequestScheduleSpec.RequestScheduleSpec(string! Cron) -> void
