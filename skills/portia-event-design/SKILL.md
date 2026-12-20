@@ -96,30 +96,9 @@ Keep existing stored event names and versions readable. Adding a valid payload f
 a new CLR shape or a schema version so historical JSON remains interpretable. Increasing the
 version is the explicit wire evolution mechanism.
 
-For JSON event payload evolution, register a complete chain of
-`IJsonDomainEventUpcaster` implementations. An upcaster reads one logical event name and source
-schema version and produces the next version's payload:
-
-```csharp
-using System.Text.Json.Nodes;
-
-public sealed class WidgetNamedV1ToV2Upcaster : IJsonDomainEventUpcaster
-{
-    public string EventName => "widgets.widget_named";
-
-    public int FromVersion => 1;
-
-    public JsonObject Upcast(JsonObject payload) => new()
-    {
-        ["display_name"] = payload["name"]?.GetValue<string>()
-    };
-}
-```
-
-Upcasters transform business payload JSON only; they do not transform the event envelope or
-`DomainEventMetadata`. Register them through DI. Portia validates that names and versions are
-unique, complete, and resolvable at startup. Do not leave gaps or retain multiple upcasters
-from one source version.
+Follow the [event evolution guide](../../docs/event-evolution.md) for payload upcasters, startup
+validation, and deploying readers before writers. Seed a historical payload in a test to prove
+the new code can still apply the original fact.
 
 For a retired CLR event type that must remain readable, an explicitly registered old type can
 coexist with the new type. Prefer a current upcaster chain and remove superseded contracts,
