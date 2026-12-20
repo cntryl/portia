@@ -248,6 +248,22 @@ transactional request outbox. Archival cannot renumber a retained suffix because
 hydration requires original contiguous offsets. Where a history no longer represents a bounded
 consistency boundary, model an explicit domain rollover to a new aggregate instead.
 
+## Projection stores share one version lifecycle
+
+The projector declares its model version and Portia manages durable preparation, replay,
+readiness and fenced activation. Serving reads resolve a compatible active generation.
+Choose side-by-side rebuild where the provider can isolate generations and publish
+activation atomically. Cassie starts with its explicitly selected in-place strategy.
+[Projection versions and rebuilds](projection-versioning-design.md)
+
+## Projection checkpoint evidence is generic and entry evidence is opt-in
+
+Portia can store a source position alongside a committed checkpoint and confirm it on
+resume. Applications use `DomainEventPosition.MatchesAsync` where a query needs per-entry
+evidence, and interpret the source record in terms of the requested resource. The
+application still owns the business decision.
+[Source evidence for projections and reads](projection-versioning-design.md#source-evidence-for-projections-and-reads)
+
 ## Delivery evidence
 
 The normal test suite covers in-process contracts, public consumers, reflection-disabled JSON,
