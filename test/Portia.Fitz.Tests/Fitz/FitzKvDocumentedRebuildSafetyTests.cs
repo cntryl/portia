@@ -15,9 +15,9 @@ public sealed class FitzKvDocumentedRebuildSafetyProof(FitzBrokerFixture broker)
         // Arrange
         await using var client = await broker.CreateClientAsync();
         var realm = "review-" + Uuid.CreateVersion4();
-        var repository =
-            new DocumentedBalanceRepository(client.Kv, "kv://portia-review/rebuild/" + Uuid.CreateVersion4());
         var pattern = EventStreamPattern.ForPattern(realm, "orders");
+        var repository =
+            new DocumentedBalanceRepository(client.Kv, "kv://portia-review/rebuild/" + Uuid.CreateVersion4(), pattern);
         var live = new CheckpointIdentity("AccountProjector", pattern);
         var candidate = new CheckpointIdentity("AccountProjector", pattern, "candidate");
         var account = Uuid.CreateVersion4();
@@ -55,9 +55,9 @@ public sealed class FitzKvDocumentedRebuildSafetyProof(FitzBrokerFixture broker)
         // Arrange
         await using var client = await broker.CreateClientAsync();
         var route = "kv://portia-review/rebuild/" + Uuid.CreateVersion4();
-        var repository = new DocumentedBalanceRepository(client.Kv, route);
-        var contender = new DocumentedBalanceRepository(client.Kv, route);
         var pattern = EventStreamPattern.ForPattern("tenant", "accounts");
+        var repository = new DocumentedBalanceRepository(client.Kv, route, pattern);
+        var contender = new DocumentedBalanceRepository(client.Kv, route, pattern);
         var live = new CheckpointIdentity("AccountProjector", pattern);
         var candidate = new CheckpointIdentity("AccountProjector", pattern, "candidate");
         var account = Uuid.CreateVersion4();
@@ -85,8 +85,8 @@ public sealed class FitzKvDocumentedRebuildSafetyProof(FitzBrokerFixture broker)
         Assert.Equal(1L, await contender.ReadBalanceAsync(live, account));
     }
 
-    sealed class DocumentedBalanceRepository(IKvClient client, string route)
-        : FitzKvProjectionStore(client, route, new ProjectorIdentity("AccountProjector", EventStreamPattern.ForTenant()))
+    sealed class DocumentedBalanceRepository(IKvClient client, string route, EventStreamPattern source)
+        : FitzKvProjectionStore(client, route, new ProjectorIdentity("AccountProjector", source))
     {
         internal List<string> WriteRoutes { get; } = [];
 

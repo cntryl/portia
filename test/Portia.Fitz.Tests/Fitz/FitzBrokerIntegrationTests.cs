@@ -1236,31 +1236,21 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
             ct.ThrowIfCancellationRequested();
             var client = await broker.CreateClientAsync();
 
-            try
-            {
-                return new FitzKvProjectionSession(client,
-                    new FitzKvValueRepository(client.Kv, _route, new ProjectorIdentity(LiveIdentity)));
-            }
-            catch
-            {
-                await client.DisposeAsync();
-                throw;
-            }
+            return new FitzKvProjectionSession(client, _route);
         }
     }
 
-    // One independent repository session: its own FitzKvProjectionStore instance, so each session owns
-    // one Fitz KV transaction exactly as a scoped application repository would. Begin, commit, and
-    // rollback all run through the real store; this only arms the suite's single injected failure.
-    sealed class FitzKvProjectionSession(FitzClient client, FitzKvValueRepository repository)
+    // Each conformance source declares its own repository within the session's client.
+    sealed class FitzKvProjectionSession(FitzClient client, string route)
         : IProjectionStoreConformanceSession, IProjectionStore
     {
+        readonly Dictionary<(string, EventStreamPattern), FitzKvValueRepository> _repositories = [];
         bool _failNextCommit;
 
         public ValueTask<ProjectionCheckpoint> LoadCheckpointAsync(
             CheckpointIdentity identity,
             CancellationToken ct = default
-        ) => repository.LoadCheckpointAsync(identity, ct);
+        ) => Repository(identity).LoadCheckpointAsync(identity, ct);
 
         public async ValueTask<IProjectionBatch> BeginAsync(
             ProjectionBatchContext context,
@@ -1268,16 +1258,29 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         )
         {
             ArgumentNullException.ThrowIfNull(context);
-            return new FailableBatch(this, await repository.BeginAsync(context, ct));
+            return new FailableBatch(this, await Repository(context.Identity).BeginAsync(context, ct));
         }
 
         public IProjectionStore Store => this;
 
         public ValueTask StageValueAsync(ProjectionWriteBatch batch, string value, CancellationToken ct = default) =>
-            new(repository.StageAsync(batch, value, ct));
+            new(Repository(batch.Identity).StageAsync(batch, value, ct));
 
         public ValueTask<string?> ReadValueAsync(CheckpointIdentity identity, CancellationToken ct = default) =>
-            repository.ReadAsync(identity, ct);
+            Repository(identity).ReadAsync(identity, ct);
+
+        FitzKvValueRepository Repository(CheckpointIdentity identity)
+        {
+            var source = (identity.ComponentName, identity.Pattern);
+
+            if (!_repositories.TryGetValue(source, out var repository))
+            {
+                repository = new FitzKvValueRepository(client.Kv, route, new ProjectorIdentity(identity.ComponentName, identity.Pattern));
+                _repositories.Add(source, repository);
+            }
+
+            return repository;
+        }
 
         public ValueTask FailNextCommitAsync(CancellationToken ct = default)
         {
