@@ -132,8 +132,17 @@ sealed class AccountProjectionReader(
             return true;
 
         var latest = await events.ReadRecordAsync(history.Latest.Stream, history.Latest.Offset, ct).ConfigureAwait(false);
-        return latest?.Event is TransactionPosted posting && posting.AccountId == accountId
-            && latest.Stream == Transaction.StreamFor(tenant, posting.Metadata.AggregateId)
-            && DomainEventPosition.FromRecord(latest) == history.Latest;
+
+        if (latest is null || DomainEventPosition.FromRecord(latest) != history.Latest)
+            return false;
+
+        return latest.Event switch
+        {
+            BalanceSettled { Accepted: true } settled when settled.AccountId == accountId =>
+                latest.Stream == BalancePeriod.StreamFor(tenant, accountId, settled.Period),
+            TransactionPosted posting when posting.AccountId == accountId && posting.Metadata.AggregateVersion == 1 =>
+                latest.Stream == Transaction.StreamFor(tenant, posting.Metadata.AggregateId),
+            _ => false
+        };
     }
 }

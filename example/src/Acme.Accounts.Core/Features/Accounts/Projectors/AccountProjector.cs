@@ -1,11 +1,12 @@
 using System.Collections.Generic;
+using System.Linq;
 using Acme.Accounts.Common.Features.Transactions.Events;
 
 namespace Acme.Accounts.Core.Features.Accounts.Projectors;
 
 /// <summary>Builds account balances from committed openings and postings.</summary>
 public sealed class AccountProjector(IAccountProjectionRepository accounts)
-    : IProjectorHandler<AccountOpened>, IBatchProjectorHandler<TransactionPosted>
+    : IProjectorHandler<AccountOpened>, IBatchProjectorHandler<TransactionPosted>, IBatchProjectorHandler<BalanceSettled>
 {
     /// <inheritdoc />
     public async ValueTask<Result> HandleAsync(IProjectorContext<AccountOpened> context, CancellationToken ct)
@@ -23,28 +24,38 @@ public sealed class AccountProjector(IAccountProjectionRepository accounts)
     }
 
     /// <inheritdoc />
-    public async ValueTask<Result> HandleAsync(IReadOnlyList<IProjectorContext<TransactionPosted>> contexts, CancellationToken ct)
+    public ValueTask<Result> HandleAsync(IReadOnlyList<IProjectorContext<TransactionPosted>> contexts, CancellationToken ct) =>
+        ApplyAsync(contexts.Where(context => context.Trigger.Metadata.AggregateVersion == 1)
+            .Select(context => new Posting(context.Trigger.AccountId, context.Trigger.AmountCents, context.Source)), ct);
+
+    /// <inheritdoc />
+    public ValueTask<Result> HandleAsync(IReadOnlyList<IProjectorContext<BalanceSettled>> contexts, CancellationToken ct) =>
+        ApplyAsync(contexts.Where(context => context.Trigger.Accepted)
+            .Select(context => new Posting(context.Trigger.AccountId, context.Trigger.AmountCents, context.Source)), ct);
+
+    async ValueTask<Result> ApplyAsync(IEnumerable<Posting> changes, CancellationToken ct)
     {
-        var touched = new HashSet<Uuid>();
+        var postings = changes.ToArray();
 
-        foreach (var context in contexts)
-            _ = touched.Add(context.Trigger.AccountId);
+        if (postings.Length == 0)
+            return Result.Success;
 
-        var updates = await accounts.LoadBatchAsync(touched, ct).ConfigureAwait(false);
+        var updates = await accounts.LoadBatchAsync(postings.Select(posting => posting.AccountId).ToHashSet(), ct)
+            .ConfigureAwait(false);
 
-        foreach (var context in contexts)
+        foreach (var posting in postings)
         {
-            var posting = context.Trigger;
-
             if (!updates.TryGetValue(posting.AccountId, out var entry))
                 return RequestError.Unavailable("The posting's projected account opening is unconfirmed.");
 
             updates[posting.AccountId] = new AccountProjectionEntry(
-                entry.Balance with { BalanceCents = entry.Balance.BalanceCents + posting.AmountCents },
-                entry.History with { Latest = DomainEventPosition.FromRecord(context.Source) });
+                entry.Balance with { BalanceCents = checked(entry.Balance.BalanceCents + posting.AmountCents) },
+                entry.History with { Latest = DomainEventPosition.FromRecord(posting.Source) });
         }
 
         await accounts.SaveBatchAsync(updates.Values, ct).ConfigureAwait(false);
         return Result.Success;
     }
+
+    readonly record struct Posting(Uuid AccountId, long AmountCents, DomainEventRecord Source);
 }
