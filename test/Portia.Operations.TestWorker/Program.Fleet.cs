@@ -236,7 +236,8 @@ static partial class Program
             }
 
             return Result.Success;
-        }, "portia.durability.changed");
+        }, (typeof(Changed), "portia.durability.changed"));
+        _ = application.AddEventStreamSource<Changed>(FleetSource);
         var model = "model" + index.ToString(CultureInfo.InvariantCulture);
         _ = application.AddProjector<FleetProjector<T>, IFleetProjection>(new ProjectorIdentity(CheckpointIdentity.ForVersion(model, FleetSource, 1)));
         AddFleetReactor<(T, bool)>(application, index);

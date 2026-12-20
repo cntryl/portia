@@ -373,15 +373,15 @@ public sealed class RegistrationConflictTests
     {
         // Arrange
         var services = new ServiceCollection();
-
-        // Act
         var builder = services.AddPortia();
 
-        // Assert
-        var error = Assert.Throws<ArgumentException>(() =>
-            builder.AddTestProjector<AbstractProjector>("AbstractProjector", AbstractProjector.Source));
+        // Act
+        var error = Record.Exception(() => builder.AddProjector<AbstractProjector, IProjectionStore>(
+            new ProjectorIdentity("AbstractProjector", AbstractProjector.Source)));
 
-        Assert.Contains("concrete, closed component type", error.Message, StringComparison.Ordinal);
+        // Assert
+        Assert.Contains("concrete, closed component type", Assert.IsType<ArgumentException>(error).Message,
+            StringComparison.Ordinal);
         Assert.DoesNotContain(services, item => item.ServiceType == typeof(WorkloadRegistration));
     }
 
@@ -420,8 +420,8 @@ public sealed class RegistrationConflictTests
         }
         var services = new ServiceCollection();
         _ = services.AddScoped<IProjectionStore>(_ => store);
-        var builder = services.AddPortia().AddProjector<RepeatedProjector, IProjectionStore>(
-            new ProjectorIdentity("repeated", pattern));
+        var builder = services.AddPortia().AddEventStreamSource<RepeatedEvent>(pattern)
+            .AddProjector<RepeatedProjector, IProjectionStore>(new ProjectorIdentity("repeated", pattern));
         builder.ValidateProjectorComposition();
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
@@ -452,6 +452,40 @@ public sealed class RegistrationConflictTests
         // Assert
         Assert.Contains("Conflicting workload registration",
             Assert.IsType<InvalidOperationException>(error).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>Startup requires a stream source for at least one subscribed event on the declared pattern.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("unrelated")]
+    [InlineData("repeated")]
+    public async Task ShouldRejectStartupGivenNoMatchingProducer(string? producerArea)
+    {
+        // Arrange
+        var builder = Host.CreateApplicationBuilder();
+        _ = builder.Services.AddScoped<IProjectionStore, InMemoryProjectionStore>();
+        var portia = builder.Services.AddPortia()
+            .AddProjector<RepeatedProjector, IProjectionStore>(
+                new ProjectorIdentity("repeated", EventStreamPattern.ForPattern("test", "repeated")));
+
+        if (producerArea == "unrelated")
+            _ = portia.AddEventStreamSource<RepeatedEvent>(EventStreamPattern.ForPattern("test", producerArea));
+        else if (producerArea == "repeated")
+            _ = portia.AddEventStreamSource<ValueChanged>(EventStreamPattern.ForPattern("test", producerArea));
+
+        using var host = builder.Build();
+
+        // Act
+        var error = await Record.ExceptionAsync(() => host.StartAsync(TestContext.Current.CancellationToken));
+
+        // Assert
+        var failure = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains(nameof(RepeatedProjector), failure.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(RepeatedEvent), failure.Message, StringComparison.Ordinal);
+        Assert.Contains("stream://test/repeated/*", failure.Message, StringComparison.Ordinal);
+
+        if (producerArea == "unrelated")
+            Assert.Contains("stream://test/unrelated/*", failure.Message, StringComparison.Ordinal);
     }
 
     /// <summary>Composition requires one unkeyed scoped writer.</summary>
@@ -537,7 +571,8 @@ public sealed class RegistrationConflictTests
         {
             _ = builder.Services.AddScoped<IBalanceProjection>(_ => separate);
             _ = builder.Services.AddScoped<IOpeningBalance, OpeningBalance>();
-            _ = builder.AddProjector<BalanceProjector, IBalanceProjection>(new ProjectorIdentity(identity));
+            _ = builder.AddEventStreamSource<RepeatedEvent>(identity.Pattern)
+                .AddProjector<BalanceProjector, IBalanceProjection>(new ProjectorIdentity(identity));
         }, TestContext.Current.CancellationToken));
 
         // Assert
@@ -572,7 +607,8 @@ public sealed class RegistrationConflictTests
                 resolutions++;
                 return store = new BalanceProjectionStore();
             });
-            _ = builder.AddProjector<BalanceProjector, IBalanceProjection>(new ProjectorIdentity(identity));
+            _ = builder.AddEventStreamSource<RepeatedEvent>(identity.Pattern)
+                .AddProjector<BalanceProjector, IBalanceProjection>(new ProjectorIdentity(identity));
         }, ct);
 
         // Assert

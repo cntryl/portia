@@ -64,7 +64,8 @@ public sealed class GeneratorStabilityTests
                           public static class Composition
                           {
                               public static void Add(IServiceCollection services) =>
-                                  services.AddPortia().AddRequestHandler<GetThingHandler>().AddProjector<Outer.View, IProjectionStore>(new ProjectorIdentity("view", Outer.View.Source));
+                                  services.AddPortia().AddRequestHandler<GetThingHandler>()
+                                      .AddEventStreamSource<Changed>(Outer.View.Source).AddProjector<Outer.View, IProjectionStore>(new ProjectorIdentity("view", Outer.View.Source));
                               public static void Map(IEndpointRouteBuilder app)
                               {
                                   var legacy = app.MapPortiaGet<GetThing, List<Changed>>("/things/{id:regex(^a?$)}");

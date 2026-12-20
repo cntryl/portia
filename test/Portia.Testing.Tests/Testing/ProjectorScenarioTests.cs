@@ -23,7 +23,7 @@ public sealed class ProjectorScenarioTests
         {
             _ = builder.Services.AddScoped<IProjectionStore>(_ => store);
             _ = builder.Services.AddSingleton<List<Uuid>>(users);
-            _ = builder.AddProjector<WelcomeProjector, IProjectionStore>(new ProjectorIdentity(CheckpointIdentity.ForVersion("welcome", WelcomeProjector.Source, 1)));
+            _ = builder.AddTestProjector<WelcomeProjector, IProjectionStore>(new ProjectorIdentity(CheckpointIdentity.ForVersion("welcome", WelcomeProjector.Source, 1)));
         }, ct));
 
         // Assert
@@ -133,7 +133,7 @@ public sealed class ProjectorScenarioTests
             _ = builder.Services.AddSingleton(defaultStore);
             _ = builder.Services.AddKeyedScoped<InMemoryProjectionStore>("selected", (_, _) => store);
             _ = builder.Services.AddScoped<IProjectionStore>(scope => scope.GetRequiredKeyedService<InMemoryProjectionStore>("selected"));
-            _ = builder.AddProjector<HistoryProjector, IProjectionStore>(new ProjectorIdentity(identity));
+            _ = builder.AddTestProjector<HistoryProjector, IProjectionStore>(new ProjectorIdentity(identity));
         }
         var scenario = new ProjectorScenario().Given(first, second);
 
@@ -176,7 +176,7 @@ public sealed class ProjectorScenarioTests
         {
             _ = builder.Services.AddSingleton(observed);
             _ = builder.Services.AddScoped<IProjectionStore>(_ => store);
-            _ = builder.AddProjector<HistoryProjector, IProjectionStore>(new ProjectorIdentity(identity));
+            _ = builder.AddTestProjector<HistoryProjector, IProjectionStore>(new ProjectorIdentity(identity));
         }, ct);
 
         // Assert

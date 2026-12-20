@@ -368,6 +368,24 @@ public sealed partial class PortiaBuilder
         return this;
     }
 
+    /// <summary>Declares the stream selector where a producer commits a domain event.</summary>
+    /// <typeparam name="TEvent">The event the producer publishes.</typeparam>
+    /// <param name="source">The producer's stream scope.</param>
+    /// <returns>This builder.</returns>
+    public PortiaBuilder AddEventStreamSource<TEvent>(EventStreamPattern source) where TEvent : DomainEvent
+        => AddEventStreamSource(typeof(TEvent), source);
+
+    internal PortiaBuilder AddEventStreamSource(Type eventType, EventStreamPattern source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        if (!_catalog.EventStreamSources.TryGetValue(eventType, out var patterns))
+            _catalog.EventStreamSources.Add(eventType, patterns = []);
+
+        _ = patterns.Add(source);
+        return this;
+    }
+
     /// <summary>Registers a projector with the scoped write port that commits its data and progress.</summary>
     /// <typeparam name="TProjector">The application projector.</typeparam>
     /// <typeparam name="TWritePort">The application port injected into the projector and implemented by its store.</typeparam>
@@ -392,7 +410,8 @@ public sealed partial class PortiaBuilder
             static services => services.GetRequiredService<ScopedDispatch<TProjector>>().Projector,
             () => ProjectorConstructor<TProjector>.AcceptsPort(typeof(TWritePort)))
         {
-            Subscriptions = ProjectorDispatch<TProjector>.Subscriptions
+            Subscriptions = ProjectorDispatch<TProjector>.Subscriptions,
+            SourceEventTypes = ProjectorDispatch<TProjector>.EventTypes
         };
         var registered = _catalog.Workloads.ContainsKey(typeof(TProjector));
         _ = AddWorkload(new WorkloadRegistration(descriptor, identity.Name,
@@ -421,7 +440,7 @@ public sealed partial class PortiaBuilder
         foreach (var workload in _catalog.Workloads.Values)
         {
             if (workload.Descriptor is ProjectorRegistration projector)
-                projector.ValidateComposition(Services);
+                projector.ValidateComposition(Services, _catalog.EventStreamSources);
         }
     }
 

@@ -74,6 +74,11 @@ public sealed record EventStreamPattern
     public static EventStreamPattern ForTenant(string? area = null, string? resource = null)
         => new(TenantTemplateRealm, area, resource, true);
 
+    internal bool Overlaps(EventStreamPattern other) =>
+        (IsTenantTemplate || other.IsTenantTemplate || Realm == other.Realm)
+        && (Area is null || other.Area is null || Area == other.Area)
+        && (Resource is null || other.Resource is null || Resource == other.Resource);
+
     internal EventStreamPattern BindTenant(TenantId tenant)
     {
         if (!IsTenantTemplate)

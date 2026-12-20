@@ -95,7 +95,7 @@ public sealed class FitzKvDirectoryProjectionTests(FitzBrokerFixture broker)
         _ = services.AddSingleton<IDomainEventReader>(events);
         _ = services.AddScoped(_ => new TeamRepository(kv, _route));
         _ = services.AddScoped<ITeamDirectory>(sp => sp.GetRequiredService<TeamRepository>());
-        _ = services.AddPortia().AddProjector<TeamProjector, TeamRepository>(TeamRepository.Identity);
+        _ = services.AddPortia().AddTestProjector<TeamProjector, TeamRepository>(TeamRepository.Identity);
         return services.BuildServiceProvider();
     }
 

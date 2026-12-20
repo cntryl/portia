@@ -1,3 +1,5 @@
+using Acme.Accounts.Common.Features.Transactions.Events;
+using Acme.Accounts.Core.Features.Accounts;
 using Acme.Accounts.Core.Features.Transactions.Execution;
 
 namespace Acme.Accounts.Core.Features.Transactions;
@@ -11,6 +13,9 @@ public static class TransactionsPortiaExtensions
     public static PortiaBuilder AddTransactionsFeature(this PortiaBuilder builder)
     {
         builder.Services.TryAddScoped<TransactionPosting>();
-        return builder.AddRequestGroup<TransactionRequests>();
+        var ledger = EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea);
+        return builder.AddEventStreamSource<TransactionPosted>(ledger)
+            .AddEventStreamSource<BalanceSettled>(ledger)
+            .AddRequestGroup<TransactionRequests>();
     }
 }

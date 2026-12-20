@@ -45,14 +45,17 @@ public sealed class Program
         if (graph)
         {
             builder.Services.AddScoped<IGraphRepository, GraphRepository>();
-            portia.AddProjector<GraphProjector, IGraphRepository>(new ProjectorIdentity("graph", GraphProjector.Source));
+            portia.AddEventStreamSource<ExampleEvent>(GraphProjector.Source)
+                .AddProjector<GraphProjector, IGraphRepository>(new ProjectorIdentity("graph", GraphProjector.Source));
         }
         else
         {
             builder.Services.AddScoped<IGlobalRepository, GlobalRepository>();
             builder.Services.AddScoped<ITenantRepository, TenantRepository>();
-            portia.AddProjector<GlobalProjector, IGlobalRepository>(new ProjectorIdentity("global", GlobalProjector.Source));
-            portia.AddProjector<TenantProjector, ITenantRepository>(new ProjectorIdentity("tenant", TenantProjector.Source));
+            portia.AddEventStreamSource<ExampleEvent>(GlobalProjector.Source)
+                .AddProjector<GlobalProjector, IGlobalRepository>(new ProjectorIdentity("global", GlobalProjector.Source));
+            portia.AddEventStreamSource<ExampleEvent>(TenantProjector.Source)
+                .AddProjector<TenantProjector, ITenantRepository>(new ProjectorIdentity("tenant", TenantProjector.Source));
         }
 
         portia.AddWorkers();

@@ -29,7 +29,7 @@ public sealed partial class OperationalJournalGrowthIntegrationTests(FitzBrokerF
         _ = services.AddSingleton<IProjectionStore>(projections);
         services.AddPortia()
             .AddFitz(client, fitz => fitz.DisableRequestWorkers().UseOperations(route))
-            .AddProjector<GrowthProjector, IProjectionStore>(identity,
+            .AddTestProjector<GrowthProjector, IProjectionStore>(identity,
                 options => options.PollInterval = TimeSpan.FromMilliseconds(25))
             .AddWorkers();
         await using var provider = services.BuildServiceProvider();

@@ -63,11 +63,20 @@ Three roles keep the layers apart:
 - **Projector (Core).** `AccountProjector` takes only the port interface. `PORTIA112` warns when a
   projector, reactor, or request handler takes a concrete store class.
 
+The event producer declares the source it writes with `AddEventStreamSource<TEvent>(pattern)`.
+Use a distinct stream area for each new aggregate type and derive the producer declaration and
+stream addresses from that area. Areas already shared by applications such as Accounts keep their
+existing addresses. A projector can select a wider stream pattern or a narrower resource within
+a declared producer area. Startup requires an intersection with a source for at least one event the
+projector handles. The error identifies the projector, selector, handled event types, and their
+registered source patterns.
+
 Shared application setup supplies the identity and binds the write port to a scoped adapter.
 
 ```csharp
 var balance = new ProjectorIdentity("AccountProjector", EventStreamPattern.ForTenant("ledger"));
-portia.AddProjector<AccountProjector, IAccountProjectionRepository>(balance);
+portia.AddEventStreamSource<AccountOpened>(EventStreamPattern.ForTenant("ledger"))
+    .AddProjector<AccountProjector, IAccountProjectionRepository>(balance);
 services.AddScoped<IAccountProjectionRepository, FitzAccountRepository>();
 ```
 

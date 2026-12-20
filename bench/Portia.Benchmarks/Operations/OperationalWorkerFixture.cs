@@ -236,6 +236,7 @@ sealed class JournalBenchmarkHost : IAsyncDisposable
                 {
                     MembershipSelector = $"lease://{workload.Pattern.Realm}/members-{workload.Name}/*"
                 }).UseOperations(route))
+            .AddEventStreamSource<JournalBenchmarkEvent>(workload.Pattern)
             .AddProjector<JournalBenchmarkProjector, IJournalBenchmarkProjection>(new ProjectorIdentity(workload.Name, workload.Pattern), options =>
             {
                 options.PollInterval = TimeSpan.FromMilliseconds(25);

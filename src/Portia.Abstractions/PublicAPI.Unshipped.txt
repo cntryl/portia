@@ -107,7 +107,7 @@ Cntryl.Portia.ProjectorContext<TEvent>.Batch.get -> Cntryl.Portia.ProjectionWrit
 *REMOVED*virtual Cntryl.Portia.Projector.ProjectEventAsync(Cntryl.Portia.DomainEventRecord! record, Cntryl.Portia.IProjectorContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
 *REMOVED*virtual Cntryl.Portia.Projector.ProjectBatchAsync(System.Collections.Generic.IReadOnlyList<Cntryl.Portia.DomainEventRecord!>! records, Cntryl.Portia.IProjectorContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>
 *REMOVED*static Cntryl.Portia.ProjectorDispatch<T>.Register(System.Func<T!, Cntryl.Portia.IProjectionStore!, string!, Cntryl.Portia.EventStreamPattern!, Cntryl.Portia.Projector!>! factory, params string![]! subscriptions) -> void
-static Cntryl.Portia.ProjectorDispatch<T>.Register(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.DomainEventRecord!>!, Cntryl.Portia.ProjectionWriteBatch!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, params string![]! subscriptions) -> void
+static Cntryl.Portia.ProjectorDispatch<T>.Register(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.DomainEventRecord!>!, Cntryl.Portia.ProjectionWriteBatch!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, params (System.Type! EventType, string! Description)[]! subscriptions) -> void
 Cntryl.Portia.IProjectionBatch.Writes.get -> Cntryl.Portia.ProjectionWriteBatch?
 Cntryl.Portia.IProjectorContext<TEvent>.Identity.get -> Cntryl.Portia.CheckpointIdentity!
 Cntryl.Portia.IProjectorContext<TEvent>.IsRebuild.get -> bool
