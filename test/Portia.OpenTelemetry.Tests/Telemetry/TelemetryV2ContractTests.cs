@@ -282,7 +282,7 @@ public sealed class TelemetryV2ContractTests
         // Arrange
         using var listener = Listen(out var activities);
         var schedule = new CapturingScheduleClient();
-        var serializer = TestJson.Serializer(typeof(UniversalAction));
+        var serializer = TestJson.Serializer(RequestTransportId.Schedule, typeof(UniversalAction));
 
         // Act
         _ = await new FitzRequestScheduler(schedule, serializer).ScheduleAsync(new UniversalAction(7),

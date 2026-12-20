@@ -1,7 +1,7 @@
 namespace Cntryl.Portia;
 
 sealed class RequestScheduleDeclaration<TRequest>(TRequest request, RequestScheduleOptions options) : IRequestScheduleDeclaration
-    where TRequest : IRequest, ISchedulable
+    where TRequest : IRequest
 {
     public bool EnqueueOnFiring => options.Spec.EnqueueOnFiring;
 
@@ -15,6 +15,8 @@ sealed class RequestScheduleDeclaration<TRequest>(TRequest request, RequestSched
 
         if (EnqueueOnFiring)
             RequestScheduleSpec.RequireHandoffTransports(request, catalog.Get(request.GetType()));
+        else
+            _ = catalog.Require(request.GetType(), RequestTransportId.Schedule);
     }
 
     public ValueTask<string> EnsureAsync(IRequestScheduler scheduler, CancellationToken ct) =>

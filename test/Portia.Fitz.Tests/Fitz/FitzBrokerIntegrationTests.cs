@@ -200,7 +200,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         // Arrange
         await using var firstClient = await _broker.CreateClientAsync();
         await using var secondClient = await _broker.CreateClientAsync();
-        var serializer = TestJson.Serializer(typeof(UniversalAction));
+        var serializer = TestJson.Serializer(RequestTransportId.Schedule, typeof(UniversalAction));
         var first = new FitzRequestScheduler(firstClient.Schedule, serializer);
         var second = new FitzRequestScheduler(secondClient.Schedule, serializer);
 
@@ -328,7 +328,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         // Arrange
         using var listener = ListenToRequests(out var activities);
         await using var client = await _broker.CreateClientAsync();
-        var serializer = TestJson.Serializer(typeof(UniversalAction));
+        var serializer = TestJson.Serializer(RequestTransportId.Schedule, typeof(UniversalAction));
         var scheduler = new FitzRequestScheduler(client.Schedule, serializer);
         const string route = "schedule://test/shared/action/run";
 
@@ -913,7 +913,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         await using var callerClient = await _broker.CreateClientAsync();
         using var activityListener = ListenToRequests(out var activities);
         using var meterListener = ListenToDeliveries(out var deliveries);
-        var serializer = TestJson.Serializer(typeof(UniversalAction));
+        var serializer = TestJson.Serializer(RequestTransportId.Notice, typeof(UniversalAction));
         var handler = new UniversalActionHandler();
         using var busHost = TestRequestBus.Create(universalActionHandler: handler);
         var signalingNotice = new SignalingNoticeClient(workerClient.Notice);

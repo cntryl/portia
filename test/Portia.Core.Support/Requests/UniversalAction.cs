@@ -4,4 +4,6 @@ namespace Cntryl.Portia;
 [Discriminator("test.shared.universal-action")]
 [RequestTransport("callable")]
 [RequestTransport("queue")]
-public sealed record UniversalAction(int Value) : IRequest, INotifiable, ISchedulable;
+[RequestTransport("notice")]
+[RequestTransport("schedule")]
+public sealed record UniversalAction(int Value) : IRequest;

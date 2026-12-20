@@ -5,7 +5,7 @@ namespace Cntryl.Portia;
 /// </summary>
 public interface INoticeRequestSender
 {
-    /// <summary>Publishes a request marked <see cref="INotifiable" />.</summary>
+    /// <summary>Publishes a request with the declared notice capability.</summary>
     /// <typeparam name="TRequest">The concrete request type.</typeparam>
     /// <param name="request">The request to publish.</param>
     /// <param name="options">Optional route values, credential, and logical metadata.</param>
@@ -15,5 +15,5 @@ public interface INoticeRequestSender
         TRequest request,
         RequestNoticeOptions? options = null,
         CancellationToken ct = default
-    ) where TRequest : IRequest, INotifiable;
+    ) where TRequest : IRequest;
 }

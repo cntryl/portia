@@ -79,7 +79,7 @@ public static class RequestSenderContextExtensions
         IExecutionContext parent,
         RequestNoticeOptions? options = null,
         CancellationToken ct = default
-    ) where TRequest : IRequest, INotifiable
+    ) where TRequest : IRequest
     {
         if (options?.Metadata is not null)
             throw new ArgumentException("Use PublishAsync when supplying explicit request metadata.", nameof(options));
@@ -106,7 +106,7 @@ public static class RequestSenderContextExtensions
         IExecutionContext parent,
         RequestScheduleOptions options,
         CancellationToken ct = default
-    ) where TRequest : IRequest, ISchedulable
+    ) where TRequest : IRequest
     {
         ArgumentNullException.ThrowIfNull(options);
 

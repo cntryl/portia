@@ -319,7 +319,7 @@ public sealed class FitzScheduledRequestConsumer(
             // declares this route; otherwise an entry could run another route's request as this principal.
 
 
-            if (DeclaredRouteValues(request, notification.Route) is not { } values)
+            if (DeclaredRouteValues(registration.Route, request, notification.Route) is not { } values)
                 throw new UndeclaredScheduleRouteException();
 
             return new ScheduledFiring(notification.Route, scheduled.SystemSubject, scheduled.SystemIssuer, request,
@@ -337,7 +337,7 @@ public sealed class FitzScheduledRequestConsumer(
 
     // Resolves the request's own schedule route with the fired route's segments as values, so only
     // the request type's wildcarded segments can vary.
-    RequestRouteValues? DeclaredRouteValues(IRequest request, string firedRoute)
+    static RequestRouteValues? DeclaredRouteValues(RequestRouteAttribute declared, IRequest request, string firedRoute)
     {
         const string prefix = "schedule://";
 
@@ -350,7 +350,7 @@ public sealed class FitzScheduledRequestConsumer(
             return null;
 
         var values = new RequestRouteValues(segments[0], segments[1], segments[2], segments[3]);
-        return string.Equals(firedRoute, FitzRouting.ResolveScheduleRoute(_catalog, request, values),
+        return string.Equals(firedRoute, FitzRouting.ResolveScheduleRoute(declared, request, values),
             StringComparison.Ordinal) ? values : null;
     }
 

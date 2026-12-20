@@ -73,21 +73,21 @@ static class FitzRouting
     ///     request's declared operation, if any, is not part of a Fitz notice route.
     /// </summary>
     public static string ResolveNoticeRoute(
-        RequestTransportCatalog catalog,
+        RequestRouteAttribute route,
         IRequestBase request,
         RequestRouteValues routeValues
     ) =>
-        ResolveRoute(catalog.Get(request.GetType()).Route, "notice", request, routeValues, false);
+        ResolveRoute(route, "notice", request, routeValues, false);
 
     /// <summary>
     ///     Builds a 4-segment Fitz schedule route: <c>schedule://{realm}/{area}/{resource}/{operation}</c>.
     /// </summary>
     public static string ResolveScheduleRoute(
-        RequestTransportCatalog catalog,
+        RequestRouteAttribute route,
         IRequestBase request,
         RequestRouteValues routeValues
     ) =>
-        ResolveRoute(catalog.Get(request.GetType()).Route, "schedule", request, routeValues, true);
+        ResolveRoute(route, "schedule", request, routeValues, true);
 
     static string ResolveRoute(
         RequestRouteAttribute route,

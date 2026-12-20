@@ -9,7 +9,7 @@ public sealed class RecordingStartupScheduler : IRequestScheduler
         TRequest request,
         RequestScheduleOptions options,
         CancellationToken ct = default
-    ) where TRequest : IRequest, ISchedulable
+    ) where TRequest : IRequest
     {
         if (Failure is not null)
             return ValueTask.FromException<string>(Failure);
@@ -22,7 +22,7 @@ public sealed class RecordingStartupScheduler : IRequestScheduler
         TRequest request,
         RequestScheduleOptions options,
         CancellationToken ct = default
-    ) where TRequest : IRequest, ISchedulable =>
+    ) where TRequest : IRequest =>
         throw new NotSupportedException();
 
     public ValueTask CancelAsync(string scheduleId, CancellationToken ct = default) => ValueTask.CompletedTask;

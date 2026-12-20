@@ -82,7 +82,8 @@ See [projectors and reactors](projectors-and-reactors.md#fitz-kv-persistence) fo
 
 ## Live notice publication
 
-Publish a notice through `INoticeRequestSender.PublishAsync`. Pass `RequestNoticeOptions`
+Declare `[RequestTransport("notice")]` on the request contract and publish it through
+`INoticeRequestSender.PublishAsync`. Pass `RequestNoticeOptions`
 for route values, an explicit credential, or an existing logical identity. `PublishChildAsync`
 derives metadata from its parent and uses the parent's validated credential when the caller
 omits a credential. Each receiving worker revalidates the credential. A notice published
@@ -183,8 +184,8 @@ participant refuses work. See the [broker persistence contract](https://github.c
 
 ## Schedule declared work
 
-Declare durable cron schedules in the same shared setup. They remain dormant in API-only hosts
-and are upserted sequentially whenever a host that calls `AddWorkers()` starts:
+Declare `[RequestTransport("schedule")]` on a scheduled request. Define durable cron schedules in
+shared setup. Worker hosts upsert them sequentially during startup.
 
 ```csharp
 services.AddPortia()
@@ -227,7 +228,8 @@ Set `EnqueueOnFiring` on a schedule using `RequestScheduleDeliveryMode.One`, the
 request must declare both schedule and queue delivery. Register both transports in the request
 catalog and the application's `IScheduledRequestQueueHandoff` on the schedule worker. Fitz and the
 in-memory scheduler check both capabilities before replacing an existing definition. Worker startup
-checks every declared handoff before saving any schedule.
+checks every declared schedule's capability, including queue delivery for handoffs, before saving
+any schedule.
 
 ```csharp
 services.AddScoped<IScheduledRequestQueueHandoff, AccountScheduleQueueHandoff>();

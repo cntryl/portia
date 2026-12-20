@@ -49,9 +49,13 @@ public sealed class InMemoryRequestTransports(
         TRequest request,
         RequestNoticeOptions? options = null,
         CancellationToken ct = default
-    ) where TRequest : IRequest, INotifiable =>
-        Capture(_notices, request, options?.RouteValues ?? RequestRouteValues.None, options?.ActorToken,
+    ) where TRequest : IRequest
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        _ = _catalog.Require(request.GetType(), RequestTransportId.Notice);
+        return Capture(_notices, request, options?.RouteValues ?? RequestRouteValues.None, options?.ActorToken,
             options?.Metadata ?? RequestMetadata.FromRequest(request), null, ct);
+    }
 
     /// <inheritdoc />
     public async ValueTask<RemoteRequestOutcome> SendAsync<TRequest>(
@@ -136,7 +140,7 @@ public sealed class InMemoryRequestTransports(
         TRequest request,
         RequestScheduleOptions options,
         CancellationToken ct = default
-    ) where TRequest : IRequest, ISchedulable =>
+    ) where TRequest : IRequest =>
         SaveSchedule(request, options, stable: true, ct);
 
     /// <inheritdoc />
@@ -144,7 +148,7 @@ public sealed class InMemoryRequestTransports(
         TRequest request,
         RequestScheduleOptions options,
         CancellationToken ct = default
-    ) where TRequest : IRequest, ISchedulable =>
+    ) where TRequest : IRequest =>
         SaveSchedule(request, options, stable: false, ct);
 
     /// <inheritdoc />
@@ -176,14 +180,15 @@ public sealed class InMemoryRequestTransports(
 
     ValueTask<string> SaveSchedule(IRequest request, RequestScheduleOptions options, bool stable, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(options);
-        var route = Route(request, options.RouteValues, "schedule");
         var spec = options.Spec;
         spec.ValidateQueueHandoff();
 
         if (spec.EnqueueOnFiring)
             RequestScheduleSpec.RequireHandoffTransports(request, _catalog.Get(request.GetType()));
 
+        var route = Route(request, options.RouteValues, "schedule");
         var metadata = options.ResolveMetadata(request, route, stable);
         metadata.Validate(request);
         ct.ThrowIfCancellationRequested();
@@ -199,9 +204,8 @@ public sealed class InMemoryRequestTransports(
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(values);
-        var template = (transport == "rpc"
-            ? _catalog.Require(request.GetType(), RequestTransportId.Callable)
-            : _catalog.Get(request.GetType())).Route;
+        var capability = transport == "rpc" ? RequestTransportId.Callable : RequestTransportId.Schedule;
+        var template = _catalog.Require(request.GetType(), capability).Route;
 
         var realm = values.Realm;
 

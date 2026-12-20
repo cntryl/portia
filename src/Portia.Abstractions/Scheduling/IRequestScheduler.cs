@@ -17,9 +17,9 @@ public interface IRequestScheduler
         TRequest request,
         RequestScheduleOptions options,
         CancellationToken ct = default
-    ) where TRequest : IRequest, ISchedulable;
+    ) where TRequest : IRequest;
 
-    /// <summary>Schedules a request marked <see cref="ISchedulable" />.</summary>
+    /// <summary>Schedules a request with the declared schedule capability.</summary>
     /// <typeparam name="TRequest">The concrete request type.</typeparam>
     /// <param name="request">The request to schedule.</param>
     /// <param name="options">The definition, system identity, and optional route values and logical metadata.</param>
@@ -29,7 +29,7 @@ public interface IRequestScheduler
         TRequest request,
         RequestScheduleOptions options,
         CancellationToken ct = default
-    ) where TRequest : IRequest, ISchedulable;
+    ) where TRequest : IRequest;
 
     /// <summary>Cancels a previously scheduled request.</summary>
     /// <param name="scheduleId">The concrete route returned by <c>ScheduleAsync</c> or <c>EnsureAsync</c>.</param>

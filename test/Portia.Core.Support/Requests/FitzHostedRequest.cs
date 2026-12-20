@@ -1,3 +1,5 @@
 namespace Cntryl.Portia;
 
-public sealed record FitzHostedRequest : IRequest, INotifiable, ISchedulable;
+[RequestTransport("notice")]
+[RequestTransport("schedule")]
+public sealed record FitzHostedRequest : IRequest;
