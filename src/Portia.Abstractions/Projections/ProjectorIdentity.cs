@@ -13,6 +13,11 @@ public sealed record ProjectorIdentity
     /// <param name="checkpoint">The projector's durable checkpoint identity.</param>
     /// <param name="rebuildStrategy">The versioned rebuild strategy. Versioned declarations default to side by side.</param>
     public ProjectorIdentity(CheckpointIdentity checkpoint, ProjectionRebuildStrategy? rebuildStrategy)
+        : this(checkpoint, rebuildStrategy, checkpoint?.Version)
+    {
+    }
+
+    ProjectorIdentity(CheckpointIdentity checkpoint, ProjectionRebuildStrategy? rebuildStrategy, long? modelVersion)
     {
         ArgumentNullException.ThrowIfNull(checkpoint);
 
@@ -22,6 +27,7 @@ public sealed record ProjectorIdentity
         }
 
         Checkpoint = checkpoint;
+        ModelVersion = modelVersion;
         RebuildStrategy = checkpoint.Version is null ? null : rebuildStrategy ?? ProjectionRebuildStrategy.SideBySide;
     }
 
@@ -43,13 +49,26 @@ public sealed record ProjectorIdentity
     /// <summary>Gets the rebuild strategy for an automatic generation.</summary>
     public ProjectionRebuildStrategy? RebuildStrategy { get; }
 
+    /// <summary>Gets the declared model shape, which can be rebuilt in a later generation.</summary>
+    public long? ModelVersion { get; }
+
     /// <summary>Selects a live or candidate generation of this projector.</summary>
     public ProjectorIdentity ForGeneration(string? generation) => new(Name, Checkpoint.Pattern, generation);
 
-    /// <summary>Selects an automatically managed version of this projector.</summary>
-    public ProjectorIdentity ForVersion(long version, ProjectionRebuildStrategy strategy = ProjectionRebuildStrategy.SideBySide) =>
-        new(CheckpointIdentity.ForVersion(Name, Checkpoint.Pattern, version), strategy);
+    /// <summary>Selects the model version and generation of an automatically managed rebuild.</summary>
+    /// <param name="version">The positive model shape version.</param>
+    /// <param name="strategy">How the provider rebuilds the model.</param>
+    /// <param name="generation">The positive ordered generation. Defaults to the model version.</param>
+    public ProjectorIdentity ForVersion(
+        long version,
+        ProjectionRebuildStrategy strategy = ProjectionRebuildStrategy.SideBySide,
+        long? generation = null
+    )
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(version);
+        return new ProjectorIdentity(CheckpointIdentity.ForVersion(Name, Checkpoint.Pattern, generation ?? version), strategy, version);
+    }
 
     /// <summary>Binds the declared source to a tenant.</summary>
-    public ProjectorIdentity BindTenant(TenantId tenant) => new(Checkpoint.BindTenant(tenant), RebuildStrategy);
+    public ProjectorIdentity BindTenant(TenantId tenant) => new(Checkpoint.BindTenant(tenant), RebuildStrategy, ModelVersion);
 }

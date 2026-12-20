@@ -16,9 +16,10 @@ sealed class ProjectorRegistration(
     internal IReadOnlyList<string>? Subscriptions { get; init; }
     internal required IReadOnlyList<Type> SourceEventTypes { get; init; }
     internal ProjectionRebuildStrategy? RebuildStrategy { get; init; }
+    internal long? ModelVersion { get; init; }
 
     bool IWorkloadDescriptor.Matches(IWorkloadDescriptor other) =>
-        other is ProjectorRegistration descriptor && identity == descriptor.Identity && writePort == descriptor.WritePort && RebuildStrategy == descriptor.RebuildStrategy;
+        other is ProjectorRegistration descriptor && identity == descriptor.Identity && writePort == descriptor.WritePort && RebuildStrategy == descriptor.RebuildStrategy && ModelVersion == descriptor.ModelVersion;
 
     CheckpointIdentity Identity => identity;
     Type WritePort => writePort;
@@ -97,11 +98,19 @@ sealed class ProjectorRegistration(
         {
             component.ValidateStore(requireWritable);
 
-            if (RebuildStrategy is { } expected && component.Store is IVersionedProjectionStore versioned &&
-                versioned.RebuildStrategy != expected)
+            if (RebuildStrategy is { } expected && component.Store is IVersionedProjectionStore versioned)
             {
-                throw new InvalidOperationException(
-                    $"The projector declares {expected} rebuilding but the store supports {versioned.RebuildStrategy}.");
+                if (versioned.RebuildStrategy != expected)
+                {
+                    throw new InvalidOperationException(
+                        $"The projector declares {expected} rebuilding but the store supports {versioned.RebuildStrategy}.");
+                }
+
+                if (versioned.ModelVersion != ModelVersion)
+                {
+                    throw new InvalidOperationException(
+                        $"The projector declares model version {ModelVersion} but the store declares {versioned.ModelVersion}.");
+                }
             }
         }
         catch (InvalidOperationException error)

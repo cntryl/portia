@@ -5,6 +5,7 @@ namespace Cntryl.Portia;
 interface IVersionedProjectionStore
 {
     ProjectionRebuildStrategy RebuildStrategy { get; }
+    long? ModelVersion { get; }
 
     void ValidateVersion(long? version);
 
@@ -32,4 +33,5 @@ sealed class ProjectionVersionOwner
 interface IProjectionRebuildSource : IDomainEventCursorComparer
 {
     ValueTask<EventCursor> CaptureRebuildTargetAsync(EventStreamPattern pattern, CancellationToken ct);
+    ValueTask<DomainEventPosition?> ReadRebuildTargetAsync(EventStreamPattern pattern, EventCursor target, CancellationToken ct);
 }

@@ -6,6 +6,11 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+- Cassie versions declare model shape separately from generation. Compatible readers pin the
+  active generation, and rollback rebuilds the earlier shape under a fresh generation. Version
+  metadata now includes model and source evidence. Rebuild in a fresh database namespace when replacing the
+  previous metadata format. [Cassie rebuilds](docs/projection-rebuild-design.md)
+
 - Select `ProjectionRebuildStrategy.InPlace` on the versioned projector identity when using
   Cassie. Pass that declaration to the store and worker registration. Cassie derives the
   generation from the bound identity. [Cassie projection rebuilds](docs/projection-rebuild-design.md)

@@ -139,6 +139,24 @@ public sealed class InMemoryEventStore(TimeProvider timeProvider) : IEventStore,
     ValueTask<EventCursor> IProjectionRebuildSource.CaptureRebuildTargetAsync(EventStreamPattern pattern, CancellationToken ct) =>
         GetTailCursorAsync(pattern, ct);
 
+    async ValueTask<DomainEventPosition?> IProjectionRebuildSource.ReadRebuildTargetAsync(
+        EventStreamPattern pattern,
+        EventCursor target,
+        CancellationToken ct
+    )
+    {
+        if (target == EventCursor.Start)
+            return null;
+
+        var previous = Encode(pattern.ToString(), Decode(target, pattern.ToString()) - 1);
+        await using var records = ReadAsync(pattern, previous, ct).GetAsyncEnumerator(ct);
+
+        if (!await records.MoveNextAsync().ConfigureAwait(false) || records.Current.NextCursor != target)
+            throw new InvalidEventCursorException();
+
+        return DomainEventPosition.FromRecord(records.Current);
+    }
+
     /// <inheritdoc />
     public ValueTask<EventStreamProgress> GetProgressAsync(
         EventStreamPattern pattern,

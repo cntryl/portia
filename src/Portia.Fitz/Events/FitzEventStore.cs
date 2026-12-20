@@ -226,6 +226,41 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         return head == 0 ? EventCursor.Start : Cursor(pattern, head);
     }
 
+    async ValueTask<DomainEventPosition?> IProjectionRebuildSource.ReadRebuildTargetAsync(
+        EventStreamPattern pattern,
+        EventCursor target,
+        CancellationToken ct
+    )
+    {
+        if (target == EventCursor.Start)
+            return null;
+
+        var binding = FitzEventCursor.Bind(pattern.ToString());
+        var offset = binding.Decode(target);
+
+        if (offset == 0)
+            throw new InvalidEventCursorException();
+
+        var previous = offset - 1;
+        var page = await ReadBatchAsync(pattern.ToString(), previous, 1, ct: ct).ConfigureAwait(false);
+
+        if (page.Items is not [{ Kind: StreamReadItemKind.Event, Route: var route, Record: { Metadata: { } metadata } record }])
+            throw new InvalidEventCursorException();
+
+        var stream = EventStreamAddress.Parse(route);
+
+        if (record.Route != route || stream != EventStreamAddress.Parse(Encoding.UTF8.GetString(metadata.Span)) ||
+            !FitzEventStreamPatternOffsets.Matches(stream, pattern) ||
+            FitzEventStreamPatternOffsets.GetPatternOffset(pattern, record.Offset, record.AreaOffset, record.RealmOffset) != previous)
+        {
+            throw new InvalidEventCursorException();
+        }
+
+        var ev = _serializer.Deserialize(record.Body);
+        DomainEventValidation.Validate(ev);
+        return new DomainEventPosition(stream, record.Offset, ev.Metadata.EventId);
+    }
+
     /// <inheritdoc />
     public async ValueTask<EventCursor> GetTailCursorAsync(
         EventStreamPattern pattern,
