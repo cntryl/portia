@@ -9,12 +9,14 @@ public sealed class HttpAsyncRouteTests
         var assembly = GeneratorCompilation.Compile("""
                                                     using System;
                                                     using System.Net.Http;
+                                                    using System.Security.Claims;
                                                     using System.Text;
                                                     using System.Text.Json.Serialization.Metadata;
                                                     using System.Threading;
                                                     using System.Threading.Tasks;
                                                     using Cntryl.Portia;
                                                     using Cntryl.Portia.Testing;
+                                                    using Microsoft.AspNetCore.Authentication;
                                                     using Microsoft.AspNetCore.Builder;
                                                     using Microsoft.AspNetCore.Hosting;
                                                     using Microsoft.AspNetCore.TestHost;
@@ -40,6 +42,10 @@ public sealed class HttpAsyncRouteTests
                                                             return ValueTask.CompletedTask;
                                                         }
                                                     }
+                                                    public sealed class VerifiedBearer : IAuthenticateResultFeature
+                                                    {
+                                                        public AuthenticateResult? AuthenticateResult { get; set; }
+                                                    }
                                                     public static class Scenario
                                                     {
                                                         public static async Task<(int, string?, string?, string?, int)> Run()
@@ -52,6 +58,22 @@ public sealed class HttpAsyncRouteTests
                                                                 .AddRequestHandler<Handler>();
                                                             builder.Services.AddSingleton<IRequestQueuePublisher, Publisher>();
                                                             await using var app = builder.Build();
+                                                            app.Use(async (http, next) =>
+                                                            {
+                                                                if (http.Request.Headers.Authorization == "Bearer carried-token")
+                                                                {
+                                                                    http.User = new ClaimsPrincipal(new ClaimsIdentity(
+                                                                        [new Claim(ClaimTypes.NameIdentifier, "order-fixture")], "TestBearer"));
+                                                                    var properties = new AuthenticationProperties();
+                                                                    properties.StoreTokens([new AuthenticationToken { Name = "access_token", Value = "carried-token" }]);
+                                                                    http.Features.Set<IAuthenticateResultFeature>(new VerifiedBearer
+                                                                    {
+                                                                        AuthenticateResult = AuthenticateResult.Success(new AuthenticationTicket(http.User, properties, "TestBearer"))
+                                                                    });
+                                                                }
+
+                                                                await next(http);
+                                                            });
                                                             app.MapPortiaPost<Queued>("/tenants/{tenant}/orders/{order}")
                                                                 .WithPortiaRouteValues(context => new RequestRouteValues(
                                                                     Realm: (string?)context.Request.RouteValues["tenant"],
