@@ -5,7 +5,7 @@ namespace Acme.Accounts.Core.Tests;
 sealed class InMemoryAccountRepository(
     TenantId servedTenant,
     AccountReadModel? initial,
-    Func<CancellationToken, ValueTask<Result<ProjectionObservation<AccountReadModel?>>>>? readFreshness = null
+    Func<CancellationToken, ValueTask<Result<AccountReadModel>>>? readCaughtUp = null
 ) : InMemoryProjectionStore, IAccountReadRepository, IAccountProjectionRepository
 {
     readonly Dictionary<Uuid, AccountReadModel> _accounts = initial is null
@@ -21,8 +21,11 @@ sealed class InMemoryAccountRepository(
             : RequestError.NotFound("The account was not found."));
 
     public ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ReadWithFreshnessAsync(TenantId tenant, Uuid accountId, CancellationToken ct) =>
-        readFreshness?.Invoke(ct) ??
         ValueTask.FromResult<Result<ProjectionObservation<AccountReadModel?>>>(RequestError.Unavailable("This test has no source progress reader."));
+
+    public ValueTask<Result<AccountReadModel>> ReadCaughtUpAsync(TenantId tenant, Uuid accountId, CancellationToken ct) =>
+        readCaughtUp?.Invoke(ct) ??
+        ValueTask.FromResult<Result<AccountReadModel>>(RequestError.Unavailable("This test has no source progress reader."));
 
     public ValueTask<(AccountReadModel? Balance, AccountProjectionHistory? History)> GetForUpdateAsync(
         Uuid accountId,

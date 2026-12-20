@@ -289,9 +289,25 @@ when broker withdrawal needs a retry.
 
 ## Observe freshness for an advisory read
 
-When a business preflight needs freshness, add a method to its read repository. Accounts exposes
-`ReadWithFreshnessAsync(tenant, accountId, ct)` and returns the captured balance and freshness
-as a `Result<ProjectionObservation<AccountReadModel?>>`.
+When a business preflight requires a caught-up projection, call
+`ProjectionFreshnessObserver.ReadCaughtUpAsync(identity, tenant, read, ct)` from its read repository.
+The observer binds the identity to the tenant, calls the repository once for a snapshot, and
+checks the snapshot's identity and source evidence. It returns the model when the sample confirms
+the captured checkpoint was caught up. Behind or unknown freshness yields a transient
+`Unavailable`. A failed repository result passes through, and a caught-up model can still represent
+an absent row.
+
+```csharp
+var balance = await observer.ReadCaughtUpAsync(identity, tenant,
+    (bound, token) => projection.ReadAsync(bound, accountId, token), ct);
+```
+
+Freshness is advisory and applies at the sample time. An operation that needs another owner's
+business decision still requires its committed outcome. [Validation authority](validation-authority.md)
+
+Use `ObserveAsync` when a caller wants the snapshot even if freshness is behind or unknown.
+Accounts exposes `ReadWithFreshnessAsync(tenant, accountId, ct)` for those callers and returns
+the captured balance and freshness as a `Result<ProjectionObservation<AccountReadModel?>>`.
 
 1. Create one `CheckpointIdentity` in application setup and use its name, source, and generation
    for both reads and worker registration. Call `BindTenant(tenant)` before reading. It binds a
@@ -323,9 +339,10 @@ public async ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ReadWit
 The observer measures the captured checkpoint even if the projector commits a newer batch during
 the source sample. Pending records count across the selected pattern, including audits and work
 for other rows. The [Accounts repository](../example/src/Acme.Accounts.Host/Persistence/AccountProjectionReader.cs)
-exposes this alongside its per-account balance verification. The withdrawal handler requires `CaughtUp`
-for a new request. The race test lets two withdrawals pass against the same observed balance and
-verifies that both commits contribute to the resulting negative balance. [Withdrawal handler](../example/src/Acme.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs) ·
+exposes this alongside its per-account balance verification. The withdrawal handler calls
+`ReadCaughtUpAsync` for a new request. The race test lets two withdrawals pass against the same
+observed balance and verifies that both commits contribute to the resulting negative balance.
+[Withdrawal handler](../example/src/Acme.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs) ·
 [Withdrawal race](../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs) · [Validation authority](validation-authority.md)
 
 ## Business outcome validation

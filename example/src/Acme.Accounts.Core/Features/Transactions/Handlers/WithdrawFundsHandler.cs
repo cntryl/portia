@@ -12,16 +12,13 @@ sealed class WithdrawFundsHandler(IAccountReadRepository accounts, TransactionPo
         var request = context.Request;
         return postings.PostAsync(request, context, debit: true, ct, async token =>
         {
-            var observation = await accounts.ReadWithFreshnessAsync(request.Tenant, request.AccountId, token)
+            var balance = await accounts.ReadCaughtUpAsync(request.Tenant, request.AccountId, token)
                 .ConfigureAwait(false);
 
-            if (!observation.IsSuccess)
-                return observation.Error;
+            if (!balance.IsSuccess)
+                return balance.Error;
 
-            if (observation.Value.Freshness.Status != ProjectionFreshnessStatus.CaughtUp || observation.Value.Model is not { } balance)
-                return RequestError.Unavailable("The balance projection could not be confirmed as caught up.");
-
-            return balance.BalanceCents >= request.AmountCents
+            return balance.Value.BalanceCents >= request.AmountCents
                 ? Result.Success : RequestError.Conflict("The projected balance shows insufficient funds.");
         });
     }

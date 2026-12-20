@@ -12,6 +12,8 @@ namespace Acme.Accounts.Core.Tests;
 public sealed class TransactionFeatureTests
 {
     static readonly TenantId Tenant = new("transaction-tenant");
+    static readonly CheckpointIdentity BalanceProjection = new(AccountsPortiaExtensions.ProjectorName,
+        EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea));
 
     /// <summary>A committed retry can confirm its terms from one validated history.</summary>
     [Fact]
@@ -59,10 +61,10 @@ public sealed class TransactionFeatureTests
             if (balance.Reads == 1)
             {
                 Assert.True((await app.SendAsync(request, RequestActor.System, token)).IsSuccess);
-                return Observation(0);
+                return new AccountReadModel(account, 0);
             }
 
-            return Observation(500);
+            return new AccountReadModel(account, 500);
         };
 
         // Act
@@ -72,9 +74,6 @@ public sealed class TransactionFeatureTests
         Assert.True(result.IsSuccess);
         Assert.Equal(2, balance.Reads);
         await AssertPostingAsync(app, request.RequestId, -125, ct);
-
-        ProjectionObservation<AccountReadModel?> Observation(long cents) => new(new AccountReadModel(account, cents),
-            new ProjectionFreshness(ProjectionFreshnessStatus.CaughtUp, 0, 0, null));
     }
 
     /// <summary>Competing debits can both pass advisory checks and produce a signed balance.</summary>
@@ -94,21 +93,20 @@ public sealed class TransactionFeatureTests
         await app.RunUntilIdleAsync([Tenant], ct);
         var events = app.Services.GetRequiredService<IDomainEventReader>();
         var posting = Assert.IsType<DomainEventRecord>(await events.ReadRecordAsync(Transaction.StreamFor(Tenant, credit.RequestId), 0, ct));
-        var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
-            EventStreamPattern.ForPattern(Tenant.Value, AccountsPortiaExtensions.StreamArea));
-        var checkpoint = new ProjectionCheckpoint(await events.GetTailCursorAsync(identity.Pattern, ct));
+        var checkpoint = new ProjectionCheckpoint(await events.GetTailCursorAsync(BalanceProjection.BindTenant(Tenant).Pattern, ct));
         var observer = app.Services.GetRequiredService<ProjectionFreshnessObserver>();
         balance.Read = async token =>
         {
             var model = (await app.SendAsync(new GetAccount(Tenant, account), RequestActor.System, token)).Value;
-            var snapshot = new ProjectionSnapshot<AccountReadModel?>(model, identity, checkpoint, DomainEventPosition.FromRecord(posting));
-            var observation = await observer.ObserveAsync<AccountReadModel?>(snapshot, token);
-            Assert.Equal(ProjectionFreshnessStatus.CaughtUp, observation.Value.Freshness.Status);
+            var result = await observer.ReadCaughtUpAsync<AccountReadModel>(BalanceProjection, Tenant,
+                (identity, _) => ValueTask.FromResult<Result<ProjectionSnapshot<AccountReadModel>>>(
+                    new ProjectionSnapshot<AccountReadModel>(model, identity, checkpoint, DomainEventPosition.FromRecord(posting))), token);
+            Assert.True(result.IsSuccess);
 
             if (balance.Reads == 1)
                 Assert.True((await app.SendAsync(first, RequestActor.System, token)).IsSuccess);
 
-            return observation;
+            return result;
         };
 
         // Act
@@ -136,20 +134,22 @@ public sealed class TransactionFeatureTests
         var ct = TestContext.Current.CancellationToken;
         var account = Uuid.CreateVersion4();
         var withdrawal = Uuid.CreateVersion4();
-        await using var app = CreateApplication(new AdvisoryBalance
-        {
-            Read = _ => ValueTask.FromResult<Result<ProjectionObservation<AccountReadModel?>>>(
-                new ProjectionObservation<AccountReadModel?>(new AccountReadModel(account, 500), new ProjectionFreshness(status, null, null, null)))
-        });
+        var balance = new AdvisoryBalance();
+        await using var app = CreateApplication(balance);
         Assert.True((await app.SendAsync(new OpenAccount(Tenant, account), RequestActor.System, ct)).IsSuccess);
+        var events = app.Services.GetRequiredService<IDomainEventReader>();
+        var observer = new ProjectionFreshnessObserver(status == ProjectionFreshnessStatus.Behind ? events : null);
+        balance.Read = token => observer.ReadCaughtUpAsync<AccountReadModel>(BalanceProjection, Tenant,
+            (identity, _) => ValueTask.FromResult<Result<ProjectionSnapshot<AccountReadModel>>>(
+                new ProjectionSnapshot<AccountReadModel>(new AccountReadModel(account, 500), identity, ProjectionCheckpoint.Start, null)),
+            token);
 
         // Act
         var result = await app.SendAsync(new WithdrawFunds(Tenant, account, withdrawal, 125), RequestActor.System, ct);
 
         // Assert
         Assert.Equal(RequestErrorKind.Unavailable, result.Error?.Kind);
-        Assert.Equal("The balance projection could not be confirmed as caught up.", result.Error?.Message);
-        var events = app.Services.GetRequiredService<IDomainEventReader>();
+        Assert.True(result.Error?.IsTransient);
         await EventAssert.StreamAsync(events, Transaction.StreamFor(Tenant, withdrawal), [], ct);
     }
 
@@ -163,9 +163,7 @@ public sealed class TransactionFeatureTests
         var withdrawal = Uuid.CreateVersion4();
         await using var app = CreateApplication(new AdvisoryBalance
         {
-            Read = _ => ValueTask.FromResult<Result<ProjectionObservation<AccountReadModel?>>>(
-                new ProjectionObservation<AccountReadModel?>(new AccountReadModel(account, 50),
-                    new ProjectionFreshness(ProjectionFreshnessStatus.CaughtUp, 0, 0, null)))
+            Read = _ => ValueTask.FromResult<Result<AccountReadModel>>(new AccountReadModel(account, 50))
         });
         Assert.True((await app.SendAsync(new OpenAccount(Tenant, account), RequestActor.System, ct)).IsSuccess);
 
@@ -189,9 +187,7 @@ public sealed class TransactionFeatureTests
         var interrupt = 1;
         var balance = new AdvisoryBalance
         {
-            Read = _ => ValueTask.FromResult<Result<ProjectionObservation<AccountReadModel?>>>(
-                new ProjectionObservation<AccountReadModel?>(new AccountReadModel(account, 500),
-                    new ProjectionFreshness(ProjectionFreshnessStatus.CaughtUp, 0, 0, null)))
+            Read = _ => ValueTask.FromResult<Result<AccountReadModel>>(new AccountReadModel(account, 500))
         };
         await using var app = CreateApplication(balance, portia =>
         {
@@ -217,12 +213,11 @@ public sealed class TransactionFeatureTests
 
     static ApplicationFixture CreateApplication(AdvisoryBalance balance, Action<PortiaBuilder>? configure = null) => new(portia =>
     {
-        var repository = new InMemoryAccountRepository(Tenant, null, balance.ObserveAsync);
+        var repository = new InMemoryAccountRepository(Tenant, null, balance.ReadCaughtUpAsync);
         _ = portia.Services.AddScoped<IAccountProjectionRepository>(_ => repository);
         _ = portia.Services.AddSingleton<IAccountReadRepository>(repository);
         _ = portia.AddAccountsFeature(Tenant, new ConfigurationBuilder().Build())
-            .AddAccountProjection(new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,
-                EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea)))
+            .AddAccountProjection(BalanceProjection)
             .AddTransactionsFeature();
         configure?.Invoke(portia);
     });
@@ -233,12 +228,12 @@ public sealed class TransactionFeatureTests
 
     sealed class AdvisoryBalance
     {
-        internal Func<CancellationToken, ValueTask<Result<ProjectionObservation<AccountReadModel?>>>> Read { get; set; } =
-            _ => throw new InvalidOperationException("The test did not supply a balance observation.");
+        internal Func<CancellationToken, ValueTask<Result<AccountReadModel>>> Read { get; set; } =
+            _ => throw new InvalidOperationException("The test did not supply a caught-up balance.");
 
         internal int Reads { get; private set; }
 
-        internal ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ObserveAsync(CancellationToken ct)
+        internal ValueTask<Result<AccountReadModel>> ReadCaughtUpAsync(CancellationToken ct)
         {
             Reads++;
             return Read(ct);
