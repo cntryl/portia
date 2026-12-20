@@ -441,7 +441,7 @@ public sealed class ReactorRunnerTests
         {
             var actor = context.Actor;
             SawMutation.Add(actor.HasClaim("mutation", "first"));
-            ((ClaimsIdentity)actor.Identity!).AddClaim(new Claim("mutation", "first"));
+            ((ClaimsIdentity)actor.ToClaimsPrincipal().Identity!).AddClaim(new Claim("mutation", "first"));
             return ValueTask.FromResult(Result.Success);
         }
     }

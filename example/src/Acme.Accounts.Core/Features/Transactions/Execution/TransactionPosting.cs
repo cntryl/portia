@@ -21,7 +21,7 @@ sealed class TransactionPosting(
         Func<CancellationToken, ValueTask<Result>>? preflight = null
     )
     {
-        if (!ActorAttribution.TryFromAuthenticatedPrincipal(context.Actor, out var actor))
+        if (!ActorAttribution.TryFromAuthenticatedActor(context.Actor, out var actor))
             return RequestError.Forbidden("A transaction requires an issued actor identity.");
 
         if (request.AmountCents is <= 0 or > Transaction.MaximumAmountCents)

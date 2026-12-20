@@ -1128,7 +1128,10 @@ public sealed class RequestPipelineBehaviorTests
             await gate.EnterAsync(ct);
 
             if (!context.Request.Inner)
-                _ = await bus.SendAsync(new NestedConcurrentAction(context.Request.Id + 100, true), context.Actor, ct);
+            {
+                _ = await bus.SendAsync(new NestedConcurrentAction(context.Request.Id + 100, true),
+                    context.Actor.ToClaimsPrincipal(), ct);
+            }
 
             return await continuation(ct);
         }

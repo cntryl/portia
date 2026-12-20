@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Globalization;
-using System.Security.Claims;
 
 namespace Cntryl.Portia.Mcp.TestContracts;
 
@@ -100,7 +99,7 @@ public sealed class QualifiedReadAuthorizer : IRequestAuthorizer<QualifiedRead>
 
 static class QualifiedPolicy
 {
-    internal static Result Authorize(ClaimsPrincipal actor, string tenant) => actor.Identity?.Name == tenant
+    internal static Result Authorize(RequestActorView actor, string tenant) => actor.Identity?.Name == tenant
         ? Result.Success
         : Result.Failure(new RequestError(RequestErrorKind.Forbidden, "Tenant access denied."));
 }

@@ -13,7 +13,7 @@ public sealed class OpenAccountHandler(IAggregateExecutor aggregates, IAccountOp
     {
         var request = context.Request;
 
-        if (!ActorAttribution.TryFromAuthenticatedPrincipal(context.Actor, out var owner))
+        if (!ActorAttribution.TryFromAuthenticatedActor(context.Actor, out var owner))
             return ValueTask.FromResult<Result<PortiaCreateOutcome>>(RequestError.Forbidden("Opening an account requires an issued actor identity."));
 
         return aggregates.ExecuteAsync<Account, PortiaCreateOutcome>(new Account(request.Tenant, request.AccountId),

@@ -5,7 +5,7 @@ sealed class AuthenticatedRequestActorAuthorizer : IRequestAuthorizer<IAuthentic
     public ValueTask<Result> AuthorizeAsync(IRequestContext<IAuthenticatedRequest> context, CancellationToken ct)
     {
         _ = ct;
-        return ValueTask.FromResult(ActorAttribution.TryFromAuthenticatedPrincipal(context.Actor, out _)
+        return ValueTask.FromResult(ActorAttribution.TryFromAuthenticatedActor(context.Actor, out _)
             ? Result.Success
             : Result.Failure(RequestError.Unauthorized("The request requires one unambiguous authenticated actor.")));
     }
@@ -18,7 +18,7 @@ sealed class SystemRequestActorAuthorizer : IRequestAuthorizer<ISystemRequest>
         _ = ct;
         var actor = context.Actor;
 
-        if (!ActorAttribution.TryFromAuthenticatedPrincipal(actor, out _))
+        if (!ActorAttribution.TryFromAuthenticatedActor(actor, out _))
         {
             return ValueTask.FromResult(Result.Failure(RequestError.Unauthorized(
                 "The request requires one unambiguous authenticated system actor.")));

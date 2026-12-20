@@ -4,5 +4,5 @@ namespace Acme.Accounts.Core.Features.Accounts.Ports;
 public interface IAccountAccess
 {
     /// <summary>Determines whether the principal may access the account.</summary>
-    bool CanAccess(ClaimsPrincipal actor, Uuid accountId);
+    bool CanAccess(RequestActorView actor, Uuid accountId);
 }

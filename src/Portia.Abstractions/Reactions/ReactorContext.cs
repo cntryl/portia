@@ -1,5 +1,3 @@
-using System.Security.Claims;
-
 namespace Cntryl.Portia;
 
 /// <summary>The typed view of a reaction's execution, supplied by Portia event dispatch.</summary>
@@ -27,12 +25,7 @@ public sealed class ReactorContext<TEvent> : IReactorContext<TEvent>
             throw new ArgumentException("Reaction context must refer to its actual triggering event.", nameof(source));
         }
 
-        // Portia's own execution already holds a private snapshot; reading it avoids copying the
-        // principal once per event only to inspect it.
-
-        if (!RequestActor.IsSystem(execution is ReactionExecutionContext reaction
-                ? reaction.ActorSnapshot
-                : execution.Actor))
+        if (!RequestActor.IsSystem(execution.Actor))
         {
             throw new ArgumentException("Reaction execution requires a system principal.", nameof(execution));
         }
@@ -49,7 +42,7 @@ public sealed class ReactorContext<TEvent> : IReactorContext<TEvent>
     public DomainEventRecord Source { get; }
 
     /// <inheritdoc />
-    public ClaimsPrincipal Actor => _execution.Actor;
+    public RequestActorView Actor => _execution.Actor;
 
     /// <inheritdoc />
     public Uuid ExecutionId => _execution.ExecutionId;

@@ -25,7 +25,7 @@ static class TestProcessors
     public static ValueTask<Result> ReactAsync(this Reactor reactor, DomainEventRecord record, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(reactor);
-        var context = ReactionExecutionContext.FromSystemSnapshot(record, RequestActor.System, TimeProvider.System,
+        var context = ReactionExecutionContext.FromSystemSnapshot(record, new RequestActorView(RequestActor.System), TimeProvider.System,
             reactor.EffectIdentity);
         return reactor.ReactAsync([context], ct);
     }

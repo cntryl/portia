@@ -139,7 +139,7 @@ public sealed class ManualEffectIdentityTests
             Uuid.CreateVersion4(), 1, DateTimeOffset.UnixEpoch));
         var record = new DomainEventRecord(new EventStreamAddress(realm, "events", "source"), ev, 0,
             new EventCursor("1"));
-        return ReactionExecutionContext.FromSystemSnapshot(record, RequestActor.System, TimeProvider.System,
+        return ReactionExecutionContext.FromSystemSnapshot(record, new RequestActorView(RequestActor.System), TimeProvider.System,
             reactor.EffectIdentity);
     }
 

@@ -7,7 +7,7 @@ sealed class ProcessorStatusAuthorizer(IOperationalAuthorizer? policy = null, IC
 {
     public async ValueTask<Result> AuthorizeAsync(IRequestContext<IProcessorStatusRequest> context, CancellationToken ct)
     {
-        var actor = context.Actor;
+        var actor = context.Actor.ToClaimsPrincipal();
 
         if (!ActorAttribution.TryFromAuthenticatedPrincipal(actor, out _))
             return RequestError.Unauthorized("Processor status requires one unambiguous authenticated actor.");

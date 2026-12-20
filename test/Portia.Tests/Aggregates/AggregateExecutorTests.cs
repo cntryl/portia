@@ -190,7 +190,7 @@ public sealed class AggregateExecutorTests
         var metadata = Assert.Single(store.Appended).Metadata;
         Assert.Equal(metadata, aggregate.Applied);
         Assert.Equal(metadata, restored.Applied);
-        Assert.Equal(ActorAttribution.FromPrincipal(context.Actor), metadata.Actor);
+        Assert.Equal(ActorAttribution.FromActor(context.Actor), metadata.Actor);
         Assert.Equal(context.ExecutionId, metadata.ExecutionId);
         Assert.Equal(context.CorrelationId, metadata.CorrelationId);
         Assert.Equal(context.CauseId, metadata.CausationId);

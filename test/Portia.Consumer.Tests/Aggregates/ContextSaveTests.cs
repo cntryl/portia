@@ -56,7 +56,7 @@ public sealed class ContextSaveTests
         _ = Assert.Single(store.Writes);
         // Mutation of the input principal or an exposed snapshot cannot rewrite the frozen attribution.
         ((ClaimsIdentity)actor.Identity!).AddClaim(new Claim("role", "admin"));
-        ((ClaimsIdentity)context.Actor.Identity!).AddClaim(new Claim("role", "owner"));
+        ((ClaimsIdentity)context.Actor.ToClaimsPrincipal().Identity!).AddClaim(new Claim("role", "owner"));
         await repository.SaveAsync(account, context, TestContext.Current.CancellationToken);
         Assert.Equal(first, store.Writes[1]);
         Assert.Equal(audit ? 0UL : 1UL, account.CommittedStreamPosition);

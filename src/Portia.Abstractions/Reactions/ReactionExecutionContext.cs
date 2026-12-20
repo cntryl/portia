@@ -24,12 +24,12 @@ public sealed class ReactionExecutionContext : IReactorContext
     ReactionExecutionContext(
         DomainEventRecord source,
         TimeProvider timeProvider,
-        ClaimsPrincipal actorSnapshot,
+        RequestActorView actorSnapshot,
         ReactionEffectIdentity? effectIdentity = null
     )
     {
         ArgumentNullException.ThrowIfNull(source);
-        ActorSnapshot = actorSnapshot;
+        Actor = actorSnapshot;
         _effectIdentity = effectIdentity;
         DomainEventValidation.Validate(source.Event);
         Source = source;
@@ -39,10 +39,8 @@ public sealed class ReactionExecutionContext : IReactorContext
         StartedAt = timeProvider.GetUtcNow();
     }
 
-    internal ClaimsPrincipal ActorSnapshot { get; }
-
     /// <inheritdoc />
-    public ClaimsPrincipal Actor => PrincipalSnapshot.Copy(ActorSnapshot);
+    public RequestActorView Actor { get; }
 
     /// <inheritdoc />
     public Uuid ExecutionId { get; }
@@ -66,14 +64,14 @@ public sealed class ReactionExecutionContext : IReactorContext
 
     internal static ReactionExecutionContext FromSystemSnapshot(
         DomainEventRecord source,
-        ClaimsPrincipal actorSnapshot,
+        RequestActorView actorSnapshot,
         TimeProvider timeProvider,
         ReactionEffectIdentity effectIdentity
     ) => new(source, timeProvider, actorSnapshot, effectIdentity);
 
-    static ClaimsPrincipal SnapshotSystemActor(ClaimsPrincipal actor)
+    static RequestActorView SnapshotSystemActor(ClaimsPrincipal actor)
     {
-        var snapshot = PrincipalSnapshot.Copy(actor);
+        var snapshot = new RequestActorView(actor);
         return RequestActor.IsSystem(snapshot)
             ? snapshot
             : throw new ArgumentException(

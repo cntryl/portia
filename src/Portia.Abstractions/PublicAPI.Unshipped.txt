@@ -128,3 +128,37 @@ Cntryl.Portia.IProjectionTableWriter<TKey, TValue>.GetManyAsync(System.Collectio
 Cntryl.Portia.IProjectionTableWriter<TKey, TValue>.PutAsync(TKey key, TValue! value, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.IProjectionTableWriter<TKey, TValue>.PutManyAsync(System.Collections.Generic.IReadOnlyCollection<System.Collections.Generic.KeyValuePair<TKey, TValue!>>! values, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.ProjectionWriteBatch.Writer<TKey, TValue>(Cntryl.Portia.IProjectionTable<TKey, TValue!>! table) -> Cntryl.Portia.IProjectionTableWriter<TKey, TValue!>!
+*REMOVED*Cntryl.Portia.IExecutionContext.Actor.get -> System.Security.Claims.ClaimsPrincipal!
+Cntryl.Portia.IExecutionContext.Actor.get -> Cntryl.Portia.RequestActorView!
+*REMOVED*Cntryl.Portia.ReactionExecutionContext.Actor.get -> System.Security.Claims.ClaimsPrincipal!
+Cntryl.Portia.ReactionExecutionContext.Actor.get -> Cntryl.Portia.RequestActorView!
+*REMOVED*Cntryl.Portia.ReactorContext<TEvent>.Actor.get -> System.Security.Claims.ClaimsPrincipal!
+Cntryl.Portia.ReactorContext<TEvent>.Actor.get -> Cntryl.Portia.RequestActorView!
+*REMOVED*Cntryl.Portia.RequestDispatchContext.Actor.get -> System.Security.Claims.ClaimsPrincipal!
+Cntryl.Portia.RequestDispatchContext.Actor.get -> Cntryl.Portia.RequestActorView!
+Cntryl.Portia.RequestActorClaim
+Cntryl.Portia.RequestActorClaim.Issuer.get -> string!
+Cntryl.Portia.RequestActorClaim.OriginalIssuer.get -> string!
+Cntryl.Portia.RequestActorClaim.Properties.get -> System.Collections.Immutable.ImmutableDictionary<string!, string!>!
+Cntryl.Portia.RequestActorClaim.Type.get -> string!
+Cntryl.Portia.RequestActorClaim.Value.get -> string!
+Cntryl.Portia.RequestActorClaim.ValueType.get -> string!
+Cntryl.Portia.RequestActorIdentity
+Cntryl.Portia.RequestActorIdentity.AuthenticationType.get -> string?
+Cntryl.Portia.RequestActorIdentity.Claims.get -> System.Collections.Immutable.ImmutableArray<Cntryl.Portia.RequestActorClaim!>
+Cntryl.Portia.RequestActorIdentity.IsAuthenticated.get -> bool
+Cntryl.Portia.RequestActorIdentity.Label.get -> string?
+Cntryl.Portia.RequestActorIdentity.Name.get -> string?
+Cntryl.Portia.RequestActorIdentity.NameClaimType.get -> string!
+Cntryl.Portia.RequestActorIdentity.RoleClaimType.get -> string!
+Cntryl.Portia.RequestActorView
+Cntryl.Portia.RequestActorView.Claims.get -> System.Collections.Immutable.ImmutableArray<Cntryl.Portia.RequestActorClaim!>
+Cntryl.Portia.RequestActorView.FindFirst(string! type) -> Cntryl.Portia.RequestActorClaim?
+Cntryl.Portia.RequestActorView.HasClaim(string! type, string! value) -> bool
+Cntryl.Portia.RequestActorView.Identities.get -> System.Collections.Immutable.ImmutableArray<Cntryl.Portia.RequestActorIdentity!>
+Cntryl.Portia.RequestActorView.Identity.get -> Cntryl.Portia.RequestActorIdentity?
+Cntryl.Portia.RequestActorView.IsInRole(string! role) -> bool
+Cntryl.Portia.RequestActorView.RequestActorView(System.Security.Claims.ClaimsPrincipal! principal) -> void
+Cntryl.Portia.RequestActorView.ToClaimsPrincipal() -> System.Security.Claims.ClaimsPrincipal!
+static Cntryl.Portia.RequestActor.IsSystem(Cntryl.Portia.RequestActorView! actor) -> bool
+static Cntryl.Portia.ActorAttribution.TryFromAuthenticatedActor(Cntryl.Portia.RequestActorView! actor, out Cntryl.Portia.ActorAttribution? attribution) -> bool

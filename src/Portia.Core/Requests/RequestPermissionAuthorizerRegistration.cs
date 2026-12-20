@@ -88,7 +88,7 @@ TAuthorizer> : RequestAuthorizerRegistration
 
             ct.ThrowIfCancellationRequested();
             evaluator ??= services.GetRequiredService<IScopedPermissionEvaluator>();
-            var result = await evaluator.EvaluateAsync(context.Actor, permission.Name, scope, ct).ConfigureAwait(false);
+            var result = await evaluator.EvaluateAsync(context.Actor.ToClaimsPrincipal(), permission.Name, scope, ct).ConfigureAwait(false);
             RequestResults.Validate(result, evaluator.GetType(), "scoped permission evaluator");
 
             if (!result.IsSuccess)
@@ -125,7 +125,7 @@ TAuthorizer> : RequestAuthorizerRegistration
                 continue;
 
             ct.ThrowIfCancellationRequested();
-            var result = await evaluator.EvaluateAsync(context.Actor, permission.Name, recordScope, ct).ConfigureAwait(false);
+            var result = await evaluator.EvaluateAsync(context.Actor.ToClaimsPrincipal(), permission.Name, recordScope, ct).ConfigureAwait(false);
             RequestResults.Validate(result, evaluator.GetType(), "scoped permission evaluator");
 
             if (!result.IsSuccess)

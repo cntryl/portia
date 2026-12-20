@@ -147,7 +147,7 @@ public sealed class ReactorContextTests
         public Uuid ExecutionId { get; } = Uuid.CreateVersion4();
         public Uuid CorrelationId { get; } = source.Event.Metadata.EventId;
         public Uuid CauseId { get; } = source.Event.Metadata.EventId;
-        public ClaimsPrincipal Actor { get; } = actor;
+        public RequestActorView Actor { get; } = new(actor);
         public DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;
     }
 }

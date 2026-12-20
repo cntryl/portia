@@ -28,7 +28,7 @@ sealed class PermissionAuthorizerRegistration(Type requestType, Func<IRequestBas
 
 
         var evaluator = services.GetRequiredService<IPermissionEvaluator>();
-        var result = await evaluator.EvaluateAsync(context.Actor, required, ct).ConfigureAwait(false);
+        var result = await evaluator.EvaluateAsync(context.Actor.ToClaimsPrincipal(), required, ct).ConfigureAwait(false);
         // The registration only knows the contract; the application's evaluator is the type to name.
         RequestResults.Validate(result, evaluator.GetType(), "permission evaluator");
         return result;

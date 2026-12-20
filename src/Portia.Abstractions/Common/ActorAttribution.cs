@@ -21,6 +21,18 @@ public sealed record ActorAttribution(string Subject, string Issuer)
         return attribution is not null;
     }
 
+    internal static ActorAttribution FromActor(RequestActorView actor) => FromPrincipal(actor.Principal);
+
+    /// <summary>Reads the unambiguous authenticated subject and issuer from an execution's actor.</summary>
+    public static bool TryFromAuthenticatedActor(
+        RequestActorView actor,
+        [NotNullWhen(true)] out ActorAttribution? attribution
+    )
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        return TryFromAuthenticatedPrincipal(actor.Principal, out attribution);
+    }
+
     internal static ActorAttribution FromPrincipal(ClaimsPrincipal principal)
     {
         var attribution = Read(principal, out var authenticated);
