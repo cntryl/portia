@@ -262,8 +262,7 @@ public sealed class RegistrationInterceptorIncrementalTests
                               {
                                   public static PortiaBuilder Compose(IServiceCollection services) => services.AddPortia();
                                   public static void Dispatch(IRemoteRequestSender sender) => _ =
-                                      sender.SendWithOutcomeAsync<OutcomeOnlyRequest, int>(new OutcomeOnlyRequest(),
-                                          new RequestRouteValues(), null);
+                                      sender.SendForResultAsync<OutcomeOnlyRequest, int>(new OutcomeOnlyRequest());
                               }
                               """;
         var assembly = GeneratorCompilation.Compile(source, new RegistrationCallInterceptorGenerator());

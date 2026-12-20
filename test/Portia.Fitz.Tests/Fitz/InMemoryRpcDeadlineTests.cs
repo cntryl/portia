@@ -318,20 +318,22 @@ public sealed class InMemoryRpcDeadlineTests
         Assert.Equal(RpcCancellationOutcome.NotRequested, await call.Cancellation.WaitAsync(HangGuard, TestContext.Current.CancellationToken));
     }
 
-    /// <summary>Failure to locate a worker also settles cancellation without hanging.</summary>
+    /// <summary>With no worker, the in-memory client can confirm that it never dispatched the request.</summary>
     [Fact]
-    public async Task ShouldCompleteCancellationGivenMissingWorker()
+    public async Task ShouldConfirmNoDispatchGivenMissingInMemoryWorker()
     {
         // Arrange
         var rpc = new InMemoryRpcClient();
-
-        // Act
         var call = rpc.CallStreamingAsync(Route, ReadOnlyMemory<byte>.Empty, TestContext.Current.CancellationToken);
 
-        // Assert
-        _ = await Assert.ThrowsAsync<InvalidOperationException>(() => ConsumeAsync(call, TestContext.Current.CancellationToken).WaitAsync(HangGuard, TestContext.Current.CancellationToken));
+        // Act
+        var failure = await Record.ExceptionAsync(() =>
+            ConsumeAsync(call, TestContext.Current.CancellationToken).WaitAsync(HangGuard, TestContext.Current.CancellationToken));
+        var cancellation = await call.Cancellation.WaitAsync(HangGuard, TestContext.Current.CancellationToken);
 
-        Assert.Equal(RpcCancellationOutcome.NotRequested, await call.Cancellation.WaitAsync(HangGuard, TestContext.Current.CancellationToken));
+        // Assert
+        _ = Assert.IsType<InvalidOperationException>(failure);
+        Assert.Equal(RpcCancellationOutcome.RequestNotSent, cancellation);
     }
 
     /// <summary>The concrete API exposes lazy call handles and accepts the maximum one-day budget.</summary>

@@ -104,7 +104,7 @@ public sealed partial class RegistrationCallInterceptorGenerator : IIncrementalG
             GenericNameSyntax generic => generic.Identifier.ValueText,
             _ => null
         };
-        return name is "SendAsync" or "SendWithOutcomeAsync" or "StreamAsync" or "DispatchAsync"
+        return name is "SendAsync" or "SendForResultAsync" or "StreamAsync" or "DispatchAsync"
             or "DispatchStreamAsync" or "EnqueueAsync" or "EnqueueWithOptionsAsync" or "PublishAsync"
             or "ScheduleAsync" or "EnsureAsync" or "AddRequestSchedule";
     }

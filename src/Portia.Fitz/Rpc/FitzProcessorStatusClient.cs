@@ -20,39 +20,34 @@ sealed class FitzProcessorStatusClient(
             clock ?? TimeProvider.System);
         using var ownerDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
 
-        try
+        var owner = await sender.SendForResultAsync<GetProcessorStatus, ProcessorStatus>(request, new RemoteRequestOptions
         {
-            var result = await sender.SendAsync<GetProcessorStatus, ProcessorStatus>(request,
-                FitzProcessorStatusRoutes.Values(statusNamespace, workload,
-                    shardCount?.Invoke() ?? FleetRunOptions.DefaultShardCount), actorToken, ownerDeadline.Token)
-                .ConfigureAwait(false);
+            RouteValues = FitzProcessorStatusRoutes.Values(statusNamespace, workload,
+                shardCount?.Invoke() ?? FleetRunOptions.DefaultShardCount),
+            ActorToken = actorToken
+        }, ownerDeadline.Token).ConfigureAwait(false);
 
-            if (result.Error is not
-                {
-                    Kind: RequestErrorKind.Unavailable, IsTransient: true,
-                    Message: FitzProcessorStatusRoutes.OwnerUnavailableMessage
-                })
+        if (owner is RemoteRequestOutcome<ProcessorStatus>.Completed { Result: var result } && result.Error is not
             {
-                return result;
-            }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                Kind: RequestErrorKind.Unavailable, IsTransient: true,
+                Message: FitzProcessorStatusRoutes.OwnerUnavailableMessage
+            })
         {
-            ct.ThrowIfCancellationRequested();
-            throw;
-        }
-        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested)
-        {
-        }
-        catch (RpcException exception) when (!ct.IsCancellationRequested && exception.DomainCode is
-            FitzErrorCodes.RpcWorkerNotFound or FitzErrorCodes.RpcRouteNotRegistered or
-            FitzErrorCodes.RpcBackpressure or FitzErrorCodes.RpcTimeout)
-        {
+            return result;
         }
 
+        // The fallback is a read-only status query. No handler outcome is inferred from a transport outcome.
+        ct.ThrowIfCancellationRequested();
+        var reader = await sender.SendForResultAsync<GetProcessorStatus, ProcessorStatus>(request, new RemoteRequestOptions
+        {
+            RouteValues = FitzProcessorStatusRoutes.ReaderValues(statusNamespace),
+            ActorToken = actorToken
+        }, ct).ConfigureAwait(false);
+
+        if (reader is RemoteRequestOutcome<ProcessorStatus>.Completed { Result: var completed })
+            return completed;
 
         ct.ThrowIfCancellationRequested();
-        return await sender.SendAsync<GetProcessorStatus, ProcessorStatus>(request,
-            FitzProcessorStatusRoutes.ReaderValues(statusNamespace), actorToken, ct).ConfigureAwait(false);
+        throw new InvalidOperationException($"Could not receive processor status for '{processor}'.");
     }
 }

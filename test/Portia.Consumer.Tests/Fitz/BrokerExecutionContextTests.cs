@@ -23,10 +23,17 @@ public sealed class BrokerExecutionContextTests
 
         // Act
         var resource = Uuid.CreateVersion4().ToString();
+        var request = new Command(2);
 
+        // Act
+        var outcome = await sender.SendAsync(request, new RemoteRequestOptions
+        {
+            RouteValues = new RequestRouteValues(Resource: resource),
+            ActorToken = "credential",
+            Metadata = RequestMetadata.FromRequest(request, parent)
+        }, TestContext.Current.CancellationToken);
         // Assert
-        Assert.True((await sender.SendAsync(new Command(2), new RequestRouteValues(Resource: resource), "credential",
-            parent, ct: TestContext.Current.CancellationToken)).IsSuccess);
+        Assert.True(Assert.IsType<RemoteRequestOutcome.Completed>(outcome).Result.IsSuccess);
         var execution = Assert.Single(handler.Contexts);
         Assert.Equal(parent.CorrelationId, execution.CorrelationId);
         Assert.Equal(parent.CauseId, execution.CausationId);

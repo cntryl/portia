@@ -37,144 +37,14 @@ public sealed class FitzRemoteRequestSender(
     readonly IRpcClient _rpc = rpc ?? throw new ArgumentNullException(nameof(rpc));
 
     /// <inheritdoc />
-    public ValueTask<Result> SendAsync<TRequest>(
+    public async ValueTask<RemoteRequestOutcome> SendAsync<TRequest>(
         TRequest request,
-        RequestRouteValues routeValues,
-        string? actorToken,
-        CancellationToken ct = default
-    )
-        where TRequest : IRequest, ICallable
-        => SendAsync(request, routeValues, actorToken, RequestMetadata.FromRequest(request), ct);
-
-    /// <inheritdoc />
-    public async ValueTask<Result> SendAsync<TRequest>(
-        TRequest request,
-        RequestRouteValues routeValues,
-        string? actorToken,
-        RequestMetadata metadata,
+        RemoteRequestOptions? options = null,
         CancellationToken ct = default
     )
         where TRequest : IRequest, ICallable
     {
         ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(routeValues);
-
-        var requestName = _catalog.Get(request.GetType()).Discriminator.Name;
-        using var activity = PortiaTelemetry.StartSend(requestName, "rpc", "fitz");
-        var started = PortiaTelemetry.StartTimestamp();
-        var outcome = "success";
-
-        try
-        {
-            var route = FitzRouting.ResolveRpcRoute(_catalog, request, routeValues);
-            var body = _requestSerializer.Serialize(request, actorToken, metadata,
-                PortiaTelemetry.CaptureTraceContext());
-            var result =
-                _outcomeDeserializer.DeserializeOutcome((await CallAsync(route, body, ct).ConfigureAwait(false)).Body);
-            outcome = PortiaTelemetry.Outcome(result.IsSuccess, result.Error);
-            PortiaTelemetry.RecordOutcome(activity, result.IsSuccess, result.Error);
-            return result;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            outcome = "canceled";
-            PortiaTelemetry.RecordCanceled(activity);
-            throw;
-        }
-        catch (Exception ex)
-        {
-            outcome = "fault";
-            PortiaTelemetry.RecordFault(activity, ex);
-            throw;
-        }
-        finally
-        {
-            PortiaTelemetry.TransportFinished(started, "rpc", "send", outcome);
-        }
-    }
-
-    /// <inheritdoc />
-    public ValueTask<Result<TOut>> SendAsync<TRequest, TOut>(
-        TRequest request,
-        RequestRouteValues routeValues,
-        string? actorToken,
-        CancellationToken ct = default
-    )
-        where TRequest : IRequest<TOut>, ICallable
-        => SendAsync<TRequest, TOut>(request, routeValues, actorToken, RequestMetadata.FromRequest(request), ct);
-
-    /// <inheritdoc />
-    public async ValueTask<Result<TOut>> SendAsync<TRequest, TOut>(
-        TRequest request,
-        RequestRouteValues routeValues,
-        string? actorToken,
-        RequestMetadata metadata,
-        CancellationToken ct = default
-    )
-        where TRequest : IRequest<TOut>, ICallable
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(routeValues);
-
-        var requestName = _catalog.Get(request.GetType()).Discriminator.Name;
-        using var activity = PortiaTelemetry.StartSend(requestName, "rpc", "fitz");
-        var started = PortiaTelemetry.StartTimestamp();
-        var outcome = "success";
-
-        try
-        {
-            var route = FitzRouting.ResolveRpcRoute(_catalog, request, routeValues);
-            var body = _requestSerializer.Serialize(request, actorToken, metadata,
-                PortiaTelemetry.CaptureTraceContext());
-            var result =
-                _outcomeDeserializer.DeserializeResult<TOut>((await CallAsync(route, body, ct).ConfigureAwait(false))
-                    .Body);
-            outcome = PortiaTelemetry.Outcome(result.IsSuccess, result.Error);
-            PortiaTelemetry.RecordOutcome(activity, result.IsSuccess, result.Error);
-            return result;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            outcome = "canceled";
-            PortiaTelemetry.RecordCanceled(activity);
-            throw;
-        }
-        catch (Exception ex)
-        {
-            outcome = "fault";
-            PortiaTelemetry.RecordFault(activity, ex);
-            throw;
-        }
-        finally
-        {
-            PortiaTelemetry.TransportFinished(started, "rpc", "send", outcome);
-        }
-    }
-
-#pragma warning disable RS0026 // The public methods intentionally mirror the sender's convenience and metadata overloads.
-    /// <inheritdoc />
-    public ValueTask<RemoteRequestOutcome> SendWithOutcomeAsync<TRequest>(
-        TRequest request,
-        RequestRouteValues routeValues,
-        string? actorToken,
-        CancellationToken ct = default
-    )
-        where TRequest : IRequest, ICallable
-        => SendWithOutcomeAsync(request, routeValues, actorToken, RequestMetadata.FromRequest(request), ct);
-
-    /// <inheritdoc />
-    public async ValueTask<RemoteRequestOutcome> SendWithOutcomeAsync<TRequest>(
-        TRequest request,
-        RequestRouteValues routeValues,
-        string? actorToken,
-        RequestMetadata metadata,
-        CancellationToken ct = default
-    )
-        where TRequest : IRequest, ICallable
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(routeValues);
-        ArgumentNullException.ThrowIfNull(metadata);
 
         var requestName = _catalog.Get(request.GetType()).Discriminator.Name;
         using var activity = PortiaTelemetry.StartSend(requestName, "rpc", "fitz");
@@ -190,8 +60,8 @@ public sealed class FitzRemoteRequestSender(
                 return new RemoteRequestOutcome.NotDispatched();
             }
 
-            var route = FitzRouting.ResolveRpcRoute(_catalog, request, routeValues);
-            var body = _requestSerializer.Serialize(request, actorToken, metadata,
+            var route = FitzRouting.ResolveRpcRoute(_catalog, request, options?.RouteValues ?? RequestRouteValues.None);
+            var body = _requestSerializer.Serialize(request, options?.ActorToken, options?.Metadata ?? RequestMetadata.FromRequest(request),
                 PortiaTelemetry.CaptureTraceContext());
             var call = await CallWithOutcomeAsync(route, body, ct).ConfigureAwait(false);
 
@@ -226,29 +96,14 @@ public sealed class FitzRemoteRequestSender(
     }
 
     /// <inheritdoc />
-    public ValueTask<RemoteRequestOutcome<TOut>> SendWithOutcomeAsync<TRequest, TOut>(
+    public async ValueTask<RemoteRequestOutcome<TOut>> SendForResultAsync<TRequest, TOut>(
         TRequest request,
-        RequestRouteValues routeValues,
-        string? actorToken,
-        CancellationToken ct = default
-    )
-        where TRequest : IRequest<TOut>, ICallable
-        => SendWithOutcomeAsync<TRequest, TOut>(request, routeValues, actorToken, RequestMetadata.FromRequest(request),
-            ct);
-
-    /// <inheritdoc />
-    public async ValueTask<RemoteRequestOutcome<TOut>> SendWithOutcomeAsync<TRequest, TOut>(
-        TRequest request,
-        RequestRouteValues routeValues,
-        string? actorToken,
-        RequestMetadata metadata,
+        RemoteRequestOptions? options = null,
         CancellationToken ct = default
     )
         where TRequest : IRequest<TOut>, ICallable
     {
         ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(routeValues);
-        ArgumentNullException.ThrowIfNull(metadata);
 
         var requestName = _catalog.Get(request.GetType()).Discriminator.Name;
         using var activity = PortiaTelemetry.StartSend(requestName, "rpc", "fitz");
@@ -264,8 +119,8 @@ public sealed class FitzRemoteRequestSender(
                 return new RemoteRequestOutcome<TOut>.NotDispatched();
             }
 
-            var route = FitzRouting.ResolveRpcRoute(_catalog, request, routeValues);
-            var body = _requestSerializer.Serialize(request, actorToken, metadata,
+            var route = FitzRouting.ResolveRpcRoute(_catalog, request, options?.RouteValues ?? RequestRouteValues.None);
+            var body = _requestSerializer.Serialize(request, options?.ActorToken, options?.Metadata ?? RequestMetadata.FromRequest(request),
                 PortiaTelemetry.CaptureTraceContext());
             var call = await CallWithOutcomeAsync(route, body, ct).ConfigureAwait(false);
 
@@ -298,7 +153,6 @@ public sealed class FitzRemoteRequestSender(
             PortiaTelemetry.TransportFinished(started, "rpc", "send", outcome);
         }
     }
-#pragma warning restore RS0026
 
     async ValueTask<FitzRpcCallOutcome> CallWithOutcomeAsync(
         string route,
@@ -335,6 +189,13 @@ public sealed class FitzRemoteRequestSender(
                 return new FitzRpcCallOutcome(null, RemoteRequestOutcomeKind.OutcomeUnknown, exception);
 
             var cancellation = await TryGetCancellationOutcomeAsync(call).ConfigureAwait(false);
+
+            if (cancellation is not RpcCancellationOutcome.Forwarded &&
+                exception is RpcException { DomainCode: FitzErrorCodes.RpcBackpressure })
+            {
+                return new FitzRpcCallOutcome(null, RemoteRequestOutcomeKind.NotDispatched, exception);
+            }
+
             return new FitzRpcCallOutcome(null, cancellation is { } observed
                 ? MapCancellationOutcome(observed)
                 : RemoteRequestOutcomeKind.OutcomeUnknown, exception);
@@ -389,14 +250,4 @@ public sealed class FitzRemoteRequestSender(
         RpcResponseFrame? Response,
         RemoteRequestOutcomeKind? Outcome,
         Exception? Exception);
-
-    async ValueTask<RpcResponseFrame> CallAsync(string route, ReadOnlyMemory<byte> body, CancellationToken ct)
-    {
-        RpcResponseFrame? lastFrame = null;
-
-        await foreach (var frame in _rpc.CallStreamingAsync(route, body, ct).WithCancellation(ct).ConfigureAwait(false))
-            lastFrame = frame;
-
-        return lastFrame ?? throw new InvalidOperationException("The RPC call produced no response.");
-    }
 }

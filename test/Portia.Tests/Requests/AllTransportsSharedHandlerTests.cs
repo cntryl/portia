@@ -47,8 +47,8 @@ public sealed class AllTransportsSharedHandlerTests
         var server = new FitzRpcRequestServer(rpc, busHost.ScopeFactory);
         await using var registration = await server.RegisterAsync<UniversalAction>(TestContext.Current.CancellationToken);
         var sender = new FitzRemoteRequestSender(rpc, serializer, serializer);
-        var rpcResult = await sender.SendAsync(new UniversalAction(3), new RequestRouteValues(), null, TestContext.Current.CancellationToken);
-        Assert.True(rpcResult.IsSuccess);
+        var rpcResult = await sender.SendAsync(new UniversalAction(3), ct: TestContext.Current.CancellationToken);
+        Assert.True(Assert.IsType<RemoteRequestOutcome.Completed>(rpcResult).Result.IsSuccess);
         Assert.Equal([1, 2, 3], handler.HandledValues);
 
         // Notification — the shape shared by Fitz notice fanout and a fired schedule entry.

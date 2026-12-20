@@ -75,7 +75,7 @@ public sealed class InMemoryRpcClient(TimeProvider timeProvider) : IRpcClient
 
             if (worker is null)
             {
-                cancellation.TrySetResult(RpcCancellationOutcome.NotRequested);
+                cancellation.TrySetResult(RpcCancellationOutcome.RequestNotSent);
                 throw new InvalidOperationException($"No worker is registered for route '{route}'.");
             }
 

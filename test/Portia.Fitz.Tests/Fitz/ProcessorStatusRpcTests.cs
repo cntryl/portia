@@ -184,11 +184,14 @@ public sealed class ProcessorStatusRpcTests
         var sender = new FitzRemoteRequestSender(rpc, serializer, serializer, catalog);
 
         // Act
-        var result = await sender.SendAsync<GetProcessorStatus, ProcessorStatus>(
-            new GetProcessorStatus(processor, tenant), FitzProcessorStatusRoutes.Values("application", identity),
-            "actor", ct);
+        var resultOutcome = await sender.SendForResultAsync<GetProcessorStatus, ProcessorStatus>(new GetProcessorStatus(processor, tenant), new RemoteRequestOptions
+        {
+            RouteValues = FitzProcessorStatusRoutes.Values("application", identity),
+            ActorToken = "actor"
+        }, ct);
 
         // Assert
+        var result = Assert.IsType<RemoteRequestOutcome<ProcessorStatus>.Completed>(resultOutcome).Result;
         Assert.False(result.IsSuccess);
         Assert.Equal(RequestErrorKind.Validation, result.Error.Kind);
         Assert.Equal(0, handler.Calls);
@@ -407,11 +410,14 @@ public sealed class ProcessorStatusRpcTests
 
         // Act
         var activeStatus = await client.GetAsync("ledger", tenant, "actor", ct);
-        var releasedStatus = await sender.SendAsync<GetProcessorStatus, ProcessorStatus>(
-            new GetProcessorStatus(balances.Name, tenant.Value), FitzProcessorStatusRoutes.Values("application", balances),
-            "actor", ct);
+        var releasedStatusOutcome = await sender.SendForResultAsync<GetProcessorStatus, ProcessorStatus>(new GetProcessorStatus(balances.Name, tenant.Value), new RemoteRequestOptions
+        {
+            RouteValues = FitzProcessorStatusRoutes.Values("application", balances),
+            ActorToken = "actor"
+        }, ct);
 
         // Assert
+        var releasedStatus = Assert.IsType<RemoteRequestOutcome<ProcessorStatus>.Completed>(releasedStatusOutcome).Result;
         Assert.Equal(1, rpc.ActivePatterns);
         Assert.True(activeStatus.IsSuccess);
         Assert.Equal("ledger", activeStatus.Value.Processor);
