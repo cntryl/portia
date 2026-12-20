@@ -6,6 +6,8 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+## 0.25.0
+
 - Replace `ICallable` on RPC contracts with `[RequestTransport("callable")]`. Keep each request's
   route and discriminator and select the receiver with `AddRpcRoute<TRequest>()`.
   The typed sender and registrar reject a missing RPC capability before contacting Fitz.

@@ -1,16 +1,1 @@
 #nullable enable
-Cntryl.Portia.LayerCompositionMetadataGenerator
-Cntryl.Portia.LayerCompositionMetadataGenerator.LayerCompositionMetadataGenerator() -> void
-Cntryl.Portia.LayerCompositionMetadataGenerator.Initialize(Microsoft.CodeAnalysis.IncrementalGeneratorInitializationContext context) -> void
-*REMOVED*Cntryl.Portia.ApplicationStructureAnalyzer
-*REMOVED*Cntryl.Portia.ApplicationStructureAnalyzer.ApplicationStructureAnalyzer() -> void
-*REMOVED*override Cntryl.Portia.ApplicationStructureAnalyzer.Initialize(Microsoft.CodeAnalysis.Diagnostics.AnalysisContext! context) -> void
-*REMOVED*override Cntryl.Portia.ApplicationStructureAnalyzer.SupportedDiagnostics.get -> System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.DiagnosticDescriptor!>
-*REMOVED*Cntryl.Portia.FeatureNamespaceKeywordSuppressor
-*REMOVED*Cntryl.Portia.FeatureNamespaceKeywordSuppressor.FeatureNamespaceKeywordSuppressor() -> void
-*REMOVED*override Cntryl.Portia.FeatureNamespaceKeywordSuppressor.ReportSuppressions(Microsoft.CodeAnalysis.Diagnostics.SuppressionAnalysisContext context) -> void
-*REMOVED*override Cntryl.Portia.FeatureNamespaceKeywordSuppressor.SupportedSuppressions.get -> System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.SuppressionDescriptor!>
-*REMOVED*Cntryl.Portia.RequestActorAnalyzer
-*REMOVED*Cntryl.Portia.RequestActorAnalyzer.RequestActorAnalyzer() -> void
-*REMOVED*override Cntryl.Portia.RequestActorAnalyzer.Initialize(Microsoft.CodeAnalysis.Diagnostics.AnalysisContext! context) -> void
-*REMOVED*override Cntryl.Portia.RequestActorAnalyzer.SupportedDiagnostics.get -> System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.DiagnosticDescriptor!>

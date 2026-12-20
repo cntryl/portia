@@ -17,7 +17,6 @@ Cntryl.Portia.McpToolOptions.Idempotent() -> Cntryl.Portia.McpToolOptions!
 Cntryl.Portia.McpToolOptions.McpToolOptions() -> void
 Cntryl.Portia.McpToolOptions.Named(string! name) -> Cntryl.Portia.McpToolOptions!
 Cntryl.Portia.McpToolOptions.OpenWorld() -> Cntryl.Portia.McpToolOptions!
-Cntryl.Portia.McpToolOptions.ReadOnly() -> Cntryl.Portia.McpToolOptions!
 Cntryl.Portia.McpToolOptions.Titled(string! title) -> Cntryl.Portia.McpToolOptions!
 Cntryl.Portia.McpToolRegistration
 Cntryl.Portia.McpToolRegistration.Description.get -> string!
@@ -33,7 +32,6 @@ Cntryl.Portia.McpToolRegistration<TRequest, TOut>
 Cntryl.Portia.McpToolRegistration<TRequest, TOut>.McpToolRegistration(string! name, string! description, Cntryl.Portia.McpToolOptions! options) -> void
 Cntryl.Portia.McpToolRegistration<TRequest>
 Cntryl.Portia.McpToolRegistration<TRequest>.McpToolRegistration(string! name, string! description, Cntryl.Portia.McpToolOptions! options) -> void
-Cntryl.Portia.PortiaMcpApplicationExtensions
 override Cntryl.Portia.McpInvocation.<Clone>$() -> Cntryl.Portia.McpInvocation!
 override Cntryl.Portia.McpInvocation.Equals(object? obj) -> bool
 override Cntryl.Portia.McpInvocation.GetHashCode() -> int
@@ -43,10 +41,6 @@ override Cntryl.Portia.McpInvocation.TransportName.get -> string!
 override sealed Cntryl.Portia.McpInvocation.Equals(Cntryl.Portia.RequestInvocation? other) -> bool
 static Cntryl.Portia.McpInvocation.operator !=(Cntryl.Portia.McpInvocation? left, Cntryl.Portia.McpInvocation? right) -> bool
 static Cntryl.Portia.McpInvocation.operator ==(Cntryl.Portia.McpInvocation? left, Cntryl.Portia.McpInvocation? right) -> bool
-static Cntryl.Portia.PortiaMcpApplicationExtensions.AddGeneratedMcpTool<TRequest, TOut>(this Cntryl.Portia.PortiaBuilder! application, string! name, string! description, System.Action<Cntryl.Portia.McpToolOptions!>? configure) -> Cntryl.Portia.PortiaBuilder!
-static Cntryl.Portia.PortiaMcpApplicationExtensions.AddGeneratedMcpTool<TRequest>(this Cntryl.Portia.PortiaBuilder! application, string! name, string! description, System.Action<Cntryl.Portia.McpToolOptions!>? configure) -> Cntryl.Portia.PortiaBuilder!
-static Cntryl.Portia.PortiaMcpApplicationExtensions.AddMcpStdio(this Cntryl.Portia.PortiaBuilder! application, System.Action<Cntryl.Portia.McpStdioOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
-static Cntryl.Portia.PortiaMcpApplicationExtensions.AddMcpTool<TRequest>(this Cntryl.Portia.PortiaBuilder! application, System.Action<Cntryl.Portia.McpToolOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.IMcpVisibilityPolicy
 Cntryl.Portia.IMcpVisibilityPolicy.IsVisibleAsync(System.Security.Claims.ClaimsPrincipal! actor, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
 Cntryl.Portia.McpEntryOptions
@@ -119,9 +113,6 @@ static Cntryl.Portia.McpPromptMessage.operator !=(Cntryl.Portia.McpPromptMessage
 static Cntryl.Portia.McpPromptMessage.operator ==(Cntryl.Portia.McpPromptMessage? left, Cntryl.Portia.McpPromptMessage? right) -> bool
 static Cntryl.Portia.McpResourceInvocation.operator !=(Cntryl.Portia.McpResourceInvocation? left, Cntryl.Portia.McpResourceInvocation? right) -> bool
 static Cntryl.Portia.McpResourceInvocation.operator ==(Cntryl.Portia.McpResourceInvocation? left, Cntryl.Portia.McpResourceInvocation? right) -> bool
-static Cntryl.Portia.PortiaMcpApplicationExtensions.AddMcpPrompt<TRequest, TOut>(this Cntryl.Portia.PortiaBuilder! application, string! name, System.Func<System.Collections.Generic.IReadOnlyDictionary<string!, string!>!, TRequest>! bind, System.Func<TOut, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.McpPromptMessage!>!>! render, System.Action<Cntryl.Portia.McpPromptOptions!>! configure) -> Cntryl.Portia.PortiaBuilder!
-static Cntryl.Portia.PortiaMcpApplicationExtensions.AddMcpResource<TRequest, TOut>(this Cntryl.Portia.PortiaBuilder! application, string! uriTemplate, System.Func<System.Collections.Generic.IReadOnlyDictionary<string!, string!>!, TRequest>! bind, System.Action<Cntryl.Portia.McpResourceOptions<TOut>!>! configure) -> Cntryl.Portia.PortiaBuilder!
-static Cntryl.Portia.PortiaMcpApplicationExtensions.ConfigureMcpLimits(this Cntryl.Portia.PortiaBuilder! application, System.Action<Cntryl.Portia.McpLimits!>! configure) -> Cntryl.Portia.PortiaBuilder!
 Cntryl.Portia.McpEntryOptions.DescribedAs(string! description) -> Cntryl.Portia.McpEntryOptions!
 Cntryl.Portia.McpEntryOptions.Titled(string! title) -> Cntryl.Portia.McpEntryOptions!
 Cntryl.Portia.McpPromptOptions.Optional(string! name, string! description) -> void
@@ -159,3 +150,11 @@ Cntryl.Portia.McpVisibilityKind.Authenticated = 2 -> Cntryl.Portia.McpVisibility
 Cntryl.Portia.McpVisibilityKind.Default = 0 -> Cntryl.Portia.McpVisibilityKind
 Cntryl.Portia.McpVisibilityKind.Policy = 3 -> Cntryl.Portia.McpVisibilityKind
 Cntryl.Portia.McpVisibilityKind.Public = 1 -> Cntryl.Portia.McpVisibilityKind
+Cntryl.Portia.McpPortiaBuilderExtensions
+static Cntryl.Portia.McpPortiaBuilderExtensions.AddGeneratedMcpTool<TRequest, TOut>(this Cntryl.Portia.PortiaBuilder! application, string! name, string! description, System.Action<Cntryl.Portia.McpToolOptions!>? configure) -> Cntryl.Portia.PortiaBuilder!
+static Cntryl.Portia.McpPortiaBuilderExtensions.AddGeneratedMcpTool<TRequest>(this Cntryl.Portia.PortiaBuilder! application, string! name, string! description, System.Action<Cntryl.Portia.McpToolOptions!>? configure) -> Cntryl.Portia.PortiaBuilder!
+static Cntryl.Portia.McpPortiaBuilderExtensions.AddMcpPrompt<TRequest, TOut>(this Cntryl.Portia.PortiaBuilder! application, string! name, System.Func<System.Collections.Generic.IReadOnlyDictionary<string!, string!>!, TRequest>! bind, System.Func<TOut, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.McpPromptMessage!>!>! render, System.Action<Cntryl.Portia.McpPromptOptions!>! configure) -> Cntryl.Portia.PortiaBuilder!
+static Cntryl.Portia.McpPortiaBuilderExtensions.AddMcpResource<TRequest, TOut>(this Cntryl.Portia.PortiaBuilder! application, string! uriTemplate, System.Func<System.Collections.Generic.IReadOnlyDictionary<string!, string!>!, TRequest>! bind, System.Action<Cntryl.Portia.McpResourceOptions<TOut>!>! configure) -> Cntryl.Portia.PortiaBuilder!
+static Cntryl.Portia.McpPortiaBuilderExtensions.AddMcpStdio(this Cntryl.Portia.PortiaBuilder! application, System.Action<Cntryl.Portia.McpStdioOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
+static Cntryl.Portia.McpPortiaBuilderExtensions.AddMcpTool<TRequest>(this Cntryl.Portia.PortiaBuilder! application, System.Action<Cntryl.Portia.McpToolOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
+static Cntryl.Portia.McpPortiaBuilderExtensions.ConfigureMcpLimits(this Cntryl.Portia.PortiaBuilder! application, System.Action<Cntryl.Portia.McpLimits!>! configure) -> Cntryl.Portia.PortiaBuilder!

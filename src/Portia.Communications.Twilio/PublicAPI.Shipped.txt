@@ -18,6 +18,6 @@ Cntryl.Portia.Communications.Twilio.TwilioTenant.AuthToken.init -> void
 Cntryl.Portia.Communications.Twilio.TwilioTenant.Sender.get -> string!
 Cntryl.Portia.Communications.Twilio.TwilioTenant.TwilioTenant(string! accountSid, string! apiKeySid, string! apiKeySecret, string! sender) -> void
 override Cntryl.Portia.Communications.Twilio.TwilioTenant.ToString() -> string!
-static Cntryl.Portia.Communications.Twilio.TwilioSmsServiceCollectionExtensions.AddTwilioSms(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Cntryl.Portia.Communications.Twilio.TwilioSmsBuilder!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Cntryl.Portia.Communications.Twilio.TwilioStatusCallbackEndpointRouteBuilderExtensions.MapTwilioStatusCallbacks(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! pattern) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!
 Cntryl.Portia.Communications.Twilio.TwilioSmsBuilder.UseStatusCallbacks(System.Uri! publicAddress, System.Collections.Generic.IReadOnlyCollection<string!>? insecureHttpHosts = null) -> Cntryl.Portia.Communications.Twilio.TwilioSmsBuilder!
+static Cntryl.Portia.Communications.Twilio.TwilioSmsServiceCollectionExtensions.AddTwilioSms(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Cntryl.Portia.Communications.Twilio.TwilioSmsBuilder!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
