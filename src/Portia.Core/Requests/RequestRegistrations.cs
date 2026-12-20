@@ -66,9 +66,8 @@ THandler, TOut>(
 /// <typeparam name="TAuthorizer">The authorizer.</typeparam>
 public sealed class RequestAuthorizerRegistration<TRequest,
     [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
-TAuthorizer>(
-    AuthorizationStage stage = AuthorizationStage.ResourceAccess)
-    : RequestAuthorizerRegistration(typeof(TRequest), typeof(TAuthorizer), stage)
+TAuthorizer>()
+    : RequestAuthorizerRegistration(typeof(TRequest), typeof(TAuthorizer))
     where TRequest : IRequestBase
     where TAuthorizer : class, IRequestAuthorizer<TRequest>
 {

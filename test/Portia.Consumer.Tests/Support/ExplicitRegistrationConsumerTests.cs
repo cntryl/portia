@@ -25,16 +25,16 @@ public sealed class ExplicitRegistrationConsumerTests
                     var services = new ServiceCollection();
                     var portia = services.AddPortia();
                     Func<PortiaBuilder> addHandler = portia.AddRequestHandler<FeatureTwoHandler>;
-                    Func<AuthorizationStage, PortiaBuilder> addAuthorizer =
+                    Func<PortiaBuilder> addAuthorizer =
                         portia.AddRequestAuthorizer<FeatureOneAuthorizer>;
                     AddHandler<FeatureOneHandler>(portia);
                     addHandler();
-                    addAuthorizer(AuthorizationStage.Principal);
+                    addAuthorizer();
                     if (services.Any(s => s.ServiceType == typeof(RequestGuardRegistration))) return false;
                     Func<PortiaBuilder> addGuard = portia.AddRequestGuard<FeatureOneAuthorizer>;
                     addGuard();
-                    if (services.Select(s => s.ImplementationInstance).OfType<RequestAuthorizerRegistration>().Single().Stage
-                        != AuthorizationStage.Principal) return false;
+                    if (services.Select(s => s.ImplementationInstance).OfType<RequestAuthorizerRegistration>().Single().AuthorizerType
+                        != typeof(FeatureOneAuthorizer)) return false;
                     if (services.Select(s => s.ImplementationInstance).OfType<RequestGuardRegistration>().Single().GuardType
                         != typeof(FeatureOneAuthorizer)) return false;
                     return services.Select(s => s.ImplementationInstance).OfType<RequestTransportRegistration>()

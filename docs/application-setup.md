@@ -76,7 +76,7 @@ library can reference `Cntryl.Portia.Abstractions` and the analyzers without a h
 // Features/Accounts/AccountsPortiaExtensions.cs in Core
 public static PortiaBuilder AddAccountsFeature(this PortiaBuilder builder, ProjectorIdentity balance) =>
     builder.AddRequestHandler<DepositFundsHandler>()
-        .AddRequestAuthorizer<TenantRequestAuthorizer>(AuthorizationStage.Principal)
+        .AddRequestAuthorizer<TenantRequestAuthorizer>()
         .AddRequestAuthorizer<AccountRequestAuthorizer>()
         .AddProjector<AccountProjector, IAccountProjectionRepository>(balance)
         .AddReactor<DepositReceiptReactor>("deposit-receipts", balance.Checkpoint.Pattern);
@@ -97,10 +97,10 @@ and the reader. It binds the write port and read port independently, so either c
 different adapter.
 
 Request role registrations work in feature extensions, generic helpers, and method groups.
-Each call adds the selected role, even when one class implements several roles. Resource access
-is the default authorization stage. Use `AuthorizationStage.Principal` for checks such as tenant
-membership that must run before permission and resource access checks. Applicable policies and
-guards must all succeed before the handler runs. Register behaviors with
+Each call adds the selected role, even when one class implements several roles. Portia checks the
+configured actor policy and declared permission first. Register application authorizers in the
+order they must run, such as actor tenant membership followed by an account grant. Applicable
+checks and guards must succeed before the handler runs. Register behaviors with
 `AddRequestPipelineBehavior<TBehavior>(order)`; lower orders wrap higher orders.
 
 Use `AddRequestFeature` when a feature selects several components together. Declare its handlers,

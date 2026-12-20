@@ -2,12 +2,12 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Cntryl.Portia;
 
-// A declared [RequiresPermission] is an authorizer like any other: it occupies the Permission stage
-// of the one ordered list dispatch runs, instead of being a separate step between two lists.
+// The declared permission is the first check in the authorization plan after actor validation.
 sealed class PermissionAuthorizerRegistration(Type requestType, Func<IRequestBase, string> permission)
-    : RequestAuthorizerRegistration(requestType, typeof(IPermissionEvaluator), AuthorizationStage.Permission)
+    : RequestAuthorizerRegistration(requestType, typeof(IPermissionEvaluator))
 {
     internal override string ComponentName => "permission";
+    internal override string StageName => "permission";
 
     internal override async ValueTask<Result> AuthorizeAsync(
         IServiceProvider services,

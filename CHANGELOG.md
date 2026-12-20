@@ -55,6 +55,11 @@ alerts are as breaking to change as an API.
   when its pattern matches no registered producer for the events it handles.
   [Projector composition](docs/projectors-and-reactors.md)
 
+- Register application authorizers in the order they must run. Configured actor policy and the
+  declared permission still have fixed positions before application checks. The
+  `portia.stage` tag on the authorization duration metric is now `application` for application authorizers.
+  [Request pipeline](docs/request-pipeline.md)
+
 - Use the same `ITenantDirectory` for tenant request admission and workload participation.
   Tenant requests require a complete participation result after actor authorization, including
   trusted system execution and queued requests.

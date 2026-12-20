@@ -60,8 +60,7 @@ request authorizer abstraction for application checks. Authorizers run in the re
 order within the application policy. Account membership, account grants, and step-up can be
 composed there. If a step-up check depends on another authorizer, register the checks together
 under the same feature policy. The outer boundary remains fail-closed even when assemblies
-compose it independently. Keep the existing stage contract until all affected ingress paths
-have an equivalent explicit ordering proof.
+compose it independently. Portia checks the configured actor policy and declared permission before application authorizers.
 
 Applications can use the declared-permission shortcut to call the same policy with permission
 and scope. Move reusable permission, resource and step-up checks behind that abstraction.

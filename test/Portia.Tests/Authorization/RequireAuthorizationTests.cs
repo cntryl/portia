@@ -139,7 +139,7 @@ public sealed class RequireAuthorizationTests
     {
         // Arrange
         var (bus, calls) = Bus(Required,
-            new RequestAuthorizerRegistration<IRequestBase, EveryRequestAuthorizer>(AuthorizationStage.Principal));
+            new RequestAuthorizerRegistration<IRequestBase, EveryRequestAuthorizer>());
 
         // Act
         var result = await bus.DispatchAsync(new UnprotectedCommand(), bus.CreateContext(RequestActor.System), TestContext.Current.CancellationToken);
@@ -202,10 +202,8 @@ public sealed class RequireAuthorizationTests
     }
 
     /// <summary>A resource or principal authorizer cannot stand in for a required actor policy.</summary>
-    [Theory]
-    [InlineData(AuthorizationStage.Principal)]
-    [InlineData(AuthorizationStage.ResourceAccess)]
-    public async Task ShouldRequireComposedActorPolicyGivenApplicationAuthorizer(AuthorizationStage stage)
+    [Fact]
+    public async Task ShouldRequireComposedActorPolicyGivenApplicationAuthorizer()
     {
         // Arrange
         var calls = new List<string>();
@@ -213,7 +211,7 @@ public sealed class RequireAuthorizationTests
         await using var provider = services.BuildServiceProvider();
         var registry = new RequestRegistry(
             [new RequestRegistration<AuthenticatedActorCommand, AuthenticatedActorHandler>()],
-            [new RequestAuthorizerRegistration<AuthenticatedActorCommand, ConcreteActorPolicy>(stage)],
+            [new RequestAuthorizerRegistration<AuthenticatedActorCommand, ConcreteActorPolicy>()],
             [], [], [], new RequestAuthorizationRequirement([]), requestActorAuthorizationRequired: true);
         var bus = new RequestBus(provider, registry);
 
@@ -362,8 +360,7 @@ public sealed class RequireAuthorizationTests
         _ = services.AddSingleton<RequestHandlerRegistration>(
             new RequestRegistration<PublicActorCommand, PublicActorHandler, string>());
         _ = services.AddSingleton<RequestAuthorizerRegistration>(
-            new RequestAuthorizerRegistration<PublicActorCommand, DenyPublicActorPolicy>(
-                AuthorizationStage.ResourceAccess));
+            new RequestAuthorizerRegistration<PublicActorCommand, DenyPublicActorPolicy>());
         _ = services.AddSingleton<PublicActorHandler>();
         _ = services.AddSingleton<DenyPublicActorPolicy>();
         _ = services.AddPortia().RequireRequestActors()

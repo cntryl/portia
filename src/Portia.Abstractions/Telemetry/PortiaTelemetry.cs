@@ -649,16 +649,6 @@ public static partial class PortiaTelemetry
         }
     }
 
-    /// <summary>Maps an authorization stage to its stable lowercase metric vocabulary.</summary>
-    internal static string StageName(AuthorizationStage stage) => stage switch
-    {
-        AuthorizationStage.Principal => "principal",
-        AuthorizationStage.Permission => "permission",
-        AuthorizationStage.ResourceAccess => "resourceaccess",
-        AuthorizationStage.StepUp => "stepup",
-        _ => stage.ToString().ToLowerInvariant()
-    };
-
     /// <summary>Maps a fault stage to its stable lowercase log vocabulary.</summary>
     static string StageName(RunnerFaultStage stage) => stage switch
     {

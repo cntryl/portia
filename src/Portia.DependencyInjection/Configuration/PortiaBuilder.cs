@@ -210,38 +210,21 @@ public sealed partial class PortiaBuilder
 
     /// <summary>
     ///     Adds an authorizer descriptor built by Portia.Generators at compile time. Application code
-    ///     calls <see cref="AddRequestAuthorizer{TAuthorizer}(AuthorizationStage)" /> instead.
+    ///     calls <see cref="AddRequestAuthorizer{TAuthorizer}()" /> instead.
     /// </summary>
     /// <param name="registration">The generated descriptor.</param>
     /// <returns>This builder, for chaining.</returns>
-    /// <exception cref="InvalidOperationException">The same authorizer is already registered at another stage.</exception>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public PortiaBuilder AddGeneratedAuthorizer(RequestAuthorizerRegistration registration)
     {
         ArgumentNullException.ThrowIfNull(registration);
 
-        ValidateAuthorizer(registration, _catalog.Authorizers);
-        var key = (registration.ScopeType, registration.AuthorizerType);
-
-        if (_catalog.Authorizers.ContainsKey(key))
+        if (!_catalog.Authorizers.Add((registration.ScopeType, registration.AuthorizerType)))
             return this;
 
-        _catalog.Authorizers[key] = registration.Stage;
         _ = Services.AddSingleton(registration);
         registration.Register(Services);
         return this;
-    }
-
-    static void ValidateAuthorizer(RequestAuthorizerRegistration registration, Dictionary<(Type, Type), AuthorizationStage> authorizers)
-    {
-        if (!Enum.IsDefined(registration.Stage))
-            throw new ArgumentOutOfRangeException(nameof(registration), registration.Stage, "Choose a defined authorization stage.");
-
-        if (authorizers.TryGetValue((registration.ScopeType, registration.AuthorizerType), out var stage) &&
-            stage != registration.Stage)
-        {
-            throw new InvalidOperationException($"Authorizer '{registration.AuthorizerType}' has conflicting stages.");
-        }
     }
 
     /// <summary>

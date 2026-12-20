@@ -12,7 +12,7 @@ public static class FeatureOnePortiaExtensions
         builder.AddRequestFeature(static feature => feature
             .AddRequestHandler<FeatureOneHandler>()
             .AddRequestHandler<FeatureOneExtraHandler>()
-            .AddRequestAuthorizer<FeatureOneAuthorizer>(AuthorizationStage.Principal)
+            .AddRequestAuthorizer<FeatureOneAuthorizer>()
             .AddRequestGuard<FeatureOneGuard>()
             .AddRequestPipelineBehavior<FeatureOneBehavior>(-20));
 }
