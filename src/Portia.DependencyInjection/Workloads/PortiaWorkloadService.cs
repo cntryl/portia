@@ -27,7 +27,8 @@ sealed partial class PortiaWorkloadService(
     IOperationalFailureRedactor? failureRedactor = null,
     IWorkerHostPressureSampler? hostPressureSampler = null,
     WorkerAdmission? workerAdmission = null,
-    IEnumerable<ITransientExceptionClassifier>? transientExceptionClassifiers = null) : BackgroundService, IHostedLifecycleService
+    IEnumerable<ITransientExceptionClassifier>? transientExceptionClassifiers = null,
+    PortiaWorkerDrain? drain = null) : BackgroundService, IHostedLifecycleService
 {
     [LoggerMessage(EventId = 2001, Level = LogLevel.Error,
         Message = "Workload {Component} failed during {Stage} on attempt {Attempt}; decision {Decision}, retry delay {Delay}, failure kind {FailureKind}, exception type {ExceptionType}, provider code {ProviderCode}")]
@@ -41,6 +42,10 @@ sealed partial class PortiaWorkloadService(
     [LoggerMessage(Level = LogLevel.Warning,
         Message = "Worker host pressure sampling failed; admission remains at its current target")]
     static partial void LogPressureSamplingFailure(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "Workload {Component} is waiting for a reader for event {EventName} schema version {Version}")]
+    static partial void LogNewerSchemaWait(ILogger logger, string component, string eventName, int version);
 
     static readonly Action<ILogger, string, string, string, string, DateTimeOffset, Exception?> LogJournalWait =
         LoggerMessage.Define<string, string, string, string, DateTimeOffset>(LogLevel.Warning, new EventId(2002),
@@ -212,6 +217,35 @@ sealed partial class PortiaWorkloadService(
     public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (drain is null)
+        {
+            await RunWorkerAsync(stoppingToken).ConfigureAwait(false);
+            return;
+        }
+
+        using var workerLifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, drain.Token);
+        Exception? failure = null;
+
+        try
+        {
+            await RunWorkerAsync(workerLifetime.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (workerLifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            failure = exception;
+            throw;
+        }
+        finally
+        {
+            drain.Complete(failure);
+        }
+    }
+
+    async Task RunWorkerAsync(CancellationToken stoppingToken)
     {
         if (startup is not null && !await startup.WaitForAdmissionAsync(stoppingToken).ConfigureAwait(false))
             return;
@@ -562,6 +596,30 @@ sealed partial class PortiaWorkloadService(
 
                 if (passFailure is OperationCanceledException && ct.IsCancellationRequested)
                     break;
+
+                if (passFailure is ProcessorFailureException
+                    {
+                        Stage: ProcessorFailureStage.Reading,
+                        InnerException: NewerEventSchemaVersionException schema,
+                        CleanupException: null
+                    } && !FatalFailure.Contains(passFailure))
+                {
+                    observation?.Set("waiting_for_event_schema", nameof(ProcessorFailureStage.Reading), schema.Message,
+                        "deploy_compatible_reader_and_drain", failures: consecutiveFailures);
+
+                    if (_logger is not null)
+                        LogNewerSchemaWait(_logger, registration.Name, schema.EventName, schema.Version);
+
+                    try
+                    {
+                        await Task.Delay(Timeout.InfiniteTimeSpan, _clock, ct).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                    }
+
+                    break;
+                }
 
                 if (passFailure is OperationalJournalConfigurationException configuration)
                     throw configuration;

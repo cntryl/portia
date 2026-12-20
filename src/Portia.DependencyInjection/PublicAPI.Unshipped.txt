@@ -1,4 +1,7 @@
 #nullable enable
+Cntryl.Portia.PortiaWorkerDrain
+Cntryl.Portia.PortiaWorkerDrain.Dispose() -> void
+Cntryl.Portia.PortiaWorkerDrain.DrainAsync(System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 *REMOVED*Cntryl.Portia.PortiaEventServiceCollectionExtensions
 *REMOVED*Cntryl.Portia.PortiaHostingServiceCollectionExtensions
 *REMOVED*static Cntryl.Portia.PortiaEventServiceCollectionExtensions.AddPortiaEvent<TEvent>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, int version, string! name) -> void
