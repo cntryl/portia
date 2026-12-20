@@ -83,31 +83,78 @@ public sealed class WorkloadPassTransitionTests
         Assert.Equal(0, admission.ObserveWorker().Queued);
     }
 
-    /// <summary>Simultaneous retries keep per-workload budgets without retaining admission slots or waiters.</summary>
+    /// <summary>Concurrent failures keep independent retry budgets without retaining wakeup priority or permits.</summary>
     [Fact]
-    public async Task ShouldRetainIndependentBudgetsGivenEveryWorkloadFails()
+    public async Task ShouldReleaseAdmissionForIndependentRetriesGivenConcurrentFailures()
     {
         // Arrange
         const int count = 512;
+        const int concurrentPasses = 4;
         var ct = TestContext.Current.CancellationToken;
         var clock = new ManualTestClock();
-        var admission = new WorkerAdmission(1, clock);
+        var admission = new WorkerAdmission(concurrentPasses, clock);
         await using var provider = WorkloadLifecycleTestHost.Create();
-        var failure = new IOException("reader unavailable");
-        var workloads = Enumerable.Range(0, count).Select(index => CreateTransition(provider, admission, clock,
-            $"failure-{index}", _ => ValueTask.FromException<ProjectionPassResult>(failure))).ToArray();
+        var activePasses = new List<ProcessorWorkerAdmissionStatus>();
+        var pendingRetries = new List<(WorkloadPassTransition Workload, WorkloadPassTransition.Decision Decision)>(count);
 
         // Act
-        var decisions = await Task.WhenAll(workloads.Select(workload => workload.StepAsync(false, ct).AsTask()));
-        var demand = admission.ObserveWorker();
-        var retries = await Task.WhenAll(workloads.Select(workload =>
-            Record.ExceptionAsync(async () => await workload.StepAsync(false, ct)).AsTask()));
+        for (var start = 0; start < count; start += concurrentPasses)
+        {
+            var cohortEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseFailures = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var attemptsEntered = 0;
+            var workloads = Enumerable.Range(start, concurrentPasses).Select(index => CreateTransition(provider,
+                admission, clock, $"failure-{index}", FailTogetherAsync)).ToArray();
+            var firstAttempts = workloads.Select(workload => workload.StepAsync(true, ct).AsTask()).ToArray();
+
+            WorkloadPassTransition.Decision[] decisions;
+
+            try
+            {
+                await cohortEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+                activePasses.Add(admission.ObserveWorker());
+            }
+            finally
+            {
+                releaseFailures.TrySetResult();
+                decisions = await Task.WhenAll(firstAttempts).WaitAsync(TimeSpan.FromSeconds(10), ct);
+            }
+
+            pendingRetries.AddRange(workloads.Zip(decisions));
+
+            async ValueTask<ProjectionPassResult> FailTogetherAsync(CancellationToken token)
+            {
+                if (Interlocked.Increment(ref attemptsEntered) == concurrentPasses)
+                    cohortEntered.TrySetResult();
+
+                await releaseFailures.Task.WaitAsync(token);
+                throw new IOException("reader unavailable");
+            }
+        }
+
+        var waitingForRetry = admission.ObserveWorker();
+        var retries = await Task.WhenAll(pendingRetries.Select(entry =>
+            Record.ExceptionAsync(async () => await entry.Workload.StepAsync(entry.Decision.Woken, ct)).AsTask()));
+        var afterRetry = admission.ObserveWorker();
 
         // Assert
-        Assert.Equal(count, decisions.Count(decision => decision.Next == WorkloadPassTransition.Action.Delay));
-        Assert.Equal(0, demand.Queued);
-        Assert.Equal(0, demand.InFlight);
+        Assert.Equal(count / concurrentPasses, activePasses.Count);
+        Assert.All(activePasses, active =>
+        {
+            Assert.Equal(concurrentPasses, active.InFlight);
+            Assert.Equal(0, active.Queued);
+        });
+        Assert.Equal(count, pendingRetries.Count);
+        Assert.All(pendingRetries, entry =>
+        {
+            Assert.Equal(WorkloadPassTransition.Action.Delay, entry.Decision.Next);
+            Assert.False(entry.Decision.Woken);
+        });
+        Assert.Equal(0, waitingForRetry.Queued);
+        Assert.Equal(0, waitingForRetry.InFlight);
         Assert.All(retries, retry => Assert.Equal(2, Assert.IsType<WorkloadFailureException>(retry).Attempts));
+        Assert.Equal(0, afterRetry.Queued);
+        Assert.Equal(0, afterRetry.InFlight);
     }
 
     static WorkloadPassTransition CreateTransition(
