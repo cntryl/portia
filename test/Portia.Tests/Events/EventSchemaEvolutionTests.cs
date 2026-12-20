@@ -1,3 +1,7 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
 namespace Cntryl.Portia;
 
 /// <summary>
@@ -99,6 +103,98 @@ public sealed class EventSchemaEvolutionTests
         // Assert
         var exception = Assert.Throws<InvalidOperationException>(() => reader.Deserialize(stored));
         Assert.Contains("WidgetNamed", exception.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A reader distinguishes a newer version of a known event from an unrecognized event name.</summary>
+    [Fact]
+    public void ShouldIdentifyNewerSchemaGivenKnownEventName()
+    {
+        // Arrange
+        var writer = TestJson.DomainSerializer(new DomainEventTypeCatalog().Register<OrderPlacedV2>(2, "OrderPlaced"));
+        var stored = writer.Serialize(Committed(new OrderPlacedV2(100, "USD")));
+        var reader = TestJson.DomainSerializer(new DomainEventTypeCatalog().Register<OrderPlacedV1>(1, "OrderPlaced"));
+
+        // Act
+        var exception = Record.Exception(() => reader.Deserialize(stored));
+
+        // Assert
+        var failure = Assert.IsType<NewerEventSchemaVersionException>(exception);
+        Assert.Equal("OrderPlaced", failure.EventName);
+        Assert.Equal(2, failure.Version);
+        Assert.Equal(1, failure.LatestReadableVersion);
+    }
+
+    /// <summary>A newer version does not hide metadata corruption shared by every schema.</summary>
+    [Fact]
+    public void ShouldRejectInvalidMetadataGivenNewerSchema()
+    {
+        // Arrange
+        var writer = TestJson.DomainSerializer(new DomainEventTypeCatalog().Register<OrderPlacedV2>(2, "OrderPlaced"));
+        var stored = writer.Serialize(DomainEventSeed.Attach(new OrderPlacedV2(100, "USD"), Uuid.CreateVersion4(), 0));
+        var reader = TestJson.DomainSerializer(new DomainEventTypeCatalog().Register<OrderPlacedV1>(1, "OrderPlaced"));
+
+        // Act
+        var failure = Record.Exception(() => reader.Deserialize(stored));
+
+        // Assert
+        Assert.Contains("advance the aggregate version", Assert.IsType<InvalidOperationException>(failure).Message,
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>A newer version still requires an event metadata envelope.</summary>
+    [Fact]
+    public void ShouldRejectMissingMetadataGivenNewerSchema()
+    {
+        // Arrange
+        var writer = TestJson.DomainSerializer(new DomainEventTypeCatalog().Register<OrderPlacedV2>(2, "OrderPlaced"));
+        var complete = writer.Serialize(Committed(new OrderPlacedV2(100, "USD")));
+        var envelope = JsonNode.Parse(complete.Span)!.AsObject();
+        _ = envelope.Remove("metadata");
+        var stored = Encoding.UTF8.GetBytes(envelope.ToJsonString());
+        var reader = TestJson.DomainSerializer(new DomainEventTypeCatalog().Register<OrderPlacedV1>(1, "OrderPlaced"));
+
+        // Act
+        var failure = Record.Exception(() => reader.Deserialize(stored));
+
+        // Assert
+        _ = Assert.IsType<KeyNotFoundException>(failure);
+    }
+
+    /// <summary>The envelope requires an object payload even when the reader lacks the payload contract.</summary>
+    [Fact]
+    public void ShouldRejectNonObjectPayloadGivenNewerSchema()
+    {
+        // Arrange
+        var writer = TestJson.DomainSerializer(new DomainEventTypeCatalog().Register<OrderPlacedV2>(2, "OrderPlaced"));
+        var complete = writer.Serialize(Committed(new OrderPlacedV2(100, "USD")));
+        var envelope = JsonNode.Parse(complete.Span)!.AsObject();
+        envelope["payload"] = new JsonArray();
+        var stored = Encoding.UTF8.GetBytes(envelope.ToJsonString());
+        var reader = TestJson.DomainSerializer(new DomainEventTypeCatalog().Register<OrderPlacedV1>(1, "OrderPlaced"));
+
+        // Act
+        var failure = Record.Exception(() => reader.Deserialize(stored));
+
+        // Assert
+        _ = Assert.IsType<JsonException>(failure);
+    }
+
+    /// <summary>A gap below the known maximum cannot be repaired by deploying the reader that already knows a later schema.</summary>
+    [Fact]
+    public void ShouldIdentifyHistoricalGapGivenKnownLaterVersion()
+    {
+        // Arrange
+        var writer = TestJson.DomainSerializer(new DomainEventTypeCatalog().Register<OrderPlacedV2>(2, "OrderPlaced"));
+        var stored = writer.Serialize(Committed(new OrderPlacedV2(100, "USD")));
+        var reader = TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<OrderPlacedV1>(1, "OrderPlaced").Register<OrderPlacedV2>(3, "OrderPlaced"));
+
+        // Act
+        var failure = Record.Exception(() => reader.Deserialize(stored));
+
+        // Assert
+        Assert.Contains("schema version 2 forward", Assert.IsType<InvalidOperationException>(failure).Message,
+            StringComparison.Ordinal);
     }
 
     /// <summary>
