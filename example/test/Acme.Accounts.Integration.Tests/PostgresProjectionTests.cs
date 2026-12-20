@@ -17,6 +17,8 @@ public sealed class PostgresProjectionTests
 {
     static readonly TenantId Tenant = new("north");
     static readonly CheckpointIdentity Identity = new(AccountsPortiaExtensions.BalanceProjection.Name, EventStreamPattern.ForPattern(Tenant.Value, AccountsPortiaExtensions.StreamArea));
+    static readonly ProjectorIdentity Versioned = AccountsPortiaExtensions.BalanceProjection.BindTenant(Tenant)
+        .ForVersion(AccountsPortiaExtensions.BalanceVersion);
 
     /// <summary>An initial bounded replay can publish an empty projection.</summary>
     [Fact]
@@ -211,8 +213,8 @@ public sealed class PostgresProjectionTests
         Assert.Equal(new AccountReadModel(id, 625), account.Value);
         var events = app.Services.GetRequiredService<IDomainEventReader>();
         var repository = app.Services.GetRequiredService<PostgresAccountRepository>();
-        var snapshot = (await repository.ReadAsync(Identity, id, ct)).Value;
-        Assert.Equal(await events.GetTailCursorAsync(Identity.Pattern, ct), snapshot.Checkpoint.Cursor);
+        var snapshot = (await repository.ReadAsync(Versioned.Checkpoint, id, ct)).Value;
+        Assert.Equal(await events.GetTailCursorAsync(Versioned.Checkpoint.Pattern, ct), snapshot.Checkpoint.Cursor);
         var settlement = await events.ReadRecordAsync(BalancePeriod.StreamFor(Tenant, id, 0), 2, ct);
         var posting = await events.ReadRecordAsync(Transaction.StreamFor(Tenant, deposit.RequestId), 1, ct);
         Assert.Equal(DomainEventPosition.FromRecord(settlement!), snapshot.Model?.History.Latest);
@@ -238,11 +240,14 @@ public sealed class PostgresProjectionTests
         var opened = await app.SendAsync(new OpenAccount(Tenant, id), RequestActor.System, ct);
         Assert.True(opened.IsSuccess);
         var events = app.Services.GetRequiredService<IDomainEventReader>();
-        var checkpoint = new ProjectionCheckpoint(await events.GetTailCursorAsync(Identity.Pattern, ct));
+        var identity = Versioned.Checkpoint;
+        var checkpoint = new ProjectionCheckpoint(await events.GetTailCursorAsync(identity.Pattern, ct));
         var wrongSource = SourceFor(id);
         var history = HistoryFor(id);
-        var repository = new PostgresAccountRepository(source);
-        await using (var batch = await repository.BeginAsync(new ProjectionBatchContext(Identity, ProjectionCheckpoint.Start), ct))
+        var repository = new PostgresAccountRepository(source, Versioned);
+        await ((IVersionedProjectionStore)repository).PrepareVersionAsync(identity, identity.Version!.Value,
+            new ProjectionVersionOwner(), events, ct);
+        await using (var batch = await repository.BeginAsync(new ProjectionBatchContext(identity, ProjectionCheckpoint.Start), ct))
         {
             await repository.SaveAsync(batch.Writes!, new AccountReadModel(id, 900), history, ct);
 
@@ -261,7 +266,7 @@ public sealed class PostgresProjectionTests
         var failure = Assert.IsType<ProcessorFailureException>(error);
         Assert.Equal(ProcessorFailureStage.Reading, failure.Stage);
         Assert.Contains("source record is missing or has changed", failure.InnerException?.Message, StringComparison.Ordinal);
-        var snapshot = (await repository.ReadAsync(Identity, id, ct)).Value;
+        var snapshot = (await repository.ReadGenerationAsync(identity, id, ct)).Value;
         Assert.Equal(checkpoint, snapshot.Checkpoint);
         Assert.Equal(new AccountReadModel(id, 900), snapshot.Model?.Balance);
         Assert.Equal(hasEvidence ? wrongSource : null, snapshot.Source);

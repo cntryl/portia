@@ -124,11 +124,13 @@ set `Accounts__CassieReadOnly=true` and grant read access to the provisioned mod
   their snapshots pinned.
   [Fitz KV publication](../docs/projectors-and-reactors.md#publish-a-side-by-side-generation)
 - **PostgreSQL cutover.** Select PostgreSQL with `Accounts__ProjectionProvider=Postgres`
-  and `ConnectionStrings__AccountsProjection`. Replay the same retained Fitz source with a separate
-  worker fleet and `Accounts__ProjectionGeneration=candidate`. Use `--no-launch-profile` and set
-  `Fitz__ApplicationName` explicitly for the separate fleet. Wait for the candidate processor to
-  catch up, compare representative balances, and route reads to the matching configuration.
-  [Inspect processor progress](../docs/projectors-and-reactors.md#operator-inspection-of-a-projector-or-reactor)
+  and `ConnectionStrings__AccountsProjection`. The first worker builds the declared model and publishes
+  its generation. To rebuild the same shape, start a separate worker fleet with a higher numeric
+  `Accounts__ProjectionGeneration` and a distinct `Fitz__ApplicationName`. API and MCP hosts follow
+  the published generation. A reader with an incompatible model returns retryable `503` until its
+  deployed shape matches the published one. Keep the old generation's rows while readers may still
+  hold a snapshot.
+  [Projection versioning](../docs/projection-versioning-design.md#application-owned-relational-providers)
 - **Withdrawals.** POST `{"withdrawal_id":"abcdefab-89ab-4cde-8fab-0123456789ac","amount_cents":125}`
   to `$account_url/withdrawals` with the same headers and JSON content type. The preflight returns
   `503` when freshness is uncertain and `409` when the observed balance is insufficient.

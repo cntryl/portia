@@ -3,7 +3,8 @@ using System.Collections.Generic;
 namespace Acme.Accounts.Integration.Tests;
 
 sealed class UnconfirmedAccountProjection<TStore>(TStore inner, ProjectionResponseLoss drop)
-    : IProjectionSourceStore, IAccountProjectionRepository where TStore : IProjectionSourceStore, IAccountProjectionRepository
+    : IProjectionSourceStore, IAccountProjectionRepository, IVersionedProjectionStore
+    where TStore : IProjectionSourceStore, IAccountProjectionRepository, IVersionedProjectionStore
 {
     public ValueTask<(AccountReadModel? Balance, AccountProjectionHistory? History)> GetForUpdateAsync(ProjectionWriteBatch batch, Uuid accountId, CancellationToken ct) =>
         inner.GetForUpdateAsync(batch, accountId, ct);
@@ -28,6 +29,26 @@ sealed class UnconfirmedAccountProjection<TStore>(TStore inner, ProjectionRespon
 
     public async ValueTask<IProjectionBatch> BeginAsync(ProjectionBatchContext context, CancellationToken ct = default) =>
         new UnconfirmedBatch(await inner.BeginAsync(context, ct), drop);
+
+    ProjectionRebuildStrategy IVersionedProjectionStore.RebuildStrategy => inner.RebuildStrategy;
+
+    long? IVersionedProjectionStore.ModelVersion => inner.ModelVersion;
+
+    void IVersionedProjectionStore.ValidateVersion(long? version) => inner.ValidateVersion(version);
+
+    ValueTask IVersionedProjectionStore.PrepareVersionAsync(
+        CheckpointIdentity identity,
+        long version,
+        ProjectionVersionOwner owner,
+        IDomainEventReader source,
+        CancellationToken ct
+    ) => inner.PrepareVersionAsync(identity, version, owner, source, ct);
+
+    ValueTask IVersionedProjectionStore.ActivateVersionAsync(
+        ProjectionCheckpoint checkpoint,
+        bool sourceDrained,
+        CancellationToken ct
+    ) => inner.ActivateVersionAsync(checkpoint, sourceDrained, ct);
 
     sealed class UnconfirmedBatch(IProjectionBatch inner, ProjectionResponseLoss drop) : IProjectionBatch, IProjectionCommitEvidence
     {
