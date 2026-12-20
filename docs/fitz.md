@@ -90,7 +90,8 @@ Declare `[RequestTransport("notice")]` on the request contract and publish it th
 `INoticeRequestSender.PublishAsync`. Pass `RequestNoticeOptions`
 for route values, an explicit credential, or an existing logical identity. `PublishChildAsync`
 derives metadata from its parent and uses the parent's validated credential when the caller
-omits a credential. Each receiving worker revalidates the credential. A notice published
+omits a credential. Each receiving worker checks the delivery route against the request declaration and revalidates
+the credential. A notice published
 without a connected subscriber is lost.
 
 ## Queue publication options
@@ -153,7 +154,8 @@ See the [broker queue contract](https://github.com/cntryl/fitz/blob/main/docs/cl
 
 Call `AddRpcRoute<TRequest>()` from the Fitz worker composition for each request to serve.
 The host requires a local handler, a generated callable descriptor, and a composed actor policy.
-The route, discriminator, and result shape come from the request contract. Other callable
+The route, discriminator, and result shape come from the request contract. Each worker checks
+the decoded request's exact type and the concrete delivery route before dispatch. Other callable
 handlers stay available to the local bus. Fitz connection setup also registers the outbound sender.
 
 Replace `AddRpcWorkers()` with the explicit route selections. If you host a

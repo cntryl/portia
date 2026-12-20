@@ -57,8 +57,13 @@ public sealed class FitzNoticeRequestConsumer(
                           ?? throw new InvalidOperationException(
                               "A Fitz notice message deserialized to a result-bearing request; only no-result requests can be published over notice.");
 
-            if (!_catalog.Get(request.GetType()).Transports.Contains(RequestTransportId.Notice))
+            var registration = _catalog.Get(request.GetType());
+
+            if (!registration.Transports.Contains(RequestTransportId.Notice) ||
+                !FitzRouting.MatchesNoticeDelivery(registration.Route, message.Route, request))
+            {
                 throw new InvalidRequestTransportException(request, RequestTransportId.Notice);
+            }
 
             return new RequestNotification(request, envelope.ActorToken, envelope.Metadata,
                 new NoticeInvocation(message.Route) { MessagingSystem = "fitz" }, envelope.TraceContext,
