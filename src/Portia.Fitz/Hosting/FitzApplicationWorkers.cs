@@ -56,7 +56,9 @@ sealed class FitzApplicationWorkers(
             }
         }
 
-        if (_workers.OfType<FitzQueueWorkerDefinition>().Any())
+        var queues = _workers.OfType<FitzQueueWorkerDefinition>().ToArray();
+
+        if (queues.Length > 0)
         {
             using var scope = scopes.CreateScope();
             var options = scope.ServiceProvider.GetService<IOptions<QueueRunnerOptions>>()?.Value
@@ -67,6 +69,17 @@ sealed class FitzApplicationWorkers(
             {
                 throw new InvalidOperationException(
                     "Fitz queue workers do not support QueueRunnerOptions.TerminalAttempt because Fitz does not expose durable attempt counts.");
+            }
+
+            var requests = scope.ServiceProvider.GetRequiredService<RequestRegistry>();
+
+            foreach (var (request, route) in queues[0].ExposedContracts)
+            {
+                if (requests.ActorPolicy(request) is null)
+                {
+                    var pattern = FitzRoutedWorkerDefinition.Format(FitzQueueWorkerDefinition.QueueScheme, route, false);
+                    throw new InvalidOperationException($"Fitz queue route '{pattern}' requires a composed actor policy for '{request.FullName}'.");
+                }
             }
         }
 

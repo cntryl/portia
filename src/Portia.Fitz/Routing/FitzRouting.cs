@@ -50,6 +50,24 @@ static class FitzRouting
     ) =>
         ResolveRoute(catalog, "queue", request, routeValues, false);
 
+    internal static bool MatchesQueueDelivery(RequestRouteAttribute declared, string route, IRequest request)
+    {
+        const string prefix = "queue://";
+
+        if (!route.StartsWith(prefix, StringComparison.Ordinal))
+            return false;
+
+        return route[prefix.Length..].Split('/') is [var realm, var area, var resource]
+            && Matches(declared.Realm, realm)
+            && Matches(declared.Area, area)
+            && Matches(declared.Resource, resource)
+            && (request is not ITenantRequest tenant || realm == tenant.Tenant.Value);
+
+        static bool Matches(string pattern, string value) =>
+            value.Length is > 0 and <= MaximumSegmentLength &&
+            value.All(IsSegmentCharacter) && (pattern == RequestRouteAttribute.Wildcard || pattern == value);
+    }
+
     /// <summary>
     ///     Builds a 3-segment Fitz notice route: <c>notice://{realm}/{area}/{resource}</c>. The
     ///     request's declared operation, if any, is not part of a Fitz notice route.

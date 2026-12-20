@@ -36,6 +36,10 @@ alerts are as breaking to change as an API.
   transaction state. The runner owns commit and disposal. The migration preserves checkpoint
   identities and on-disk formats. [Projection batches](docs/projectors-and-reactors.md)
 
+- Select each inbound Fitz queue request with `AddQueueRoute<TRequest>()` and compose
+  its actor policy. A queue listener accepts only the contracts exposed on its route.
+  [Fitz queues](docs/fitz.md)
+
 - Fitz derives the realm from `ITenantRequest.Tenant`. Supplied values must agree with the
   request tenant and fixed route segments. [HTTP handoff](docs/http.md)
 

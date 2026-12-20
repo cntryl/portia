@@ -98,5 +98,24 @@ public sealed class FitzRoutingTests
         Assert.Contains("too long", exception.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>Queue reservations must match the contract's declared route and tenant.</summary>
+    [Theory]
+    [InlineData("queue://tenant-a/routing/probe", true)]
+    [InlineData("queue://tenant-b/routing/probe", false)]
+    [InlineData("queue://tenant-a/other/probe", false)]
+    [InlineData("queue://tenant-a/routing/*", false)]
+    public void ShouldValidateQueueDeliveryGivenConcreteTenantRoute(string route, bool expected)
+    {
+        // Arrange
+        var request = new TenantRoutingProbe(new TenantId("tenant-a"));
+        var declared = new RequestRouteAttribute("*", "routing", "probe", "run");
+
+        // Act
+        var matches = FitzRouting.MatchesQueueDelivery(declared, route, request);
+
+        // Assert
+        Assert.Equal(expected, matches);
+    }
+
     sealed record TenantRoutingProbe(TenantId Tenant) : IRequest, ITenantRequest;
 }
