@@ -862,8 +862,10 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
     }
 
     /// <summary>Reports an unknown commit and recognizes the original deposit ID on retry.</summary>
-    [Fact]
-    public async Task ShouldExposeUnknownOutcomeAndCreditOnceGivenDepositRetryAfterCommit()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldExposeUnknownOutcomeAndCreditOnceGivenDepositRetryAfterCommit(bool workerRecovers)
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -888,9 +890,19 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         using var opened = await OpenFundedAsync(client, account, ct);
         _ = opened.EnsureSuccessStatusCode();
         var deposit = new { amount_cents = 125, deposit_id = depositId.ToString() };
+        var reader = api.Services.GetRequiredService<IDomainEventReader>();
+        var stream = Transaction.StreamFor(new TenantId(Tenant), depositId);
 
         // Act
         using var first = await client.PostAsJsonAsync(Route(account) + "/deposits", deposit, ct);
+
+        if (workerRecovers)
+        {
+            await using var worker = await test.StartHostAsync<AccountsWorker>("worker", Settings, ct);
+            _ = await PortiaTest.WaitForOutcomeAsync("the posting worker to reconcile the committed intent",
+                token => reader.ReadRecordAsync(stream, 1, token), record => record?.Event is TransactionPosted, ct: ct);
+        }
+
         using var replay = await client.PostAsJsonAsync(Route(account) + "/deposits", deposit, ct);
 
         // Assert
@@ -900,8 +912,6 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         Assert.Equal("urn:portia:problem:commit-outcome-unknown", problem.RootElement.GetProperty("type").GetString());
         Assert.DoesNotContain("secret stream address", problem.RootElement.GetRawText(), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.NoContent, replay.StatusCode);
-        var reader = api.Services.GetRequiredService<IDomainEventReader>();
-        var stream = Transaction.StreamFor(new TenantId(Tenant), depositId);
         await EventAssert.StreamAsync(reader, stream,
             [EventAssert.Expect<TransactionRequested>(),
                 EventAssert.Expect<TransactionPosted>(posting => posting.AccountId == account && posting.AmountCents == 125)], ct);

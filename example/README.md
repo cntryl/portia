@@ -159,8 +159,9 @@ Use `GET $account_url/postings/{transaction_id}` with the same account authoriza
 the committed posting state and signed amount. A missing posting returns 404.
 The Accounts worker reconciles pending intents from the durable ledger stream using the same
 transaction ID and terms. A ledger refusal becomes a terminal fact. An incomplete attempt leaves
-the reactor checkpoint available for retry. Exact caller retries can resume pending work even
-when new operations are paused.
+the reactor checkpoint available for retry. The worker saves that checkpoint synchronously to
+Fitz KV at `Accounts:ReconciliationCheckpointRoute` (default `kv://portia/accounts/reconciliation`).
+Exact caller retries can resume pending work even when new operations are paused.
 
 The tenant, account, and statement period identify the ledger owner. It commits one opening
 balance and at most 32 distinct decisions. A full period is immutable. Its closing balance opens
