@@ -744,7 +744,8 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         var oldResponse = """{"is_success":true,"value":7}"""u8.ToArray();
         await using var workerClient = await _broker.CreateClientAsync();
         await using var callerClient = await _broker.CreateClientAsync();
-        using var busHost = TestRequestBus.Create();
+        using var busHost = TestRequestBus.Create(register: application =>
+            _ = application.AddRequestActorPolicy<RpcGetValue>(RequestActorPolicy.Public));
         var server = new FitzRpcRequestServer(workerClient.Rpc, busHost.ScopeFactory);
         var serializer = TestJson.Serializer(typeof(RpcGetValue));
         var sender = new FitzRemoteRequestSender(callerClient.Rpc, serializer, serializer);

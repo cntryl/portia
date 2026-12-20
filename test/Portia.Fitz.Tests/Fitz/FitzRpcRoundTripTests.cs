@@ -304,7 +304,8 @@ public sealed class FitzRpcRoundTripTests
         // Arrange
         var rpc = new InMemoryRpcClient();
         var serializer = TestJson.Serializer(typeof(RpcGetValue));
-        using var busHost = TestRequestBus.Create();
+        using var busHost = TestRequestBus.Create(register: application =>
+            _ = application.AddRequestActorPolicy<RpcGetValue>(RequestActorPolicy.Public));
         var server = new FitzRpcRequestServer(rpc, busHost.ScopeFactory);
 
         // No server.RegisterAsync<RpcGetValue, int>() call anywhere — this alone must cover it.

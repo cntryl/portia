@@ -42,7 +42,7 @@ sealed class FitzApplicationWorkers(
         GC.SuppressFinalize(this);
     }
 
-    public Task StartingAsync(CancellationToken cancellationToken)
+    public async Task StartingAsync(CancellationToken cancellationToken)
     {
         if (_workloads.Length != 0 || bootstraps?.Any() == true)
         {
@@ -85,17 +85,8 @@ sealed class FitzApplicationWorkers(
 
         if (_workers.OfType<FitzRpcWorkerDefinition>().SingleOrDefault() is { } rpc)
         {
-            using var scope = scopes.CreateScope();
-            var requests = scope.ServiceProvider.GetRequiredService<RequestRegistry>();
-
-            foreach (var request in rpc.RequestTypes)
-            {
-                if (requests.ActorPolicy(request) is null)
-                {
-                    var route = FitzRoutedWorkerDefinition.Format("rpc", catalog.Get(request).Route, true);
-                    throw new InvalidOperationException($"Fitz RPC route '{route}' requires a composed actor policy for '{request.FullName}'.");
-                }
-            }
+            await using var scope = scopes.CreateAsyncScope();
+            _ = FitzRpcRequestServer.ValidateExposure(scope.ServiceProvider, rpc.RequestTypes, catalog);
         }
 
         var required = _workers.SelectMany(worker => worker.Requirements).ToHashSet();
@@ -124,10 +115,12 @@ sealed class FitzApplicationWorkers(
 
         var missing = required.Where(type => !available.IsService(type))
             .OrderBy(type => type.FullName, StringComparer.Ordinal).ToArray();
-        return missing.Length == 0
-            ? Task.CompletedTask
-            : throw new InvalidOperationException(
+
+        if (missing.Length > 0)
+        {
+            throw new InvalidOperationException(
                 $"Portia worker setup requires: {string.Join(", ", missing.Select(type => type.FullName))}. Register them in the shared application setup.");
+        }
     }
 
     public override async Task StartAsync(CancellationToken cancellationToken)

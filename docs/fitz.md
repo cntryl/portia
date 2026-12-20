@@ -47,7 +47,11 @@ for notification delivery, reservations, schedule firings, and unknown transport
 
 Declare `[RequestTransport("callable")]`, `RequestRoute`, and the stable `Discriminator`
 on the unary request contract. A receiving host chooses that contract with
-`AddRpcRoute<TRequest>()`. The typed sender checks the generated RPC capability before sending.
+`AddRpcRoute<TRequest>()`. Portia checks the handler, composed actor policy, and serializers
+before opening the configured routes. Direct consumers can pass the exact request types to
+`FitzRpcRequestServer.RegisterRequestsAsync` for the same batch validation. Custom serializers
+own the request and outcome formats they implement. The typed sender checks the generated RPC
+capability before sending.
 
 Use `SendAsync` for requests without a value and `SendForResultAsync` for requests
 that return one. Both operations return a transport outcome. A completed outcome

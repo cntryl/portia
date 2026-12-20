@@ -38,6 +38,8 @@ public sealed class RequestRpcConsumerTests
 
 
         _ = services.AddAccounts();
+        _ = services.AddPortia().AddRequestActorPolicy<FeatureOneRequest>(RequestActorPolicy.Public)
+            .AddRequestActorPolicy<FeatureTwoRequest>(RequestActorPolicy.Public);
         _ = services.AddScoped<IRequestActorValidator, DeliveryScopeTests.ScopeValidator>();
         var serializer = ConsumerJson.CreateSerializer();
         _ = services.AddSingleton<IRequestDeserializer>(serializer);
