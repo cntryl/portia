@@ -19,12 +19,12 @@ public sealed class FitzQueuedRequestLifetimeTests(FitzBrokerFixture broker)
                 new DiscriminatorAttribute("test.shared.universal-action"))
         ]);
         var serializer = TestJson.Serializer(typeof(UniversalAction));
-        IRequestQueuePublisher publisher = new FitzRequestQueuePublisher(connection.Queue, serializer, catalog);
+        var publisher = new FitzRequestQueuePublisher(connection.Queue, serializer, catalog);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var consumer = new FitzRequestQueueConsumer(connection.Queue, serializer, route, catalog,
             visibilityTimeoutSeconds: 5, waitDuration: TimeSpan.FromMilliseconds(100));
         var reader = consumer.ReadAsync(deadline.Token).GetAsyncEnumerator(deadline.Token);
-        await publisher.EnqueueAsync(new UniversalAction(1), RequestRouteValues.None, null, ct: deadline.Token);
+        await publisher.EnqueueAsync(new UniversalAction(1), ct: deadline.Token);
         _ = await reader.MoveNextAsync();
         var delivered = reader.Current;
         await reader.DisposeAsync();

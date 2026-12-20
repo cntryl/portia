@@ -77,18 +77,22 @@ See [projectors and reactors](projectors-and-reactors.md#fitz-kv-persistence) fo
 
 ## Queue publication options
 
-Use `EnqueueWithOptionsAsync` when a request needs an initial delay or per-message lifetime:
+Pass `RequestQueueOptions` to `EnqueueAsync` when a request needs routing, a credential, or delivery controls:
 
 ```csharp
-await publisher.EnqueueWithOptionsAsync(command, routeValues, actorToken,
-    new RequestQueueOptions(Delay: TimeSpan.FromSeconds(30), TtlHours: 24), ct);
+await publisher.EnqueueAsync(command, new RequestQueueOptions(Delay: TimeSpan.FromSeconds(30), TtlHours: 24)
+{
+    RouteValues = routeValues,
+    ActorToken = actorToken
+}, ct);
 ```
 
 `Delay` is a nonnegative whole-second duration. `TtlHours` is a positive `u32` count of hours;
 omitting it leaves the broker's configured message lifetime in effect. Portia sets no per-message
 TTL by default. The lifetime starts at publication and includes the initial delay. Reservation,
-NACK, and redelivery do not restart it. The explicit-metadata and parent-context overloads preserve
-the request's existing logical identity and causal chain.
+NACK, and redelivery do not restart it. Use the `Metadata` option to preserve an existing logical
+identity. `EnqueueChildAsync` derives causal metadata and inherits the validated credential from
+its parent. Set `ActorToken` on the options when the child needs an explicit credential.
 
 The provider must support requested options; it cannot silently drop a nondefault delay or TTL.
 Fitz negotiates the TTL capability with the broker. Native broker message and DLQ retention

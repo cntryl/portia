@@ -447,12 +447,15 @@ remain application-owned.
 Code that publishes directly can select an initial delay and per-message TTL:
 
 ```csharp
-await publisher.EnqueueWithOptionsAsync(command, routeValues, actorToken,
-    new RequestQueueOptions(Delay: TimeSpan.FromSeconds(30), TtlHours: 24), ct);
+await publisher.EnqueueAsync(command, new RequestQueueOptions(Delay: TimeSpan.FromSeconds(30), TtlHours: 24)
+{
+    RouteValues = routeValues,
+    ActorToken = actorToken
+}, ct);
 ```
 
 Delay uses whole seconds and TTL uses positive hours. TTL starts at publication, including the
-initial delay, and is preserved across redelivery. Omitting options preserves `EnqueueAsync` behavior.
+initial delay, and is preserved across redelivery. Omitting delivery controls uses the broker's defaults.
 See [queue publication options](fitz.md#queue-publication-options) for identity propagation
 and provider support.
 

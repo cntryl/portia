@@ -31,11 +31,11 @@ public sealed class HttpAsyncRouteTests
                                                         public RequestRouteValues? Values;
                                                         public string? Token;
                                                         public int Amount;
-                                                        public ValueTask EnqueueAsync<TRequest>(TRequest request, RequestRouteValues values, string? actorToken, RequestMetadata metadata, CancellationToken ct = default)
+                                                        public ValueTask EnqueueAsync<TRequest>(TRequest request, RequestQueueOptions? options = null, CancellationToken ct = default)
                                                             where TRequest : IRequest, IQueuable
                                                         {
-                                                            Values = values;
-                                                            Token = actorToken;
+                                                            Values = options?.RouteValues;
+                                                            Token = options?.ActorToken;
                                                             Amount = ((Queued)(object)request).Amount;
                                                             return ValueTask.CompletedTask;
                                                         }

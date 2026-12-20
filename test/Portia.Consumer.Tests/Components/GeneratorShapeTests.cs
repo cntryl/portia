@@ -4,11 +4,11 @@ public sealed class GeneratorShapeTests
 {
     [Theory]
     [InlineData(
-        "publisher.EnqueueWithOptionsAsync(new Queued(), RequestRouteValues.None, null, new RequestQueueOptions(TtlHours: 1))")]
+        "publisher.EnqueueAsync(new Queued(), new RequestQueueOptions(TtlHours: 1))")]
     [InlineData(
-        "publisher.EnqueueWithOptionsAsync(new Queued(), RequestRouteValues.None, null, RequestMetadata.Create(), new RequestQueueOptions(TtlHours: 1), default)")]
+        "publisher.EnqueueAsync(new Queued(), new RequestQueueOptions(TtlHours: 1) { Metadata = RequestMetadata.Create() }, default)")]
     [InlineData(
-        "publisher.EnqueueWithOptionsAsync(new Queued(), RequestRouteValues.None, null, parent, new RequestQueueOptions(TtlHours: 1))")]
+        "publisher.EnqueueChildAsync(new Queued(), parent, new RequestQueueOptions(TtlHours: 1))")]
     public void ShouldRegisterOutboundQueueRequestGivenOptionsPublication(string invocation)
     {
         // Arrange

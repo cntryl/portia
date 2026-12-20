@@ -354,8 +354,7 @@ services.Configure<QueueRunnerOptions>(options =>
 The value must be nonnegative whole seconds. Null uses Fitz's configured reservation visibility
 timeout; zero permits immediate redelivery. An explicit delay must be supported by the provider.
 A NACK releases incomplete processing and does not substitute for a recorded business rejection.
-Publication can independently use
-`EnqueueWithOptionsAsync` with `RequestQueueOptions` for initial delay and per-message TTL; that
+Publication can use `RequestQueueOptions` with `EnqueueAsync` for initial delay and per-message TTL.
 TTL starts at publication and includes the delay. See [queue options](fitz.md#queue-publication-options).
 
 Use the standard .NET worker host, referencing the shared project:

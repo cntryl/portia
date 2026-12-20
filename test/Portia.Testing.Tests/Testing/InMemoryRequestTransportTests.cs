@@ -46,7 +46,7 @@ public sealed class InMemoryRequestTransportTests
         var ct = TestContext.Current.CancellationToken;
 
         // Act
-        await queue.EnqueueAsync(request, RequestRouteValues.None, null, metadata, ct);
+        await queue.EnqueueAsync(request, new RequestQueueOptions { Metadata = metadata }, ct);
         await notice.PublishAsync(request, RequestRouteValues.None, null, metadata, ct);
 
         // Assert

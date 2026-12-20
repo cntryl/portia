@@ -105,7 +105,7 @@ public sealed partial class RegistrationCallInterceptorGenerator : IIncrementalG
             _ => null
         };
         return name is "SendAsync" or "SendForResultAsync" or "StreamAsync" or "DispatchAsync"
-            or "DispatchStreamAsync" or "EnqueueAsync" or "EnqueueWithOptionsAsync" or "PublishAsync"
+            or "DispatchStreamAsync" or "EnqueueAsync" or "EnqueueChildAsync" or "PublishAsync"
             or "ScheduleAsync" or "EnsureAsync" or "AddRequestSchedule";
     }
 

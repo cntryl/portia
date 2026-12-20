@@ -55,8 +55,7 @@ public sealed class BrokerExecutionContextTests
         var resource = Uuid.CreateVersion4().ToString();
         var route = $"queue://context/work/{resource}";
         var publisher = new FitzRequestQueuePublisher(client.Queue, serializer);
-        await publisher.EnqueueAsync(new Command(2), new RequestRouteValues(Resource: resource), "credential",
-            metadata, TestContext.Current.CancellationToken);
+        await publisher.EnqueueAsync(new Command(2), new RequestQueueOptions { RouteValues = new RequestRouteValues(Resource: resource), ActorToken = "credential", Metadata = metadata }, TestContext.Current.CancellationToken);
         // Envelope identity is independent of lease duration and redelivery delay.
         var consumer = new FitzRequestQueueConsumer(client.Queue, serializer, route, ConsumerJson.Catalog());
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));

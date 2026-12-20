@@ -30,26 +30,16 @@ public sealed class InMemoryRequestTransports(
     /// <inheritdoc />
     public ValueTask EnqueueAsync<TRequest>(
         TRequest request,
-        RequestRouteValues routeValues,
-        string? actorToken,
-        RequestMetadata metadata,
-        CancellationToken ct = default
-    ) where TRequest : IRequest, IQueuable =>
-        Capture(_queued, request, routeValues, actorToken, metadata, null, ct);
-
-    /// <inheritdoc />
-    public ValueTask EnqueueWithOptionsAsync<TRequest>(
-        TRequest request,
-        RequestRouteValues routeValues,
-        string? actorToken,
-        RequestMetadata metadata,
-        RequestQueueOptions options,
+        RequestQueueOptions? options = null,
         CancellationToken ct = default
     ) where TRequest : IRequest, IQueuable
     {
-        ArgumentNullException.ThrowIfNull(options);
-        options.Validate();
-        return Capture(_queued, request, routeValues, actorToken, metadata, options, ct);
+        options?.Validate();
+        var delivery = options is { Delay: not null } or { TtlHours: not null }
+            ? new RequestQueueOptions(options.Delay, options.TtlHours)
+            : null;
+        return Capture(_queued, request, options?.RouteValues ?? RequestRouteValues.None, options?.ActorToken,
+            options?.Metadata ?? RequestMetadata.FromRequest(request), delivery, ct);
     }
 
     /// <inheritdoc />
