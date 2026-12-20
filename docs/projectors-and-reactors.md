@@ -151,6 +151,10 @@ atomic boundary.
 
 ## Results and failure recovery
 
+The planned typed row API gives handlers a writer from their current batch. The handler can
+stage data and the runner keeps control of commit and disposal.
+[Projection batch writer](projection-batch-design.md)
+
 If a source can reuse offsets after a destructive operation, a projection store can implement
 `IProjectionSourceStore`. Portia stages the final source record's identity with the model and
 checkpoint in each batch. Before resuming a pass it checks that record once, before opening a
