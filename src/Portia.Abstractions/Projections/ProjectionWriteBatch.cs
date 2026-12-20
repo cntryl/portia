@@ -51,10 +51,7 @@ public sealed class ProjectionWriteBatch
     {
         EnsureOwner(owner);
         _cancellation.ThrowIfCancellationRequested();
-        var state = Volatile.Read(ref _state)
-            ?? throw new ObjectDisposedException(nameof(ProjectionWriteBatch), "The projection write batch is closed.");
-
-        return state as TState
+        return GetOpenState() as TState
             ?? throw new NotSupportedException("The projection write batch uses different provider state.");
     }
 
@@ -67,6 +64,11 @@ public sealed class ProjectionWriteBatch
     }
 
     internal void Close() => Interlocked.Exchange(ref _state, null);
+
+    internal void EnsureOpen() => _ = GetOpenState();
+
+    object GetOpenState() => Volatile.Read(ref _state)
+        ?? throw new ObjectDisposedException(nameof(ProjectionWriteBatch), "The projection write batch is closed.");
 
     void EnsureOwner(object owner)
     {

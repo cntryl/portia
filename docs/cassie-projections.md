@@ -186,7 +186,9 @@ The adapter owns SQL and implements the projector and read ports. It lives in
 `Acme.Accounts.Adapters.Cassie` at `Features/Accounts/Repositories/CassieAccountRepository.cs`.
 `CreateCommand(batch, sql)` returns a `DbCommand` enlisted in the supplied batch transaction.
 Dispose the command after use. Portia owns the connection and transaction, including commit,
-rollback, and disposal. Adapter commands operate on projection data within that transaction.
+rollback, and disposal. Adapter commands operate on projection data while that batch is open.
+Use the command's parameters and execution methods. The underlying connection and transaction
+stay with the batch, so use reader behaviors that keep the connection open.
 `GetBatchProjectionKey(batch)` identifies its component, bound stream pattern, and rebuild generation.
 Native application keys and query predicates must include that scope. The library does not rewrite
 application SQL or establish query authorization.
