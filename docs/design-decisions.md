@@ -157,6 +157,27 @@ there with `AllowAnonymous<T>()`, which accepts request families. An unprotected
 requirement is a composition mistake rather than an access decision, so hosted startup rejects it and
 dispatch throws instead of returning `Forbidden`, which would disguise the mistake as a denial.
 
+## Request contracts and transport exposure are separate
+
+Request types retain their input and result shape, stable wire identity, and relevant
+business intent. Ingress composition names where the request is exposed. The handler's
+actor policy grants dispatch access explicitly and fails closed when missing.
+[Request contracts and exposure](request-policy-design.md#request-contracts-and-exposure)
+
+## One authorization policy protects each request
+
+The mandatory actor check precedes declared permissions and ordered application authorizers.
+All checks must succeed before behaviors, guards, or the handler run. Actor evidence stays
+immutable for the execution. A denial remains visible at the authorization boundary.
+[Fail-closed request authorization](request-policy-design.md#fail-closed-request-authorization)
+
+## One tenant directory decides application participation
+
+Use one tenant directory for admission and workload existence. The request selects a
+target tenant. Independently, the actor and resource policy authorize access. Fleet
+placement uses its own ownership fence.
+[One tenant directory for participation](request-policy-design.md#one-tenant-directory-for-participation)
+
 ## The executor owns mechanics; the handler owns the decision
 
 Aggregate methods decide what happened and produce pending records. The handler's operation chooses
