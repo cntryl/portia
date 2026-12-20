@@ -11,6 +11,8 @@ public class InMemoryProjectionStore : IProjectionStore
     readonly Lock _gate = new();
     readonly object _writeOwner = new();
 
+    internal Lock BatchGate => _gate;
+
     /// <summary>Creates an empty store for one test.</summary>
     public InMemoryProjectionStore()
     {
@@ -21,7 +23,7 @@ public class InMemoryProjectionStore : IProjectionStore
     /// <param name="apply">Makes the staged write visible when the batch commits.</param>
     /// <param name="rollback">Undoes the apply callback, including a partial apply, if commit fails.</param>
     /// <exception cref="InvalidOperationException">The supplied batch is closed or belongs to another store.</exception>
-    protected void StageWrite(ProjectionWriteBatch batch, Action apply, Action rollback)
+    protected internal void StageWrite(ProjectionWriteBatch batch, Action apply, Action rollback)
     {
         ArgumentNullException.ThrowIfNull(apply);
         ArgumentNullException.ThrowIfNull(rollback);
@@ -36,12 +38,22 @@ public class InMemoryProjectionStore : IProjectionStore
     /// <param name="create">Creates the state on its first access.</param>
     /// <returns>The state scoped to this batch.</returns>
     /// <exception cref="InvalidOperationException">The supplied batch is closed or belongs to another store.</exception>
-    protected TState GetBatchState<TState>(ProjectionWriteBatch batch, Func<TState> create) where TState : class
+    protected internal TState GetBatchState<TState>(ProjectionWriteBatch batch, Func<TState> create) where TState : class
     {
         ArgumentNullException.ThrowIfNull(create);
 
         lock (_gate)
             return batch.GetState<Batch>(_writeOwner).GetState(create);
+    }
+
+    internal ProjectionSnapshot<TValue?> ReadSnapshot<TValue>(CheckpointIdentity identity, Func<TValue?> read)
+        where TValue : class
+    {
+        lock (_gate)
+        {
+            return new ProjectionSnapshot<TValue?>(read(), identity,
+                _checkpoints.GetValueOrDefault(identity, ProjectionCheckpoint.Start), null);
+        }
     }
 
     /// <inheritdoc />

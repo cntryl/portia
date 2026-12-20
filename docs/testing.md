@@ -210,7 +210,7 @@ Access and recovery
      read-model updates with ProjectorScenario, and outgoing effects with ReactorScenario.
      Use ReactorScenario.RespondTo and SentRequests for outgoing decisions and SentDispatches for
      the actor, correlation, causation, or logical request identity.
-     Use InMemoryProjectionStore for a test repository that needs the projection batch contract.
+     Use InMemoryProjectionStore and InMemoryProjectionTable for a typed test repository that needs the projection batch contract.
    - For real persistence use Cntryl.Portia.Testing.Fitz or Cntryl.Portia.Testing.Cassie. Reuse
      feature registration and schema initialization. Use FitzTestFixture.CreateApplicationAsync
      or CassieTestFixture.CreateDatabaseAsync to exercise a repository without starting a host.
@@ -401,8 +401,11 @@ is part of the behavior under test.
 ## Projectors
 
 A projector writes through the application's repository. Derive a test repository from
-`InMemoryProjectionStore` so its implementation can focus on the data it reads and writes. Use the
-application's projector registration and assert the resulting read model.
+`InMemoryProjectionStore` and declare `InMemoryProjectionTable<TKey, TValue>` with the type's JSON
+metadata. Obtain its writer with `batch.Writer(table)` just as in the Fitz adapter. Staged values
+and committed snapshots are independent of mutable objects held by the test. The store commits the
+rows and checkpoint together, and the table enforces the configured bulk limit. Use the application's
+projector registration and assert the resulting read model.
 
 ```csharp
 // Arrange

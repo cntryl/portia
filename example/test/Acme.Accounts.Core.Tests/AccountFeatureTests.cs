@@ -389,7 +389,7 @@ public sealed class AccountFeatureTests
         }, cancellationToken);
 
         // Assert
-        var (balance, history) = accounts.ReadCommitted(AccountId);
+        var (balance, history) = await accounts.ReadCommittedAsync(AccountId, cancellationToken);
         Assert.Equal(new AccountReadModel(AccountId, 125), balance);
         Assert.Equal(DomainEventPosition.FromRecord(opened!), history?.Opening);
         Assert.Equal(deposited!.Event.Metadata.EventId, history?.Latest.EventId);

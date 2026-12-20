@@ -10,6 +10,10 @@ alerts are as breaking to change as an API.
   Replay handler and aggregate access diagnostics `PORTIA108` and `PORTIA212` now report
   at informational severity. [Analyzer guidance](docs/project-structure.md#analyzer-setup)
 
+- Use typed in-memory projection tables in projector tests. They share the same batch writer
+  contract as Fitz tables, with committed snapshots and isolated staged rows.
+  [Testing projectors](docs/testing.md#projectors)
+
 - Define typed Fitz KV projection tables with a key codec, a format tag, JSON metadata, and
   an optional value validator. Read and write staged rows through the supplied batch and capture
   committed rows with their checkpoint evidence. [Fitz KV projections](docs/projectors-and-reactors.md#fitz-kv-persistence)
