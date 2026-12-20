@@ -8,12 +8,6 @@ updates:
     ignore:
       - dependency-name: "Cntryl.Portia.*"
     groups:
-      aws-sdk:
-        patterns:
-          - "AWSSDK.*"
-        update-types:
-          - minor
-          - patch
       nuget-minor-and-patch:
         patterns:
           - "*"

@@ -7,7 +7,6 @@
     <RuntimeIdentifiers>linux-x64;osx-arm64</RuntimeIdentifiers>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Cntryl.Portia.DataProtection" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
-    <ProjectReference Include="../../src/Portia.DataProtection/Portia.DataProtection.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+    <PackageReference Include="Cntryl.Portia.DataProtection" Version="$(PortiaIntegrationVersion)" />
   </ItemGroup>
 </Project>

@@ -14,6 +14,7 @@
     <Deterministic>true</Deterministic>
     <AssemblyVersion>1.0.0.0</AssemblyVersion>
     <PackageVersion>0.25.0</PackageVersion>
+    <PortiaIntegrationVersion>1.0.0-rc.1</PortiaIntegrationVersion>
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
   </PropertyGroup>
 

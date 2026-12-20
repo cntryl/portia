@@ -6,6 +6,11 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+- Release the communications, object storage, data protection, secrets, and JWT integrations
+  through [Portia Integrations](https://github.com/cntryl/portia-integrations). Update direct
+  package references to the integration release version. The communications and storage
+  fakes now ship in their respective testing packages.
+
 - Require one authorized queue handoff for every Fitz request schedule. Replace persisted
   direct and broadcast definitions before upgrading the schedule worker.
   [Schedule migration](docs/fitz.md#replace-direct-or-broadcast-definitions)

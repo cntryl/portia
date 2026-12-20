@@ -34,7 +34,7 @@ Keep Portia packages on the same version.
 | Define and authorize requests | [Contracts](docs/contract-attributes.md) · [Request pipeline](docs/request-pipeline.md) · [Request identities](docs/request-identities.md) |
 | Expose requests over HTTP, MCP, or Fitz | [HTTP](docs/http.md) · [MCP](docs/mcp.md) · [Fitz](docs/fitz.md) |
 | Project events and coordinate follow-up work | [Projectors and reactors](docs/projectors-and-reactors.md) · [Cassie](docs/cassie-projections.md) |
-| Connect application services | [Data protection](docs/data-protection.md) · [Secrets](docs/secrets.md) · [Object storage](docs/object-storage.md) · [Mail and SMS](docs/communications.md) |
+| Connect application services | [Data protection](https://github.com/cntryl/portia-integrations/blob/main/docs/data-protection.md) · [Secrets](https://github.com/cntryl/portia-integrations/blob/main/docs/secrets.md) · [Object storage](https://github.com/cntryl/portia-integrations/blob/main/docs/object-storage.md) · [Mail and SMS](https://github.com/cntryl/portia-integrations/blob/main/docs/communications.md) |
 | Test, deploy, or troubleshoot | [Testing](docs/testing.md) · [Operations](docs/operations.md) · [Observability](docs/observability.md) · [Native AOT](docs/native-aot.md) |
 
 See [Contributing](CONTRIBUTING.md) for repository checks, [Design decisions](docs/design-decisions.md)

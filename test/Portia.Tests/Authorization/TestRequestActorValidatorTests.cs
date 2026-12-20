@@ -2,8 +2,7 @@ namespace Cntryl.Portia;
 
 /// <summary>
 ///     Verifies <see cref="TestRequestActorValidator" /> honors the same contract
-///     <see cref="IRequestActorValidator.ValidateAsync" /> documents and <see cref="JwtRequestActorValidator" />
-///     enforces for real: a missing token fails validation rather than silently authenticating as
+///     <see cref="IRequestActorValidator.ValidateAsync" /> documents: a missing token fails validation rather than silently authenticating as
 ///     <see cref="RequestActor.System" />. Without this, a test written against this fake could never
 ///     exercise a broken "no token" authorization path — the fake would substitute for the real
 ///     validator without honoring its contract, undermining the point of the substitution.
@@ -11,9 +10,7 @@ namespace Cntryl.Portia;
 public sealed class TestRequestActorValidatorTests
 {
     /// <summary>
-    ///     Verifies that a <see langword="null" /> token fails validation, matching
-    ///     <see cref="JwtRequestActorValidator" />'s behavior for a missing token, rather than
-    ///     authenticating as <see cref="RequestActor.System" />.
+    ///     Verifies that a <see langword="null" /> token fails validation instead of authenticating as <see cref="RequestActor.System" />.
     /// </summary>
     [Fact]
     public async Task ShouldFailValidationGivenTokenIsNull()

@@ -138,14 +138,14 @@ let the generator produce the registration. `PORTIA019` reports unsupported call
 When an API and a worker share protected records, register the protector, hasher, and chosen
 key ring in their shared setup. Handlers take `IPayloadProtector` or `IKeyedHasher` through normal
 constructor injection and reference `Cntryl.Portia.DataProtection.Abstractions`. The host
-chooses its provider with `AddAwsDataProtection` or `AddDevelopmentDataProtection`. See [data protection](data-protection.md)
+chooses its provider with `AddAwsDataProtection` or `AddDevelopmentDataProtection`. See [data protection](https://github.com/cntryl/portia-integrations/blob/main/docs/data-protection.md)
 for AWS and Development registration and rotation.
 
 ## Reading application secrets
 
 Register the chosen secret reader in shared setup for the hosts that use it. Code that reads
 secrets takes `ISecretReader` and references `Cntryl.Portia.Secrets.Abstractions`. AWS hosts can
-register the adapter with `AddAwsSecrets`. See [secrets](secrets.md).
+register the adapter with `AddAwsSecrets`. See [secrets](https://github.com/cntryl/portia-integrations/blob/main/docs/secrets.md).
 
 ## API deployment
 
