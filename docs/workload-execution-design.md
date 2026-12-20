@@ -176,6 +176,17 @@ rejoins behind the other eligible keys. Wakeups can promote due work within a bo
 A sweep uses membership, processor registrations, and authoritative checkpoints to recover after
 reconnect or overflow.
 
+Fitz supplies the driver with a membership snapshot function scoped to each owned shard. A
+snapshot indexes tenants and shares the registration names. It constructs a tenant workload
+identity when the driver enumerates it. Ownership acquisition performs one journal attempt per
+step. A retry reports its next due time and retains the same owner session so a lost reply can
+be reconciled by reading back the committed owner.
+
+Eligible passes from the same shard can use multiple worker slots. A shard queues at most one
+additional pass while the shared dispatch budget is full. Tenant removal cancels the active pass
+for the removed key. The driver keeps that key assigned until the pass and its cleanup finish,
+so a tenant that reappears cannot begin another pass on the same key during cleanup.
+
 Live tasks and scopes grow with owned shards and active pass slots. Tenant membership and
 processor descriptors remain indexed. Retain sparse progress and retry state for unfinished keys.
 A design that frees a slot by dropping the failure attempt counter changes retry behavior.

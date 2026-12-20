@@ -123,7 +123,7 @@ public sealed class PortiaFitzBuilder
 
     internal bool RequiresCoordination => Fleet is not null && _coordinatorRegistration is not null &&
         _application.Services.LastOrDefault(static registration => !registration.IsKeyedService &&
-            registration.ServiceType == typeof(IWorkloadCoordinator)) == _coordinatorRegistration &&
+            registration.ServiceType == typeof(IWorkloadPartitionCoordinator)) == _coordinatorRegistration &&
         (_capabilities.Contains("processor-status-reader") ||
          (_application.Services.Any(static registration => registration.ImplementationType == typeof(PortiaWorkloadService)) &&
           _application.Services.Any(static registration =>
@@ -131,7 +131,13 @@ public sealed class PortiaFitzBuilder
 
     internal void RegisterCoordinator()
     {
-        _coordinatorRegistration = ServiceDescriptor.Singleton<IWorkloadCoordinator>(provider => new FitzWorkloadCoordinator(
+        if (_application.Services.Any(static registration => !registration.IsKeyedService &&
+                registration.ServiceType == typeof(IWorkloadCoordinator)))
+        {
+            return;
+        }
+
+        _coordinatorRegistration = ServiceDescriptor.Singleton<IWorkloadPartitionCoordinator>(provider => new FitzWorkloadCoordinator(
             provider.GetRequiredService<FitzApplicationConnection>(), this, provider.GetService<ILogger<FleetPartitionRunner>>(),
             provider.GetService<TimeProvider>()));
         _application.Services.TryAdd(_coordinatorRegistration);
@@ -322,7 +328,7 @@ public sealed class PortiaFitzBuilder
         var services = _application.Services;
         services.TryAddSingleton<IProcessorOwnerProbe>(provider => new FitzProcessorOwnerProbe(
             provider.GetRequiredService<FitzApplicationConnection>().Coordination.Lease,
-            provider.GetService<IWorkloadCoordinator>() is FitzWorkloadCoordinator ? Fleet : null,
+            provider.GetService<IWorkloadPartitionCoordinator>() is FitzWorkloadCoordinator ? Fleet : null,
             provider.GetService<TimeProvider>() ?? TimeProvider.System));
         _ = services.AddSingleton<IHostedService>(provider => new FitzProcessorStatusReader(
             provider.GetRequiredService<FitzApplicationConnection>(), provider.GetRequiredService<IServiceScopeFactory>(),

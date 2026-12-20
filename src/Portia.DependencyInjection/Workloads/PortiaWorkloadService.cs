@@ -28,7 +28,8 @@ sealed partial class PortiaWorkloadService(
     IWorkerHostPressureSampler? hostPressureSampler = null,
     WorkerAdmission? workerAdmission = null,
     IEnumerable<ITransientExceptionClassifier>? transientExceptionClassifiers = null,
-    PortiaWorkerDrain? drain = null) : BackgroundService, IHostedLifecycleService
+    PortiaWorkerDrain? drain = null,
+    IEnumerable<IWorkloadPartitionCoordinator>? partitionCoordinators = null) : BackgroundService, IHostedLifecycleService
 {
     [LoggerMessage(Level = LogLevel.Error,
         Message = "Workload {Component} stopped because the operational journal cannot fit its required control state. Check the Fitz client and broker frame limits")]
@@ -68,6 +69,7 @@ sealed partial class PortiaWorkloadService(
     readonly WorkerAdmission _passes = workerAdmission ?? WorkerAdmission.Create(workerOptions, hostPressureSampler,
         timeProvider ?? TimeProvider.System, classifiers);
     IWorkloadCoordinator? _coordinator;
+    IWorkloadPartitionCoordinator? _partitionCoordinator;
     Task? _starting;
 
     bool HasWorkloads => _registrations.Length != 0 || _bootstraps.Length != 0;
@@ -103,17 +105,26 @@ sealed partial class PortiaWorkloadService(
 
 
         IWorkloadCoordinator[] coordinators = [.. workloadCoordinators];
+        IWorkloadPartitionCoordinator[] partitions = [.. partitionCoordinators ?? []];
+        var coordinatorCount = coordinators.Length + partitions.Length;
 
-        if (coordinators.Length != 1)
+        if (coordinatorCount != 1)
         {
             throw new InvalidOperationException(
-                $"Portia workers require exactly one '{nameof(IWorkloadCoordinator)}' but found {coordinators.Length}. " +
+                $"Portia workers require exactly one '{nameof(IWorkloadPartitionCoordinator)}' or '{nameof(IWorkloadCoordinator)}' but found {coordinatorCount}. " +
                 "Register a distributed coordinator such as AddFitz(...), " +
                 $"or call {nameof(PortiaBuilder.UseSingleProcessWorkloads)}() when exactly one worker replica runs.");
         }
 
 
-        _coordinator = coordinators[0];
+        _coordinator = coordinators.SingleOrDefault();
+        _partitionCoordinator = partitions.SingleOrDefault();
+
+        if (_partitionCoordinator is { ReconciliationInterval: var interval } &&
+            (interval <= TimeSpan.Zero || interval > TimeSpan.FromMilliseconds(uint.MaxValue - 1)))
+        {
+            throw new InvalidOperationException("The workload partition reconciliation interval must be positive and fit in a timer.");
+        }
 
         if (_logger is not null && _passes.PoolLimit is { } limit)
             LogPoolLimit(_logger, _passes.Maximum, limit, null);
@@ -123,7 +134,7 @@ sealed partial class PortiaWorkloadService(
         if (operationalStore is not null)
             _passes.Register([WorkerAdmission.Operations]);
 
-        if (_coordinator is IAdmissionCoordinator fleet)
+        if (((object?)_partitionCoordinator ?? _coordinator) is IAdmissionCoordinator fleet)
             fleet.Admission = _passes;
 
         if (_registrations.Length != 0 && operationalStore is not null)
@@ -248,9 +259,11 @@ sealed partial class PortiaWorkloadService(
         }
 
         var declared = _registrations.Select(item => new CoordinatedWorkload(item.Name, item.Scope,
-                (identity, ct) => RunAsync(item, identity, ct)))
+                (identity, ct) => RunAsync(item, identity, ct),
+                (identity, wake, ct) => AssignWorkload(item, identity, wake, ct)))
             .Concat(_bootstraps.Select(item => new CoordinatedWorkload(item.Name, item.Scope,
-                (identity, ct) => RunBootstrapAsync(item, identity, ct)))).ToArray();
+                (identity, ct) => RunBootstrapAsync(item, identity, ct),
+                (identity, _, ct) => AssignBootstrap(item, identity, ct)))).ToArray();
         var workloads = new ActiveWorkloadRegistry(declared);
 
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
@@ -271,6 +284,17 @@ sealed partial class PortiaWorkloadService(
 
         async Task CoordinateAsync()
         {
+            if (_partitionCoordinator is { } shards)
+            {
+                var dispatcher = new ShardDispatch(new PassGate(_passes.Maximum), _clock, shards.ReconciliationInterval);
+                await shards.RunPartitionsAsync(workloads.Snapshot, (snapshot, ct) => dispatcher.RunAsync(snapshot,
+                    (identity, wake, token) => workloads.TryResolve(identity, out var registration)
+                        ? registration.Assign!(identity, wake, token)
+                        : null,
+                    ct), lifetime.Token).ConfigureAwait(false);
+                return;
+            }
+
             await _coordinator!.RunAsync(
                 workloads.Snapshot,
                 (identity, ct) => workloads.TryResolve(identity, out var registration)
@@ -355,63 +379,84 @@ sealed partial class PortiaWorkloadService(
 
     async Task RunBootstrapAsync(BootstrapRegistration registration, WorkloadIdentity identity, CancellationToken ct)
     {
+        var assignment = AssignBootstrap(registration, identity, ct);
+
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                var schedule = await assignment.Step(false, ct).ConfigureAwait(false);
+                await Task.Delay(schedule.Delay, _clock, ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await assignment.End().ConfigureAwait(false);
+        }
+    }
+
+    ShardDispatch.Assignment AssignBootstrap(BootstrapRegistration registration, WorkloadIdentity identity, CancellationToken ownership)
+    {
         var observation = processorRuntime?.Start(identity, 1, _clock, bootstrap: true,
-            stallThreshold: workerOptions?.StallThreshold, ownership: ct);
+            stallThreshold: workerOptions?.StallThreshold, ownership: ownership);
         observation?.SetAdmission(_passes, Array.Empty<string>());
-        using var statusLifetime = statusRpc is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var statusLifetime = statusRpc is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ownership);
         var statusTask = statusLifetime is null
             ? default
             : ProcessorStatusEndpoint.RegisterAsync(statusRpc!, identity, BootstrapRetryDelay, _clock, _logger,
                 statusLifetime.Token);
 
-        try
+        var attempt = 0;
+        return new ShardDispatch.Assignment(StepAsync, EndAsync);
+
+        async ValueTask<ShardDispatch.Schedule> StepAsync(bool _, CancellationToken ct)
         {
-            for (var attempt = 1; ; attempt = attempt == int.MaxValue ? attempt : attempt + 1)
+            if (attempt < int.MaxValue)
+                attempt++;
+
+            observation?.Set("processing", "bootstrap", next: "run_bootstrap", failures: attempt - 1);
+            var outcome = await RunBootstrapAttemptAsync(registration, identity, ct).ConfigureAwait(false);
+
+            if (outcome is { Error: null, Exception: null, Prerequisite: null })
             {
-                observation?.Set("processing", "bootstrap", next: "run_bootstrap", failures: attempt - 1);
-                var outcome = await RunBootstrapAttemptAsync(registration, identity, ct).ConfigureAwait(false);
-
-                if (outcome is { Error: null, Exception: null, Prerequisite: null })
-                {
-                    observation?.Set("completed", "bootstrap", next: "none");
-                    break;
-                }
-
-                if (!outcome.Retryable || ct.IsCancellationRequested)
-                {
-                    var reason = outcome.Prerequisite?.Reason ?? outcome.Prerequisite?.State.ToString() ??
-                                 outcome.Error?.Kind.ToString() ?? outcome.Exception?.GetType().Name ?? "unknown";
-
-                    if (_logger is not null)
-                    {
-                        LogBootstrapFailure(_logger, identity.Name, identity.Tenant?.Value, attempt,
-                            reason, outcome.Exception);
-                    }
-
-                    observation?.Set("failed", outcome.Prerequisite is null ? "bootstrap" : "prerequisite",
-                        reason, "intervene", failures: attempt);
-                    break;
-                }
-
-                var delay = BootstrapRetryDelay(attempt);
-                var pending = outcome.Prerequisite?.State == BootstrapPrerequisiteState.Pending;
-                observation?.Set(pending ? "pending" : "retry_wait",
-                    pending ? "prerequisite" : "bootstrap",
-                    outcome.Prerequisite?.Reason ?? outcome.Error?.Kind.ToString() ?? outcome.Exception?.GetType().Name,
-                    pending ? "check_prerequisites" : "retry_bootstrap", _clock.GetUtcNow() + delay, attempt);
-                await Task.Delay(delay, _clock, ct).ConfigureAwait(false);
+                observation?.Set("completed", "bootstrap", next: "none");
+                return new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan);
             }
 
-            // Keep completed and failed assignments visible until ownership ends.
-            await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+            if (!outcome.Retryable || ct.IsCancellationRequested)
+            {
+                var reason = outcome.Prerequisite?.Reason ?? outcome.Prerequisite?.State.ToString() ??
+                             outcome.Error?.Kind.ToString() ?? outcome.Exception?.GetType().Name ?? "unknown";
+
+                if (_logger is not null)
+                {
+                    LogBootstrapFailure(_logger, identity.Name, identity.Tenant?.Value, attempt,
+                        reason, outcome.Exception);
+                }
+
+                observation?.Set("failed", outcome.Prerequisite is null ? "bootstrap" : "prerequisite",
+                    reason, "intervene", failures: attempt);
+                return new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan);
+            }
+
+            var delay = BootstrapRetryDelay(attempt);
+            var pending = outcome.Prerequisite?.State == BootstrapPrerequisiteState.Pending;
+            observation?.Set(pending ? "pending" : "retry_wait",
+                pending ? "prerequisite" : "bootstrap",
+                outcome.Prerequisite?.Reason ?? outcome.Error?.Kind.ToString() ?? outcome.Exception?.GetType().Name,
+                pending ? "check_prerequisites" : "retry_bootstrap", _clock.GetUtcNow() + delay, attempt);
+            return new ShardDispatch.Schedule(delay);
         }
-        finally
+
+        async ValueTask EndAsync()
         {
             if (observation is not null)
                 processorRuntime?.End(identity, observation);
 
             if (statusLifetime is not null)
             {
+                using var lifetime = statusLifetime;
+
                 try
                 {
                     await statusLifetime.CancelAsync().ConfigureAwait(false);
@@ -500,44 +545,15 @@ sealed partial class PortiaWorkloadService(
 
     async Task RunAsync(WorkloadRegistration registration, WorkloadIdentity identity, CancellationToken ct)
     {
-        var telemetryScope = identity.Tenant is null ? "global" : "tenant";
-        var observation = processorRuntime?.Start(identity, registration.FailureAttemptLimit, _clock,
-            stallThreshold: workerOptions?.StallThreshold, ownership: ct);
-        PortiaTelemetry.RecordWorkload(registration.Name, telemetryScope, true, _logger);
-        OperationalJournalWait? journalWait = null;
-        DateTimeOffset? handoffSince = null;
-        var handoffReported = false;
-        var notifications = notifier is null ? null : new WorkloadNotifications(notifier, registration, _clock, _logger, ct);
-        using var statusLifetime = statusRpc is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
-        ValueTask<IAsyncDisposable> statusTask = default;
-        var pass = new WorkloadPass(scopes, _passes, registration, identity, operationalStore, notifications,
-            observation, _logger, operationalOptions is null ? null : state =>
-                !ReferenceEquals(state, OperationalSession.Retain(state, operationalOptions, _clock.GetUtcNow())));
-
-        var transition = new WorkloadPassTransition(pass, registration, identity, _clock, observation, _logger,
-            operationalStore is null ? null : () => new OperationalSession(operationalStore, operationalOptions!,
-                topology!, _clock, ObserveJournalWait, failureRedactor),
-            (attempt, token) => RunAcquisitionAttemptAsync(attempt, observation, token));
-
-        pass.ConfigureObservation();
-
+        var execution = CreateWorkload(registration, identity, ct);
         Exception? failure = null;
-        var ready = false;
-        // Whether the next pass was woken by events (or continues a full pass) rather than polling. The
-        // initial poll can also be promoted while queued by its own notification.
         var woken = false;
 
         try
         {
-            if (statusLifetime is not null)
-            {
-                statusTask = ProcessorStatusEndpoint.RegisterAsync(statusRpc!, identity, registration.GetFailureDelay, _clock, _logger,
-                    statusLifetime.Token);
-            }
-
             while (!ct.IsCancellationRequested)
             {
-                var decision = await transition.StepAsync(woken, ct).ConfigureAwait(false);
+                var decision = await execution.Step(woken, ct).ConfigureAwait(false);
                 woken = decision.Woken;
 
                 if (decision.Next == WorkloadPassTransition.Action.Stop)
@@ -566,15 +582,7 @@ sealed partial class PortiaWorkloadService(
                     continue;
                 }
 
-                var subscription = notifications?.Subscription;
-
-                if (!ready && (notifications is null || subscription is not null))
-                {
-                    ready = true;
-                    PortiaTelemetry.RecordWorkloadReady(registration.Name, telemetryScope, true);
-                }
-
-                observation?.Set("idle", next: "wait_for_source");
+                var subscription = execution.Notifications?.Subscription;
 
                 if (subscription is null)
                 {
@@ -620,7 +628,7 @@ sealed partial class PortiaWorkloadService(
                 {
                     PortiaTelemetry.RecordRunnerFault(nameof(PortiaWorkloadService), RunnerFaultStage.Notification, ex,
                         _logger);
-                    await notifications!.ReleaseAsync().ConfigureAwait(false);
+                    await execution.Notifications!.ReleaseAsync().ConfigureAwait(false);
 
                     try
                     {
@@ -633,18 +641,6 @@ sealed partial class PortiaWorkloadService(
                 }
             }
         }
-        catch (OperationalJournalConfigurationException configuration)
-        {
-            failure = configuration;
-            observation?.Set("blocked", "journal", OperationalJournalSizeException.Reason,
-                "check_fitz_frame_configuration");
-
-            if (_logger is not null)
-                LogJournalConfigurationFailure(_logger, registration.Name, configuration);
-
-            // Keep the assignment as for terminal bootstrap failures. Reacquisition cannot make these frames fit.
-            await Task.Delay(Timeout.InfiniteTimeSpan, _clock, ct).ConfigureAwait(false);
-        }
         catch (Exception exception)
         {
             failure = exception;
@@ -652,8 +648,146 @@ sealed partial class PortiaWorkloadService(
         }
         finally
         {
+            await execution.End(failure).ConfigureAwait(false);
+        }
+    }
+
+    ShardDispatch.Assignment AssignWorkload(
+        WorkloadRegistration registration,
+        WorkloadIdentity identity,
+        Action wake,
+        CancellationToken ownership
+    )
+    {
+        var execution = CreateWorkload(registration, identity, ownership);
+        var continuation = false;
+        Exception? failure = null;
+        return new ShardDispatch.Assignment(StepAsync, () => execution.End(failure));
+
+        async ValueTask<ShardDispatch.Schedule> StepAsync(bool woken, CancellationToken ct)
+        {
+            WorkloadPassTransition.Decision decision;
+
             try
             {
+                decision = await execution.Step(woken || continuation, ct).ConfigureAwait(false);
+            }
+            catch (WorkloadFailureException exception) when (!FatalFailure.Contains(exception))
+            {
+                failure = exception;
+                return new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan);
+            }
+
+            continuation = decision.Woken;
+
+            switch (decision.Next)
+            {
+                case WorkloadPassTransition.Action.Continue:
+                    return new ShardDispatch.Schedule(TimeSpan.Zero);
+                case WorkloadPassTransition.Action.Stop:
+                    return new ShardDispatch.Schedule(Timeout.InfiniteTimeSpan);
+                case WorkloadPassTransition.Action.Delay:
+                case WorkloadPassTransition.Action.WaitForSchema:
+                    return new ShardDispatch.Schedule(decision.Delay);
+            }
+
+            if (execution.Notifications?.Subscription is IWorkloadWakeSubscription passive)
+            {
+                if (passive.TryWatch(wake))
+                {
+                    var ticks = registration.BackstopInterval.Ticks;
+                    var backstop = TimeSpan.FromTicks(ticks / 2 + Random.Shared.NextInt64(ticks / 2 + 1));
+                    return new ShardDispatch.Schedule(backstop, WakeOnCommit: true);
+                }
+
+                await execution.Notifications.ReleaseAsync().ConfigureAwait(false);
+            }
+
+            return new ShardDispatch.Schedule(registration.PollInterval);
+        }
+    }
+
+    sealed record OwnedWorkload(
+        Func<bool, CancellationToken, ValueTask<WorkloadPassTransition.Decision>> Step,
+        WorkloadNotifications? Notifications,
+        Func<Exception?, ValueTask> End);
+
+    OwnedWorkload CreateWorkload(WorkloadRegistration registration, WorkloadIdentity identity, CancellationToken ct)
+    {
+        var telemetryScope = identity.Tenant is null ? "global" : "tenant";
+        var observation = processorRuntime?.Start(identity, registration.FailureAttemptLimit, _clock,
+            stallThreshold: workerOptions?.StallThreshold, ownership: ct);
+        PortiaTelemetry.RecordWorkload(registration.Name, telemetryScope, true, _logger);
+        OperationalJournalWait? journalWait = null;
+        DateTimeOffset? handoffSince = null;
+        var handoffReported = false;
+        var notifications = notifier is null ? null : new WorkloadNotifications(notifier, registration, _clock, _logger, ct);
+        var statusLifetime = statusRpc is null ? null : CancellationTokenSource.CreateLinkedTokenSource(ct);
+        ValueTask<IAsyncDisposable> statusTask = default;
+        var pass = new WorkloadPass(scopes, _passes, registration, identity, operationalStore, notifications,
+            observation, _logger, operationalOptions is null ? null : state =>
+                !ReferenceEquals(state, OperationalSession.Retain(state, operationalOptions, _clock.GetUtcNow())));
+
+        var transition = new WorkloadPassTransition(pass, registration, identity, _clock, observation, _logger,
+            operationalStore is null ? null : () => new OperationalSession(operationalStore, operationalOptions!,
+                topology!, _clock, ObserveJournalWait, failureRedactor),
+            (attempt, token) => RunAcquisitionAttemptAsync(attempt, observation, token));
+
+        pass.ConfigureObservation();
+
+        var ready = false;
+        OperationalJournalConfigurationException? blocked = null;
+
+        if (statusLifetime is not null)
+        {
+            statusTask = ProcessorStatusEndpoint.RegisterAsync(statusRpc!, identity, registration.GetFailureDelay, _clock, _logger,
+                statusLifetime.Token);
+        }
+
+        return new OwnedWorkload(StepAsync, notifications, EndAsync);
+
+        async ValueTask<WorkloadPassTransition.Decision> StepAsync(bool woken, CancellationToken token)
+        {
+            WorkloadPassTransition.Decision decision;
+
+            try
+            {
+                decision = await transition.StepAsync(woken, token).ConfigureAwait(false);
+            }
+            catch (OperationalJournalConfigurationException configuration)
+            {
+                blocked = configuration;
+                observation?.Set("blocked", "journal", OperationalJournalSizeException.Reason,
+                    "check_fitz_frame_configuration");
+
+                if (_logger is not null)
+                    LogJournalConfigurationFailure(_logger, registration.Name, configuration);
+
+                return new WorkloadPassTransition.Decision(WorkloadPassTransition.Action.Delay, Timeout.InfiniteTimeSpan);
+            }
+
+            if (decision.Next == WorkloadPassTransition.Action.WaitForEvents)
+            {
+                if (!ready && (notifications is null || notifications.Subscription is not null))
+                {
+                    ready = true;
+                    PortiaTelemetry.RecordWorkloadReady(registration.Name, telemetryScope, true);
+                }
+
+                observation?.Set("idle", next: "wait_for_source");
+            }
+
+            return decision;
+        }
+
+        async ValueTask EndAsync(Exception? failure)
+        {
+            failure = blocked ?? failure;
+
+            try
+            {
+                transition.EndOwnership();
+
                 if (statusLifetime is not null)
                 {
                     try
@@ -694,15 +828,15 @@ sealed partial class PortiaWorkloadService(
                     if (ready)
                         PortiaTelemetry.RecordWorkloadReady(registration.Name, telemetryScope, false);
 
+                    statusLifetime?.Dispose();
                     PortiaTelemetry.RecordWorkload(registration.Name, telemetryScope, false, _logger);
                 }
             }
         }
 
-
         void ObserveJournalWait(OperationalJournalWait? wait)
         {
-            var handoffTimeout = (_coordinator as IWorkloadHandoffOptions)?.PartitionStopTimeout ??
+            var handoffTimeout = (((object?)_partitionCoordinator ?? _coordinator) as IWorkloadHandoffOptions)?.PartitionStopTimeout ??
                                  TimeSpan.FromSeconds(30);
             var now = _clock.GetUtcNow();
 

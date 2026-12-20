@@ -6,6 +6,10 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+- Fitz workers schedule bounded passes beneath existing shard leases. Custom partition
+  coordinators can register `IWorkloadPartitionCoordinator` and provide lazy membership snapshots.
+  [Workload coordination](docs/application-setup.md#workload-coordination)
+
 ## 0.25.0
 
 - Replace `ICallable` on RPC contracts with `[RequestTransport("callable")]`. Keep each request's

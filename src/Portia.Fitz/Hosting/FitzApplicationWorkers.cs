@@ -47,7 +47,7 @@ sealed class FitzApplicationWorkers(
         if (_workloads.Length != 0 || bootstraps?.Any() == true)
         {
             using var scope = scopes.CreateScope();
-            var coordinator = scope.ServiceProvider.GetService<IWorkloadCoordinator>();
+            var coordinator = scope.ServiceProvider.GetService<IWorkloadPartitionCoordinator>();
 
             if (coordinator is FitzWorkloadCoordinator && configuration.Fleet is null)
             {

@@ -241,6 +241,18 @@ write or incomplete recovery returns a nonzero exit code. A successful run ends 
 The full qualification allows 15 minutes for each startup and 100 minutes for the whole run.
 `--startup`, `--limit` and `--probe` take seconds. The qualification has no throughput target.
 
+Use `--prior-worker` with the benchmark DLL from the previous build to exercise a rolling
+upgrade with two local workers against the same Fitz broker. Worker 0 runs the prior build and
+worker 1 runs the current build. Run with `--victim 0` and `--victim 1` to exercise both directions.
+Use 24 tenants for the smoke run. The verifier requires the selected victim to own workloads. With `--operations`, the
+verifier reads the successor's operational reactor checkpoint and attempts a stale journal write
+using the prior session. The regular run checks stale standalone reactor checkpoint writes.
+
+```sh
+dotnet "$bench" pattern-scale --smoke --tenants 24 --workers 2 --kill-worker \
+  --prior-worker "$prior_bench" --victim 0
+```
+
 In a local qualification with .NET 11.0.1 on Linux Arm64 containers, the three cold starts took
 89.7, 101.1 and 88.8 seconds. Over the starts and the 30-minute soak the highest worker peak was
 363.5 MiB (29.0% headroom). After the busiest worker lost its 78,518 workloads, the seven

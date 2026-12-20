@@ -17,7 +17,7 @@ managed request workers by transport when a host supplies a different inbound co
 
 | Capability | Application contract and delivery |
 | --- | --- |
-| Workload coordination | `IWorkloadCoordinator` controls placement and checkpoint fencing. Fitz uses renewable leases tied to live sessions. |
+| Workload coordination | `IWorkloadPartitionCoordinator` places shards through renewable Fitz leases tied to live sessions. Checkpoint and journal writes enforce their own fences. |
 | Streams | `IEventStore` provides ordered committed events, expected positions, and unknown commit outcomes. |
 | KV | Use the existing projection, checkpoint, tenant snapshot, and operations contracts. An application's repository owns native query semantics. Transactional projectors commit model writes and their checkpoint together. |
 | Queues | `IRequestQueuePublisher` and `IRequestQueueConsumer` expose typed work. Fitz acceptance is best effort across crashes. Use durable intent and stable operation IDs for required work. |

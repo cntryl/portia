@@ -542,13 +542,20 @@ for reactors it is also the stable effect identity, so changing a registration n
 a persistence migration. Projector options also accept `Processing`
 (`ProjectionRunOptions`, including a rebuild ID) and a positive `PollInterval`.
 
+### Workload coordination
+
 `AddWorkers()` runs every declared workload under one hosted service and fails at startup unless
-exactly one `IWorkloadCoordinator` is registered. `UseSingleProcessWorkloads()` registers one that
+exactly one workload coordinator is registered. `UseSingleProcessWorkloads()` registers an
+`IWorkloadCoordinator` that
 owns every workload in this process, which is correct only for a single worker replica; register a
 distributed coordinator such as Fitz's instead of it before scaling workers past one replica.
 
-Fitz implements `IWorkloadCoordinator` and consumes these same declarations. There is
-no second component list or per-component lease route. Component workloads require either
+Fitz implements `IWorkloadPartitionCoordinator` and consumes these same declarations. A custom
+partition coordinator registers under the same interface. For each ownership grant, pass the
+worker a snapshot function for the partition's `WorkloadPartition` and the ownership token.
+Return a new snapshot when its membership changes. Cancel and await the driver before voluntarily
+releasing the partition. Portia schedules bounded passes using the snapshot and shared worker budget.
+Component workloads require either
 `Fitz:ApplicationName` or an explicit `UseFleet(...)` only when the effective coordinator is Fitz;
 request-only listeners and workloads using an application-supplied coordinator do not. The
 application name separates applications sharing a broker. Keep it identical across the

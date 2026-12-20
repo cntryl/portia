@@ -10,6 +10,63 @@ public sealed class WorkloadJournalAcquisitionTests
     static readonly OperationalTarget FirstTarget = new("first", Source.ToString(), OperationalScope.Global);
     static readonly TimeSpan JournalRetryDelay = TimeSpan.FromSeconds(5);
 
+    /// <summary>An uncertain ownership write returns to dispatch and is confirmed by the same session.</summary>
+    [Fact]
+    public async Task ShouldYieldAfterLostOwnershipAcknowledgmentGivenOneDispatchSlot()
+    {
+        // Arrange
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var ct = lifetime.Token;
+        var clock = new ManualTestClock();
+        var first = new ScopedDescriptor();
+        var peer = new ScopedDescriptor();
+        var journal = new CountingJournal
+        {
+            AfterExchange = static _ => throw new IOException("ownership acknowledgment lost")
+        };
+        await using var provider = await ScopedHostAsync(journal, ct);
+        var admission = new WorkerAdmission(1, clock);
+        var options = new OperationalOptions { JournalRetryDelay = JournalRetryDelay };
+        var waits = new List<OperationalJournalWait?>();
+        var firstTransition = CreateTransition("first", first, journal);
+        var peerTransition = CreateTransition("peer", peer, null);
+        var probe = await firstTransition.StepAsync(false, ct);
+
+        // Act
+        var acquisition = firstTransition.StepAsync(probe.Woken, ct);
+        var yielded = acquisition.IsCompleted;
+
+        if (!yielded)
+            await lifetime.CancelAsync();
+
+        var retry = await acquisition;
+        var peerResult = await peerTransition.StepAsync(false, ct);
+        clock.Advance(retry.Delay);
+        var resumed = await firstTransition.StepAsync(retry.Woken, ct);
+        var owned = await journal.ReadAsync(FirstTarget, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.True(yielded);
+        Assert.Equal(WorkloadPassTransition.Action.Delay, retry.Next);
+        Assert.InRange(retry.Delay, JournalRetryDelay / 2, JournalRetryDelay);
+        Assert.Equal(WorkloadPassTransition.Action.WaitForEvents, peerResult.Next);
+        Assert.Equal(WorkloadPassTransition.Action.Continue, resumed.Next);
+        Assert.Equal(1, journal.Exchanges);
+        Assert.Equal(1, owned?.Revision);
+        Assert.Collection(waits, wait => Assert.Equal(1, wait?.Failures), Assert.Null);
+        Assert.Equal(0, admission.ObserveWorker().InFlight);
+
+        WorkloadPassTransition CreateTransition(string name, ScopedDescriptor descriptor, IOperationalStore? store)
+        {
+            var registration = new WorkloadRegistration(descriptor, name, WorkloadScope.Global, null);
+            var identity = new WorkloadIdentity(name);
+            var pass = new WorkloadPass(provider.GetRequiredService<IServiceScopeFactory>(), admission, registration,
+                identity, store, null, null, null);
+            return new WorkloadPassTransition(pass, registration, identity, clock, null, null,
+                () => new OperationalSession(journal, options, new EmptyApplicationTopology(), clock, waits.Add));
+        }
+    }
+
     /// <summary>Ownership retries fit inside the broker's idle transaction lock window.</summary>
     [Fact]
     public void ShouldBoundOwnershipRetryDelayToBrokerIdleLockWindowGivenRepeatedFailures()

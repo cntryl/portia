@@ -8,6 +8,30 @@ public sealed class FitzEventStoreSharedSubscriptionTests
 {
     static readonly EventStreamPattern Pattern = EventStreamPattern.ForPattern("tenant", "orders", "one");
 
+    /// <summary>The realm pump delivers consecutive commits without logical wait tasks.</summary>
+    [Fact]
+    public async Task ShouldDeliverRepeatedWakeupsGivenAPassiveSubscription()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new RecordingStreamClient();
+        var wakeups = new FitzEventWakeups(client, TimeProvider.System);
+        await using var subscription = await wakeups.SubscribeAsync(Pattern, ct);
+        var signals = Channel.CreateUnbounded<bool>();
+        var listener = Assert.IsAssignableFrom<IWorkloadWakeSubscription>(subscription);
+
+        // Act
+        var watching = listener.TryWatch(() => signals.Writer.TryWrite(true));
+        client.Commit(Pattern.ToString());
+        _ = await signals.Reader.ReadAsync(ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), ct);
+        client.Commit(Pattern.ToString());
+        _ = await signals.Reader.ReadAsync(ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // Assert
+        Assert.True(watching);
+        Assert.Equal(1, client.Subscriptions);
+    }
+
     /// <summary>Logical subscribers waiting on one quiet pattern share a single race with the broker reader.</summary>
     [Fact]
     public async Task ShouldBoundWaitAllocationGivenManySubscribersOnOneIdlePattern()
