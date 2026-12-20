@@ -9,6 +9,12 @@ This page records Portia's current boundaries and its decisions for later releas
   `PublishAot=true`. This proves the supported Portia path, while an application's own
   serializers, converters, generated contexts, and other dependencies remain that application's
   responsibility.
+- Portia generates JSON metadata for supported application contracts. Keep that generated
+  path when refining serialization so registering an ordinary request or event does not require
+  a hand-written `JsonSerializerContext`.
+- Limit API cleanup to implementation details with a supported application entry point.
+  Keep the infrastructure packages and the application-facing transport and validation
+  capabilities. Check known consumers and qualification coverage before narrowing a public seam.
 - The pinned Cntryl.Fitz packages advertise `IsAotCompatible`; NativeAOT compatibility for an
   application that uses `Cntryl.Portia.Fitz` still depends on its own serializers, converters, and other
   dependencies.
