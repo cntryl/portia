@@ -459,6 +459,40 @@ public sealed partial class CassieProjectionIntegrationTests
         Assert.Equal(0L, (await replacement.ReadAsync(ct)).Value);
     }
 
+    /// <summary>An already-active generation must still confirm its ownership after an idle pass.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ShouldRejectIdleActivationGivenReplacementClaim(long generation)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+        var events = new InMemoryEventStore();
+        var pattern = EventStreamPattern.ForPattern("idle-owner-changed", "accounts");
+        var first = CheckpointIdentity.ForVersion("VersionedAccounts", pattern, 1);
+        var next = CheckpointIdentity.ForVersion("VersionedAccounts", pattern, generation);
+        await using var previous = new VersionedAccountRepository(database, first);
+        await using var replacement = new VersionedAccountRepository(database, next);
+        IVersionedProjectionStore oldVersion = previous;
+        IVersionedProjectionStore newVersion = replacement;
+        var checkpoint = ProjectionCheckpoint.Start;
+        var oldOwner = new ProjectionVersionOwner();
+        var newOwner = new ProjectionVersionOwner();
+        await oldVersion.PrepareVersionAsync(first, 1, oldOwner, events, ct);
+        await oldVersion.ActivateVersionAsync(checkpoint, true, ct);
+        await newVersion.PrepareVersionAsync(next, generation, newOwner, events, ct);
+
+        // Act
+        var stale = await Record.ExceptionAsync(() => oldVersion.ActivateVersionAsync(checkpoint, true, ct).AsTask());
+        await newVersion.ActivateVersionAsync(checkpoint, true, ct);
+
+        // Assert
+        Assert.True(newOwner.Fence > oldOwner.Fence);
+        Assert.IsType<ProjectionConcurrencyException>(stale);
+        Assert.Equal(0L, (await replacement.ReadAsync(ct)).Value);
+    }
+
     /// <summary>A batch retains its original ownership fence even when its repository prepares for a new owner.</summary>
     [Fact]
     public async Task ShouldRejectStagedBatchGivenRepositoryOwnerChanges()
