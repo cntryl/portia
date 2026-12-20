@@ -44,15 +44,13 @@ public sealed class AccountBootstrapHostTests(PortiaXunitFixture fixture, FitzTe
         var observer = await PortiaTest.WaitForOutcomeAsync("the ready Accounts worker",
             async token => await workerProbes.CheckAsync(PortiaProbeKind.Readiness, token),
             report => report.Status == HealthStatus.Healthy, ct: ct);
-        var opening = await events.ReadRecordAsync(stream, 0, ct);
-        var duplicate = await events.ReadRecordAsync(stream, 1, ct);
 
         // Assert
         Assert.Equal(HttpStatusCode.ServiceUnavailable, before);
         Assert.Equal(HttpStatusCode.OK, ready);
         Assert.Equal(HealthStatus.Healthy, observer.Status);
-        Assert.Equal("portia:system", Assert.IsType<AccountOpened>(opening?.Event).Owner.Subject);
-        Assert.Null(duplicate);
+        await EventAssert.StreamAsync(events, stream,
+            [EventAssert.Expect<AccountOpened>(opening => opening.Owner.Subject == "portia:system")], ct);
 
         async ValueTask<HttpStatusCode> ReadinessStatusAsync(CancellationToken token)
         {
@@ -98,8 +96,6 @@ public sealed class AccountBootstrapHostTests(PortiaXunitFixture fixture, FitzTe
         var projected = await PortiaTest.WaitForOutcomeAsync("the new account balance",
             token => requests.SendAsync(new GetAccount(tenant, another), RequestActor.System, token),
             result => result.IsSuccess && result.Value.BalanceCents == 0, ct: ct);
-        var opening = await events.ReadRecordAsync(stream, 0, ct);
-        var duplicate = await events.ReadRecordAsync(stream, 1, ct);
 
         // Assert
         Assert.True(seeded.IsSuccess);
@@ -107,8 +103,8 @@ public sealed class AccountBootstrapHostTests(PortiaXunitFixture fixture, FitzTe
         Assert.False(stopping.IsCancellationRequested);
         Assert.True(opened.IsSuccess);
         Assert.Equal(new AccountReadModel(another, 0), projected.Value);
-        Assert.Equal("existing-owner", Assert.IsType<AccountOpened>(opening?.Event).Owner.Subject);
-        Assert.Null(duplicate);
+        await EventAssert.StreamAsync(events, stream,
+            [EventAssert.Expect<AccountOpened>(opening => opening.Owner.Subject == "existing-owner")], ct);
     }
 
     sealed class BootstrapLog : ILoggerProvider, ILogger

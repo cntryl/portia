@@ -34,12 +34,10 @@ public sealed class PostingReceiptTests
         Assert.Equal(0UL, posting.ResourceOffset);
         Assert.Equal(1UL, posting.Event.Metadata.AggregateVersion);
         Assert.Equal(DomainEventPosition.FromRecord(posting), Assert.Single(store.Lookups));
-        var receiptRecord = await ReadReceiptAsync(store, posting, ct);
-        var receipt = Assert.IsType<PostingReceiptRecorded>(receiptRecord?.Event);
-        Assert.Equal(DomainEventPosition.FromRecord(posting), receipt.Source);
-        Assert.Equal(Assert.IsType<TransactionPosted>(posting.Event).AccountId, receipt.AccountId);
-        Assert.Equal(125, receipt.AmountCents);
-        Assert.Equal(posting.Event.Metadata.CorrelationId, receipt.Metadata.CorrelationId);
+        var transaction = Assert.IsType<TransactionPosted>(posting.Event);
+        await EventAssert.StreamAsync(store, ReceiptStream(posting), [EventAssert.Expect<PostingReceiptRecorded>(receipt =>
+            receipt.Source == DomainEventPosition.FromRecord(posting) && receipt.AccountId == transaction.AccountId &&
+            receipt.AmountCents == 125 && receipt.Metadata.CorrelationId == transaction.Metadata.CorrelationId)], ct);
         Assert.Equal(expected, checkpoint);
         Assert.Equal(checkpoint, await ReadCheckpointAsync(app, ct));
     }
@@ -81,8 +79,8 @@ public sealed class PostingReceiptTests
         // Assert
         Assert.Equal(kind, result.Error?.Kind);
         Assert.Equal(change == "account" ? 1 : 0, store.Lookups.Count);
-        Assert.Null(await store.ReadStoredRecordAsync(PostingReceipt.StreamFor(request.Tenant, request.TransactionId), 0, ct));
-        Assert.Null(await ReadReceiptAsync(store, posting, ct));
+        await EventAssert.StreamAsync(store, PostingReceipt.StreamFor(request.Tenant, request.TransactionId), [], ct);
+        await EventAssert.StreamAsync(store, ReceiptStream(posting), [], ct);
         Assert.Equal(ProjectionCheckpoint.Start, await ReadCheckpointAsync(app, ct));
     }
 
@@ -109,7 +107,7 @@ public sealed class PostingReceiptTests
         Assert.Equal(RequestErrorKind.Conflict, failure.Error?.Kind);
         Assert.False(failure.IsTransient);
         Assert.Equal(DomainEventPosition.FromRecord(posting), Assert.Single(store.Lookups));
-        Assert.Null(await ReadReceiptAsync(store, posting, ct));
+        await EventAssert.StreamAsync(store, ReceiptStream(posting), [], ct);
         Assert.Equal(beforePosting, await ReadCheckpointAsync(app, ct));
     }
 
@@ -131,7 +129,7 @@ public sealed class PostingReceiptTests
         // Act
         var error = await Record.ExceptionAsync(() => app.RunProcessorUntilIdleAsync<PostingReceiptReactor>(Tenant, ct).AsTask());
         var failedCheckpoint = await ReadCheckpointAsync(app, ct);
-        var firstReceipt = await ReadReceiptAsync(store, posting, ct);
+        var firstReceipt = await store.ReadStoredRecordAsync(ReceiptStream(posting), 0, ct);
         store.Evidence = null;
         var replayed = await app.RunProcessorUntilIdleAsync<PostingReceiptReactor>(Tenant, ct);
 
@@ -142,21 +140,21 @@ public sealed class PostingReceiptTests
         Assert.Equal(beforePosting, failedCheckpoint);
         Assert.Equal(expected, replayed);
         Assert.Equal(replayed, await ReadCheckpointAsync(app, ct));
-        var receipt = Assert.IsType<PostingReceiptRecorded>((await ReadReceiptAsync(store, posting, ct))?.Event);
-        Assert.Equal(125, receipt.AmountCents);
-        Assert.Null(await store.ReadStoredRecordAsync(PostingReceipt.StreamFor(Tenant, posting.Event.Metadata.AggregateId), 1, ct));
         Assert.Equal([DomainEventPosition.FromRecord(posting), DomainEventPosition.FromRecord(posting)], store.Lookups);
 
         if (loseCommitAcknowledgment)
         {
             Assert.IsType<EventStreamCommitUnknownException>(failure.InnerException);
-            Assert.Equal(Assert.IsType<PostingReceiptRecorded>(firstReceipt?.Event).Metadata.EventId, receipt.Metadata.EventId);
+            _ = Assert.IsType<PostingReceiptRecorded>(firstReceipt?.Event);
         }
         else
         {
             Assert.Equal(RequestErrorKind.Unavailable, failure.Error?.Kind);
             Assert.Null(firstReceipt);
         }
+
+        await EventAssert.StreamAsync(store, ReceiptStream(posting), [EventAssert.Expect<PostingReceiptRecorded>(receipt =>
+            receipt.AmountCents == 125 && (firstReceipt is null || receipt.Metadata.EventId == firstReceipt.Event.Metadata.EventId))], ct);
     }
 
     static ApplicationFixture CreateFixture(ReceiptTestStore store) => new(builder =>
@@ -184,8 +182,8 @@ public sealed class PostingReceiptTests
         return (Assert.IsType<DomainEventRecord>(posting), beforePosting);
     }
 
-    static ValueTask<DomainEventRecord?> ReadReceiptAsync(ReceiptTestStore store, DomainEventRecord posting, CancellationToken ct) =>
-        store.ReadStoredRecordAsync(PostingReceipt.StreamFor(Tenant, posting.Event.Metadata.AggregateId), 0, ct);
+    static EventStreamAddress ReceiptStream(DomainEventRecord posting) =>
+        PostingReceipt.StreamFor(Tenant, posting.Event.Metadata.AggregateId);
 
     static ValueTask<ProjectionCheckpoint> ReadCheckpointAsync(ApplicationFixture app, CancellationToken ct) =>
         app.Services.GetRequiredService<IProjectionCheckpointStore>().LoadAsync(Identity, ct);

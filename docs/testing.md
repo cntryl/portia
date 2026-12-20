@@ -277,6 +277,22 @@ to compare event payloads structurally, including nested records and ordered col
 EventAssert.Equal([new CriteriaRevised(["a", "b"])], scenario.PendingEvents);
 ```
 
+### Assert a committed history
+
+After sending commands and replaying any retries, use `EventAssert.StreamAsync` once per owning
+stream to check the event types, their order, and the exact record count. Each expectation can
+also check the payload or metadata. Pass an empty list for a stream that should have no records.
+
+```csharp
+await EventAssert.StreamAsync(events, postingStream,
+    [EventAssert.Expect<TransactionPosted>(posting => posting.AmountCents == 125)], ct);
+await EventAssert.StreamAsync(events, refusedPostingStream, [], ct);
+```
+
+The assertion checks physical offsets from zero and includes audit records. Keep exact-offset
+reads when the position itself is evidence the test needs, such as a projection checkpoint's
+source record. [Accounts history test](../example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs)
+
 ### Waiting for processors
 
 With in-memory events, drain the registered processors for the tenants in the test. The fixture also
