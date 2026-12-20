@@ -36,7 +36,9 @@ Construct the aggregate with an explicit identity and stream address. The
 uses the tenant as the realm, `ledger` as the area, and the account ID as the resource.
 The transaction uses its own resource in the same ledger area.
 Each `On<TEvent>` handler applies a recorded fact deterministically during replay.
-`PORTIA108` warns about explicit throws and `Result`-returning calls in registered handler bodies.
+`PORTIA108` reports explicit throws and `Result`-returning calls in registered handler bodies as
+informational locations to review. A handler may validate recorded data during replay. New business
+decisions belong in the command that records the event.
 
 A rejection is one expression: `RequestError.Validation`, `NotFound`, `Conflict`, `Forbidden`, and
 `Unauthorized` build an error of that kind, and a `RequestError` converts implicitly to `Result` and

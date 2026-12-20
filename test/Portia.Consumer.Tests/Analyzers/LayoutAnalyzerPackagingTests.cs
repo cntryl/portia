@@ -21,7 +21,7 @@ public sealed class LayoutAnalyzerPackagingTests
         // Assert
         Assert.Contains(rules, rule => rule.Id == "PORTIA210");
         Assert.Contains(rules, rule => rule.Id == "PORTIA214");
-        Assert.DoesNotContain(rules, rule => rule.Category == "PortiaStructure");
+        Assert.DoesNotContain(rules, rule => rule.Category == "PortiaStructure" || rule.Id == "PORTIA211");
     }
 
     /// <summary>The optional assembly owns the complete application layout rule set.</summary>
@@ -38,7 +38,7 @@ public sealed class LayoutAnalyzerPackagingTests
 
         // Assert
         string[] expected = ["PORTIA200", "PORTIA201", "PORTIA202", "PORTIA203", "PORTIA204", "PORTIA205",
-            "PORTIA206", "PORTIA207", "PORTIA209", "PORTIA213", "PORTIA215", "PORTIA216", "PORTIA217"];
+            "PORTIA206", "PORTIA207", "PORTIA209", "PORTIA211", "PORTIA213", "PORTIA215", "PORTIA216", "PORTIA217"];
         Assert.Equal(expected, ids);
     }
 }

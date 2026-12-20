@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace Cntryl.Portia.Consumer;
@@ -301,10 +303,12 @@ public sealed class ApplicationBoundaryAnalyzerTests
     }
 
     [Theory]
-    [InlineData("Commands", "throw new System.NotImplementedException();", true)]
-    [InlineData("Commands", "throw new System.InvalidOperationException();", false)]
-    [InlineData("Queries", "throw new System.NotImplementedException();", false)]
-    public void ShouldReportCommandStubGivenUnimplementedOperation(string requestFolder, string body, bool forbidden)
+    [InlineData("Commands", "throw new System.NotImplementedException();", true, true)]
+    [InlineData("Commands", "throw new System.NotImplementedException();", false, false)]
+    [InlineData("Commands", "return ValueTask.FromResult(Result.Success);", true, false)]
+    [InlineData("Commands", "throw new System.InvalidOperationException();", true, false)]
+    [InlineData("Queries", "throw new System.NotImplementedException();", true, false)]
+    public void ShouldReportCommandStubGivenOptionalLayout(string requestFolder, string body, bool layout, bool report)
     {
         // Arrange
         var request =
@@ -321,13 +325,17 @@ public sealed class ApplicationBoundaryAnalyzerTests
                         }
                         """;
 
+        ImmutableArray<DiagnosticAnalyzer> analyzers = layout
+            ? [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()]
+            : [new ApplicationBoundaryAnalyzer()];
+
         // Act
-        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", [new ApplicationBoundaryAnalyzer(), new ApplicationLayoutBoundaryAnalyzer()],
+        var diagnostics = ApplicationAnalyzerCompilation.Analyze("Shop.Core", analyzers,
             [("Features/Orders/Handlers/PlaceOrderHandler.cs", handler)],
             references: [GeneratorCompilation.ReferenceNamed("Shop.Common", request)]);
 
         // Assert
-        Assert.Equal(forbidden ? 1 : 0, diagnostics.Length);
+        Assert.Equal(report ? 1 : 0, diagnostics.Length);
         Assert.All(diagnostics, item => Assert.Equal("PORTIA211", item.Id));
     }
 
@@ -366,6 +374,7 @@ public sealed class ApplicationBoundaryAnalyzerTests
         Assert.All(diagnostics, diagnostic =>
         {
             Assert.Equal("PORTIA212", diagnostic.Id);
+            Assert.Equal(DiagnosticSeverity.Info, diagnostic.Severity);
             var message = diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
 
             Assert.Contains("advisory", message, StringComparison.OrdinalIgnoreCase);

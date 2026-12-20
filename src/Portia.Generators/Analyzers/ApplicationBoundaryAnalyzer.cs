@@ -1,8 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -12,13 +10,9 @@ namespace Cntryl.Portia;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 {
-    static readonly DiagnosticDescriptor CommandStub = new("PORTIA211", "Command handler is a stub",
-        "Command handler '{0}' only throws NotImplementedException; implement the business operation or remove its surface",
-        "PortiaRequests", DiagnosticSeverity.Warning, true);
-
-    static readonly DiagnosticDescriptor Hydration = new("PORTIA212", "Query or reactor hydrates an aggregate",
-        "'{0}' calls '{1}'. Use a read model for query data. When a reactor needs an aggregate decision, send a command to its owner. Command handlers can hydrate other aggregates for advisory validation. Completion still requires authoritative outcomes from the owning aggregates.",
-        "PortiaRequests", DiagnosticSeverity.Warning, true, customTags: [WellKnownDiagnosticTags.CompilationEnd]);
+    static readonly DiagnosticDescriptor Hydration = new("PORTIA212", "Query or reactor reaches aggregate access",
+        "'{0}' reaches aggregate access through '{1}'. Use a read model for query data. A reactor can read advisory state and must obtain the owning aggregate's outcome when a business decision depends on it. Command handlers can hydrate other aggregates for an advisory check. Completion still requires authoritative outcomes from the owning aggregates.",
+        "PortiaRequests", DiagnosticSeverity.Info, true, customTags: [WellKnownDiagnosticTags.CompilationEnd]);
 
     static readonly DiagnosticDescriptor InternalRequestRegistration = new("PORTIA214",
         "System request handler is not registered",
@@ -27,7 +21,7 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-        [CommandStub, Hydration, InternalRequestRegistration];
+        [Hydration, InternalRequestRegistration];
 
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)
@@ -73,7 +67,6 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
                     registeredGroups.Add(member);
                 }
             }, OperationKind.Invocation);
-            start.RegisterSyntaxNodeAction(AnalyzeStub, SyntaxKind.MethodDeclaration);
         });
     }
 
@@ -216,37 +209,5 @@ public sealed class ApplicationBoundaryAnalyzer : DiagnosticAnalyzer
         return contract is not null && (SymbolNames.Is(method.ContainingType, contract)
                                         || method.ContainingType.AllInterfaces.Any(iface =>
                                             SymbolNames.Is(iface, contract)));
-    }
-
-    static void AnalyzeStub(SyntaxNodeAnalysisContext context)
-    {
-        var declaration = (MethodDeclarationSyntax)context.Node;
-        var expression = declaration.ExpressionBody?.Expression is ThrowExpressionSyntax thrown
-            ? thrown.Expression
-            : declaration.Body is { Statements.Count: 1 } body && body.Statements[0] is ThrowStatementSyntax statement
-                ? statement.Expression
-                : null;
-
-        if (expression is null || context.SemanticModel.GetTypeInfo(expression, context.CancellationToken).Type is not
-                                   INamedTypeSymbol exception
-                               || !SymbolNames.Is(exception, "System.NotImplementedException")
-                               || context.SemanticModel.GetDeclaredSymbol(declaration, context.CancellationToken) is not
-                               { } method)
-        {
-            return;
-        }
-
-
-        var handler = method.ContainingType;
-        var commandImplementation = ApplicationProject.Requests(handler).Any(request =>
-            ApplicationProject.IsContractIn(request.TypeArguments[0], "Commands")
-            && request.GetMembers("HandleAsync").Any(member => SymbolEqualityComparer.Default.Equals(
-                handler.FindImplementationForInterfaceMember(member), method)));
-
-        if (commandImplementation)
-        {
-            context.ReportDiagnostic(Diagnostic.Create(CommandStub, declaration.Identifier.GetLocation(),
-                handler.Name));
-        }
     }
 }

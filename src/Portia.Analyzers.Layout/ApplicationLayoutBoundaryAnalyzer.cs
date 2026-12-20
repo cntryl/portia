@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -21,6 +23,10 @@ public sealed class ApplicationLayoutBoundaryAnalyzer : DiagnosticAnalyzer
         DiagnosticSeverity.Warning, true,
         customTags: [WellKnownDiagnosticTags.CompilationEnd]);
 
+    static readonly DiagnosticDescriptor CommandStub = new("PORTIA211", "Command handler is a stub",
+        "Command handler '{0}' only throws NotImplementedException; implement the business operation or remove its surface",
+        "PortiaStructure", DiagnosticSeverity.Warning, true);
+
     static readonly DiagnosticDescriptor LayerHosting = new("PORTIA215",
         "Host does not compose a referenced Core layer",
         "Host '{0}' references Core layer '{1}' but never calls {2}; compose the layer or remove the reference",
@@ -37,7 +43,7 @@ public sealed class ApplicationLayoutBoundaryAnalyzer : DiagnosticAnalyzer
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-        [Dependency, Registration, LayerHosting, SplitFeature, AdapterComposition];
+        [Dependency, Registration, CommandStub, LayerHosting, SplitFeature, AdapterComposition];
 
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)
@@ -67,6 +73,7 @@ public sealed class ApplicationLayoutBoundaryAnalyzer : DiagnosticAnalyzer
             start.RegisterOperationAction(operation =>
                     AnalyzeInvocation(operation, project, registrations),
                 OperationKind.Invocation);
+            start.RegisterSyntaxNodeAction(AnalyzeStub, SyntaxKind.MethodDeclaration);
 
             if (project.Role == "Adapter")
             {
@@ -390,4 +397,34 @@ public sealed class ApplicationLayoutBoundaryAnalyzer : DiagnosticAnalyzer
         && method.Name is "AddRequestHandler" or "AddProjector" or "AddReactor" or "AddRequestAuthorizer"
             or "AddRequestGuard" or "AddRequestPipelineBehavior" or "AddRequestGroup";
 
+    static void AnalyzeStub(SyntaxNodeAnalysisContext context)
+    {
+        var declaration = (MethodDeclarationSyntax)context.Node;
+        var expression = declaration.ExpressionBody?.Expression is ThrowExpressionSyntax thrown
+            ? thrown.Expression
+            : declaration.Body is { Statements.Count: 1 } body && body.Statements[0] is ThrowStatementSyntax statement
+                ? statement.Expression
+                : null;
+
+        if (expression is null || context.SemanticModel.GetTypeInfo(expression, context.CancellationToken).Type is not
+                                   INamedTypeSymbol exception
+                               || !SymbolNames.Is(exception, "System.NotImplementedException")
+                               || context.SemanticModel.GetDeclaredSymbol(declaration, context.CancellationToken) is not
+                               { } method)
+        {
+            return;
+        }
+
+        var handler = method.ContainingType;
+        var commandImplementation = ApplicationProject.Requests(handler).Any(request =>
+            ApplicationProject.IsContractIn(request.TypeArguments[0], "Commands")
+            && request.GetMembers("HandleAsync").Any(member => SymbolEqualityComparer.Default.Equals(
+                handler.FindImplementationForInterfaceMember(member), method)));
+
+        if (commandImplementation)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(CommandStub, declaration.Identifier.GetLocation(),
+                handler.Name));
+        }
+    }
 }

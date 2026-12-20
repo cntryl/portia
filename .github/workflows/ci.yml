@@ -375,6 +375,22 @@ jobs:
           dotnet run --project smoke/Portia.Structure.PackageConsumer/Worker/Shop.Worker.csproj \
             --configuration Release --no-build
 
+      - name: Qualify the packed command-stub diagnostic
+        shell: bash
+        run: |
+          portia_version="$(dotnet msbuild src/Portia.Abstractions/Portia.Abstractions.csproj -getProperty:PackageVersion -nologo)"
+          project=smoke/Portia.Structure.PackageConsumer/Core/Shop.Core.csproj
+          dotnet build "$project" --configuration Release -p:PortiaSmokePackageVersion="$portia_version" \
+            -p:PortiaProbeCommandStub=true -p:PortiaOmitLayoutAnalyzers=true -warnaserror:PORTIA211
+          stub_log="$(mktemp)"
+          if dotnet build "$project" --configuration Release -p:PortiaSmokePackageVersion="$portia_version" \
+            -p:PortiaProbeCommandStub=true -warnaserror:PORTIA211 > "$stub_log" 2>&1; then
+            cat "$stub_log"
+            exit 1
+          fi
+          cat "$stub_log"
+          grep -q 'error PORTIA211:.*ProtectOrderReferenceHandler' "$stub_log"
+
       - name: Compile packed annotated contracts without ASP.NET Core
         shell: bash
         run: |

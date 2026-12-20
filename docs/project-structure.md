@@ -256,8 +256,8 @@ and registration checks. The layout package enables the convention by default.
 </ItemGroup>
 ```
 
-See the [audit of analyzer intent](analyzer-intent-audit.md) for the planned
-severity and scope decisions and the limits of source-pattern warnings.
+See the [audit of analyzer intent](analyzer-intent-audit.md) for the limits of source-pattern
+diagnostics and the rationale for their severity and package selection.
 
 The package exports the project directory, project name, root namespace, and `IsTestProject` to
 Roslyn. It recognizes `.Common`, `.Core`, `.Host`, `.Shared`, and the entry-point suffixes
@@ -275,12 +275,12 @@ The diagnostics are enabled warnings in the `PortiaStructure` category. To stage
 ```editorconfig
 dotnet_analyzer_diagnostic.category-PortiaStructure.severity = none
 dotnet_diagnostic.PORTIA211.severity = warning
-dotnet_diagnostic.PORTIA212.severity = warning
+dotnet_diagnostic.PORTIA212.severity = suggestion
 ```
 
-The diagnostics are enabled warnings by default. `TreatWarningsAsErrors` makes them build failures. Normal
-Roslyn severity configuration and deliberate suppressions apply. Existing Portia diagnostics
-retain their behavior regardless of this opt-in.
+Layout diagnostics are enabled warnings by default. `TreatWarningsAsErrors` makes them build failures.
+Roslyn severity configuration and deliberate suppressions apply. The core package reports
+`PORTIA212` as informational, independent of layout opt-in.
 
 | Diagnostic | Checks | Code fix |
 | --- | --- | --- |
@@ -295,7 +295,7 @@ retain their behavior regardless of this opt-in.
 | PORTIA209 | Common declares executable members. Sealed value construction, private validation, event catalog adapters, and serialization implementation have scoped exemptions. | Move other behavior into Core. |
 | PORTIA210 | A request/event lacks two snake_case wire name parts or an explicit positive version. | Make an omitted default version explicit; never guess or change a wire identity. |
 | PORTIA211 | A command handler's implementation consists solely of throwing `NotImplementedException`. | Implement the operation or remove its surface. |
-| PORTIA212 | A query handler or reactor reaches Portia aggregate hydration/execution APIs through statically bound calls in the same compilation. | Use a read model for query data. When a reactor needs an aggregate decision, send a command to its owner. Command handlers may hydrate other aggregates for advisory checks. Choreography uses committed participant outcomes to resolve cross-aggregate requirements. |
+| PORTIA212 | A Core query handler or reactor reaches Portia aggregate hydration or execution through statically bound calls in the same compilation. The default severity is informational. | Use read models for query data. Reactors may read advisory state and must obtain the owning aggregate’s committed outcome when the workflow depends on its decision. Calls through external assemblies or dynamic dispatch are outside this check. |
 | PORTIA213 | A production application project has an unsupported role. | Use Common, Core, Adapter, Api, Worker, Mcp, Host, or Shared. Set `PortiaProjectRole` in MSBuild or `portia_project_role` in a global analyzer config. |
 | PORTIA214 | A handler for an internal system request is never registered. | Register it in the owning feature with `AddRequestHandler`. |
 | PORTIA215 | A host (never an adapter) references a Core project with `Hosting/*HostingExtensions` but neither calls one nor calls a referenced Shared composition method that composes the layer. | Compose the layer directly or through the application root; otherwise remove the reference. |
