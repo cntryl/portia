@@ -2,7 +2,9 @@
 
 The hosted worker owns scheduling, notification and status lifetimes, and readiness for each
 coordinator ownership callback. `WorkloadPass` binds the workload and runs scoped work through its
-registered descriptor.
+registered descriptor. `WorkloadPassTransition` runs one pass or establishes a needed journal owner,
+then reports whether to continue, wait for the source, delay, or stop. The hosted worker owns the
+waits, deadlines, notifications, and coordinator callback.
 
 ## Ownership and execution
 
@@ -139,6 +141,7 @@ reports local admission conditions. Checkpoint and journal evidence govern durab
 | --- | --- | --- |
 | Notification attachment and revocation | A pending attach leaves the pass permit available. Shutdown joins and disposes a late subscription without starting a new pass after observing cancellation. | [Workload lifecycle](../test/Portia.Tests/Workloads/WorkloadLifecycleTests.cs) |
 | Admission and catch-up | The worker stays within its pass limit. Readiness follows catch-up, and a healthy idle subscription uses its backstop. | [Pass admission](../test/Portia.Tests/Workloads/WorkloadPassAdmissionTests.cs) and [backstop](../test/Portia.Tests/Workloads/WorkloadBackstopTests.cs) |
+| Retry and wakeup retention | With all 512 workloads retrying, 512 independent attempt counts survive with zero admission waiters or permits held by retries. A 256-entry wakeup queue defers overflow and admits an eligible cold pass after eight priority passes. | [Pass transitions](../test/Portia.Tests/Workloads/WorkloadPassTransitionTests.cs) |
 | Pass inputs and cleanup | A new scope cannot change the stream pattern. An already loaded checkpoint is used for that pass. A disposal error preserves the primary processing failure. | [Workload lifecycle](../test/Portia.Tests/Workloads/WorkloadLifecycleTests.cs) and [pass checkpoints](../test/Portia.Tests/Workloads/WorkloadPassCheckpointTests.cs) |
 | Journal acquisition | The probe scope closes before acquisition. A peer can proceed during backoff. Revocation stops further attempts and a lost acknowledgement preserves one ownership write. A fresh scope reloads progress before processing. | [Journal acquisition](../test/Portia.Tests/Workloads/WorkloadJournalAcquisitionTests.cs) |
 | Durable start | A required journal outage pauses handler invocation. An idle healthy workload leaves the journal unowned. | [Operational execution](../test/Portia.Tests/Operations/OperationalExecutionTests.cs) and [journal acquisition](../test/Portia.Tests/Workloads/WorkloadJournalAcquisitionTests.cs) |
