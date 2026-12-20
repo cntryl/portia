@@ -73,7 +73,7 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, stri
     /// <param name="identity">The checkpoint identity to query.</param>
     /// <param name="ct">A token that can cancel the operation.</param>
     /// <returns>A read-only transaction owned by the caller.</returns>
-    protected ValueTask<IKvTransaction> BeginReadAsync(CheckpointIdentity identity, CancellationToken ct)
+    protected internal ValueTask<IKvTransaction> BeginReadAsync(CheckpointIdentity identity, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(identity);
         EnsureOwnProjector(identity);
@@ -82,7 +82,7 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, stri
 
     /// <summary>Reads progress in the same read transaction as projection data.</summary>
     /// <remarks>Open the transaction with <see cref="BeginReadAsync(CheckpointIdentity, CancellationToken)" /> for this identity.</remarks>
-    protected async ValueTask<ProjectionCheckpoint> ReadCheckpointAsync(
+    protected internal async ValueTask<ProjectionCheckpoint> ReadCheckpointAsync(
         IKvTransaction transaction,
         CheckpointIdentity identity,
         CancellationToken ct
@@ -127,7 +127,7 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, stri
     /// <summary>Gets a borrowed view for native KV operations in the supplied batch.</summary>
     /// <param name="batch">The exact projection batch that owns the transaction.</param>
     /// <returns>A view that supports data access while Portia owns the transaction lifetime.</returns>
-    protected IKvTransaction GetBatchTransaction(ProjectionWriteBatch batch) => batch.GetState<Batch>(_writeOwner).Borrow();
+    protected internal IKvTransaction GetBatchTransaction(ProjectionWriteBatch batch) => batch.GetState<Batch>(_writeOwner).Borrow();
 
     /// <summary>Reads one committed value from the tenant's live projection.</summary>
     /// <param name="tenant">The tenant whose balance or other value is requested.</param>

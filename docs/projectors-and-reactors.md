@@ -495,43 +495,51 @@ public interface IAccountProjectionRepository
 // Core: Features/Accounts/Repositories/IAccountReadRepository.cs
 public interface IAccountReadRepository
 {
-    ValueTask<AccountReadModel?> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct);
+    ValueTask<Result<ProjectionSnapshot<AccountReadModel?>>> ReadAsync(
+        CheckpointIdentity identity, Uuid accountId, CancellationToken ct);
 }
 ```
 
 ```csharp
 // Acme.Accounts.Adapters.Fitz: Features/Accounts/Repositories/FitzAccountRepository.cs
-public sealed class FitzAccountRepository(IKvClient kv, string route)
-    : FitzKvProjectionStore(kv, route, AccountsPortiaExtensions.ProjectorName),
-      IAccountProjectionRepository, IAccountReadRepository
+public sealed class FitzAccountRepository : FitzKvProjectionStore,
+    IAccountProjectionRepository, IAccountReadRepository
 {
-    // Key and value encoding belong to the projection, not the framework: Portia stores only its
-    // own checkpoint alongside them and never interprets the application's keys.
+    readonly FitzKvProjectionTable<Uuid, AccountReadModel> _balances;
+
+    public FitzAccountRepository(IKvClient kv, string route)
+        : base(kv, route, AccountsPortiaExtensions.ProjectorName)
+    {
+        _balances = new(this, static id => FitzKvProjectionKey.Text("balance", id.ToString()),
+            "balance-v1", AccountsJsonContext.Default.AccountReadModel,
+            static (id, row) => id == row.AccountId);
+    }
+
     public async ValueTask IncrementBalanceAsync(ProjectionWriteBatch batch, Uuid accountId, int amount, CancellationToken ct)
     {
-        var transaction = GetBatchTransaction(batch);
-        var key = BalanceKey(accountId);
-        var current = await transaction.GetAsync(key, ct);
-        var balance = current is KvFound { Value: var stored } ? BinaryPrimitives.ReadInt64BigEndian(stored.Span) : 0;
-        var next = new byte[sizeof(long)];
-        BinaryPrimitives.WriteInt64BigEndian(next, balance + amount);
-        await transaction.PutAsync(key, next, ct);
+        var writer = batch.Writer(_balances);
+        var current = await writer.GetAsync(accountId, ct);
+        var balance = checked((current?.BalanceCents ?? 0) + amount);
+        await writer.PutAsync(accountId, new AccountReadModel(accountId, balance), ct);
     }
 
-    // Query-side reads run outside any batch, so they open their own read-only transaction on the
-    // resource the projector writes for this tenant.
-    public async ValueTask<AccountReadModel?> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct)
-    {
-        await using var tx = await BeginTenantReadAsync(tenant, ct);
-        var current = await tx.GetAsync(BalanceKey(accountId), ct);
-        return current is KvFound { Value: var stored }
-            ? new AccountReadModel(accountId, BinaryPrimitives.ReadInt64BigEndian(stored.Span))
-            : null;
-    }
-
-    static byte[] BalanceKey(Uuid accountId) => Encoding.UTF8.GetBytes($"balance\0{accountId}");
+    public ValueTask<Result<ProjectionSnapshot<AccountReadModel?>>> ReadAsync(
+        CheckpointIdentity identity, Uuid accountId, CancellationToken ct) =>
+        _balances.ReadSnapshotAsync(identity, accountId, ct);
 }
 ```
+
+Choose a stable key codec, a format tag, and source-generated JSON metadata when declaring a
+`FitzKvProjectionTable<TKey, TValue>`. An optional validator checks the relationship between the
+stored key and value. The write batch binds the table to its owning repository. Its writer supports
+`GetAsync`, `GetManyAsync`, `PutAsync`, and `PutManyAsync`, including reads of staged changes.
+The table checks the configured batch limit before performing a multi-row operation and validates
+all rows before staging a multi-row write.
+
+`ReadSnapshotAsync` opens a committed read transaction for the exact checkpoint identity and captures
+the row and progress together. Supply a same-transaction source read when the projection retains
+source evidence. An unsupported value tag, malformed payload, or stored value that fails validation
+returns `Unavailable` with rebuild guidance. Use a fresh generation for a format change.
 
 Core's feature file registers the typed workloads, which name no provider. The projector is the
 `AccountProjector` from [Bulk handling](#bulk-handling), and `WelcomeMailer` is a typed reactor:
@@ -580,13 +588,12 @@ Portia derives one resource per workload (one projector in one realm, and so one
 tenant-template projector), and no two workloads can contend for a lock however the routes are
 configured.
 
-An adapter serves exactly one projector, named when it is constructed. Reads outside a batch open
+An adapter serves exactly one projector, named when it is constructed. Native query methods can open
 `BeginTenantReadAsync(tenant)` for a tenant-template projector, or `BeginReadAsync(realm)` with the realm
 of a global projector's pattern. These reads are always read-only, so a query never holds the lock the
 projector writes under.
 They are refused while a batch is open on the same adapter instance: that read would see only
-committed data, never the batch's staged writes, so a write method reads through `GetBatchTransaction(batch)`, as
-`IncrementBalanceAsync` does above.
+committed data. A write method uses the table writer or `GetBatchTransaction(batch)` to see staged changes.
 The name must be the ID the projector is registered under with `AddProjector`, which is also its
 checkpoint name. A hosted projector whose adapter was built for any other name stops the host
 when it starts, and an adapter driven outside hosting throws on its first checkpoint load, rather

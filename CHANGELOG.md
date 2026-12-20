@@ -10,6 +10,10 @@ alerts are as breaking to change as an API.
   Replay handler and aggregate access diagnostics `PORTIA108` and `PORTIA212` now report
   at informational severity. [Analyzer guidance](docs/project-structure.md#analyzer-setup)
 
+- Define typed Fitz KV projection tables with a key codec, a format tag, JSON metadata, and
+  an optional value validator. Read and write staged rows through the supplied batch and capture
+  committed rows with their checkpoint evidence. [Fitz KV projections](docs/projectors-and-reactors.md#fitz-kv-persistence)
+
 - Pass `context.Batch` to projection repository writes and staged reads. Fitz KV, Cassie,
   relational adapters, and in-memory test fixtures now require the supplied batch to access
   transaction state. The runner owns commit and disposal. The migration preserves checkpoint

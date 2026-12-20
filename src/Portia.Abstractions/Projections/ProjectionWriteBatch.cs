@@ -34,6 +34,15 @@ public sealed class ProjectionWriteBatch
     /// <summary>Gets whether the batch writes a rebuild generation.</summary>
     public bool IsRebuild => Identity.RebuildId is not null;
 
+    /// <summary>Gets the supplied table's writer for this batch.</summary>
+    public IProjectionTableWriter<TKey, TValue> Writer<TKey, TValue>(IProjectionTable<TKey, TValue> table)
+        where TKey : notnull
+        where TValue : class
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        return table.Bind(this);
+    }
+
     /// <summary>Resolves the state for this batch using the store's private token.</summary>
     /// <typeparam name="TState">The provider's write state type.</typeparam>
     /// <param name="owner">The token used when this batch opened.</param>
