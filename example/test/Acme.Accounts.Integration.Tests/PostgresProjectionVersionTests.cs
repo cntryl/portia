@@ -68,6 +68,63 @@ public sealed class PostgresProjectionVersionTests
         Assert.IsType<ProjectionConcurrencyException>(stale);
     }
 
+    /// <summary>A durable successor fences the original owner, even if the original preparation rolled back.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldRecoverInitialClaimGivenCommitRollback(bool successorClaims)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await PostgresTestDatabase.StartAsync(ct);
+        await using var data = NpgsqlDataSource.Create(database.ConnectionString);
+        await PostgresAccountRepository.InitializeAsync(data, ct);
+        await using var reject = data.CreateCommand("""
+            CREATE FUNCTION fail_projection_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                RAISE EXCEPTION 'Injected projection claim rollback';
+            END;
+            $$;
+            CREATE CONSTRAINT TRIGGER fail_projection_claim AFTER INSERT ON account_ledger_projection_generation
+                DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_projection_claim();
+            """);
+        _ = await reject.ExecuteNonQueryAsync(ct);
+        var declaration = Projection.ForVersion(1);
+        var source = new InMemoryEventStore();
+        var oldOwner = new ProjectionVersionOwner();
+        var successor = new ProjectionVersionOwner();
+        IVersionedProjectionStore previous = new PostgresAccountRepository(data, declaration);
+        IVersionedProjectionStore replacement = new PostgresAccountRepository(data, declaration);
+
+        // Act
+        var interrupted = await Record.ExceptionAsync(() =>
+            previous.PrepareVersionAsync(declaration.Checkpoint, 1, oldOwner, source, ct).AsTask());
+        await using var count = data.CreateCommand("SELECT count(*) FROM account_ledger_projection_generation");
+        var generationCount = (long)(await count.ExecuteScalarAsync(ct))!;
+        await using var remove = data.CreateCommand("DROP TRIGGER fail_projection_claim ON account_ledger_projection_generation");
+        _ = await remove.ExecuteNonQueryAsync(ct);
+
+        if (successorClaims)
+            await replacement.PrepareVersionAsync(declaration.Checkpoint, 1, successor, source, ct);
+
+        var retry = await Record.ExceptionAsync(() =>
+            previous.PrepareVersionAsync(declaration.Checkpoint, 1, oldOwner, source, ct).AsTask());
+        await using var selectOwner = data.CreateCommand("SELECT owner FROM account_ledger_projection_generation");
+        var durableOwner = await selectOwner.ExecuteScalarAsync(ct);
+
+        // Assert
+        Assert.Contains("Injected projection claim rollback", Assert.IsType<PostgresException>(interrupted).Message, StringComparison.Ordinal);
+        Assert.Equal(0L, generationCount);
+        Assert.Equal(1L, oldOwner.Fence);
+
+        if (successorClaims)
+            Assert.IsType<ProjectionConcurrencyException>(retry);
+        else
+            Assert.Null(retry);
+
+        Assert.Equal(successorClaims ? successor.Id : oldOwner.Id, durableOwner);
+    }
+
     /// <summary>A takeover or superseding build revokes both native writes and publication.</summary>
     [Theory]
     [InlineData(1)]
