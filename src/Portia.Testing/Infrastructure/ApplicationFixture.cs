@@ -52,7 +52,7 @@ public sealed class ApplicationFixture : IAsyncDisposable
     /// <param name="ct">Cancels dispatch.</param>
     /// <returns>The application's result.</returns>
     [SuppressMessage("ApiDesign", "RS0026", Justification = "The request type selects the overload, as on IRequestBus.")]
-    public async ValueTask<Result> SendAsync(IUnaryRequest request, ClaimsPrincipal actor, CancellationToken ct = default)
+    public async ValueTask<Result> SendAsync(IRequest request, ClaimsPrincipal actor, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(actor);
 
