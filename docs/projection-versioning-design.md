@@ -62,6 +62,22 @@ again after publication. A reader that still follows static configuration can ke
 old data after a pointer switch. Cassie's shared startup DDL ownership can land first while
 preserving its current version receipt.
 
+## Application-owned relational providers
+
+A relational repository implements `IVersionedProjectionStore` to participate in the same
+runner lifecycle. Its versioned batches must obtain native write authority before touching
+model rows. Keep that authority through the transaction that commits both the data and
+checkpoint. In-progress claims retain the same `ProjectionVersionOwner` and attempted fence
+after an uncertain outcome. Treat source cursors as opaque and compare them through
+`IProjectionRebuildSource`.
+
+The Accounts PostgreSQL adapter locks one publication row per bound pattern when acquiring a
+generation fence, writing a versioned batch, or publishing. It commits the active pointer after
+checking the exact generation, predecessor, target, and durable checkpoint. Reopening the native
+metadata confirms a publication whose acknowledgement was lost. Ordinary versioned reads resolve
+the pointer and query model rows in one repeatable-read transaction. Explicit generation
+inspection remains available for comparing individual builds.
+
 ## Source evidence for projections and reads
 
 Portia can stage and verify checkpoint evidence generically. A store implementing

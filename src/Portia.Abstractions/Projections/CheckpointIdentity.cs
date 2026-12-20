@@ -50,7 +50,8 @@ public sealed record CheckpointIdentity
     /// <summary>Gets the rebuild generation, or null for live processing.</summary>
     public string? RebuildId { get; }
 
-    internal long? Version { get; }
+    /// <summary>Gets the ordered automatic build generation, separate from the model version.</summary>
+    public long? Version { get; }
 
     /// <summary>Binds a tenant template or confirms that the tenant owns this fixed source.</summary>
     /// <param name="tenant">The tenant reading or processing the projection.</param>

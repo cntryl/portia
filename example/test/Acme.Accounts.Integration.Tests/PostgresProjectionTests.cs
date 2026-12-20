@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Acme.Accounts.Common.Features.Accounts.Queries;
 using Acme.Accounts.Common.Features.Transactions.Commands;
+using Acme.Accounts.Common.Features.Transactions.Events;
 using Acme.Accounts.Core.Features.Transactions;
 using Acme.Accounts.Core.Features.Transactions.Aggregates;
 using Acme.Accounts.Tests.Support;
@@ -16,6 +17,38 @@ public sealed class PostgresProjectionTests
 {
     static readonly TenantId Tenant = new("north");
     static readonly CheckpointIdentity Identity = new(AccountsPortiaExtensions.BalanceProjection.Name, EventStreamPattern.ForPattern(Tenant.Value, AccountsPortiaExtensions.StreamArea));
+
+    /// <summary>An initial bounded replay can publish an empty projection.</summary>
+    [Fact]
+    public async Task ShouldPublishInitialGenerationGivenEmptySource()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await PostgresTestDatabase.StartAsync(ct);
+        await using var source = NpgsqlDataSource.Create(database.ConnectionString);
+        await PostgresAccountRepository.InitializeAsync(source, ct);
+        var declaration = AccountsPortiaExtensions.BalanceProjection.ForVersion(1);
+        await using var app = new ApplicationFixture(builder =>
+        {
+            _ = builder.AddEventStreamSource<AccountOpened>(declaration.Checkpoint.Pattern)
+                .AddEventStreamSource<TransactionPosted>(declaration.Checkpoint.Pattern)
+                .AddEventStreamSource<BalanceSettled>(declaration.Checkpoint.Pattern)
+                .AddAccountProjection(declaration);
+            _ = builder.Services.AddScoped<IAccountProjectionRepository>(_ => new PostgresAccountRepository(source, declaration));
+        });
+
+        // Act
+        var error = await Record.ExceptionAsync(() => app.RunUntilIdleAsync([Tenant], ct).AsTask());
+
+        // Assert
+        Assert.Null(error);
+        var identity = declaration.BindTenant(Tenant).Checkpoint;
+        var repository = new PostgresAccountRepository(source, declaration);
+        var published = (await repository.ReadAsync(identity, Uuid.CreateVersion4(), ct)).Value;
+        Assert.Equal(identity, published.Identity);
+        Assert.Equal(ProjectionCheckpoint.Start, published.Checkpoint);
+        Assert.Null(published.Model);
+    }
 
     /// <summary>An account lookup uses the model tables and its own history.</summary>
     [Fact]
