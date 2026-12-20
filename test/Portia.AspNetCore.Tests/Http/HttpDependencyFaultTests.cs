@@ -39,17 +39,23 @@ public sealed class HttpDependencyFaultTests
         Assert.Equal(1, fault.Calls);
     }
 
-    /// <summary>Unexpected and permanent faults retain the generic server error.</summary>
+    /// <summary>Unexpected, permanent, and fatal faults retain the generic server error.</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ShouldReturnGenericServerErrorGivenUnexpectedFault(bool databaseFault)
+    [InlineData("application")]
+    [InlineData("permanent database")]
+    [InlineData("fatal database")]
+    public async Task ShouldReturnGenericServerErrorGivenUnexpectedFault(string faultKind)
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
-        var fault = new InjectedHttpDependencyFault(databaseFault
-            ? new DatabaseFault(false)
-            : new InvalidOperationException("Private application failure"));
+        var fault = new InjectedHttpDependencyFault(faultKind switch
+        {
+            "permanent database" => new DatabaseFault(false),
+#pragma warning disable CA2201 // Synthetic fatal exception exercises classification without runtime exhaustion.
+            "fatal database" => new DatabaseFault(true, new OutOfMemoryException("Synthetic runtime fault")),
+#pragma warning restore CA2201
+            _ => new InvalidOperationException("Private application failure")
+        });
         await using var app = CreateHost(fault, false);
         await app.StartAsync(ct);
         using var client = app.GetTestClient();
@@ -109,7 +115,7 @@ public sealed class HttpDependencyFaultTests
         return app;
     }
 
-    sealed class DatabaseFault(bool isTransient) : DbException("Private provider failure")
+    sealed class DatabaseFault(bool isTransient, Exception? inner = null) : DbException("Private provider failure", inner)
     {
         public override bool IsTransient => isTransient;
     }
