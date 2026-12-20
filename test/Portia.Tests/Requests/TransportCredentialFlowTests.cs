@@ -52,9 +52,9 @@ public sealed class TransportCredentialFlowTests
         // Assert
         Assert.True(result.IsSuccess);
         var inheritedCredential = validated && authenticated ? credential : null;
-        Assert.Equal(inheritedCredential, notice.Credential);
+        Assert.Equal(inheritedCredential, notice.Publication?.ActorToken);
         Assert.Equal(queueCredential ?? inheritedCredential, queue.Publication?.ActorToken);
-        var sent = Assert.IsType<RequestMetadata>(notice.Metadata);
+        var sent = Assert.IsType<RequestMetadata>(notice.Publication?.Metadata);
         var enqueued = Assert.IsType<RequestMetadata>(queue.Publication?.Metadata);
         Assert.Equal(sent.CorrelationId, enqueued.CorrelationId);
         Assert.Equal(sent.CausationId, enqueued.CausationId);
@@ -96,7 +96,7 @@ public sealed class TransportCredentialFlowTests
         CancellationToken ct
     )
     {
-        await output.PublishAsync(new UniversalAction(1), RequestRouteValues.None, actorToken: null, parent, ct);
+        await output.PublishChildAsync(new UniversalAction(1), parent, ct: ct);
         await queue.EnqueueChildAsync(new UniversalAction(2), parent, new RequestQueueOptions { ActorToken = queueCredential }, ct);
     }
 
@@ -117,19 +117,15 @@ public sealed class TransportCredentialFlowTests
 
     sealed class CapturingNotice : INoticeRequestSender
     {
-        public string? Credential { get; private set; }
-        public RequestMetadata? Metadata { get; private set; }
+        public RequestNoticeOptions? Publication { get; private set; }
 
         public ValueTask PublishAsync<TRequest>(
             TRequest request,
-            RequestRouteValues routeValues,
-            string? actorToken,
-            RequestMetadata metadata,
+            RequestNoticeOptions? options = null,
             CancellationToken ct = default
         ) where TRequest : IRequest, INotifiable
         {
-            Credential = actorToken;
-            Metadata = metadata;
+            Publication = options;
             return ValueTask.CompletedTask;
         }
     }

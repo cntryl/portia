@@ -869,7 +869,7 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         await signalingNotice.Ready.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         await new FitzNoticeRequestSender(callerClient.Notice, serializer)
-            .PublishAsync(new UniversalAction(75), RequestRouteValues.None, "valid-token", TestContext.Current.CancellationToken);
+            .PublishAsync(new UniversalAction(75), new RequestNoticeOptions { ActorToken = "valid-token" }, TestContext.Current.CancellationToken);
 
         // Act
         await run.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);

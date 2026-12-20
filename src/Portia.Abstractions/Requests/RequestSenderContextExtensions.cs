@@ -32,31 +32,32 @@ public static class RequestSenderContextExtensions
         }, ct);
     }
 
-    /// <summary>Publishes a new child notification.</summary>
+    /// <summary>Publishes a child notice using the parent's correlation and causation identities.</summary>
     /// <typeparam name="TRequest">The concrete request type.</typeparam>
     /// <param name="sender">The sender that broadcasts the request.</param>
     /// <param name="request">The request to publish.</param>
-    /// <param name="routeValues">
-    ///     Values for any route segment the request's
-    ///     <see cref="RequestRouteAttribute" /> left as <see cref="RequestRouteAttribute.Wildcard" />.
-    /// </param>
-    /// <param name="actorToken">
-    ///     The publishing actor's raw bearer token, or <see langword="null" /> for
-    ///     an unauthenticated actor.
-    /// </param>
-    /// <param name="parent">The execution this request inherits correlation and causation from.</param>
-    /// <param name="ct">A token that can cancel the operation.</param>
-    /// <returns>A task representing the publish.</returns>
-    public static ValueTask PublishAsync<TRequest>(
+    /// <param name="parent">The execution that caused this request.</param>
+    /// <param name="options">Optional routing. An explicit credential overrides the parent's validated credential.</param>
+    /// <param name="ct">Cancels the publication.</param>
+    /// <returns>Provider acceptance. Each subscriber dispatches independently.</returns>
+    public static ValueTask PublishChildAsync<TRequest>(
         this INoticeRequestSender sender,
         TRequest request,
-        RequestRouteValues routeValues,
-        string? actorToken,
         IExecutionContext parent,
+        RequestNoticeOptions? options = null,
         CancellationToken ct = default
-    )
-        where TRequest : IRequest, INotifiable
-        => sender.PublishAsync(request, routeValues, Credential(actorToken, parent), ChildMetadata(request, parent), ct);
+    ) where TRequest : IRequest, INotifiable
+    {
+        if (options?.Metadata is not null)
+            throw new ArgumentException("Use PublishAsync when supplying explicit request metadata.", nameof(options));
+
+        var publication = options ?? new RequestNoticeOptions();
+        return sender.PublishAsync(request, publication with
+        {
+            Metadata = ChildMetadata(request, parent),
+            ActorToken = Credential(publication.ActorToken, parent)
+        }, ct);
+    }
 
     /// <summary>Creates a schedule template caused by the current execution.</summary>
     /// <typeparam name="TRequest">The concrete request type.</typeparam>

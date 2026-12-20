@@ -53,37 +53,32 @@ public sealed class NotificationExecutionTests
                 RequestActor.System);
         var routeValues = new RequestRouteValues(Resource: "actual");
         var wire = new Wire();
-
-        // Act
+        var ct = TestContext.Current.CancellationToken;
+        var handler = new BrokerExecutionContextTests.Handler();
+        await using var provider = BrokerExecutionContextTests.Services(handler).BuildServiceProvider();
+        var scopes = new DependencyInjectionRequestDeliveryScopeFactory(provider.GetRequiredService<IServiceScopeFactory>());
         IRequestNotificationConsumer consumer;
 
-        // Assert
         if (scheduled)
         {
             _ = await new FitzRequestScheduler(wire, serializer).ScheduleAsync(
                 new BrokerExecutionContextTests.Command(2),
-                new RequestScheduleSpec("0 0 * * *"), routeValues, RequestActor.CreateSystem("scheduler"), parent, ct: TestContext.Current.CancellationToken);
-            var stored = Encoding.UTF8.GetString(wire.Body.Span);
-            Assert.DoesNotContain("actor_token", stored, StringComparison.Ordinal);
-            Assert.DoesNotContain("credential", stored, StringComparison.Ordinal);
-            Assert.Contains("scheduler", stored, StringComparison.Ordinal);
+                new RequestScheduleSpec("0 0 * * *"), routeValues, RequestActor.CreateSystem("scheduler"), parent, ct);
             consumer = new FitzScheduledRequestConsumer(wire, serializer, "schedule://context/work/*/execute",
                 ConsumerJson.Catalog(), new AllowScheduledRequestActorValidator());
         }
         else
         {
-            await new FitzNoticeRequestSender(wire, serializer).PublishAsync(new BrokerExecutionContextTests.Command(2),
-                routeValues, "credential", parent, ct: TestContext.Current.CancellationToken);
+            await new FitzNoticeRequestSender(wire, serializer).PublishChildAsync(new BrokerExecutionContextTests.Command(2),
+                parent, new RequestNoticeOptions { RouteValues = routeValues, ActorToken = "credential" }, ct);
             consumer = new FitzNoticeRequestConsumer(wire, serializer, "notice://context/work/*",
                 ConsumerJson.Catalog());
         }
 
-        var noticeTemplate = scheduled ? null : serializer.DeserializeEnvelope(wire.Body);
-        var handler = new BrokerExecutionContextTests.Handler();
-        await using var provider = BrokerExecutionContextTests.Services(handler).BuildServiceProvider();
-        await new RequestNotificationRunner(consumer,
-                new DependencyInjectionRequestDeliveryScopeFactory(provider.GetRequiredService<IServiceScopeFactory>()))
-            .RunAsync(TestContext.Current.CancellationToken);
+        // Act
+        await new RequestNotificationRunner(consumer, scopes).RunAsync(ct);
+
+        // Assert
         Assert.Equal(2, handler.Contexts.Count);
         Assert.NotEqual(handler.Contexts[0].ExecutionId, handler.Contexts[1].ExecutionId);
         Assert.All(handler.Contexts, context =>
@@ -98,14 +93,19 @@ public sealed class NotificationExecutionTests
 
         if (scheduled)
         {
+            var stored = Encoding.UTF8.GetString(wire.Body.Span);
+            Assert.DoesNotContain("actor_token", stored, StringComparison.Ordinal);
+            Assert.DoesNotContain("credential", stored, StringComparison.Ordinal);
+            Assert.Contains("scheduler", stored, StringComparison.Ordinal);
             Assert.NotEqual(parent.CauseId, handler.Contexts[0].CausationId);
             Assert.NotEqual(handler.Contexts[0].RequestId, handler.Contexts[1].RequestId);
             Assert.All(handler.Contexts, context => Assert.True(RequestActor.IsSystem(context.Actor)));
         }
         else
         {
+            var template = serializer.DeserializeEnvelope(wire.Body);
             Assert.All(handler.Contexts,
-                context => Assert.Equal(noticeTemplate!.Metadata.RequestId, context.RequestId));
+                context => Assert.Equal(template.Metadata.RequestId, context.RequestId));
         }
     }
 

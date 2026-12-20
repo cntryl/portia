@@ -49,7 +49,7 @@ public sealed class HttpDispatchCredentialTests
         var ct = TestContext.Current.CancellationToken;
 
         // Act
-        await notice.PublishAsync(new UniversalAction(1), RequestRouteValues.None, actorToken: null, parent, ct);
+        await notice.PublishChildAsync(new UniversalAction(1), parent, ct: ct);
 
         // Assert
         Assert.Equal(forwarded ? credential : null, notice.Token);
@@ -66,13 +66,11 @@ public sealed class HttpDispatchCredentialTests
 
         public ValueTask PublishAsync<TRequest>(
             TRequest request,
-            RequestRouteValues routeValues,
-            string? actorToken,
-            RequestMetadata metadata,
+            RequestNoticeOptions? options = null,
             CancellationToken ct = default
         ) where TRequest : IRequest, INotifiable
         {
-            Token = actorToken;
+            Token = options?.ActorToken;
             return ValueTask.CompletedTask;
         }
     }
