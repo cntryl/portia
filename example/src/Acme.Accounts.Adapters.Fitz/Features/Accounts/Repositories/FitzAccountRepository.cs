@@ -1,5 +1,5 @@
 using System.Collections.Generic;
-using System.Text.Json.Serialization.Metadata;
+using System.Linq;
 
 namespace Acme.Accounts.Adapters.Fitz.Features.Accounts.Repositories;
 
@@ -7,10 +7,23 @@ namespace Acme.Accounts.Adapters.Fitz.Features.Accounts.Repositories;
 public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProjectionView,
     IAccountProjectionRepository, IProjectionSourceStore
 {
+    const string Format = "accounts-projection-v1";
+    static readonly byte[] SourceKey = "source"u8.ToArray();
+    readonly FitzKvProjectionTable<Uuid, AccountProjectionEntry> _balances;
+    readonly FitzKvProjectionTable<bool, DomainEventPosition> _source;
+
     /// <summary>Creates the projection repository for one configured Fitz KV base route.</summary>
     public FitzAccountRepository(IKvClient client, string route)
         : base(client, route, AccountsPortiaExtensions.ProjectorName)
     {
+        _source = new(this, static _ => SourceKey, Format, AccountsJsonContext.Default.DomainEventPosition,
+            static (_, source) => source.Stream is not null, batchLimit: 1);
+        _balances = new(this, static account => FitzKvProjectionKey.Text("account", account.ToString()),
+            Format, AccountsJsonContext.Default.AccountProjectionEntry,
+            static (account, entry) => entry.Balance?.AccountId == account
+                && entry.History is { Opening.Stream: not null, Latest.Stream: not null },
+            IAccountProjectionRepository.MaxBatchSize,
+            (transaction, ct) => _source.ReadAsync(transaction, true, ct));
     }
 
     /// <summary>Reads the account and its checkpoint from one committed projection snapshot.</summary>
@@ -22,15 +35,7 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
     {
         try
         {
-            await using var transaction = await BeginReadAsync(identity, ct).ConfigureAwait(false);
-            var checkpoint = await ReadCheckpointAsync(transaction, identity, ct).ConfigureAwait(false);
-            var source = await ReadSourceAsync(transaction, ct).ConfigureAwait(false);
-            var entry = await ReadEntryAsync(transaction, account, ct).ConfigureAwait(false);
-            return new ProjectionSnapshot<AccountProjectionEntry?>(entry, identity, checkpoint, source);
-        }
-        catch (UnsupportedProjectionFormatException error)
-        {
-            return RequestError.Unavailable(error.Message);
+            return await _balances.ReadSnapshotAsync(identity, account, ct).ConfigureAwait(false);
         }
         catch (Exception error) when (Retryability.IsRetryable(error) || error is TimeoutException)
         {
@@ -49,17 +54,19 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
         try
         {
             await using var transaction = await BeginReadAsync(identity, ct).ConfigureAwait(false);
+            var source = await _source.ReadAsync(transaction, true, ct).ConfigureAwait(false);
 
-            if (await transaction.GetAsync(SourceKey, ct).ConfigureAwait(false) is KvFound source)
-                _ = Decode(source.Value, AccountsJsonContext.Default.DomainEventPosition);
-            else if (await ReadCheckpointAsync(transaction, identity, ct).ConfigureAwait(false) != ProjectionCheckpoint.Start)
-                throw new UnsupportedProjectionFormatException();
+            if (source is null &&
+                await ReadCheckpointAsync(transaction, identity, ct).ConfigureAwait(false) != ProjectionCheckpoint.Start)
+            {
+                return RequestError.Unavailable("The balance projection is missing source evidence. Rebuild into a new projection generation.");
+            }
 
-            return Result<AccountProjectionEntry?>.Success(await ReadEntryAsync(transaction, account, ct).ConfigureAwait(false));
+            return Result<AccountProjectionEntry?>.Success(await _balances.ReadAsync(transaction, account, ct).ConfigureAwait(false));
         }
-        catch (UnsupportedProjectionFormatException error)
+        catch (FitzKvProjectionFormatException failure)
         {
-            return RequestError.Unavailable(error.Message);
+            return RequestError.Unavailable(failure.Message);
         }
         catch (Exception error) when (Retryability.IsRetryable(error) || error is TimeoutException)
         {
@@ -75,7 +82,7 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
         CancellationToken ct
     )
     {
-        var entry = await LoadEntryAsync(batch, accountId, ct).ConfigureAwait(false);
+        var entry = await batch.Writer(_balances).GetAsync(accountId, ct).ConfigureAwait(false);
         return (entry?.Balance, entry?.History);
     }
 
@@ -91,101 +98,25 @@ public sealed class FitzAccountRepository : FitzKvProjectionStore, IAccountProje
         if (checkpoint != context.Checkpoint)
             throw new ProjectionConcurrencyException("The account projection checkpoint changed. Reload progress before replay.");
 
-        var source = await ReadSourceAsync(transaction, ct).ConfigureAwait(false);
-        return source is null && checkpoint != ProjectionCheckpoint.Start
-            ? throw new UnsupportedProjectionFormatException()
-            : source;
+        return await _source.ReadAsync(transaction, true, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
     public ValueTask StageCheckpointSourceAsync(ProjectionWriteBatch batch, DomainEventPosition source, CancellationToken ct) =>
-        WriteBatchValueAsync(batch, SourceKey, Encode(source, AccountsJsonContext.Default.DomainEventPosition), ct);
+        batch.Writer(_source).PutAsync(true, source, ct);
 
     /// <inheritdoc />
     public ValueTask SaveAsync(ProjectionWriteBatch batch, AccountReadModel account, AccountProjectionHistory history, CancellationToken ct) =>
-        WriteEntryAsync(batch, new AccountProjectionEntry(account, history), ct);
+        batch.Writer(_balances).PutAsync(account.AccountId, new(account, history), ct);
 
     /// <inheritdoc />
-    public async ValueTask<Dictionary<Uuid, AccountProjectionEntry>> LoadBatchAsync(ProjectionWriteBatch batch, IReadOnlySet<Uuid> accountIds, CancellationToken ct)
-    {
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(accountIds.Count, IAccountProjectionRepository.MaxBatchSize);
-        var loaded = new Dictionary<Uuid, AccountProjectionEntry>(accountIds.Count);
-
-        foreach (var id in accountIds)
-        {
-            if (await LoadEntryAsync(batch, id, ct).ConfigureAwait(false) is { } entry)
-                loaded.Add(id, entry);
-        }
-
-        return loaded;
-    }
+    public async ValueTask<Dictionary<Uuid, AccountProjectionEntry>> LoadBatchAsync(
+        ProjectionWriteBatch batch,
+        IReadOnlySet<Uuid> accountIds,
+        CancellationToken ct
+    ) => (await batch.Writer(_balances).GetManyAsync(accountIds, ct).ConfigureAwait(false)).ToDictionary();
 
     /// <inheritdoc />
-    public async ValueTask SaveBatchAsync(ProjectionWriteBatch batch, IReadOnlyCollection<AccountProjectionEntry> updates, CancellationToken ct)
-    {
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(updates.Count, IAccountProjectionRepository.MaxBatchSize);
-
-        foreach (var entry in updates)
-            await WriteEntryAsync(batch, entry, ct).ConfigureAwait(false);
-    }
-
-    static ReadOnlySpan<byte> Format => "accounts-projection-v1\0"u8;
-    static readonly byte[] SourceKey = "source"u8.ToArray();
-
-    static async ValueTask<DomainEventPosition?> ReadSourceAsync(IKvTransaction transaction, CancellationToken ct)
-    {
-        if (await transaction.GetAsync(SourceKey, ct).ConfigureAwait(false) is KvFound source)
-            return Decode(source.Value, AccountsJsonContext.Default.DomainEventPosition);
-
-        return null;
-    }
-
-    static async ValueTask<AccountProjectionEntry?> ReadEntryAsync(IKvTransaction transaction, Uuid account, CancellationToken ct) =>
-        await transaction.GetAsync(Key(account), ct).ConfigureAwait(false) is KvFound found
-            ? DecodeEntry(account, found.Value) : null;
-
-    async ValueTask<AccountProjectionEntry?> LoadEntryAsync(ProjectionWriteBatch batch, Uuid id, CancellationToken ct) =>
-        await ReadBatchValueAsync(batch, Key(id), ct).ConfigureAwait(false) is { } data ? DecodeEntry(id, data) : null;
-
-    static AccountProjectionEntry DecodeEntry(Uuid id, ReadOnlyMemory<byte> data)
-    {
-        var entry = Decode(data, AccountsJsonContext.Default.AccountProjectionEntry);
-
-        if (entry.Balance?.AccountId != id || entry.History is not { Opening.Stream: not null, Latest.Stream: not null })
-            throw new UnsupportedProjectionFormatException();
-
-        return entry;
-    }
-
-    ValueTask WriteEntryAsync(ProjectionWriteBatch batch, AccountProjectionEntry entry, CancellationToken ct) =>
-        WriteBatchValueAsync(batch, Key(entry.Balance.AccountId), Encode(entry, AccountsJsonContext.Default.AccountProjectionEntry), ct);
-
-    static T Decode<T>(ReadOnlyMemory<byte> data, JsonTypeInfo<T> type) where T : class
-    {
-        if (!data.Span.StartsWith(Format))
-            throw new UnsupportedProjectionFormatException();
-
-        try
-        {
-            return JsonSerializer.Deserialize(data.Span[Format.Length..], type) ?? throw new UnsupportedProjectionFormatException();
-        }
-        catch (JsonException error)
-        {
-            throw new UnsupportedProjectionFormatException(error);
-        }
-    }
-
-    static byte[] Encode<T>(T value, JsonTypeInfo<T> type)
-    {
-        var json = JsonSerializer.SerializeToUtf8Bytes(value, type);
-        var encoded = new byte[Format.Length + json.Length];
-        Format.CopyTo(encoded);
-        json.CopyTo(encoded.AsSpan(Format.Length));
-        return encoded;
-    }
-
-    static ReadOnlyMemory<byte> Key(Uuid accountId) => Encoding.UTF8.GetBytes("account\0" + accountId);
-
-    sealed class UnsupportedProjectionFormatException(Exception? cause = null)
-        : InvalidOperationException("The Fitz Accounts projection has an unsupported format. Rebuild it in a new generation.", cause);
+    public ValueTask SaveBatchAsync(ProjectionWriteBatch batch, IReadOnlyCollection<AccountProjectionEntry> updates, CancellationToken ct) =>
+        batch.Writer(_balances).PutManyAsync(updates.Select(static entry => KeyValuePair.Create(entry.Balance.AccountId, entry)).ToArray(), ct);
 }

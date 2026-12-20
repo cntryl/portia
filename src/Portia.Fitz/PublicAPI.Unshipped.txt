@@ -19,3 +19,11 @@ Cntryl.Portia.FitzKvProjectionStore.ReadBatchValueAsync(Cntryl.Portia.Projection
 *REMOVED*Cntryl.Portia.FitzKvProjectionStore.WriteBatchValueAsync(System.ReadOnlyMemory<byte> key, System.ReadOnlyMemory<byte> value, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.FitzKvProjectionStore.WriteBatchValueAsync(Cntryl.Portia.ProjectionWriteBatch! batch, System.ReadOnlyMemory<byte> key, System.ReadOnlyMemory<byte> value, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.FitzKvProjectionStore.GetBatchTransaction(Cntryl.Portia.ProjectionWriteBatch! batch) -> Cntryl.Fitz.IKvTransaction!
+Cntryl.Portia.FitzKvProjectionFormatException
+Cntryl.Portia.FitzKvProjectionKey
+Cntryl.Portia.FitzKvProjectionTable<TKey, TValue>
+Cntryl.Portia.FitzKvProjectionTable<TKey, TValue>.Bind(Cntryl.Portia.ProjectionWriteBatch! batch) -> Cntryl.Portia.IProjectionTableWriter<TKey, TValue!>!
+Cntryl.Portia.FitzKvProjectionTable<TKey, TValue>.FitzKvProjectionTable(Cntryl.Portia.FitzKvProjectionStore! store, System.Func<TKey, System.ReadOnlyMemory<byte>>! key, string! format, System.Text.Json.Serialization.Metadata.JsonTypeInfo<TValue!>! json, System.Func<TKey, TValue!, bool>? valid = null, int batchLimit = 512, System.Func<Cntryl.Fitz.IKvTransaction!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.DomainEventPosition?>>? readSource = null) -> void
+Cntryl.Portia.FitzKvProjectionTable<TKey, TValue>.ReadAsync(Cntryl.Fitz.IKvTransaction! transaction, TKey key, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<TValue?>
+Cntryl.Portia.FitzKvProjectionTable<TKey, TValue>.ReadSnapshotAsync(Cntryl.Portia.CheckpointIdentity! identity, TKey key, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.ProjectionSnapshot<TValue?>!>>
+static Cntryl.Portia.FitzKvProjectionKey.Text(string! prefix, string! key) -> System.ReadOnlyMemory<byte>

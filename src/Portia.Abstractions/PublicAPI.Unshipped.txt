@@ -119,3 +119,12 @@ Cntryl.Portia.ProjectionWriteBatch.GetState<TState>(object! owner) -> TState!
 Cntryl.Portia.ProjectionWriteBatch.Close(object! owner) -> void
 *REMOVED*Cntryl.Portia.IProjectionSourceStore.StageCheckpointSourceAsync(Cntryl.Portia.DomainEventPosition! source, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.IProjectionSourceStore.StageCheckpointSourceAsync(Cntryl.Portia.ProjectionWriteBatch! batch, Cntryl.Portia.DomainEventPosition! source, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.IProjectionTable<TKey, TValue>
+Cntryl.Portia.IProjectionTable<TKey, TValue>.Bind(Cntryl.Portia.ProjectionWriteBatch! batch) -> Cntryl.Portia.IProjectionTableWriter<TKey, TValue!>!
+Cntryl.Portia.IProjectionTable<TKey, TValue>.ReadSnapshotAsync(Cntryl.Portia.CheckpointIdentity! identity, TKey key, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.ProjectionSnapshot<TValue?>!>>
+Cntryl.Portia.IProjectionTableWriter<TKey, TValue>
+Cntryl.Portia.IProjectionTableWriter<TKey, TValue>.GetAsync(TKey key, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<TValue?>
+Cntryl.Portia.IProjectionTableWriter<TKey, TValue>.GetManyAsync(System.Collections.Generic.IReadOnlyCollection<TKey>! keys, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyDictionary<TKey, TValue!>!>
+Cntryl.Portia.IProjectionTableWriter<TKey, TValue>.PutAsync(TKey key, TValue! value, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.IProjectionTableWriter<TKey, TValue>.PutManyAsync(System.Collections.Generic.IReadOnlyCollection<System.Collections.Generic.KeyValuePair<TKey, TValue!>>! values, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+Cntryl.Portia.ProjectionWriteBatch.Writer<TKey, TValue>(Cntryl.Portia.IProjectionTable<TKey, TValue!>! table) -> Cntryl.Portia.IProjectionTableWriter<TKey, TValue!>!
