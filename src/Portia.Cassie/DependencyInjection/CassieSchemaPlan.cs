@@ -4,8 +4,11 @@ namespace Cntryl.Portia;
 
 sealed record CassieSchemaRegistration(
     string Name,
-    Func<IServiceProvider, CancellationToken, ValueTask> Initialize,
-    string[] Dependencies);
+    Func<IServiceProvider, CancellationToken, ValueTask>? Initialize,
+    string[] Dependencies,
+    CassieManagedSchema? Managed = null);
+
+sealed record CassieManagedSchema(long Version, Func<CassieProjectionSchema, CancellationToken, ValueTask> Prepare);
 
 sealed record CassieSchemaRequirement(string Name);
 

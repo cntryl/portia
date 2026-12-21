@@ -111,6 +111,35 @@ public static class CassiePortiaBuilderExtensions
         return builder;
     }
 
+    /// <summary>Registers versioned Cassie startup DDL with a fenced preparation receipt.</summary>
+    /// <param name="builder">The application's Portia composition.</param>
+    /// <param name="name">The stable name of the owned table or schema group in this database.</param>
+    /// <param name="version">The positive schema version to prepare or observe.</param>
+    /// <param name="prepare">Prepares only the declared schema through commands on the supplied transaction.</param>
+    /// <param name="dependencies">Schema registrations that must prepare first.</param>
+    /// <returns>The same builder for further composition.</returns>
+    public static PortiaBuilder AddCassieSchema(
+        this PortiaBuilder builder,
+        string name,
+        long version,
+        Func<CassieProjectionSchema, CancellationToken, ValueTask> prepare,
+        params string[] dependencies
+    )
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(version);
+        ArgumentNullException.ThrowIfNull(prepare);
+        ArgumentNullException.ThrowIfNull(dependencies);
+
+        foreach (var dependency in dependencies)
+            ArgumentException.ThrowIfNullOrWhiteSpace(dependency);
+
+        builder.Services.AddSingleton(new CassieSchemaRegistration(name, null, [.. dependencies],
+            new CassieManagedSchema(version, prepare)));
+        return builder;
+    }
+
     /// <summary>Requires a declared application-owned schema during Cassie startup.</summary>
     /// <param name="builder">The application's Portia composition.</param>
     /// <param name="name">The application-owned schema registration name.</param>

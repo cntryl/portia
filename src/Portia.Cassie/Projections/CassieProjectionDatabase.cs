@@ -68,6 +68,8 @@ public sealed class CassieProjectionDatabase : IDisposable
 
     internal string CheckpointTable { get; }
     internal string VersionTable { get; }
+    // Keep the receipt outside the identifier space for application-owned tables and checkpoints.
+    internal const string SchemaPreparations = "\"portia-schema-preparations\"";
     internal const string OwnedTables = "\"portia_projection_owned_tables\"";
 
     internal string GetOwnedTableIdentifier(string name)
@@ -101,22 +103,24 @@ public sealed class CassieProjectionDatabase : IDisposable
             if (_versionsInitialized)
                 return;
 
-            await using var connection = await DataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using var command = connection.CreateCommand();
-            await RejectLegacyVersionTableAsync(command, ct).ConfigureAwait(false);
+            await using (var legacyConnection = await DataSource.OpenConnectionAsync(ct).ConfigureAwait(false))
+            await using (var legacyCheck = legacyConnection.CreateCommand())
+                await RejectLegacyVersionTableAsync(legacyCheck, ct).ConfigureAwait(false);
 
             if (!ReadOnly)
             {
-                command.CommandText = $"CREATE TABLE IF NOT EXISTS {VersionTable} "
-                    + "(identity TEXT PRIMARY KEY, requested BIGINT NOT NULL, binding TEXT NOT NULL, "
-                    + "active BIGINT NOT NULL, prepared BIGINT NOT NULL, target TEXT NOT NULL, "
-                    + "owner TEXT NOT NULL, fence BIGINT NOT NULL, write_count BIGINT NOT NULL, reached BOOLEAN NOT NULL)";
-                _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-                command.CommandText = $"CREATE TABLE IF NOT EXISTS {OwnedTables} "
-                    + "(table_name TEXT PRIMARY KEY, owner TEXT NOT NULL)";
-                _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                var versionSql = $"CREATE TABLE IF NOT EXISTS {VersionTable} "
+                                 + "(identity TEXT PRIMARY KEY, requested BIGINT NOT NULL, binding TEXT NOT NULL, "
+                                 + "active BIGINT NOT NULL, prepared BIGINT NOT NULL, target TEXT NOT NULL, "
+                                 + "owner TEXT NOT NULL, fence BIGINT NOT NULL, write_count BIGINT NOT NULL, reached BOOLEAN NOT NULL)";
+                await CassieManagedSchemaPreparation.PrepareMetadataAsync(this, VersionTable, versionSql, ct).ConfigureAwait(false);
+                var ownershipSql = $"CREATE TABLE IF NOT EXISTS {OwnedTables} "
+                                   + "(table_name TEXT PRIMARY KEY, owner TEXT NOT NULL)";
+                await CassieManagedSchemaPreparation.PrepareMetadataAsync(this, OwnedTables, ownershipSql, ct).ConfigureAwait(false);
             }
 
+            await using var connection = await DataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var command = connection.CreateCommand();
             command.CommandText = $"SELECT prepared FROM {VersionTable} WHERE 1 = 0";
 
             try
@@ -174,16 +178,14 @@ public sealed class CassieProjectionDatabase : IDisposable
             if (_initialized)
                 return;
 
-            await using var connection = await DataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-
             if (!ReadOnly)
             {
-                await using var create = connection.CreateCommand();
-                create.CommandText =
-                    $"CREATE TABLE IF NOT EXISTS {CheckpointTable} "
-                    + "(identity TEXT PRIMARY KEY, cursor TEXT NOT NULL, revision BIGINT NOT NULL, source_event TEXT)";
-                _ = await create.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                var sql = $"CREATE TABLE IF NOT EXISTS {CheckpointTable} "
+                          + "(identity TEXT PRIMARY KEY, cursor TEXT NOT NULL, revision BIGINT NOT NULL, source_event TEXT)";
+                await CassieManagedSchemaPreparation.PrepareMetadataAsync(this, CheckpointTable, sql, ct).ConfigureAwait(false);
             }
+
+            await using var connection = await DataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
 
             if (ReadOnly)
             {

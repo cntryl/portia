@@ -310,7 +310,7 @@ public abstract partial class CassieProjectionStore : IProjectionSourceStore, IP
             throw new ArgumentException("Use the stream pattern bound to this repository.", nameof(identity));
     }
 
-    static CassieCommand Command(
+    internal static CassieCommand Command(
         CassieConnection connection,
         CassieTransaction? transaction,
         string sql,
