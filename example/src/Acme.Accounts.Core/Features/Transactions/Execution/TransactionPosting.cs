@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Numerics;
 using Acme.Accounts.Common.Features.Transactions.Commands;
 using Acme.Accounts.Common.Features.Transactions.Events;
@@ -190,16 +191,24 @@ sealed class TransactionPosting(
         if (periodHint is null)
             return 0;
 
-        var candidate = await periodHint.ReadAsync(tenant, accountId, ct).ConfigureAwait(false);
+        try
+        {
+            var candidate = await periodHint.ReadAsync(tenant, accountId, ct).ConfigureAwait(false);
 
-        if (candidate is not > 0)
+            if (candidate is not > 0)
+                return 0;
+
+            // A nonzero period can open only after its predecessor sealed and supplied its closing balance.
+            var owner = new BalancePeriod(tenant, accountId, candidate.Value);
+            var opening = await events.ReadRecordAsync(owner.Stream, 0, ct).ConfigureAwait(false);
+            return opening is { ResourceOffset: 0, Event: BalancePeriodOpened opened } &&
+                opening.Stream == owner.Stream && opened.Metadata.AggregateId == owner.Id ? candidate.Value : 0;
+        }
+        catch (Exception error) when (error is TimeoutException or DbException { IsTransient: true })
+        {
+            ct.ThrowIfCancellationRequested();
             return 0;
-
-        // A nonzero period can open only after its predecessor sealed and supplied its closing balance.
-        var owner = new BalancePeriod(tenant, accountId, candidate.Value);
-        var opening = await events.ReadRecordAsync(owner.Stream, 0, ct).ConfigureAwait(false);
-        return opening is { ResourceOffset: 0, Event: BalancePeriodOpened opened } &&
-            opening.Stream == owner.Stream && opened.Metadata.AggregateId == owner.Id ? candidate.Value : 0;
+        }
     }
 
     async ValueTask<Result<Account>> AdmitAsync(

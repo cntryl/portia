@@ -354,6 +354,30 @@ public sealed class TransactionFeatureTests
         Assert.Equal(RequestErrorKind.Unavailable, status.Error?.Kind);
     }
 
+    /// <summary>A temporarily unavailable advisory hint cannot prevent authoritative settlement.</summary>
+    [Fact]
+    public async Task ShouldSettleFromStartGivenAdvisoryHintTimesOut()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var request = new DepositFunds(Tenant, account, 125, Uuid.CreateVersion4());
+        var hint = new PostingPeriodHint { Failure = new TimeoutException("The hint lookup timed out.") };
+        await using var app = CreateApplication(new AdvisoryBalance(), portia =>
+            portia.Services.AddSingleton<IPostingPeriodHint>(hint));
+        Assert.True((await app.SendAsync(new OpenAccount(Tenant, account), RequestActor.System, ct)).IsSuccess);
+
+        // Act
+        var result = await app.SendAsync(request, RequestActor.System, ct);
+
+        // Assert
+        Assert.True(result.IsSuccess);
+        var events = app.Services.GetRequiredService<IDomainEventReader>();
+        await EventAssert.StreamAsync(events, Transaction.StreamFor(Tenant, request.RequestId),
+            [EventAssert.Expect<TransactionRequested>(intent => intent.StartPeriod == 0),
+                EventAssert.Expect<TransactionPosted>(posted => posted.AmountCents == 125)], ct);
+    }
+
     /// <summary>A proven hint bounds ledger reads by the rollout lag while an unproven hint falls back.</summary>
     [Theory]
     [InlineData(null, 0, 9)]
@@ -630,8 +654,10 @@ public sealed class TransactionFeatureTests
     sealed class PostingPeriodHint : IPostingPeriodHint
     {
         internal long? Period { get; set; }
+        internal Exception? Failure { get; init; }
 
-        public ValueTask<long?> ReadAsync(TenantId tenant, Uuid accountId, CancellationToken ct) => ValueTask.FromResult(Period);
+        public ValueTask<long?> ReadAsync(TenantId tenant, Uuid accountId, CancellationToken ct) =>
+            Failure is { } failure ? ValueTask.FromException<long?>(failure) : ValueTask.FromResult(Period);
     }
 
     sealed class CountingReader(IAggregateReader inner, Func<EventStreamAddress, bool> matches, Action seen) : IAggregateReader
