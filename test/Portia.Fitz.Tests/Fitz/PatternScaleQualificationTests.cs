@@ -79,6 +79,7 @@ public sealed class PatternScaleQualificationTests
     [InlineData("--startup 0")]
     [InlineData("--probe 0")]
     [InlineData("--areas 999")]
+    [InlineData("--smoke --workers 2 --kill-worker --victim 1")]
     public void ShouldRejectOptionsGivenSkippedOrInvalidPhase(string command)
     {
         // Arrange
@@ -89,6 +90,25 @@ public sealed class PatternScaleQualificationTests
 
         // Assert
         Assert.IsType<ArgumentException>(exception);
+    }
+
+    /// <summary>Either build can be selected as the old owner in a two-worker handoff.</summary>
+    [Theory]
+    [InlineData("0")]
+    [InlineData("1")]
+    public void ShouldSelectHandoffDirectionGivenTwoWorkerBuilds(string victim)
+    {
+        // Arrange
+        var assembly = typeof(PatternScaleOptions).Assembly.Location;
+        string[] arguments = ["--smoke", "--workers", "2", "--kill-worker", "--prior-worker", assembly, "--victim", victim];
+
+        // Act
+        var options = PatternScaleOptions.Parse(arguments);
+
+        // Assert
+        var description = System.Text.Json.JsonSerializer.SerializeToElement(options.Describe());
+        Assert.Equal(assembly, description.GetProperty("PriorWorkerAssembly").GetString());
+        Assert.Equal(victim, description.GetProperty("Victim").GetRawText());
     }
 
     /// <summary>Record the exact tuning used by the resource-limited containers.</summary>

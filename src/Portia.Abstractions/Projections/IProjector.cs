@@ -9,7 +9,8 @@ public static class ProjectorDispatch<T> where T : class, IProjector
 {
     sealed record Dispatch(
         Func<T, IReadOnlyList<DomainEventRecord>, IProjectorContext, CancellationToken, ValueTask<Result>> Invoke,
-        IReadOnlyList<string> Subscriptions);
+        IReadOnlyList<string> Subscriptions,
+        IReadOnlyList<Type> EventTypes);
 
     static Dispatch? Registered;
 
@@ -25,17 +26,32 @@ public static class ProjectorDispatch<T> where T : class, IProjector
     public static void Register(
         Func<T, IReadOnlyList<DomainEventRecord>, IProjectorContext, CancellationToken, ValueTask<Result>> dispatch,
         params string[] subscriptions
-    )
+    ) => Install(new Dispatch(dispatch, Array.AsReadOnly(subscriptions), []));
+
+    /// <summary>Installs generated dispatch and its event selection.</summary>
+    /// <param name="dispatch">Applies an ordered batch.</param>
+    /// <param name="subscriptions">The event types selected by the dispatch.</param>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1000", Justification = "The generated dispatch is stored per closed projector type.")]
+    public static void RegisterGenerated(
+        Func<T, IReadOnlyList<DomainEventRecord>, IProjectorContext, CancellationToken, ValueTask<Result>> dispatch,
+        params (Type EventType, string Description)[] subscriptions
+    ) => Install(new Dispatch(dispatch,
+        Array.AsReadOnly(subscriptions.Select(static item => item.Description).ToArray()),
+        Array.AsReadOnly(subscriptions.Select(static item => item.EventType).ToArray())));
+
+    static void Install(Dispatch registration)
     {
-        ArgumentNullException.ThrowIfNull(dispatch);
-        var registration = new Dispatch(dispatch, Array.AsReadOnly(subscriptions));
+        ArgumentNullException.ThrowIfNull(registration.Invoke, "dispatch");
 
         if (Interlocked.CompareExchange(ref Registered, registration, null) is not null)
             throw new InvalidOperationException($"Dispatch already registered for {typeof(T)}.");
     }
 
     internal static Projector Create(T projector, IProjectionStore store, CheckpointIdentity identity)
-        => new DispatchedProjector<T>(projector, Required.Invoke, store, identity);
+    {
+        var dispatch = Required;
+        return new DispatchedProjector<T>(projector, dispatch.Invoke, store, identity) { EventTypes = dispatch.EventTypes };
+    }
 }
 
 /// <summary>Runs one application projector's generated dispatch as Portia's projector.</summary>

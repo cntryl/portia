@@ -17,6 +17,76 @@ static class PatternScaleFleet
     const string WorkerCommand = "pattern-scale-worker";
     const string LeaseExpirations = "fitz_lease_forced_releases_total";
 
+    internal sealed record InstallationResult(
+        int Routes,
+        long Ready,
+        int VerifiedWritesAndEffects,
+        long Handled,
+        long EffectBatches,
+        long PeakMemoryBytes,
+        bool LimitsVerified,
+        long? LeaseLosses,
+        IReadOnlyDictionary<string, long> ProcessorErrors,
+        TimeSpan Emit,
+        TimeSpan CatchUp
+    );
+
+    internal static async Task<InstallationResult> QualifyInstallationAsync(
+        ScaleShape shape,
+        Uri endpoint,
+        int eventCount,
+        int apiRoutes,
+        int? maximumConcurrentPasses,
+        CancellationToken ct
+    )
+    {
+        var installation = new ScaleInstallation(shape, eventCount, apiRoutes, maximumConcurrentPasses);
+        var options = PatternScaleOptions.Parse(["--workers", "1", "--containers"]);
+        await using var client = new FitzClient(new ClientConfig(endpoint) { Timeout = TimeSpan.FromSeconds(30) });
+        await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(90)), ct);
+        var durability = new PatternScaleDurability(client, shape, options.Operations, ScaleHost.CreateEventStore(client));
+        var started = Stopwatch.GetTimestamp();
+        var worker = Worker.Start(0, shape, endpoint, options, new ConcurrentDictionary<Guid, ProbeState>(), installation);
+        (long CaughtUp, int Effects) verified;
+        Exception? failure = null;
+
+        try
+        {
+            while (worker.InstallationEmit is null || !AllReady([worker], shape.Workloads))
+            {
+                EnsureNoUnexpectedExits([worker], "installation startup");
+                await worker.WaitForSampleAsync(ct);
+            }
+
+            verified = await durability.VerifyInstallationAsync(installation, ct);
+            await worker.WaitForSampleAsync(ct);
+            EnsureNoUnexpectedExits([worker], "installation catch-up");
+        }
+        catch (Exception ex)
+        {
+            failure = ex;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                await worker.StopAsync();
+            }
+            catch (Exception) when (failure is not null)
+            {
+                // Cleanup must not replace a failed installation.
+            }
+        }
+
+        if (worker.ExitCode != 0 || worker.ContainerOomKilled || worker.ContainerRestartCount != 0)
+            throw new InvalidOperationException($"Installation worker did not exit cleanly: {worker.Describe()}, {worker.LastError}");
+
+        return new InstallationResult(worker.ApiRoutes, worker.Ready, verified.Effects, worker.Handled, worker.EffectBatches, worker.PeakCgroupMemory,
+            worker.HasExpectedLimits, worker.LeaseLossReports, worker.ProcessorErrors, worker.InstallationEmit!.Value,
+            Stopwatch.GetElapsedTime(started, verified.CaughtUp));
+    }
+
     internal static async Task RunAsync(
         PatternScaleOptions options,
         Uri endpoint,
@@ -226,10 +296,17 @@ static class PatternScaleFleet
 
                 // Recovery: the survivors must re-own the killed worker's shards and catch them up.
                 // Kill the worker owning the most work, so recovery moves real shards.
-                var victim = workers.OrderByDescending(worker => worker.Active).First();
+                var victim = options.Victim is { } index
+                    ? workers[index] : workers.OrderByDescending(worker => worker.Active).First();
+                var verifyTakeover = options.Containers || options.PriorWorkerAssembly is not null;
 
-                if (options.Containers)
+                if (verifyTakeover)
+                {
+                    if (victim.Active == 0)
+                        throw new InvalidOperationException("The selected worker has no workloads to hand off.");
+
                     await durability.PrepareTakeoverAsync(victim.Index, workers.Count, options.Probe, ct);
+                }
 
                 if (options.Qualify)
                 {
@@ -293,14 +370,15 @@ static class PatternScaleFleet
 
                 PatternScaleQualification.RequireRecovery(recovered, Ready(survivors), shape.Workloads);
 
-                if (options.Containers)
+                if (verifyTakeover)
                 {
                     await durability.VerifyTakeoverAsync(options.Probe, ct);
                     await log.WriteAsync("takeover", new
                     {
                         verifiedEffects = durability.EffectCount,
                         staleProjectionRejected = shape.Projectors > 0,
-                        staleCheckpointRejected = shape.Reactors > 0
+                        staleCheckpointRejected = shape.Reactors > 0 && !options.Operations,
+                        staleJournalRejected = shape.Reactors > 0 && options.Operations
                     });
                 }
 
@@ -421,6 +499,10 @@ static class PatternScaleFleet
 
         var shape = new ScaleShape(values["run"], Int("projectors"), Int("reactors"), Int("areas"), Int("tenants"));
         var worker = Int("worker");
+        var installation = values.ContainsKey("installation-events")
+            ? new ScaleInstallation(shape, Int("installation-events"), Int("api-routes"),
+                values.ContainsKey("installation-passes") ? Int("installation-passes") : null)
+            : null;
         var output = new Lock();
         using var stop = new CancellationTokenSource();
         _ = Task.Run(async () =>
@@ -442,11 +524,14 @@ static class PatternScaleFleet
         await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(15)), stop.Token);
         await using var coordination = new FitzClient(new ClientConfig(new Uri(values["endpoint"])) { Timeout = TimeSpan.FromSeconds(30) });
         await coordination.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(15)), stop.Token);
-        var observations = new ScaleObservations(id => Write(new { kind = "handled", worker, probe = id, at = DateTimeOffset.UtcNow.UtcTicks }));
+        var observations = installation is null
+            ? new ScaleObservations(id => Write(new { kind = "handled", worker, probe = id, at = DateTimeOffset.UtcNow.UtcTicks }))
+            : new ScaleObservations();
+        var counters = new ScaleCounters();
         var exceptions = new ExceptionCountingLoggerProvider();
         using var meters = new WorkloadCounts();
-        await using var host = new ScaleHost(client, shape, observations, new ScaleCounters(), exceptions,
-            TimeSpan.FromSeconds(Int("lease-ttl")), values["operations"] == "true", coordination, worker);
+        await using var host = new ScaleHost(client, shape, observations, counters, exceptions,
+            TimeSpan.FromSeconds(Int("lease-ttl")), values["operations"] == "true", coordination, worker, installation);
         await host.StartAsync(stop.Token);
         var process = Process.GetCurrentProcess();
 
@@ -461,6 +546,10 @@ static class PatternScaleFleet
                     worker,
                     active = meters.Active,
                     ready = meters.Ready,
+                    routeCount = host.ApiRouteCount,
+                    installationEmitTicks = installation?.Emit?.Ticks ?? 0,
+                    handled = counters.Handled,
+                    effectBatches = counters.EffectBatches,
                     cpuSeconds = process.TotalProcessorTime.TotalSeconds,
                     workingSetMegabytes = process.WorkingSet64 / 1_048_576,
                     cgroupMemoryBytes = CgroupValue("memory.current"),
@@ -584,6 +673,11 @@ static class PatternScaleFleet
         long _swapLimit;
         string? _cpuLimit;
         string? _exceptions;
+        int _apiRoutes;
+        long _installationEmitTicks;
+        long _handled;
+        long _effectBatches;
+        IReadOnlyDictionary<string, long> _processorErrors = new Dictionary<string, long>();
 
         Worker(Process process, int index, ConcurrentDictionary<Guid, ProbeState> probes)
         {
@@ -601,6 +695,20 @@ static class PatternScaleFleet
         internal string? ContainerName { get; set; }
         internal long Active => Interlocked.Read(ref _active);
         internal long Ready => Interlocked.Read(ref _ready);
+        internal int ApiRoutes => Volatile.Read(ref _apiRoutes);
+        internal long Handled => Interlocked.Read(ref _handled);
+        internal long EffectBatches => Interlocked.Read(ref _effectBatches);
+        internal IReadOnlyDictionary<string, long> ProcessorErrors => Volatile.Read(ref _processorErrors);
+
+        internal TimeSpan? InstallationEmit
+        {
+            get
+            {
+                var ticks = Interlocked.Read(ref _installationEmitTicks);
+                return ticks == 0 ? null : TimeSpan.FromTicks(ticks);
+            }
+        }
+
         internal double CpuSeconds => Volatile.Read(ref _cpu);
         internal long CgroupMemory => Interlocked.Read(ref _cgroupMemory);
         internal long PeakCgroupMemory => Interlocked.Read(ref _peakCgroupMemory);
@@ -617,10 +725,12 @@ static class PatternScaleFleet
             ScaleShape shape,
             Uri endpoint,
             PatternScaleOptions options,
-            ConcurrentDictionary<Guid, ProbeState> probes
+            ConcurrentDictionary<Guid, ProbeState> probes,
+            ScaleInstallation? installation = null
         )
         {
-            var assembly = typeof(PatternScaleFleet).Assembly.Location;
+            var assembly = index == 0 && options.PriorWorkerAssembly is { } prior
+                ? prior : typeof(PatternScaleFleet).Assembly.Location;
             var containerName = $"portia-scale-{shape.Run}-{index}";
             var info = new ProcessStartInfo(options.Containers ? "docker" : "dotnet")
             {
@@ -671,6 +781,20 @@ static class PatternScaleFleet
                      })
             {
                 info.ArgumentList.Add(argument);
+            }
+
+            if (installation is not null)
+            {
+                info.ArgumentList.Add("--installation-events");
+                info.ArgumentList.Add(installation.EventCount.ToString(CultureInfo.InvariantCulture));
+                info.ArgumentList.Add("--api-routes");
+                info.ArgumentList.Add(installation.ApiRoutes.ToString(CultureInfo.InvariantCulture));
+
+                if (installation.MaximumConcurrentPasses is { } passes)
+                {
+                    info.ArgumentList.Add("--installation-passes");
+                    info.ArgumentList.Add(passes.ToString(CultureInfo.InvariantCulture));
+                }
             }
 
             return new Worker(Process.Start(info)!, index, probes)
@@ -790,6 +914,16 @@ static class PatternScaleFleet
                         _cpuLimit = root.GetProperty("cgroupCpuMax").GetString();
                         _exceptions = root.GetProperty("exceptions").GetRawText() + " " +
                                       root.GetProperty("samples").GetRawText();
+                        if (root.TryGetProperty("installationEmitTicks", out var emit) && emit.GetInt64() > 0)
+                        {
+                            Volatile.Write(ref _apiRoutes, root.GetProperty("routeCount").GetInt32());
+                            Interlocked.Exchange(ref _handled, root.GetProperty("handled").GetInt64());
+                            Interlocked.Exchange(ref _effectBatches, root.GetProperty("effectBatches").GetInt64());
+                            Volatile.Write(ref _processorErrors, root.GetProperty("exceptions").EnumerateObject()
+                                .ToDictionary(item => item.Name, item => item.Value.GetInt64()));
+                            Interlocked.Exchange(ref _installationEmitTicks, emit.GetInt64());
+                        }
+
                         Interlocked.Exchange(ref _active, root.GetProperty("active").GetInt64());
                         Interlocked.Exchange(ref _ready, root.GetProperty("ready").GetInt64());
                         Interlocked.Increment(ref _samples);

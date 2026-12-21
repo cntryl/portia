@@ -188,6 +188,34 @@ worker can own a workload before that pass finishes. An event awaiting the first
 the durable stream until the processor catches up. The benchmark measures ownership and readiness
 separately and starts its append probes after readiness.
 
+### Qualify a large application's installation burst
+
+The Fitz installation fixture starts 512 HTTP route mappings and 473 processors across 40
+source areas. Bootstrap commits 10,000 facts for an initial user, roles, permission assignments,
+and domain baselines. The worker runs on Linux Arm64 with 0.5 CPU, 512 MiB of memory, and no swap.
+Fitz runs separately.
+
+```sh
+dotnet test --project test/Portia.Fitz.Tests -c Release \
+  --filter-method '*ShouldSettleInstallationGivenHundredsOfProcessorsAndRoutes'
+```
+
+The timer measures launch to the point when every checkpoint has reached the source tail. The
+fixture then verifies all 118,250 committed projection rows and reactor effects. Its batch reactor
+stores idempotent effects in one buffered Fitz transaction per batch before Portia advances the
+checkpoint in a separate buffered transaction. A broker crash can lose recent buffered commits,
+so these measurements describe acknowledged broker state during the run.
+
+| Worker pass limit | Source emission | Catch-up from launch | Reactor effect transactions | Peak worker memory |
+|---|---:|---:|---:|---:|
+| Resource-derived default | 2.33 s | 18.65 s | 258 | 95.6 MiB |
+| Eight | 1.79 s | 18.62 s | 842 | 88.7 MiB |
+| 24 | 1.89 s | 19.12 s | 2,068 | 90.2 MiB |
+
+The startup fixture sends one event type per area. A separate live Fitz test replays a mix of five
+matching and 95 unrelated events and verifies that generated filters transfer under 10% of the
+event-body bytes of full replay. The measurement excludes protocol framing.
+
 ### Qualify worker memory
 
 Build the Release benchmark from the repository root. The short run exercises Docker, probe
@@ -240,6 +268,18 @@ Compare successive `allocatedMegabytes` readings to measure allocation rates. A 
 write or incomplete recovery returns a nonzero exit code. A successful run ends with `complete`.
 The full qualification allows 15 minutes for each startup and 100 minutes for the whole run.
 `--startup`, `--limit` and `--probe` take seconds. The qualification has no throughput target.
+
+Use `--prior-worker` with the benchmark DLL from the previous build to exercise a rolling
+upgrade with two local workers against the same Fitz broker. Worker 0 runs the prior build and
+worker 1 runs the current build. Run with `--victim 0` and `--victim 1` to exercise both directions.
+Use 24 tenants for the smoke run. The verifier requires the selected victim to own workloads. With `--operations`, the
+verifier reads the successor's operational reactor checkpoint and attempts a stale journal write
+using the prior session. The regular run checks stale standalone reactor checkpoint writes.
+
+```sh
+dotnet "$bench" pattern-scale --smoke --tenants 24 --workers 2 --kill-worker \
+  --prior-worker "$prior_bench" --victim 0
+```
 
 In a local qualification with .NET 11.0.1 on Linux Arm64 containers, the three cold starts took
 89.7, 101.1 and 88.8 seconds. Over the starts and the 30-minute soak the highest worker peak was
@@ -353,7 +393,7 @@ custom binder and are replayed from the start after bounded buffering.
 | `IEventStore` | `FitzEventStore` | `InMemoryEventStore`, `EventStoreConformance` | Implement and run conformance for another backend |
 | `IProjectionStore` | `FitzKvProjectionStore` is an abstract Fitz-KV base | `ProjectionStoreConformance` | Supply the projection data operations and atomic checkpoint commit |
 | `IProjectionCheckpointStore` | `FitzKvCheckpointStore` | `InMemoryProjectionCheckpointStore` | Supply durable reactor progress without Fitz |
-| `IWorkloadCoordinator` | Fitz fleet coordination; `SingleProcessWorkloadCoordinator` for one replica only | `WorkloadCoordinatorConformance` | Run distributed conformance before scaling a custom coordinator beyond one replica |
+| `IWorkloadPartitionCoordinator` | Fitz fleet coordination | `WorkloadCoordinatorConformance` | Run distributed conformance before scaling a custom coordinator beyond one replica |
 | `IPermissionEvaluator` | None | `TestPermissionEvaluator` | Register the application's permission policy when any permission-protected request is selected |
 | `ITenantDirectory` | `EventSourcedTenantDirectory<TStartEvent,TStopEvent>`; also supports resumable cursors | In-process fakes in the test suites | Define authoritative membership events, mapping, and registration |
 

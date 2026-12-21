@@ -43,9 +43,13 @@ abstract class Reactor
     internal IProjectionCheckpointStore Checkpoints { get; }
 
     /// <summary>
-    ///     Whether the reactor accepts bounded batches. A reactor that does not saves progress after each event.
+    ///     Whether the reactor explicitly accepts bounded batches, including with the operations journal.
     /// </summary>
     internal abstract bool IsBatch { get; }
+
+    internal bool SupportsCheckpointBatching { get; init; }
+
+    internal IReadOnlyList<Type> EventTypes { get; init; } = [];
 
     internal Type ComponentType => ApplicationType ?? GetType();
     internal Type? ApplicationType { get; set; }

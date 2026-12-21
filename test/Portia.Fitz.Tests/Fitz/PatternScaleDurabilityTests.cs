@@ -6,6 +6,33 @@ namespace Cntryl.Portia;
 [Trait("Category", "BrokerIntegration")]
 public sealed class PatternScaleDurabilityTests(FitzBrokerFixture broker)
 {
+    /// <summary>Reads the native projection progress record alongside the reactor checkpoint.</summary>
+    [Fact]
+    public async Task ShouldVerifyCommittedProgressGivenAProjectorAndAReactor()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await broker.CreateClientAsync();
+        var shape = new ScaleShape($"probe-{Guid.NewGuid():N}"[..20], 1, 1, 1, 1);
+        var tenant = shape.Tenant(0);
+        var area = shape.Area(0);
+        var probe = Guid.NewGuid();
+        var aggregate = Uuid.CreateVersion4();
+        var observations = new ScaleObservations();
+        using var errors = new ExceptionCountingLoggerProvider();
+        await using var host = new ScaleHost(client, shape, observations, new ScaleCounters(), errors);
+        await host.StartAsync(ct);
+        await host.Events.AppendAsync(new EventStreamAddress(tenant, area, aggregate.ToString()), 0,
+            [DomainEventSeed.Attach(new ScaleBenchmarkEvent(probe), aggregate, 1)], ct);
+        var durability = new PatternScaleDurability(client, shape, false, host.Events);
+
+        // Act
+        await durability.VerifyAsync(tenant, area, probe, TimeSpan.FromSeconds(30), ct);
+
+        // Assert
+        Assert.Equal(2, durability.EffectCount);
+    }
+
     /// <summary>Checkpoint advancement cannot stand in for a missing reactor effect.</summary>
     [Fact]
     public async Task ShouldRejectMissingEffectGivenAdvancedReactorCheckpoint()

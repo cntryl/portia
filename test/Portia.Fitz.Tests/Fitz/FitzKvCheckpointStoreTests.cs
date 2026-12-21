@@ -12,6 +12,74 @@ public sealed class FitzKvCheckpointStoreTests
 {
     static readonly CheckpointIdentity Identity = new("reactor", EventStreamPattern.ForPattern("tenant", "orders"));
 
+    /// <summary>Ten ordered reactions share one buffered Fitz checkpoint commit.</summary>
+    [Fact]
+    public async Task ShouldCommitOneBufferedCheckpointGivenTenReadyReactions()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var checkpoints = new FitzKvCheckpointStore(client, "kv://portia/state/checkpoints");
+        var events = new InMemoryEventStore();
+        var aggregate = Uuid.CreateVersion4();
+        var values = Enumerable.Range(1, 10).ToArray();
+        await events.AppendAsync(new EventStreamAddress("tenant", "orders", aggregate.ToString()), 0,
+            values.Select(value => DomainEventSeed.Attach(new ValueChanged(value), aggregate, (ulong)value)).ToArray(), ct);
+        var tail = await events.GetTailCursorAsync(Identity.Pattern, ct);
+        var handler = new CheckpointBatchReactor();
+        var reactor = TestProcessors.Reactor(handler, checkpoints, Identity.Pattern, Identity.ComponentName);
+
+        // Act
+        var checkpoint = await new ReactorRunner(events).RunAsync(reactor, ProjectionCheckpoint.Start, ct: ct);
+
+        // Assert
+        Assert.Equal(values, handler.Values);
+        Assert.Equal(tail, checkpoint.Cursor);
+        var transaction = Assert.Single(client.Transactions);
+        Assert.Equal(KvMode.ReadWrite, transaction.Mode);
+        Assert.Equal(KvDurability.Buffered, transaction.Durability);
+        Assert.Equal(1, transaction.Commits);
+        Assert.Equal(checkpoint, await checkpoints.LoadAsync(Identity, ct));
+    }
+
+    internal sealed class CheckpointBatchReactor : IReactorHandler<ValueChanged>
+    {
+        internal List<int> Values { get; } = [];
+
+        public ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
+        {
+            Values.Add(context.Trigger.Value);
+            return ValueTask.FromResult(Result.Success);
+        }
+    }
+
+    /// <summary>A failure while saving source evidence rolls back the checkpoint in the same transaction.</summary>
+    [Fact]
+    public async Task ShouldPreserveCheckpointGivenSourceEvidenceWriteFailure()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var client = new FakeKvClient();
+        var checkpoints = new FitzKvCheckpointStore(client, "kv://portia/state/checkpoints");
+        var previous = new ProjectionCheckpoint(new EventCursor("before"));
+        var next = new ProjectionCheckpoint(new EventCursor("after"));
+        var stream = new EventStreamAddress("tenant", "orders", "original");
+        var position = new DomainEventPosition(stream, 17, Uuid.CreateVersion4());
+        await checkpoints.SaveAsync(Identity, previous, ct);
+        var refused = new IOException("source evidence write failed");
+        var checkpointKey = FitzKvCheckpoints.Key(Identity);
+        client.RefuseWrite = (_, key, _) => key.Span.SequenceEqual(checkpointKey.Span) ? null : refused;
+
+        // Act
+        var error = await Record.ExceptionAsync(() => ((IReactionCheckpointSourceStore)checkpoints)
+            .SaveAsync(Identity, previous, next, position, ct).AsTask());
+
+        // Assert
+        Assert.Same(refused, error);
+        Assert.Equal(previous, await checkpoints.LoadAsync(Identity, ct));
+        Assert.Single(client.Committed);
+    }
+
     /// <summary>A persisted reset survives a new reactor store instance.</summary>
     [Fact]
     public async Task ShouldReloadStartGivenReset()

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Cntryl.Fitz;
 using Cntryl.Portia.Testing;
 
@@ -10,6 +11,8 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
     internal int EffectCount => _effects.Count;
     string? _takeoverTenant;
     ProjectionCheckpoint _before;
+    OperationalProcessorState? _priorOwner;
+    string OperationsRoute => $"kv://{shape.Run}/scale/operations";
 
     // Probes are serialized, so the source tail stays fixed until every matching processor has
     // reached it. A duplicate callback cannot stand in for another processor's checkpoint or data.
@@ -20,12 +23,45 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
         var token = deadline.Token;
         var pattern = EventStreamPattern.ForPattern(tenant, area);
         var tail = await events.GetTailCursorAsync(pattern, token);
-
-        if (tail == EventCursor.Start || shape.ProcessorsInArea(area) == 0)
-            throw new InvalidOperationException("The scale probe has no source event or matching processors.");
-
-        var requests = new List<KvGetBatchRequest>();
+        var targets = TargetsFor(tenant, area, pattern);
+        await WaitForProgressAsync(tail, targets, token);
         var key = probe.ToByteArray();
+        var added = targets.Select(target => new KvGetBatchRequest(target.Effects, key)).ToArray();
+        await CheckEffectsAsync(added, token);
+        _effects.AddRange(added);
+    }
+
+    internal async Task<(long CaughtUp, int Effects)> VerifyInstallationAsync(ScaleInstallation installation, CancellationToken ct)
+    {
+        var tenant = shape.Tenant(0);
+
+        for (var index = 0; index < shape.Areas; index++)
+        {
+            var area = shape.Area(index);
+            var pattern = EventStreamPattern.ForPattern(tenant, area);
+            var tail = await events.GetTailCursorAsync(pattern, ct);
+            await WaitForProgressAsync(tail, TargetsFor(tenant, area, pattern), ct);
+        }
+
+        var caughtUp = Stopwatch.GetTimestamp();
+        var count = 0;
+
+        for (var index = 0; index < shape.Areas; index++)
+        {
+            var area = shape.Area(index);
+            var pattern = EventStreamPattern.ForPattern(tenant, area);
+            var targets = TargetsFor(tenant, area, pattern);
+            var keys = installation.FactsForArea(index).Select(probe => probe.ToByteArray()).ToArray();
+            await CheckEffectsAsync(targets.SelectMany(target => keys.Select(key => new KvGetBatchRequest(target.Effects, key))), ct);
+            count += targets.Count * keys.Length;
+        }
+
+        return (caughtUp, count);
+    }
+
+    List<DurableTarget> TargetsFor(string tenant, string area, EventStreamPattern pattern)
+    {
+        var targets = new List<DurableTarget>();
 
         for (var slot = 0; slot < shape.Projectors; slot++)
         {
@@ -34,11 +70,10 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
 
             var identity = new CheckpointIdentity($"scale-projector-{slot}", pattern);
             var route = FitzKvCheckpoints.ProjectionRoute(shape.ProjectionRoute, identity);
-            requests.Add(new KvGetBatchRequest(route, FitzKvCheckpoints.Key(identity)));
-            _effects.Add(new KvGetBatchRequest(route, key));
+            targets.Add(new DurableTarget(new KvGetBatchRequest(route, FitzKvCheckpoints.Key(identity)), route));
         }
 
-        var checkpointRoute = operations ? $"kv://{shape.Run}/scale/operations" : shape.CheckpointRoute;
+        var checkpointRoute = operations ? OperationsRoute : shape.CheckpointRoute;
 
         for (var slot = 0; slot < shape.Reactors; slot++)
         {
@@ -46,16 +81,28 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
                 continue;
 
             var identity = new CheckpointIdentity($"scale-reactor-{slot}", pattern);
-            requests.Add(new KvGetBatchRequest(FitzKvCheckpoints.WorkloadRoute(checkpointRoute, identity),
-                FitzKvCheckpoints.Key(identity)));
-            _effects.Add(new KvGetBatchRequest(ScaleShape.EffectRoute(tenant, slot), key));
+            var route = FitzKvCheckpoints.WorkloadRoute(checkpointRoute, identity);
+            targets.Add(new DurableTarget(new KvGetBatchRequest(route, FitzKvCheckpoints.Key(identity)),
+                ScaleShape.EffectRoute(tenant, slot)));
         }
+
+        return targets;
+    }
+
+    sealed record DurableTarget(KvGetBatchRequest Checkpoint, string Effects);
+
+    async Task WaitForProgressAsync(EventCursor tail, IReadOnlyList<DurableTarget> requests, CancellationToken token)
+    {
+        if (tail == EventCursor.Start || requests.Count == 0)
+            throw new InvalidOperationException("The scale probe has no source event or matching processors.");
 
         foreach (var batch in requests.Chunk(64))
         {
+            var reads = Array.ConvertAll(batch, entry => entry.Checkpoint);
+
             while (true)
             {
-                var stored = await client.Kv.GetBatchAsync(batch, token);
+                var stored = await client.Kv.GetBatchAsync(reads, token);
 
                 if (stored.Count == batch.Length &&
                     stored.All(result => result is KvFound found && FitzKvCheckpoints.Decode(found.Value.Span) == tail))
@@ -67,7 +114,6 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
             }
         }
 
-        await CheckEffectsAsync(_effects.TakeLast(requests.Count), token);
     }
 
     async Task CheckEffectsAsync(IEnumerable<KvGetBatchRequest> expected, CancellationToken ct)
@@ -101,6 +147,15 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
             .First(tenant => shards.Contains(FitzWorkloadShards.Route(options,
                 new WorkloadIdentity("probe", new TenantId(tenant)))));
         _before = await AppendAsync(_takeoverTenant, timeout, ct);
+
+        if (operations && shape.Reactors > 0)
+        {
+            var pattern = EventStreamPattern.ForPattern(_takeoverTenant, shape.Area(0));
+            var target = new OperationalTarget("scale-reactor-0", pattern.ToString(), new OperationalScope(_takeoverTenant));
+            var store = new FitzOperationalStore(client.Kv, OperationsRoute);
+            _priorOwner = await store.ReadAsync(target, ct)
+                          ?? throw new InvalidOperationException("The original owner has no committed reactor journal.");
+        }
     }
 
     internal async Task VerifyTakeoverAsync(TimeSpan timeout, CancellationToken ct)
@@ -113,7 +168,23 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
 
         var pattern = EventStreamPattern.ForPattern(tenant, shape.Area(0));
 
-        if (shape.Reactors > 0)
+        if (_priorOwner is { } prior)
+        {
+            var store = new FitzOperationalStore(client.Kv, OperationsRoute);
+            var current = await store.ReadAsync(prior.Target, ct);
+
+            if (current is null || current.OwnerSession == prior.OwnerSession || current.Checkpoint != after.Cursor.Value)
+                throw new InvalidOperationException("The replacement owner did not commit the operational reactor checkpoint.");
+
+            var stale = prior with { Revision = checked(prior.Revision + 1) };
+
+            if (await store.CompareExchangeAsync(stale, prior.Revision, prior.OwnerSession, ct) ||
+                await store.LoadAsync(prior.Target.Identity, ct) != after)
+            {
+                throw new InvalidOperationException("The old journal owner changed committed state after takeover.");
+            }
+        }
+        else if (shape.Reactors > 0)
         {
             var identity = new CheckpointIdentity("scale-reactor-0", pattern);
             var store = new FitzKvCheckpointStore(client.Kv, shape.CheckpointRoute);
@@ -161,5 +232,5 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
         return new ProjectionCheckpoint(await events.GetTailCursorAsync(EventStreamPattern.ForPattern(tenant, area), ct));
     }
 
-    sealed class ProjectionProbe(IKvClient kv, string route, string component) : FitzKvProjectionStore(kv, route, component);
+    sealed class ProjectionProbe(IKvClient kv, string route, string projector) : FitzKvProjectionStore(kv, route, projector);
 }

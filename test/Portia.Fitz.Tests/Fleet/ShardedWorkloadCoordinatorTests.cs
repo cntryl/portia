@@ -6,38 +6,100 @@ namespace Cntryl.Portia;
 /// <summary>Workloads are owned through a fixed set of tenant-affine shard leases, not one lease per workload.</summary>
 public sealed class ShardedWorkloadCoordinatorTests
 {
-    /// <summary>Materializes identities only for the owned shard, given a compact fleet snapshot.</summary>
+    /// <summary>A shard driver gets immutable membership snapshots for the life of its lease.</summary>
     [Fact]
-    public void ShouldMaterializeOnlyOwnedShardGivenCompactFleetSnapshot()
+    public async Task ShouldRefreshMembershipGivenAnOwnedShard()
+    {
+        // Arrange
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var ct = lifetime.Token;
+        var leases = new InMemoryLeaseClient();
+        var options = SingleWorkerMembership.Options(TimeSpan.FromSeconds(30)) with { ShardCount = 1 };
+        var coordinator = new ShardedWorkloadCoordinator(leases, new SingleWorkerMembership(), options);
+        var first = new WorkloadIdentity("bootstrap");
+        var second = new WorkloadIdentity("projector", new TenantId("a"));
+        IReadOnlyCollection<WorkloadIdentity> membership = [first];
+        var ready = new TaskCompletionSource<Func<ShardedWorkloadCoordinator.ShardWorkloads>>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // Act
+        var run = coordinator.RunShardsAsync(() => Volatile.Read(ref membership), async (snapshot, token) =>
+        {
+            ready.SetResult(snapshot);
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+        }, ct);
+        ShardedWorkloadCoordinator.ShardWorkloads before;
+        ShardedWorkloadCoordinator.ShardWorkloads after;
+
+        try
+        {
+            var snapshot = await ready.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            before = snapshot();
+            Volatile.Write(ref membership, [first, second]);
+            after = snapshot();
+        }
+        finally
+        {
+            await lifetime.CancelAsync();
+            await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        }
+
+        // Assert
+        Assert.Equal(first, Assert.Single(before));
+        Assert.Equal(2, after.Count);
+        Assert.Contains(first, after);
+        Assert.Contains(second, after);
+        Assert.Single(leases.Acquisitions);
+    }
+
+    /// <summary>Retains tenant membership independently of processor count.</summary>
+    [Fact]
+    public void ShouldIndexOwnedTenantsWithoutMaterializingWorkloadsGivenCompactFleetSnapshot()
     {
         // Arrange
         const int tenantCount = 1_000;
         const int processorCount = 473;
         const int shardCount = 64;
-        var registrations = Enumerable.Range(0, processorCount)
-            .Select(index => new CoordinatedWorkload($"processor-{index}", WorkloadScope.PerTenant,
-                static (_, _) => Task.CompletedTask)).ToArray();
-        var registry = new ActiveWorkloadRegistry(registrations);
         var tenants = Enumerable.Range(0, tenantCount).Select(index => new TenantId($"tenant-{index}")).ToArray();
-
-        foreach (var tenant in tenants)
-            registry.TenantStarted(tenant);
-
-        var snapshot = registry.Snapshot();
         var shard = FitzWorkloadShards.Shard(tenants[0], shardCount);
-        var buckets = new ShardedWorkloadCoordinator.ShardBuckets(() => snapshot, shardCount);
-        var before = GC.GetAllocatedBytesForCurrentThread();
+        var expected = tenants.Where(tenant => FitzWorkloadShards.Shard(tenant, shardCount) == shard).ToHashSet();
+        var small = CreateBuckets(1);
+        var large = CreateBuckets(processorCount);
+        // Warm the lookup before measuring the same index with different processor counts.
+        _ = CreateBuckets(1).Get(shard);
 
         // Act
-        var selected = buckets.Get(shard);
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        var expected = tenants.Where(tenant => FitzWorkloadShards.Shard(tenant, shardCount) == shard).ToHashSet();
+        var (few, smallAllocation) = Measure(small);
+        var (selected, largeAllocation) = Measure(large);
+        var expanded = selected.ToArray();
 
         // Assert
+        Assert.Equal(expected.Count, few.Count);
         Assert.Equal(expected.Count * processorCount, selected.Count);
-        Assert.All(selected, identity => Assert.Contains(identity.Tenant!.Value, expected));
-        Assert.True(allocated < 2_000_000,
-            $"Expected under 2 MB allocated but observed {allocated:N0} bytes for one shard.");
+        Assert.Equal(selected.Count, expanded.Distinct().Count());
+        Assert.All(expanded, identity => Assert.Contains(identity.Tenant!.Value, expected));
+        Assert.True(largeAllocation <= smallAllocation + 64 * 1024,
+            $"A shard allocated {largeAllocation:N0} bytes with {processorCount} processors and {smallAllocation:N0} with one.");
+
+        ShardedWorkloadCoordinator.ShardBuckets CreateBuckets(int processors)
+        {
+            var registrations = Enumerable.Range(0, processors)
+                .Select(index => new CoordinatedWorkload($"processor-{index}", WorkloadScope.PerTenant,
+                    static (_, _) => Task.CompletedTask)).ToArray();
+            var registry = new ActiveWorkloadRegistry(registrations);
+
+            foreach (var tenant in tenants)
+                registry.TenantStarted(tenant);
+
+            var snapshot = registry.Snapshot();
+            return new ShardedWorkloadCoordinator.ShardBuckets(() => snapshot, shardCount);
+        }
+
+        (IReadOnlyCollection<WorkloadIdentity> Identities, long Bytes) Measure(ShardedWorkloadCoordinator.ShardBuckets buckets)
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var identities = buckets.Get(shard);
+            return (identities, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
     }
 
     /// <summary>Removes revoked tenant work, given a compact snapshot update.</summary>

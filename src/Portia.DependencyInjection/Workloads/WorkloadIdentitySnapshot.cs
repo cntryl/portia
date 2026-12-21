@@ -6,11 +6,12 @@ namespace Cntryl.Portia;
 sealed class WorkloadIdentitySnapshot(
     WorkloadIdentity[] global,
     string[] tenantWorkloadNames,
+    IReadOnlySet<string> tenantWorkloadNameIndex,
     WorkloadIdentitySnapshot.TenantGroup[] tenants) : IReadOnlyCollection<WorkloadIdentity>
 {
     // Sharded coordinators filter tenants before constructing any per-tenant identities.
     internal ReadOnlySpan<WorkloadIdentity> GlobalIdentities => global;
-    internal ReadOnlySpan<string> TenantWorkloadNames => tenantWorkloadNames;
+    internal IReadOnlySet<string> TenantWorkloadNames => tenantWorkloadNameIndex;
     internal ReadOnlySpan<TenantGroup> ActiveTenants => tenants;
 
     public int Count => checked(global.Length + tenantWorkloadNames.Length * tenants.Length);

@@ -73,6 +73,16 @@ sealed class ProjectorRunner(IDomainEventReader reader)
 
         options.ObserveStage?.Invoke("verify_resume");
         await VerifyResumeAsync(projector.Store, identity, checkpoint, ct).ConfigureAwait(false);
+
+        if (session is null && versioned is null && !options.CheckIdle && projector.EventTypes.Count > 0 &&
+            projector.Store is IProjectionSourceStore or IFilteredProjectionCheckpointStore && _reader is IFilteredProcessorSource filtered)
+        {
+            var result = await TryRunFilteredPassAsync(filtered, projector, checkpoint, options, ct).ConfigureAwait(false);
+
+            if (result is { } filteredResult)
+                return filteredResult;
+        }
+
         var records = new List<DomainEventRecord>(Math.Min(batchSize, options.MaxEventsPerPass));
         var processed = 0;
         var budgetExhausted = false;
@@ -155,6 +165,50 @@ sealed class ProjectorRunner(IDomainEventReader reader)
         }
     }
 
+    static async ValueTask<ProjectionPassResult?> TryRunFilteredPassAsync(
+        IFilteredProcessorSource filtered,
+        Projector projector,
+        ProjectionCheckpoint checkpoint,
+        ProjectionRunOptions options,
+        CancellationToken ct
+    )
+    {
+        var identity = projector.Identity;
+        var scanned = 0;
+
+        try
+        {
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                options.ObserveStage?.Invoke("source_read");
+                var remaining = Math.Min(options.MaxBatchSize, options.MaxEventsPerPass - scanned);
+                var page = await filtered.ReadProcessorPageAsync(identity.Pattern, checkpoint.Cursor,
+                    projector.EventTypes, remaining, ct).ConfigureAwait(false);
+
+                if (page is null)
+                    return scanned == 0 ? null : new ProjectionPassResult(checkpoint, ContinueImmediately: true, scanned);
+
+                if (page.Scanned == 0)
+                    return new ProjectionPassResult(checkpoint, ContinueImmediately: false, scanned);
+
+                options.ObserveStage?.Invoke("projection_batch");
+                checkpoint = await CommitAsync(null, projector, page.Events.ToList(), checkpoint, identity, ct, page)
+                    .ConfigureAwait(false);
+                scanned += page.Scanned;
+                options.RecordProgress?.Invoke();
+
+                if (page.CaughtUp || scanned >= options.MaxEventsPerPass || options.ShouldYield?.Invoke() == true)
+                    return new ProjectionPassResult(checkpoint, ContinueImmediately: !page.CaughtUp, scanned);
+            }
+        }
+        catch (Exception ex) when (ex is not ProcessorFailureException &&
+                                   (ex is not OperationCanceledException || !ct.IsCancellationRequested))
+        {
+            throw new ProcessorFailureException(identity, checkpoint, ProcessorFailureStage.Reading, innerException: ex);
+        }
+    }
+
     async ValueTask VerifyResumeAsync(
         IProjectionStore store,
         CheckpointIdentity identity,
@@ -164,15 +218,20 @@ sealed class ProjectorRunner(IDomainEventReader reader)
     {
         ct.ThrowIfCancellationRequested();
 
-        if (checkpoint == ProjectionCheckpoint.Start || store is not IProjectionSourceStore sourceStore)
+        if (checkpoint == ProjectionCheckpoint.Start)
             return;
 
         try
         {
-            var source = await sourceStore.ReadCheckpointSourceAsync(new ProjectionBatchContext(identity, checkpoint), ct)
-                .ConfigureAwait(false);
+            var context = new ProjectionBatchContext(identity, checkpoint);
+            var source = store switch
+            {
+                IProjectionSourceStore required => await required.ReadCheckpointSourceAsync(context, ct).ConfigureAwait(false),
+                IFilteredProjectionCheckpointStore filtered => await filtered.ReadFilteredCheckpointAsync(context, ct).ConfigureAwait(false),
+                _ => null
+            };
 
-            if (source is null || !await source.MatchesAsync(_reader, ct).ConfigureAwait(false))
+            if (source is null ? store is IProjectionSourceStore : !await source.MatchesAsync(_reader, ct).ConfigureAwait(false))
                 throw new InvalidOperationException("The projection checkpoint's source record is missing or has changed. Rebuild from retained history.");
         }
         catch (Exception error) when (error is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -187,14 +246,15 @@ sealed class ProjectorRunner(IDomainEventReader reader)
         List<DomainEventRecord> records,
         ProjectionCheckpoint checkpoint,
         CheckpointIdentity identity,
-        CancellationToken ct
+        CancellationToken ct,
+        FilteredProcessorPage? page = null
     )
     {
         var started = PortiaTelemetry.StartTimestamp();
         var count = records.Count;
-        var first = records[0];
-        var last = records[^1];
-        var nextCheckpoint = new ProjectionCheckpoint(last.NextCursor);
+        var first = count == 0 ? null : records[0];
+        var last = count == 0 ? null : records[^1];
+        var nextCheckpoint = new ProjectionCheckpoint(page?.NextCursor ?? last!.NextCursor);
         var outcome = "success";
         var stage = ProcessorFailureStage.Beginning;
         var confirmed = checkpoint;
@@ -213,15 +273,20 @@ sealed class ProjectorRunner(IDomainEventReader reader)
             stage = ProcessorFailureStage.Handling;
             ct.ThrowIfCancellationRequested();
             using var observation = session?.Observe();
-            var result = await projector.ProjectAsync(records, new ProjectorContext(identity), ct)
-                .ConfigureAwait(false);
-            ct.ThrowIfCancellationRequested();
 
-            if (!result.IsSuccess)
-                throw new ProcessorFailureException(identity, checkpoint, stage, first, last, error: result.Error);
+            if (count > 0)
+            {
+                var result = await projector.ProjectAsync(records, new ProjectorContext(identity), ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+
+                if (!result.IsSuccess)
+                    throw new ProcessorFailureException(identity, checkpoint, stage, first, last, error: result.Error);
+            }
 
             if (projector.Store is IProjectionSourceStore sourceStore)
-                await sourceStore.StageCheckpointSourceAsync(DomainEventPosition.FromRecord(last), ct).ConfigureAwait(false);
+                await sourceStore.StageCheckpointSourceAsync(page?.Source ?? DomainEventPosition.FromRecord(last!), ct).ConfigureAwait(false);
+            else if (page?.Source is { } position && projector.Store is IFilteredProjectionCheckpointStore filteredStore)
+                await filteredStore.StageFilteredCheckpointAsync(nextCheckpoint, position, ct).ConfigureAwait(false);
 
             stage = ProcessorFailureStage.Committing;
             await batch.CommitAsync(nextCheckpoint, ct).ConfigureAwait(false);
@@ -281,7 +346,7 @@ sealed class ProjectorRunner(IDomainEventReader reader)
         finally
         {
             PortiaTelemetry.ProcessorBatchFinished(started, projector.Name, "projector", outcome,
-                committed ? count : 0, committed ? last.Event.Metadata.OccurredOn : null);
+                committed ? count : 0, committed ? last?.Event.Metadata.OccurredOn : null);
         }
 
         if (failure is not null)

@@ -17,7 +17,7 @@ managed request workers by transport when a host supplies a different inbound co
 
 | Capability | Application contract and delivery |
 | --- | --- |
-| Workload coordination | `IWorkloadCoordinator` controls placement and checkpoint fencing. Fitz uses renewable leases tied to live sessions. |
+| Workload coordination | Fitz places shards through renewable leases tied to live sessions. Existing `IWorkloadCoordinator` registrations still work. `IWorkloadPartitionCoordinator` supports bounded dispatch under shard ownership. |
 | Streams | `IEventStore` provides ordered committed events, expected positions, and unknown commit outcomes. |
 | KV | Use the existing projection, checkpoint, tenant snapshot, and operations contracts. An application's repository owns native query semantics. Transactional projectors commit model writes and their checkpoint together. |
 | Queues | `IRequestQueuePublisher` and `IRequestQueueConsumer` expose typed work. Fitz acceptance is best effort across crashes. Use durable intent and stable operation IDs for required work. |
@@ -54,6 +54,19 @@ Buffered projection commits keep model writes and their checkpoint atomic, but r
 state can be lost after a broker crash. Rebuild derived data from events and make reactor effects
 safe to replay.
 See [projectors and reactors](projectors-and-reactors.md#fitz-kv-persistence) for repository wiring.
+
+## Filtered processor reads
+
+Portia derives Fitz stream filters from generated reactor and projector handlers. It excludes
+an event only when the broker recognizes its exact registered discriminator and schema version
+and the processor cannot handle that type. Untagged records, unknown versions, and brokers
+that lack filtering support use ordinary reads. Journaled passes and versioned projection
+rebuilds also use ordinary reads.
+
+A processor can checkpoint across unrelated records only when Fitz confirms contiguous server
+filtering. Portia commits the source receipt alongside the same cursor that older workers
+read. Projection rows and their checkpoint share one transaction. Standalone reactors save
+progress after their effects succeed.
 
 ## Queue publication options
 

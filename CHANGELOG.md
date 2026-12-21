@@ -6,6 +6,17 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+- Generated single-event reactors with standalone checkpoints save once per successful bounded
+  batch. Handling remains ordered. On failure, retry starts at the prior checkpoint and reuses
+  the same effect IDs. Journaled single-event attempts retain one event per attempt.
+- Fitz workers schedule bounded passes beneath existing shard leases. Custom partition
+  coordinators can register `IWorkloadPartitionCoordinator` and provide lazy membership snapshots.
+  [Workload coordination](docs/application-setup.md#workload-coordination)
+
+- Fitz filters known unrelated event versions for generated reactors and projectors on supported
+  streams. Processors commit evidence for skipped progress alongside the existing cursor encoding.
+  Older and untagged events remain readable. [Filtered processor reads](docs/fitz.md#filtered-processor-reads)
+
 ## 0.24.10
 
 - Run Fitz, Cassie, and Sqrzl test and qualification workflows from `:latest` instead of

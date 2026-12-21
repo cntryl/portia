@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.Logging;
 
@@ -35,6 +36,16 @@ sealed class ShardedWorkloadCoordinator(
         CancellationToken ct
     )
     {
+        ArgumentNullException.ThrowIfNull(run);
+        return RunShardsAsync(workloads, (snapshot, token) => SuperviseAsync(snapshot, run, token), ct);
+    }
+
+    internal Task RunShardsAsync(
+        Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
+        Func<Func<ShardWorkloads>, CancellationToken, Task> run,
+        CancellationToken ct
+    )
+    {
         ArgumentNullException.ThrowIfNull(workloads);
         ArgumentNullException.ThrowIfNull(run);
         var routes = Enumerable.Range(0, options.ShardCount)
@@ -43,25 +54,42 @@ sealed class ShardedWorkloadCoordinator(
             .ToDictionary(item => item.route, item => item.shard, StringComparer.Ordinal);
         var buckets = new ShardBuckets(workloads, options.ShardCount);
         var fleet = new FleetPartitionRunner(leases, membership, logger, _clock);
-        return fleet.RunAsync(routes, (route, token) => SuperviseAsync(shards[route], buckets, run, token), options, ct);
+        return fleet.RunAsync(routes, RunOwnedShardAsync, options, ct);
+
+        async Task RunOwnedShardAsync(string route, CancellationToken token)
+        {
+            var shard = shards[route];
+
+            try
+            {
+                await run(() => buckets.Get(shard), token).ConfigureAwait(false);
+            }
+            finally
+            {
+                buckets.Release(shard);
+            }
+        }
     }
 
     async Task SuperviseAsync(
-        int shard,
-        ShardBuckets buckets,
+        Func<ShardWorkloads> snapshot,
         Func<WorkloadIdentity, CancellationToken, Task> run,
         CancellationToken ct
     )
     {
         var running = new Dictionary<WorkloadIdentity, Running>();
         var stopping = new Dictionary<WorkloadIdentity, Running>();
+        ShardWorkloads? previous = null;
+        IEnumerator<WorkloadIdentity>? candidates = null;
+        WorkloadIdentity? pending = null;
         Exception? terminal = null;
 
         try
         {
             while (!ct.IsCancellationRequested)
             {
-                var desired = buckets.Get(shard);
+                var desired = snapshot();
+                var rescan = !ReferenceEquals(desired, previous);
 
                 if (admission is not null)
                 {
@@ -70,75 +98,112 @@ sealed class ShardedWorkloadCoordinator(
                     _starts.SetMaximum(adjusted);
                 }
 
-                foreach (var (identity, current) in running.ToArray())
+                if (rescan)
                 {
-                    if (desired.Contains(identity))
-                        continue;
+                    previous = desired;
 
-                    _ = running.Remove(identity);
-                    stopping.Add(identity, current);
+                    foreach (var (identity, current) in running)
+                    {
+                        if (desired.Contains(identity))
+                            continue;
+
+                        _ = running.Remove(identity);
+                        stopping.Add(identity, current);
+                    }
                 }
 
                 await CancelAsync([.. stopping.Values]).ConfigureAwait(false);
 
-                foreach (var (identity, stopped) in stopping.ToArray())
+                foreach (var (identity, stopped) in stopping)
                 {
                     if (!stopped.Execution.IsCompleted)
                         continue;
 
                     stopped.Dispose();
                     _ = stopping.Remove(identity);
+                    // Membership may have returned while the old callback was still stopping.
+                    rescan |= desired.Contains(identity);
                 }
 
+                if (rescan)
+                {
+                    candidates?.Dispose();
+                    candidates = desired.GetEnumerator();
+                    pending = null;
+                }
 
                 var now = _clock.GetUtcNow();
                 var deferred = false;
+                List<Running>? restarting = null;
 
-                foreach (var identity in desired)
+                foreach (var current in running.Values)
                 {
-                    // A workload can reappear before its revoked callback finishes cleanup.
-                    if (stopping.ContainsKey(identity))
+                    if (!current.Execution.IsCompleted)
                         continue;
 
-                    if (running.TryGetValue(identity, out var current))
+                    // A workload returns only when cancelled or failed; a terminal failure ends coordination.
+                    if (current.Execution.Exception?.InnerException is WorkloadFailureException terminalWorkload)
+                        ExceptionDispatchInfo.Capture(terminalWorkload).Throw();
+
+                    if (current.RestartAt is null)
                     {
-                        if (!current.Execution.IsCompleted)
-                            continue;
-
-                        // A workload returns only when cancelled or failed; a terminal failure ends coordination.
-                        if (current.Execution.Exception?.InnerException is WorkloadFailureException terminalWorkload)
-                            ExceptionDispatchInfo.Capture(terminalWorkload).Throw();
-
-                        if (current.RestartAt is null)
+                        if (current.Execution.Exception?.InnerException is { } fault)
                         {
-                            if (current.Execution.Exception?.InnerException is { } fault)
-                            {
-                                PortiaTelemetry.RecordRunnerFault(nameof(ShardedWorkloadCoordinator),
-                                    RunnerFaultStage.Workload, fault, logger);
-                            }
-
-                            current.RestartAt = now + Backoff(current.Attempt);
+                            PortiaTelemetry.RecordRunnerFault(nameof(ShardedWorkloadCoordinator),
+                                RunnerFaultStage.Workload, fault, logger);
                         }
 
-                        if (current.RestartAt > now)
-                            continue;
+                        current.RestartAt = now + Backoff(current.Attempt);
+                    }
 
-                        if (deferred || await TryStartAsync(identity, run, current.Attempt + 1, ct).ConfigureAwait(false)
+                    if (current.RestartAt <= now)
+                        (restarting ??= []).Add(current);
+                }
+
+                if (restarting is not null)
+                {
+                    foreach (var current in restarting)
+                    {
+                        if (await TryStartAsync(current.Identity, run, current.Attempt + 1, ct).ConfigureAwait(false)
                             is not { } restarted)
                         {
                             deferred = true;
-                            continue;
+                            break;
                         }
 
                         current.Dispose();
-                        running[identity] = restarted;
+                        running[current.Identity] = restarted;
+                    }
+                }
+
+                // Retain at most one unstarted identity when the worker cannot admit another start.
+                while (!deferred && candidates is not null)
+                {
+                    if (pending is null && !candidates.MoveNext())
+                    {
+                        candidates.Dispose();
+                        candidates = null;
+                        break;
+                    }
+
+                    var identity = pending ?? candidates.Current;
+
+                    if (running.ContainsKey(identity) || stopping.ContainsKey(identity))
+                    {
+                        pending = null;
                         continue;
                     }
 
-                    if (!deferred && await TryStartAsync(identity, run, 1, ct).ConfigureAwait(false) is { } started)
-                        running[identity] = started;
+                    if (await TryStartAsync(identity, run, 1, ct).ConfigureAwait(false) is { } started)
+                    {
+                        running.Add(identity, started);
+                        pending = null;
+                    }
                     else
+                    {
+                        pending = identity;
                         deferred = true;
+                    }
                 }
 
                 // Keep reconciling removals and observing failures while starts are deferred.
@@ -157,7 +222,7 @@ sealed class ShardedWorkloadCoordinator(
         }
         finally
         {
-            buckets.Release(shard);
+            candidates?.Dispose();
         }
 
 
@@ -318,7 +383,7 @@ sealed class ShardedWorkloadCoordinator(
         readonly Lock _gate = new();
         readonly Dictionary<TenantId, int> _tenantShards = [];
         IReadOnlyCollection<WorkloadIdentity>? _source;
-        Dictionary<int, HashSet<WorkloadIdentity>> _buckets = [];
+        Dictionary<int, ShardWorkloads> _buckets = [];
 
         internal int CachedShardCount
         {
@@ -343,18 +408,19 @@ sealed class ShardedWorkloadCoordinator(
             }
         }
 
-        internal HashSet<WorkloadIdentity> Get(int shard)
+        internal ShardWorkloads Get(int shard)
         {
             lock (_gate)
             {
                 // Serialize reading and bucketing the snapshot so a slower caller cannot reinstall an older set.
                 var current = workloads();
+                var names = (current as WorkloadIdentitySnapshot)?.TenantWorkloadNames;
 
                 if (!ReferenceEquals(current, _source))
                 {
                     // Publish new sets so supervisors can still read sets returned on a prior pass.
-                    var next = _buckets.Keys.ToDictionary(key => key, _ => new HashSet<WorkloadIdentity>());
-                    _ = next.TryAdd(shard, []);
+                    var next = _buckets.Keys.ToDictionary(key => key, _ => new ShardWorkloads(names));
+                    _ = next.TryAdd(shard, new ShardWorkloads(names));
                     _tenantShards.Clear();
                     Fill(current, next);
                     _buckets = next;
@@ -364,14 +430,14 @@ sealed class ShardedWorkloadCoordinator(
                 if (_buckets.TryGetValue(shard, out var bucket))
                     return bucket;
 
-                bucket = [];
-                Fill(current, new Dictionary<int, HashSet<WorkloadIdentity>> { [shard] = bucket });
+                bucket = new ShardWorkloads(names);
+                Fill(current, new Dictionary<int, ShardWorkloads> { [shard] = bucket });
                 _buckets.Add(shard, bucket);
                 return bucket;
             }
         }
 
-        void Fill(IReadOnlyCollection<WorkloadIdentity> current, Dictionary<int, HashSet<WorkloadIdentity>> requested)
+        void Fill(IReadOnlyCollection<WorkloadIdentity> current, Dictionary<int, ShardWorkloads> requested)
         {
             if (current is WorkloadIdentitySnapshot compact)
             {
@@ -380,18 +446,15 @@ sealed class ShardedWorkloadCoordinator(
                     var shard = FitzWorkloadShards.Shard(identity, shardCount);
 
                     if (requested.TryGetValue(shard, out var globalBucket))
-                        _ = globalBucket.Add(identity);
+                        globalBucket.Add(identity);
                 }
 
                 foreach (var tenant in compact.ActiveTenants)
                 {
                     var shard = TenantShard(tenant.Id);
 
-                    if (!requested.TryGetValue(shard, out var tenantBucket))
-                        continue;
-
-                    foreach (var name in compact.TenantWorkloadNames)
-                        _ = tenantBucket.Add(new WorkloadIdentity(name, tenant.Id));
+                    if (requested.TryGetValue(shard, out var tenantBucket))
+                        tenantBucket.Add(tenant.Id);
                 }
 
                 return;
@@ -404,7 +467,7 @@ sealed class ShardedWorkloadCoordinator(
                     : FitzWorkloadShards.Shard(identity, shardCount);
 
                 if (requested.TryGetValue(target, out var bucket))
-                    _ = bucket.Add(identity);
+                    bucket.Add(identity);
             }
         }
 
@@ -417,5 +480,37 @@ sealed class ShardedWorkloadCoordinator(
             _tenantShards.Add(tenant, shard);
             return shard;
         }
+    }
+
+    // Published by ShardBuckets after filling. The tenant-by-processor product stays lazy.
+    internal sealed class ShardWorkloads(IReadOnlySet<string>? names) : IReadOnlyCollection<WorkloadIdentity>
+    {
+        readonly HashSet<WorkloadIdentity> _explicit = [];
+        readonly HashSet<TenantId> _tenants = [];
+
+        public int Count => checked(_explicit.Count + _tenants.Count * (names?.Count ?? 0));
+
+        internal void Add(WorkloadIdentity identity) => _ = _explicit.Add(identity);
+        internal void Add(TenantId tenant) => _ = _tenants.Add(tenant);
+
+        internal bool Contains(WorkloadIdentity identity) => _explicit.Contains(identity) ||
+            identity.Tenant is { } tenant && names?.Contains(identity.Name) == true && _tenants.Contains(tenant);
+
+        public IEnumerator<WorkloadIdentity> GetEnumerator()
+        {
+            foreach (var identity in _explicit)
+                yield return identity;
+
+            if (names is null)
+                yield break;
+
+            foreach (var tenant in _tenants)
+            {
+                foreach (var name in names)
+                    yield return new WorkloadIdentity(name, tenant);
+            }
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 }
