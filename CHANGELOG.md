@@ -4,7 +4,7 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
-## Unreleased
+## 0.26.0
 
 - Retire analyzer warning `PORTIA104`. Typed transient faults, cancellation, and unknown commit
   outcomes keep their distinct [request failure behavior](docs/request-pipeline.md).
@@ -22,6 +22,17 @@ alerts are as breaking to change as an API.
 - Compose Portia's OpenAPI operation, schema, and security metadata in named ASP.NET Core
   documents. Declare names for Portia's cached JSON and YAML routes and export each document
   by name. [Named OpenAPI documents](docs/http.md#split-an-api-into-named-documents)
+- During event and queued-request schema rollouts, pause old processors at newer event versions,
+  release newer queued request contracts for compatible workers, and drain worker ownership before
+  resuming from committed progress.
+- Fence shared Cassie schema preparation across worker replicas and rebuild missing framework
+  metadata under a new preparation fence.
+- Map classified transient database failures to `Unavailable` in unary request dispatch. Add
+  caught-up advisory projection reads and exact committed stream assertions for application tests.
+- Register one scoped projection store for several application ports while preserving provider
+  factories and existing application overrides.
+- Settle Accounts withdrawals through bounded ledger histories. Expose and reconcile unresolved
+  postings, with an optional proven period hint that skips sealed history for new requests.
 
 ## 0.24.10
 
