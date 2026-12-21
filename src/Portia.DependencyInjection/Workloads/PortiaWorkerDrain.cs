@@ -8,9 +8,9 @@ public sealed class PortiaWorkerDrain : IDisposable
     readonly CancellationTokenSource _request = new();
     readonly TaskCompletionSource<Exception?> _completed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    internal PortiaWorkerDrain()
-    {
-    }
+    readonly Lazy<Task> _draining;
+
+    internal PortiaWorkerDrain() => _draining = new Lazy<Task>(RequestAndJoinAsync);
 
     internal CancellationToken Token => _request.Token;
 
@@ -23,8 +23,22 @@ public sealed class PortiaWorkerDrain : IDisposable
     public async Task DrainAsync(CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        await _request.CancelAsync().WaitAsync(ct).ConfigureAwait(false);
-        var failure = await _completed.Task.WaitAsync(ct).ConfigureAwait(false);
+        await _draining.Value.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    async Task RequestAndJoinAsync()
+    {
+        var signaling = _request.CancelAsync();
+        var failure = await _completed.Task.ConfigureAwait(false);
+
+        try
+        {
+            await signaling.ConfigureAwait(false);
+        }
+        catch (Exception cleanup) when (failure is not null)
+        {
+            ProcessorFailureException.RecordCleanup(failure, cleanup);
+        }
 
         if (failure is not null)
             ExceptionDispatchInfo.Capture(failure).Throw();
