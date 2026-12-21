@@ -217,9 +217,9 @@ state on a running broker. [Fitz KV commit persistence](https://github.com/cntry
 
 | Worker pass limit | Source events committed | Catch-up from worker launch | Reactor effect transactions | Peak worker memory |
 |---|---:|---:|---:|---:|
-| Resource-derived default | 2.50 s | 21.65 s | 258 | 92.1 MiB |
-| Explicit eight passes | 2.62 s | 18.61 s | 944 | 91.8 MiB |
-| Explicit 24 passes | 2.94 s | 22.23 s | 2,103 | 93.1 MiB |
+| Resource-derived default | 2.15 s | 18.15 s | 258 | 93.7 MiB |
+| Explicit eight passes | 2.56 s | 16.70 s | 646 | 91.3 MiB |
+| Explicit 24 passes | 3.12 s | 19.63 s | 1,929 | 97.4 MiB |
 
 Earlier runs used a synchronous transaction per reactor effect.
 
@@ -240,8 +240,12 @@ all five matches, the tail checkpoint, and filtered event-body transfer below 10
 This measurement counts event bodies delivered to the Portia stream client, excluding protocol
 framing and broker-side work.
 
-Every run verified 118,250 writes and effects, with zero reported processor exceptions,
-lease losses, or worker restarts. The explicit pass limits are qualification cases.
+These three runs used the Portia runtime at PR revision `8ac2a533`; the test harness allows a
+longer Fitz readiness window for a cold local broker. Every run verified all 473 checkpoints and
+118,250 writes and effects, with zero reported processor exceptions, lease losses, or worker
+restarts. The explicit pass limits are qualification cases. This proves the current constrained
+installation fixture; it does not replace the separate matched 473,000-workload fleet
+qualification.
 
 ### Qualify worker memory
 

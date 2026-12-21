@@ -43,7 +43,7 @@ static class PatternScaleFleet
         var installation = new ScaleInstallation(shape, eventCount, apiRoutes, maximumConcurrentPasses);
         var options = PatternScaleOptions.Parse(["--workers", "1", "--containers"]);
         await using var client = new FitzClient(new ClientConfig(endpoint) { Timeout = TimeSpan.FromSeconds(30) });
-        await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(30)), ct);
+        await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(90)), ct);
         var durability = new PatternScaleDurability(client, shape, options.Operations, ScaleHost.CreateEventStore(client));
         var started = Stopwatch.GetTimestamp();
         var worker = Worker.Start(0, shape, endpoint, options, new ConcurrentDictionary<Guid, ProbeState>(), installation);
