@@ -769,6 +769,54 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         Assert.Equal(new DomainEventPosition(stream, 2, excludedTail.Metadata.EventId), evidence);
     }
 
+    /// <summary>Generated handler filters reduce transferred bodies on a sparse mixed event stream.</summary>
+    [Fact]
+    public async Task ShouldReduceTransferredPayloadGivenSparseMixedEventHistory()
+    {
+        // Arrange
+        const int eventCount = 100;
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await _broker.CreateClientAsync();
+        var serializer = TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueChanged>(1, "test.value.changed").Register<WidgetNamed>(1, "test.widget.named"));
+        var pattern = EventStreamPattern.ForPattern("portia-integration", $"sparse-filter-{Uuid.CreateVersion4()}");
+        var id = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress(pattern.Realm, pattern.Area!, id.ToString());
+        var expectedValues = Enumerable.Range(0, eventCount).Where(index => index % 20 == 19).ToArray();
+        var sourceEvents = Enumerable.Range(0, eventCount)
+            .Select(index => index % 20 == 19
+                ? (DomainEvent)new ValueChanged(index)
+                : new WidgetNamed(new string('x', 256)))
+            .Select((domainEvent, index) => DomainEventSeed.Attach(domainEvent, id, (ulong)index + 1))
+            .ToArray();
+        var writer = new FitzEventStore(client.Stream, serializer);
+        await writer.AppendAsync(stream, 0, sourceEvents, ct);
+        var baseline = new ObservedFilterReads(client.Stream);
+
+        await foreach (var page in baseline.ReadAsync(pattern.ToString(), 0, StreamReadMode.Replay, ct: ct))
+            _ = page;
+
+        var observed = new ObservedFilterReads(client.Stream);
+        var store = new FitzEventStore(observed, serializer);
+        var checkpoints = new FitzKvCheckpointStore(client.Kv, "kv://portia/state/sparse-filter-reactor");
+        var handler = new FilteredReactor();
+        var reactor = TestProcessors.Reactor(handler, checkpoints, pattern, "sparse-filtered");
+        var tail = await store.GetTailCursorAsync(pattern, ct);
+
+        // Act
+        var checkpoint = await new ReactorRunner(store).RunAsync(reactor, ProjectionCheckpoint.Start, ct: ct);
+
+        // Assert
+        Assert.Equal(0, baseline.FilteredReads);
+        Assert.True(observed.FilteredReads > 0);
+        Assert.Equal(expectedValues, handler.Values);
+        Assert.Equal(tail, checkpoint.Cursor);
+        Assert.True(observed.PayloadBytes < baseline.PayloadBytes / 10,
+            $"Filtered reads transferred {observed.PayloadBytes:N0} event-body bytes; full replay transferred {baseline.PayloadBytes:N0}.");
+        TestContext.Current.TestOutputHelper!.WriteLine(
+            $"Filtered reads transferred {observed.PayloadBytes:N0} of {baseline.PayloadBytes:N0} event-body bytes.");
+    }
+
     /// <summary>
     ///     Verifies schema evolution against real, persisted bytes rather than an in-memory JSON
     ///     round trip: an event written by an old serializer configuration (only the old CLR type

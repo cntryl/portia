@@ -232,6 +232,14 @@ Earlier runs used a synchronous transaction per reactor effect.
 | Explicit eight passes, bounded batches after filter integration | 2.75 s | 46.43 s | 100.2 MiB |
 | Explicit 24 passes, bounded batches after filter integration | 2.87 s | 106.86 s | 106.3 MiB |
 
+The installation fixture routes one event type per source, so it measures catch-up without sparse
+filter savings. `FitzBrokerIntegrationTests.ShouldReduceTransferredPayloadGivenSparseMixedEventHistory`
+compares an unfiltered read and an automatically filtered reactor read over the same 100-event Fitz
+stream. Five events match the reactor and 95 unrelated events carry larger payloads. The test verifies
+all five matches, the tail checkpoint, and filtered event-body transfer below 10% of full replay.
+This measurement counts event bodies delivered to the Portia stream client, excluding protocol
+framing and broker-side work.
+
 Every run verified 118,250 writes and effects, with zero reported processor exceptions,
 lease losses, or worker restarts. The explicit pass limits are qualification cases.
 
