@@ -36,6 +36,41 @@ public sealed partial class CassieProjectionIntegrationTests
         Assert.False(host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.IsCancellationRequested);
     }
 
+    /// <summary>Writers restore missing framework metadata even if the prior preparation receipt survives.</summary>
+    [Fact]
+    public async Task ShouldRecreateCheckpointTableGivenStalePreparationReceipt()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await Database.OpenAsync();
+        var table = database.Checkpoints + "_recreated";
+        using var original = new CassieProjectionDatabase(database.Source, table);
+        await original.InitializeAsync(ct);
+        await using var connection = await database.Source.OpenConnectionAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"DROP TABLE {table}";
+        _ = await command.ExecuteNonQueryAsync(ct);
+        using var first = new CassieProjectionDatabase(database.Source, table);
+        using var second = new CassieProjectionDatabase(database.Source, table);
+
+        try
+        {
+            // Act
+            var error = await Record.ExceptionAsync(() => Task.WhenAll(
+                first.InitializeAsync(ct).AsTask(), second.InitializeAsync(ct).AsTask()));
+
+            // Assert
+            Assert.Null(error);
+            command.CommandText = $"SELECT cursor FROM {table}";
+            Assert.Null(await command.ExecuteScalarAsync(ct));
+        }
+        finally
+        {
+            command.CommandText = $"DROP TABLE IF EXISTS {table}";
+            _ = await command.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+    }
+
     /// <summary>The first writer's preparation receipt keeps a second host from running the same DDL.</summary>
     [Fact]
     public async Task ShouldPrepareOnceGivenTwoCassieHostsShareTheManagedSchema()

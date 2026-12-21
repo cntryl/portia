@@ -19,7 +19,7 @@ static class CassieManagedSchemaPreparation
     )
     {
         _ = database.GetOwnedTableIdentifier(name);
-        await PrepareCoreAsync(database, name, schema, clock, ct).ConfigureAwait(false);
+        await PrepareCoreAsync(database, name, schema, clock, verifyMetadataTable: false, ct).ConfigureAwait(false);
     }
 
     internal static ValueTask PrepareMetadataAsync(
@@ -31,13 +31,14 @@ static class CassieManagedSchemaPreparation
     {
         await using var command = schema.CreateCommand(sql);
         _ = await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
-    }), TimeProvider.System, ct);
+    }), TimeProvider.System, verifyMetadataTable: true, ct);
 
     static async ValueTask PrepareCoreAsync(
         CassieProjectionDatabase database,
         string name,
         CassieManagedSchema schema,
         TimeProvider clock,
+        bool verifyMetadataTable,
         CancellationToken ct
     )
     {
@@ -49,8 +50,11 @@ static class CassieManagedSchemaPreparation
 
             try
             {
-                if (await CheckOrPrepareAsync(database, name, schema, owner, clock, ct).ConfigureAwait(false))
+                if (await CheckOrPrepareAsync(database, name, schema, owner, clock, verifyMetadataTable, ct)
+                    .ConfigureAwait(false))
+                {
                     return;
+                }
             }
             catch (CassieException error) when (error.SqlState == "40001" ||
                 database.ReadOnly && error.SqlState == "42P01")
@@ -68,6 +72,7 @@ static class CassieManagedSchemaPreparation
         CassieManagedSchema schema,
         string owner,
         TimeProvider clock,
+        bool verifyMetadataTable,
         CancellationToken ct
     )
     {
@@ -94,8 +99,12 @@ static class CassieManagedSchemaPreparation
         if (state.Requested > schema.Version)
             throw new InvalidOperationException($"Cassie schema '{name}' requires a newer application schema version.");
 
-        if (state.Prepared == schema.Version)
+        // Framework metadata can be removed without removing the receipt table.
+        if (state.Prepared == schema.Version &&
+            (!verifyMetadataTable || await MetadataTableExistsAsync(connection, name, ct).ConfigureAwait(false)))
+        {
             return true;
+        }
 
         if (database.ReadOnly)
             return false;
@@ -137,6 +146,21 @@ static class CassieManagedSchemaPreparation
             return false;
 
         return await CommitAsync(connection, name, schema, claim, ct).ConfigureAwait(false);
+    }
+
+    static async ValueTask<bool> MetadataTableExistsAsync(CassieConnection connection, string table, CancellationToken ct)
+    {
+        await using var probe = Command(connection, null, $"SELECT 1 FROM {table} WHERE 1 = 0");
+
+        try
+        {
+            _ = await probe.ExecuteScalarAsync(ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (CassieException error) when (error.SqlState == "42P01")
+        {
+            return false;
+        }
     }
 
     static async ValueTask<Receipt> ObserveAsync(CassieConnection connection, string name, CancellationToken ct)
