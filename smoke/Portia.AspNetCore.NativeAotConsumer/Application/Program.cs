@@ -606,6 +606,9 @@ sealed class SmokeAccountReads : IAccountReadRepository
         CancellationToken ct
     ) => ValueTask.FromResult<Result<ProjectionObservation<AccountReadModel?>>>(RequestError.Unavailable("No projection configured."));
 
+    public ValueTask<Result<AccountReadModel>> ReadCaughtUpAsync(TenantId tenant, Uuid accountId, CancellationToken ct) =>
+        GetAsync(tenant, accountId, ct);
+
     public ValueTask<Result<AccountReadModel>> GetAsync(TenantId tenant, Uuid accountId, CancellationToken ct) =>
         ValueTask.FromResult<Result<AccountReadModel>>(RequestError.Unavailable("No projection configured."));
 }

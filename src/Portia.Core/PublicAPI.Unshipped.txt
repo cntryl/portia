@@ -1,4 +1,5 @@
 #nullable enable
+Cntryl.Portia.ProjectionFreshnessObserver.ReadCaughtUpAsync<TModel>(Cntryl.Portia.CheckpointIdentity! identity, Cntryl.Portia.TenantId tenant, System.Func<Cntryl.Portia.CheckpointIdentity!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<Cntryl.Portia.ProjectionSnapshot<TModel>!>>>! read, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.Result<TModel>>
 *REMOVED*Cntryl.Portia.ProjectorRegistration
 *REMOVED*Cntryl.Portia.ProjectorRegistration.ProjectorType.get -> System.Type!
 *REMOVED*Cntryl.Portia.ProjectorRegistration.Resolve(System.IServiceProvider! services) -> Cntryl.Portia.Projector!

@@ -8,7 +8,46 @@ public sealed class ProjectionFreshnessObserver(
     IDomainEventProgressReader? progressReader = null
 )
 {
+    static readonly RequestError Unconfirmed = RequestError.Unavailable("The projection could not be confirmed as caught up.");
+
     readonly IDomainEventProgressReader? _progressReader = progressReader ?? reader as IDomainEventProgressReader;
+
+    /// <summary>Reads a tenant's projection model when its captured checkpoint is confirmed as caught up.</summary>
+    /// <typeparam name="TModel">The application read-model type, which can represent an absent row.</typeparam>
+    /// <param name="identity">The projection identity, with a tenant template or a fixed realm.</param>
+    /// <param name="tenant">The tenant reading the projection.</param>
+    /// <param name="read">Captures the model and its checkpoint evidence together for the supplied bound identity.</param>
+    /// <param name="ct">Cancels the read or progress sample.</param>
+    /// <returns>The confirmed model, the repository's read error, or retryable unavailability when freshness cannot be confirmed.</returns>
+    /// <remarks>Freshness describes the captured snapshot at the time of the source sample and is advisory.</remarks>
+    public async ValueTask<Result<TModel>> ReadCaughtUpAsync<TModel>(
+        CheckpointIdentity identity,
+        TenantId tenant,
+        Func<CheckpointIdentity, CancellationToken, ValueTask<Result<ProjectionSnapshot<TModel>>>> read,
+        CancellationToken ct = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+        ArgumentNullException.ThrowIfNull(read);
+        ct.ThrowIfCancellationRequested();
+        var bound = identity.BindTenant(tenant);
+        var captured = await read(bound, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+
+        if (!captured.IsSuccess)
+            return captured.Error;
+
+        var snapshot = captured.Value;
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        if (snapshot.Identity != bound)
+            return Unconfirmed;
+
+        var observation = (await ObserveAsync(captured, ct).ConfigureAwait(false)).Value;
+        return observation.Freshness.Status == ProjectionFreshnessStatus.CaughtUp
+            ? Result<TModel>.Success(observation.Model)
+            : Unconfirmed;
+    }
 
     /// <summary>Measures freshness for a captured snapshot or returns the repository's read error.</summary>
     /// <typeparam name="TModel">The application read-model type.</typeparam>
@@ -73,7 +112,7 @@ public sealed class ProjectionFreshnessObserver(
             ct.ThrowIfCancellationRequested();
             freshness = freshness with { Diagnostic = ProjectionFreshnessDiagnostic.InvalidSourceCursor };
         }
-        catch (Exception error) when (error is not OperationCanceledException)
+        catch (Exception error) when (error is not OperationCanceledException && !FatalFailure.Contains(error))
         {
             // A failed source probe is unavailable evidence for this successfully captured snapshot.
             ct.ThrowIfCancellationRequested();
