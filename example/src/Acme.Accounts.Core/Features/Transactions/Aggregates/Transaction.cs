@@ -1,4 +1,5 @@
 using Acme.Accounts.Common.Features.Transactions.Events;
+using Acme.Accounts.Common.Features.Transactions.Models;
 using Acme.Accounts.Core.Features.Accounts;
 
 namespace Acme.Accounts.Core.Features.Transactions.Aggregates;
@@ -73,7 +74,18 @@ public sealed class Transaction : Aggregate
         return _refused is not null ? Refusal(signedAmountCents) : _posted is not null;
     }
 
-    internal Result Resolve(BalanceSettled outcome)
+    internal Result<PostingStatus> ReadStatus(Uuid accountId)
+    {
+        if ((_requested?.AccountId ?? _posted?.AccountId) != accountId)
+            return RequestError.NotFound("The posting was not found for this account.");
+
+        if (_posted is { } posted)
+            return new PostingStatus(posted.AmountCents, PostingState.Accepted);
+
+        return new PostingStatus(_requested!.AmountCents, _refused is null ? PostingState.Pending : PostingState.Refused);
+    }
+
+    internal bool Resolve(BalanceSettled outcome)
     {
         if (_requested is not { } terms || outcome.TransactionId != Id ||
             outcome.AccountId != terms.AccountId || outcome.AmountCents != terms.AmountCents)
@@ -89,10 +101,10 @@ public sealed class Transaction : Aggregate
                 RaiseEvent(new TransactionRefused(terms.AccountId, terms.AmountCents));
         }
 
-        return _refused is null ? Result.Success : Refusal(terms.AmountCents);
+        return _posted is not null;
     }
 
-    static RequestError Refusal(long amount) => amount < 0
+    internal static RequestError Refusal(long amount) => amount < 0
         ? RequestError.Conflict("The ledger refused the withdrawal because its available balance was insufficient.")
         : RequestError.Conflict("The ledger refused the deposit because it would exceed the balance limit.");
 }

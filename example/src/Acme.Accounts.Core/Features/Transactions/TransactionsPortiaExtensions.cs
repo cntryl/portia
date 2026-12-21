@@ -1,4 +1,7 @@
+using Acme.Accounts.Core.Features.Accounts;
+using Acme.Accounts.Core.Features.Transactions.Authorization;
 using Acme.Accounts.Core.Features.Transactions.Execution;
+using Acme.Accounts.Core.Features.Transactions.Reactors;
 
 namespace Acme.Accounts.Core.Features.Transactions;
 
@@ -11,6 +14,9 @@ public static class TransactionsPortiaExtensions
     public static PortiaBuilder AddTransactionsFeature(this PortiaBuilder builder)
     {
         builder.Services.TryAddScoped<TransactionPosting>();
-        return builder.AddRequestGroup<TransactionRequests>();
+        var ledger = EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea);
+        return builder.AddRequestGroup<TransactionRequests>()
+            .AddRequestAuthorizer<SettlePostingAuthorizer>(AuthorizationStage.Principal)
+            .AddReactor<ReconcilePosting>("ReconcilePosting", ledger);
     }
 }

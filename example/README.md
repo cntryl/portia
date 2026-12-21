@@ -144,7 +144,13 @@ The transaction owns up to two facts, one pending request and one accepted posti
 The tenant and transaction ID identify the request. The account, signed amount, and authenticated
 actor must match on replay. Retry the same ID and terms if the response is lost. A pending
 posting stays pending until its ledger outcome is confirmed and the transaction records it.
-Exact retries can resume pending work even when new operations are paused.
+Use `GET $account_url/postings/{transaction_id}` with the same account authorization to read
+the committed posting state and signed amount. A missing posting returns 404.
+The Accounts worker reconciles pending intents from the durable ledger stream using the same
+transaction ID and terms. A ledger refusal becomes a terminal fact. An incomplete attempt leaves
+the reactor checkpoint available for retry. The worker saves that checkpoint synchronously to
+Fitz KV at `Accounts:ReconciliationCheckpointRoute` (default `kv://portia/accounts/reconciliation`).
+Exact caller retries can resume pending work even when new operations are paused.
 
 The tenant, account, and statement period identify the ledger owner. It commits one opening
 balance and at most 32 distinct decisions. A full period is immutable. Its closing balance opens

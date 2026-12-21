@@ -74,6 +74,39 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         Assert.Equal(0, balance.BalanceCents);
     }
 
+    /// <summary>The posting status route checks tenant and account access before returning a committed posting.</summary>
+    [Fact]
+    public async Task ShouldAuthorizePostingStatusGivenCommittedDeposit()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var otherAccount = Uuid.CreateVersion4();
+        var posting = Uuid.CreateVersion4();
+        await using var test = await fixture.CreateTestAsync(fitz.AddBrokerAsync, ct);
+        await using var api = await test.StartWebHostAsync<AccountsApi>("api", Settings, ct);
+        using var owner = AuthenticatedClient(api, account);
+        using var other = AuthenticatedClient(api, otherAccount);
+        using var opened = await OpenAsync(owner, account, ct);
+        using var deposit = await owner.PostAsJsonAsync(Route(account) + "/deposits",
+            new { amount_cents = 125, deposit_id = posting.ToString() }, ct);
+        var path = Route(account) + $"/postings/{posting}";
+
+        // Act
+        using var found = await owner.GetAsync(path, ct);
+        using var forbidden = await other.GetAsync(path, ct);
+        using var missing = await other.GetAsync(Route(otherAccount) + $"/postings/{posting}", ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Created, opened.StatusCode);
+        Assert.True(deposit.IsSuccessStatusCode);
+        Assert.Equal(HttpStatusCode.OK, found.StatusCode);
+        using var body = JsonDocument.Parse(await found.Content.ReadAsStringAsync(ct));
+        Assert.Equal(125, body.RootElement.GetProperty("amount_cents").GetInt64());
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
     /// <summary>A conditional GET revalidates the balance and preserves request admission and errors.</summary>
     [Fact]
     public async Task ShouldReturnBodylessNotModifiedGivenMatchingVerifiedBalance()
@@ -797,8 +830,10 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
     }
 
     /// <summary>Reports an unknown commit and recognizes the original deposit ID on retry.</summary>
-    [Fact]
-    public async Task ShouldExposeUnknownOutcomeAndCreditOnceGivenDepositRetryAfterCommit()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldExposeUnknownOutcomeAndCreditOnceGivenDepositRetryAfterCommit(bool workerRecovers)
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -823,9 +858,19 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         using var opened = await OpenFundedAsync(client, account, ct);
         _ = opened.EnsureSuccessStatusCode();
         var deposit = new { amount_cents = 125, deposit_id = depositId.ToString() };
+        var reader = api.Services.GetRequiredService<IDomainEventReader>();
+        var stream = Transaction.StreamFor(new TenantId(Tenant), depositId);
 
         // Act
         using var first = await client.PostAsJsonAsync(Route(account) + "/deposits", deposit, ct);
+
+        if (workerRecovers)
+        {
+            await using var worker = await test.StartHostAsync<AccountsWorker>("worker", Settings, ct);
+            _ = await PortiaTest.WaitForOutcomeAsync("the posting worker to reconcile the committed intent",
+                token => reader.ReadRecordAsync(stream, 1, token), record => record?.Event is TransactionPosted, ct: ct);
+        }
+
         using var replay = await client.PostAsJsonAsync(Route(account) + "/deposits", deposit, ct);
 
         // Assert
@@ -835,8 +880,6 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         Assert.Equal("urn:portia:problem:commit-outcome-unknown", problem.RootElement.GetProperty("type").GetString());
         Assert.DoesNotContain("secret stream address", problem.RootElement.GetRawText(), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.NoContent, replay.StatusCode);
-        var reader = api.Services.GetRequiredService<IDomainEventReader>();
-        var stream = Transaction.StreamFor(new TenantId(Tenant), depositId);
         await EventAssert.StreamAsync(reader, stream,
             [EventAssert.Expect<TransactionRequested>(),
                 EventAssert.Expect<TransactionPosted>(posting => posting.AccountId == account && posting.AmountCents == 125)], ct);

@@ -2,6 +2,8 @@ using System;
 using System.Linq;
 using Acme.Accounts.Common.Features.Transactions.Commands;
 using Acme.Accounts.Common.Features.Transactions.Events;
+using Acme.Accounts.Common.Features.Transactions.Models;
+using Acme.Accounts.Common.Features.Transactions.Queries;
 using Acme.Accounts.Core.Features.Transactions;
 using Acme.Accounts.Core.Features.Transactions.Aggregates;
 using Microsoft.Extensions.Configuration;
@@ -233,6 +235,124 @@ public sealed class TransactionFeatureTests
                 EventAssert.Expect<BalanceSettled>(decision => decision.TransactionId == withdrawal && decision.Accepted)], ct);
     }
 
+    /// <summary>The Accounts worker settles a pending posting after its caller loses the response.</summary>
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, true)]
+    public async Task ShouldReconcilePostingGivenLostResponse(bool commitBeforeLoss, bool accepted, bool callerRetries)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var request = new WithdrawFunds(Tenant, account, Uuid.CreateVersion4(), 125);
+        var status = new GetPostingStatus(Tenant, account, request.RequestId);
+        var interrupt = 1;
+        var writing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var balance = new AdvisoryBalance
+        {
+            Read = _ => ValueTask.FromResult<Result<AccountReadModel>>(new AccountReadModel(account, 500))
+        };
+        await using var app = CreateApplication(balance, portia =>
+        {
+            var original = portia.Services.Last(service => service.ServiceType == typeof(IAggregateWriter));
+            _ = portia.Services.Remove(original);
+            _ = portia.Services.AddScoped<IAggregateWriter>(scope => new InterruptDebitWriter(
+                (IAggregateWriter)original.ImplementationFactory!(scope),
+                () => Interlocked.Exchange(ref interrupt, 0) == 1, commitBeforeLoss, async token =>
+                {
+                    writing.TrySetResult();
+                    await release.Task.WaitAsync(token);
+                }));
+        });
+        Assert.True((await app.SendAsync(new OpenAccount(Tenant, account), RequestActor.System, ct)).IsSuccess);
+
+
+        if (accepted)
+            Assert.True((await app.SendAsync(new DepositFunds(Tenant, account, 500, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
+
+
+        var response = await Record.ExceptionAsync(async () => await app.SendAsync(request, RequestActor.System, ct));
+        var pending = await app.SendAsync(status, RequestActor.System, ct);
+
+        // Act
+        var retry = callerRetries ? app.SendAsync(request, RequestActor.System, ct).AsTask() : null;
+
+        try
+        {
+            if (retry is not null)
+                await writing.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+            await app.RunUntilIdleAsync([Tenant], ct);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        var caller = retry is null ? (Result?)null : await retry;
+
+        // Assert
+        Assert.IsType<EventStreamCommitUnknownException>(response);
+        Assert.Equal(new PostingStatus(-125, PostingState.Pending), pending.Value);
+
+        if (caller is { } confirmation)
+        {
+            Assert.Equal(accepted, confirmation.IsSuccess);
+
+            if (!accepted)
+                Assert.Equal(RequestErrorKind.Conflict, confirmation.Error?.Kind);
+        }
+
+        var settled = await app.SendAsync(status, RequestActor.System, ct);
+        Assert.Equal(new PostingStatus(-125, accepted ? PostingState.Accepted : PostingState.Refused), settled.Value);
+        var other = await app.SendAsync(status with { AccountId = Uuid.CreateVersion4() }, RequestActor.System, ct);
+        Assert.Equal(RequestErrorKind.NotFound, other.Error?.Kind);
+        var events = app.Services.GetRequiredService<IDomainEventReader>();
+        await EventAssert.StreamAsync(events, Transaction.StreamFor(Tenant, request.RequestId),
+            [EventAssert.Expect<TransactionRequested>(),
+                accepted ? EventAssert.Expect<TransactionPosted>() : EventAssert.Expect<TransactionRefused>()], ct);
+        var settlement = EventAssert.Expect<BalanceSettled>(decision =>
+            decision.TransactionId == request.RequestId && decision.Accepted == accepted);
+        await EventAssert.StreamAsync(events, BalancePeriod.StreamFor(Tenant, account, 0), accepted
+            ? [EventAssert.Expect<BalancePeriodOpened>(), EventAssert.Expect<BalanceSettled>(), settlement]
+            : [EventAssert.Expect<BalancePeriodOpened>(), settlement], ct);
+    }
+
+    /// <summary>Status requires an outcome recorded by the same posting owner.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldReportUnconfirmedStatusGivenFactWithDifferentTransactionIdentity(bool legacy)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var transaction = Uuid.CreateVersion4();
+        var other = Uuid.CreateVersion4();
+        await using var app = CreateApplication(new AdvisoryBalance());
+        Assert.True((await app.SendAsync(new OpenAccount(Tenant, account), RequestActor.System, ct)).IsSuccess);
+        var store = app.Services.GetRequiredService<IEventStore>();
+        var stream = Transaction.StreamFor(Tenant, transaction);
+
+
+        if (!legacy)
+            await store.AppendAsync(stream, 0, [DomainEventSeed.Attach(new TransactionRequested(account, 125), transaction, 1)], ct);
+
+        var version = legacy ? 1UL : 2UL;
+        await store.AppendAsync(stream, version - 1, [DomainEventSeed.Attach(new TransactionPosted(account, 125), other, version)], ct);
+
+        // Act
+        var status = await app.SendAsync(new GetPostingStatus(Tenant, account, transaction), RequestActor.System, ct);
+
+        // Assert
+        Assert.Equal(RequestErrorKind.Unavailable, status.Error?.Kind);
+    }
+
     /// <summary>Distinct refusals close a statement period and exact retries never cross into its successor.</summary>
     [Fact]
     public async Task ShouldCarryBalanceGivenLostRefusalAtPeriodClose()
@@ -361,14 +481,26 @@ public sealed class TransactionFeatureTests
         }
     }
 
-    sealed class InterruptDebitWriter(IAggregateWriter writer, Func<bool> interrupt) : IAggregateWriter
+    sealed class InterruptDebitWriter(
+        IAggregateWriter writer,
+        Func<bool> interrupt,
+        bool commitBeforeLoss = true,
+        Func<CancellationToken, ValueTask>? beforeRetry = null
+    ) : IAggregateWriter
     {
         public async ValueTask SaveAsync<TAggregate>(TAggregate aggregate, IExecutionContext context, CancellationToken ct)
             where TAggregate : Aggregate
         {
-            await writer.SaveAsync(aggregate, context, ct);
+            var isDebit = aggregate is BalancePeriod && context is IRequestContext<WithdrawFunds>;
+            var loseResponse = isDebit && interrupt();
 
-            if (aggregate is BalancePeriod && context is IRequestContext<WithdrawFunds> && interrupt())
+            if (isDebit && !loseResponse && beforeRetry is not null)
+                await beforeRetry(ct);
+
+            if (!loseResponse || commitBeforeLoss)
+                await writer.SaveAsync(aggregate, context, ct);
+
+            if (loseResponse)
                 throw new EventStreamCommitUnknownException("The debit acknowledgment was lost.", new InvalidOperationException());
         }
     }
