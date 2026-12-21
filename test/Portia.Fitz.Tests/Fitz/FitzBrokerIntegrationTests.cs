@@ -975,6 +975,54 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         }
     }
 
+    /// <summary>A compatible worker receives the original delivery after an older worker releases it.</summary>
+    [Fact]
+    public async Task ShouldRedeliverSameFitzMessageGivenNewerQueuedRequest()
+    {
+        // Arrange
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        var ct = deadline.Token;
+        await using var oldClient = await _broker.CreateClientAsync();
+        await using var upgradedClient = await _broker.CreateClientAsync();
+        var route = new RequestRouteAttribute("test", "shared", $"schema-{Uuid.CreateVersion4()}", "run");
+        var oldSerializer = Serializer(1);
+        var upgradedSerializer = Serializer(2);
+        var queue = $"queue://test/shared/{route.Resource}";
+        var oldHandler = new UniversalActionHandler();
+        var upgradedHandler = new UniversalActionHandler();
+        using var oldHost = TestRequestBus.Create(universalActionHandler: oldHandler);
+        using var upgradedHost = TestRequestBus.Create(universalActionHandler: upgradedHandler);
+        var oldConsumer = new FitzRequestQueueConsumer(oldClient.Queue, oldSerializer, queue, oldSerializer.Catalog,
+            visibilityTimeoutSeconds: 2, waitDuration: TimeSpan.FromMilliseconds(100));
+        var upgradedConsumer = new FitzRequestQueueConsumer(upgradedClient.Queue, upgradedSerializer, queue, upgradedSerializer.Catalog,
+            visibilityTimeoutSeconds: 2, waitDuration: TimeSpan.FromMilliseconds(100));
+        var oldWorker = new QueueRunner(new OneQueueConsumer(oldConsumer), RequestDeliveryScopes.FixedQueue(
+            oldHost.Bus, new TestRequestActorValidator(), new QueueRunnerOptions { RetryDelay = TimeSpan.Zero }));
+        var metadata = RequestMetadata.Create();
+        RequestMetadata? redelivered = null;
+        var upgradedWorker = new QueueRunner(new OneQueueConsumer(upgradedConsumer, item => redelivered = item.Metadata),
+            RequestDeliveryScopes.FixedQueue(upgradedHost.Bus, new TestRequestActorValidator()));
+        var publisher = new FitzRequestQueuePublisher(upgradedClient.Queue, upgradedSerializer);
+        await publisher.EnqueueWithOptionsAsync(new UniversalAction(82), RequestRouteValues.None, "valid-token", metadata,
+            new RequestQueueOptions(TtlHours: 1), ct);
+
+        // Act
+        await oldWorker.RunAsync(ct);
+        await upgradedWorker.RunAsync(ct);
+
+        // Assert
+        Assert.Empty(oldHandler.HandledValues);
+        Assert.Equal(82, Assert.Single(upgradedHandler.HandledValues));
+        Assert.Equal(metadata, redelivered);
+        Assert.Empty(await upgradedClient.Queue.ReserveAsync(queue, TimeSpan.FromSeconds(2), wait: TimeSpan.Zero, ct: ct));
+
+        JsonRequestSerializer Serializer(int version) => new([
+            new RequestTransportRegistration(typeof(UniversalAction), [RequestTransportId.Queue], route,
+                new DiscriminatorAttribute("test.shared.universal-action", version))
+        ], TestJson.Options());
+    }
+
     /// <summary>A real notice delivery starts a linked root and records one completed delivery.</summary>
     [Fact]
     public async Task ShouldEmitLinkedNoticeTopologyGivenRealFitzBroker()
@@ -1167,13 +1215,14 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
 
     readonly record struct DeliveryMeasurement(long Value, KeyValuePair<string, object?>[] Tags);
 
-    sealed class OneQueueConsumer(IRequestQueueConsumer inner) : IRequestQueueConsumer
+    sealed class OneQueueConsumer(IRequestQueueConsumer inner, Action<IQueuedRequest>? observe = null) : IRequestQueueConsumer
     {
         public async IAsyncEnumerable<IQueuedRequest> ReadAsync(
             [EnumeratorCancellation] CancellationToken ct = default)
         {
             await foreach (var item in inner.ReadAsync(ct).WithCancellation(ct))
             {
+                observe?.Invoke(item);
                 yield return item;
                 yield break;
             }

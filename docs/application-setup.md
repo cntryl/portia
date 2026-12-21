@@ -382,6 +382,22 @@ the worker with `WorkloadFailureException` by default; configure `FailureAttempt
 registering the workload. A successful pass resets the count. Portia does not skip the failing
 event or advance its checkpoint, because doing so would make a projection incomplete.
 
+A worker reading a known event at a newer, unsupported schema version pauses the affected
+projector or reactor and reports `waiting_for_event_schema`. The checkpoint stays at the last
+confirmed position and the pause uses no failure attempts or processing permits. Other workloads
+can continue on the worker. Deploy a reader that supports the required version before draining
+the processor worker on the old host. From a deployment-owned control path, call:
+
+```csharp
+await host.Services.GetRequiredService<PortiaWorkerDrain>().DrainAsync(cancellationToken);
+```
+
+The drain stops that host's projector and reactor worker and joins its active work and
+coordinator cleanup. The host can continue serving ingress. The compatible owner acquires
+the normal lease and resumes from the saved checkpoint. If the coordinator cannot confirm
+release, takeover follows the provider's normal lease expiry. A canceled wait leaves the drain
+in progress. Calling again joins the same drain.
+
 The API deployment can scale with HTTP demand, while worker replicas compete for
 queue work and serve RPC. Infrastructure autoscaling configuration remains deployment-owned.
 Notice subscriptions are fanout on each replica; scheduled delivery follows the
@@ -412,7 +428,7 @@ constructor dependencies. [Aggregate decisions](aggregates.md)
 It also registers a startup validator in every host. Resolving the configured JSON options and
 `IDomainEventSerializer` at startup validates the default serializer's upcaster identities,
 duplicates, and transition chains before an API-only host serves a request; replacing the domain
-event serializer opts out of that JSON-specific policy.
+event serializer opts out of that JSON-specific policy. [Event evolution and rollout](event-evolution.md)
 If any selected handler carries `[RequiresPermission]`, hosted startup also requires a registered
 `IPermissionEvaluator` and names every permission-protected request type when it is missing. The check examines
 the completed cross-assembly registration graph without constructing a scoped evaluator. Direct

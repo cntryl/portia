@@ -620,6 +620,7 @@ public sealed partial class PortiaBuilder
         staged.TryAddSingleton<IWorkerHostPressureSampler, RuntimeWorkerHostPressureSampler>();
         staged.TryAddSingleton<WorkerAdmission>(WorkerAdmission.Create);
         staged.TryAddSingleton<ScheduleRuntimeStatusRegistry>();
+        staged.TryAddSingleton(static _ => new PortiaWorkerDrain());
         _ = staged.AddSingleton<IHostedService, PortiaWorkloadService>();
         Services.Clear();
 

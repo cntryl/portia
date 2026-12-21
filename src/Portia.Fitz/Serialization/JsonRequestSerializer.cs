@@ -65,7 +65,7 @@ public sealed class JsonRequestSerializer : IRequestSerializer, IRequestDeserial
             var tracestate = OptionalString(root, "tracestate");
 
             if (!_byName.TryGetValue((name, contractVersion), out var descriptor))
-                throw Retryable($"Unknown request contract '{name}' version {contractVersion}.");
+                throw UnresolvedContract(name, contractVersion);
 
             var request = (IRequestBase?)payload.Deserialize(descriptor.JsonTypeInfo)
                           ?? throw Permanent($"The '{name}' payload deserialized to null.");
@@ -216,6 +216,22 @@ public sealed class JsonRequestSerializer : IRequestSerializer, IRequestDeserial
 
     static InvalidOperationException Retryable(string message) =>
         RequestEnvelopeFailure.Create(RequestEnvelopeFailureKind.Retryable, message);
+
+    InvalidOperationException UnresolvedContract(string name, int version)
+    {
+        var latest = 0;
+
+        foreach (var (registeredName, registeredVersion) in _byName.Keys)
+        {
+            if (string.Equals(name, registeredName, StringComparison.Ordinal))
+                latest = Math.Max(latest, registeredVersion);
+        }
+
+        return latest > 0 && version > latest
+            ? RequestEnvelopeFailure.Create(RequestEnvelopeFailureKind.NewerContractVersion,
+                $"Request contract '{name}' version {version} is newer than the highest readable version {latest} on this host.")
+            : Retryable($"Unknown request contract '{name}' version {version}.");
+    }
 
     void Add(Contract descriptor)
     {

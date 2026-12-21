@@ -140,6 +140,9 @@ public sealed class JsonDomainEventSerializer : IDomainEventSerializer
                    ?? throw new InvalidOperationException("The event envelope requires a name.");
         var version = root.GetProperty("version").GetInt32();
         var payloadElement = root.GetProperty("payload");
+        var metadata = root.GetProperty("metadata")
+                           .Deserialize(PortiaCoreJsonContext.Default.DomainEventMetadata)
+                       ?? throw new InvalidOperationException("The event metadata deserialized to null.");
         DomainEvent? ev;
 
         if (_catalog.TryResolve(name, version, out var resolvedType) && resolvedType is not null)
@@ -150,18 +153,23 @@ public sealed class JsonDomainEventSerializer : IDomainEventSerializer
         {
             var payload = payloadElement.Deserialize(PortiaCoreJsonContext.Default.JsonObject)
                           ?? throw new InvalidOperationException("The event payload deserialized to null.");
-            (resolvedType, payload) = _resolver.Resolve(name, version, payload);
+
+            try
+            {
+                (resolvedType, payload) = _resolver.Resolve(name, version, payload);
+            }
+            catch (NewerEventSchemaVersionException)
+            {
+                DomainEventValidation.ValidateMetadata(metadata);
+                throw;
+            }
+
             ev = (DomainEvent?)payload.Deserialize(_options.GetTypeInfo(resolvedType));
         }
-
-
 
         if (ev is null)
             throw new InvalidOperationException($"The '{resolvedType}' payload deserialized to null.");
 
-        var metadata = root.GetProperty("metadata")
-                           .Deserialize(PortiaCoreJsonContext.Default.DomainEventMetadata)
-                       ?? throw new InvalidOperationException("The event metadata deserialized to null.");
         ev.AttachMetadata(metadata);
 
         return ev;

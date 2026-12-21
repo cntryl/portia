@@ -19,6 +19,10 @@ sealed partial class WorkloadPassTransition(
     static partial void LogFailureDecision(ILogger logger, string component, string stage, int attempt,
         string decision, TimeSpan delay, string failureKind, string exceptionType, string? providerCode);
 
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "Workload {Component} is waiting for a reader for event {EventName} schema version {Version}")]
+    static partial void LogNewerSchemaWait(ILogger logger, string component, string eventName, int version);
+
     int _consecutiveFailures;
     OperationalSession? _session;
     (OperationalTarget Target, OperationalSession Session)? _pendingJournal;
@@ -86,6 +90,22 @@ sealed partial class WorkloadPassTransition(
 
         if (failure is OperationCanceledException && ct.IsCancellationRequested)
             return new Decision(Action.Stop);
+
+        if (failure is ProcessorFailureException
+            {
+                Stage: ProcessorFailureStage.Reading,
+                InnerException: NewerEventSchemaVersionException schema,
+                CleanupException: null
+            } && !FatalFailure.Contains(failure))
+        {
+            observation?.Set("waiting_for_event_schema", nameof(ProcessorFailureStage.Reading), schema.Message,
+                "deploy_compatible_reader_and_drain", failures: _consecutiveFailures);
+
+            if (logger is not null)
+                LogNewerSchemaWait(logger, registration.Name, schema.EventName, schema.Version);
+
+            return new Decision(Action.Delay, Timeout.InfiniteTimeSpan);
+        }
 
         if (failure is OperationalJournalConfigurationException configuration)
             throw configuration;
