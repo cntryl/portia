@@ -487,6 +487,17 @@ normal request pipeline.
 The Accounts example maps `GetAccount` as a read-only request backed by `IAccountReadRepository`.
 When the MCP host exposes that request, Portia derives the read-only hint from the same marker.
 
+## Register a projection store under several ports
+
+Use `AddProjectionStore` when Portia composition owns the store factory. Every listed port resolves
+from the same scope as the concrete store. If an adapter already registers a scoped store, use
+`ExposeProjectionStore<TStore>` to fill ports that application code has not supplied. Keyed
+registrations remain independent. `HasPort<TPort>()` reports whether an unkeyed port is configured.
+
+```csharp
+builder.ExposeProjectionStore<AccountRepository>(typeof(IAccountProjectionRepository), typeof(IAccountProjectionView));
+```
+
 ## Projectors and reactors across worker replicas
 
 ### Budget connections
