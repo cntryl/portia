@@ -23,7 +23,7 @@ public sealed class MultiTenantRunner
     readonly TimeProvider _clock;
     readonly ILogger<MultiTenantRunner>? _logger;
     readonly int _maximumConcurrentStarts;
-    readonly uint _restartJitterSalt = unchecked((uint)Random.Shared.NextInt64());
+    readonly uint _restartJitterSalt;
     readonly TimeSpan _restartInterval;
     readonly TimeSpan _shutdownGrace;
     readonly ITenantDirectory _tenantDirectory;
@@ -47,9 +47,20 @@ public sealed class MultiTenantRunner
         MultiTenantRunnerOptions? options = null,
         ILogger<MultiTenantRunner>? logger = null,
         TimeProvider? timeProvider = null
+    ) : this(tenantDirectory, unchecked((uint)Random.Shared.NextInt64()), options, logger, timeProvider)
+    {
+    }
+
+    internal MultiTenantRunner(
+        ITenantDirectory tenantDirectory,
+        uint restartJitterSalt,
+        MultiTenantRunnerOptions? options = null,
+        ILogger<MultiTenantRunner>? logger = null,
+        TimeProvider? timeProvider = null
     )
     {
         _tenantDirectory = tenantDirectory ?? throw new ArgumentNullException(nameof(tenantDirectory));
+        _restartJitterSalt = restartJitterSalt;
         options ??= new MultiTenantRunnerOptions();
         _restartInterval = GetPositive(options.RestartInterval, nameof(options.RestartInterval));
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.MaximumConcurrentStarts, 0);
