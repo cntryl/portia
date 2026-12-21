@@ -35,10 +35,11 @@ static class PatternScaleFleet
         Uri endpoint,
         int eventCount,
         int apiRoutes,
+        int? maximumConcurrentPasses,
         CancellationToken ct
     )
     {
-        var installation = new ScaleInstallation(shape, eventCount, apiRoutes);
+        var installation = new ScaleInstallation(shape, eventCount, apiRoutes, maximumConcurrentPasses);
         var options = PatternScaleOptions.Parse(["--workers", "1", "--containers"]);
         await using var client = new FitzClient(new ClientConfig(endpoint) { Timeout = TimeSpan.FromSeconds(30) });
         await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(30)), ct);
@@ -498,7 +499,8 @@ static class PatternScaleFleet
         var shape = new ScaleShape(values["run"], Int("projectors"), Int("reactors"), Int("areas"), Int("tenants"));
         var worker = Int("worker");
         var installation = values.ContainsKey("installation-events")
-            ? new ScaleInstallation(shape, Int("installation-events"), Int("api-routes"))
+            ? new ScaleInstallation(shape, Int("installation-events"), Int("api-routes"),
+                values.ContainsKey("installation-passes") ? Int("installation-passes") : null)
             : null;
         var output = new Lock();
         using var stop = new CancellationTokenSource();
@@ -783,6 +785,12 @@ static class PatternScaleFleet
                 info.ArgumentList.Add(installation.EventCount.ToString(CultureInfo.InvariantCulture));
                 info.ArgumentList.Add("--api-routes");
                 info.ArgumentList.Add(installation.ApiRoutes.ToString(CultureInfo.InvariantCulture));
+
+                if (installation.MaximumConcurrentPasses is { } passes)
+                {
+                    info.ArgumentList.Add("--installation-passes");
+                    info.ArgumentList.Add(passes.ToString(CultureInfo.InvariantCulture));
+                }
             }
 
             return new Worker(Process.Start(info)!, index, probes)

@@ -4,7 +4,12 @@ using Cntryl.Portia.Testing;
 namespace Cntryl.Portia;
 
 // The qualification keeps the installation's three prerequisite phases ahead of domain baselines.
-sealed record ScaleInstallation(ScaleShape Shape, int EventCount, int ApiRoutes)
+sealed record ScaleInstallation(
+    ScaleShape Shape,
+    int EventCount,
+    int ApiRoutes,
+    int? MaximumConcurrentPasses = null
+)
 {
     long _emitTicks;
 

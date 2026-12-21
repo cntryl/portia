@@ -206,10 +206,15 @@ durable catch-up, and peak cgroup memory. It exercises route registration with a
 request contract. The broker runs separately from the worker budget. See the setup below
 for the dedicated broker and worker image settings.
 
-A pinned Linux Arm64 run committed the burst in 11.67 seconds. All checkpoints reached
-their source tails 299.39 seconds after worker launch, and the worker peaked at 113.7 MiB.
-All 118,250 writes and effects were present, with zero reported processor exceptions,
-lease losses, or worker restarts. This is the baseline with unfiltered processor reads.
+Two pinned Linux Arm64 runs used unfiltered processor reads:
+
+| Worker pass limit | Source events committed | Durable catch-up from worker launch | Peak worker memory |
+|---|---:|---:|---:|
+| Resource-derived default | 11.67 s | 299.39 s | 113.7 MiB |
+| Explicit eight passes | 2.74 s | 103.19 s | 101.2 MiB |
+
+Both runs verified all 118,250 writes and effects, with zero reported processor exceptions,
+lease losses, or worker restarts. The explicit pass limit is a qualification case.
 
 ### Qualify worker memory
 

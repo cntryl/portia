@@ -5,8 +5,10 @@ namespace Cntryl.Portia;
 public sealed class FitzConstrainedInstallationTests
 {
     /// <summary>A constrained worker settles a large installation while hosting the application routes.</summary>
-    [Fact]
-    public async Task ShouldSettleInstallationGivenHundredsOfProcessorsAndRoutes()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(8)]
+    public async Task ShouldSettleInstallationGivenHundredsOfProcessorsAndRoutes(int? maximumConcurrentPasses)
     {
         // Arrange
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -16,7 +18,7 @@ public sealed class FitzConstrainedInstallationTests
         var broker = await ScaleBroker.EnsureAsync(ct);
 
         // Act
-        var installed = await PatternScaleFleet.QualifyInstallationAsync(shape, broker.Endpoint, 10_000, 512, ct);
+        var installed = await PatternScaleFleet.QualifyInstallationAsync(shape, broker.Endpoint, 10_000, 512, maximumConcurrentPasses, ct);
 
         // Assert
         Assert.Equal(512, installed.Routes);

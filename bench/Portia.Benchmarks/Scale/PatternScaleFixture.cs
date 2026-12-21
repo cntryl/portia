@@ -333,7 +333,13 @@ sealed class ScaleHost : IAsyncDisposable
         {
             services.AddSingleton(installation);
             _ = portia.AddRequestHandler<ScaleInstallationStatusHandler>()
-                .AddBootstrap<ScaleInstallationBootstrap>("install-baseline").AddHttp().AddWorkers();
+                .AddBootstrap<ScaleInstallationBootstrap>("install-baseline").AddHttp();
+
+            if (installation.MaximumConcurrentPasses is { } passes)
+                _ = portia.AddWorkers(options => options.MaxConcurrentPasses = passes);
+            else
+                _ = portia.AddWorkers();
+
             _ = api.WebHost.UseUrls("http://127.0.0.1:0");
             var app = api.Build();
 
