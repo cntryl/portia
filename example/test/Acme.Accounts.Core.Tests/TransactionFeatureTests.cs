@@ -451,6 +451,30 @@ public sealed class TransactionFeatureTests
                 EventAssert.Expect<BalanceSettled>(decision => decision.TransactionId == successor.RequestId)], ct);
     }
 
+    /// <summary>Recovery preserves an unresolved posting when its pinned period is absent.</summary>
+    [Fact]
+    public async Task ShouldKeepPostingPendingGivenMissingOriginalPeriod()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var transaction = Uuid.CreateVersion4();
+        await using var app = CreateApplication(new AdvisoryBalance());
+        Assert.True((await app.SendAsync(new OpenAccount(Tenant, account), RequestActor.System, ct)).IsSuccess);
+        var store = app.Services.GetRequiredService<IEventStore>();
+        var stream = Transaction.StreamFor(Tenant, transaction);
+        var intent = new TransactionRequested(account, 100) { StartPeriod = 1 };
+        await store.AppendAsync(stream, 0, [DomainEventSeed.Attach(intent, transaction, 1)], ct);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => app.RunUntilIdleAsync([Tenant], ct).AsTask());
+
+        // Assert
+        Assert.Equal(RequestErrorKind.Unavailable, Assert.IsType<ProcessorFailureException>(error).Error?.Kind);
+        await EventAssert.StreamAsync(store, stream, [EventAssert.Expect<TransactionRequested>(request => request.StartPeriod == 1)], ct);
+        await EventAssert.StreamAsync(store, BalancePeriod.StreamFor(Tenant, account, 1), [], ct);
+    }
+
     /// <summary>Distinct refusals close a statement period and exact retries never cross into its successor.</summary>
     [Fact]
     public async Task ShouldCarryBalanceGivenLostRefusalAtPeriodClose()
