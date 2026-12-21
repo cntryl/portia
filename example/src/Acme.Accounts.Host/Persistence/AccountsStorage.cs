@@ -1,4 +1,3 @@
-using Acme.Accounts.Core.Features.Transactions.Ports;
 using System.Collections.Generic;
 using Acme.Accounts.Adapters.Cassie.Features.Accounts.Repositories;
 using Acme.Accounts.Adapters.Cassie.Hosting;
@@ -6,6 +5,7 @@ using Acme.Accounts.Adapters.Fitz.Features.Accounts.Repositories;
 using Acme.Accounts.Adapters.Fitz.Hosting;
 using Acme.Accounts.Adapters.Postgres.Features.Accounts.Repositories;
 using Acme.Accounts.Adapters.Postgres.Hosting;
+using Acme.Accounts.Core.Features.Transactions.Ports;
 
 namespace Acme.Accounts.Host.Persistence;
 
