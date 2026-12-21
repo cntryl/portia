@@ -34,7 +34,7 @@ public sealed class AccountFeatureTests
 
         // Assert
         Assert.True(result.IsSuccess);
-        var record = await events.ReadRecordAsync(Transaction.StreamFor(Tenant, deposit.RequestId), 0, ct);
+        var record = await events.ReadRecordAsync(Transaction.StreamFor(Tenant, deposit.RequestId), 1, ct);
         var metadata = Assert.IsType<TransactionPosted>(record?.Event).Metadata;
         Assert.Equal(DateTimeOffset.UnixEpoch, metadata.OccurredOn);
         Assert.Equal(new ActorAttribution("account-test-user", "https://accounts.example.test"), metadata.Actor);
@@ -69,9 +69,11 @@ public sealed class AccountFeatureTests
         var events = app.Services.GetRequiredService<IDomainEventReader>();
         await EventAssert.StreamAsync(events, Account.StreamFor(Tenant, AccountId), [EventAssert.Expect<AccountOpened>()], ct);
         await EventAssert.StreamAsync(events, Transaction.StreamFor(Tenant, first.RequestId),
-            [EventAssert.Expect<TransactionPosted>(posting => posting.AccountId == AccountId && posting.AmountCents == first.AmountCents)], ct);
+            [EventAssert.Expect<TransactionRequested>(),
+                EventAssert.Expect<TransactionPosted>(posting => posting.AccountId == AccountId && posting.AmountCents == first.AmountCents)], ct);
         await EventAssert.StreamAsync(events, Transaction.StreamFor(Tenant, second.RequestId),
-            [EventAssert.Expect<TransactionPosted>(posting => posting.AccountId == AccountId && posting.AmountCents == second.AmountCents)], ct);
+            [EventAssert.Expect<TransactionRequested>(),
+                EventAssert.Expect<TransactionPosted>(posting => posting.AccountId == AccountId && posting.AmountCents == second.AmountCents)], ct);
     }
 
     /// <summary>A pause preserves the outcome of a deposit that already committed.</summary>
@@ -342,7 +344,7 @@ public sealed class AccountFeatureTests
         var scenario = new AggregateScenario<Transaction>(new Transaction(Tenant, Uuid.CreateVersion4()));
 
         // Act
-        var result = scenario.WhenCommitOnSuccess(transaction => transaction.Post(AccountId, 0, actor));
+        var result = scenario.WhenCommitOnSuccess(transaction => transaction.Request(AccountId, 0, actor));
 
         // Assert
         Assert.Equal(RequestErrorKind.Validation, result.Error?.Kind);
@@ -362,7 +364,7 @@ public sealed class AccountFeatureTests
         Assert.True((await ledger.SendAsync(new DepositFunds(Tenant, AccountId, 125, posting), actor, cancellationToken)).IsSuccess);
         var events = ledger.Services.GetRequiredService<IDomainEventReader>();
         var opened = await events.ReadRecordAsync(new Account(Tenant, AccountId).Stream, 0, cancellationToken);
-        var deposited = await events.ReadRecordAsync(Transaction.StreamFor(Tenant, posting), 0, cancellationToken);
+        var deposited = await events.ReadRecordAsync(BalancePeriod.StreamFor(Tenant, AccountId, 0), 1, cancellationToken);
         var scenario = new ProjectorScenario(Tenant).GivenRecords(opened!, deposited!);
         var accounts = new InMemoryAccountRepository(Tenant, null);
         var identity = new CheckpointIdentity(AccountsPortiaExtensions.ProjectorName,

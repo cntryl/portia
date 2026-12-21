@@ -1,5 +1,5 @@
 using System.Linq;
-using Acme.Accounts.Common.Features.Transactions.Commands;
+using Acme.Accounts.Common.Features.Transactions.Events;
 using Acme.Accounts.Core.Features.Transactions;
 using Acme.Accounts.Core.Features.Transactions.Aggregates;
 using Microsoft.Extensions.Configuration;
@@ -32,6 +32,8 @@ public sealed class AccountProjectionBatchTests
         Assert.True((await app.SendAsync(new OpenAccount(tenant, second), RequestActor.System, ct)).IsSuccess);
         await app.RunUntilIdleAsync([tenant], ct);
         repository.Writes.Clear();
+        var events = app.Services.GetRequiredService<IEventStore>();
+        var positions = new Dictionary<Uuid, ulong>();
         await DepositAsync(first, 10);
         await DepositAsync(second, 50);
         var firstGroupEnd = await DepositAsync(first, 20);
@@ -55,11 +57,13 @@ public sealed class AccountProjectionBatchTests
 
         async Task<Uuid> DepositAsync(Uuid account, long cents)
         {
-            var id = Uuid.CreateVersion4();
-            Assert.True((await app.SendAsync(new DepositFunds(tenant, account, cents, id), RequestActor.System, ct)).IsSuccess);
-            var events = app.Services.GetRequiredService<IDomainEventReader>();
-            var record = await events.ReadRecordAsync(Transaction.StreamFor(tenant, id), 0, ct);
-            return record!.Event.Metadata.EventId;
+            var position = positions.GetValueOrDefault(account);
+            var aggregate = Uuid.CreateVersion5(account, "0");
+            var decision = DomainEventSeed.Attach(new BalanceSettled(account, 0, Uuid.CreateVersion4(), cents, true),
+                aggregate, position + 1);
+            await events.AppendAsync(BalancePeriod.StreamFor(tenant, account, 0), position, [decision], ct);
+            positions[account] = position + 1;
+            return decision.Metadata.EventId;
         }
     }
 }

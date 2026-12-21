@@ -123,7 +123,8 @@ set `Accounts__CassieReadOnly=true` and grant read access to the provisioned mod
 - **Withdrawals.** POST `{"withdrawal_id":"abcdefab-89ab-4cde-8fab-0123456789ac","amount_cents":125}`
   to `$account_url/withdrawals` with the same headers and JSON content type. The preflight returns
   `503` when freshness is uncertain and `409` when the observed balance is insufficient.
-  Concurrent withdrawals can both pass preflight and overdraw the account.
+  Both withdrawals can pass preflight. The account ledger still refuses the later one if the
+  first uses the available funds. A recorded refusal returns `409` on the first call and exact retries.
   [Withdrawal race test](test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs)
 - **Read reuse and conditional requests.** Set `Accounts__ShareBalanceReads=true` to share
   overlapping loads. Each request still verifies the snapshot against Fitz. When the balance
@@ -135,3 +136,24 @@ set `Accounts__CassieReadOnly=true` and grant read access to the provisioned mod
   hosts with `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317` and
   `OTEL_EXPORTER_OTLP_PROTOCOL=grpc`. Inspect traces, logs, and metrics with
   `docker compose -f example/compose.yaml logs otel-collector`.
+
+
+### What settles an Accounts posting
+
+The transaction owns up to two facts, one pending request and one accepted posting or refusal.
+The tenant and transaction ID identify the request. The account, signed amount, and authenticated
+actor must match on replay. Retry the same ID and terms if the response is lost. A pending
+posting stays pending until its ledger outcome is confirmed and the transaction records it.
+Exact retries can resume pending work even when new operations are paused.
+
+The tenant, account, and statement period identify the ledger owner. It commits one opening
+balance and at most 32 distinct decisions. A full period is immutable. Its closing balance opens
+the next period. A pending transaction checks earlier periods for a recorded decision before
+trying a successor. Independent credits and debits use the same owner because the withdrawal
+invariant depends on both. Balances project the ledger's committed decisions and remain advisory.
+An accepted terminal transaction event is evidence of posting completion.
+
+For existing sample data, stop every previous Accounts writer before enabling the new writer.
+The old writer does not participate in ledger settlement. The first period for a previously
+opened account carries its initial balance from retained committed postings. Previously committed
+transaction IDs still replay from their own stream. Keep that history available during adoption.

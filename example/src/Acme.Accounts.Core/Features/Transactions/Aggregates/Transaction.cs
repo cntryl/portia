@@ -3,41 +3,96 @@ using Acme.Accounts.Core.Features.Accounts;
 
 namespace Acme.Accounts.Core.Features.Transactions.Aggregates;
 
-/// <summary>Commits a single debit or credit under a stable posting identity.</summary>
+/// <summary>Retains one posting's immutable terms and its eventual outcome.</summary>
 public sealed class Transaction : Aggregate
 {
     /// <summary>The maximum amount of an individual posting in cents.</summary>
     public const long MaximumAmountCents = 100_000_000;
 
-    TransactionPosted? _posting;
+    TransactionRequested? _requested;
+    TransactionPosted? _posted;
+    TransactionRefused? _refused;
 
     /// <summary>Creates a transaction aggregate for the supplied posting identity.</summary>
     public Transaction(TenantId tenant, Uuid id) : base(id, StreamFor(tenant, id))
     {
-        On<TransactionPosted>(posting => _posting = posting);
+        On<TransactionRequested>(requested => _requested = requested);
+        On<TransactionPosted>(posted => _posted = posted);
+        On<TransactionRefused>(refused => _refused = refused);
     }
 
     /// <summary>Gets the stream for one transaction's posting.</summary>
     public static EventStreamAddress StreamFor(TenantId tenant, Uuid id) =>
         new(tenant.Value, AccountsPortiaExtensions.StreamArea, $"transaction-{id}");
 
-    /// <summary>Records a posting or confirms a replay with identical terms and actor.</summary>
+    /// <summary>Records a standalone posting or confirms its original terms.</summary>
     public Result Post(Uuid accountId, long signedAmountCents, ActorAttribution actor)
     {
-        if (_posting is not null)
-            return ConfirmPosting(accountId, signedAmountCents, actor);
+        if (!IsNew)
+        {
+            var confirmed = ConfirmTerms(accountId, signedAmountCents, actor);
 
-        if (accountId == Uuid.Empty || signedAmountCents is 0 or < -MaximumAmountCents or > MaximumAmountCents)
+            if (!confirmed.IsSuccess)
+                return confirmed.Error;
+
+            return confirmed.Value ? Result.Success : RequestError.Conflict("The ledger has not resolved this posting.");
+        }
+
+        if (!ValidTerms(accountId, signedAmountCents))
             return RequestError.Validation("A posting requires an account and a nonzero amount within the posting limit.");
 
         RaiseEvent(new TransactionPosted(accountId, signedAmountCents));
         return Result.Success;
     }
 
-    internal Result ConfirmPosting(Uuid accountId, long signedAmountCents, ActorAttribution actor)
+    /// <summary>Records a pending posting or confirms a retry of its original terms.</summary>
+    public Result<bool> Request(Uuid accountId, long signedAmountCents, ActorAttribution actor)
     {
-        var existing = _posting ?? throw new InvalidOperationException("The loaded transaction has no posting.");
-        return existing.AccountId == accountId && existing.AmountCents == signedAmountCents && existing.Metadata.Actor == actor
-            ? Result.Success : RequestError.Conflict("The transaction ID already identifies a different posting.");
+        if (!IsNew)
+            return ConfirmTerms(accountId, signedAmountCents, actor);
+
+        if (!ValidTerms(accountId, signedAmountCents))
+            return RequestError.Validation("A posting requires an account and a nonzero amount within the posting limit.");
+
+        RaiseEvent(new TransactionRequested(accountId, signedAmountCents));
+        return false;
     }
+
+    static bool ValidTerms(Uuid accountId, long signedAmountCents) =>
+        accountId != Uuid.Empty && signedAmountCents is not (0 or < -MaximumAmountCents or > MaximumAmountCents);
+
+    internal Result<bool> ConfirmTerms(Uuid accountId, long signedAmountCents, ActorAttribution actor)
+    {
+        var recordedAccount = _requested?.AccountId ?? _posted!.AccountId;
+        var recordedAmount = _requested?.AmountCents ?? _posted!.AmountCents;
+        var recordedActor = _requested is { } pending ? pending.Metadata.Actor : _posted!.Metadata.Actor;
+
+        if (recordedAccount != accountId || recordedAmount != signedAmountCents || recordedActor != actor)
+            return RequestError.Conflict("The transaction ID already identifies a different posting.");
+
+        return _refused is not null ? Refusal(signedAmountCents) : _posted is not null;
+    }
+
+    internal Result Resolve(BalanceSettled outcome)
+    {
+        if (_requested is not { } terms || outcome.TransactionId != Id ||
+            outcome.AccountId != terms.AccountId || outcome.AmountCents != terms.AmountCents)
+        {
+            throw new InvalidOperationException("The authoritative outcome does not identify this pending posting.");
+        }
+
+        if (_posted is null && _refused is null)
+        {
+            if (outcome.Accepted)
+                RaiseEvent(new TransactionPosted(terms.AccountId, terms.AmountCents));
+            else
+                RaiseEvent(new TransactionRefused(terms.AccountId, terms.AmountCents));
+        }
+
+        return _refused is null ? Result.Success : Refusal(terms.AmountCents);
+    }
+
+    static RequestError Refusal(long amount) => amount < 0
+        ? RequestError.Conflict("The ledger refused the withdrawal because its available balance was insufficient.")
+        : RequestError.Conflict("The ledger refused the deposit because it would exceed the balance limit.");
 }

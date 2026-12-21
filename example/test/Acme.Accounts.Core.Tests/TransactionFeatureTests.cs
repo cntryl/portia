@@ -56,6 +56,7 @@ public sealed class TransactionFeatureTests
         var balance = new AdvisoryBalance();
         await using var app = CreateApplication(balance);
         Assert.True((await app.SendAsync(new OpenAccount(Tenant, account), RequestActor.System, ct)).IsSuccess);
+        Assert.True((await app.SendAsync(new DepositFunds(Tenant, account, 500, Uuid.CreateVersion4()), RequestActor.System, ct)).IsSuccess);
         balance.Read = async token =>
         {
             if (balance.Reads == 1)
@@ -76,9 +77,9 @@ public sealed class TransactionFeatureTests
         await AssertPostingAsync(app, request.RequestId, -125, ct);
     }
 
-    /// <summary>Competing debits can both pass advisory checks and produce a signed balance.</summary>
+    /// <summary>The balance owner refuses a competing debit after both pass the same advisory check.</summary>
     [Fact]
-    public async Task ShouldProjectOverdraftGivenTwoDebitsPassTheSameAdvisoryCheck()
+    public async Task ShouldRefuseOneDebitGivenTwoDebitsPassTheSameAdvisoryCheck()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -92,7 +93,7 @@ public sealed class TransactionFeatureTests
         Assert.True((await app.SendAsync(credit, RequestActor.System, ct)).IsSuccess);
         await app.RunUntilIdleAsync([Tenant], ct);
         var events = app.Services.GetRequiredService<IDomainEventReader>();
-        var posting = Assert.IsType<DomainEventRecord>(await events.ReadRecordAsync(Transaction.StreamFor(Tenant, credit.RequestId), 0, ct));
+        var posting = Assert.IsType<DomainEventRecord>(await events.ReadRecordAsync(Transaction.StreamFor(Tenant, credit.RequestId), 1, ct));
         var checkpoint = new ProjectionCheckpoint(await events.GetTailCursorAsync(BalanceProjection.BindTenant(Tenant).Pattern, ct));
         var observer = app.Services.GetRequiredService<ProjectionFreshnessObserver>();
         balance.Read = async token =>
@@ -112,16 +113,27 @@ public sealed class TransactionFeatureTests
         // Act
         var posted = await app.SendAsync(second, RequestActor.System, ct);
         var replay = await app.SendAsync(second, RequestActor.System, ct);
+        var collision = await app.SendAsync(second with { AmountCents = 100 }, RequestActor.System, ct);
         await app.RunUntilIdleAsync([Tenant], ct);
 
         // Assert
-        Assert.True(posted.IsSuccess);
-        Assert.True(replay.IsSuccess);
+        Assert.Equal(RequestErrorKind.Conflict, posted.Error?.Kind);
+        Assert.Equal(posted.Error?.Kind, replay.Error?.Kind);
+        Assert.Equal(posted.Error?.Message, replay.Error?.Message);
+        Assert.Equal(RequestErrorKind.Conflict, collision.Error?.Kind);
+        Assert.NotEqual(replay.Error?.Message, collision.Error?.Message);
         Assert.Equal(2, balance.Reads);
         var projected = await app.SendAsync(new GetAccount(Tenant, account), RequestActor.System, ct);
-        Assert.Equal(-50, projected.Value.BalanceCents);
+        Assert.Equal(75, projected.Value.BalanceCents);
         await AssertPostingAsync(app, first.RequestId, -425, ct);
-        await AssertPostingAsync(app, second.RequestId, -125, ct);
+        await EventAssert.StreamAsync(events, Transaction.StreamFor(Tenant, second.RequestId),
+            [EventAssert.Expect<TransactionRequested>(intent => intent.AmountCents == -125),
+                EventAssert.Expect<TransactionRefused>(refusal => refusal.AmountCents == -125)], ct);
+        await EventAssert.StreamAsync(events, BalancePeriod.StreamFor(Tenant, account, 0),
+            [EventAssert.Expect<BalancePeriodOpened>(opened => opened.OpeningBalanceCents == 0),
+                EventAssert.Expect<BalanceSettled>(decision => decision.TransactionId == credit.RequestId && decision.Accepted),
+                EventAssert.Expect<BalanceSettled>(decision => decision.TransactionId == first.RequestId && decision.Accepted),
+                EventAssert.Expect<BalanceSettled>(decision => decision.TransactionId == second.RequestId && !decision.Accepted)], ct);
     }
 
     /// <summary>An unconfirmed projection leaves the transaction stream empty.</summary>
@@ -202,13 +214,121 @@ public sealed class TransactionFeatureTests
 
         // Act
         var unknown = await Record.ExceptionAsync(async () => await app.SendAsync(request, RequestActor.System, ct));
+        var events = app.Services.GetRequiredService<IDomainEventReader>();
+        var pending = new List<DomainEvent>();
+
+        await foreach (var record in events.ReadAsync(Transaction.StreamFor(Tenant, withdrawal), 0, ct))
+            pending.Add(record.Event);
+
         var replay = await app.SendAsync(request, RequestActor.System, ct);
 
         // Assert
         _ = Assert.IsType<EventStreamCommitUnknownException>(unknown);
+        _ = Assert.IsType<TransactionRequested>(Assert.Single(pending));
         Assert.True(replay.IsSuccess);
         Assert.Equal(1, balance.Reads);
         await AssertPostingAsync(app, withdrawal, -125, ct);
+        await EventAssert.StreamAsync(events, BalancePeriod.StreamFor(Tenant, account, 0),
+            [EventAssert.Expect<BalancePeriodOpened>(), EventAssert.Expect<BalanceSettled>(),
+                EventAssert.Expect<BalanceSettled>(decision => decision.TransactionId == withdrawal && decision.Accepted)], ct);
+    }
+
+    /// <summary>Distinct refusals close a statement period and exact retries never cross into its successor.</summary>
+    [Fact]
+    public async Task ShouldCarryBalanceGivenLostRefusalAtPeriodClose()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var interrupt = 0;
+        var balance = new AdvisoryBalance
+        {
+            Read = _ => ValueTask.FromResult<Result<AccountReadModel>>(new AccountReadModel(account, 500))
+        };
+        await using var app = CreateApplication(balance, portia =>
+        {
+            var original = portia.Services.Last(service => service.ServiceType == typeof(IAggregateWriter));
+            _ = portia.Services.Remove(original);
+            _ = portia.Services.AddScoped<IAggregateWriter>(scope => new InterruptDebitWriter(
+                (IAggregateWriter)original.ImplementationFactory!(scope), () => Interlocked.Exchange(ref interrupt, 0) == 1));
+        });
+        Assert.True((await app.SendAsync(new OpenAccount(Tenant, account), RequestActor.System, ct)).IsSuccess);
+        var funding = new DepositFunds(Tenant, account, 100, Uuid.CreateVersion4());
+        Assert.True((await app.SendAsync(funding, RequestActor.System, ct)).IsSuccess);
+        var refused = Enumerable.Range(1, BalancePeriod.DecisionsPerPeriod - 1)
+            .Select(_ => new WithdrawFunds(Tenant, account, Uuid.CreateVersion4(), 200)).ToArray();
+
+        foreach (var withdrawal in refused[..^1])
+            Assert.Equal(RequestErrorKind.Conflict, (await app.SendAsync(withdrawal, RequestActor.System, ct)).Error?.Kind);
+
+        var finalRefusal = refused[^1];
+        var next = new WithdrawFunds(Tenant, account, Uuid.CreateVersion4(), 100);
+        var events = app.Services.GetRequiredService<IDomainEventReader>();
+        var unresolved = Transaction.StreamFor(Tenant, finalRefusal.RequestId);
+        interrupt = 1;
+
+        // Act
+        var unknown = await Record.ExceptionAsync(async () => await app.SendAsync(finalRefusal, RequestActor.System, ct));
+        var stillPending = await events.ReadRecordAsync(unresolved, 1, ct);
+        var accepted = await app.SendAsync(next, RequestActor.System, ct);
+        var retry = await app.SendAsync(finalRefusal, RequestActor.System, ct);
+
+        // Assert
+        _ = Assert.IsType<EventStreamCommitUnknownException>(unknown);
+        Assert.Null(stillPending);
+        Assert.True(accepted.IsSuccess);
+        Assert.Equal(RequestErrorKind.Conflict, retry.Error?.Kind);
+        EventExpectation[] firstPeriod =
+        [
+            EventAssert.Expect<BalancePeriodOpened>(opened => opened.OpeningBalanceCents == 0),
+            EventAssert.Expect<BalanceSettled>(decision => decision.TransactionId == funding.RequestId && decision.Accepted),
+            .. refused.Select(withdrawal => EventAssert.Expect<BalanceSettled>(decision =>
+                decision.TransactionId == withdrawal.RequestId && !decision.Accepted))
+        ];
+        await EventAssert.StreamAsync(events, BalancePeriod.StreamFor(Tenant, account, 0), firstPeriod, ct);
+        await EventAssert.StreamAsync(events, BalancePeriod.StreamFor(Tenant, account, 1),
+            [EventAssert.Expect<BalancePeriodOpened>(opened => opened.OpeningBalanceCents == 100),
+                EventAssert.Expect<BalanceSettled>(decision => decision.TransactionId == next.RequestId && decision.Accepted)], ct);
+        await EventAssert.StreamAsync(events, unresolved,
+            [EventAssert.Expect<TransactionRequested>(), EventAssert.Expect<TransactionRefused>()], ct);
+        await AssertPostingAsync(app, next.RequestId, -100, ct);
+    }
+
+    /// <summary>Existing posted history seeds the new owner once and remains replayable.</summary>
+    [Fact]
+    public async Task ShouldCarryCommittedLegacyFundsGivenFirstAuthoritativeWithdrawal()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var prior = Uuid.CreateVersion4();
+        var request = new WithdrawFunds(Tenant, account, Uuid.CreateVersion4(), 60);
+        var balance = new AdvisoryBalance
+        {
+            Read = _ => ValueTask.FromResult<Result<AccountReadModel>>(new AccountReadModel(account, 100))
+        };
+        await using var app = CreateApplication(balance);
+        var store = app.Services.GetRequiredService<IEventStore>();
+        var owner = new ActorAttribution("legacy-owner", "https://accounts.example.test");
+        await store.AppendAsync(Account.StreamFor(Tenant, account), 0,
+            [DomainEventSeed.Attach(new AccountOpened(owner), account, 1)], ct);
+        await store.AppendAsync(Transaction.StreamFor(Tenant, prior), 0,
+            [DomainEventSeed.Attach(new TransactionPosted(account, 100), prior, 1)], ct);
+
+        // Act
+        var accepted = await app.SendAsync(request, RequestActor.System, ct);
+        var refused = await app.SendAsync(request with { RequestId = Uuid.CreateVersion4() }, RequestActor.System, ct);
+        await app.RunUntilIdleAsync([Tenant], ct);
+
+        // Assert
+        Assert.True(accepted.IsSuccess);
+        Assert.Equal(RequestErrorKind.Conflict, refused.Error?.Kind);
+        var projected = await app.SendAsync(new GetAccount(Tenant, account), RequestActor.System, ct);
+        Assert.Equal(40, projected.Value.BalanceCents);
+        await EventAssert.StreamAsync(store, BalancePeriod.StreamFor(Tenant, account, 0),
+            [EventAssert.Expect<BalancePeriodOpened>(opened => opened.OpeningBalanceCents == 100),
+                EventAssert.Expect<BalanceSettled>(decision => decision.Accepted),
+                EventAssert.Expect<BalanceSettled>(decision => !decision.Accepted)], ct);
     }
 
     static ApplicationFixture CreateApplication(AdvisoryBalance balance, Action<PortiaBuilder>? configure = null) => new(portia =>
@@ -224,7 +344,8 @@ public sealed class TransactionFeatureTests
 
     static ValueTask AssertPostingAsync(ApplicationFixture app, Uuid id, long amount, CancellationToken ct) =>
         EventAssert.StreamAsync(app.Services.GetRequiredService<IDomainEventReader>(), Transaction.StreamFor(Tenant, id),
-            [EventAssert.Expect<TransactionPosted>(posting => posting.AmountCents == amount)], ct);
+            [EventAssert.Expect<TransactionRequested>(intent => intent.AmountCents == amount),
+                EventAssert.Expect<TransactionPosted>(posting => posting.AmountCents == amount)], ct);
 
     sealed class AdvisoryBalance
     {
@@ -247,7 +368,7 @@ public sealed class TransactionFeatureTests
         {
             await writer.SaveAsync(aggregate, context, ct);
 
-            if (context is IRequestContext<WithdrawFunds> && interrupt())
+            if (aggregate is BalancePeriod && context is IRequestContext<WithdrawFunds> && interrupt())
                 throw new EventStreamCommitUnknownException("The debit acknowledgment was lost.", new InvalidOperationException());
         }
     }
