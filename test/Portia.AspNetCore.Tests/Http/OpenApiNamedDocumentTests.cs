@@ -181,6 +181,39 @@ public sealed class OpenApiNamedDocumentTests
         }
     }
 
+    /// <summary>A newly discovered collision also invalidates a previously served sibling document.</summary>
+    [Fact]
+    public async Task ShouldRejectCachedDocumentGivenSiblingRecoversWithConflictingId()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var unavailable = true;
+        await using var app = CreateNamedApp(options => options.ConfigureDocument = document =>
+        {
+            if (unavailable && document.Info.Version == "partner")
+                throw new InvalidOperationException("Partner generation is temporarily unavailable.");
+        });
+        _ = app.MapGet("/public-health", () => Results.Ok()).WithGroupName("public")
+            .AddOpenApiOperationTransformer(AssignOperationId("health"));
+        _ = app.MapGet("/partner-health", () => Results.Ok()).WithGroupName("partner")
+            .AddOpenApiOperationTransformer(AssignOperationId("health"));
+        await app.StartAsync(ct);
+        using var client = app.GetTestClient();
+        using var initial = await client.GetAsync("/openapi/public.json", ct);
+        unavailable = false;
+
+        // Act
+        var partnerFailure = await Record.ExceptionAsync(() => client.GetAsync("/openapi/partner.json", ct));
+        var publicFailure = await Record.ExceptionAsync(() => client.GetAsync("/openapi/public.json", ct));
+
+        // Assert
+        Assert.Equal(System.Net.HttpStatusCode.OK, initial.StatusCode);
+        Assert.Contains("operationId 'health' is duplicated across documents",
+            Assert.IsType<InvalidOperationException>(partnerFailure).Message, StringComparison.Ordinal);
+        Assert.Contains("operationId 'health' is duplicated across documents",
+            Assert.IsType<InvalidOperationException>(publicFailure).Message, StringComparison.Ordinal);
+    }
+
     /// <summary>Separate endpoint registrations remain distinct even when they have the same method and path.</summary>
     [Fact]
     public async Task ShouldRejectReusedIdGivenDistinctEndpointsWithSameMethodAndPath()

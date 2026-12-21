@@ -75,6 +75,10 @@ sealed class PortiaOpenApiDocumentCache(IServiceProvider services, IOptions<Port
             var conflicts = FindConflicts(candidates);
             ct.ThrowIfCancellationRequested();
 
+            // A sibling can recover after a different document was already cached.
+            foreach (var documentName in conflicts.Keys)
+                _ = _rendered.TryRemove(documentName, out _);
+
             foreach (var (documentName, candidate) in candidates)
             {
                 if (!conflicts.ContainsKey(documentName))
