@@ -337,6 +337,15 @@ memory limit. Shard placement differed between the two runs, so the reported pea
 measurements include that variation. Mixed-host smoke separately exercises operational journal
 fencing in both takeover directions.
 
+The integrated candidate at `9c1d69b6` also completed one local cold start and takeover run with
+the same 1,000-tenant, 473-processor shape and worker limits. Eight Linux Arm64 workers reached
+all 473,000 ready workloads in 58.6 s. After the worker owning 74,734 workloads was killed, the
+survivors restored readiness in 11.4 s. The highest worker peak, including takeover, was 238 MiB.
+Before and after takeover, probes verified effects with no duplicate handling; stale projector
+and reactor checkpoint writes were rejected. The run used the same Fitz and .NET runtime image
+digests listed above. It ran on a macOS 27.3 Docker host, with no 30-minute soak, so it is current
+startup and recovery evidence rather than a matched Linux qualification.
+
 The same bounded-dispatch build also passed the constrained fleet qualification with
 three, six, and nine workers. Each worker had 0.5 CPU, 512 MiB of memory, and no swap.
 The test used the same Fitz and runtime images and Cassie image
