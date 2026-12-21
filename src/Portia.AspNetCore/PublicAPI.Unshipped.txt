@@ -1,4 +1,6 @@
 #nullable enable
+Cntryl.Portia.PortiaOpenApiOptions.AddDocument(string! name) -> Cntryl.Portia.PortiaOpenApiOptions!
+static Cntryl.Portia.HttpPortiaBuilderExtensions.WritePortiaOpenApiYamlAsync(this Microsoft.AspNetCore.Builder.WebApplication! app, string! documentName, string! path, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 static Cntryl.Portia.PortiaHttpBinding.ReadPageQuery(Microsoft.AspNetCore.Http.HttpContext! context) -> Cntryl.Portia.PageRequest!
 *REMOVED*Cntryl.Portia.PortiaHttpExtensions
 *REMOVED*static Cntryl.Portia.PortiaHttpExtensions.AddHttp(this Cntryl.Portia.PortiaBuilder! builder, System.Action<Cntryl.Portia.PortiaHttpOptions!>? configure = null) -> Cntryl.Portia.PortiaBuilder!
