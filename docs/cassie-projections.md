@@ -156,7 +156,7 @@ creating the shared receipt table for the first time or applying independent cat
 changes. Portia rereads the claim and receipt after those conflicts.
 
 Read-only hosts register the version they need and require read access to
-`portia_schema_preparations` in addition to their projection tables and metadata.
+`portia-schema-preparations` in addition to their projection tables and metadata.
 They wait for the committed receipt within the startup deadline. A startup that requests
 an older version than one already claimed or prepared fails, so roll out incompatible
 schema changes with the affected readers and writers stopped.

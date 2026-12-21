@@ -68,7 +68,8 @@ public sealed class CassieProjectionDatabase : IDisposable
 
     internal string CheckpointTable { get; }
     internal string VersionTable { get; }
-    internal const string SchemaPreparations = "\"portia_schema_preparations\"";
+    // Keep the receipt outside the identifier space for application-owned tables and checkpoints.
+    internal const string SchemaPreparations = "\"portia-schema-preparations\"";
     internal const string OwnedTables = "\"portia_projection_owned_tables\"";
 
     internal string GetOwnedTableIdentifier(string name)
@@ -83,7 +84,7 @@ public sealed class CassieProjectionDatabase : IDisposable
 
         var quoted = "\"" + name + "\"";
 
-        if (quoted == CheckpointTable || quoted == OwnedTables || quoted == SchemaPreparations ||
+        if (quoted == CheckpointTable || quoted == OwnedTables ||
             name.StartsWith("portia_versions_", StringComparison.OrdinalIgnoreCase))
         {
             throw new ArgumentException("Projection metadata cannot be used as an owned read-model table.", nameof(name));

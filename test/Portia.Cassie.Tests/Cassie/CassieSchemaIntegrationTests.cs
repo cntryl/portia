@@ -181,7 +181,7 @@ public sealed partial class CassieProjectionIntegrationTests
             ActivityStopped = activity =>
             {
                 if (Equals(activity.GetTagItem("db.namespace"), databaseName) &&
-                    Equals(activity.GetTagItem("db.collection.name"), "portia_schema_preparations") &&
+                    Equals(activity.GetTagItem("db.collection.name"), "portia-schema-preparations") &&
                     Equals(activity.GetTagItem("db.operation.name"), "SELECT") &&
                     Interlocked.Increment(ref receiptReads) == 2)
                 {
