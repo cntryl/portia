@@ -7,4 +7,4 @@ namespace Acme.Accounts.Common.Features.Transactions.Commands;
 /// <param name="RequestId">The stable identity of the reconciliation effect.</param>
 [Discriminator("transactions.settle_posting", 1)]
 public sealed record SettlePosting(TenantId Tenant, Uuid TransactionId, DomainEventPosition Source, Uuid RequestId)
-    : IRequest, IIdentifiedRequest, ISystemRequest, ITenantRequest;
+    : IRequest, IIdentifiedRequest, IPostingReconciliationRequest;
