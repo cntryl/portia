@@ -102,6 +102,26 @@ public sealed class EventAssertStreamTests
         Assert.Contains(detail, message, StringComparison.Ordinal);
     }
 
+    /// <summary>Invalid expectations identify their offset before starting the stream read.</summary>
+    [Fact]
+    public async Task ShouldRejectMissingExpectationGivenNullAtOffsetOne()
+    {
+        // Arrange
+        var reader = new FixedStreamReader(new(Stream, new ValueChanged(12), 0, EventCursor.Start),
+            new(Stream, new Closed(), 1, EventCursor.Start));
+        var ct = TestContext.Current.CancellationToken;
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => EventAssert.StreamAsync(reader, Stream,
+            [EventAssert.Expect<ValueChanged>(), null!], ct).AsTask());
+
+        // Assert
+        var argument = Assert.IsType<ArgumentException>(failure);
+        Assert.Equal("expected", argument.ParamName);
+        Assert.Contains("offset 1", argument.Message, StringComparison.Ordinal);
+        Assert.False(reader.WasRead);
+    }
+
     /// <summary>Cancellation takes precedence over a mismatch in a record already being read.</summary>
     [Fact]
     public async Task ShouldCancelGivenRecordArrivesAfterCancellation()
@@ -132,7 +152,13 @@ public sealed class EventAssertStreamTests
         {
         }
 
-        public IAsyncEnumerable<DomainEventRecord> ReadAsync(EventStreamAddress stream, ulong fromOffset, CancellationToken ct) => records;
+        internal bool WasRead { get; private set; }
+
+        public IAsyncEnumerable<DomainEventRecord> ReadAsync(EventStreamAddress stream, ulong fromOffset, CancellationToken ct)
+        {
+            WasRead = true;
+            return records;
+        }
 
         public IAsyncEnumerable<DomainEventRecord> ReadAsync(EventStreamPattern pattern, EventCursor cursor, CancellationToken ct) =>
             throw new NotSupportedException();

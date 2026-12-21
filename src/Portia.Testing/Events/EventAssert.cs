@@ -20,6 +20,7 @@ public static class EventAssert
     /// <param name="stream">The owning aggregate's stream.</param>
     /// <param name="expected">The events expected from offset zero, including any audits.</param>
     /// <param name="ct">Cancels the stream read.</param>
+    /// <exception cref="ArgumentException">One of the expected entries is missing.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct" /> is canceled.</exception>
     /// <exception cref="InvalidOperationException">A record's stream, offset, type, payload, or the stream length differs.</exception>
     public static async ValueTask StreamAsync(
@@ -33,6 +34,13 @@ public static class EventAssert
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(expected);
         ct.ThrowIfCancellationRequested();
+
+        for (var index = 0; index < expected.Count; index++)
+        {
+            if (expected[index] is null)
+                throw new ArgumentException($"The event expectation at offset {index} is missing.", nameof(expected));
+        }
+
         var offset = 0;
 
         await foreach (var record in reader.ReadAsync(stream, ct).WithCancellation(ct).ConfigureAwait(false))
