@@ -214,6 +214,7 @@ projection row and reactor effect.
 |---|---:|---:|---:|
 | Resource-derived default, per event | 11.67 s | 299.39 s | 113.7 MiB |
 | Explicit eight passes, per event | 2.74 s | 103.19 s | 101.2 MiB |
+| Resource-derived default, bounded batches | 4.85 s | 82.12 s | 103.4 MiB |
 | Explicit eight passes, bounded batches | 2.17 s | 42.17 s | 99.5 MiB |
 | Explicit eight passes, bounded batches after filter integration | 2.75 s | 46.43 s | 100.2 MiB |
 | Explicit 24 passes, bounded batches after filter integration | 2.87 s | 106.86 s | 106.3 MiB |
