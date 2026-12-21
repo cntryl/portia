@@ -323,6 +323,36 @@ public sealed class TransactionFeatureTests
             : [EventAssert.Expect<BalancePeriodOpened>(), settlement], ct);
     }
 
+    /// <summary>Status requires an outcome recorded by the same posting owner.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldReportUnconfirmedStatusGivenFactWithDifferentTransactionIdentity(bool legacy)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var transaction = Uuid.CreateVersion4();
+        var other = Uuid.CreateVersion4();
+        await using var app = CreateApplication(new AdvisoryBalance());
+        Assert.True((await app.SendAsync(new OpenAccount(Tenant, account), RequestActor.System, ct)).IsSuccess);
+        var store = app.Services.GetRequiredService<IEventStore>();
+        var stream = Transaction.StreamFor(Tenant, transaction);
+
+
+        if (!legacy)
+            await store.AppendAsync(stream, 0, [DomainEventSeed.Attach(new TransactionRequested(account, 125), transaction, 1)], ct);
+
+        var version = legacy ? 1UL : 2UL;
+        await store.AppendAsync(stream, version - 1, [DomainEventSeed.Attach(new TransactionPosted(account, 125), other, version)], ct);
+
+        // Act
+        var status = await app.SendAsync(new GetPostingStatus(Tenant, account, transaction), RequestActor.System, ct);
+
+        // Assert
+        Assert.Equal(RequestErrorKind.Unavailable, status.Error?.Kind);
+    }
+
     /// <summary>Distinct refusals close a statement period and exact retries never cross into its successor.</summary>
     [Fact]
     public async Task ShouldCarryBalanceGivenLostRefusalAtPeriodClose()
