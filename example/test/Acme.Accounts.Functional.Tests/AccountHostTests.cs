@@ -831,9 +831,8 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         Assert.Equal(HttpStatusCode.NoContent, replay.StatusCode);
         var reader = api.Services.GetRequiredService<IDomainEventReader>();
         var stream = Transaction.StreamFor(new TenantId(Tenant), depositId);
-        var posting = Assert.IsType<TransactionPosted>((await reader.ReadRecordAsync(stream, 0, ct))?.Event);
-        Assert.Equal(125, posting.AmountCents);
-        Assert.Null(await reader.ReadRecordAsync(stream, 1, ct));
+        await EventAssert.StreamAsync(reader, stream,
+            [EventAssert.Expect<TransactionPosted>(posting => posting.AccountId == account && posting.AmountCents == 125)], ct);
     }
 
     /// <summary>A replacement read model stays unavailable until its own worker catches up.</summary>

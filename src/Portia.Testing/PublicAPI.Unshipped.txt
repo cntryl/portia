@@ -1,4 +1,7 @@
 #nullable enable
+Cntryl.Portia.Testing.EventExpectation
+static Cntryl.Portia.Testing.EventAssert.Expect<TEvent>(System.Predicate<TEvent!>? predicate = null) -> Cntryl.Portia.Testing.EventExpectation!
+static Cntryl.Portia.Testing.EventAssert.StreamAsync(Cntryl.Portia.IDomainEventReader! reader, Cntryl.Portia.EventStreamAddress! stream, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.Testing.EventExpectation!>! expected, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 Cntryl.Portia.Testing.ProjectorScenario.GivenRecords(params Cntryl.Portia.DomainEventRecord![]! records) -> Cntryl.Portia.Testing.ProjectorScenario!
 Cntryl.Portia.Testing.ReactorScenario.GivenRecords(params Cntryl.Portia.DomainEventRecord![]! records) -> Cntryl.Portia.Testing.ReactorScenario!
 Cntryl.Portia.Testing.ApplicationFixture.RunProcessorUntilIdleAsync<TProcessor>(Cntryl.Portia.TenantId? tenant = null, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.ProjectionCheckpoint>
