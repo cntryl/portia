@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Text;
@@ -9,8 +10,9 @@ namespace Cntryl.Portia;
 ///     Persists aggregate event histories in Fitz streams.
 /// </summary>
 public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainEventProgressReader, IDomainEventCursorComparer,
-    IProjectionRebuildSource
+    IProjectionRebuildSource, IFilteredProcessorSource
 {
+    const int StreamFilterUnsupportedVersion = 2055;
     const ulong ReadPageSize = 1024;
     const ulong ProgressReadByteBudget = 256 * 1024;
     readonly TimeProvider _clock;
@@ -71,6 +73,143 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         _clock = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _wakeups = new FitzEventWakeups(streams, _clock);
     }
+
+    internal StreamFilterSet? CreateProcessorFilter(IReadOnlyList<Type> eventTypes)
+    {
+        if (_serializer is not JsonDomainEventSerializer serializer || eventTypes.Count == 0)
+            return null;
+
+        // Exclude only exact schema versions with a known incompatible CLR type. Untagged records
+        // and versions absent from this catalog still take the ordinary deserialization path.
+        var clauses = serializer.DescribeExcludedEvents(eventTypes)
+            .Select(discriminator => new StreamFilterClause
+            {
+                Kind = StreamFilterClauseKind.NotEquals,
+                Value = EncodeDiscriminator(discriminator)
+            })
+            .ToArray();
+        return clauses.Length == 0 ? null : new StreamFilterSet { Clauses = clauses };
+    }
+
+    ValueTask<FilteredProcessorPage?> IFilteredProcessorSource.ReadProcessorPageAsync(
+        EventStreamPattern pattern,
+        EventCursor cursor,
+        IReadOnlyList<Type> eventTypes,
+        int limit,
+        CancellationToken ct
+    ) => ReadProcessorPageAsync(pattern, cursor, eventTypes, limit, ct);
+
+    internal async ValueTask<FilteredProcessorPage?> ReadProcessorPageAsync(
+        EventStreamPattern pattern,
+        EventCursor cursor,
+        IReadOnlyList<Type> eventTypes,
+        int limit,
+        CancellationToken ct
+    )
+    {
+        // The initial optimization only handles bound area and realm reads.
+        if (pattern.IsTenantTemplate || pattern.Scope == EventStreamPatternScope.Resource ||
+            CreateProcessorFilter(eventTypes) is not { } filter)
+        {
+            return null;
+        }
+
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        var route = pattern.ToString();
+        var binding = FitzEventCursor.Bind(route);
+        var offset = binding.Decode(cursor);
+        var next = offset;
+        StreamReadBatch page;
+
+        try
+        {
+            page = await ReadBatchAsync(route, offset, (ulong)limit, filter: filter, ct: ct).ConfigureAwait(false);
+        }
+        catch (StreamException ex) when (ex.DomainCode == StreamFilterUnsupportedVersion)
+        {
+            return null;
+        }
+
+        var events = new List<DomainEventRecord>();
+        DomainEventPosition? source = null;
+        string? filteredTailRoute = null;
+
+        foreach (var item in page.Items)
+        {
+            if (item.Kind == StreamReadItemKind.Event)
+            {
+                var record = MapPatternRecord(item, pattern, offset, next, binding);
+                events.Add(record);
+                source = DomainEventPosition.FromRecord(record);
+                filteredTailRoute = null;
+                next = checked(next + 1);
+                continue;
+            }
+
+            var (first, last) = item.Kind switch
+            {
+                StreamReadItemKind.Filtered => (item.Offset, item.Offset),
+                StreamReadItemKind.FilteredRange => (item.FromOffset, item.ToOffset),
+                _ => throw new InvalidEventCursorException()
+            };
+
+            if (item is not { Reason: StreamFilteredReason.ServerFilter, Record: null } ||
+                !FitzEventStreamPatternOffsets.Matches(EventStreamAddress.Parse(item.Route), pattern) ||
+                first != next || last < first || last - offset >= (ulong)limit)
+            {
+                throw new InvalidEventCursorException();
+            }
+
+            filteredTailRoute = item.Route;
+            next = checked(last + 1);
+        }
+
+        if (next - offset > (ulong)limit || page.FromOffset != offset || page.NextOffset != next ||
+            (next == offset && !page.CaughtUp))
+        {
+            throw new InvalidEventCursorException();
+        }
+
+        if (filteredTailRoute is not null)
+        {
+            // Filter markers describe physical positions, not event identities. Anchor a trailing
+            // filtered range to the concrete record before offering a checkpoint for it.
+            var previous = next - 1;
+            var proof = await ReadBatchAsync(route, previous, 1, ct: ct).ConfigureAwait(false);
+
+            if (proof.Items is not [{ Kind: StreamReadItemKind.Event } item] || item.Route != filteredTailRoute)
+                throw new InvalidEventCursorException();
+
+            var record = MapPatternRecord(item, pattern, previous, previous, binding);
+
+            if (eventTypes.Any(type => type.IsInstanceOfType(record.Event)))
+                throw new InvalidEventCursorException();
+
+            source = DomainEventPosition.FromRecord(record);
+        }
+
+        if (next > offset)
+        {
+            VerifyPosition(route, next);
+        }
+        else if (offset > 0 && !IsVerifiedPosition(route, offset))
+        {
+            var progress = await GetProgressAsync(pattern, cursor, ct).ConfigureAwait(false);
+
+            if ((progress.SourcePosition is null && progress.IsCaughtUp is null) ||
+                (progress.SourcePosition is { } position && binding.Decode(position) < offset))
+            {
+                throw new InvalidEventCursorException();
+            }
+
+            VerifyPosition(route, offset);
+        }
+
+        return new FilteredProcessorPage(events, next == offset ? cursor : binding.Encode(next), source, (int)(next - offset), page.CaughtUp);
+    }
+
+    static string EncodeDiscriminator((string Name, int Version) discriminator) =>
+        string.Create(CultureInfo.InvariantCulture, $"{discriminator.Version}:{discriminator.Name}");
 
     internal IDisposable WatchConnection(Func<ConnectionState> state, TimeSpan? interval = null) =>
         _wakeups.WatchConnection(state, interval);
@@ -151,47 +290,55 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             nameof(pattern),
             "pattern",
             () => (route, offset, bound),
-            (item, nextOffset, binding) =>
-            {
-                var record = item.Record ?? throw new InvalidOperationException(
-                    $"A Fitz stream pattern read contains a gap at offset '{item.Offset}'.");
-                var metadata = record.Metadata ?? throw new InvalidOperationException(
-                    "A Portia Fitz record does not contain its concrete stream route.");
-                var stream = EventStreamAddress.Parse(Encoding.UTF8.GetString(metadata.Span));
-
-                if (stream != EventStreamAddress.Parse(record.Route))
-                {
-                    throw new InvalidOperationException(
-                        $"The metadata stream of the record at offset '{record.Offset}' does not match its Fitz route.");
-                }
-
-                if (!FitzEventStreamPatternOffsets.Matches(stream, pattern))
-                {
-                    throw new InvalidOperationException(
-                        $"A stream in area '{stream.Area}' does not match the pattern it was read through.");
-                }
-
-                var areaOffset = record.AreaOffset;
-                var realmOffset = record.RealmOffset;
-                var scopeOffset = FitzEventStreamPatternOffsets.GetPatternOffset(
-                    pattern, record.Offset, areaOffset, realmOffset);
-
-                // Expiry skips offsets without markers; a first record past the requested position means
-                // the cursor's position is no longer retained, while a later skip is a history gap.
-                if (scopeOffset > nextOffset && nextOffset == offset)
-                    throw new InvalidEventCursorException();
-
-                if (scopeOffset != nextOffset)
-                {
-                    throw new InvalidOperationException(
-                        $"Fitz pattern offset '{scopeOffset}' does not match expected offset '{nextOffset}'.");
-                }
-
-                var ev = _serializer.Deserialize(record.Body);
-                DomainEventValidation.Validate(ev);
-                return new DomainEventRecord(stream, ev, record.Offset, binding.Encode(checked(scopeOffset + 1)));
-            },
+            (item, nextOffset, binding) => MapPatternRecord(item, pattern, offset, nextOffset, binding),
             ct);
+    }
+
+    DomainEventRecord MapPatternRecord(
+        StreamReadItem item,
+        EventStreamPattern pattern,
+        ulong offset,
+        ulong nextOffset,
+        FitzEventCursor.Binding binding
+    )
+    {
+        var record = item.Record ?? throw new InvalidOperationException(
+            $"A Fitz stream pattern read contains a gap at offset '{item.Offset}'.");
+        var metadata = record.Metadata ?? throw new InvalidOperationException(
+            "A Portia Fitz record does not contain its concrete stream route.");
+        var stream = EventStreamAddress.Parse(Encoding.UTF8.GetString(metadata.Span));
+
+        if (item.Route != record.Route || stream != EventStreamAddress.Parse(record.Route))
+        {
+            throw new InvalidOperationException(
+                $"The metadata stream of the record at offset '{record.Offset}' does not match its Fitz route.");
+        }
+
+        if (!FitzEventStreamPatternOffsets.Matches(stream, pattern))
+        {
+            throw new InvalidOperationException(
+                $"A stream in area '{stream.Area}' does not match the pattern it was read through.");
+        }
+
+        var areaOffset = record.AreaOffset;
+        var realmOffset = record.RealmOffset;
+        var scopeOffset = FitzEventStreamPatternOffsets.GetPatternOffset(
+            pattern, record.Offset, areaOffset, realmOffset);
+
+        // Expiry skips offsets without markers; a first record past the requested position means
+        // the cursor's position is no longer retained, while a later skip is a history gap.
+        if (scopeOffset > nextOffset && nextOffset == offset)
+            throw new InvalidEventCursorException();
+
+        if (scopeOffset != nextOffset)
+        {
+            throw new InvalidOperationException(
+                $"Fitz pattern offset '{scopeOffset}' does not match expected offset '{nextOffset}'.");
+        }
+
+        var ev = _serializer.Deserialize(record.Body);
+        DomainEventValidation.Validate(ev);
+        return new DomainEventRecord(stream, ev, record.Offset, binding.Encode(checked(scopeOffset + 1)));
     }
 
     /// <inheritdoc />
@@ -516,11 +663,15 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
 
             var route = stream.ToString();
             var streamMetadata = Encoding.UTF8.GetBytes(route);
-            var batch = new ReadOnlyMemory<byte>[events.Count];
+            var batch = new (ReadOnlyMemory<byte> Body, string? Discriminator)[events.Count];
 
             for (var index = 0; index < batch.Length; index++)
-                batch[index] = _serializer.Serialize(events[index]);
-
+            {
+                var domainEvent = events[index];
+                batch[index] = _serializer is JsonDomainEventSerializer json
+                    ? (json.Serialize(domainEvent, out var discriminator), EncodeDiscriminator(discriminator))
+                    : (_serializer.Serialize(domainEvent), null);
+            }
 
             IStreamSession session;
 
@@ -546,9 +697,10 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                     var expectedOffset = checked(expectedStreamPosition + (ulong)index);
                     _ = await session.AppendAsync(
                         expectedOffset,
-                        batch[index],
+                        batch[index].Body,
                         streamMetadata,
-                        ct: ct).ConfigureAwait(false);
+                        batch[index].Discriminator,
+                        ct).ConfigureAwait(false);
                 }
 
                 commitRequested = true;
@@ -650,7 +802,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         string route,
         byte[] streamMetadata,
         ulong offset,
-        ReadOnlyMemory<byte>[] batch,
+        (ReadOnlyMemory<byte> Body, string? Discriminator)[] batch,
         CancellationToken ct
     )
     {
@@ -672,7 +824,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
                     if (item.Kind != StreamReadItemKind.Event || item.Record is not { } record ||
                         record.Offset != offset || record.Route != route ||
                         record.Metadata is not { } metadata || !metadata.Span.SequenceEqual(streamMetadata) ||
-                        !record.Body.Span.SequenceEqual(batch[index].Span))
+                        !record.Body.Span.SequenceEqual(batch[index].Body.Span))
                     {
                         return false;
                     }
@@ -842,10 +994,11 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         ulong offset,
         ulong limit,
         ulong? maxBytes = null,
+        StreamFilterSet? filter = null,
         CancellationToken ct = default
     )
     {
-        var options = new StreamReadOptions { BatchSize = limit, MaxBytes = maxBytes };
+        var options = new StreamReadOptions { BatchSize = limit, MaxBytes = maxBytes, Filter = filter };
         return await _streams.ReadAsync(route, offset, StreamReadMode.Replay, options, ct)
             .FirstAsync(ct).ConfigureAwait(false);
     }

@@ -128,16 +128,22 @@ public sealed class PortiaFitzBuilder
 
     internal void RegisterCoordinator()
     {
-        if (_application.Services.Any(static registration => !registration.IsKeyedService &&
-                registration.ServiceType == typeof(IWorkloadCoordinator)))
+        var services = _application.Services;
+
+        if (services.Any(static registration => !registration.IsKeyedService &&
+                (registration.ServiceType == typeof(IWorkloadCoordinator) ||
+                 registration.ServiceType == typeof(IWorkloadPartitionCoordinator))))
         {
             return;
         }
 
-        _coordinatorRegistration = ServiceDescriptor.Singleton<IWorkloadPartitionCoordinator>(provider => new FitzWorkloadCoordinator(
+        services.TryAddSingleton(provider => new FitzWorkloadCoordinator(
             provider.GetRequiredService<FitzApplicationConnection>(), this, provider.GetService<ILogger<FleetPartitionRunner>>(),
             provider.GetService<TimeProvider>()));
-        _application.Services.TryAdd(_coordinatorRegistration);
+        _coordinatorRegistration = ServiceDescriptor.Singleton<IWorkloadPartitionCoordinator>(
+            provider => provider.GetRequiredService<FitzWorkloadCoordinator>());
+        services.TryAdd(_coordinatorRegistration);
+        services.TryAddSingleton<IWorkloadCoordinator>(provider => provider.GetRequiredService<FitzWorkloadCoordinator>());
     }
 
     internal string ProcessorStatusNamespace => _processorStatusNamespace ?? Fleet?.MembershipSelector

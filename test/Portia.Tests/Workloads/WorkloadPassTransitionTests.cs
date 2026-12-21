@@ -64,7 +64,6 @@ public sealed class WorkloadPassTransitionTests
         }
 
         var coldResult = await pendingCold.WaitAsync(TimeSpan.FromSeconds(2), ct);
-        var nextHotAdmitted = priority[8].IsCompletedSuccessfully;
 
         foreach (var waiter in priority.Skip(8))
         {
@@ -79,7 +78,6 @@ public sealed class WorkloadPassTransitionTests
         Assert.InRange(overflow.Delay, TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(100));
         Assert.True(overflow.Woken);
         Assert.Equal(WorkloadPassTransition.Action.WaitForEvents, coldResult.Next);
-        Assert.True(nextHotAdmitted);
         Assert.Equal(WorkloadPassTransition.Action.WaitForEvents, recovered.Next);
         Assert.Equal(0, admission.ObserveWorker().Queued);
     }

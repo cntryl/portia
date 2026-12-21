@@ -29,7 +29,7 @@ namespace Cntryl.Portia;
 ///     <c>AddProjector</c>, which is also its checkpoint name.
 /// </param>
 public abstract class FitzKvProjectionStore(IKvClient client, string route, string componentName)
-    : IProjectionStore, IProjectorBoundStore
+    : IProjectionStore, IProjectorBoundStore, IFilteredProjectionCheckpointStore
 {
     readonly IKvClient _client = client ?? throw new ArgumentNullException(nameof(client));
 
@@ -256,6 +256,22 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, stri
         }
     }
 
+    ValueTask<DomainEventPosition?> IFilteredProjectionCheckpointStore.ReadFilteredCheckpointAsync(
+        ProjectionBatchContext context,
+        CancellationToken ct
+    )
+    {
+        EnsureOwnProjector(context.Identity);
+        return FitzFilteredCheckpointReceipt.ReadAsync(_client, FitzKvCheckpoints.ProjectionRoute(_route, context.Identity),
+            context.Identity, context.Checkpoint, ct);
+    }
+
+    ValueTask IFilteredProjectionCheckpointStore.StageFilteredCheckpointAsync(
+        ProjectionCheckpoint checkpoint,
+        DomainEventPosition source,
+        CancellationToken ct
+    ) => ActiveBatch.StageFilteredCheckpointAsync(checkpoint, source, ct);
+
     void IProjectorBoundStore.EnsureServes(CheckpointIdentity identity) => EnsureServes(identity.ComponentName);
 
     void EnsureOwnProjector(CheckpointIdentity identity) => EnsureServes(identity.ComponentName);
@@ -279,6 +295,13 @@ public abstract class FitzKvProjectionStore(IKvClient client, string route, stri
     sealed class Batch(FitzKvProjectionStore store, IKvTransaction transaction, CheckpointIdentity identity)
         : IProjectionBatch, IProjectionCommitEvidence
     {
+        internal ValueTask StageFilteredCheckpointAsync(
+            ProjectionCheckpoint checkpoint,
+            DomainEventPosition source,
+            CancellationToken ct
+        ) => new(ActiveTransaction.PutAsync(FitzFilteredCheckpointReceipt.Key(identity),
+            FitzFilteredCheckpointReceipt.Encode(checkpoint, source), ct));
+
         BorrowedTransaction? _borrowed;
         int _commitStarted;
         int _disposed;

@@ -623,8 +623,8 @@ public sealed class MultiTenancyTests
         var tenant = new TenantId("acme");
         var firstClock = new ManualTestClock();
         var secondClock = new ManualTestClock();
-        var firstRunner = new MultiTenantRunner(new FixedTenantDirectory(tenant), timeProvider: firstClock);
-        var secondRunner = new MultiTenantRunner(new FixedTenantDirectory(tenant), timeProvider: secondClock);
+        var firstRunner = new MultiTenantRunner(new FixedTenantDirectory(tenant), 0, timeProvider: firstClock);
+        var secondRunner = new MultiTenantRunner(new FixedTenantDirectory(tenant), uint.MaxValue, timeProvider: secondClock);
         using var firstCancellation = new CancellationTokenSource();
         using var secondCancellation = new CancellationTokenSource();
         var firstRun = firstRunner.RunAsync((_, _) =>

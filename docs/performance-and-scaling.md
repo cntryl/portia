@@ -188,6 +188,34 @@ worker can own a workload before that pass finishes. An event awaiting the first
 the durable stream until the processor catches up. The benchmark measures ownership and readiness
 separately and starts its append probes after readiness.
 
+### Qualify a large application's installation burst
+
+The Fitz installation fixture starts 512 HTTP route mappings and 473 processors across 40
+source areas. Bootstrap commits 10,000 facts for an initial user, roles, permission assignments,
+and domain baselines. The worker runs on Linux Arm64 with 0.5 CPU, 512 MiB of memory, and no swap.
+Fitz runs separately.
+
+```sh
+dotnet test --project test/Portia.Fitz.Tests -c Release \
+  --filter-method '*ShouldSettleInstallationGivenHundredsOfProcessorsAndRoutes'
+```
+
+The timer measures launch to the point when every checkpoint has reached the source tail. The
+fixture then verifies all 118,250 committed projection rows and reactor effects. Its batch reactor
+stores idempotent effects in one buffered Fitz transaction per batch before Portia advances the
+checkpoint in a separate buffered transaction. A broker crash can lose recent buffered commits,
+so these measurements describe acknowledged broker state during the run.
+
+| Worker pass limit | Source emission | Catch-up from launch | Reactor effect transactions | Peak worker memory |
+|---|---:|---:|---:|---:|
+| Resource-derived default | 2.33 s | 18.65 s | 258 | 95.6 MiB |
+| Eight | 1.79 s | 18.62 s | 842 | 88.7 MiB |
+| 24 | 1.89 s | 19.12 s | 2,068 | 90.2 MiB |
+
+The startup fixture sends one event type per area. A separate live Fitz test replays a mix of five
+matching and 95 unrelated events and verifies that generated filters transfer under 10% of the
+event-body bytes of full replay. The measurement excludes protocol framing.
+
 ### Qualify worker memory
 
 Build the Release benchmark from the repository root. The short run exercises Docker, probe

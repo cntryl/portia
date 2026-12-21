@@ -6,7 +6,7 @@ sealed class FitzWorkloadCoordinator(
     FitzApplicationConnection connection,
     PortiaFitzBuilder configuration,
     ILogger<FleetPartitionRunner>? logger,
-    TimeProvider? clock) : IWorkloadPartitionCoordinator, IAdmissionCoordinator, IWorkloadHandoffOptions
+    TimeProvider? clock) : IWorkloadCoordinator, IWorkloadPartitionCoordinator, IAdmissionCoordinator, IWorkloadHandoffOptions
 {
     public WorkerAdmission? Admission { private get; set; }
 
@@ -16,6 +16,12 @@ sealed class FitzWorkloadCoordinator(
 
     FleetRunOptions Options => configuration.Fleet ?? new FleetRunOptions
     { MembershipSelector = "lease://portia/portia-members/*" };
+
+    public Task RunAsync(
+        Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
+        Func<WorkloadIdentity, CancellationToken, Task> run,
+        CancellationToken ct = default
+    ) => CreateCoordinator().RunAsync(workloads, run, ct);
 
     public Task RunPartitionsAsync(
         Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
@@ -54,6 +60,6 @@ sealed class FitzWorkloadCoordinator(
                         ? new FitzAdmissionHints(connection.Client.Kv, Admission, clock ?? TimeProvider.System,
                             connection.Client is FitzClient fitz ? fitz.Config.MaxFrameSize : FitzLimits.MaxFrameSize)
                         : null
-                }, options, logger, clock);
+                }, options, logger, clock, admission: Admission);
     }
 }

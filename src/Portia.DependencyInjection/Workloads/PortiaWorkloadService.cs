@@ -103,8 +103,9 @@ sealed partial class PortiaWorkloadService(
         }
 
 
-        IWorkloadCoordinator[] coordinators = [.. workloadCoordinators];
         IWorkloadPartitionCoordinator[] partitions = [.. partitionCoordinators ?? []];
+        IWorkloadCoordinator[] coordinators = [.. workloadCoordinators.Where(coordinator =>
+            !partitions.Any(partition => ReferenceEquals(partition, coordinator)))];
         var coordinatorCount = coordinators.Length + partitions.Length;
 
         if (coordinatorCount != 1)

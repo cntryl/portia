@@ -3,6 +3,9 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json.Serialization;
 using Cntryl.Fitz;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -88,16 +91,24 @@ sealed class ScaleCounters
     long _batches;
     long _commits;
     long _handled;
+    long _effectBatches;
 
     internal long CheckpointLoads => Interlocked.Read(ref _checkpointLoads);
     internal long Batches => Interlocked.Read(ref _batches);
     internal long Commits => Interlocked.Read(ref _commits);
     internal long Handled => Interlocked.Read(ref _handled);
+    internal long EffectBatches => Interlocked.Read(ref _effectBatches);
 
     internal void CheckpointLoaded() => Interlocked.Increment(ref _checkpointLoads);
     internal void BatchStarted() => Interlocked.Increment(ref _batches);
     internal void Committed() => Interlocked.Increment(ref _commits);
     internal void HandledOne() => Interlocked.Increment(ref _handled);
+
+    internal void EffectsCommitted(int count)
+    {
+        Interlocked.Increment(ref _effectBatches);
+        Interlocked.Add(ref _handled, count);
+    }
 }
 
 /// <summary>Tracks probe events from append until every processor in the target area handled them.</summary>
@@ -152,8 +163,8 @@ interface IScaleProjection<TSlot>
     Task StoreAsync(Guid probe, CancellationToken ct);
 }
 
-sealed class ScaleProjection<TSlot>(IKvClient kv, ScaleCounters counters)
-    : FitzKvProjectionStore(kv, ScaleShape.Current.ProjectionRoute, $"scale-projector-{TSlot.Index}"),
+sealed class ScaleProjection<TSlot>(IKvClient kv, ScaleCounters counters, string name)
+    : FitzKvProjectionStore(kv, ScaleShape.Current.ProjectionRoute, name),
         IProjectionStore, IScaleProjection<TSlot>
     where TSlot : IScaleSlot
 {
@@ -190,10 +201,10 @@ sealed class ScaleProjector<TSlot>(IScaleProjection<TSlot> store, ScaleObservati
     : IProjector
     where TSlot : IScaleSlot
 {
-    internal static void RegisterDispatch() => ProjectorDispatch<ScaleProjector<TSlot>>.Register(
-        static (projector, records, _, ct) => projector.ProjectAsync(records, ct), "ScaleBenchmarkEvent [single]");
+    internal static void RegisterDispatch() => ProjectorDispatch<ScaleProjector<TSlot>>.RegisterGenerated(
+        static (projector, records, batch, ct) => projector.ProjectAsync(records, batch, ct), (typeof(ScaleBenchmarkEvent), "ScaleBenchmarkEvent [single]"));
 
-    async ValueTask<Result> ProjectAsync(IReadOnlyList<DomainEventRecord> records, CancellationToken ct)
+    async ValueTask<Result> ProjectAsync(IReadOnlyList<DomainEventRecord> records, IProjectorContext batch, CancellationToken ct)
     {
         foreach (var record in records)
         {
@@ -210,23 +221,34 @@ sealed class ScaleProjector<TSlot>(IScaleProjection<TSlot> store, ScaleObservati
 sealed class ScaleReactor<TSlot>(ScaleObservations observations, ScaleCounters counters, IKvClient kv) : IReactor
     where TSlot : IScaleSlot
 {
-    internal static void RegisterDispatch() => ReactorDispatch<ScaleReactor<TSlot>>.Register(
-        static (reactor, contexts, ct) => reactor.ReactAsync(contexts, ct), false, "ScaleBenchmarkEvent [single]");
+    static readonly ReadOnlyMemory<byte> Applied = "applied"u8.ToArray();
+
+    internal static void RegisterDispatch() => ReactorDispatch<ScaleReactor<TSlot>>.RegisterGenerated(
+        static (reactor, contexts, ct) => reactor.ReactAsync(contexts, ct), true, (typeof(ScaleBenchmarkEvent), "ScaleBenchmarkEvent [batch]"));
 
     async ValueTask<Result> ReactAsync(IReadOnlyList<IReactorContext> contexts, CancellationToken ct)
     {
-        foreach (var context in contexts)
+        if (contexts.Count == 0)
+            return Result.Success;
+
+        // This workload is bound to one tenant. Replaying it writes the same effect keys.
+        var route = ScaleShape.EffectRoute(contexts[0].Source.Stream.Realm, TSlot.Index);
+        var probes = contexts.Select(context => ((ScaleBenchmarkEvent)context.Source.Event).Probe).ToArray();
+
+        await using (var tx = await kv.BeginAsync(route, KvMode.ReadWrite, ct))
         {
-            // Replaying a source writes the same key to this tenant and reactor's effect store.
-            // A separate transaction commits the processor checkpoint after the effect succeeds.
-            var probe = ((ScaleBenchmarkEvent)context.Source.Event).Probe;
-            var route = ScaleShape.EffectRoute(context.Source.Stream.Realm, TSlot.Index);
-            await using var tx = await kv.BeginAsync(route, KvMode.ReadWrite, ct);
-            await tx.PutAsync(probe.ToByteArray(), "applied"u8.ToArray(), ct);
-            await tx.CommitAsync(KvDurability.Sync, ct);
-            counters.HandledOne();
-            observations.Handled(probe);
+            foreach (var probe in probes)
+            {
+                await tx.PutAsync(probe.ToByteArray(), Applied, ct);
+            }
+
+            await tx.CommitAsync(KvDurability.Buffered, ct);
         }
+
+        counters.EffectsCommitted(probes.Length);
+
+        foreach (var probe in probes)
+            observations.Handled(probe);
 
         return Result.Success;
     }
@@ -242,9 +264,10 @@ static class ScaleRegistrar
         where TSlot : IScaleSlot
     {
         Install(typeof(ScaleProjector<TSlot>), ScaleProjector<TSlot>.RegisterDispatch);
-        _ = portia.Services.AddScoped<IScaleProjection<TSlot>, ScaleProjection<TSlot>>();
-        _ = portia.AddProjector<ScaleProjector<TSlot>, IScaleProjection<TSlot>>(
-            new CheckpointIdentity(name, EventStreamPattern.ForTenant(ScaleShape.Current.Area(TSlot.Index))));
+        var pattern = EventStreamPattern.ForTenant(ScaleShape.Current.Area(TSlot.Index));
+        _ = portia.Services.AddScoped<IScaleProjection<TSlot>>(services =>
+            new ScaleProjection<TSlot>(services.GetRequiredService<IKvClient>(), services.GetRequiredService<ScaleCounters>(), name));
+        _ = portia.AddProjector<ScaleProjector<TSlot>, IScaleProjection<TSlot>>(new CheckpointIdentity(name, pattern));
     }
 
     internal static void Reactor<TSlot>(PortiaBuilder portia, string name)
@@ -283,11 +306,14 @@ sealed class ScaleHost : IAsyncDisposable
         TimeSpan? leaseTtl = null,
         bool operations = false,
         FitzClient? coordination = null,
-        int? worker = null
+        int? worker = null,
+        ScaleInstallation? installation = null
     )
     {
         ScaleShape.Current = shape;
-        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+        var api = installation is null ? null : WebApplication.CreateBuilder();
+        IHostApplicationBuilder builder = api is not null ? api : Host.CreateApplicationBuilder(
+            new HostApplicationBuilderSettings { DisableDefaults = true });
         builder.Logging.AddProvider(exceptions);
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
         var services = builder.Services;
@@ -296,9 +322,7 @@ sealed class ScaleHost : IAsyncDisposable
         services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(
             Enumerable.Range(0, shape.Tenants).Select(index => new TenantId(shape.Tenant(index)))));
         services.AddSingleton<IKvClient>(client.Kv);
-        services.AddSingleton<IEventStore>(new FitzEventStore(client.Stream, new JsonDomainEventSerializer(
-            new DomainEventTypeCatalog().Register<ScaleBenchmarkEvent>(1, "benchmark.scale_event"),
-            null, ScaleBenchmarkJsonContext.Default.Options)));
+        services.AddSingleton<IEventStore>(CreateEventStore(client));
         var portia = services.AddPortia().AddFitz(client, fitz => fitz.DisableRequestWorkers()
             .UseCoordinationWhen(coordination)
             .UseFleet(new FleetRunOptions
@@ -321,9 +345,38 @@ sealed class ScaleHost : IAsyncDisposable
             _ = AddReactor.MakeGenericMethod(type).Invoke(null, [portia, $"scale-reactor-{slot}"]);
         }
 
-        _ = portia.AddWorkers();
-        _host = builder.Build();
+        if (api is not null && installation is not null)
+        {
+            services.AddSingleton(installation);
+            _ = portia.AddRequestHandler<ScaleInstallationStatusHandler>()
+                .AddBootstrap<ScaleInstallationBootstrap>("install-baseline").AddHttp();
+
+            if (installation.MaximumConcurrentPasses is { } passes)
+                _ = portia.AddWorkers(options => options.MaxConcurrentPasses = passes);
+            else
+                _ = portia.AddWorkers();
+
+            _ = api.WebHost.UseUrls("http://127.0.0.1:0");
+            var app = api.Build();
+
+            for (var route = 0; route < installation.ApiRoutes; route++)
+                _ = app.MapGroup($"/installation/{route}").MapPortiaGet<ScaleInstallationStatus, int>("/status");
+
+            ApiRouteCount = ((IEndpointRouteBuilder)app).DataSources.Sum(source => source.Endpoints.Count);
+            _host = app;
+        }
+        else
+        {
+            _ = portia.AddWorkers();
+            _host = ((HostApplicationBuilder)builder).Build();
+        }
     }
+
+    internal static FitzEventStore CreateEventStore(FitzClient client) => new(client.Stream, new JsonDomainEventSerializer(
+        new DomainEventTypeCatalog().Register<ScaleBenchmarkEvent>(1, "benchmark.scale_event"),
+        null, ScaleBenchmarkJsonContext.Default.Options));
+
+    internal int ApiRouteCount { get; }
 
     internal IEventStore Events => _host.Services.GetRequiredService<IEventStore>();
 

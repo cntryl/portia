@@ -61,7 +61,7 @@ public sealed class WorkloadCoordinatorConformanceTests
 
         // Act
         var exception = await Record.ExceptionAsync(() =>
-            WorkloadCoordinatorConformance.VerifyAsync(probe, TestContext.Current.CancellationToken).AsTask());
+            WorkloadCoordinatorConformance.VerifyAsync(probe, probe.ObservePass, TestContext.Current.CancellationToken).AsTask());
 
         // Assert
         _ = Assert.IsType<ConformanceViolationException>(exception);
@@ -78,7 +78,7 @@ public sealed class WorkloadCoordinatorConformanceTests
         // Act
         var exception = await Record.ExceptionAsync(() =>
             WorkloadCoordinatorConformance.VerifyAsync(
-                probe, TestContext.Current.CancellationToken).AsTask());
+                probe, probe.ObservePass, TestContext.Current.CancellationToken).AsTask());
 
         // Assert
         _ = Assert.IsType<ConformanceViolationException>(exception);
@@ -170,7 +170,19 @@ public sealed class WorkloadCoordinatorConformanceTests
         public ValueTask<IWorkloadCoordinatorConformanceWorker> OpenWorkerAsync(CancellationToken ct = default) =>
             ValueTask.FromResult<IWorkloadCoordinatorConformanceWorker>(
                 new CoordinatorWorker(new SharedCoordinator(_owners, duplicateOwners, releaseBeforeStop,
-                    _released, _reacquired)));
+                    _released, _reacquired), releaseBeforeStop ? ReleaseWaiterAsync : null));
+
+        internal void ObservePass()
+        {
+            if (_released.Task.IsCompleted)
+                _reacquired.TrySetResult();
+        }
+
+        ValueTask ReleaseWaiterAsync()
+        {
+            _reacquired.TrySetResult();
+            return ValueTask.CompletedTask;
+        }
     }
 
     sealed class SharedCoordinator(
@@ -210,9 +222,6 @@ public sealed class WorkloadCoordinatorConformanceTests
                             ? new CancellationTokenSource()
                             : CancellationTokenSource.CreateLinkedTokenSource(ct);
                         active.Add(identity, (cancellation, run(identity, cancellation.Token)));
-
-                        if (releaseBeforeStop && released!.Task.IsCompleted)
-                            reacquired!.TrySetResult();
                     }
 
                     await Task.Delay(TimeSpan.FromMilliseconds(5), ct).ConfigureAwait(false);
@@ -295,6 +304,7 @@ public sealed class WorkloadCoordinatorConformanceTests
         : IWorkloadCoordinatorConformanceProbe
     {
         readonly ConcurrentDictionary<WorkloadIdentity, object> _owners = new();
+        readonly TaskCompletionSource _retainedStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         int _phase;
         int _workers;
 
@@ -317,9 +327,15 @@ public sealed class WorkloadCoordinatorConformanceTests
                 : worker != 1
                     ? new InertCoordinator()
                     : failure == ReconciliationFailure.DropRetained
-                        ? new DropsRetainedCoordinator()
+                        ? new DropsRetainedCoordinator(_retainedStarted.Task)
                         : new ReacquiresRevokedCoordinator();
             return ValueTask.FromResult<IWorkloadCoordinatorConformanceWorker>(new CoordinatorWorker(coordinator));
+        }
+
+        internal void ObservePass()
+        {
+            if (_phase == 2)
+                _retainedStarted.TrySetResult();
         }
     }
 
@@ -383,7 +399,7 @@ public sealed class WorkloadCoordinatorConformanceTests
             Task.Delay(Timeout.InfiniteTimeSpan, ct);
     }
 
-    sealed class DropsRetainedCoordinator : IWorkloadCoordinator
+    sealed class DropsRetainedCoordinator(Task started) : IWorkloadCoordinator
     {
         public async Task RunAsync(
             Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
@@ -394,6 +410,7 @@ public sealed class WorkloadCoordinatorConformanceTests
             var identity = Assert.Single(workloads());
             using var ownership = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var owned = run(identity, ownership.Token);
+            await started.WaitAsync(ct);
             await ownership.CancelAsync();
             await owned;
             await Task.Delay(Timeout.InfiniteTimeSpan, ct);
@@ -513,9 +530,15 @@ public sealed class WorkloadCoordinatorConformanceTests
         }
     }
 
-    sealed class KeyPartitions(IWorkloadCoordinator fixture) : IWorkloadPartitionCoordinator
+    sealed class KeyPartitions(IWorkloadCoordinator fixture) : IWorkloadCoordinator, IWorkloadPartitionCoordinator
     {
         public TimeSpan ReconciliationInterval => TimeSpan.FromMilliseconds(5);
+
+        public Task RunAsync(
+            Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
+            Func<WorkloadIdentity, CancellationToken, Task> run,
+            CancellationToken ct = default
+        ) => fixture.RunAsync(workloads, run, ct);
 
         public Task RunPartitionsAsync(
             Func<IReadOnlyCollection<WorkloadIdentity>> workloads,
@@ -532,7 +555,7 @@ public sealed class WorkloadCoordinatorConformanceTests
         IWorkloadCoordinator coordinator,
         Func<ValueTask>? dispose = null) : IWorkloadCoordinatorConformanceWorker
     {
-        public IWorkloadPartitionCoordinator Coordinator { get; } = new KeyPartitions(coordinator);
+        public IWorkloadCoordinator Coordinator { get; } = new KeyPartitions(coordinator);
 
         public ValueTask DisposeAsync() => dispose?.Invoke() ?? ValueTask.CompletedTask;
     }

@@ -11,8 +11,11 @@ alerts are as breaking to change as an API.
   the same effect IDs. Journaled single-event attempts retain one event per attempt.
 - Fitz workers schedule bounded passes beneath existing shard leases. Custom partition
   coordinators can register `IWorkloadPartitionCoordinator` and provide lazy membership snapshots.
-  `IWorkloadCoordinatorConformanceWorker.Coordinator` now supplies that partition contract.
   [Workload coordination](docs/application-setup.md#workload-coordination)
+
+- Fitz filters known unrelated event versions for generated reactors and projectors on supported
+  streams. Processors commit evidence for skipped progress alongside the existing cursor encoding.
+  Older and untagged events remain readable. [Filtered processor reads](docs/fitz.md#filtered-processor-reads)
 
 ## 0.24.10
 

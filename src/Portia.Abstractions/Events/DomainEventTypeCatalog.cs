@@ -62,6 +62,15 @@ public sealed class DomainEventTypeCatalog
     public bool TryResolve(string name, int version, out Type? type) =>
         _types.TryGetValue((name, version), out type);
 
+    internal IEnumerable<(string Name, int Version)> DescribeExcludedEvents(IReadOnlyList<Type> eventTypes)
+    {
+        foreach (var (type, identity) in _discriminators)
+        {
+            if (!eventTypes.Any(handled => handled.IsAssignableFrom(type)))
+                yield return identity;
+        }
+    }
+
     /// <summary>Gets the generated discriminator for a concrete event type.</summary>
     /// <param name="eventType">The concrete event type to look up.</param>
     /// <returns>The logical name and schema version registered for that type.</returns>

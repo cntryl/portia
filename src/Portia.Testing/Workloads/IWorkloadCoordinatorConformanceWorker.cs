@@ -4,5 +4,5 @@ namespace Cntryl.Portia.Testing;
 public interface IWorkloadCoordinatorConformanceWorker : IAsyncDisposable
 {
     /// <summary>Gets the coordinator exercised by the conformance suite.</summary>
-    IWorkloadPartitionCoordinator Coordinator { get; }
+    IWorkloadCoordinator Coordinator { get; }
 }
