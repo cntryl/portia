@@ -1,5 +1,4 @@
 using System.Data.Common;
-using System.Linq;
 using Acme.Accounts.Adapters.Cassie.Features.Accounts.Repositories;
 using Acme.Accounts.Adapters.Cassie.Hosting;
 using Acme.Accounts.Adapters.Fitz.Features.Accounts.Repositories;
@@ -25,8 +24,8 @@ public static class AccountsStorage
         var identity = BalanceProjection(configuration["Accounts:ProjectionGeneration"]);
         builder.AddAccountStorage(identity, configuration.GetValue<bool>("Accounts:ShareBalanceReads"), FitzBalanceVerificationLimit);
         builder.Services.AddFitzAccountRepositories(route);
-        builder.Services.TryAddScoped<IAccountProjectionRepository>(static scope => scope.GetRequiredService<FitzAccountRepository>());
-        builder.Services.TryAddScoped<IAccountProjectionView>(static scope => scope.GetRequiredService<FitzAccountRepository>());
+        _ = builder.ExposeProjectionStore<FitzAccountRepository>(
+            typeof(IAccountProjectionRepository), typeof(IAccountProjectionView));
         return builder;
     }
 
@@ -47,8 +46,8 @@ public static class AccountsStorage
         var identity = BalanceProjection(generation);
         builder.AddAccountStorage(identity, shareBalanceReads);
         builder.Services.AddPostgresAccountRepositories(connectionString);
-        builder.Services.TryAddScoped<IAccountProjectionRepository>(static scope => scope.GetRequiredService<PostgresAccountRepository>());
-        builder.Services.TryAddScoped<IAccountProjectionView>(static scope => scope.GetRequiredService<PostgresAccountRepository>());
+        _ = builder.ExposeProjectionStore<PostgresAccountRepository>(
+            typeof(IAccountProjectionRepository), typeof(IAccountProjectionView));
 
         return builder.ConfigureWorker("accounts.postgres-schema", static services =>
             services.AddHostedService(static provider => new PostgresSchema(
@@ -69,15 +68,14 @@ public static class AccountsStorage
             EventStreamPattern.ForPattern(tenant.Value, AccountsPortiaExtensions.StreamArea), CassieAccountRepository.SchemaVersion);
         builder.AddAccountStorage(identity, shareBalanceReads);
         builder.Services.AddCassieAccountRepositories(identity);
-        builder.Services.TryAddScoped<IAccountProjectionRepository>(static scope => scope.GetRequiredService<CassieAccountRepository>());
-        builder.Services.TryAddScoped<IAccountProjectionView>(static scope => scope.GetRequiredService<CassieAccountRepository>());
-        builder.Services.TryAddScoped<IAccountBalanceDirectory>(static scope => scope.GetRequiredService<CassieAccountRepository>());
+        _ = builder.ExposeProjectionStore<CassieAccountRepository>(
+            typeof(IAccountProjectionRepository), typeof(IAccountProjectionView), typeof(IAccountBalanceDirectory));
         return builder.AddCassie(connectionString, readOnly: readOnly);
     }
 
     /// <summary>Whether this composition supplies the balance directory read port.</summary>
     public static bool HasAccountBalanceDirectory(this PortiaBuilder builder) =>
-        builder.Services.Any(static service => service.ServiceType == typeof(IAccountBalanceDirectory) && !service.IsKeyedService);
+        builder.HasPort<IAccountBalanceDirectory>();
 
     sealed class PostgresSchema(DbDataSource source) : IHostedService
     {
@@ -99,7 +97,7 @@ public static class AccountsStorage
     {
         var services = builder.Services;
 
-        if (services.Any(static service => service.ServiceType == typeof(IAccountReadRepository) && !service.IsKeyedService))
+        if (builder.HasPort<IAccountReadRepository>())
             throw new InvalidOperationException($"{AccountsPortiaExtensions.ProjectorName} already has a registered read repository.");
 
         _ = builder.AddAccountProjection(identity);
