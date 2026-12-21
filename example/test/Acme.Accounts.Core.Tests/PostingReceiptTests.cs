@@ -23,7 +23,7 @@ public sealed class PostingReceiptTests
         var ct = TestContext.Current.CancellationToken;
         var store = new ReceiptTestStore();
         await using var app = CreateFixture(store);
-        var (posting, _) = await PostAsync(app, store, ct);
+        var posting = await PostAsync(app, store, ct);
         var expected = new ProjectionCheckpoint(await store.GetTailCursorAsync(Identity.Pattern, ct));
 
         // Act
@@ -54,7 +54,7 @@ public sealed class PostingReceiptTests
         var ct = TestContext.Current.CancellationToken;
         var store = new ReceiptTestStore();
         await using var app = CreateFixture(store);
-        var (posting, _) = await PostAsync(app, store, ct);
+        var posting = await PostAsync(app, store, ct);
         var trigger = Assert.IsType<TransactionPosted>(posting.Event);
         var request = new RecordPostingReceipt(Tenant, trigger.AccountId, trigger.Metadata.AggregateId,
             DomainEventPosition.FromRecord(posting), Uuid.CreateVersion4());
@@ -91,7 +91,7 @@ public sealed class PostingReceiptTests
         var ct = TestContext.Current.CancellationToken;
         var store = new ReceiptTestStore();
         await using var app = CreateFixture(store);
-        var (posting, beforePosting) = await PostAsync(app, store, ct);
+        var posting = await PostAsync(app, store, ct);
         var original = Assert.IsType<TransactionPosted>(posting.Event);
         var replacement = DomainEventSeed.Attach(new TransactionPosted(original.AccountId, original.AmountCents),
             original.Metadata.AggregateId, original.Metadata.AggregateVersion);
@@ -107,7 +107,7 @@ public sealed class PostingReceiptTests
         Assert.False(failure.IsTransient);
         Assert.Equal(DomainEventPosition.FromRecord(posting), Assert.Single(store.Lookups));
         await EventAssert.StreamAsync(store, ReceiptStream(posting), [], ct);
-        Assert.Equal(beforePosting, await ReadCheckpointAsync(app, ct));
+        Assert.Equal(ProjectionCheckpoint.Start, await ReadCheckpointAsync(app, ct));
     }
 
     /// <summary>Replay resolves missing evidence and ambiguous receipt commits through the same command.</summary>
@@ -120,7 +120,7 @@ public sealed class PostingReceiptTests
         var ct = TestContext.Current.CancellationToken;
         var store = new ReceiptTestStore();
         await using var app = CreateFixture(store);
-        var (posting, beforePosting) = await PostAsync(app, store, ct);
+        var posting = await PostAsync(app, store, ct);
         var expected = new ProjectionCheckpoint(await store.GetTailCursorAsync(Identity.Pattern, ct));
         store.DropCommitAcknowledgment = loseCommitAcknowledgment;
         store.Evidence = loseCommitAcknowledgment ? null : _ => null;
@@ -136,7 +136,7 @@ public sealed class PostingReceiptTests
         var failure = Assert.IsType<ProcessorFailureException>(error);
         Assert.Equal(ProcessorFailureStage.Handling, failure.Stage);
         Assert.True(failure.IsTransient);
-        Assert.Equal(beforePosting, failedCheckpoint);
+        Assert.Equal(ProjectionCheckpoint.Start, failedCheckpoint);
         Assert.Equal(expected, replayed);
         Assert.Equal(replayed, await ReadCheckpointAsync(app, ct));
         Assert.Equal([DomainEventPosition.FromRecord(posting), DomainEventPosition.FromRecord(posting)], store.Lookups);
@@ -166,7 +166,7 @@ public sealed class PostingReceiptTests
             .AddReactor<PostingReceiptReactor>(ReactorName, EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea));
     });
 
-    static async ValueTask<(DomainEventRecord Posting, ProjectionCheckpoint BeforePosting)> PostAsync(
+    static async ValueTask<DomainEventRecord> PostAsync(
         ApplicationFixture app,
         ReceiptTestStore store,
         CancellationToken ct
@@ -176,14 +176,11 @@ public sealed class PostingReceiptTests
         var transaction = Uuid.CreateVersion4();
         Assert.True((await app.SendAsync(new OpenAccount(Tenant, account), RequestActor.System, ct)).IsSuccess);
         Assert.True((await app.SendAsync(new DepositFunds(Tenant, account, 125, transaction), RequestActor.System, ct)).IsSuccess);
-        var beforePosting = ProjectionCheckpoint.Start;
 
         await foreach (var record in store.ReadAsync(Identity.Pattern, EventCursor.Start, ct))
         {
             if (record.Event is TransactionPosted && record.Event.Metadata.AggregateId == transaction)
-                return (record, beforePosting);
-
-            beforePosting = new ProjectionCheckpoint(record.NextCursor);
+                return record;
         }
 
         throw new InvalidOperationException("The deposit did not commit a posting.");
