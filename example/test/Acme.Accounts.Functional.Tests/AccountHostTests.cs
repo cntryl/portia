@@ -107,6 +107,48 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
 
+    /// <summary>The HTTP writer uses the projected period after confirming its opening in Fitz.</summary>
+    [Fact]
+    public async Task ShouldPersistLedgerRouteGivenProjectedSuccessorPeriod()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var posting = Uuid.CreateVersion4();
+        var routing = new PortiaHostOptions
+        {
+            Settings = new Dictionary<string, string>(Settings.Settings!, StringComparer.Ordinal)
+            {
+                ["Accounts:UsePostingPeriodHint"] = "true"
+            }
+        };
+        await using var test = await fixture.CreateTestAsync(fitz.AddBrokerAsync, ct);
+        await using var api = await test.StartWebHostAsync<AccountsApi>("api", routing, ct);
+        using var client = AuthenticatedClient(api, account);
+        using var opened = await OpenAsync(client, account, ct);
+        _ = opened.EnsureSuccessStatusCode();
+
+        for (var i = 0; i <= BalancePeriod.DecisionsPerPeriod; i++)
+        {
+            using var seed = await DepositAsync(client, account, 1, ct);
+            _ = seed.EnsureSuccessStatusCode();
+        }
+
+        await using var worker = await test.StartHostAsync<AccountsWorker>("worker", Settings, ct);
+        _ = await WaitForBalanceAsync(client, account, BalancePeriod.DecisionsPerPeriod + 1, ct);
+
+        // Act
+        using var result = await client.PostAsJsonAsync(Route(account) + "/deposits",
+            new { amount_cents = 125, deposit_id = posting.ToString() }, ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.NoContent, result.StatusCode);
+        var events = api.Services.GetRequiredService<IDomainEventReader>();
+        await EventAssert.StreamAsync(events, Transaction.StreamFor(new TenantId(Tenant), posting),
+            [EventAssert.Expect<TransactionRequested>(intent => intent.StartPeriod == 1),
+                EventAssert.Expect<TransactionPosted>(posted => posted.AmountCents == 125)], ct);
+    }
+
     /// <summary>A conditional GET revalidates the balance and preserves request admission and errors.</summary>
     [Fact]
     public async Task ShouldReturnBodylessNotModifiedGivenMatchingVerifiedBalance()

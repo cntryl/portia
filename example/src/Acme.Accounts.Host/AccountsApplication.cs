@@ -1,5 +1,6 @@
 using Acme.Accounts.Core.Features.Accounts.Execution;
 using Acme.Accounts.Core.Features.Transactions;
+using Acme.Accounts.Core.Features.Transactions.Ports;
 using Acme.Accounts.Host.Bootstrap;
 using Acme.Accounts.Host.Persistence;
 
@@ -56,6 +57,9 @@ public static class AccountsApplication
                 readOnly: configuration.GetValue<bool>("Accounts:CassieReadOnly")),
             var provider => throw new InvalidOperationException($"Unsupported Accounts projection provider '{provider}'.")
         };
+
+        if (configuration.GetValue<bool>("Accounts:UsePostingPeriodHint"))
+            services.TryAddScoped<IPostingPeriodHint>(static scope => scope.GetRequiredService<AccountProjectionReader>());
 
         if (application.HasAccountBalanceDirectory())
             _ = application.AddAccountBalanceDirectory();
