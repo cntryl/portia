@@ -177,6 +177,7 @@ public sealed class PostingReceiptTests
         var transaction = Uuid.CreateVersion4();
         Assert.True((await app.SendAsync(new OpenAccount(Tenant, account), RequestActor.System, ct)).IsSuccess);
         Assert.True((await app.SendAsync(new DepositFunds(Tenant, account, 125, transaction), RequestActor.System, ct)).IsSuccess);
+
         await foreach (var record in store.ReadAsync(Identity.Pattern, EventCursor.Start, ct))
         {
             if (record.Event is TransactionPosted && record.Event.Metadata.AggregateId == transaction)

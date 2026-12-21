@@ -25,18 +25,41 @@ public sealed class Transaction : Aggregate
     public static EventStreamAddress StreamFor(TenantId tenant, Uuid id) =>
         new(tenant.Value, AccountsPortiaExtensions.StreamArea, $"transaction-{id}");
 
+    /// <summary>Records a standalone posting or confirms its original terms.</summary>
+    public Result Post(Uuid accountId, long signedAmountCents, ActorAttribution actor)
+    {
+        if (!IsNew)
+        {
+            var confirmed = ConfirmTerms(accountId, signedAmountCents, actor);
+
+            if (!confirmed.IsSuccess)
+                return confirmed.Error;
+
+            return confirmed.Value ? Result.Success : RequestError.Conflict("The ledger has not resolved this posting.");
+        }
+
+        if (!ValidTerms(accountId, signedAmountCents))
+            return RequestError.Validation("A posting requires an account and a nonzero amount within the posting limit.");
+
+        RaiseEvent(new TransactionPosted(accountId, signedAmountCents));
+        return Result.Success;
+    }
+
     /// <summary>Records a pending posting or confirms a retry of its original terms.</summary>
     public Result<bool> Request(Uuid accountId, long signedAmountCents, ActorAttribution actor)
     {
         if (!IsNew)
             return ConfirmTerms(accountId, signedAmountCents, actor);
 
-        if (accountId == Uuid.Empty || signedAmountCents is 0 or < -MaximumAmountCents or > MaximumAmountCents)
+        if (!ValidTerms(accountId, signedAmountCents))
             return RequestError.Validation("A posting requires an account and a nonzero amount within the posting limit.");
 
         RaiseEvent(new TransactionRequested(accountId, signedAmountCents));
         return false;
     }
+
+    static bool ValidTerms(Uuid accountId, long signedAmountCents) =>
+        accountId != Uuid.Empty && signedAmountCents is not (0 or < -MaximumAmountCents or > MaximumAmountCents);
 
     internal Result<bool> ConfirmTerms(Uuid accountId, long signedAmountCents, ActorAttribution actor)
     {

@@ -37,7 +37,7 @@ public sealed class Account : Aggregate
         if (!canWrite)
             return RequestError.Conflict("Account operations are paused.", isTransient: true);
 
-        RaiseEvent(new AccountOpened(owner, UsesBalancePeriods: true));
+        RaiseEvent(new AccountOpened(owner) { UsesBalancePeriods = true });
         return PortiaCreateOutcome.Created();
     }
 }
