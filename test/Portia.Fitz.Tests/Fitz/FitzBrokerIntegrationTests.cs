@@ -664,6 +664,43 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         Assert.Equal(new byte[] { 1 }, await repository.ReadAsync(pattern.Realm, 33, ct));
     }
 
+    /// <summary>An idle reactor verifies the persisted source identity before accepting the tail.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShouldRejectStaleSourceReceiptGivenReactorAlreadyAtTail(bool fullReplay)
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await _broker.CreateClientAsync();
+        var serializer = TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueChanged>(1, "test.value.changed").Register<WidgetNamed>(1, "test.widget.named"));
+        var events = new FitzEventStore(client.Stream, serializer);
+        var pattern = EventStreamPattern.ForPattern("portia-integration", $"idle-receipt-{Uuid.CreateVersion4()}");
+        var aggregate = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress(pattern.Realm, pattern.Area!, aggregate.ToString());
+        await events.AppendAsync(stream, 0, [DomainEventSeed.Attach(new WidgetNamed("replacement"), aggregate, 1)], ct);
+        var identity = new CheckpointIdentity("idle-receipt", pattern);
+        var checkpoint = new ProjectionCheckpoint(await events.GetTailCursorAsync(pattern, ct));
+        var store = new FitzKvCheckpointStore(client.Kv, "kv://portia/state/idle-receipt");
+        var original = new DomainEventPosition(stream, 0, Uuid.CreateVersion4());
+        await ((IReactionCheckpointSourceStore)store).SaveAsync(identity, ProjectionCheckpoint.Start, checkpoint, original, ct);
+        var handler = new FilteredReactor();
+        var reactor = TestProcessors.Reactor(handler, store, pattern, identity.ComponentName);
+
+        IDomainEventReader reader = fullReplay ? new FullEventReader(events) : events;
+
+        // Act
+        var failure = await Record.ExceptionAsync(() => new ReactorRunner(reader).RunAsync(reactor, checkpoint, ct: ct).AsTask());
+
+        // Assert
+        var error = Assert.IsType<ProcessorFailureException>(failure);
+        Assert.Equal(ProcessorFailureStage.Reading, error.Stage);
+        Assert.Contains("source record is missing or has changed", error.InnerException?.Message, StringComparison.Ordinal);
+        Assert.Empty(handler.Values);
+        Assert.Equal(checkpoint, await store.LoadAsync(identity, ct));
+    }
+
     /// <summary>Generated handler filters reduce transferred bodies on a sparse mixed event stream.</summary>
     [Fact]
     public async Task ShouldReduceTransferredPayloadGivenSparseMixedEventHistory()

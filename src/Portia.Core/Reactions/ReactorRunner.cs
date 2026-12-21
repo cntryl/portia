@@ -127,14 +127,16 @@ sealed class ReactorRunner(
         var contexts = new List<IReactorContext>(Math.Min(batchSize, options.MaxEventsPerPass));
         var processed = 0;
         var budgetExhausted = false;
-        var sourceCheckpoints = session is null && _reader is IFilteredProcessorSource
+        var sourceCheckpoints = session is null
             ? checkpoints as IReactionCheckpointSourceStore
             : null;
-        var resumeVerified = checkpoint == ProjectionCheckpoint.Start || sourceCheckpoints is null;
         await using var source = new ProcessorEventStream(_reader, identity, checkpoint, ct);
 
         try
         {
+            if (checkpoint != ProjectionCheckpoint.Start && sourceCheckpoints is not null)
+                await VerifyResumeAsync().ConfigureAwait(false);
+
             if (sourceCheckpoints is not null && _reader is IFilteredProcessorSource filtered && reactor.EventTypes.Count > 0)
             {
                 var outcome = await TryRunFilteredAsync(filtered).ConfigureAwait(false);
@@ -145,9 +147,6 @@ sealed class ReactorRunner(
 
             while (await ReadNextAsync().ConfigureAwait(false))
             {
-                if (!resumeVerified)
-                    await VerifyResumeAsync().ConfigureAwait(false);
-
                 AddContext(source.Current);
                 processed++;
 
@@ -216,9 +215,6 @@ sealed class ReactorRunner(
                 if (page.Scanned == 0)
                     return new ProjectionPassResult(checkpoint, ContinueImmediately: false, processed);
 
-                if (!resumeVerified)
-                    await VerifyResumeAsync().ConfigureAwait(false);
-
                 foreach (var record in page.Events)
                     AddContext(record);
 
@@ -238,8 +234,6 @@ sealed class ReactorRunner(
 
             if (position is not null && !await position.MatchesAsync(_reader, ct).ConfigureAwait(false))
                 throw new InvalidOperationException("The reactor checkpoint's source record is missing or has changed.");
-
-            resumeVerified = true;
         }
 
         void AddContext(DomainEventRecord record) =>
