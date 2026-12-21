@@ -1,7 +1,6 @@
 name: Pattern scale qualification
 
 on:
-  pull_request:
   workflow_dispatch:
 
 permissions:
