@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Cntryl.Portia;
 
 /// <summary>
@@ -22,7 +24,7 @@ namespace Cntryl.Portia;
 /// <param name="client">The Fitz KV client to open transactions against.</param>
 /// <param name="route">The Fitz KV base route this store's reactor checkpoints live under.</param>
 public sealed class FitzKvCheckpointStore(IKvClient client, string route) :
-    IProjectionCheckpointStore, IConditionalProjectionCheckpointStore
+    IProjectionCheckpointStore, IConditionalProjectionCheckpointStore, IReactionCheckpointSourceStore
 {
     readonly IKvClient _client = client ?? throw new ArgumentNullException(nameof(client));
 
@@ -44,6 +46,29 @@ public sealed class FitzKvCheckpointStore(IKvClient client, string route) :
     )
         => await SaveCoreAsync(identity, expected, checkpoint, ct).ConfigureAwait(false);
 
+    ValueTask IReactionCheckpointSourceStore.SaveAsync(
+        CheckpointIdentity identity,
+        ProjectionCheckpoint expected,
+        ProjectionCheckpoint checkpoint,
+        DomainEventPosition source,
+        CancellationToken ct
+    ) => SaveCoreAsync(identity, expected, checkpoint, ct, source);
+
+    async ValueTask<DomainEventPosition?> IReactionCheckpointSourceStore.ReadCheckpointSourceAsync(
+        CheckpointIdentity identity,
+        ProjectionCheckpoint checkpoint,
+        CancellationToken ct
+    )
+    {
+        var route = FitzKvCheckpoints.WorkloadRoute(_route, identity);
+        var receipt = await FitzKvCheckpoints.GetAsync(_client, route, SourceKey(identity), ct).ConfigureAwait(false);
+        var (saved, source) = FitzKvProjectionStore.DecodeProgress(receipt, identity);
+        return saved == checkpoint ? source : null;
+    }
+
+    static ReadOnlyMemory<byte> SourceKey(CheckpointIdentity identity) =>
+        Encoding.UTF8.GetBytes(string.Join('\0', "reaction-source", identity.ComponentName, identity.Pattern));
+
     /// <inheritdoc />
     public ValueTask<ProjectionCheckpoint> LoadAsync(CheckpointIdentity identity, CancellationToken ct = default)
     {
@@ -64,7 +89,8 @@ public sealed class FitzKvCheckpointStore(IKvClient client, string route) :
         CheckpointIdentity identity,
         ProjectionCheckpoint? expected,
         ProjectionCheckpoint checkpoint,
-        CancellationToken ct
+        CancellationToken ct,
+        DomainEventPosition? source = null
     )
     {
         ArgumentNullException.ThrowIfNull(identity);
@@ -91,6 +117,13 @@ public sealed class FitzKvCheckpointStore(IKvClient client, string route) :
 
             await tx.PutAsync(FitzKvCheckpoints.Key(identity), FitzKvCheckpoints.Encode(checkpoint.Cursor), ct)
                 .ConfigureAwait(false);
+
+            if (source is not null)
+            {
+                await tx.PutAsync(SourceKey(identity), FitzKvProjectionStore.EncodeProgress(checkpoint, source), ct)
+                    .ConfigureAwait(false);
+            }
+
             await tx.CommitAsync(_durability, ct).ConfigureAwait(false);
         }
         catch (Exception ex)

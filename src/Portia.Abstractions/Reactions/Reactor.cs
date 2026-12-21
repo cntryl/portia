@@ -2,7 +2,7 @@ namespace Cntryl.Portia;
 
 /// <summary>
 ///     Portia's own unit of reaction work: bounded events handed to application effects, with progress
-///     saved after each successful pass. Effects and progress are not atomic; reactions must tolerate
+///     saved after each successful batch. Effects and progress are not atomic; reactions must tolerate
 ///     replay.
 ///     <para>
 ///         Applications never subclass this. They implement typed <see cref="IReactorHandler{TEvent}" /> or
@@ -43,7 +43,7 @@ abstract class Reactor
     internal IProjectionCheckpointStore Checkpoints { get; }
 
     /// <summary>
-    ///     Whether the reactor accepts bounded batches. A reactor that does not saves progress after each event.
+    ///     Whether the dispatcher accepts bounded batches. Generated dispatchers support batching for all handler shapes.
     /// </summary>
     internal abstract bool IsBatch { get; }
 

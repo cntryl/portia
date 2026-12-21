@@ -215,15 +215,16 @@ sealed class ScaleProjector<TSlot>(IScaleProjection<TSlot> store, ScaleObservati
 sealed class ScaleReactor<TSlot>(ScaleObservations observations, ScaleCounters counters, IKvClient kv) : IReactor
     where TSlot : IScaleSlot
 {
-    internal static void RegisterDispatch() => ReactorDispatch<ScaleReactor<TSlot>>.Register(
-        static (reactor, contexts, ct) => reactor.ReactAsync(contexts, ct), false, "ScaleBenchmarkEvent [single]");
+    internal static void RegisterDispatch() => ReactorDispatch<ScaleReactor<TSlot>>.RegisterGenerated(
+        static (reactor, contexts, ct) => reactor.ReactAsync(contexts, ct), (typeof(ScaleBenchmarkEvent), "ScaleBenchmarkEvent [single]"));
 
     async ValueTask<Result> ReactAsync(IReadOnlyList<IReactorContext> contexts, CancellationToken ct)
     {
         foreach (var context in contexts)
         {
+            ct.ThrowIfCancellationRequested();
             // Replaying a source writes the same key to this tenant and reactor's effect store.
-            // A separate transaction commits the processor checkpoint after the effect succeeds.
+            // A separate transaction commits the processor checkpoint after the batch succeeds.
             var probe = ((ScaleBenchmarkEvent)context.Source.Event).Probe;
             var route = ScaleShape.EffectRoute(context.Source.Stream.Realm, TSlot.Index);
             await using var tx = await kv.BeginAsync(route, KvMode.ReadWrite, ct);

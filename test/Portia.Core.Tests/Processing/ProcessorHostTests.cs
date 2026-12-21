@@ -63,7 +63,7 @@ public sealed class ProcessorHostTests
         _ = await new ReactorRunner(events).RunAsync(reactor, ProjectionCheckpoint.Start, 2, TestContext.Current.CancellationToken);
 
         // Assert
-        Assert.Equal(await Cursors(events, batch ? [2, 3] : [1, 2, 3]), repository.Commits);
+        Assert.Equal(await Cursors(events, [2, 3]), repository.Commits);
         Assert.Equal(3, repository.Contexts.Select(c => c.ExecutionId).Distinct().Count());
         Assert.All(repository.Contexts, context =>
         {
@@ -78,25 +78,29 @@ public sealed class ProcessorHostTests
     public async Task ShouldReplayEffectsWithoutAdvancingProgressGivenFailedReactionCheckpoint(bool batch)
     {
         // Arrange
+        var ct = TestContext.Current.CancellationToken;
         var events = await Seed();
         var repository = new ReactionRepository { FailSave = true };
         var reactor = HostReaction(repository, batch);
-
-        // Act
         var runner = new ReactorRunner(events);
 
+        // Act
+        var error = await Record.ExceptionAsync(() => runner.RunAsync(reactor, ProjectionCheckpoint.Start, 2, ct).AsTask());
+        var saved = repository.Checkpoint;
+        var beforeReplay = repository.Contexts.Count;
+        repository.FailSave = false;
+        _ = await runner.RunAsync(reactor, saved, 2, ct);
+
         // Assert
-        var failure = await Assert.ThrowsAsync<ProcessorFailureException>(() =>
-            runner.RunAsync(reactor, ProjectionCheckpoint.Start, 2, TestContext.Current.CancellationToken).AsTask());
+        var failure = Assert.IsType<ProcessorFailureException>(error);
         Assert.IsType<IOException>(failure.InnerException);
         Assert.Equal(ProcessorFailureStage.Committing, failure.Stage);
-        Assert.Equal(ProjectionCheckpoint.Start, repository.Checkpoint);
-        Assert.Equal(batch ? 2 : 1, repository.Contexts.Count);
-        repository.FailSave = false;
-        _ = await runner.RunAsync(reactor, repository.Checkpoint, 2, TestContext.Current.CancellationToken);
-        Assert.Equal(batch ? 5 : 4, repository.Contexts.Count);
-        Assert.Equal(repository.Contexts[0].CauseId, repository.Contexts[batch ? 2 : 1].CauseId);
-        Assert.NotEqual(repository.Contexts[0].ExecutionId, repository.Contexts[batch ? 2 : 1].ExecutionId);
+        Assert.Equal(ProjectionCheckpoint.Start, saved);
+        Assert.Equal(2, beforeReplay);
+        Assert.Equal(5, repository.Contexts.Count);
+        Assert.Equal(repository.Contexts.Take(2).Select(context => context.CauseId),
+            repository.Contexts.Skip(2).Take(2).Select(context => context.CauseId));
+        Assert.Equal(5, repository.Contexts.Select(context => context.ExecutionId).Distinct().Count());
     }
 
     [Fact]

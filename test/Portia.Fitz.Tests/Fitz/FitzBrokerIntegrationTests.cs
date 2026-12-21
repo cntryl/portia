@@ -688,6 +688,87 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
         Assert.True(last.CaughtUp);
     }
 
+    /// <summary>Generated handlers select the wire filter and checkpoint the actual source tail.</summary>
+    [Fact]
+    public async Task ShouldAutomaticallyFilterGivenProjectorWithUnrelatedEvents()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await _broker.CreateClientAsync();
+        var streams = new ObservedFilterReads(client.Stream);
+        var serializer = TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueChanged>(1, "test.value.changed").Register<WidgetNamed>(1, "test.widget.named"));
+        var store = new FitzEventStore(streams, serializer);
+        var pattern = EventStreamPattern.ForPattern("portia-integration", $"projector-filter-{Uuid.CreateVersion4()}");
+        var repository = new OrdersRepository(client.Kv, new ProjectorIdentity("orders", pattern));
+        var projector = TestProcessors.Projector(new OrdersProjector(repository), repository, pattern, "orders");
+        var id = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress(pattern.Realm, pattern.Area!, id.ToString());
+        var excluded = Enumerable.Range(1, 8).Select(index =>
+            DomainEventSeed.Attach(new WidgetNamed($"unrelated-{index}"), id, (ulong)index)).ToArray();
+        await store.AppendAsync(stream, 0, excluded, ct);
+        var tail = await store.GetTailCursorAsync(pattern, ct);
+        var payloadBytes = streams.PayloadBytes;
+
+        // Act
+        var checkpoint = await new ProjectorRunner(store).RunAsync(projector, ProjectionCheckpoint.Start, ct: ct);
+
+        // Assert
+        Assert.Equal(1, streams.FilteredReads);
+        Assert.Equal(serializer.Serialize(excluded[^1]).Length, streams.PayloadBytes - payloadBytes);
+        Assert.Equal(tail, checkpoint.Cursor);
+        var persisted = await ProcessorCheckpoints.LoadAsync(repository, projector.Identity, ct);
+        Assert.Equal(checkpoint, persisted);
+        var evidence = await ((IProjectionSourceStore)repository).ReadCheckpointSourceAsync(
+            new ProjectionBatchContext(projector.Identity, checkpoint), ct);
+        Assert.Equal(new DomainEventPosition(stream, 7, excluded[^1].Metadata.EventId), evidence);
+    }
+
+    /// <summary>Generated reactor handlers receive matching events and checkpoint through unrelated source positions.</summary>
+    [Fact]
+    public async Task ShouldAutomaticallyFilterGivenReactorWithUnrelatedEvents()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await using var client = await _broker.CreateClientAsync();
+        var streams = new ObservedFilterReads(client.Stream);
+        var serializer = TestJson.DomainSerializer(new DomainEventTypeCatalog()
+            .Register<ValueChanged>(1, "test.value.changed").Register<WidgetNamed>(1, "test.widget.named"));
+        var store = new FitzEventStore(streams, serializer);
+        var pattern = EventStreamPattern.ForPattern("portia-integration", $"reactor-filter-{Uuid.CreateVersion4()}");
+        var checkpoints = new FitzKvCheckpointStore(client.Kv, "kv://portia/state/filtered-reactor");
+        var handler = new FilteredReactor();
+        var reactor = TestProcessors.Reactor(handler, checkpoints, pattern, "filtered");
+        var id = Uuid.CreateVersion4();
+        var stream = new EventStreamAddress(pattern.Realm, pattern.Area!, id.ToString());
+        var excludedTail = DomainEventSeed.Attach(new WidgetNamed("also unrelated"), id, 3);
+        await store.AppendAsync(stream, 0,
+        [
+            DomainEventSeed.Attach(new ValueChanged(7), id, 1),
+            DomainEventSeed.Attach(new WidgetNamed("unrelated"), id, 2),
+            excludedTail
+        ], ct);
+        var tail = await store.GetTailCursorAsync(pattern, ct);
+        var runner = new ReactorRunner(store);
+        var options = new ProjectionRunOptions { MaxBatchSize = 2, MaxEventsPerPass = 2 };
+
+        // Act
+        var first = await runner.ExecutePassAsync(null, reactor, ProjectionCheckpoint.Start, options, ct: ct);
+        var last = await runner.ExecutePassAsync(null, reactor, first.Checkpoint, options, ct: ct);
+
+        // Assert
+        Assert.True(first.ContinueImmediately);
+        Assert.Equal(2, first.EventsProcessed);
+        Assert.Equal(1, last.EventsProcessed);
+        Assert.Equal(2, streams.FilteredReads);
+        Assert.Equal([7], handler.Values);
+        Assert.Equal(tail, last.Checkpoint.Cursor);
+        var identity = new CheckpointIdentity(reactor.Name, pattern);
+        Assert.Equal(last.Checkpoint, await checkpoints.LoadAsync(identity, ct));
+        var evidence = await ((IReactionCheckpointSourceStore)checkpoints).ReadCheckpointSourceAsync(identity, last.Checkpoint, ct);
+        Assert.Equal(new DomainEventPosition(stream, 2, excludedTail.Metadata.EventId), evidence);
+    }
+
     /// <summary>
     ///     Verifies schema evolution against real, persisted bytes rather than an in-memory JSON
     ///     round trip: an event written by an old serializer configuration (only the old CLR type
@@ -1244,6 +1325,52 @@ public sealed class FitzBrokerIntegrationTests(FitzBrokerFixture broker)
             _ready.TrySetResult();
             return subscription;
         }
+    }
+
+    internal sealed class FilteredReactor : IReactorHandler<ValueChanged>
+    {
+        public List<int> Values { get; } = [];
+
+        public ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
+        {
+            Values.Add(context.Trigger.Value);
+            return ValueTask.FromResult(Result.Success);
+        }
+    }
+
+    sealed class ObservedFilterReads(IStreamClient inner) : IStreamClient
+    {
+        public int FilteredReads { get; private set; }
+        public int PayloadBytes { get; private set; }
+
+        public async IAsyncEnumerable<StreamReadBatch> ReadAsync(
+            string route,
+            ulong startOffset,
+            StreamReadMode mode,
+            StreamReadOptions? options = null,
+            [EnumeratorCancellation] CancellationToken ct = default
+        )
+        {
+            if (options?.Filter is not null)
+                FilteredReads++;
+
+            await foreach (var page in inner.ReadAsync(route, startOffset, mode, options, ct))
+            {
+                PayloadBytes += page.Records.Sum(record => record.Body.Length);
+                yield return page;
+            }
+        }
+
+        public Task<StreamMetadata> MetadataAsync(string route, CancellationToken ct = default) =>
+            inner.MetadataAsync(route, ct);
+
+        public Task<IStreamSession> BeginAsync(string route, ReadOnlyMemory<byte>? ingestMetadata = null, CancellationToken ct = default) =>
+            inner.BeginAsync(route, ingestMetadata, ct);
+
+        public Task<StreamRecord?> PeekAsync(string route, CancellationToken ct = default) => inner.PeekAsync(route, ct);
+
+        public Task<StreamSubscription> SubscribeAsync(string pattern, CancellationToken ct = default) =>
+            inner.SubscribeAsync(pattern, ct);
     }
 
     sealed class FitzEventStoreProbe(FitzClient client) : IEventStoreConformanceProbe

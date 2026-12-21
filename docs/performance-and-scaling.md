@@ -206,15 +206,22 @@ durable catch-up, and peak cgroup memory. It exercises route registration with a
 request contract. The broker runs separately from the worker budget. See the setup below
 for the dedicated broker and worker image settings.
 
-Two pinned Linux Arm64 runs used unfiltered processor reads:
+The pinned Linux Arm64 runs below used unfiltered processor reads. The catch-up timer stops
+when the verifier observes all checkpoints at their source tails. It then checks every durable
+projection row and reactor effect.
 
-| Worker pass limit | Source events committed | Durable catch-up from worker launch | Peak worker memory |
+| Worker pass limit and reactor checkpoint policy | Source events committed | Durable catch-up from worker launch | Peak worker memory |
 |---|---:|---:|---:|
-| Resource-derived default | 11.67 s | 299.39 s | 113.7 MiB |
-| Explicit eight passes | 2.74 s | 103.19 s | 101.2 MiB |
+| Resource-derived default, per event | 11.67 s | 299.39 s | 113.7 MiB |
+| Explicit eight passes, per event | 2.74 s | 103.19 s | 101.2 MiB |
+| Explicit eight passes, bounded batches | 2.17 s | 42.17 s | 99.5 MiB |
+| Explicit eight passes, bounded batches after filter integration | 2.75 s | 46.43 s | 100.2 MiB |
+| Explicit 24 passes, bounded batches after filter integration | 2.87 s | 106.86 s | 106.3 MiB |
 
-Both runs verified all 118,250 writes and effects, with zero reported processor exceptions,
-lease losses, or worker restarts. The explicit pass limit is a qualification case.
+Every run verified 118,250 writes and effects, with zero reported processor exceptions,
+lease losses, or worker restarts. The batched runs kept the synchronous transaction for every
+reactor effect and grouped the checkpoint saves. The pass limits are qualification cases. This
+fixture uses one event type per source, so it measures work for matching events.
 
 ### Qualify worker memory
 

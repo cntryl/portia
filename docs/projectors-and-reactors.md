@@ -435,10 +435,10 @@ valid names containing colons, UUIDs, or record-formatting text cannot consume a
 Effect names must contain well-formed UTF-16. The helper derives only a key; the application owns
 any deduplication, tracking, and resolution of pending or unknown external effects.
 
-Use the same single-event handler shape for a direct integration call. Implement a batch handler
-when you need a bounded group of events for bulk I/O. A reactor with only single-event handlers
-checkpoints after each event. A reactor with a batch handler checkpoints after each bounded
-batch and dispatches contiguous handler groups in source order:
+Portia checkpoints each bounded reactor batch after all its handlers succeed. Single-event
+handlers receive one event at a time, in source order. A failure or interruption can replay
+effects from the last uncheckpointed batch with their original effect IDs. Implement a batch
+handler when the application can use bulk I/O for contiguous events of the same type:
 
 ```csharp
 public interface IAccountReactions

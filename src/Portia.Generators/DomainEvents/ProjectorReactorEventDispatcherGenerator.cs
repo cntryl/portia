@@ -108,15 +108,12 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
                 handler.DisplayType + (handler.Batch ? " [batch]" : " [single]"), true);
             return $"(typeof({handler.Type}), {description})";
         }));
-        var batchRegistration = processor.Projector
-            ? ""
-            : (processor.Handlers.Any(handler => handler.Batch) ? "true" : "false") + ", ";
         var registration = processor.Projector ? "Register" : "RegisterGenerated";
         Line(source, 0, $"internal static class {adapter}");
         Line(source, 0, "{");
         Line(source, 1, "[global::System.Runtime.CompilerServices.ModuleInitializer]");
         Line(source, 1,
-            $"internal static void Register() => global::Cntryl.Portia.{role}Dispatch<{target}>.{registration}(Dispatch, {batchRegistration}{subscriptions});");
+            $"internal static void Register() => global::Cntryl.Portia.{role}Dispatch<{target}>.{registration}(Dispatch, {subscriptions});");
         _ = source.Append('\n');
         AppendDispatch(source, processor, target, context.CancellationToken);
         _ = source.Append('\n');
@@ -185,6 +182,10 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
         {
             Line(source, 2, "for (var i = 0; i < count; i++)");
             Line(source, 2, "{");
+
+            if (!processor.Projector)
+                Line(source, 3, "ct.ThrowIfCancellationRequested();");
+
             Line(source, 3, processor.Projector
                 ? "var result = await DispatchOne(target, records[i], context, ct).ConfigureAwait(false);"
                 : "var result = await DispatchOne(target, records[i].Source, records[i], ct).ConfigureAwait(false);");

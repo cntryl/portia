@@ -84,6 +84,18 @@ state can be lost after a broker crash. Rebuild derived data from events and mak
 safe to replay.
 See [projectors and reactors](projectors-and-reactors.md#fitz-kv-persistence) for repository wiring.
 
+## Processor catch-up
+
+Portia derives replay filters from typed projector and reactor handlers. On supported Fitz area
+and realm streams, it excludes known incompatible event versions before transmitting their
+payloads. Older untagged records and versions the catalog cannot classify follow normal dispatch.
+Applications use their existing handlers and event registrations.
+
+Filtered positions count against the pass budget. Portia commits the verified source position
+with the checkpoint, even when a page contains only unrelated events. Fitz KV projectors commit
+it with their model writes. Fitz KV reactors advance it conditionally after successful effects.
+Journaled passes, versioned projections, and stores without source evidence use full replay.
+
 ## Live notice publication
 
 Declare `[RequestTransport("notice")]` on the request contract and publish it through

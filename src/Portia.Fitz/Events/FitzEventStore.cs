@@ -10,8 +10,9 @@ namespace Cntryl.Portia;
 ///     Persists aggregate event histories in Fitz streams.
 /// </summary>
 public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainEventProgressReader, IDomainEventCursorComparer,
-    IProjectionRebuildSource
+    IProjectionRebuildSource, IFilteredProcessorSource
 {
+    const int StreamFilterUnsupportedVersion = 2055;
     const ulong ReadPageSize = 1024;
     const ulong ProgressReadByteBudget = 256 * 1024;
     readonly TimeProvider _clock;
@@ -90,15 +91,15 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         return clauses.Length == 0 ? null : new StreamFilterSet { Clauses = clauses };
     }
 
-    internal sealed record ProcessorPage(
-        IReadOnlyList<DomainEventRecord> Events,
-        EventCursor NextCursor,
-        DomainEventPosition? Source,
-        int Scanned,
-        bool CaughtUp
-    );
+    ValueTask<FilteredProcessorPage?> IFilteredProcessorSource.ReadProcessorPageAsync(
+        EventStreamPattern pattern,
+        EventCursor cursor,
+        IReadOnlyList<Type> eventTypes,
+        int limit,
+        CancellationToken ct
+    ) => ReadProcessorPageAsync(pattern, cursor, eventTypes, limit, ct);
 
-    internal async ValueTask<ProcessorPage?> ReadProcessorPageAsync(
+    internal async ValueTask<FilteredProcessorPage?> ReadProcessorPageAsync(
         EventStreamPattern pattern,
         EventCursor cursor,
         IReadOnlyList<Type> eventTypes,
@@ -118,7 +119,17 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
         var binding = FitzEventCursor.Bind(route);
         var offset = binding.Decode(cursor);
         var next = offset;
-        var page = await ReadBatchAsync(route, offset, (ulong)limit, filter: filter, ct: ct).ConfigureAwait(false);
+        StreamReadBatch page;
+
+        try
+        {
+            page = await ReadBatchAsync(route, offset, (ulong)limit, filter: filter, ct: ct).ConfigureAwait(false);
+        }
+        catch (StreamException ex) when (ex.DomainCode == StreamFilterUnsupportedVersion)
+        {
+            return null;
+        }
+
         var events = new List<DomainEventRecord>();
         DomainEventPosition? source = null;
         string? filteredTailRoute = null;
@@ -194,7 +205,7 @@ public sealed class FitzEventStore : IEventStore, IDomainEventNotifier, IDomainE
             VerifyPosition(route, offset);
         }
 
-        return new ProcessorPage(events, next == offset ? cursor : binding.Encode(next), source, (int)(next - offset), page.CaughtUp);
+        return new FilteredProcessorPage(events, next == offset ? cursor : binding.Encode(next), source, (int)(next - offset), page.CaughtUp);
     }
 
     static string EncodeDiscriminator((string Name, int Version) discriminator) =>

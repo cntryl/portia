@@ -497,7 +497,7 @@ public sealed partial class ReactorScenarioTests
             scenario.SentRequests);
     }
 
-    /// <summary>A retry reloads the store and only redelivers the failed event when its save did not commit.</summary>
+    /// <summary>A retry reloads the store and redelivers the batch only when its save did not commit.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -508,6 +508,7 @@ public sealed partial class ReactorScenarioTests
         var first = Uuid.CreateVersion4();
         var second = Uuid.CreateVersion4();
         var third = Uuid.CreateVersion4();
+        var fourth = Uuid.CreateVersion4();
         var aggregate = Uuid.CreateVersion4();
         var checkpoints = new FaultingCheckpointStore(commitBeforeFailure);
         var requests = new ScenarioRequestBus();
@@ -518,20 +519,23 @@ public sealed partial class ReactorScenarioTests
         await store.AppendAsync(new EventStreamAddress("resume", "users", aggregate.ToString()), 0,
             [DomainEventSeed.Attach(new UserCreated(first), aggregate, 1),
                 DomainEventSeed.Attach(new UserCreated(second), aggregate, 2),
-                DomainEventSeed.Attach(new UserCreated(third), aggregate, 3)], ct);
+                DomainEventSeed.Attach(new UserCreated(third), aggregate, 3),
+                DomainEventSeed.Attach(new UserCreated(fourth), aggregate, 4)], ct);
         var runner = new ReactorRunner(store);
-        var expected = commitBeforeFailure ? new[] { first, second, third } : [first, second, second, third];
+        var expected = commitBeforeFailure ? new[] { first, second, third, fourth } : [first, second, third, fourth, third, fourth];
+        var expectedCursor = await store.CursorAfterAsync(reactor.Pattern, commitBeforeFailure ? 4 : 2);
 
         // Act
-        var exception = await Record.ExceptionAsync(() => runner.RunAsync(reactor, ProjectionCheckpoint.Start, ct: ct).AsTask());
+        var exception = await Record.ExceptionAsync(() => runner.RunAsync(reactor, ProjectionCheckpoint.Start, 2, ct).AsTask());
         var committed = await checkpoints.LoadAsync(identity, ct);
-        _ = await runner.RunAsync(reactor, committed, ct: ct);
+        _ = await runner.RunAsync(reactor, committed, 2, ct);
 
         // Assert
         var failure = Assert.IsType<ProcessorFailureException>(exception);
         Assert.Equal(ProcessorFailureStage.Committing, failure.Stage);
         Assert.True(failure.CommitOutcomeUnknown);
         Assert.Same(checkpoints.Failure, failure.InnerException);
+        Assert.Equal(expectedCursor, committed.Cursor);
         Assert.Equal(expected.Select(id => (IRequestBase)new SendWelcomeEmail(id)), requests.Sent);
     }
 

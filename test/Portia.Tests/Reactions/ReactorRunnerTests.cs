@@ -235,6 +235,64 @@ public sealed class ReactorRunnerTests
         Assert.Equal([(await store.CursorAfterAsync(reactor.Pattern, 3)).ToString(), (await store.CursorAfterAsync(reactor.Pattern, 5)).ToString(), (await store.CursorAfterAsync(reactor.Pattern, 6)).ToString()], checkpoints.SavedCursors);
     }
 
+    /// <summary>Single-event handlers run in order while Portia saves each full or partial checkpoint batch.</summary>
+    [Fact]
+    public async Task ShouldBatchCheckpointSavesGivenSingleEventHandlers()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = await StoreValuesAsync(1, 2, 3, 4, 5, 6);
+        var checkpoints = new RecordingCheckpointStore();
+        var handler = new RecordingSingleReactor();
+        var reactor = TestProcessors.Reactor(handler, checkpoints, Source, "recording-single");
+        var runner = new ReactorRunner(store);
+        var options = new ProjectionRunOptions { MaxBatchSize = 3, MaxEventsPerPass = 5 };
+        var third = await store.CursorAfterAsync(Source, 3);
+        var fifth = await store.CursorAfterAsync(Source, 5);
+        var sixth = await store.CursorAfterAsync(Source, 6);
+
+        // Act
+        var first = await runner.RunPassAsync(reactor, ProjectionCheckpoint.Start, options, ct);
+        var second = await runner.RunPassAsync(reactor, first, options, ct);
+
+        // Assert
+        Assert.Equal(fifth, first.Cursor);
+        Assert.Equal(sixth, second.Cursor);
+        Assert.Equal([1UL, 2UL, 3UL, 4UL, 5UL, 6UL], handler.AggregateVersions);
+        Assert.Equal([third.ToString(), fifth.ToString(), sixth.ToString()], checkpoints.SavedCursors);
+    }
+
+    /// <summary>The last successful checkpoint bounds replay of ordered single-event effects.</summary>
+    [Fact]
+    public async Task ShouldReplayWithSameEffectIdGivenFailureWithinSingleEventBatch()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var store = await StoreValuesAsync(1, 2, 3, 4, 5);
+        var checkpoints = new RecordingCheckpointStore();
+        var handler = new RecordingSingleReactor { FailOnVersion = 4 };
+        var reactor = TestProcessors.Reactor(handler, checkpoints, Source, "recording-single");
+        var runner = new ReactorRunner(store);
+        var second = await store.CursorAfterAsync(Source, 2);
+        var fifth = await store.CursorAfterAsync(Source, 5);
+
+        // Act
+        var error = await Record.ExceptionAsync(() => runner.RunAsync(reactor, ProjectionCheckpoint.Start, 2, ct).AsTask());
+        var saved = await checkpoints.LoadAsync(new CheckpointIdentity(reactor.Name, Source), ct);
+        handler.FailOnVersion = null;
+        var completed = await runner.RunAsync(reactor, saved, 2, ct);
+
+        // Assert
+        var failure = Assert.IsType<ProcessorFailureException>(error);
+        Assert.Equal(ProcessorFailureStage.Handling, failure.Stage);
+        Assert.Equal(saved, failure.Checkpoint);
+        Assert.Equal(second, saved.Cursor);
+        Assert.Equal(fifth, completed.Cursor);
+        Assert.Equal([1UL, 2UL, 3UL, 4UL, 3UL, 4UL, 5UL], handler.AggregateVersions);
+        Assert.Equal(handler.EffectIds[2], handler.EffectIds[4]);
+        Assert.Equal(handler.EffectIds[3], handler.EffectIds[5]);
+    }
+
     /// <summary>Actor snapshots exposed by one reaction cannot mutate another reaction in the same pass.</summary>
     [Fact]
     public async Task ShouldIsolateExposedActorsGivenOnePass()
@@ -430,6 +488,23 @@ public sealed class ReactorRunnerTests
             BatchSizes.Add(contexts.Count);
             AggregateVersions.AddRange(contexts.Select(context => context.Source.Event.Metadata.AggregateVersion));
             return ValueTask.FromResult(Result.Success);
+        }
+    }
+
+    internal sealed class RecordingSingleReactor : IReactorHandler<ValueChanged>
+    {
+        public ulong? FailOnVersion { get; set; }
+        public List<ulong> AggregateVersions { get; } = [];
+        public List<Uuid> EffectIds { get; } = [];
+
+        public ValueTask<Result> HandleAsync(IReactorContext<ValueChanged> context, CancellationToken ct)
+        {
+            var version = context.Source.Event.Metadata.AggregateVersion;
+            AggregateVersions.Add(version);
+            EffectIds.Add(context.CreateEffectId("record"));
+            return ValueTask.FromResult(version == FailOnVersion
+                ? Result.Failure(RequestError.Validation("Effect failed"))
+                : Result.Success);
         }
     }
 

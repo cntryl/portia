@@ -8,6 +8,7 @@ public sealed class FitzConstrainedInstallationTests
     [Theory]
     [InlineData(null)]
     [InlineData(8)]
+    [InlineData(24)]
     public async Task ShouldSettleInstallationGivenHundredsOfProcessorsAndRoutes(int? maximumConcurrentPasses)
     {
         // Arrange

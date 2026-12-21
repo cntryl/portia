@@ -37,19 +37,17 @@ public static class ReactorDispatch<T> where T : class, IReactor
         Install(new Dispatch(dispatch, batch, Array.AsReadOnly(subscriptions), []));
     }
 
-    /// <summary>Installs generated reaction dispatch and its exact handler input types.</summary>
+    /// <summary>Installs generated reaction dispatch that processes ordered batches and declares its handler input types.</summary>
     /// <param name="dispatch">Applies one ordered unit of events to the reactor.</param>
-    /// <param name="batch">Whether the reactor accepts bounded batches.</param>
     /// <param name="subscriptions">Generated handler types and their descriptions.</param>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1000", Justification = "The generated dispatch is stored per closed reactor type.")]
     public static void RegisterGenerated(
         Func<T, IReadOnlyList<IReactorContext>, CancellationToken, ValueTask<Result>> dispatch,
-        bool batch,
         params (Type EventType, string Description)[] subscriptions
     )
     {
         ArgumentNullException.ThrowIfNull(dispatch);
-        Install(new Dispatch(dispatch, batch,
+        Install(new Dispatch(dispatch, true,
             Array.AsReadOnly(subscriptions.Select(subscription => subscription.Description).ToArray()),
             Array.AsReadOnly(subscriptions.Select(subscription => subscription.EventType).ToArray())));
     }
