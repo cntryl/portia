@@ -844,7 +844,7 @@ public sealed class GeneratorDiagnosticsTests
     }
 
     [Fact]
-    public void ShouldReportPortia104GivenHandlerCatchAllReturningFailedResult()
+    public void ShouldOmitRetiredPortia104GivenHandlerCatchAllReturningFailedResult()
     {
         // Arrange
         const string source = """
@@ -860,123 +860,6 @@ public sealed class GeneratorDiagnosticsTests
                                   {
                                       try { await Task.Yield(); return Result.Success; }
                                       catch (Exception) { return Result.Failure(new(RequestErrorKind.Internal, "failed")); }
-                                  }
-                              }
-                              """;
-
-        // Act
-        var diagnostics = GeneratorCompilation.Diagnostics(source, new ComponentPracticeAnalyzer());
-
-        // Assert
-        _ = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PORTIA104");
-    }
-
-    [Fact]
-    public void ShouldIgnorePortia104GivenCatchAllsThatNarrowOrRethrowUnexpectedFailures()
-    {
-        // Arrange
-        const string source = """
-                              using Cntryl.Portia;
-                              using Cntryl.Portia.Testing;
-                              using System;
-                              using System.Threading;
-                              using System.Threading.Tasks;
-                              public sealed record FilteredRequest : IRequest;
-                              public sealed class FilteredHandler : IRequestHandler<FilteredRequest>
-                              {
-                                  public async ValueTask<Result> HandleAsync(IRequestContext<FilteredRequest> context, CancellationToken ct)
-                                  {
-                                      try { await Task.Yield(); return Result.Success; }
-                                      catch (Exception ex) when (ex is InvalidOperationException)
-                                      {
-                                          return Result.Failure(new(RequestErrorKind.Validation, "expected"));
-                                      }
-                                  }
-                              }
-                              public sealed record RethrowingRequest : IRequest;
-                              public sealed class RethrowingHandler : IRequestHandler<RethrowingRequest>
-                              {
-                                  public async ValueTask<Result> HandleAsync(IRequestContext<RethrowingRequest> context, CancellationToken ct)
-                                  {
-                                      try { await Task.Yield(); return Result.Success; }
-                                      catch (Exception ex)
-                                      {
-                                          if (ex is InvalidOperationException)
-                                              return Result.Failure(new(RequestErrorKind.Validation, "expected"));
-                                          throw;
-                                      }
-                                  }
-                              }
-                              """;
-
-        // Act
-        var diagnostics = GeneratorCompilation.Diagnostics(source, new ComponentPracticeAnalyzer());
-
-        // Assert
-        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "PORTIA104");
-    }
-
-    [Fact]
-    public void ShouldIgnorePortia104GivenFailureValuesThatAreNotReturned()
-    {
-        // Arrange
-        const string source = """
-                              using Cntryl.Portia;
-                              using Cntryl.Portia.Testing;
-                              using System;
-                              using System.Threading;
-                              using System.Threading.Tasks;
-                              public sealed record Request : IRequest;
-                              public sealed class Handler : IRequestHandler<Request>
-                              {
-                                  public async ValueTask<Result> HandleAsync(IRequestContext<Request> context, CancellationToken ct)
-                                  {
-                                      try { await Task.Yield(); return Result.Success; }
-                                      catch (Exception)
-                                      {
-                                          _ = Result.Failure(new(RequestErrorKind.Internal, "telemetry value"));
-                                          throw;
-                                      }
-                                  }
-                              }
-                              """;
-
-        // Act
-        var diagnostics = GeneratorCompilation.Diagnostics(source, new ComponentPracticeAnalyzer());
-
-        // Assert
-        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "PORTIA104");
-    }
-
-    [Fact]
-    public void ShouldIgnorePortia104GivenCatchesOutsideImplementedHandlerMethods()
-    {
-        // Arrange
-        const string source = """
-                              using Cntryl.Portia;
-                              using Cntryl.Portia.Testing;
-                              using System;
-                              using System.Threading;
-                              using System.Threading.Tasks;
-                              public sealed record Request : IRequest;
-                              public sealed class Handler : IRequestHandler<Request>
-                              {
-                                  public ValueTask<Result> HandleAsync(IRequestContext<Request> context, CancellationToken ct) =>
-                                      ValueTask.FromResult(Result.Success);
-
-                                  public Result Helper()
-                                  {
-                                      try { throw new InvalidOperationException(); }
-                                      catch (Exception) { return Result.Failure(new(RequestErrorKind.Internal, "failed")); }
-                                  }
-
-                                  private sealed class Nested
-                                  {
-                                      public Result Helper()
-                                      {
-                                          try { throw new InvalidOperationException(); }
-                                          catch (Exception) { return Result.Failure(new(RequestErrorKind.Internal, "failed")); }
-                                      }
                                   }
                               }
                               """;
@@ -1087,47 +970,6 @@ public sealed class GeneratorDiagnosticsTests
 
         // Assert
         _ = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "PORTIA101");
-    }
-
-    [Fact]
-    public void ShouldReportPortia104GivenSemanticExceptionAndResultTypes()
-    {
-        // Arrange
-        const string source = """
-                              using Cntryl.Portia;
-                              using Cntryl.Portia.Testing;
-                              using System.Threading;
-                              using System.Threading.Tasks;
-                              public sealed record Request : IRequest;
-                              public sealed class Exception : System.Exception;
-                              public static class ResultFactory
-                              {
-                                  public static Result Failure(RequestError error) => Result.Failure(error);
-                              }
-                              public sealed class Handler : IRequestHandler<Request>
-                              {
-                                  public ValueTask<Result> HandleAsync(IRequestContext<Request> context, CancellationToken ct)
-                                  {
-                                      try { throw new Exception(); }
-                                      catch (Exception) { return ValueTask.FromResult(Result.Failure(new(RequestErrorKind.Internal, "expected"))); }
-                                  }
-                              }
-                              public sealed record OtherRequest : IRequest;
-                              public sealed class OtherHandler : IRequestHandler<OtherRequest>
-                              {
-                                  public ValueTask<Result> HandleAsync(IRequestContext<OtherRequest> context, CancellationToken ct)
-                                  {
-                                      try { throw new System.Exception(); }
-                                      catch (System.Exception) { return ValueTask.FromResult(ResultFactory.Failure(new(RequestErrorKind.Internal, "failed"))); }
-                                  }
-                              }
-                              """;
-
-        // Act
-        var diagnostics = GeneratorCompilation.Diagnostics(source, new ComponentPracticeAnalyzer());
-
-        // Assert
-        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "PORTIA104");
     }
 
     [Fact]
@@ -1393,34 +1235,6 @@ public sealed class GeneratorDiagnosticsTests
         Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "PORTIA112");
     }
 
-
-    [Fact]
-    public void ShouldIgnorePortia104GivenFailuresBuiltInsideLambdas()
-    {
-        // Arrange
-        const string source = """
-                              using System;
-                              using System.Threading;
-                              using System.Threading.Tasks;
-                              using Cntryl.Portia;
-                              public sealed record Req : IRequest;
-                              public sealed class Handler : IRequestHandler<Req>
-                              {
-                                  public async ValueTask<Result> HandleAsync(IRequestContext<Req> context, CancellationToken ct)
-                                  {
-                                      try { await Task.Yield(); return Result.Success; }
-                                      catch (Exception ex) { return Fallback(() => Result.Failure(new(RequestErrorKind.Internal, "failed")), ex); }
-                                  }
-                                  static Result Fallback(Func<Result> fallback, Exception ex) => throw ex;
-                              }
-                              """;
-
-        // Act
-        var diagnostics = GeneratorCompilation.Diagnostics(source, new ComponentPracticeAnalyzer());
-
-        // Assert
-        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == "PORTIA104");
-    }
 
     [Fact]
     public void ShouldLeaveLocatorsToPortia102GivenAggregateLocatorsForPortia101()

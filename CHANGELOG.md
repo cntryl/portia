@@ -6,6 +6,9 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+- Retire analyzer warning `PORTIA104`. Typed transient faults, cancellation, and unknown commit
+  outcomes keep their distinct [request failure behavior](docs/request-pipeline.md).
+
 - Generated single-event reactors with standalone checkpoints save once per successful bounded
   batch. Handling remains ordered. On failure, retry starts at the prior checkpoint and reuses
   the same effect IDs. Journaled single-event attempts retain one event per attempt.
