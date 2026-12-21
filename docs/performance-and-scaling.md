@@ -202,15 +202,28 @@ dotnet test --project test/Portia.Fitz.Tests -c Release \
 
 The test verifies all 473 checkpoints and 118,250 committed projection rows and reactor
 effects against Fitz. It reports source emission time, time from fresh worker launch to
-durable catch-up, and peak cgroup memory. It exercises route registration with a shared
+checkpoint catch-up, and peak cgroup memory. It exercises route registration with a shared
 request contract. The broker runs separately from the worker budget. See the setup below
 for the dedicated broker and worker image settings.
 
-The pinned Linux Arm64 runs below used unfiltered processor reads. The catch-up timer stops
-when the verifier observes all checkpoints at their source tails. It then checks every durable
-projection row and reactor effect.
+The catch-up timer stops when the verifier observes every checkpoint at its source tail.
+It then checks every projection row and reactor effect in committed broker state. The
+pinned Linux Arm64 runs use one event type per source and exercise matching work.
 
-| Worker pass limit and reactor checkpoint policy | Source events committed | Durable catch-up from worker launch | Peak worker memory |
+The current fixture writes a reactor batch in one buffered effect transaction, then saves one
+buffered checkpoint. Projection writes and their checkpoint commit in the same transaction.
+Fitz can lose recent buffered commits on a broker crash. This qualification checks committed
+state on a running broker. [Fitz KV commit persistence](https://github.com/cntryl/fitz/blob/main/docs/clients/spec/kv.md#commit-persistence)
+
+| Worker pass limit | Source events committed | Catch-up from worker launch | Reactor effect transactions | Peak worker memory |
+|---|---:|---:|---:|---:|
+| Resource-derived default | 2.50 s | 21.65 s | 258 | 92.1 MiB |
+| Explicit eight passes | 2.62 s | 18.61 s | 944 | 91.8 MiB |
+| Explicit 24 passes | 2.94 s | 22.23 s | 2,103 | 93.1 MiB |
+
+Earlier runs used a synchronous transaction per reactor effect.
+
+| Worker pass limit and reactor checkpoint policy | Source events committed | Catch-up from worker launch | Peak worker memory |
 |---|---:|---:|---:|
 | Resource-derived default, per event | 11.67 s | 299.39 s | 113.7 MiB |
 | Explicit eight passes, per event | 2.74 s | 103.19 s | 101.2 MiB |
@@ -220,9 +233,7 @@ projection row and reactor effect.
 | Explicit 24 passes, bounded batches after filter integration | 2.87 s | 106.86 s | 106.3 MiB |
 
 Every run verified 118,250 writes and effects, with zero reported processor exceptions,
-lease losses, or worker restarts. The batched runs kept the synchronous transaction for every
-reactor effect and grouped the checkpoint saves. The pass limits are qualification cases. This
-fixture uses one event type per source, so it measures work for matching events.
+lease losses, or worker restarts. The explicit pass limits are qualification cases.
 
 ### Qualify worker memory
 

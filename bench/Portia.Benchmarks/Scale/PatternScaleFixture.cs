@@ -91,16 +91,24 @@ sealed class ScaleCounters
     long _batches;
     long _commits;
     long _handled;
+    long _effectBatches;
 
     internal long CheckpointLoads => Interlocked.Read(ref _checkpointLoads);
     internal long Batches => Interlocked.Read(ref _batches);
     internal long Commits => Interlocked.Read(ref _commits);
     internal long Handled => Interlocked.Read(ref _handled);
+    internal long EffectBatches => Interlocked.Read(ref _effectBatches);
 
     internal void CheckpointLoaded() => Interlocked.Increment(ref _checkpointLoads);
     internal void BatchStarted() => Interlocked.Increment(ref _batches);
     internal void Committed() => Interlocked.Increment(ref _commits);
     internal void HandledOne() => Interlocked.Increment(ref _handled);
+
+    internal void EffectsCommitted(int count)
+    {
+        Interlocked.Increment(ref _effectBatches);
+        Interlocked.Add(ref _handled, count);
+    }
 }
 
 /// <summary>Tracks probe events from append until every processor in the target area handled them.</summary>
@@ -215,24 +223,34 @@ sealed class ScaleProjector<TSlot>(IScaleProjection<TSlot> store, ScaleObservati
 sealed class ScaleReactor<TSlot>(ScaleObservations observations, ScaleCounters counters, IKvClient kv) : IReactor
     where TSlot : IScaleSlot
 {
+    static readonly ReadOnlyMemory<byte> Applied = "applied"u8.ToArray();
+
     internal static void RegisterDispatch() => ReactorDispatch<ScaleReactor<TSlot>>.RegisterGenerated(
-        static (reactor, contexts, ct) => reactor.ReactAsync(contexts, ct), (typeof(ScaleBenchmarkEvent), "ScaleBenchmarkEvent [single]"));
+        static (reactor, contexts, ct) => reactor.ReactAsync(contexts, ct), (typeof(ScaleBenchmarkEvent), "ScaleBenchmarkEvent [batch]"));
 
     async ValueTask<Result> ReactAsync(IReadOnlyList<IReactorContext> contexts, CancellationToken ct)
     {
-        foreach (var context in contexts)
+        if (contexts.Count == 0)
+            return Result.Success;
+
+        // This workload is bound to one tenant. Replaying it writes the same effect keys.
+        var route = ScaleShape.EffectRoute(contexts[0].Source.Stream.Realm, TSlot.Index);
+        var probes = contexts.Select(context => ((ScaleBenchmarkEvent)context.Source.Event).Probe).ToArray();
+
+        await using (var tx = await kv.BeginAsync(route, KvMode.ReadWrite, ct))
         {
-            ct.ThrowIfCancellationRequested();
-            // Replaying a source writes the same key to this tenant and reactor's effect store.
-            // A separate transaction commits the processor checkpoint after the batch succeeds.
-            var probe = ((ScaleBenchmarkEvent)context.Source.Event).Probe;
-            var route = ScaleShape.EffectRoute(context.Source.Stream.Realm, TSlot.Index);
-            await using var tx = await kv.BeginAsync(route, KvMode.ReadWrite, ct);
-            await tx.PutAsync(probe.ToByteArray(), "applied"u8.ToArray(), ct);
-            await tx.CommitAsync(KvDurability.Sync, ct);
-            counters.HandledOne();
-            observations.Handled(probe);
+            foreach (var probe in probes)
+            {
+                await tx.PutAsync(probe.ToByteArray(), Applied, ct);
+            }
+
+            await tx.CommitAsync(KvDurability.Buffered, ct);
         }
+
+        counters.EffectsCommitted(probes.Length);
+
+        foreach (var probe in probes)
+            observations.Handled(probe);
 
         return Result.Success;
     }

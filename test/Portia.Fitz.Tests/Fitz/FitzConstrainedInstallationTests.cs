@@ -12,6 +12,7 @@ public sealed class FitzConstrainedInstallationTests
     public async Task ShouldSettleInstallationGivenHundredsOfProcessorsAndRoutes(int? maximumConcurrentPasses)
     {
         // Arrange
+        const int reactorEffects = 64_500;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         deadline.CancelAfter(TimeSpan.FromMinutes(8));
         var ct = deadline.Token;
@@ -24,14 +25,16 @@ public sealed class FitzConstrainedInstallationTests
         // Assert
         Assert.Equal(512, installed.Routes);
         Assert.Equal(473, installed.Ready);
-        Assert.Equal(118_250, installed.DurableEffects);
-        Assert.Equal(installed.DurableEffects, installed.Handled);
+        Assert.Equal(118_250, installed.VerifiedWritesAndEffects);
+        Assert.Equal(installed.VerifiedWritesAndEffects, installed.Handled);
+        Assert.InRange(installed.EffectBatches, shape.Reactors, reactorEffects - 1);
         Assert.InRange(installed.PeakMemoryBytes, 1, 512L * 1024 * 1024 - 1);
         Assert.True(installed.LimitsVerified);
         Assert.Equal(0, installed.LeaseLosses);
         Assert.Empty(installed.ProcessorErrors);
         TestContext.Current.TestOutputHelper!.WriteLine(
             $"10,000 installation events committed in {installed.Emit.TotalSeconds:F2}s. " +
-            $"Durable catch-up in {installed.CatchUp.TotalSeconds:F2}s with {installed.PeakMemoryBytes / 1_048_576.0:F1} MiB peak.");
+            $"Checkpoint catch-up in {installed.CatchUp.TotalSeconds:F2}s with {installed.PeakMemoryBytes / 1_048_576.0:F1} MiB peak. " +
+            $"{reactorEffects:N0} reactor effects committed in {installed.EffectBatches:N0} buffered transactions.");
     }
 }

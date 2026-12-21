@@ -20,8 +20,9 @@ static class PatternScaleFleet
     internal sealed record InstallationResult(
         int Routes,
         long Ready,
-        int DurableEffects,
+        int VerifiedWritesAndEffects,
         long Handled,
+        long EffectBatches,
         long PeakMemoryBytes,
         bool LimitsVerified,
         long? LeaseLosses,
@@ -81,7 +82,7 @@ static class PatternScaleFleet
         if (worker.ExitCode != 0 || worker.ContainerOomKilled || worker.ContainerRestartCount != 0)
             throw new InvalidOperationException($"Installation worker did not exit cleanly: {worker.Describe()}, {worker.LastError}");
 
-        return new InstallationResult(worker.ApiRoutes, worker.Ready, verified.Effects, worker.Handled, worker.PeakCgroupMemory,
+        return new InstallationResult(worker.ApiRoutes, worker.Ready, verified.Effects, worker.Handled, worker.EffectBatches, worker.PeakCgroupMemory,
             worker.HasExpectedLimits, worker.LeaseLossReports, worker.ProcessorErrors, worker.InstallationEmit!.Value,
             Stopwatch.GetElapsedTime(started, verified.CaughtUp));
     }
@@ -548,6 +549,7 @@ static class PatternScaleFleet
                     routeCount = host.ApiRouteCount,
                     installationEmitTicks = installation?.Emit?.Ticks ?? 0,
                     handled = counters.Handled,
+                    effectBatches = counters.EffectBatches,
                     cpuSeconds = process.TotalProcessorTime.TotalSeconds,
                     workingSetMegabytes = process.WorkingSet64 / 1_048_576,
                     cgroupMemoryBytes = CgroupValue("memory.current"),
@@ -674,6 +676,7 @@ static class PatternScaleFleet
         int _apiRoutes;
         long _installationEmitTicks;
         long _handled;
+        long _effectBatches;
         IReadOnlyDictionary<string, long> _processorErrors = new Dictionary<string, long>();
 
         Worker(Process process, int index, ConcurrentDictionary<Guid, ProbeState> probes)
@@ -694,6 +697,7 @@ static class PatternScaleFleet
         internal long Ready => Interlocked.Read(ref _ready);
         internal int ApiRoutes => Volatile.Read(ref _apiRoutes);
         internal long Handled => Interlocked.Read(ref _handled);
+        internal long EffectBatches => Interlocked.Read(ref _effectBatches);
         internal IReadOnlyDictionary<string, long> ProcessorErrors => Volatile.Read(ref _processorErrors);
 
         internal TimeSpan? InstallationEmit
@@ -914,6 +918,7 @@ static class PatternScaleFleet
                         {
                             Volatile.Write(ref _apiRoutes, root.GetProperty("routeCount").GetInt32());
                             Interlocked.Exchange(ref _handled, root.GetProperty("handled").GetInt64());
+                            Interlocked.Exchange(ref _effectBatches, root.GetProperty("effectBatches").GetInt64());
                             Volatile.Write(ref _processorErrors, root.GetProperty("exceptions").EnumerateObject()
                                 .ToDictionary(item => item.Name, item => item.Value.GetInt64()));
                             Interlocked.Exchange(ref _installationEmitTicks, emit.GetInt64());
