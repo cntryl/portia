@@ -102,8 +102,12 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
         var target = "global::" + processor.DisplayName;
         var adapter = processor.HintName + "_PortiaDispatch";
         var role = processor.Projector ? "Projector" : "Reactor";
-        var subscriptions = string.Join(", ", processor.Handlers.Select(h => SymbolDisplay.FormatLiteral(
-            h.DisplayType + (h.Batch ? " [batch]" : " [single]"), true)));
+        var subscriptions = string.Join(", ", processor.Handlers.Select(handler =>
+        {
+            var description = SymbolDisplay.FormatLiteral(
+                handler.DisplayType + (handler.Batch ? " [batch]" : " [single]"), true);
+            return $"(typeof({handler.Type}), {description})";
+        }));
         var batchRegistration = processor.Projector
             ? ""
             : (processor.Handlers.Any(handler => handler.Batch) ? "true" : "false") + ", ";
@@ -111,7 +115,7 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
         Line(source, 0, "{");
         Line(source, 1, "[global::System.Runtime.CompilerServices.ModuleInitializer]");
         Line(source, 1,
-            $"internal static void Register() => global::Cntryl.Portia.{role}Dispatch<{target}>.Register(Dispatch, {batchRegistration}{subscriptions});");
+            $"internal static void Register() => global::Cntryl.Portia.{role}Dispatch<{target}>.RegisterGenerated(Dispatch, {batchRegistration}{subscriptions});");
         _ = source.Append('\n');
         AppendDispatch(source, processor, target, context.CancellationToken);
         _ = source.Append('\n');
@@ -180,6 +184,10 @@ public sealed class ProjectorReactorEventDispatcherGenerator : IIncrementalGener
         {
             Line(source, 2, "for (var i = 0; i < count; i++)");
             Line(source, 2, "{");
+
+            if (!processor.Projector)
+                Line(source, 3, "ct.ThrowIfCancellationRequested();");
+
             Line(source, 3, processor.Projector
                 ? "var result = await DispatchOne(target, records[i], context, ct).ConfigureAwait(false);"
                 : "var result = await DispatchOne(target, records[i].Source, records[i], ct).ConfigureAwait(false);");

@@ -1,4 +1,6 @@
 #nullable enable
+static Cntryl.Portia.ProjectorDispatch<T>.RegisterGenerated(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.DomainEventRecord!>!, Cntryl.Portia.IProjectorContext!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, params (System.Type! EventType, string! Description)[]! subscriptions) -> void
+static Cntryl.Portia.ReactorDispatch<T>.RegisterGenerated(System.Func<T!, System.Collections.Generic.IReadOnlyList<Cntryl.Portia.IReactorContext!>!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Cntryl.Portia.Result>>! dispatch, bool batch, params (System.Type! EventType, string! Description)[]! subscriptions) -> void
 Cntryl.Portia.MultiTenantRunnerOptions.MaximumConcurrentStarts.get -> int
 Cntryl.Portia.MultiTenantRunnerOptions.MaximumConcurrentStarts.set -> void
 *REMOVED*Cntryl.Portia.DecimalStringRangeAttribute.DecimalStringRangeAttribute(string! minimum, string! maximum) -> void

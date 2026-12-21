@@ -6,6 +6,10 @@ alerts are as breaking to change as an API.
 
 ## Unreleased
 
+- Generated single-event reactors with standalone checkpoints save once per successful bounded
+  batch. Handling remains ordered. On failure, retry starts at the prior checkpoint and reuses
+  the same effect IDs. Journaled single-event attempts retain one event per attempt.
+
 ## 0.24.10
 
 - Run Fitz, Cassie, and Sqrzl test and qualification workflows from `:latest` instead of

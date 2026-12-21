@@ -11,6 +11,7 @@ namespace Cntryl.Portia;
 /// </summary>
 abstract class Projector
 {
+    internal IReadOnlyList<Type> EventTypes { get; init; } = [];
     WorkloadIdentity? _boundIdentity;
 
     protected Projector(IProjectionStore store, EventStreamPattern pattern, string name)
