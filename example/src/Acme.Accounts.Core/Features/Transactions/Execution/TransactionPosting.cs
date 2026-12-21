@@ -47,19 +47,27 @@ sealed class TransactionPosting(
         }
     }
 
-    internal async ValueTask<Result> ReconcileAsync(
-        TenantId tenant,
-        IReactorContext<TransactionRequested> context,
-        CancellationToken ct
-    )
+    internal async ValueTask<Result> ReconcileAsync(IRequestContext<SettlePosting> context, CancellationToken ct)
     {
-        var terms = context.Trigger;
-        var id = terms.Metadata.AggregateId;
+        var request = context.Request;
+        var stream = Transaction.StreamFor(request.Tenant, request.TransactionId);
 
-        if (context.Source.Stream != Transaction.StreamFor(tenant, id))
+        if (request.Source.Stream != stream || request.Source.Offset != 0 ||
+            request.Source.EventId == Uuid.Empty || request.Source.EventId != context.CausationId)
+        {
             return RequestError.Conflict("The posting intent is outside its transaction stream.");
+        }
 
-        var transaction = await reader.HydrateAsync(new Transaction(tenant, id), ct).ConfigureAwait(false);
+        var record = await events.ReadRecordAsync(stream, request.Source.Offset, ct).ConfigureAwait(false);
+
+        if (record?.Event is not TransactionRequested terms ||
+            DomainEventPosition.FromRecord(record) != request.Source || terms.Metadata.AggregateId != request.TransactionId)
+        {
+            return RequestError.Unavailable("The committed posting intent cannot be confirmed.");
+        }
+
+        var transaction = await reader.HydrateAsync(new Transaction(request.Tenant, request.TransactionId), ct)
+            .ConfigureAwait(false);
         var status = transaction.ReadStatus(terms.AccountId);
 
         if (!status.IsSuccess || status.Value.AmountCents != terms.AmountCents)
@@ -70,7 +78,8 @@ sealed class TransactionPosting(
 
         try
         {
-            var settled = await SettlePendingAsync(tenant, terms.AccountId, id, terms.AmountCents, null, context, ct)
+            var settled = await SettlePendingAsync(request.Tenant, terms.AccountId, request.TransactionId,
+                    terms.AmountCents, null, context, ct)
                 .ConfigureAwait(false);
             return settled.IsSuccess ? Result.Success : settled.Error;
         }
