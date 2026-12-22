@@ -18,7 +18,9 @@ sealed record ScaleInstallation(
     int EventCount,
     int ApiRoutes,
     int? MaximumConcurrentPasses = null,
-    InstallationReadMode ReadMode = InstallationReadMode.Standard
+    InstallationReadMode ReadMode = InstallationReadMode.Standard,
+    // Reactor slots below this dispatch a command; the rest keep the direct effect.
+    int CommandReactors = 0
 )
 {
     long _emitTicks;

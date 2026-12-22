@@ -227,6 +227,31 @@ dotnet test --project test/Portia.Fitz.Tests -c Release \
 A smaller live Fitz test replays five matching and 95 unrelated events and verifies that
 filters transfer under 10% of the event-body bytes of full replay.
 
+The command case compares direct reactor effects with commands on the same broker and worker
+profile, one run after the other. One reactor in each of the 40 areas sends a command per fact
+through `IRequestBus`; the other 218 keep the direct effect. Each command owns a one-event
+settlement stream identified by the reaction's effect ID. The run verifies all 10,000 streams
+and every checkpoint from Fitz. A separate broker test fails a checkpoint commit after its
+commands commit and replays the batch.
+
+```sh
+dotnet test --project test/Portia.Fitz.Tests -c Release \
+  --filter-method '*ShouldCommitEveryCommandOutcomeOnceGivenConstrainedStartupBurst' --output Detailed
+```
+
+Measured on an Apple M5 with 10 cores and 24 GB, running Docker Desktop on Linux Arm64, with
+other work on the machine:
+
+| Run and reactor effects | Emission | Launch to durable tail | Command p50 / p95 / p99 | Command commits | Reactor / projector checkpoint commits | Peak worker memory |
+|---|---:|---:|---:|---:|---:|---:|
+| 1, direct | 1.68 s | 20.90 s | — | 0 | 258 / 251 | 87.1 MiB |
+| 1, commands | 1.14 s | 34.04 s | 2.6 / 4.0 / 4.7 ms | 10,000 | 258 / 246 | 92.7 MiB |
+| 2, direct | 2.05 s | 20.17 s | — | 0 | 258 / 250 | 91.5 MiB |
+| 2, commands | 1.17 s | 33.23 s | 2.6 / 4.1 / 5.2 ms | 10,000 | 258 / 250 | 88.2 MiB |
+
+A command reactor dispatches its batch one event at a time and saves its checkpoint after the
+batch, so a failed save replays up to that batch's 250 commands here.
+
 ### Qualify worker memory
 
 Build the Release benchmark from the repository root. The short run exercises Docker, probe

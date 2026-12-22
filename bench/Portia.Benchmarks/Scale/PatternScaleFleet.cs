@@ -30,7 +30,11 @@ static class PatternScaleFleet
         long? LeaseLosses,
         IReadOnlyDictionary<string, long> ProcessorErrors,
         TimeSpan Emit,
-        TimeSpan CatchUp
+        TimeSpan CatchUp,
+        int VerifiedCommandOutcomes,
+        ScaleCommandLatency Commands,
+        long ReactorCheckpointCommits,
+        long ProjectorCheckpointCommits
     );
 
     internal static async Task<InstallationResult> QualifyInstallationAsync(
@@ -40,17 +44,19 @@ static class PatternScaleFleet
         int apiRoutes,
         int? maximumConcurrentPasses,
         CancellationToken ct,
-        InstallationReadMode readMode = InstallationReadMode.Standard
+        InstallationReadMode readMode = InstallationReadMode.Standard,
+        int commandReactors = 0
     )
     {
-        var installation = new ScaleInstallation(shape, eventCount, apiRoutes, maximumConcurrentPasses, readMode);
+        var installation = new ScaleInstallation(shape, eventCount, apiRoutes, maximumConcurrentPasses, readMode,
+            commandReactors);
         var options = PatternScaleOptions.Parse(["--workers", "1", "--containers"]);
         await using var client = new FitzClient(new ClientConfig(endpoint) { Timeout = TimeSpan.FromSeconds(30) });
         await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(90)), ct);
         var durability = new PatternScaleDurability(client, shape, options.Operations, ScaleHost.CreateEventStore(client));
         var started = Stopwatch.GetTimestamp();
         var worker = Worker.Start(0, shape, endpoint, options, new ConcurrentDictionary<Guid, ProbeState>(), installation);
-        (long CaughtUp, int Effects) verified;
+        (long CaughtUp, int Effects, int Commands) verified;
         Exception? failure = null;
 
         try
@@ -88,7 +94,8 @@ static class PatternScaleFleet
         return new InstallationResult(worker.ApiRoutes, worker.Ready, verified.Effects, worker.Handled, worker.EffectBatches,
             worker.EventBodyBytes, worker.FilteredReads, worker.PeakCgroupMemory,
             worker.HasExpectedLimits, worker.LeaseLossReports, worker.ProcessorErrors, worker.InstallationEmit!.Value,
-            Stopwatch.GetElapsedTime(started, verified.CaughtUp));
+            Stopwatch.GetElapsedTime(started, verified.CaughtUp), verified.Commands, worker.Commands!,
+            worker.ReactorCheckpointCommits, worker.ProjectorCheckpointCommits);
     }
 
     internal static async Task RunAsync(
@@ -507,7 +514,8 @@ static class PatternScaleFleet
             ? new ScaleInstallation(shape, Int("installation-events"), Int("api-routes"),
                 values.ContainsKey("installation-passes") ? Int("installation-passes") : null,
                 values.TryGetValue("installation-read-mode", out var readMode)
-                    ? Enum.Parse<InstallationReadMode>(readMode) : InstallationReadMode.Standard)
+                    ? Enum.Parse<InstallationReadMode>(readMode) : InstallationReadMode.Standard,
+                values.ContainsKey("installation-command-reactors") ? Int("installation-command-reactors") : 0)
             : null;
         var output = new Lock();
         using var stop = new CancellationTokenSource();
@@ -580,6 +588,18 @@ static class PatternScaleFleet
 
         Write(new { kind = "lease-losses", count = exceptions.LeaseLosses });
         _ = await host.StopAsync();
+
+        if (installation is not null)
+        {
+            Write(new
+            {
+                kind = "installation-totals",
+                commands = host.CommandTimings.Summarize(),
+                reactorCheckpointCommits = meters.ReactorCheckpointCommits,
+                projectorCheckpointCommits = meters.ProjectorCheckpointCommits
+            });
+        }
+
         return 0;
 
         int Int(string name) => int.Parse(values[name], CultureInfo.InvariantCulture);
@@ -731,6 +751,9 @@ static class PatternScaleFleet
         internal string? LastError { get; private set; }
         internal int? ExitCode { get; private set; }
         internal long? LeaseLossReports { get; private set; }
+        internal ScaleCommandLatency? Commands { get; private set; }
+        internal long ReactorCheckpointCommits { get; private set; }
+        internal long ProjectorCheckpointCommits { get; private set; }
 
         internal static Worker Start(
             int index,
@@ -803,6 +826,8 @@ static class PatternScaleFleet
                 info.ArgumentList.Add(installation.ApiRoutes.ToString(CultureInfo.InvariantCulture));
                 info.ArgumentList.Add("--installation-read-mode");
                 info.ArgumentList.Add(installation.ReadMode.ToString());
+                info.ArgumentList.Add("--installation-command-reactors");
+                info.ArgumentList.Add(installation.CommandReactors.ToString(CultureInfo.InvariantCulture));
 
                 if (installation.MaximumConcurrentPasses is { } passes)
                 {
@@ -950,6 +975,11 @@ static class PatternScaleFleet
                     case "lease-losses":
                         LeaseLossReports = root.GetProperty("count").GetInt64();
                         break;
+                    case "installation-totals":
+                        Commands = root.GetProperty("commands").Deserialize<ScaleCommandLatency>();
+                        ReactorCheckpointCommits = root.GetProperty("reactorCheckpointCommits").GetInt64();
+                        ProjectorCheckpointCommits = root.GetProperty("projectorCheckpointCommits").GetInt64();
+                        break;
                 }
             }
         }
@@ -962,13 +992,16 @@ static class PatternScaleFleet
         readonly System.Diagnostics.Metrics.MeterListener _listener = new();
         long _active;
         long _ready;
+        long _reactorCheckpointCommits;
+        long _projectorCheckpointCommits;
 
         internal WorkloadCounts()
         {
             _listener.InstrumentPublished = (instrument, listener) =>
             {
                 if (instrument.Meter.Name == PortiaTelemetry.SourceName &&
-                    instrument.Name is "portia.workload.active" or "portia.workload.ready")
+                    instrument.Name is "portia.workload.active" or "portia.workload.ready"
+                        or "portia.processor.batch.duration")
                 {
                     listener.EnableMeasurementEvents(instrument);
                 }
@@ -980,11 +1013,32 @@ static class PatternScaleFleet
                 else
                     Interlocked.Add(ref _ready, value);
             });
+            // Every successful processor batch ends in exactly one checkpoint commit.
+            _listener.SetMeasurementEventCallback<double>((_, _, tags, _) =>
+            {
+                string? runner = null;
+                var committed = false;
+
+                foreach (var tag in tags)
+                {
+                    if (tag.Key == "portia.runner.name")
+                        runner = tag.Value as string;
+                    else if (tag.Key == "portia.outcome")
+                        committed = tag.Value is "success";
+                }
+
+                if (committed && runner == "reactor")
+                    Interlocked.Increment(ref _reactorCheckpointCommits);
+                else if (committed)
+                    Interlocked.Increment(ref _projectorCheckpointCommits);
+            });
             _listener.Start();
         }
 
         internal long Active => Interlocked.Read(ref _active);
         internal long Ready => Interlocked.Read(ref _ready);
+        internal long ReactorCheckpointCommits => Interlocked.Read(ref _reactorCheckpointCommits);
+        internal long ProjectorCheckpointCommits => Interlocked.Read(ref _projectorCheckpointCommits);
 
         public void Dispose() => _listener.Dispose();
     }

@@ -26,12 +26,15 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
         var targets = TargetsFor(tenant, area, pattern);
         await WaitForProgressAsync(tail, targets, token);
         var key = probe.ToByteArray();
-        var added = targets.Select(target => new KvGetBatchRequest(target.Effects, key)).ToArray();
+        var added = targets.Select(target => new KvGetBatchRequest(target.Effects!, key)).ToArray();
         await CheckEffectsAsync(added, token);
         _effects.AddRange(added);
     }
 
-    internal async Task<(long CaughtUp, int Effects)> VerifyInstallationAsync(ScaleInstallation installation, CancellationToken ct)
+    internal async Task<(long CaughtUp, int Effects, int Commands)> VerifyInstallationAsync(
+        ScaleInstallation installation,
+        CancellationToken ct
+    )
     {
         var tenant = shape.Tenant(0);
 
@@ -40,7 +43,7 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
             var area = shape.Area(index);
             var pattern = EventStreamPattern.ForPattern(tenant, area);
             var tail = await events.GetTailCursorAsync(pattern, ct);
-            await WaitForProgressAsync(tail, TargetsFor(tenant, area, pattern), ct);
+            await WaitForProgressAsync(tail, TargetsFor(tenant, area, pattern, installation.CommandReactors), ct);
         }
 
         var caughtUp = Stopwatch.GetTimestamp();
@@ -50,23 +53,51 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
         {
             var area = shape.Area(index);
             var pattern = EventStreamPattern.ForPattern(tenant, area);
-            var targets = TargetsFor(tenant, area, pattern);
+            // Command reactors leave no direct effect; their settlement streams are verified below.
+            var targets = TargetsFor(tenant, area, pattern, installation.CommandReactors)
+                .Where(target => target.Effects is not null).ToArray();
             var keys = installation.FactsForArea(index).Select(probe => probe.ToByteArray()).ToArray();
-            await CheckEffectsAsync(targets.SelectMany(target => keys.Select(key => new KvGetBatchRequest(target.Effects, key))), ct);
-            count += targets.Count * keys.Length;
+            await CheckEffectsAsync(targets.SelectMany(target => keys.Select(key => new KvGetBatchRequest(target.Effects!, key))), ct);
+            count += targets.Length * keys.Length;
 
             if (installation.ReadMode != InstallationReadMode.Standard)
             {
                 var unrelated = installation.FactsForArea(index, handled: false).Select(probe => probe.ToByteArray()).ToArray();
-                await CheckEffectsAsync(targets.SelectMany(target => unrelated.Select(key => new KvGetBatchRequest(target.Effects, key))),
+                await CheckEffectsAsync(targets.SelectMany(target => unrelated.Select(key => new KvGetBatchRequest(target.Effects!, key))),
                     ct, shouldExist: false);
             }
         }
 
-        return (caughtUp, count);
+        var commands = installation.CommandReactors == 0 ? 0 : await VerifySettlementsAsync(installation, ct);
+        return (caughtUp, count, commands);
     }
 
-    List<DurableTarget> TargetsFor(string tenant, string area, EventStreamPattern pattern)
+    // Reads the whole settlement area: each expected operation owns one stream holding one event.
+    internal async Task<int> VerifySettlementsAsync(ScaleInstallation installation, CancellationToken ct)
+    {
+        var expected = Enumerable.Range(0, installation.CommandReactors)
+            .SelectMany(slot => installation.FactsForArea(slot % shape.Areas).Select(probe => (Slot: slot, Probe: probe)))
+            .ToHashSet();
+        var streams = new HashSet<EventStreamAddress>();
+        var actual = new HashSet<(int Slot, Guid Probe)>();
+        var pattern = EventStreamPattern.ForPattern(shape.Tenant(0), ScaleSettlement.Area);
+
+        await foreach (var record in events.ReadAsync(pattern, EventCursor.Start, ct))
+        {
+            if (record.Event is not ScaleFactSettled settled || !actual.Add((settled.Slot, settled.Probe)))
+                throw new InvalidOperationException("A settlement operation committed a duplicate or unknown outcome.");
+
+            if (!streams.Add(record.Stream))
+                throw new InvalidOperationException("A settlement stream holds more than one event.");
+        }
+
+        return actual.SetEquals(expected)
+            ? actual.Count
+            : throw new InvalidOperationException(
+                $"Fitz holds {actual.Count} settlement outcomes; {expected.Count} specific outcomes were expected.");
+    }
+
+    List<DurableTarget> TargetsFor(string tenant, string area, EventStreamPattern pattern, int commandReactors = 0)
     {
         var targets = new List<DurableTarget>();
 
@@ -90,13 +121,13 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
             var identity = new CheckpointIdentity($"scale-reactor-{slot}", pattern);
             var route = FitzKvCheckpoints.WorkloadRoute(checkpointRoute, identity);
             targets.Add(new DurableTarget(new KvGetBatchRequest(route, FitzKvCheckpoints.Key(identity)),
-                ScaleShape.EffectRoute(tenant, slot)));
+                slot < commandReactors ? null : ScaleShape.EffectRoute(tenant, slot)));
         }
 
         return targets;
     }
 
-    sealed record DurableTarget(KvGetBatchRequest Checkpoint, string Effects);
+    sealed record DurableTarget(KvGetBatchRequest Checkpoint, string? Effects);
 
     async Task WaitForProgressAsync(EventCursor tail, IReadOnlyList<DurableTarget> requests, CancellationToken token)
     {

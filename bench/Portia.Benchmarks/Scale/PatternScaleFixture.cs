@@ -17,6 +17,7 @@ sealed record ScaleBenchmarkEvent(Guid Probe) : DomainEvent;
 
 [JsonSerializable(typeof(ScaleBenchmarkEvent))]
 [JsonSerializable(typeof(ScaleInstallationNoise))]
+[JsonSerializable(typeof(ScaleFactSettled))]
 sealed partial class ScaleBenchmarkJsonContext : JsonSerializerContext;
 
 // A workload is identified by its component type, so each processor slot needs a distinct closed type.
@@ -283,6 +284,14 @@ static class ScaleRegistrar
             EventStreamPattern.ForTenant(ScaleShape.Current.Area(TSlot.Index)));
     }
 
+    internal static void CommandReactor<TSlot>(PortiaBuilder portia, string name)
+        where TSlot : IScaleSlot
+    {
+        Install(typeof(ScaleCommandReactor<TSlot>), ScaleCommandReactor<TSlot>.RegisterDispatch);
+        _ = portia.AddReactor<ScaleCommandReactor<TSlot>>(name,
+            EventStreamPattern.ForTenant(ScaleShape.Current.Area(TSlot.Index)));
+    }
+
     static void Install(Type type, Action register)
     {
         lock (Gate)
@@ -299,6 +308,8 @@ sealed class ScaleHost : IAsyncDisposable
     static readonly MethodInfo AddProjector = typeof(ScaleRegistrar).GetMethod(nameof(ScaleRegistrar.Projector),
         System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
     static readonly MethodInfo AddReactor = typeof(ScaleRegistrar).GetMethod(nameof(ScaleRegistrar.Reactor),
+        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+    static readonly MethodInfo AddCommandReactor = typeof(ScaleRegistrar).GetMethod(nameof(ScaleRegistrar.CommandReactor),
         System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
     readonly IHost _host;
 
@@ -324,6 +335,7 @@ sealed class ScaleHost : IAsyncDisposable
         var services = builder.Services;
         services.AddSingleton(observations);
         services.AddSingleton(counters);
+        services.AddSingleton(CommandTimings);
         services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(
             Enumerable.Range(0, shape.Tenants).Select(index => new TenantId(shape.Tenant(index)))));
         services.AddSingleton<IKvClient>(client.Kv);
@@ -356,7 +368,8 @@ sealed class ScaleHost : IAsyncDisposable
         for (var slot = 0; slot < shape.Reactors; slot++)
         {
             var type = ScaleSlot<D0, D0, D0>.For(slot);
-            _ = AddReactor.MakeGenericMethod(type).Invoke(null, [portia, $"scale-reactor-{slot}"]);
+            var register = slot < installation?.CommandReactors ? AddCommandReactor : AddReactor;
+            _ = register.MakeGenericMethod(type).Invoke(null, [portia, $"scale-reactor-{slot}"]);
         }
 
         if (api is not null && installation is not null)
@@ -364,6 +377,9 @@ sealed class ScaleHost : IAsyncDisposable
             services.AddSingleton(installation);
             _ = portia.AddRequestHandler<ScaleInstallationStatusHandler>()
                 .AddBootstrap<ScaleInstallationBootstrap>("install-baseline").AddHttp();
+
+            if (installation.CommandReactors > 0)
+                _ = portia.AddRequestHandler<ScaleSettleFactHandler>();
 
             if (installation.MaximumConcurrentPasses is { } passes)
                 _ = portia.AddWorkers(options => options.MaxConcurrentPasses = passes);
@@ -388,7 +404,8 @@ sealed class ScaleHost : IAsyncDisposable
 
     internal static FitzEventStore CreateEventStore(FitzClient client, InstallationStreamReads? measuredReads = null)
     {
-        var catalog = new DomainEventTypeCatalog().Register<ScaleBenchmarkEvent>(1, "benchmark.scale_event");
+        var catalog = new DomainEventTypeCatalog().Register<ScaleBenchmarkEvent>(1, "benchmark.scale_event")
+            .Register<ScaleFactSettled>(1, "benchmark.scale_fact_settled");
 
         if (measuredReads is not null)
             _ = catalog.Register<ScaleInstallationNoise>(1, "benchmark.scale_installation_noise");
@@ -400,6 +417,8 @@ sealed class ScaleHost : IAsyncDisposable
     internal InstallationStreamReads? InstallationReads { get; }
 
     internal int ApiRouteCount { get; }
+
+    internal ScaleCommandTimings CommandTimings { get; } = new();
 
     internal IEventStore Events => _host.Services.GetRequiredService<IEventStore>();
 
