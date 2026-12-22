@@ -419,11 +419,33 @@ and checkpoint atomicity, rollback, stale writers, tenant/pattern/generation iso
 recreation, and hosted retry and permanent-failure handling. See
 [the integration test setup](../CONTRIBUTING.md) to run them.
 
-Rebuild IDs select isolated data and checkpoints; query code can explicitly address a candidate
-identity to preview it. Read-your-writes fences, crash/restart durability, and graph, time-series,
-and vector index visibility remain separate delivery gates.
+Rebuild IDs select isolated data and checkpoints. Query code can explicitly address a ready
+side-by-side candidate before routing application reads to it.
 Ordinary queries read committed projection data and are eventually consistent with Fitz.
 
 For an automatically rebuilt schema, pass the same `CheckpointIdentity.ForVersion` value to
 the worker and the versioned adapter. The application declares the schema version, supplies
 the owned tables and preparation callback, and routes queries through the versioned read callback. See [versioned rebuilds](projection-rebuild-design.md).
+
+### Native index visibility
+
+The [index visibility integration test](../test/Portia.Cassie.Tests/Cassie/CassieProjectionIntegrationTests.IndexVisibility.cs)
+projects two committed Fitz events through the normal Cassie repository batch. A separate
+connection first reads the versioned SQL receipt with its checkpoint and exact source event, then
+runs the query below while projector progress is paused. Each returned row carries the originating
+event ID and generation as a witness. A rejected batch keeps the preceding receipt and query
+result. During side-by-side replay, the candidate returns retryable unavailability until it reaches
+the captured target. The serving identity remains readable from its own data.
+
+| Family | Query and prerequisites |
+| --- | --- |
+| SQL control | Scoped primary-key lookup in the typed receipt table. |
+| Graph | Anchored `GRAPH_TABLE` traversal over a declared property graph, with a secondary index on the edge source key. |
+| Time-series | Scoped range on a table indexed `USING time_series`, with a one-hour bucket and a scope partition. |
+| Vector | L2 nearest neighbor on explicit `vector(3)` values. Enable the `vector` extension. |
+
+The test requires each native query to return the committed event and generation within five seconds
+of its SQL receipt. That bound is a test deadline, not a freshness guarantee, and the test does not
+check which access path Cassie chose.
+Applications should treat native index freshness as advisory and use the versioned SQL snapshot
+when they need the transaction's exact source evidence.
