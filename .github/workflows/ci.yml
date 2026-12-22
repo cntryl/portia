@@ -2,6 +2,8 @@ name: CI
 
 on:
   push:
+    # Pull requests already run every job on their merge ref.
+    branches: [main]
     # The package README and analyzer release records are build inputs.
     paths-ignore: &documentation_paths
       - 'docs/**'
