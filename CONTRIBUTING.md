@@ -44,6 +44,23 @@ in [Compose](compose.yaml). Stop the local services with `docker compose down`.
 Durability tests use their own persistent volumes and test worker processes to exercise broker
 recreation. [Executable qualification](docs/operations.md#executable-qualification)
 
+The mixed-version acknowledgement test builds the same fault-injection worker against v0.24.10
+and the current framework. It withholds a synchronous Fitz completion reply, kills that worker,
+and verifies the successor starts from the committed cursor in both directions with standalone
+checkpoints and with operational journals.
+
+```sh
+baseline_worker_tree="$(mktemp -d "${TMPDIR:-/tmp}/portia-mixed-worker.XXXXXX")"
+git worktree add --detach "$baseline_worker_tree" v0.24.10
+cp test/Portia.Operations.TestWorker/Program.cs test/Portia.Operations.TestWorker/Program.MixedAcknowledgement.cs \
+  "$baseline_worker_tree/test/Portia.Operations.TestWorker/"
+dotnet build "$baseline_worker_tree/test/Portia.Operations.TestWorker" -c Release
+PORTIA_MIXED_BASELINE_WORKER="$baseline_worker_tree/test/Portia.Operations.TestWorker/bin/Release/net11.0/Portia.Operations.TestWorker.dll" \
+  dotnet test --project test/Portia.Tests -c Release \
+    --filter-method '*ShouldResumeCommittedProgressGivenLostAcknowledgementAcrossWorkerVersions' \
+    --minimum-expected-tests 4 --fail-skips on
+```
+
 Run the constrained fleet qualification when changing workload admission, ownership, or recovery.
 It runs with 3, 6, and 9 workers capped at 0.5 CPU and 512 MB each, keeps each fleet running
 for over six minutes, and verifies durable progress after ownership loss. The test reports the
