@@ -32,6 +32,8 @@ static partial class Program
         }
 
         var signal = args.Length > 1 ? args[1] : null;
+        var mixedCompletion = mode is "hold-completion" or "resume-completion";
+        var journaled = !mixedCompletion || args[2] == "journal";
         await using var client = new FitzClient(new ClientConfig(new Uri(
             Environment.GetEnvironmentVariable("FITZ_TEST_ENDPOINT") ?? "ws://127.0.0.1:24090/ws")));
         await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(20)));
@@ -42,12 +44,30 @@ static partial class Program
         builder.Services.AddSingleton<IEventStore>(events);
         builder.Services.AddSingleton(new Control(mode, signal));
         builder.Services.AddSingleton<IOperationalAuthorizer, Policy>();
-        builder.Services.AddPortia().AddFitz(client, fitz => fitz.DisableRequestWorkers()
-                .UseFleet(new FleetRunOptions { MembershipSelector = "lease://qualification/portia-members/*" })
-                .UseOperations(Route))
+        builder.Services.AddPortia().AddFitz(client, fitz =>
+            {
+                _ = fitz.DisableRequestWorkers()
+                    .UseFleet(new FleetRunOptions { MembershipSelector = "lease://qualification/portia-members/*" });
+
+                if (journaled)
+                    _ = fitz.UseOperations(Route);
+                else
+                    _ = fitz.UseKvCheckpoints(Route, KvDurability.Sync);
+            })
             .AddReactor<DurabilityReactor>(Target.Processor, Pattern,
                 options => options.PollInterval = TimeSpan.FromMilliseconds(20)).AddWorkers();
+
+        if (mode == "hold-completion")
+            AddCompletionGate(builder.Services, client.Kv, journaled, signal!);
+
         using var host = builder.Build();
+
+        if (mixedCompletion)
+        {
+            await RunMixedCompletionAsync(host, events, signal!, waitForRecovery: mode == "resume-completion");
+            return;
+        }
+
         var operations = host.Services.GetRequiredService<IPortiaOperations>();
         var actor = new ClaimsPrincipal(new ClaimsIdentity([
             new Claim(ClaimTypes.NameIdentifier, "qualification-operator"),
@@ -146,6 +166,12 @@ static partial class Program
         {
             if (control.Mode == "blocked" && context.Trigger.Value == 2)
                 return Result.Failure(RequestError.Validation("qualification failure"));
+
+            if (control.Mode == "resume-completion" && context.Trigger.Value == 1)
+            {
+                await WriteCompletionSignalAsync(control.Signal!, "previous source replayed", ct);
+                return Result.Failure(RequestError.Validation("The successor replayed a committed source."));
+            }
 
             var id = context.CreateEffectId("effect");
             var stream = new EventStreamAddress(Realm, "effects", id.ToString());
