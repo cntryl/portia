@@ -203,7 +203,5 @@ declared length until the session is completed, aborted, or expires. Completion 
 The `StorageIntegration` lane also runs the shared conformance suite against Sqrzl's GCS front door. Start Sqrzl as
 for S3 and set `PORTIA_S3_TEST_ENDPOINT=http://127.0.0.1:9000` (`PORTIA_GCS_TEST_ENDPOINT` overrides it). Sqrzl authenticates the JSON API with the configured
 secret as a bearer token and validates GOOG4 HMAC signed URLs for the XML API (`portia-test` and `portia-local-secret`);
-the test sends the signed path to Sqrzl with the signed `Host: storage.googleapis.com`. Sqrzl does not model bucket
-default encryption or report an object's Cloud KMS key, so that lane switches off the key-evidence checks through an
-internal test-only property. Production registrations always keep them on, and the unit tests cover them against an
-in-memory JSON API.
+the test sends the signed path to Sqrzl with the signed `Host: storage.googleapis.com`. Each tenant bucket has its own
+default Cloud KMS key, so the lane also checks the key evidence on staged and promoted objects.
