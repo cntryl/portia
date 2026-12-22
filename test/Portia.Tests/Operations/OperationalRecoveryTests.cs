@@ -228,7 +228,7 @@ public sealed class OperationalRecoveryTests
         _ = await operations.ExecuteRepairAsync(actor, Target, plan.Id, TestContext.Current.CancellationToken);
         var checkpoint = ProjectionCheckpoint.Start;
         _ = await owner.PrepareAsync(checkpoint, TestContext.Current.CancellationToken);
-        var next = new OperationalSession(store, new OperationalOptions(), new EmptyApplicationTopology(),
+        var next = new OperationalSession(store, new OperationalOptions(),
             TimeProvider.System);
 
         // Act
@@ -251,7 +251,7 @@ public sealed class OperationalRecoveryTests
         var operations = Api(store);
         var actor = TestOperationalAuthorizer.AdministratorActor(true);
         var plan = await operations.PreviewRepairAsync(actor, Target, TestContext.Current.CancellationToken);
-        var next = new OperationalSession(store, new OperationalOptions(), new EmptyApplicationTopology(),
+        var next = new OperationalSession(store, new OperationalOptions(),
             TimeProvider.System);
 
         // Act
@@ -366,7 +366,7 @@ public sealed class OperationalRecoveryTests
         // Arrange
         var store = new MemoryOperationalStore();
         var clock = new ManualTestClock();
-        var session = new OperationalSession(store, new OperationalOptions(), new EmptyApplicationTopology(), clock);
+        var session = new OperationalSession(store, new OperationalOptions(), clock);
         await session.AcquireAsync(Target, "reactor", Settings, ProjectionCheckpoint.Start, TestContext.Current.CancellationToken);
         var failure = new ProcessorFailureException(Target.Identity, ProjectionCheckpoint.Start,
             ProcessorFailureStage.Reading,
@@ -400,7 +400,7 @@ public sealed class OperationalRecoveryTests
 
     static async Task<OperationalSession> BlockAsync(MemoryOperationalStore store)
     {
-        var session = new OperationalSession(store, new OperationalOptions(), new EmptyApplicationTopology(),
+        var session = new OperationalSession(store, new OperationalOptions(),
             TimeProvider.System);
         await session.AcquireAsync(Target, "reactor", Settings, ProjectionCheckpoint.Start, default);
         await session.RecordFailureAsync(new ProcessorFailureException(Target.Identity, ProjectionCheckpoint.Start,

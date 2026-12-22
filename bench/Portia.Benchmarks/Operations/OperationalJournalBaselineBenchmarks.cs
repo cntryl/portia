@@ -220,7 +220,7 @@ public sealed class OperationalJournalBaselineBenchmarks : IAsyncDisposable
             index == History - 1 ? OperationalAttemptOutcomes.Failed : OperationalAttemptOutcomes.Committed,
             index == 0 ? null : $"cursor-{index - 1}", $"cursor-{index}",
             [new OperationalSource("stream://baseline/source/item", "event", (ulong)index, $"cursor-{index}")], [],
-            "baseline", new ApplicationTopology([], [], "baseline"),
+            "baseline",
             index == History - 1 ? "Handling" : null, index == History - 1 ? "SharedOutage" : null,
             index == History - 1));
         var state = new OperationalProcessorState(target, ProcessorKinds.Reactor, owner, 1,

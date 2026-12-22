@@ -68,9 +68,11 @@ owner session and checkpoint still fence writes. If the old client's transaction
 new worker cannot make progress until Fitz releases that lock.
 
 1. Describe registrations and inspect scoped health and issues. Describing topology does not resolve
-   application handlers, processors, or their constructor dependencies. Generated subscriptions use
-   the dispatch generator's handler selection order, including derived events and batch grouping.
-   Manual dispatch, overrides, and opaque application dependencies have unknown coverage.
+   application handlers, processors, or their constructor dependencies. The description is live. Recorded
+   attempts do not copy it, so their size does not depend on how much the application registers.
+   Generated subscriptions use the dispatch generator's handler selection order, including derived
+   events and batch grouping. Manual dispatch, overrides, and opaque application dependencies have
+   unknown coverage.
 2. Trace a recorded attempt. Its source references, actual generated invocations, local request
    identities, execution IDs, result classifications, and available committed event references are
    processing evidence. Trace entries contain metadata only. The attempt's optional failure detail

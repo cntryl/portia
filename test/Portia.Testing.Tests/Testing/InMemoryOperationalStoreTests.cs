@@ -12,7 +12,7 @@ public sealed class InMemoryOperationalStoreTests
         var target = new OperationalTarget("orders", "stream://operations/orders/*", OperationalScope.Global);
         var settings = new OperationalProcessingSettings(8, 32, 1, TimeSpan.TicksPerMillisecond,
             TimeSpan.TicksPerSecond);
-        var session = new OperationalSession(store, new OperationalOptions(), new EmptyTopology(), TimeProvider.System);
+        var session = new OperationalSession(store, new OperationalOptions(), TimeProvider.System);
         var observer = new RecordingObserver();
 
         // Act
@@ -62,11 +62,6 @@ public sealed class InMemoryOperationalStoreTests
             OperationalScope.Global), TestContext.Current.CancellationToken));
         Assert.Equal(new ProjectionCheckpoint(new EventCursor("next")),
             await store.LoadAsync(target.Identity, TestContext.Current.CancellationToken));
-    }
-
-    sealed class EmptyTopology : IApplicationTopology
-    {
-        public ApplicationTopology Describe() => new([], [], "test topology");
     }
 
     sealed class RecordingObserver : IOperationalBlockObserver

@@ -52,7 +52,7 @@ public sealed partial class OperationalExecutionTests
     {
         // Arrange
         var journal = new MemoryOperationalStore();
-        var session = new OperationalSession(journal, new OperationalOptions(), new EmptyApplicationTopology(),
+        var session = new OperationalSession(journal, new OperationalOptions(),
             TimeProvider.System);
         await session.AcquireAsync(Target, "reactor", Settings with { FailureAttemptLimit = 3 },
             ProjectionCheckpoint.Start, TestContext.Current.CancellationToken);

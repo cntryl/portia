@@ -264,7 +264,6 @@ public sealed record OperationalAttempt(
     IReadOnlyList<OperationalSource> Sources,
     IReadOnlyList<OperationalTraceEntry> Trace,
     string Coverage,
-    ApplicationTopology Topology,
     string? FailureStage = null,
     string? FailureKind = null,
     bool? IsTransient = null)

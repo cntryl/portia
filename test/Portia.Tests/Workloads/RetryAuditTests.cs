@@ -308,7 +308,6 @@ public sealed class RetryAuditTests
             _ = services.AddSingleton<IProjectionCheckpointStore>(operations);
             _ = services.AddSingleton<IOperationalReactionCheckpointStore>(operations);
             _ = services.AddSingleton(new OperationalOptions { JournalRetryDelay = TimeSpan.FromMilliseconds(1) });
-            _ = services.AddSingleton<IApplicationTopology, EmptyApplicationTopology>();
             _ = services.AddScoped<OperationalExecution>();
         }
 
@@ -332,8 +331,7 @@ public sealed class RetryAuditTests
             provider.GetRequiredService<IServiceProviderIsService>(), [new WorkloadLifecycleCoordinator()],
             logger: logger,
             operationalStore: provider.GetService<IOperationalStore>(),
-            operationalOptions: provider.GetService<OperationalOptions>(),
-            topology: provider.GetService<IApplicationTopology>());
+            operationalOptions: provider.GetService<OperationalOptions>());
     }
 
     static OperationalTarget Target { get; } =

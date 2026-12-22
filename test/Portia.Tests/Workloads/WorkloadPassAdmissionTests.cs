@@ -56,7 +56,7 @@ public sealed class WorkloadPassAdmissionTests
         _ = services.AddScoped<OperationalExecution>();
         await using var provider = services.BuildServiceProvider();
         var journal = new MemoryOperationalStore();
-        var session = new OperationalSession(journal, new OperationalOptions(), new EmptyApplicationTopology(),
+        var session = new OperationalSession(journal, new OperationalOptions(),
             TimeProvider.System);
         var target = new OperationalTarget("processor", EventStreamPattern.ForPattern("test", "events").ToString(),
             OperationalScope.Global);

@@ -18,7 +18,6 @@ sealed partial class PortiaWorkloadService(
     PortiaDependencyStartup? startup = null,
     IOperationalStore? operationalStore = null,
     OperationalOptions? operationalOptions = null,
-    IApplicationTopology? topology = null,
     IProcessorStatusRpcRegistrar? statusRpc = null,
     ProcessorRuntimeStatusRegistry? processorRuntime = null,
     PortiaWorkerOptions? workerOptions = null,
@@ -140,7 +139,7 @@ sealed partial class PortiaWorkloadService(
 
         if (_registrations.Length != 0 && operationalStore is not null)
         {
-            if (operationalOptions is null || topology is null || !available.IsService(typeof(OperationalExecution)))
+            if (operationalOptions is null || !available.IsService(typeof(OperationalExecution)))
             {
                 throw new InvalidOperationException(
                     "Operational workers require the complete operations registration from their infrastructure builder.");
@@ -730,7 +729,7 @@ sealed partial class PortiaWorkloadService(
 
         var transition = new WorkloadPassTransition(pass, registration, identity, _clock, observation, _logger,
             operationalStore is null ? null : () => new OperationalSession(operationalStore, operationalOptions!,
-                topology!, _clock, ObserveJournalWait, failureRedactor),
+                _clock, ObserveJournalWait, failureRedactor),
             (attempt, token) => RunAcquisitionAttemptAsync(attempt, observation, token));
 
         pass.ConfigureObservation();
