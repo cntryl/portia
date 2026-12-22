@@ -146,6 +146,21 @@ public sealed class TelemetryV2ContractTests
     {
         // Arrange
         using var listener = Listen(out var activities);
+        // The reply is sent inside the worker's process span, so the caller can return before that span stops.
+        var processed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var processListener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == PortiaTelemetry.SourceName,
+            ActivityStopped = activity =>
+            {
+                if (activity.OperationName == PortiaTelemetry.ProcessActivityName &&
+                    Equals(activity.GetTagItem("portia.request.name"), "test.rpc.get-value"))
+                {
+                    processed.TrySetResult();
+                }
+            }
+        };
+        ActivitySource.AddActivityListener(processListener);
         var rpc = new InMemoryRpcClient();
         var serializer = TestJson.Serializer(typeof(RpcGetValue));
         using var busHost = TestRequestBus.Create();
@@ -155,6 +170,7 @@ public sealed class TelemetryV2ContractTests
 
         // Act
         var result = await sender.SendAsync<RpcGetValue, int>(new RpcGetValue(), RequestRouteValues.None, null, TestContext.Current.CancellationToken);
+        await processed.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         // Assert
         Assert.True(result.IsSuccess);
