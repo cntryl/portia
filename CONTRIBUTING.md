@@ -54,7 +54,7 @@ dotnet test --project test/Portia.Tests -c Release --filter-trait Category=Fleet
 ```
 
 The [pattern-scale qualification](docs/performance-and-scaling.md#qualify-worker-memory) runs
-in its own GitHub Actions workflow on pull requests and by manual dispatch. It requires Docker with
+in a manually dispatched GitHub Actions workflow. It requires Docker with
 cgroup v2, the Fitz image, and the .NET 11 ASP.NET runtime image. Run from the repository root.
 
 ```sh
