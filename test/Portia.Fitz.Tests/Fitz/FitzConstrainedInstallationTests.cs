@@ -44,6 +44,52 @@ public sealed class FitzConstrainedInstallationTests
         }
     }
 
+    /// <summary>Commits one command outcome per operation when a reactor per area dispatches commands.</summary>
+    [Fact]
+    public async Task ShouldCommitEveryCommandOutcomeOnceGivenConstrainedStartupBurst()
+    {
+        // Arrange
+        const int commandReactors = 40;
+        const int commandOutcomes = 10_000;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromMinutes(15));
+        var ct = deadline.Token;
+        var directShape = new ScaleShape(Guid.NewGuid().ToString("N"), 215, 258, 40, 1);
+        var commandShape = directShape with { Run = Guid.NewGuid().ToString("N") };
+        var broker = await ScaleBroker.EnsureAsync(ct);
+
+        // Act
+        var direct = await PatternScaleFleet.QualifyInstallationAsync(directShape, broker.Endpoint, 10_000, 512, null, ct);
+        var commands = await PatternScaleFleet.QualifyInstallationAsync(commandShape, broker.Endpoint, 10_000, 512, null, ct,
+            commandReactors: commandReactors);
+
+        // Assert
+        Assert.Equal(118_250, direct.VerifiedWritesAndEffects);
+        Assert.Equal(0, direct.VerifiedCommandOutcomes);
+        Assert.Equal(0, direct.Commands.Count);
+        Assert.Equal(118_250 - commandOutcomes, commands.VerifiedWritesAndEffects);
+        Assert.Equal(commandOutcomes, commands.VerifiedCommandOutcomes);
+        Assert.Equal(commandOutcomes, commands.Commands.Count);
+
+        foreach (var (name, installed) in new[] { ("Direct effects", direct), ("Command effects", commands) })
+        {
+            Assert.Equal(473, installed.Ready);
+            Assert.Equal(118_250, installed.Handled);
+            Assert.True(installed.LimitsVerified);
+            Assert.InRange(installed.PeakMemoryBytes, 1, 512L * 1024 * 1024 - 1);
+            Assert.Equal(0, installed.LeaseLosses);
+            Assert.Empty(installed.ProcessorErrors);
+            Assert.True(installed.ReactorCheckpointCommits >= 258);
+            Assert.True(installed.ProjectorCheckpointCommits >= 215);
+            TestContext.Current.TestOutputHelper!.WriteLine(
+                $"{name}: emission {installed.Emit.TotalSeconds:F2}s, launch to durable tail {installed.CatchUp.TotalSeconds:F2}s, " +
+                $"peak {installed.PeakMemoryBytes / 1_048_576.0:F1} MiB, command commits {installed.VerifiedCommandOutcomes:N0}, " +
+                $"command completion p50/p95/p99 {installed.Commands.P50}/{installed.Commands.P95}/{installed.Commands.P99} ms, " +
+                $"direct effect transactions {installed.EffectBatches:N0}, reactor checkpoint commits " +
+                $"{installed.ReactorCheckpointCommits:N0}, projector checkpoint commits {installed.ProjectorCheckpointCommits:N0}.");
+        }
+    }
+
     /// <summary>A constrained worker settles a large installation while hosting the application routes.</summary>
     [Theory]
     [InlineData(null)]
