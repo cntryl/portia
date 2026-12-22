@@ -230,10 +230,10 @@ public sealed class OperationalDurabilityIntegrationTests : IAsyncLifetime
         bool? staleJournalWrite = null;
         Exception? staleCheckpointError = null;
 
-        if (journaled && originalJournal is { } stale)
+        if (originalJournal is { } priorOwner && successorJournal is { } current)
         {
-            staleJournalWrite = await journal.CompareExchangeAsync(stale with { Revision = stale.Revision + 1 },
-                stale.Revision, stale.OwnerSession, ct);
+            staleJournalWrite = await journal.CompareExchangeAsync(current with { Revision = current.Revision + 1 },
+                current.Revision, priorOwner.OwnerSession, ct);
         }
         else if (!journaled)
         {
@@ -243,6 +243,7 @@ public sealed class OperationalDurabilityIntegrationTests : IAsyncLifetime
         }
 
         var checkpointAfterFence = await checkpoints.LoadAsync(Target.Identity, ct);
+        var journalAfterFence = journaled ? await journal.ReadAsync(Target, ct) : null;
 
         // Assert
         Assert.Equal("completion committed", originalEvidence[0]);
@@ -264,6 +265,7 @@ public sealed class OperationalDurabilityIntegrationTests : IAsyncLifetime
             var prior = Assert.IsType<OperationalProcessorState>(originalJournal);
             var resumed = Assert.IsType<OperationalProcessorState>(successorJournal);
             Assert.False(staleJournalWrite);
+            Assert.Equivalent(resumed, journalAfterFence, strict: true);
             Assert.NotEqual(prior.OwnerSession, resumed.OwnerSession);
             Assert.Null(resumed.Block);
             var firstAttempt = Assert.Single(prior.Attempts);
