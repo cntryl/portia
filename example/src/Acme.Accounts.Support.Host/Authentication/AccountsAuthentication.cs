@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Authentication;
 
-namespace Acme.Accounts.Host.Authentication;
+namespace Acme.Accounts.Support.Host.Authentication;
 
 /// <summary>Registers the example's development authentication for HTTP entry points.</summary>
 public static class AccountsAuthentication

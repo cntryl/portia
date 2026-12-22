@@ -405,7 +405,7 @@ jobs:
         run: |
           portia_version="$(dotnet msbuild src/Portia.Testing.Xunit/Portia.Testing.Xunit.csproj -getProperty:PackageVersion -nologo)"
           dotnet build example/Account.slnx --configuration Release -p:PortiaSmokePackageVersion="$portia_version"
-          for project in example/src/*/*.csproj example/test/*/*.csproj; do
+          for project in example/quickstart/*/*.csproj example/src/*/*.csproj example/test/*/*.csproj; do
             jq -e --arg version "$portia_version" '
               [.libraries | to_entries[] | select(.key | startswith("Cntryl.Portia."))] as $portia |
               ($portia | length) > 0 and all($portia[]; .value.type == "package" and (.key | endswith("/" + $version)))

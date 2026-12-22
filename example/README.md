@@ -1,4 +1,8 @@
-# Accounts
+# Accounts qualification application
+
+Start with the [Fitz-only Accounts quickstart](quickstart/README.md) to see the business flow
+in a small API and worker. This application exercises the same domain with multiple providers,
+MCP, projection cutover, and failure scenarios.
 
 Open an account, post a deposit, and watch the balance catch up after the worker starts. The API
 commits ledger entries to Fitz. The worker replays those entries and commits the balance and its

@@ -2,8 +2,9 @@
 
 Give the agent a business promise and a case that could break it. For example, ask it to reject a
 zero deposit while preserving the existing balance and recording no posting. Ask it
-to show where the rule is enforced and which test proves it. Use the [developer journey](getting-started.md)
-to see the existing Accounts feature run.
+to show where the rule is enforced and which test proves it. Run the single-provider
+[Accounts quickstart](../example/quickstart/README.md) and follow the
+[developer journey](getting-started.md) through the command, ledger, projector, and reactor.
 
 ## Install Portia skills
 

@@ -9,9 +9,11 @@ using System.Security.Claims;
 using System.Text.Json;
 using Acme.Accounts.Common.Features.Transactions.Commands;
 using Acme.Accounts.Common.Features.Transactions.Events;
+using Acme.Accounts.Common.Features.Transactions.Models;
 using Acme.Accounts.Core.Features.Accounts.Models;
 using Acme.Accounts.Core.Features.Transactions.Aggregates;
 using Acme.Accounts.Host.Mcp;
+using Acme.Accounts.Quickstart;
 using Acme.Accounts.Tests.Support;
 using Cntryl.Cassie.Connection;
 using Cntryl.Fitz;
@@ -47,6 +49,75 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
             ["Accounts:ProjectionProvider"] = "Cassie"
         }
     };
+
+    /// <summary>The Fitz quickstart reports and settles a pending posting through its two executable roles.</summary>
+    [Fact]
+    public async Task ShouldSettlePendingPostingGivenQuickstartWorkerStarts()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var account = Uuid.CreateVersion4();
+        var depositId = Uuid.CreateVersion4();
+        var failOnce = 1;
+        var apiOptions = new PortiaHostOptions
+        {
+            Settings = Settings.Settings,
+            ConfigureServices = services =>
+            {
+                var original = services.Last(service => service.ServiceType == typeof(IAggregateWriter));
+                _ = services.Remove(original);
+                services.AddScoped<IAggregateWriter>(scope => new UnconfirmedDepositWriter(
+                    (IAggregateWriter)original.ImplementationFactory!(scope),
+                    depositId, () => Interlocked.Exchange(ref failOnce, 0) == 1));
+            }
+        };
+        var workerOptions = new PortiaHostOptions
+        {
+            Settings = new Dictionary<string, string>(Settings.Settings!, StringComparer.Ordinal)
+            {
+                ["Accounts:Worker"] = "true"
+            }
+        };
+        await using var test = await fixture.CreateTestAsync(fitz.AddBrokerAsync, ct);
+        await using var api = await test.StartWebHostAsync<AccountsQuickstart>("quickstart-api", apiOptions, ct);
+        using var client = AuthenticatedClient(api, account);
+        using var opened = await OpenAsync(client, account, ct);
+        _ = opened.EnsureSuccessStatusCode();
+        var deposit = new { amount_cents = 500, deposit_id = depositId.ToString() };
+        var postingRoute = Route(account) + $"/postings/{depositId}";
+
+        // Act
+        using var first = await client.PostAsJsonAsync(Route(account) + "/deposits", deposit, ct);
+        using var pending = await client.GetAsync(postingRoute, ct);
+        using var unprojected = await client.GetAsync(Route(account), ct);
+        var reader = api.Services.GetRequiredService<IDomainEventReader>();
+        var stream = Transaction.StreamFor(new TenantId(Tenant), depositId);
+        await using var worker = await test.StartHostAsync<AccountsQuickstart>("quickstart-worker", workerOptions, ct);
+        _ = await PortiaTest.WaitForOutcomeAsync("the quickstart worker to settle the pending posting",
+            token => reader.ReadRecordAsync(stream, 1, token), record => record?.Event is TransactionPosted, ct: ct);
+        var balance = await WaitForBalanceAsync(client, account, 500, ct);
+        using var confirmed = await client.GetAsync(postingRoute, ct);
+        using var replay = await client.PostAsJsonAsync(Route(account) + "/deposits", deposit, ct);
+
+        // Assert
+        Assert.Equal(HttpStatusCode.Created, opened.StatusCode);
+        Assert.Equal(HttpStatusCode.InternalServerError, first.StatusCode);
+        using var problem = JsonDocument.Parse(await first.Content.ReadAsStringAsync(ct));
+        Assert.Equal("urn:portia:problem:commit-outcome-unknown", problem.RootElement.GetProperty("type").GetString());
+        Assert.Equal(HttpStatusCode.OK, pending.StatusCode);
+        using var pendingBody = JsonDocument.Parse(await pending.Content.ReadAsStringAsync(ct));
+        Assert.Equal((int)PostingState.Pending, pendingBody.RootElement.GetProperty("state").GetInt32());
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unprojected.StatusCode);
+        Assert.Equal("true", Assert.Single(unprojected.Headers.GetValues(ResultHttpExtensions.TransientHeaderName)));
+        Assert.Equal(new AccountReadModel(account, 500), balance);
+        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+        using var confirmedBody = JsonDocument.Parse(await confirmed.Content.ReadAsStringAsync(ct));
+        Assert.Equal((int)PostingState.Accepted, confirmedBody.RootElement.GetProperty("state").GetInt32());
+        Assert.Equal(HttpStatusCode.NoContent, replay.StatusCode);
+        await EventAssert.StreamAsync(reader, stream,
+            [EventAssert.Expect<TransactionRequested>(),
+                EventAssert.Expect<TransactionPosted>(posting => posting.AccountId == account && posting.AmountCents == 500)], ct);
+    }
 
     /// <summary>Projects an account opened over HTTP before the Worker starts.</summary>
     [Fact]
