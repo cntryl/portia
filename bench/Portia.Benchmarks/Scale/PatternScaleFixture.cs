@@ -16,6 +16,7 @@ namespace Cntryl.Portia;
 sealed record ScaleBenchmarkEvent(Guid Probe) : DomainEvent;
 
 [JsonSerializable(typeof(ScaleBenchmarkEvent))]
+[JsonSerializable(typeof(ScaleInstallationNoise))]
 sealed partial class ScaleBenchmarkJsonContext : JsonSerializerContext;
 
 // A workload is identified by its component type, so each processor slot needs a distinct closed type.
@@ -208,7 +209,9 @@ sealed class ScaleProjector<TSlot>(IScaleProjection<TSlot> store, ScaleObservati
     {
         foreach (var record in records)
         {
-            var probe = ((ScaleBenchmarkEvent)record.Event).Probe;
+            if (record.Event is not ScaleBenchmarkEvent { Probe: var probe })
+                continue;
+
             await store.StoreAsync(probe, ct);
             counters.HandledOne();
             observations.Handled(probe);
@@ -228,12 +231,14 @@ sealed class ScaleReactor<TSlot>(ScaleObservations observations, ScaleCounters c
 
     async ValueTask<Result> ReactAsync(IReadOnlyList<IReactorContext> contexts, CancellationToken ct)
     {
-        if (contexts.Count == 0)
+        var probes = contexts.Select(context => context.Source.Event).OfType<ScaleBenchmarkEvent>()
+            .Select(domainEvent => domainEvent.Probe).ToArray();
+
+        if (probes.Length == 0)
             return Result.Success;
 
         // This workload is bound to one tenant. Replaying it writes the same effect keys.
         var route = ScaleShape.EffectRoute(contexts[0].Source.Stream.Realm, TSlot.Index);
-        var probes = contexts.Select(context => ((ScaleBenchmarkEvent)context.Source.Event).Probe).ToArray();
 
         await using (var tx = await kv.BeginAsync(route, KvMode.ReadWrite, ct))
         {
@@ -322,7 +327,16 @@ sealed class ScaleHost : IAsyncDisposable
         services.AddSingleton<ITenantDirectory>(new FixedTenantDirectory(
             Enumerable.Range(0, shape.Tenants).Select(index => new TenantId(shape.Tenant(index)))));
         services.AddSingleton<IKvClient>(client.Kv);
-        services.AddSingleton<IEventStore>(CreateEventStore(client));
+
+        if (installation?.ReadMode is InstallationReadMode.Full or InstallationReadMode.Filtered)
+            InstallationReads = new InstallationStreamReads(client.Stream);
+
+        var eventStore = CreateEventStore(client, InstallationReads);
+        services.AddSingleton<IEventStore>(eventStore);
+
+        if (installation?.ReadMode == InstallationReadMode.Full)
+            services.AddSingleton<IDomainEventReader>(new InstallationFullReader(eventStore));
+
         var portia = services.AddPortia().AddFitz(client, fitz => fitz.DisableRequestWorkers()
             .UseCoordinationWhen(coordination)
             .UseFleet(new FleetRunOptions
@@ -372,9 +386,18 @@ sealed class ScaleHost : IAsyncDisposable
         }
     }
 
-    internal static FitzEventStore CreateEventStore(FitzClient client) => new(client.Stream, new JsonDomainEventSerializer(
-        new DomainEventTypeCatalog().Register<ScaleBenchmarkEvent>(1, "benchmark.scale_event"),
-        null, ScaleBenchmarkJsonContext.Default.Options));
+    internal static FitzEventStore CreateEventStore(FitzClient client, InstallationStreamReads? measuredReads = null)
+    {
+        var catalog = new DomainEventTypeCatalog().Register<ScaleBenchmarkEvent>(1, "benchmark.scale_event");
+
+        if (measuredReads is not null)
+            _ = catalog.Register<ScaleInstallationNoise>(1, "benchmark.scale_installation_noise");
+
+        return new FitzEventStore((IStreamClient?)measuredReads ?? client.Stream,
+            new JsonDomainEventSerializer(catalog, null, ScaleBenchmarkJsonContext.Default.Options));
+    }
+
+    internal InstallationStreamReads? InstallationReads { get; }
 
     internal int ApiRouteCount { get; }
 
