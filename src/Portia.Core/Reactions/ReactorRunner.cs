@@ -130,6 +130,7 @@ sealed class ReactorRunner(
         var sourceCheckpoints = session is null
             ? checkpoints as IReactionCheckpointSourceStore
             : null;
+        var trace = ProcessorPassTrace.Start(reactor.Name, "reactor", options);
         await using var source = new ProcessorEventStream(_reader, identity, checkpoint, ct);
 
         try
@@ -271,18 +272,21 @@ sealed class ReactorRunner(
             var next = new ProjectionCheckpoint(page?.NextCursor ?? last!.NextCursor);
             var outcome = "success";
             var stage = ProcessorFailureStage.Beginning;
+            var records = session is null && trace is null ? null : contexts.ConvertAll(static context => context.Source);
+            using var span = trace?.StartBatch(records!, batchSize);
 
             try
             {
                 if (session is { } operations)
                 {
                     options.ObserveStage?.Invoke("journal_attempt");
-                    _ = await operations.BeginAsync(contexts.Select(c => c.Source).ToArray(), checkpoint, ct)
-                        .ConfigureAwait(false);
+                    span?.Enter(ProcessorBatchTrace.JournalStart);
+                    _ = await operations.BeginAsync(records!, checkpoint, ct).ConfigureAwait(false);
                 }
 
                 stage = ProcessorFailureStage.Handling;
                 options.ObserveStage?.Invoke("handler");
+                span?.Enter(ProcessorBatchTrace.Handler);
                 ct.ThrowIfCancellationRequested();
                 using var observation = session?.Observe();
 
@@ -307,6 +311,7 @@ sealed class ReactorRunner(
 
                 stage = ProcessorFailureStage.Committing;
                 options.ObserveStage?.Invoke("checkpoint_commit");
+                span?.Enter(ProcessorBatchTrace.Commit);
 
                 if (page is not null)
                     await sourceCheckpoints!.SaveAsync(identity, checkpoint, next, page.Source!, ct).ConfigureAwait(false);
@@ -320,6 +325,7 @@ sealed class ReactorRunner(
             }
             catch (Exception exception)
             {
+                span?.EndStage();
                 var outcomeUnknown = stage == ProcessorFailureStage.Committing &&
                                      exception is not (ProjectionConcurrencyException or OperationalJournalSizeException);
                 outcome = outcomeUnknown ? "commit_unknown" : PortiaTelemetry.ExceptionOutcome(exception, ct);
@@ -354,6 +360,7 @@ sealed class ReactorRunner(
             {
                 // Only a committed batch processed its events and moved the checkpoint the lag measures.
                 var committed = outcome == "success";
+                span?.Settle(outcome);
                 PortiaTelemetry.ProcessorBatchFinished(started, reactor.Name, "reactor", outcome,
                     committed ? count : 0, committed ? last?.Event.Metadata.OccurredOn : null);
             }

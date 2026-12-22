@@ -23,6 +23,7 @@ sealed class WorkerAdmission(
     internal const string Events = "events";
     internal const string Projections = "projections";
     internal const string Operations = "operations";
+    const string WorkerLimit = "worker";
     const int MaximumQueuedWaiters = 256;
 
     readonly CapacityClassifier[] _classifiers = [.. classifiers ?? []];
@@ -94,7 +95,20 @@ sealed class WorkerAdmission(
         }
     }
 
+    // Publishing with every sample keeps the gauges current for a listener that attaches later.
     internal void ObserveHostPressure(WorkerHostPressureSample sample)
+    {
+        ApplyHostPressure(sample);
+        int target;
+        bool memoryPaused;
+
+        lock (_sync)
+            (target, memoryPaused) = (_target, _memoryPaused);
+
+        AdmissionMetrics.RecordLimit(target, Maximum, memoryPaused);
+    }
+
+    void ApplyHostPressure(WorkerHostPressureSample sample)
     {
         lock (_sync)
         {
@@ -287,6 +301,7 @@ sealed class WorkerAdmission(
         ct.ThrowIfCancellationRequested();
         var started = clock.GetTimestamp();
         LinkedListNode<Waiter> node;
+        string waitingFor;
 
         lock (_sync)
         {
@@ -305,13 +320,16 @@ sealed class WorkerAdmission(
             }
 
             Dispatch();
+            waitingFor = _active >= _target
+                ? WorkerLimit
+                : Array.Find(budgets, static budget => budget.Active >= budget.Target)?.Name ?? WorkerLimit;
         }
 
         if (node.Value.Ready.Task.IsCompleted)
             return await node.Value.Ready.Task.ConfigureAwait(false);
 
         AdmissionMetrics.Record("saturation");
-        return await WaitAsync(node, started, ct).ConfigureAwait(false);
+        return await WaitAsync(node, waitingFor, started, ct).ConfigureAwait(false);
     }
 
     IScheduledRequestPermit? IScheduledRequestAdmission.TryEnterSchedule()
@@ -356,7 +374,7 @@ sealed class WorkerAdmission(
         return budget;
     }
 
-    async Task<Permit> WaitAsync(LinkedListNode<Waiter> node, long started, CancellationToken ct)
+    async Task<Permit> WaitAsync(LinkedListNode<Waiter> node, string waitingFor, long started, CancellationToken ct)
     {
         await using var cancellation = ct.Register(() =>
         {
@@ -370,7 +388,7 @@ sealed class WorkerAdmission(
             }
         }).ConfigureAwait(false);
         var permit = await node.Value.Ready.Task.ConfigureAwait(false);
-        AdmissionMetrics.Record("delay", clock.GetElapsedTime(started).TotalSeconds);
+        AdmissionMetrics.RecordWait(waitingFor, clock.GetElapsedTime(started));
         return permit;
     }
 

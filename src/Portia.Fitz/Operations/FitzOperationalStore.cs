@@ -118,21 +118,22 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
     }
 
     /// <inheritdoc />
-    public ValueTask<bool> CompareExchangeAsync(
+    public async ValueTask<bool> CompareExchangeAsync(
         OperationalProcessorState replacement,
         long expectedRevision,
         Guid expectedOwner,
         CancellationToken ct = default
-    ) => CompareExchangeCoreAsync(replacement, expectedRevision, expectedOwner, null, false, ct);
+    ) => (await CompareExchangeCoreAsync(replacement, expectedRevision, expectedOwner, null, false, ct)
+        .ConfigureAwait(false)).Accepted;
 
-    ValueTask<bool> IOwnedOperationalStore.CompareExchangeOwnedAsync(
+    ValueTask<OperationalWrite> IOwnedOperationalStore.CompareExchangeOwnedAsync(
         OperationalProcessorState replacement,
         OperationalProcessorState? expected,
         CancellationToken ct
     ) => CompareExchangeCoreAsync(replacement, expected?.Revision ?? 0, expected?.OwnerSession ?? Guid.Empty,
         expected, true, ct);
 
-    async ValueTask<bool> CompareExchangeCoreAsync(
+    async ValueTask<OperationalWrite> CompareExchangeCoreAsync(
         OperationalProcessorState replacement,
         long expectedRevision,
         Guid expectedOwner,
@@ -150,7 +151,7 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
         if (expectedRevision == 0)
             await AddIndexAsync(replacement.Target, ct).ConfigureAwait(false);
 
-        IReadOnlyList<FactReference>? references = null;
+        JournalWrite written = default;
         var exchanged = await WriteAsync(WorkloadRoute(identity), identity, async (tx, frameSize) =>
         {
             var key = Key(replacement.Target);
@@ -162,14 +163,14 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
                 return false;
 
             await PutBlockTransitionAsync(tx, actual, replacement, ct).ConfigureAwait(false);
-            references = await WriteJournalAsync(facts, stored, replacement, ct).ConfigureAwait(false);
+            written = await WriteJournalAsync(facts, stored, replacement, ct).ConfigureAwait(false);
             return true;
         }, ct).ConfigureAwait(false);
 
         if (remember && exchanged)
-            _references.TryAdd(replacement, references!);
+            _references.TryAdd(replacement, written.References);
 
-        return exchanged;
+        return new OperationalWrite(exchanged, exchanged ? written.Bytes : null);
     }
 
     /// <inheritdoc />
@@ -191,7 +192,7 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
             "Operational reactor progress must commit through its owning worker and completion receipt."));
 
     /// <inheritdoc />
-    public ValueTask<bool> CommitAsync(
+    public async ValueTask<bool> CommitAsync(
         OperationalProcessorState replacement,
         long expectedRevision,
         Guid ownerSession,
@@ -199,10 +200,10 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
         string? expectedCheckpoint,
         string? nextCheckpoint,
         CancellationToken ct = default
-    ) => CommitCoreAsync(replacement, expectedRevision, ownerSession, attemptId, expectedCheckpoint, nextCheckpoint,
-        null, ct);
+    ) => (await CommitCoreAsync(replacement, expectedRevision, ownerSession, attemptId, expectedCheckpoint,
+        nextCheckpoint, null, ct).ConfigureAwait(false)).Accepted;
 
-    ValueTask<bool> IOwnedOperationalStore.CommitOwnedAsync(
+    ValueTask<OperationalWrite> IOwnedOperationalStore.CommitOwnedAsync(
         OperationalProcessorState replacement,
         OperationalProcessorState expected,
         Guid attemptId,
@@ -212,7 +213,7 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
     ) => CommitCoreAsync(replacement, expected.Revision, expected.OwnerSession, attemptId, expectedCheckpoint,
         nextCheckpoint, expected, ct);
 
-    async ValueTask<bool> CommitCoreAsync(
+    async ValueTask<OperationalWrite> CommitCoreAsync(
         OperationalProcessorState replacement,
         long expectedRevision,
         Guid ownerSession,
@@ -226,7 +227,7 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
         ArgumentNullException.ThrowIfNull(replacement);
         ValidateRevision(replacement, expectedRevision);
         var identity = replacement.Target.Identity;
-        IReadOnlyList<FactReference>? references = null;
+        JournalWrite written = default;
         var committed = await WriteAsync(WorkloadRoute(identity), identity, async (tx, frameSize) =>
         {
             var key = Key(replacement.Target);
@@ -270,14 +271,14 @@ public sealed partial class FitzOperationalStore : IOperationalStore, IOperation
                     nextCheckpoint is null ? EventCursor.Start : new EventCursor(nextCheckpoint)), ct)
                 .ConfigureAwait(false);
             await PutBlockTransitionAsync(tx, actual, replacement, ct).ConfigureAwait(false);
-            references = await WriteJournalAsync(facts, journal, replacement, ct).ConfigureAwait(false);
+            written = await WriteJournalAsync(facts, journal, replacement, ct).ConfigureAwait(false);
             return true;
         }, ct).ConfigureAwait(false);
 
         if (known is not null && committed)
-            _references.TryAdd(replacement, references!);
+            _references.TryAdd(replacement, written.References);
 
-        return committed;
+        return new OperationalWrite(committed, committed ? written.Bytes : null);
     }
 
     static void ValidateRevision(OperationalProcessorState replacement, long expectedRevision)

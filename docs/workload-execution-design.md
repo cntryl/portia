@@ -81,7 +81,8 @@ reacquires its permits before continuing. Prepared versions skip this lane.
 Inspect `Execution.Admission` locally or via Fitz for target, maximum, in-flight and waiting
 counts, adjustment time and reason, fleet starting value, peer observation time and fallback.
 The meter records `portia.admission.decision` with `portia.reason` values `reduction`, `recovery`,
-`saturation` and `hint_failure`, plus `portia.admission.queue.duration` in seconds.
+`saturation` and `hint_failure`, plus queue time by dependency and gauges for the current target,
+maximum and memory pause. [Instruments](observability.md#instruments)
 [Connection budgeting](application-setup.md#budget-connections)
 
 ## Durable progress

@@ -73,11 +73,12 @@ sealed class ProjectorRunner(IDomainEventReader reader)
 
         options.ObserveStage?.Invoke("verify_resume");
         await VerifyResumeAsync(projector.Store, identity, checkpoint, ct).ConfigureAwait(false);
+        var trace = ProcessorPassTrace.Start(projector.Name, "projector", options);
 
         if (session is null && versioned is null && !options.CheckIdle && projector.EventTypes.Count > 0 &&
             projector.Store is IProjectionSourceStore or IFilteredProjectionCheckpointStore && _reader is IFilteredProcessorSource filtered)
         {
-            var result = await TryRunFilteredPassAsync(filtered, projector, checkpoint, options, ct).ConfigureAwait(false);
+            var result = await TryRunFilteredPassAsync(filtered, projector, checkpoint, options, trace, ct).ConfigureAwait(false);
 
             if (result is { } filteredResult)
                 return filteredResult;
@@ -102,7 +103,7 @@ sealed class ProjectorRunner(IDomainEventReader reader)
                 if (records.Count == batchSize)
                 {
                     options.ObserveStage?.Invoke("projection_batch");
-                    checkpoint = await CommitAsync(session, projector, records, checkpoint, identity, ct)
+                    checkpoint = await CommitAsync(session, projector, records, checkpoint, identity, trace, batchSize, ct)
                         .ConfigureAwait(false);
                     source.Checkpoint = checkpoint;
                     options.RecordProgress?.Invoke();
@@ -119,7 +120,7 @@ sealed class ProjectorRunner(IDomainEventReader reader)
             if (records.Count != 0)
             {
                 options.ObserveStage?.Invoke("projection_batch");
-                checkpoint = await CommitAsync(session, projector, records, checkpoint, identity, ct)
+                checkpoint = await CommitAsync(session, projector, records, checkpoint, identity, trace, batchSize, ct)
                     .ConfigureAwait(false);
                 options.RecordProgress?.Invoke();
             }
@@ -170,6 +171,7 @@ sealed class ProjectorRunner(IDomainEventReader reader)
         Projector projector,
         ProjectionCheckpoint checkpoint,
         ProjectionRunOptions options,
+        ProcessorPassTrace? trace,
         CancellationToken ct
     )
     {
@@ -193,8 +195,8 @@ sealed class ProjectorRunner(IDomainEventReader reader)
                     return new ProjectionPassResult(checkpoint, ContinueImmediately: false, scanned);
 
                 options.ObserveStage?.Invoke("projection_batch");
-                checkpoint = await CommitAsync(null, projector, page.Events.ToList(), checkpoint, identity, ct, page)
-                    .ConfigureAwait(false);
+                checkpoint = await CommitAsync(null, projector, page.Events.ToList(), checkpoint, identity, trace,
+                    options.MaxBatchSize, ct, page).ConfigureAwait(false);
                 scanned += page.Scanned;
                 options.RecordProgress?.Invoke();
 
@@ -246,6 +248,8 @@ sealed class ProjectorRunner(IDomainEventReader reader)
         List<DomainEventRecord> records,
         ProjectionCheckpoint checkpoint,
         CheckpointIdentity identity,
+        ProcessorPassTrace? trace,
+        int limit,
         CancellationToken ct,
         FilteredProcessorPage? page = null
     )
@@ -262,15 +266,21 @@ sealed class ProjectorRunner(IDomainEventReader reader)
         var outcomeUnknown = false;
         IProjectionBatch? batch = null;
         Exception? failure = null;
+        using var span = trace?.StartBatch(records, limit);
 
         try
         {
             if (session is { } operations)
+            {
+                span?.Enter(ProcessorBatchTrace.JournalStart);
                 _ = await operations.BeginAsync(records, checkpoint, ct).ConfigureAwait(false);
+            }
 
             var context = new ProjectionBatchContext(identity, checkpoint);
+            span?.Enter(ProcessorBatchTrace.StoreBegin);
             batch = await projector.Store.BeginAsync(context, ct).ConfigureAwait(false);
             stage = ProcessorFailureStage.Handling;
+            span?.Enter(ProcessorBatchTrace.Handler);
             ct.ThrowIfCancellationRequested();
             using var observation = session?.Observe();
 
@@ -289,6 +299,7 @@ sealed class ProjectorRunner(IDomainEventReader reader)
                 await filteredStore.StageFilteredCheckpointAsync(nextCheckpoint, position, ct).ConfigureAwait(false);
 
             stage = ProcessorFailureStage.Committing;
+            span?.Enter(ProcessorBatchTrace.Commit);
             await batch.CommitAsync(nextCheckpoint, ct).ConfigureAwait(false);
             committed = true;
             confirmed = nextCheckpoint;
@@ -296,6 +307,7 @@ sealed class ProjectorRunner(IDomainEventReader reader)
         }
         catch (Exception ex)
         {
+            span?.EndStage();
             var commitOutcome = (batch as IProjectionCommitEvidence)?.CommitOutcome;
 
             if (stage == ProcessorFailureStage.Committing && commitOutcome == ProjectionCommitOutcome.Committed)
@@ -351,6 +363,8 @@ sealed class ProjectorRunner(IDomainEventReader reader)
 
         if (failure is not null)
         {
+            span?.Settle(outcome);
+
             if (session is { } operations && !(failure is OperationCanceledException && ct.IsCancellationRequested))
             {
                 await operations.RecordFailureAsync(failure, committed ? confirmed : null, ct, outcomeUnknown)
@@ -368,6 +382,11 @@ sealed class ProjectorRunner(IDomainEventReader reader)
             {
                 await confirmation.ConfirmProjectionAsync(confirmed, ct).ConfigureAwait(false);
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                span?.Settle("canceled");
+                throw;
+            }
             catch (OperationalJournalSizeException ex)
             {
                 var diagnostic = new ProcessorFailureException(identity, confirmed, ProcessorFailureStage.Committing,
@@ -375,13 +394,14 @@ sealed class ProjectorRunner(IDomainEventReader reader)
                 await confirmation.RecordFailureAsync(diagnostic, confirmed, ct).ConfigureAwait(false);
                 throw diagnostic;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            catch (Exception ex)
             {
                 throw new ProcessorFailureException(identity, confirmed, ProcessorFailureStage.Committing, first,
                     last, ex);
             }
         }
 
+        span?.Settle("success");
         return confirmed;
     }
 }

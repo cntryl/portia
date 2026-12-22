@@ -83,7 +83,7 @@ public sealed class FitzOperationalStoreTests
         var accepted = await ((IOwnedOperationalStore)journal).CommitOwnedAsync(stale, known, started, null, next, ct);
 
         // Assert
-        Assert.False(accepted);
+        Assert.False(accepted.Accepted);
         Assert.Equal(ProjectionCheckpoint.Start, await journal.LoadAsync(Target.Identity, ct));
         var committed = await journal.ReadAsync(Target, ct);
         Assert.Equal(successor.State.OwnerSession, committed?.OwnerSession);

@@ -37,7 +37,7 @@ public static partial class PortiaTelemetry
     // built for milliseconds. These instruments record seconds, so without advice every ordinary
     // measurement falls in the first bucket and no percentile survives. The latency boundaries are
     // the ones OpenTelemetry's own semantic conventions recommend for a seconds-valued duration.
-    static readonly InstrumentAdvice<double> LatencyBuckets = new()
+    internal static readonly InstrumentAdvice<double> LatencyBuckets = new()
     {
         HistogramBucketBoundaries = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10]
     };
@@ -47,6 +47,12 @@ public static partial class PortiaTelemetry
     static readonly InstrumentAdvice<double> LagBuckets = new()
     {
         HistogramBucketBoundaries = [0.1, 0.5, 1, 5, 10, 30, 60, 300, 600, 1800, 3600]
+    };
+
+    // A one-event attempt is about a kilobyte and a full batch far larger, so the scale is wide.
+    static readonly InstrumentAdvice<long> SizeBuckets = new()
+    {
+        HistogramBucketBoundaries = [256, 1_024, 4_096, 16_384, 65_536, 262_144, 1_048_576, 4_194_304]
     };
 
     static readonly Histogram<double> RequestDuration =
@@ -97,6 +103,12 @@ public static partial class PortiaTelemetry
     static readonly Histogram<double> ProcessorLag =
         Meter.CreateHistogram("portia.processor.lag", "s", null, null, LagBuckets);
 
+    static readonly Histogram<double> JournalWriteDuration =
+        Meter.CreateHistogram("portia.journal.write.duration", "s", null, null, LatencyBuckets);
+
+    static readonly Histogram<long> JournalRecordSize =
+        Meter.CreateHistogram("portia.journal.record.size", "By", null, null, SizeBuckets);
+
     static readonly Counter<long> ReadCacheOperations = Meter.CreateCounter<long>("portia.read_cache.operation", "{operation}");
 
     internal static void ReadCacheOperation(string name, string operation) =>
@@ -127,6 +139,12 @@ public static partial class PortiaTelemetry
     static readonly Counter<long> FleetLeaseEvents =
         Meter.CreateCounter<long>("portia.fleet.lease.event", "{event}");
 
+    // A batch links each distinct source trace up to this many, which bounds the span's size.
+    const int MaxBatchLinks = 32;
+
+    /// <summary>Gets whether any listener is attached to Portia's activity source.</summary>
+    internal static bool IsTracing => ActivitySource.HasListeners();
+
     /// <summary>Starts an internal activity for one request-handler execution.</summary>
     /// <param name="requestName">The startup-bounded generated request discriminator.</param>
     /// <param name="transport">The stable transport shape.</param>
@@ -149,8 +167,7 @@ public static partial class PortiaTelemetry
     internal static Activity? StartAggregate(
         string operation,
         string aggregateType,
-        ulong? expectedVersion = null,
-        int? eventCount = null
+        ulong? expectedVersion = null
     )
     {
         var name = $"portia.aggregate.{operation} {aggregateType}";
@@ -166,24 +183,20 @@ public static partial class PortiaTelemetry
                 _ = activity.SetTag("portia.aggregate.expected_version",
                     expectedVersion.Value.ToString(CultureInfo.InvariantCulture));
             }
-
-            if (eventCount is not null)
-            {
-                _ = activity.SetTag("portia.aggregate.event.count", eventCount.Value);
-            }
         }
 
         return activity;
     }
 
-    /// <summary>Records the stable outcome of an aggregate activity without recording payload values or ids.</summary>
-    internal static void FinishAggregate(Activity? activity, string outcome)
+    /// <summary>Records the event count and stable outcome of an aggregate activity, never payload values or ids.</summary>
+    internal static void FinishAggregate(Activity? activity, string outcome, int eventCount)
     {
         if (activity is null)
         {
             return;
         }
 
+        _ = activity.SetTag("portia.aggregate.event.count", eventCount);
         _ = activity.SetTag("portia.outcome", outcome);
 
         if (outcome is "conflict" or "canceled" or "fault")
@@ -191,6 +204,104 @@ public static partial class PortiaTelemetry
             activity.SetStatus(ActivityStatusCode.Error, outcome);
             _ = activity.SetTag("error.type", outcome);
         }
+    }
+
+    /// <summary>Starts the root activity of one processor batch, linked to the traces that recorded its events.</summary>
+    /// <param name="component">The startup-bounded registered processor name.</param>
+    /// <param name="runner">The stable processor-runner kind.</param>
+    /// <param name="records">The batch's source records, of which there is at least one.</param>
+    /// <param name="limit">The batch limit in effect for this pass.</param>
+    /// <param name="configuredLimit">The registered batch limit.</param>
+    /// <param name="admission">The pass's admission wait, on its first batch only.</param>
+    /// <param name="read">The time spent reading the batch.</param>
+    /// <returns>The started activity, or <see langword="null" /> when no listener samples it.</returns>
+    internal static Activity? StartProcessorBatch(
+        string component,
+        string runner,
+        IReadOnlyList<DomainEventRecord> records,
+        int limit,
+        int configuredLimit,
+        TimeSpan? admission,
+        TimeSpan read
+    )
+    {
+        // One command often records several events, and only the linked traces are worth parsing.
+        var sources = new HashSet<string>(StringComparer.Ordinal);
+        List<ActivityLink>? links = null;
+        var omitted = 0;
+
+        foreach (var record in records)
+        {
+            var metadata = record.Event.Metadata;
+
+            if (metadata.TraceParent is not { } parent || !sources.Add(parent))
+                continue;
+
+            if (links?.Count == MaxBatchLinks)
+                omitted++;
+            else if (ActivityContext.TryParse(parent, metadata.TraceState, true, out var context))
+                (links ??= []).Add(new ActivityLink(context));
+        }
+
+        var activity = StartRoot($"portia.processor.batch {component}", ActivityKind.Consumer, links);
+
+        if (activity?.IsAllDataRequested == true)
+        {
+            _ = activity.SetTag("portia.component.name", component);
+            _ = activity.SetTag("portia.runner.name", runner);
+            _ = activity.SetTag("portia.processor.event.count", records.Count);
+            _ = activity.SetTag("portia.processor.batch.limit", limit);
+            _ = activity.SetTag("portia.processor.batch.configured_limit", configuredLimit);
+
+            if (omitted > 0)
+                _ = activity.SetTag("portia.processor.link.omitted_count", omitted);
+
+            if (admission is { } waited)
+                _ = activity.SetTag("portia.processor.admission.duration", waited.TotalSeconds);
+
+            _ = activity.SetTag("portia.processor.source_read.duration", read.TotalSeconds);
+        }
+
+        return activity;
+    }
+
+    /// <summary>Records a batch's lag and stable outcome. The failure itself belongs to the runner's log.</summary>
+    internal static void FinishProcessorBatch(Activity activity, string outcome, DateTimeOffset lastOccurrence)
+    {
+        if (activity.IsAllDataRequested)
+        {
+            _ = activity.SetTag("portia.processor.lag", Lag(lastOccurrence));
+            _ = activity.SetTag("portia.outcome", outcome);
+        }
+
+        if (outcome is "success" or "canceled")
+            return;
+
+        _ = activity.SetStatus(ActivityStatusCode.Error, outcome);
+        _ = activity.SetTag("error.type", outcome);
+    }
+
+    static double Lag(DateTimeOffset occurrence) => Math.Max(0, (DateTimeOffset.UtcNow - occurrence).TotalSeconds);
+
+    // Starts a root even under an unrelated ambient activity, which is current again once it stops.
+    static Activity? StartRoot(string name, ActivityKind kind, IEnumerable<ActivityLink>? links)
+    {
+        var previous = Activity.Current;
+        Activity? activity;
+
+        try
+        {
+            Activity.Current = null;
+            activity = ActivitySource.CreateActivity(name, kind, default(ActivityContext), links: links);
+        }
+        finally
+        {
+            Activity.Current = previous;
+        }
+
+        // A non-W3C parent sentinel prevents Start from adopting Activity.Current.
+        // Sampling ran with an empty context above; the resulting span remains a root.
+        return activity?.SetParentId(" ").Start();
     }
 
     /// <summary>Starts a producer activity for one outbound transport operation.</summary>
@@ -266,29 +377,9 @@ public static partial class PortiaTelemetry
         Activity? activity;
 
         if (linked)
-        {
-            var previous = Activity.Current;
-
-            try
-            {
-                Activity.Current = null;
-                activity = ActivitySource.CreateActivity(ProcessActivityName, ActivityKind.Consumer,
-                    default(ActivityContext), links: links);
-            }
-            finally
-            {
-                Activity.Current = previous;
-            }
-
-            // A non-W3C parent sentinel prevents Start from adopting Activity.Current.
-            // Sampling ran with an empty context above; the resulting span remains a root.
-
-            activity?.SetParentId(" ").Start();
-        }
+            activity = StartRoot(ProcessActivityName, ActivityKind.Consumer, links);
         else
-        {
             activity = ActivitySource.StartActivity(ProcessActivityName, ActivityKind.Consumer, parent);
-        }
 
 
         if (activity?.IsAllDataRequested == true)
@@ -477,9 +568,36 @@ public static partial class PortiaTelemetry
 
         if (lastOccurrence is { } occurrence)
         {
-            ProcessorLag.Record(Math.Max(0, (DateTimeOffset.UtcNow - occurrence).TotalSeconds),
+            ProcessorLag.Record(Lag(occurrence),
                 new KeyValuePair<string, object?>("portia.component.name", component),
                 new KeyValuePair<string, object?>("portia.runner.name", runner));
+        }
+    }
+
+    /// <summary>Records one write of a processor's operational journal.</summary>
+    /// <param name="started">The value returned by <see cref="StartTimestamp" />.</param>
+    /// <param name="component">The startup-bounded registered processor name.</param>
+    /// <param name="transition">The stable journal transition the write commits.</param>
+    /// <param name="outcome">The stable write outcome.</param>
+    /// <param name="bytes">The journal bytes written, or <see langword="null" /> when the store does not report them.</param>
+    internal static void JournalWriteFinished(
+        long started,
+        string component,
+        string transition,
+        string outcome,
+        long? bytes
+    )
+    {
+        JournalWriteDuration.Record(Seconds(started),
+            new KeyValuePair<string, object?>("portia.component.name", component),
+            new KeyValuePair<string, object?>("portia.transition", transition),
+            new KeyValuePair<string, object?>("portia.outcome", outcome));
+
+        if (bytes is { } size)
+        {
+            JournalRecordSize.Record(size,
+                new KeyValuePair<string, object?>("portia.component.name", component),
+                new KeyValuePair<string, object?>("portia.transition", transition));
         }
     }
 

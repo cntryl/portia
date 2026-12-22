@@ -248,7 +248,7 @@ sealed class OperationalSession(
 
             next = Retain(next, options, now);
 
-            if (!await CompareExchangeAsync(next, prior, ct).ConfigureAwait(false))
+            if (!await CompareExchangeAsync(next, prior, "ownership-acquisition", ct).ConfigureAwait(false))
             {
                 return false;
             }
@@ -481,15 +481,15 @@ sealed class OperationalSession(
                 Revision = checked(state.Revision + 1)
             };
 
-            var commit = checkpoints is IOwnedOperationalStore owned
-                ? owned.CommitOwnedAsync(replacement, state, id, expected.Cursor.Value, next.Cursor.Value, ct)
-                : checkpoints.CommitAsync(replacement, state.Revision, _owner, id, expected.Cursor.Value,
-                    next.Cursor.Value, ct);
+            var accepted = await MeasureWriteAsync("reactor-completion", async () =>
+                checkpoints is IOwnedOperationalStore owned
+                    ? await owned.CommitOwnedAsync(replacement, state, id, expected.Cursor.Value, next.Cursor.Value, ct)
+                        .ConfigureAwait(false)
+                    : new OperationalWrite(await checkpoints.CommitAsync(replacement, state.Revision, _owner, id,
+                        expected.Cursor.Value, next.Cursor.Value, ct).ConfigureAwait(false)), ct).ConfigureAwait(false);
 
-            if (!await commit.ConfigureAwait(false))
-            {
+            if (!accepted)
                 return false;
-            }
 
             _state = replacement;
             return true;
@@ -704,10 +704,40 @@ sealed class OperationalSession(
     ValueTask<bool> CompareExchangeAsync(
         OperationalProcessorState replacement,
         OperationalProcessorState? expected,
+        string transition,
         CancellationToken ct
-    ) => store is IOwnedOperationalStore owned
-        ? owned.CompareExchangeOwnedAsync(replacement, expected, ct)
-        : store.CompareExchangeAsync(replacement, expected?.Revision ?? 0, expected?.OwnerSession ?? Guid.Empty, ct);
+    ) => MeasureWriteAsync(transition, async () => store is IOwnedOperationalStore owned
+        ? await owned.CompareExchangeOwnedAsync(replacement, expected, ct).ConfigureAwait(false)
+        : new OperationalWrite(await store.CompareExchangeAsync(replacement, expected?.Revision ?? 0,
+            expected?.OwnerSession ?? Guid.Empty, ct).ConfigureAwait(false)), ct);
+
+    async ValueTask<bool> MeasureWriteAsync(
+        string transition,
+        Func<ValueTask<OperationalWrite>> write,
+        CancellationToken ct
+    )
+    {
+        var started = PortiaTelemetry.StartTimestamp();
+        var outcome = "fault";
+        long? bytes = null;
+
+        try
+        {
+            var result = await write().ConfigureAwait(false);
+            outcome = result.Accepted ? "success" : "conflict";
+            bytes = result.Bytes;
+            return result.Accepted;
+        }
+        catch (Exception exception)
+        {
+            outcome = PortiaTelemetry.ExceptionOutcome(exception, ct);
+            throw;
+        }
+        finally
+        {
+            PortiaTelemetry.JournalWriteFinished(started, _target.Processor, transition, outcome, bytes);
+        }
+    }
 
     async ValueTask ChangeAsync(
         Func<OperationalProcessorState, OperationalProcessorState> change,
@@ -734,7 +764,7 @@ sealed class OperationalSession(
 
             next = next with { Revision = checked(current.Revision + 1) };
 
-            if (!await CompareExchangeAsync(next, current, ct).ConfigureAwait(false))
+            if (!await CompareExchangeAsync(next, current, transition, ct).ConfigureAwait(false))
                 return false;
 
             _state = next;
