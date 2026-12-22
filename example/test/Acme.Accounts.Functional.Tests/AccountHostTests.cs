@@ -117,6 +117,10 @@ public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture
         await EventAssert.StreamAsync(reader, stream,
             [EventAssert.Expect<TransactionRequested>(),
                 EventAssert.Expect<TransactionPosted>(posting => posting.AccountId == account && posting.AmountCents == 500)], ct);
+        await EventAssert.StreamAsync(reader, BalancePeriod.StreamFor(new TenantId(Tenant), account, 0),
+            [EventAssert.Expect<BalancePeriodOpened>(opening => opening.OpeningBalanceCents == 0),
+                EventAssert.Expect<BalanceSettled>(settled =>
+                    settled.TransactionId == depositId && settled.AmountCents == 500 && settled.Accepted)], ct);
     }
 
     /// <summary>Projects an account opened over HTTP before the Worker starts.</summary>
