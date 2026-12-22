@@ -10,6 +10,7 @@
     <ProjectReference Include="../../src/Acme.Accounts.Host.Api/Acme.Accounts.Host.Api.csproj" />
     <ProjectReference Include="../../src/Acme.Accounts.Host.Mcp/Acme.Accounts.Host.Mcp.csproj" />
     <ProjectReference Include="../../src/Acme.Accounts.Host.Worker/Acme.Accounts.Host.Worker.csproj" />
+    <ProjectReference Include="../../quickstart/Acme.Accounts.Quickstart/Acme.Accounts.Quickstart.csproj" />
     <PackageReference Include="Cntryl.Portia.Testing.Xunit.AspNetCore" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
     <ProjectReference Include="../../../src/Portia.Testing.Xunit.AspNetCore/Portia.Testing.Xunit.AspNetCore.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
     <PackageReference Include="Cntryl.Portia.Testing.Fitz" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />

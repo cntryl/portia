@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/quickstart/">
+    <Project Path="quickstart/Acme.Accounts.Quickstart/Acme.Accounts.Quickstart.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/Acme.Accounts.Common/Acme.Accounts.Common.csproj" />
     <Project Path="src/Acme.Accounts.Core/Acme.Accounts.Core.csproj" />
@@ -6,6 +9,7 @@
     <Project Path="src/Acme.Accounts.Adapters.Fitz/Acme.Accounts.Adapters.Fitz.csproj" />
     <Project Path="src/Acme.Accounts.Adapters.Postgres/Acme.Accounts.Adapters.Postgres.csproj" />
     <Project Path="src/Acme.Accounts.Host/Acme.Accounts.Host.csproj" />
+    <Project Path="src/Acme.Accounts.Support.Host/Acme.Accounts.Support.Host.csproj" />
     <Project Path="src/Acme.Accounts.Host.Api/Acme.Accounts.Host.Api.csproj" />
     <Project Path="src/Acme.Accounts.Host.Mcp/Acme.Accounts.Host.Mcp.csproj" />
     <Project Path="src/Acme.Accounts.Host.Worker/Acme.Accounts.Host.Worker.csproj" />

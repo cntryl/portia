@@ -2,8 +2,9 @@
 
 Give the agent a business promise and a case that could break it. For example, ask it to reject a
 zero deposit while preserving the existing balance and recording no posting. Ask it
-to show where the rule is enforced and which test proves it. Use the [developer journey](getting-started.md)
-to see the existing Accounts feature run.
+to show where the rule is enforced and which test proves it. Run the single-provider
+[Accounts quickstart](../example/quickstart/README.md) and follow the
+[developer journey](getting-started.md) through the command, ledger, projector, and reactor.
 
 ## Install Portia skills
 
@@ -222,7 +223,7 @@ read directly. A capacity refusal produces HTTP 503 with the `Portia-Transient` 
 Observe `portia.read_cache.operation` on the `Cntryl.Portia` meter with `portia.cache.name`
 and `portia.operation` dimensions for hits, misses, shared loads, bypasses, evictions, and `capacity-rejected`.
 [Accounts composition](../example/src/Acme.Accounts.Host/Persistence/AccountsStorage.cs) ·
-[Account projection reader](../example/src/Acme.Accounts.Host/Persistence/AccountProjectionReader.cs)
+[Account projection reader](../example/src/Acme.Accounts.Support.Host/Persistence/AccountProjectionReader.cs)
 
 ### Review a history fold
 
@@ -323,7 +324,7 @@ and the conditions that produced it.
 [Account read model]: ../example/src/Acme.Accounts.Common/Features/Accounts/Models/AccountReadModel.cs
 [Account projector]: ../example/src/Acme.Accounts.Core/Features/Accounts/Projectors/AccountProjector.cs
 [GetAccount handler]: ../example/src/Acme.Accounts.Core/Features/Accounts/Handlers/GetAccountHandler.cs
-[Balance verification]: ../example/src/Acme.Accounts.Host/Persistence/AccountProjectionReader.cs
+[Balance verification]: ../example/src/Acme.Accounts.Support.Host/Persistence/AccountProjectionReader.cs
 [Deposit during worker restart]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L644
 [Confirmed missing account]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L618
 [Account before the worker starts]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L52

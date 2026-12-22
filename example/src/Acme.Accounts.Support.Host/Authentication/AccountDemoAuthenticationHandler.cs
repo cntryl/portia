@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace Acme.Accounts.Host.Authentication;
+namespace Acme.Accounts.Support.Host.Authentication;
 
 /// <summary>Development-only header authentication for the self-contained sample.</summary>
 sealed class AccountDemoAuthenticationHandler(

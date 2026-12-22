@@ -1,0 +1,22 @@
+{
+  "profiles": {
+    "Api": {
+      "commandName": "Project",
+      "applicationUrl": "http://127.0.0.1:5088",
+      "environmentVariables": {
+        "DOTNET_ENVIRONMENT": "Development",
+        "Fitz__Endpoint": "ws://127.0.0.1:4090/ws",
+        "Fitz__ApplicationName": "portia-accounts-quickstart"
+      }
+    },
+    "Worker": {
+      "commandName": "Project",
+      "environmentVariables": {
+        "DOTNET_ENVIRONMENT": "Development",
+        "Accounts__Worker": "true",
+        "Fitz__Endpoint": "ws://127.0.0.1:4090/ws",
+        "Fitz__ApplicationName": "portia-accounts-quickstart"
+      }
+    }
+  }
+}

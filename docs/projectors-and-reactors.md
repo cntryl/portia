@@ -338,7 +338,7 @@ public async ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ReadWit
 
 The observer measures the captured checkpoint even if the projector commits a newer batch during
 the source sample. Pending records count across the selected pattern, including audits and work
-for other rows. The [Accounts repository](../example/src/Acme.Accounts.Host/Persistence/AccountProjectionReader.cs)
+for other rows. The [Accounts repository](../example/src/Acme.Accounts.Support.Host/Persistence/AccountProjectionReader.cs)
 exposes this alongside its per-account balance verification. The withdrawal handler calls
 `ReadCaughtUpAsync` for a new request. The race test lets two withdrawals pass against the same
 observed balance and verifies that both commits contribute to the resulting negative balance.

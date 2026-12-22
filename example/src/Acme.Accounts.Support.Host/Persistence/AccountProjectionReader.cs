@@ -3,8 +3,9 @@ using Acme.Accounts.Common.Features.Transactions.Events;
 using Acme.Accounts.Core.Features.Accounts.Aggregates;
 using Acme.Accounts.Core.Features.Transactions.Aggregates;
 using Acme.Accounts.Core.Features.Transactions.Ports;
+using Cntryl.Fitz;
 
-namespace Acme.Accounts.Host.Persistence;
+namespace Acme.Accounts.Support.Host.Persistence;
 
 sealed class AccountProjectionReader(
     IDomainEventReader events,

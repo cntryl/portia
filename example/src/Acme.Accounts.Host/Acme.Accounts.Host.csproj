@@ -2,6 +2,7 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Acme.Accounts.Core/Acme.Accounts.Core.csproj" />
+    <ProjectReference Include="../Acme.Accounts.Support.Host/Acme.Accounts.Support.Host.csproj" />
     <ProjectReference Include="../Acme.Accounts.Adapters.Cassie/Acme.Accounts.Adapters.Cassie.csproj" />
     <ProjectReference Include="../Acme.Accounts.Adapters.Fitz/Acme.Accounts.Adapters.Fitz.csproj" />
     <ProjectReference Include="../Acme.Accounts.Adapters.Postgres/Acme.Accounts.Adapters.Postgres.csproj" />
