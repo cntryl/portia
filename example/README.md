@@ -140,6 +140,7 @@ set `Accounts__CassieReadOnly=true` and grant read access to the provisioned mod
   hosts with `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317` and
   `OTEL_EXPORTER_OTLP_PROTOCOL=grpc`. Inspect traces, logs, and metrics with
   `docker compose -f example/compose.yaml logs otel-collector`.
+  [The export test](test/Acme.Accounts.Functional.Tests/AccountTelemetryExportTests.cs) checks what that collector receives.
 
 
 ### What settles an Accounts posting

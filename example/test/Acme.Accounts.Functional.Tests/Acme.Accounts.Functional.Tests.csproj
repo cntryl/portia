@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <Compile Include="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../Support/PostgresTestDatabase.cs'))" Link="PostgresTestDatabase.cs" />
+    <None Include="../../compose.yaml;../../otlp/collector.yaml" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/Acme.Accounts.Host.Api/Acme.Accounts.Host.Api.csproj" />
     <ProjectReference Include="../../src/Acme.Accounts.Host.Mcp/Acme.Accounts.Host.Mcp.csproj" />
     <ProjectReference Include="../../src/Acme.Accounts.Host.Worker/Acme.Accounts.Host.Worker.csproj" />
