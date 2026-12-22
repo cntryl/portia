@@ -46,14 +46,19 @@ Reactors run at least once, so the aggregate that owns the send decides whether 
 identity (`SendId`) names one logical message. Use the identity the aggregate records.
 
 1. The aggregate records the send as pending under its `SendId`.
-2. A reactor reads the aggregate. It calls the sender only while the send is pending and has no outcome.
+2. A reactor asks the aggregate to start an attempt, and that fact commits before the reactor calls the sender.
+   The reactor sends only when this execution started the attempt.
 3. The reactor records the outcome with a command: accepted, rejected with its reason, or unknown.
 4. A delivery event later settles the send: any event proves the provider took the message.
 
-A crash between steps 2 and 3 leaves the send pending with no outcome, and the provider may have taken it. On
-replay, treat that state as unknown instead of sending again, unless a duplicate message is acceptable for that
-send. An unknown send needs an explicit resolution: a delivery event, or a business decision to resend or give up.
-A throttled send stays pending and can be sent again.
+A pending send with no outcome does not show whether the sender was called. The committed attempt does: a crash
+between steps 2 and 3 leaves it open, and the provider may have taken the message. A reactor that finds an open
+attempt records the send as unknown instead of sending again, unless a duplicate message is acceptable for that
+send. This also covers a crash before the call, so such a send can end up unknown without having been sent.
+An unknown send needs an explicit resolution: a delivery event, or a business decision to resend or give up.
+A throttled send stays pending: record that the attempt did not reach the provider so it can be sent again, and
+limit the number of attempts to keep the stream bounded. The
+[send recovery recipe](agent-recipes.md#send-a-message-once-and-recover) is a runnable example.
 
 `SendId` is 1–128 ASCII letters, digits, `.`, `_` or `-`. It travels to providers as a tag or URL path segment, so
 it must not contain personal data.

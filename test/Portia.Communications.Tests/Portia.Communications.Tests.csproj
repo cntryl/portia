@@ -23,5 +23,6 @@
     <ProjectReference Include="../../src/Portia.Communications.Azure/Portia.Communications.Azure.csproj"/>
     <ProjectReference Include="../../src/Portia.Communications.Twilio/Portia.Communications.Twilio.csproj"/>
     <ProjectReference Include="../../src/Portia.Testing/Portia.Testing.csproj"/>
+    <ProjectReference Include="../../src/Portia.Generators/Portia.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
   </ItemGroup>
 </Project>
