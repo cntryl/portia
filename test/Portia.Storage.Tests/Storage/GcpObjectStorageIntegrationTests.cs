@@ -2,6 +2,7 @@ using Cntryl.Portia.Storage.Gcp;
 using Google.Apis.Auth.OAuth2;
 using Google.Apis.Services;
 using Google.Apis.Storage.v1;
+using Google.Apis.Storage.v1.Data;
 using Google.Cloud.Storage.V1;
 
 namespace Cntryl.Portia.Tests.Storage;
@@ -33,26 +34,20 @@ public sealed class GcpObjectStorageIntegrationTests
             [secondTenant.Value] = new(secondBucket, "projects/p/locations/l/keyRings/r/cryptoKeys/conformance-b")
         };
         var uri = new Uri(endpoint);
-        // Sqrzl does not decode the Google client's default gzip-encoded JSON request bodies.
         using var client = new StorageClientImpl(new StorageService(new BaseClientService.Initializer
         {
             ApplicationName = "portia-tests",
             BaseUri = new Uri(uri, "/storage/v1/").ToString(),
-            GZipEnabled = false,
             HttpClientInitializer = GoogleCredential.FromAccessToken(Secret)
         }));
         var signer = UrlSigner.FromBlobSigner(UrlSigner.HmacBlobSigner.Create(AccessId, Secret));
-        // Sqrzl does not model bucket default encryption or report an object's Cloud KMS key.
         var storage = new GcpObjectStorage(client, signer, new LocationResolver(locations),
-            new EphemeralDataProtectionProvider().CreateProtector("Cntryl.Portia.Storage.Gcp.UploadSession.v1"))
-        {
-            VerifyEncryptionEvidence = false
-        };
+            new EphemeralDataProtectionProvider().CreateProtector("Cntryl.Portia.Storage.Gcp.UploadSession.v1"));
         using var transfer = new HttpClient();
 
         // Act
-        await client.CreateBucketAsync("portia-test", firstBucket, cancellationToken: TestContext.Current.CancellationToken);
-        await client.CreateBucketAsync("portia-test", secondBucket, cancellationToken: TestContext.Current.CancellationToken);
+        await client.CreateBucketAsync("portia-test", TenantBucket(locations[firstTenant.Value]), cancellationToken: TestContext.Current.CancellationToken);
+        await client.CreateBucketAsync("portia-test", TenantBucket(locations[secondTenant.Value]), cancellationToken: TestContext.Current.CancellationToken);
 
         // Assert
         try
@@ -89,6 +84,12 @@ public sealed class GcpObjectStorageIntegrationTests
             await client.DeleteBucketAsync(secondBucket, cancellationToken: TestContext.Current.CancellationToken);
         }
     }
+
+    static Bucket TenantBucket(ObjectStorageLocation location) => new()
+    {
+        Name = location.BucketReference,
+        Encryption = new Bucket.EncryptionData { DefaultKmsKeyName = location.EncryptionKeyReference }
+    };
 
     sealed class LocationResolver(Dictionary<string, ObjectStorageLocation> locations) : IObjectStorageTenantResolver
     {

@@ -24,12 +24,6 @@ public sealed class GcpObjectStorage(
     const int MaximumConditionalCopyAttempts = 3;
     static readonly TimeSpan UploadLifetime = TimeSpan.FromHours(24);
 
-    /// <summary>
-    /// Whether a bucket default key, staged parts, and the promoted object must report the tenant key. Always on in
-    /// production; only tests against emulators that cannot report encryption turn it off.
-    /// </summary>
-    internal bool VerifyEncryptionEvidence { get; init; } = true;
-
     readonly StorageClient _client = client ?? throw new ArgumentNullException(nameof(client));
     readonly UrlSigner _signer = signer ?? throw new ArgumentNullException(nameof(signer));
 
@@ -68,7 +62,7 @@ public sealed class GcpObjectStorage(
         var bucket = await _client.GetBucketAsync(location.BucketReference, cancellationToken: ct)
             .ConfigureAwait(false);
 
-        if (VerifyEncryptionEvidence && !IsKey(bucket.Encryption?.DefaultKmsKeyName, location.EncryptionKeyReference))
+        if (!IsKey(bucket.Encryption?.DefaultKmsKeyName, location.EncryptionKeyReference))
         {
             throw new InvalidOperationException(
                 "The tenant bucket's default Cloud KMS key must be the tenant encryption key.");
@@ -172,11 +166,7 @@ public sealed class GcpObjectStorage(
                     "An uploaded part is missing or its receipt no longer matches the staged part.");
             }
 
-
-            if (VerifyEncryptionEvidence)
-            {
-                RequireTenantKey(staged, payload);
-            }
+            RequireTenantKey(staged, payload);
 
             var size = checked((long)(staged.Size ?? 0));
 
@@ -425,12 +415,7 @@ public sealed class GcpObjectStorage(
                     new UploadObjectOptions { IfGenerationMatch = 0, KmsKeyName = payload.KmsKey },
                     ct).ConfigureAwait(false);
 
-                if (VerifyEncryptionEvidence)
-                {
-                    RequireTenantKey(promoted, payload);
-                }
-
-
+                RequireTenantKey(promoted, payload);
                 return;
             }
             catch (GoogleApiException exception) when (exception.HttpStatusCode is HttpStatusCode.PreconditionFailed
@@ -470,10 +455,7 @@ public sealed class GcpObjectStorage(
 
         // A conflict or lost-response retry must meet the same encryption requirement as a new write.
 
-
-        if (VerifyEncryptionEvidence)
-            RequireTenantKey(promoted, payload);
-
+        RequireTenantKey(promoted, payload);
         return true;
     }
 
