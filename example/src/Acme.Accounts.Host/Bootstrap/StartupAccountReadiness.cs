@@ -1,5 +1,5 @@
+using Acme.Accounts.Common.Features.Accounts.Events;
 using Acme.Accounts.Core.Features.Accounts.Aggregates;
-using Acme.Accounts.Host.Persistence;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace Acme.Accounts.Host.Bootstrap;

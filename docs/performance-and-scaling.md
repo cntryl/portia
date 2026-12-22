@@ -212,9 +212,20 @@ so these measurements describe acknowledged broker state during the run.
 | Eight | 1.79 s | 18.62 s | 842 | 88.7 MiB |
 | 24 | 1.89 s | 19.12 s | 2,068 | 90.2 MiB |
 
-The startup fixture sends one event type per area. A separate live Fitz test replays a mix of five
-matching and 95 unrelated events and verifies that generated filters transfer under 10% of the
-event-body bytes of full replay. The measurement excludes protocol framing.
+Run the companion mixed-stream case to compare full replay and server-side filtering on the
+same broker and worker profile. Each area receives matching and unrelated events. Both runs
+verify every checkpoint at the physical tail, all 23,650 expected writes and effects, and the
+absence of writes for unrelated events. The output reports emission time, launch to durable
+catch-up, received event-body bytes including source proof reads, and peak worker memory.
+Event-body bytes exclude protocol framing.
+
+```sh
+dotnet test --project test/Portia.Fitz.Tests -c Release \
+  --filter-method '*ShouldReduceTransferredPayloadGivenMixedConstrainedInstallation' --output Detailed
+```
+
+A smaller live Fitz test replays five matching and 95 unrelated events and verifies that
+filters transfer under 10% of the event-body bytes of full replay.
 
 ### Qualify worker memory
 

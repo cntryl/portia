@@ -2,8 +2,9 @@
 
 Give the agent a business promise and a case that could break it. For example, ask it to reject a
 zero deposit while preserving the existing balance and recording no posting. Ask it
-to show where the rule is enforced and which test proves it. Use the [developer journey](getting-started.md)
-to see the existing Accounts feature run.
+to show where the rule is enforced and which test proves it. Run the single-provider
+[Accounts quickstart](../example/quickstart/README.md) and follow the
+[developer journey](getting-started.md) through the command, ledger, projector, and reactor.
 
 ## Install Portia skills
 
@@ -222,7 +223,7 @@ read directly. A capacity refusal produces HTTP 503 with the `Portia-Transient` 
 Observe `portia.read_cache.operation` on the `Cntryl.Portia` meter with `portia.cache.name`
 and `portia.operation` dimensions for hits, misses, shared loads, bypasses, evictions, and `capacity-rejected`.
 [Accounts composition](../example/src/Acme.Accounts.Host/Persistence/AccountsStorage.cs) ·
-[Account projection reader](../example/src/Acme.Accounts.Host/Persistence/AccountProjectionReader.cs)
+[Account projection reader](../example/src/Acme.Accounts.Support.Host/Persistence/AccountProjectionReader.cs)
 
 ### Review a history fold
 
@@ -270,6 +271,53 @@ all have legitimate reasons to inspect event types.
    the parent write is unavailable. Verify that the order stays pending and processor progress
    remains at its last committed checkpoint. [Validation authority] ·
    [Executable reservation race]
+
+### Trace an Accounts posting
+
+The [HTTP routes] use generated bindings to dispatch `DepositFunds` and `WithdrawFunds` through
+Accounts authorization to their handlers. Both delegate settlement to `TransactionPosting`.
+The withdrawal handler supplies a caught-up balance check for new debits. The posting service
+validates the issued actor and the positive, bounded amount before applying the sign.
+[Deposit handler] · [Withdrawal handler] · [Posting service]
+
+The tenant and request ID identify the transaction. One intent fixes the account, signed amount,
+actor, and starting period. One terminal fact records acceptance or refusal. The service confirms
+the original terms before running new admission checks. An exact accepted retry returns success,
+an exact refused retry returns its conflict, and an exact pending retry resumes settlement.
+Changed terms under the same ID return a conflict. The aggregate executor hydrates the transaction
+again at the write boundary, so an exact commit made during admission takes precedence.
+[Exact deposit retry] · [Commit during denied admission]
+
+The balance period for the tenant, account, and statement period serializes credits and debits.
+It keeps one opening and at most 32 distinct decisions, including refusals. The closing balance
+of a sealed period opens its successor. [Balance period] · [Bounded histories] · [Period rollover]
+
+| Outcome | Durable facts and caller result |
+| --- | --- |
+| Fresh admission refusal | With the intent still absent, a paused operation returns a retryable conflict, a missing opening returns `NotFound`, and a projected shortfall returns a conflict. An unconfirmed projection returns retryable `Unavailable`. The transaction stream stays empty. |
+| Authoritative decision | After the period commits `BalanceSettled`, the transaction commits `TransactionPosted` or `TransactionRefused` for the same terms. The caller sees success or the recorded conflict. A refusal can follow a successful advisory check. |
+| Pending settlement | A committed intent stays pending while its ledger outcome cannot be confirmed. Retry with the same ID and terms after a lost response or an unknown commit. The reactor verifies the intent and resumes from the recorded period. Once acceptance or refusal is durable, the reactor can advance. |
+
+Four append contention failures return retryable `Unavailable` with the same ID available for
+another attempt. [Posting service] · [Empty stream after advisory shortfall] · [Unconfirmed balance] ·
+[Authoritative ledger race] · [Lost response and reconciliation] · [Unknown HTTP commit]
+
+Typed application-local forwarding methods could shorten the calls. In this sketch,
+`CheckProjectedFundsAsync` is the withdrawal handler's existing balance check given a name.
+
+```csharp
+// Current calls in the deposit and withdrawal handlers
+postings.PostAsync(context.Request, context, debit: false, ct);
+postings.PostAsync(context.Request, context, debit: true, ct, CheckProjectedFundsAsync);
+
+// Candidate calls with typed forwarding methods in TransactionPosting
+postings.DepositAsync(context, ct);
+postings.WithdrawAsync(context, CheckProjectedFundsAsync, ct);
+```
+
+Keep the current split. The two forwarding methods would shorten the call sites while retaining
+the same admission check, atomic owners, and replay. The existing feature-local service already
+shares that work across both commands and uses the Portia executor for each atomic write.
 
 ### Record a receipt from committed evidence
 
@@ -323,7 +371,7 @@ and the conditions that produced it.
 [Account read model]: ../example/src/Acme.Accounts.Common/Features/Accounts/Models/AccountReadModel.cs
 [Account projector]: ../example/src/Acme.Accounts.Core/Features/Accounts/Projectors/AccountProjector.cs
 [GetAccount handler]: ../example/src/Acme.Accounts.Core/Features/Accounts/Handlers/GetAccountHandler.cs
-[Balance verification]: ../example/src/Acme.Accounts.Host/Persistence/AccountProjectionReader.cs
+[Balance verification]: ../example/src/Acme.Accounts.Support.Host/Persistence/AccountProjectionReader.cs
 [Deposit during worker restart]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L644
 [Confirmed missing account]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L618
 [Account before the worker starts]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L52
@@ -338,3 +386,16 @@ and the conditions that produced it.
 [Projection preflight]: ../example/src/Acme.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs
 [Ledger race]: ../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs
 [Accounts storage]: ../example/src/Acme.Accounts.Host/Persistence/AccountsStorage.cs
+[HTTP routes]: ../example/src/Acme.Accounts.Host.Api/Program.cs#L32
+[Deposit handler]: ../example/src/Acme.Accounts.Core/Features/Transactions/Handlers/DepositFundsHandler.cs#L7
+[Posting service]: ../example/src/Acme.Accounts.Core/Features/Transactions/Execution/TransactionPosting.cs#L20
+[Balance period]: ../example/src/Acme.Accounts.Core/Features/Transactions/Aggregates/BalancePeriod.cs#L29
+[Exact deposit retry]: ../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs#L23
+[Commit during denied admission]: ../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs#L53
+[Authoritative ledger race]: ../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs#L85
+[Empty stream after advisory shortfall]: ../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs#L173
+[Unconfirmed balance]: ../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs#L146
+[Bounded histories]: ../example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs#L52
+[Period rollover]: ../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs#L504
+[Lost response and reconciliation]: ../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs#L247
+[Unknown HTTP commit]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L953

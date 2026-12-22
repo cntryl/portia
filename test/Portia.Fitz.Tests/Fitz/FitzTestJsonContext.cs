@@ -10,6 +10,8 @@ namespace Cntryl.Portia;
 [JsonSerializable(typeof(FitzOutboundCallableRequest))]
 [JsonSerializable(typeof(FitzOutboundOnlyRequest))]
 [JsonSerializable(typeof(FitzSchemaRolloutTests.RollingValueChanged))]
+[JsonSerializable(typeof(FitzSchemaRolloutTests.InstallmentCreditRecordedV1))]
+[JsonSerializable(typeof(FitzSchemaRolloutTests.InstallmentCreditRecordedV2))]
 sealed partial class FitzTestJsonContext : JsonSerializerContext;
 
 /// <summary>Adds this assembly's generated metadata to the shared <see cref="TestJson" /> helpers.</summary>

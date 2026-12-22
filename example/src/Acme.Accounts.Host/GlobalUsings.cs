@@ -1,11 +1,10 @@
 global using System;
 global using System.Threading;
 global using System.Threading.Tasks;
-global using Acme.Accounts.Common.Features.Accounts.Events;
-global using Acme.Accounts.Common.Features.Accounts.Models;
 global using Acme.Accounts.Core.Features.Accounts;
 global using Acme.Accounts.Core.Features.Accounts.Models;
 global using Acme.Accounts.Core.Features.Accounts.Repositories;
+global using Acme.Accounts.Support.Host.Persistence;
 global using Cntryl.Fitz;
 global using Cntryl.Portia;
 global using Microsoft.Extensions.Configuration;

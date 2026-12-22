@@ -54,6 +54,13 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
             var keys = installation.FactsForArea(index).Select(probe => probe.ToByteArray()).ToArray();
             await CheckEffectsAsync(targets.SelectMany(target => keys.Select(key => new KvGetBatchRequest(target.Effects, key))), ct);
             count += targets.Count * keys.Length;
+
+            if (installation.ReadMode != InstallationReadMode.Standard)
+            {
+                var unrelated = installation.FactsForArea(index, handled: false).Select(probe => probe.ToByteArray()).ToArray();
+                await CheckEffectsAsync(targets.SelectMany(target => unrelated.Select(key => new KvGetBatchRequest(target.Effects, key))),
+                    ct, shouldExist: false);
+            }
         }
 
         return (caughtUp, count);
@@ -116,16 +123,19 @@ sealed class PatternScaleDurability(FitzClient client, ScaleShape shape, bool op
 
     }
 
-    async Task CheckEffectsAsync(IEnumerable<KvGetBatchRequest> expected, CancellationToken ct)
+    async Task CheckEffectsAsync(IEnumerable<KvGetBatchRequest> expected, CancellationToken ct, bool shouldExist = true)
     {
         foreach (var batch in expected.Chunk(64))
         {
             var stored = await client.Kv.GetBatchAsync(batch, ct);
 
-            if (stored.Count != batch.Length ||
-                !stored.All(result => result is KvFound found && found.Value.Span.SequenceEqual("applied"u8)))
+            if (stored.Count != batch.Length || !stored.All(result => shouldExist
+                    ? result is KvFound found && found.Value.Span.SequenceEqual("applied"u8)
+                    : result is KvNotFound))
             {
-                throw new InvalidOperationException("A committed scale checkpoint is missing its expected effect.");
+                throw new InvalidOperationException(shouldExist
+                    ? "A committed scale checkpoint is missing its expected effect."
+                    : "An unrelated installation event committed a write or effect.");
             }
         }
     }

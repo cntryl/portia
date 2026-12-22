@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Acme.Accounts.Core/Acme.Accounts.Core.csproj" />
+    <PackageReference Include="Cntryl.Portia.Fitz" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
+    <ProjectReference Include="../../../src/Portia.Fitz/Portia.Fitz.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+    <InternalsVisibleTo Include="Acme.Accounts.Host" />
+    <InternalsVisibleTo Include="Acme.Accounts.Quickstart" />
+  </ItemGroup>
+</Project>

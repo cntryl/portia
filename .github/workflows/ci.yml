@@ -2,6 +2,8 @@ name: CI
 
 on:
   push:
+    # Pull requests already run every job on their merge ref.
+    branches: [main]
     # The package README and analyzer release records are build inputs.
     paths-ignore: &documentation_paths
       - 'docs/**'
@@ -353,12 +355,24 @@ jobs:
           fi
           cat "$missing_layer_log"
           grep -q 'error PORTIA215:.*Shop.Core' "$missing_layer_log"
-          for role in Api Mcp Worker; do
+          for role in Common Core Host Api Mcp Worker; do
             jq -e --arg version "$portia_version" '
               [.libraries | to_entries[] | select(.key | startswith("Cntryl.Portia."))] as $portia |
               ($portia | length) > 0 and all($portia[]; .value.type == "package" and (.key | endswith("/" + $version)))
             ' "smoke/Portia.Structure.PackageConsumer/$role/obj/project.assets.json"
           done
+          jq -e --arg version "$portia_version" '
+            .libraries as $libraries |
+            all([
+              "Cntryl.Portia.Communications.Abstractions", "Cntryl.Portia.Communications.Aws",
+              "Cntryl.Portia.Communications.Azure", "Cntryl.Portia.Communications.Twilio",
+              "Cntryl.Portia.Storage.Abstractions", "Cntryl.Portia.Storage.Aws",
+              "Cntryl.Portia.Storage.Azure", "Cntryl.Portia.Storage.Gcp",
+              "Cntryl.Portia.Secrets.Abstractions", "Cntryl.Portia.Secrets.Aws",
+              "Cntryl.Portia.DataProtection.Abstractions", "Cntryl.Portia.DataProtection",
+              "Cntryl.Portia.DataProtection.Aws", "Cntryl.Portia.Jwt"
+            ][]; $libraries[. + "/" + $version].type == "package")
+          ' smoke/Portia.Structure.PackageConsumer/Api/obj/project.assets.json
           for role in Common Core Host Worker; do
             assets="smoke/Portia.Structure.PackageConsumer/$role/obj/project.assets.json"
             jq -e '(
@@ -366,9 +380,16 @@ jobs:
             ) | all(test("(^|[.])AspNetCore([./]|$)"; "i") | not)' "$assets"
           done
           for role in Common Core; do
-            jq -e '.libraries | keys | all(test("^AWSSDK[.]"; "i") | not)' \
+            jq -e '
+              all(.libraries | keys[] | split("/")[0];
+                (test("^(AWSSDK|Azure|Google[.](Cloud|Apis)|Microsoft[.]IdentityModel|System[.]IdentityModel|System[.]ClientModel|Twilio)([.]|$)"; "i") | not)
+                and (endswith(".Abstractions") or
+                  (test("^Cntryl[.]Portia[.](Communications|Storage|Secrets|DataProtection|Jwt)([.]|$)"; "i") | not)))
+            ' \
               "smoke/Portia.Structure.PackageConsumer/$role/obj/project.assets.json"
           done
+          dotnet run --project smoke/Portia.Structure.PackageConsumer/Api/Shop.Api.csproj \
+            --configuration Release --no-build
           dotnet run --project smoke/Portia.Structure.PackageConsumer/Worker/Shop.Worker.csproj \
             --configuration Release --no-build
 
@@ -405,13 +426,41 @@ jobs:
         run: |
           portia_version="$(dotnet msbuild src/Portia.Testing.Xunit/Portia.Testing.Xunit.csproj -getProperty:PackageVersion -nologo)"
           dotnet build example/Account.slnx --configuration Release -p:PortiaSmokePackageVersion="$portia_version"
-          for project in example/src/*/*.csproj example/test/*/*.csproj; do
+          for project in example/quickstart/*/*.csproj example/src/*/*.csproj example/test/*/*.csproj; do
             jq -e --arg version "$portia_version" '
               [.libraries | to_entries[] | select(.key | startswith("Cntryl.Portia."))] as $portia |
               ($portia | length) > 0 and all($portia[]; .value.type == "package" and (.key | endswith("/" + $version)))
             ' "$(dirname "$project")/obj/project.assets.json"
           done
           dotnet test --solution example/Account.slnx --configuration Release --no-build
+
+      - name: Compare the same v0.24.10 Accounts application across package versions
+        shell: bash
+        run: |
+          portia_version="$(dotnet msbuild src/Portia.Testing.Xunit/Portia.Testing.Xunit.csproj -getProperty:PackageVersion -nologo)"
+          upgrade="$RUNNER_TEMP/portia-package-upgrade"
+          git fetch --no-tags --depth=1 origin tag v0.24.10
+          git worktree add --detach "$upgrade/baseline" refs/tags/v0.24.10
+          git worktree add --detach "$upgrade/candidate" refs/tags/v0.24.10
+          mkdir -p "$upgrade/candidate/artifacts"
+          ln -s "$PWD/artifacts/packages" "$upgrade/candidate/artifacts/packages"
+
+          for role in Api Worker; do
+            project="example/src/Acme.Accounts.Host.$role/Acme.Accounts.Host.$role.csproj"
+            dotnet restore "$upgrade/baseline/$project" --configfile "$PWD/NuGet.Config" \
+              --packages "$upgrade/baseline-packages" -p:PortiaSmokePackageVersion=0.24.10
+            dotnet build "$upgrade/baseline/$project" --configuration Release --no-restore \
+              -p:PortiaSmokePackageVersion=0.24.10
+            dotnet restore "$upgrade/candidate/$project" --configfile "$upgrade/candidate/example/NuGet.Config" \
+              --packages "$upgrade/candidate-packages" -p:PortiaSmokePackageVersion="$portia_version"
+            dotnet build "$upgrade/candidate/$project" --configuration Release --no-restore \
+              -p:PortiaSmokePackageVersion="$portia_version"
+          done
+
+          PORTIA_UPGRADE_BASELINE="$upgrade/baseline" PORTIA_UPGRADE_CANDIDATE="$upgrade/candidate" \
+            PORTIA_UPGRADE_CANDIDATE_VERSION="$portia_version" \
+            dotnet test --project example/test/Acme.Accounts.Functional.Tests --configuration Release --no-build \
+              --filter-method '*ShouldResumePostingGivenPackageOnlyUpgrade' --output Detailed
 
       - name: Publish and test packed NativeAOT HTTP consumer
         shell: bash

@@ -54,6 +54,8 @@ var startupGate = new SmokeStartupGate();
 _ = builder.Services.AddSingleton(startupGate);
 _ = builder.Services.AddSingleton<SmokeGuardProbe>();
 _ = builder.Services.AddSingleton<SmokeContinuationProbe>();
+var sse = new SmokeSseProbe();
+_ = builder.Services.AddSingleton(sse);
 _ = builder.Services.AddScoped<SmokeReferenceData>();
 var portia = builder.Services.AddPortia().RequireDependency<SmokeDependency>("native-startup");
 _ = portia.AddLocalReadCache<string, string>("native.reference-data",
@@ -75,6 +77,7 @@ _ = portia.ConfigureJson(options =>
     .AddExample("external", new App_A.FirstPayload("example"), use: PortiaContractUse.Output)
     .AddHttp(options =>
     {
+        options.ServerSentEventKeepAlive = TimeSpan.FromMilliseconds(50);
         _ = options.OpenApi.AddDocument("partner");
         options.OpenApiSchemaType = type => type == typeof(SmokeNames)
             ? typeof(string[])
@@ -90,6 +93,7 @@ _ = portia.ConfigureJson(options =>
     .AddRequestHandler<SmokeArchiveHandler>()
     .AddRequestHandler<SmokeCreateHandler>()
     .AddRequestHandler<SmokeReplaceHandler>()
+    .AddRequestHandler<SmokeSseHandler>()
     .AddRequestPipelineBehavior<SmokeRequestBehavior>();
 AddHandler<SmokeExternalHandler>(portia);
 Func<PortiaBuilder> addGuard = portia.AddRequestGuard<SmokeRequestGuard>;
@@ -137,6 +141,7 @@ _ = app.UseCors("smoke");
 _ = app.MapPortiaProbes();
 _ = app.MapPortiaOpenApi();
 _ = app.MapPortiaGet<SmokeExternalRequest, App_A.FirstPayload>("/external-contract");
+_ = app.MapPortiaGetSse<SmokeSseRequest, string>("/smoke-events");
 _ = app.MapPortiaGet<SmokeRequest, SmokePayload>("/smoke", endpoint => endpoint
     .Describe(x => x.Name, "Requested name.").DescribeResponse("Native response."));
 _ = app.MapPortiaPost<SmokeBinding, string>("/smoke-binding", endpoint => endpoint.Describe(x => x.A, "First value.")
@@ -496,6 +501,8 @@ using (var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) })
                 $"Cross-origin upload from {origin} returned {(int)rejection.StatusCode}, expected {(int)expected}.");
         }
     }
+
+    await SmokeServerSentEvents.VerifyDisconnectAsync(client, sse);
 }
 
 // This path also runs from freshly packed packages on Linux NativeAOT in CI.

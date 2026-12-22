@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <PortiaProjectRole>Host</PortiaProjectRole>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Acme.Accounts.Adapters.Fitz/Acme.Accounts.Adapters.Fitz.csproj" />
+    <ProjectReference Include="../../src/Acme.Accounts.Support.Host/Acme.Accounts.Support.Host.csproj" />
+    <PackageReference Include="Cntryl.Portia.AspNetCore" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
+    <ProjectReference Include="../../../src/Portia.AspNetCore/Portia.AspNetCore.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+    <ProjectReference Include="../../../src/Portia.AspNetCore.Generators/Portia.AspNetCore.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+  </ItemGroup>
+</Project>

@@ -338,12 +338,71 @@ public async ValueTask<Result<ProjectionObservation<AccountReadModel?>>> ReadWit
 
 The observer measures the captured checkpoint even if the projector commits a newer batch during
 the source sample. Pending records count across the selected pattern, including audits and work
-for other rows. The [Accounts repository](../example/src/Acme.Accounts.Host/Persistence/AccountProjectionReader.cs)
+for other rows. The [Accounts repository](../example/src/Acme.Accounts.Support.Host/Persistence/AccountProjectionReader.cs)
 exposes this alongside its per-account balance verification. The withdrawal handler calls
 `ReadCaughtUpAsync` for a new request. The race test lets two withdrawals pass against the same
-observed balance and verifies that both commits contribute to the resulting negative balance.
-[Withdrawal handler](../example/src/Acme.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs) ·
-[Withdrawal race](../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs) · [Validation authority](validation-authority.md)
+observed balance. The balance period commits one acceptance and one refusal, and each transaction
+records its corresponding outcome. [Withdrawal handler](../example/src/Acme.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs) ·
+[Withdrawal race](../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs#L85) · [Validation authority](validation-authority.md)
+
+### Choose freshness at the read
+
+Accounts uses two explicit repository calls. After request authorization, `GetAccount` calls
+`GetAsync` to verify the selected account's opening and latest applied fact. `WithdrawFunds`
+passes `ReadCaughtUpAsync` as part of the new-posting admission check. The posting service first
+checks the original transaction ID and terms. Tenant and account access and any required
+permissions remain part of [request authorization](request-pipeline.md#the-order-things-run-in).
+[GetAccount handler](../example/src/Acme.Accounts.Core/Features/Accounts/Handlers/GetAccountHandler.cs#L5) ·
+[Posting order](../example/src/Acme.Accounts.Core/Features/Transactions/Execution/TransactionPosting.cs#L104)
+
+A typed request binding could declare these choices. In this sketch,
+`BalanceRead<TRequest>` binds a mode and a tenant-and-account selector to the application's
+balance reader. Its `ReadAsync` executes the selected repository method and returns the model
+or error. A request using the binding supplies one explicitly. Other requests select their reads
+through their existing repository calls.
+
+```csharp
+BalanceRead<GetAccount> queryBalance = new(accounts, BalanceFreshness.LatestVerified,
+    static request => (request.Tenant, request.AccountId));
+BalanceRead<WithdrawFunds> newDebitBalance = new(accounts, BalanceFreshness.CaughtUp,
+    static request => (request.Tenant, request.AccountId));
+
+// GetAccount handler, after authorization
+return queryBalance.ReadAsync(context.Request, ct);
+
+// Inside the withdrawal's new-posting admission callback
+var balance = await newDebitBalance.ReadAsync(request, token);
+return balance.IsSuccess ? CheckFunds(balance.Value, request.AmountCents) : balance.Error;
+```
+
+Keep the explicit repository calls for Accounts. A typed binding would supply executable
+selection and policy, while adding a registration around each existing read. An attribute could
+make a requirement visible on the request contract. Its implementation would still need a
+configured projection identity and generation, a selector for the authorized tenant and row,
+and a place in the request flow that preserves exact retries. A guard runs before the handler
+and would reject a retry while the projection is behind.
+
+The caught-up read uses the same configured projection identity as the worker. The observer binds
+the tenant before the repository captures the model, identity, checkpoint, and source position
+together. An unrelated pending event in that tenant's selected pattern can make the snapshot
+`Behind`. Missing or unverifiable evidence gives `Unknown`. Both return retryable `Unavailable`
+(HTTP `503`) for a fresh debit whose intent is still absent. A caught-up balance showing a
+shortfall returns a conflict at admission. `GetAccount` can serve its last verified row during
+lag or unknown freshness when its account-specific evidence still checks out. An unverifiable
+account snapshot returns retryable `Unavailable`. [Captured snapshot](../test/Portia.Tests/Projections/ProjectionFreshnessObserverTests.cs#L56) ·
+[Required freshness and absent rows](../test/Portia.Tests/Projections/ProjectionFreshnessObserverTests.cs#L80) ·
+[Tenant and generation matching](../test/Portia.Tests/Projections/ProjectionFreshnessObserverTests.cs#L136) ·
+[Unrelated activity and a verified balance](../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L895) ·
+[Unconfirmed projection leaves no intent](../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs#L146)
+
+After a lost reply, an exact retry confirms its durable outcome or resumes a pending intent
+with the original terms and starting period. A retry that finds an empty transaction stream
+runs fresh admission. A competing exact commit can still win during a denied admission check.
+Caught-up evidence describes the selected pattern at the source sample time. A sufficient
+observed balance allows a fresh posting to seek the period ledger's
+committed decision. A later refusal becomes the transaction's terminal refusal. [Retry while behind](../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L598) ·
+[Lost reply and one advisory read](../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs#L196) ·
+[Commit during denied admission](../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs#L53)
 
 ## Business outcome validation
 
