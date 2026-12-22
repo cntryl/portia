@@ -23,6 +23,8 @@ static class PatternScaleFleet
         int VerifiedWritesAndEffects,
         long Handled,
         long EffectBatches,
+        long EventBodyBytes,
+        long FilteredReads,
         long PeakMemoryBytes,
         bool LimitsVerified,
         long? LeaseLosses,
@@ -37,10 +39,11 @@ static class PatternScaleFleet
         int eventCount,
         int apiRoutes,
         int? maximumConcurrentPasses,
-        CancellationToken ct
+        CancellationToken ct,
+        InstallationReadMode readMode = InstallationReadMode.Standard
     )
     {
-        var installation = new ScaleInstallation(shape, eventCount, apiRoutes, maximumConcurrentPasses);
+        var installation = new ScaleInstallation(shape, eventCount, apiRoutes, maximumConcurrentPasses, readMode);
         var options = PatternScaleOptions.Parse(["--workers", "1", "--containers"]);
         await using var client = new FitzClient(new ClientConfig(endpoint) { Timeout = TimeSpan.FromSeconds(30) });
         await client.ConnectWhenReadyAsync(new ConnectWhenReadyOptions(TimeSpan.FromSeconds(90)), ct);
@@ -82,7 +85,8 @@ static class PatternScaleFleet
         if (worker.ExitCode != 0 || worker.ContainerOomKilled || worker.ContainerRestartCount != 0)
             throw new InvalidOperationException($"Installation worker did not exit cleanly: {worker.Describe()}, {worker.LastError}");
 
-        return new InstallationResult(worker.ApiRoutes, worker.Ready, verified.Effects, worker.Handled, worker.EffectBatches, worker.PeakCgroupMemory,
+        return new InstallationResult(worker.ApiRoutes, worker.Ready, verified.Effects, worker.Handled, worker.EffectBatches,
+            worker.EventBodyBytes, worker.FilteredReads, worker.PeakCgroupMemory,
             worker.HasExpectedLimits, worker.LeaseLossReports, worker.ProcessorErrors, worker.InstallationEmit!.Value,
             Stopwatch.GetElapsedTime(started, verified.CaughtUp));
     }
@@ -501,7 +505,9 @@ static class PatternScaleFleet
         var worker = Int("worker");
         var installation = values.ContainsKey("installation-events")
             ? new ScaleInstallation(shape, Int("installation-events"), Int("api-routes"),
-                values.ContainsKey("installation-passes") ? Int("installation-passes") : null)
+                values.ContainsKey("installation-passes") ? Int("installation-passes") : null,
+                values.TryGetValue("installation-read-mode", out var readMode)
+                    ? Enum.Parse<InstallationReadMode>(readMode) : InstallationReadMode.Standard)
             : null;
         var output = new Lock();
         using var stop = new CancellationTokenSource();
@@ -550,6 +556,8 @@ static class PatternScaleFleet
                     installationEmitTicks = installation?.Emit?.Ticks ?? 0,
                     handled = counters.Handled,
                     effectBatches = counters.EffectBatches,
+                    eventBodyBytes = host.InstallationReads?.EventBodyBytes ?? 0,
+                    filteredReads = host.InstallationReads?.FilteredReads ?? 0,
                     cpuSeconds = process.TotalProcessorTime.TotalSeconds,
                     workingSetMegabytes = process.WorkingSet64 / 1_048_576,
                     cgroupMemoryBytes = CgroupValue("memory.current"),
@@ -677,6 +685,8 @@ static class PatternScaleFleet
         long _installationEmitTicks;
         long _handled;
         long _effectBatches;
+        long _eventBodyBytes;
+        long _filteredReads;
         IReadOnlyDictionary<string, long> _processorErrors = new Dictionary<string, long>();
 
         Worker(Process process, int index, ConcurrentDictionary<Guid, ProbeState> probes)
@@ -698,6 +708,8 @@ static class PatternScaleFleet
         internal int ApiRoutes => Volatile.Read(ref _apiRoutes);
         internal long Handled => Interlocked.Read(ref _handled);
         internal long EffectBatches => Interlocked.Read(ref _effectBatches);
+        internal long EventBodyBytes => Interlocked.Read(ref _eventBodyBytes);
+        internal long FilteredReads => Interlocked.Read(ref _filteredReads);
         internal IReadOnlyDictionary<string, long> ProcessorErrors => Volatile.Read(ref _processorErrors);
 
         internal TimeSpan? InstallationEmit
@@ -789,6 +801,8 @@ static class PatternScaleFleet
                 info.ArgumentList.Add(installation.EventCount.ToString(CultureInfo.InvariantCulture));
                 info.ArgumentList.Add("--api-routes");
                 info.ArgumentList.Add(installation.ApiRoutes.ToString(CultureInfo.InvariantCulture));
+                info.ArgumentList.Add("--installation-read-mode");
+                info.ArgumentList.Add(installation.ReadMode.ToString());
 
                 if (installation.MaximumConcurrentPasses is { } passes)
                 {
@@ -919,6 +933,8 @@ static class PatternScaleFleet
                             Volatile.Write(ref _apiRoutes, root.GetProperty("routeCount").GetInt32());
                             Interlocked.Exchange(ref _handled, root.GetProperty("handled").GetInt64());
                             Interlocked.Exchange(ref _effectBatches, root.GetProperty("effectBatches").GetInt64());
+                            Interlocked.Exchange(ref _eventBodyBytes, root.GetProperty("eventBodyBytes").GetInt64());
+                            Interlocked.Exchange(ref _filteredReads, root.GetProperty("filteredReads").GetInt64());
                             Volatile.Write(ref _processorErrors, root.GetProperty("exceptions").EnumerateObject()
                                 .ToDictionary(item => item.Name, item => item.Value.GetInt64()));
                             Interlocked.Exchange(ref _installationEmitTicks, emit.GetInt64());
