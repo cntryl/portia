@@ -185,7 +185,7 @@ public sealed partial class OperationalJourneyIntegrationTests(FitzBrokerFixture
         Assert.True(blocked.WorkerContinues);
         Assert.Null(control.LastException);
 
-        Assert.True(blocked.Unapproved.IsError);
+        AssertDeniedOrStale(blocked.Unapproved);
         Assert.Equal(HttpStatusCode.Forbidden, blocked.DelegatedDenial.Status);
         Assert.Equal(HttpStatusCode.Forbidden, blocked.SeparationDenial.Status);
         Assert.Equal(TestAttribution(Previewer), blocked.Revocable.PreviewedBy);
@@ -195,9 +195,9 @@ public sealed partial class OperationalJourneyIntegrationTests(FitzBrokerFixture
         Assert.Equal(TestAttribution(Operator), accepted.Actor);
         Assert.Equal(HttpStatusCode.NoContent, blocked.Revocation.Status);
         Assert.Contains(accepted with { Revoked = true }, blocked.Observed.Approvals);
-        Assert.True(blocked.RevokedExecution.IsError);
+        AssertDeniedOrStale(blocked.RevokedExecution);
         Assert.Equal(HttpStatusCode.OK, blocked.ExpiringApproval.Status);
-        Assert.True(blocked.ExpiredExecution.IsError);
+        AssertDeniedOrStale(blocked.ExpiredExecution);
         Assert.Equal(HttpStatusCode.OK, blocked.StaleApproval.Status);
         Assert.Empty(blocked.Observed.Repairs);
         Assert.Equal(ProjectionCheckpoint.Start, blocked.Checkpoint);
@@ -207,7 +207,7 @@ public sealed partial class OperationalJourneyIntegrationTests(FitzBrokerFixture
 
         Assert.False(recovered.StaleWrite);
         Assert.True(recovered.StalePlanStillLive);
-        Assert.True(recovered.StaleExecution.IsError);
+        AssertDeniedOrStale(recovered.StaleExecution);
         Assert.NotEqual(blocked.Issue.OwnerSession, recovered.Unrepaired.OwnerSession);
         Assert.Equal(blocked.Issue.Block, recovered.Unrepaired.Block);
         Assert.Empty(recovered.Unrepaired.Repairs);
@@ -365,6 +365,13 @@ public sealed partial class OperationalJourneyIntegrationTests(FitzBrokerFixture
 
     static string ToolText(CallToolResult result) =>
         Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
+
+    static void AssertDeniedOrStale(CallToolResult result)
+    {
+        Assert.True(result.IsError);
+        Assert.Equal("Operational request denied or stale. Supply an authorized exact scope and current recorded identifiers.",
+            ToolText(result));
+    }
 
     static async Task<(HttpStatusCode Status, RepairApproval? Approval)> ChangeApprovalAsync(
         HttpClient client,
