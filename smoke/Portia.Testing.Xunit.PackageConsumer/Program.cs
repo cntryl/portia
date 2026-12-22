@@ -11,10 +11,10 @@ using Cntryl.Portia.Testing;
 using Example.App;
 using Microsoft.Extensions.DependencyInjection;
 
-string[] cases = ["graph", "compliance", "http", "database", "fitz"];
+string[] cases = ["graph", "compliance", "http", "database", "fitz", "transports"];
 
 if (args.Length > 0 && Array.IndexOf(cases, args[0]) < 0)
-    throw new ArgumentException("Choose graph, compliance, http, database, or fitz.");
+    throw new ArgumentException("Choose graph, compliance, http, database, fitz, or transports.");
 
 await using var fixture = new PortiaXunitFixture();
 await using var cassie = new CassieTestFixture();
@@ -30,6 +30,8 @@ if (args.Length == 0 || args[0] == "database")
     await Examples.RunDatabaseAsync(cassie);
 if (args.Length == 0 || args[0] == "fitz")
     await Examples.RunFitzAsync(fitz);
+if (args.Length == 0 || args[0] == "transports")
+    await PackedTransports.VerifyAsync(fixture, fitz);
 
 static class Examples
 {
