@@ -30,6 +30,14 @@ alerts are as breaking to change as an API.
   and memory pause. `portia.admission.queue.duration` gains a `portia.dependency` dimension and
   second-scale buckets, and aggregate spans report their event count.
   [Instruments](docs/observability.md#instruments)
+- Update Fitz .NET to 4.7.0. If you subscribe to `Cntryl.Fitz`, expect many more spans. The client now
+  creates one for every operation, so even an idle worker produces several a second, each in its own
+  trace. Sample root traces on workers, or add only the meter. Span names, `error.type`, and
+  `messaging.destination.name` also change. [Trace contract](docs/observability.md#trace-contract-and-budget)
+- Update Cassie .NET to 0.6.0. It sends trace context to the server by default. Set
+  `Trace Context=false` in the connection string to turn that off. Pooled opens and closes no longer
+  create spans, connection work is no longer counted in `db.client.operation.duration`, and batch spans
+  are named for their operations. [Diagnostics](docs/cassie-projections.md#diagnostics-and-connection-options)
 - `RequestDelivery`, `RequestDispatch`, its outcome types, and the `ToDelivery` methods are internal.
   Custom queue and notification transports implement `IRequestQueueConsumer` or
   `IRequestNotificationConsumer`.

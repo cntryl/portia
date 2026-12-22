@@ -2,7 +2,7 @@
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <ConventionsPackageVersion>1.0.6</ConventionsPackageVersion>
-    <CassiePackageVersion>0.5.1</CassiePackageVersion>
+    <CassiePackageVersion>0.6.0</CassiePackageVersion>
     <!-- CSharp.Features requires the same compiler and workspace release. -->
     <RoslynPackageVersion>5.12.0</RoslynPackageVersion>
   </PropertyGroup>
@@ -22,8 +22,8 @@
     <PackageVersion Include="Cntryl.Conventions.CodeFixes" Version="$(ConventionsPackageVersion)" />
     <PackageVersion Include="Cntryl.Conventions.Testing.Analyzers" Version="$(ConventionsPackageVersion)" />
     <PackageVersion Include="Cntryl.Conventions.Testing.CodeFixes" Version="$(ConventionsPackageVersion)" />
-    <PackageVersion Include="Cntryl.Fitz.Core" Version="4.6.0" />
-    <PackageVersion Include="Cntryl.Fitz.Extensions" Version="4.6.0" />
+    <PackageVersion Include="Cntryl.Fitz.Core" Version="4.7.0" />
+    <PackageVersion Include="Cntryl.Fitz.Extensions" Version="4.7.0" />
     <PackageVersion Include="coverlet.MTP" Version="10.1.1" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" />
     <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="11.0.1" />
