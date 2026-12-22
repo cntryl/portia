@@ -1,5 +1,4 @@
 using System;
-using Acme.Accounts.Adapters.Fitz.Features.Accounts.Repositories;
 using Acme.Accounts.Adapters.Fitz.Hosting;
 using Acme.Accounts.Common.Features.Accounts.Commands;
 using Acme.Accounts.Common.Features.Accounts.Models;
@@ -59,7 +58,6 @@ static PortiaBuilder AddAccounts(IHostApplicationBuilder host)
         EventStreamPattern.ForTenant(AccountsPortiaExtensions.StreamArea));
     _ = services.Configure<PortiaStartupOptions>(settings.GetSection("Portia:Startup"));
     _ = services.AddPortiaProbes();
-    _ = services.AddFitzAccountRepositories("kv://portia/accounts-quickstart/read-model");
     _ = services.AddScoped<IAccountReadRepository>(scope => new AccountProjectionReader(
         scope.GetRequiredService<IDomainEventReader>(),
         () => scope.GetRequiredService<IAccountProjectionView>(),
@@ -68,8 +66,7 @@ static PortiaBuilder AddAccounts(IHostApplicationBuilder host)
         .AddAccountsFeature(tenant, settings)
         .AddTransactionsFeature()
         .AddAccountProjection(projection)
-        .ExposeProjectionStore<FitzAccountRepository>(
-            typeof(IAccountProjectionRepository), typeof(IAccountProjectionView))
+        .AddFitzAccountRepositories("kv://portia/accounts-quickstart/read-model")
         .AddFitz(settings.GetSection("Fitz"), fitz => fitz.DisableRequestWorkers()
             .UseKvCheckpoints("kv://portia/accounts-quickstart/reconciliation", KvDurability.Sync));
 }

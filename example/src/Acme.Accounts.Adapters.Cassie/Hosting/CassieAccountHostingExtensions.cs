@@ -7,11 +7,12 @@ namespace Acme.Accounts.Adapters.Cassie.Hosting;
 /// <summary>Supplies the Cassie adapters for the Accounts projection ports.</summary>
 public static class CassieAccountHostingExtensions
 {
-    /// <summary>Registers the scoped Cassie repository.</summary>
-    public static IServiceCollection AddCassieAccountRepositories(this IServiceCollection services, CheckpointIdentity identity)
+    /// <summary>Registers the scoped Cassie repository under its projection ports and the balance directory.</summary>
+    public static PortiaBuilder AddCassieAccountRepositories(this PortiaBuilder builder, CheckpointIdentity identity)
     {
-        services.TryAddScoped(provider => new CassieAccountRepository(
+        builder.Services.TryAddScoped(provider => new CassieAccountRepository(
             provider.GetRequiredService<CassieProjectionDatabase>(), identity));
-        return services;
+        return builder.ExposeProjectionStore<CassieAccountRepository>(
+            typeof(IAccountProjectionRepository), typeof(IAccountProjectionView), typeof(IAccountBalanceDirectory));
     }
 }
