@@ -420,8 +420,7 @@ recreation, and hosted retry and permanent-failure handling. See
 [the integration test setup](../CONTRIBUTING.md) to run them.
 
 Rebuild IDs select isolated data and checkpoints. Query code can explicitly address a ready
-side-by-side candidate before routing application reads to it. Read-your-writes fences and
-crash/restart durability remain separate from native index visibility.
+side-by-side candidate before routing application reads to it.
 Ordinary queries read committed projection data and are eventually consistent with Fitz.
 
 For an automatically rebuilt schema, pass the same `CheckpointIdentity.ForVersion` value to
@@ -438,17 +437,15 @@ event ID and generation as a witness. A rejected batch keeps the preceding recei
 result. During side-by-side replay, the candidate returns retryable unavailability until it reaches
 the captured target. The serving identity remains readable from its own data.
 
-| Family | Query and prerequisites | Observed access path |
-| --- | --- | --- |
-| SQL control | Scoped primary-key lookup in the typed receipt table. | The receipt row, checkpoint, and source position share the Cassie projection transaction. |
-| Graph | Anchored `GRAPH_TABLE` traversal with a declared property graph and a secondary index on the edge source key. | `EXPLAIN ANALYZE` reported indexed edge traversal with index entries read and zero full-row scans. |
-| Time-series | Scoped range on a table with `USING time_series`, a one-hour bucket, and a scope partition. Create the index in autocommit for the tested provider. | The provider recorded nine native bucket reads and zero bucket scan fallbacks. The plan still reported an order-proof fallback for the ordered range. |
-| Vector | L2 nearest neighbor on explicit `vector(3)` values. Enable the `vector` extension and declare `USING hnsw (embedding vector_l2_ops)`. | The plan reported HNSW eligibility. Provider metrics recorded nine HNSW executions and zero HNSW fallbacks. |
+| Family | Query and prerequisites |
+| --- | --- |
+| SQL control | Scoped primary-key lookup in the typed receipt table. |
+| Graph | Anchored `GRAPH_TABLE` traversal over a declared property graph, with a secondary index on the edge source key. |
+| Time-series | Scoped range on a table indexed `USING time_series`, with a one-hour bucket and a scope partition. |
+| Vector | L2 nearest neighbor on explicit `vector(3)` values. Enable the `vector` extension. |
 
-On the arm64 Cassie image
-`ghcr.io/cntryl/cassie@sha256:01200f5e4ff378fe6aafea444cd6844e6ea628b86a6b50b7b834cdc743904ac5` in memory mode,
-all four queries returned the expected event and generation on the first observation after initial
-projection, catch-up, and candidate activation. The fixture records any first-read lag and requires
-the committed witness within five seconds. The bound is a test deadline for these query shapes.
+The test requires each native query to return the committed event and generation within five seconds
+of its SQL receipt. That bound is a test deadline, not a freshness guarantee, and the test does not
+check which access path Cassie chose.
 Applications should treat native index freshness as advisory and use the versioned SQL snapshot
 when they need the transaction's exact source evidence.

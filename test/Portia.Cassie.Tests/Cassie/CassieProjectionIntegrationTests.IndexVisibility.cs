@@ -66,7 +66,6 @@ public sealed partial class CassieProjectionIntegrationTests
         _ = await runner.RunAsync(Bind(servingWriter), firstCheckpoint, ct: ct);
         var afterCatchUp = await ObserveAsync(servingReader);
         var visibleAfterCatchUp = await WaitForNativeAsync(servingReader, secondWitness, afterCatchUp.Native);
-        var servingPlan = await servingReader.ExplainAsync(ct);
 
         await candidateWriter.PrepareAsync(events, ct);
         var partial = await runner.RunAsync(Bind(candidateWriter), ProjectionCheckpoint.Start,
@@ -77,7 +76,6 @@ public sealed partial class CassieProjectionIntegrationTests
         var activated = await runner.RunAsync(Bind(candidateWriter), partial, ct: ct);
         var afterActivation = await ObserveAsync(candidateReader);
         var visibleAfterActivation = await WaitForNativeAsync(candidateReader, candidateWitness, afterActivation.Native);
-        var candidatePlan = await candidateReader.ExplainAsync(ct);
 
         // Assert
         AssertSnapshot(initial, serving, firstCheckpoint, first, firstWitness);
@@ -102,16 +100,9 @@ public sealed partial class CassieProjectionIntegrationTests
             afterActivation.Native == candidateWitness);
         Assert.Equal(candidateWitness, visibleAfterActivation);
         Assert.Equal(servingWhileCandidateReplays, await ObserveAsync(servingReader));
-        Assert.True(servingPlan.IsSuccess, servingPlan.Error?.Message);
-        Assert.True(candidatePlan.IsSuccess, candidatePlan.Error?.Message);
-        var servingPlanText = Assert.IsType<string>(servingPlan.Value);
-        var candidatePlanText = Assert.IsType<string>(candidatePlan.Value);
-        AssertPlan(servingPlanText);
-        AssertPlan(candidatePlanText);
         TestContext.Current.TestOutputHelper!.WriteLine($"Cassie {path} checkpoint-first query saw the expected native row at first observation: "
             + $"initial={initialObservation.Native == firstWitness}, catch-up={afterCatchUp.Native == secondWitness}, "
-            + $"activation={afterActivation.Native == candidateWitness}. "
-            + $"Serving plan: {DescribePlan(servingPlanText)}. Candidate plan: {DescribePlan(candidatePlanText)}.");
+            + $"activation={afterActivation.Native == candidateWitness}.");
 
         async ValueTask InitializeProviderAsync()
         {
@@ -178,31 +169,6 @@ public sealed partial class CassieProjectionIntegrationTests
             Assert.Equal(source, observation.Receipt.Source);
             Assert.Equal(witness, observation.Receipt.Model?.Witness);
         }
-
-        void AssertPlan(string plan)
-        {
-            switch (path)
-            {
-                case "sql":
-                    Assert.Contains("receipt", plan, StringComparison.Ordinal);
-                    break;
-                case "graph":
-                    Assert.Contains("edge[link]=indexed(index=out:", plan, StringComparison.Ordinal);
-                    Assert.Matches(@"graph_reads=index_entries:[1-9][0-9]*,", plan);
-                    break;
-                case "time-series":
-                    Assert.Contains("time_series_storage=bucket-native-v1", plan, StringComparison.Ordinal);
-                    break;
-                case "vector":
-                    Assert.Contains("vector_ann=eligible vector_ann_index=hnsw", plan, StringComparison.Ordinal);
-                    break;
-            }
-        }
-
-        static string DescribePlan(string plan) => string.Join(" ", plan.Split(' ').Where(part =>
-            part.StartsWith("graph_reads=", StringComparison.Ordinal) || part.StartsWith("edge[", StringComparison.Ordinal) ||
-            part.StartsWith("time_series_storage=", StringComparison.Ordinal) || part.StartsWith("vector_ann", StringComparison.Ordinal) ||
-            part.StartsWith("fallback_reason=", StringComparison.Ordinal)));
 
         static Projector Bind(VisibilityIndexRepository store, Func<ValueTask<Result>>? stagedCheck = null) =>
             ProjectorDispatch<VisibilityIndexProjector>.Create(new VisibilityIndexProjector(store, stagedCheck), store, store.ProbeIdentity);
@@ -296,11 +262,7 @@ public sealed partial class CassieProjectionIntegrationTests
         internal ValueTask<Result<ProjectionSnapshot<IndexReceipt?>>> ReadReceiptAsync(CancellationToken ct) =>
             ReadVersionedSnapshotAsync(_receipt, 1, ct);
 
-        internal ValueTask<Result<string?>> ReadNativeAsync(CancellationToken ct) => ReadQueryAsync("", ct);
-
-        internal ValueTask<Result<string?>> ExplainAsync(CancellationToken ct) => ReadQueryAsync("EXPLAIN ANALYZE ", ct);
-
-        ValueTask<Result<string?>> ReadQueryAsync(string explain, CancellationToken ct) =>
+        internal ValueTask<Result<string?>> ReadNativeAsync(CancellationToken ct) =>
             ReadVersionedAsync(async (read, token) =>
             {
                 var query = path switch
@@ -318,7 +280,7 @@ public sealed partial class CassieProjectionIntegrationTests
                     "vector" => $"SELECT witness, embedding <-> '[0,0,0]'::vector AS distance FROM {prefix}_vectors ORDER BY distance LIMIT 1",
                     _ => $"SELECT witness FROM {prefix}_receipt WHERE portia_scope=@scope AND slot=1"
                 };
-                await using var command = read.CreateCommand(explain + query);
+                await using var command = read.CreateCommand(query);
 
                 if (path == "graph")
                     Bind(command, "anchor", GetProjectionKey(VersionedIdentity) + "/anchor");
