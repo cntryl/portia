@@ -12,6 +12,7 @@ dotnet run --project smoke/Portia.Testing.Xunit.PackageConsumer -- http
 dotnet run --project smoke/Portia.Testing.Xunit.PackageConsumer -- database
 dotnet run --project smoke/Portia.Testing.Xunit.PackageConsumer -- fitz
 dotnet run --project smoke/Portia.Testing.Xunit.PackageConsumer -- transports
+dotnet run --project smoke/Portia.Testing.Xunit.PackageConsumer -- aws
 ```
 
 - `graph` boots the application's real `Program`, projects a global directory stream into vertex and
@@ -27,6 +28,8 @@ dotnet run --project smoke/Portia.Testing.Xunit.PackageConsumer -- transports
 - `transports` runs a producer and two workers on one Fitz broker. It checks actor and request
   identity across typed RPC, queues, notices, direct and broadcast schedules, and a single schedule
   handed off to a queue. The scheduled cases wait for the same broker firing minute.
+- `aws` runs the AWS secrets reader and data protection key ring through the AWS SDK against its own
+  Sqrzl container (`SQRZL_TEST_IMAGE`): host restart, key rotation and retirement, and redacted failures.
 
-With no argument, all six run. CI packs the release packages first and passes
+With no argument, all seven run. CI packs the release packages first and passes
 `-p:PortiaSmokePackageVersion=<version>`, so the same examples run against the packed artifacts.
