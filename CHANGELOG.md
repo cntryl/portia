@@ -4,6 +4,36 @@ Notable changes to Portia. Entries call out anything that changes observable beh
 application already running on a previous version, including telemetry, since dashboards and
 alerts are as breaking to change as an API.
 
+## 0.26.1
+
+- **With operations enabled, stop every 0.26.0 worker before starting this version.** If a 0.26.0
+  worker takes over a reactor batch that a 0.26.1 worker left unfinished, it blocks that reactor until
+  an operator repairs it. A 0.26.1 worker can take over from a 0.26.0 worker.
+- Journaled single-event reactors commit one attempt per batch instead of one per event, up to
+  `MaxBatchSize` (512 by default). Lower it for reactors that make slow calls, because a batch holds
+  its worker slot until it finishes. When an event fails inside a batch, the batch's events are
+  handled again one at a time with the same effect IDs. A block or repair plan then names only the
+  event that failed. [Projectors and reactors](docs/projectors-and-reactors.md)
+- Journaled attempts no longer copy the application topology. Each copy grew with the number of
+  registered requests, and a large application could run its workers out of memory.
+  `OperationalAttempt.Topology` is removed. Attempts already stored keep their copy until retention
+  removes them.
+- A failed attempt expires once a later attempt commits its last event, even when that attempt also
+  picked up newer events.
+- Idle shard dispatchers wait until their next deadline instead of spinning just before it, which cut
+  idle allocation on large fleets.
+- Each projector or reactor batch that has events creates one `portia.processor.batch {Processor}`
+  span. It is the parent of the work its handler starts and links to the traces that recorded its
+  events. Work a handler starts used to begin its own trace, so trace queries and sampling that relied
+  on that change. Idle passes still create no spans. [Processor batches](docs/observability.md#processor-batches)
+- Add journal write duration and record size, and gauges for the worker's admission target, maximum,
+  and memory pause. `portia.admission.queue.duration` gains a `portia.dependency` dimension and
+  second-scale buckets, and aggregate spans report their event count.
+  [Instruments](docs/observability.md#instruments)
+- `RequestDelivery`, `RequestDispatch`, its outcome types, and the `ToDelivery` methods are internal.
+  Custom queue and notification transports implement `IRequestQueueConsumer` or
+  `IRequestNotificationConsumer`.
+
 ## 0.26.0
 
 - Retire analyzer warning `PORTIA104`. Typed transient faults, cancellation, and unknown commit
