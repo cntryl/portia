@@ -4,6 +4,12 @@ using Cntryl.Portia;
 using Microsoft.Extensions.Logging.Abstractions;
 using ModelContextProtocol.Client;
 
+if (args is ["--stdio", var evidenceDirectory])
+{
+    await SmokeStdio.RunChildAsync(evidenceDirectory);
+    return;
+}
+
 var builder = WebApplication.CreateSlimBuilder(args);
 builder.Configuration["PORTIA_SYSTEM_ADMIN_ROLE"] = "native-operator";
 builder.Services.AddSingleton<IPortiaOperations>(PortiaOperations.Create(builder.Configuration, new EmptyOperationalStore(),
@@ -94,6 +100,7 @@ var issues = await admin.CallToolAsync("list_issues", new Dictionary<string, obj
 if (issues.IsError == true)
     throw new InvalidOperationException("The native administrative scoped read failed.");
 await app.StopAsync();
+await SmokeStdio.VerifyAsync();
 
 sealed class SmokeDependency : IStartupDependency
 {
