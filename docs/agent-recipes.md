@@ -338,6 +338,26 @@ The reactor propagates both failures, so its checkpoint stays before the unresol
 When a receipt append commits but the acknowledgment is lost, replay finds the existing receipt
 and advances the checkpoint without another append. [Posting receipt tests]
 
+## Send a message once and recover
+
+A send and its outcome record cannot commit together. Give each logical send its own aggregate
+and follow the [tracking contract](communications.md#tracking-a-send). The
+[send recovery tests] run a registered reactor with `FakeSmsSender` through these cases:
+
+| Case | Durable facts and reactor progress |
+| --- | --- |
+| Worker stops after submission | Replay finds the open attempt and records unknown. One submission. |
+| Sender returns unknown | Unknown is recorded. A worker replaying the intent does not send. |
+| Delivery event, delivered twice | One confirmation settles the send. |
+| Throttled | The attempt closes and the reactor returns `Unavailable`, so its checkpoint stays. The retry uses the same `SendId`. |
+| Every attempt throttled | The third throttle abandons the send and the reactor advances. |
+
+The [sample aggregate] claims the attempt in the command that answers whether to send, so a
+replay cannot grant a second submission. A replay repeats the claim's request ID, and the aggregate
+answers from its recorded state, never from that ID. The reactor's `Result` reports whether processing is complete; the
+aggregate holds the send's business status. The sample limits a send to three attempts, which
+bounds its stream at eight facts. Decide who resolves unknown and abandoned sends.
+
 ## Run startup business logic
 
 Register an `IBootstrapHandler` with `AddBootstrap<THandler>(name)` alongside the worker's reactors.
@@ -379,6 +399,8 @@ and the conditions that produced it.
 [Withdrawal handler]: ../example/src/Acme.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs
 [Withdrawal freshness test]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs#L382
 [Posting receipt tests]: ../example/test/Acme.Accounts.Core.Tests/PostingReceiptTests.cs
+[send recovery tests]: ../test/Portia.Communications.Tests/Recovery/ShopReceiptRecoveryTests.cs
+[sample aggregate]: ../test/Portia.Communications.Tests/Recovery/ShopReceipt.cs
 [Account feature tests]: ../example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs
 [Accounts host tests]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs
 [Validation authority]: validation-authority.md
