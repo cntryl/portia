@@ -11,6 +11,7 @@ dotnet run --project smoke/Portia.Testing.Xunit.PackageConsumer -- compliance
 dotnet run --project smoke/Portia.Testing.Xunit.PackageConsumer -- http
 dotnet run --project smoke/Portia.Testing.Xunit.PackageConsumer -- database
 dotnet run --project smoke/Portia.Testing.Xunit.PackageConsumer -- fitz
+dotnet run --project smoke/Portia.Testing.Xunit.PackageConsumer -- transports
 ```
 
 - `graph` boots the application's real `Program`, projects a global directory stream into vertex and
@@ -23,6 +24,9 @@ dotnet run --project smoke/Portia.Testing.Xunit.PackageConsumer -- fitz
   they are isolated. It checks the Cassie catalog after disposing a database containing a property graph.
 - `fitz` composes an application on a ready Fitz SDK client and waits for the value it wrote to
   become visible through a read.
+- `transports` runs a producer and two workers on one Fitz broker. It checks actor and request
+  identity across typed RPC, queues, notices, direct and broadcast schedules, and a single schedule
+  handed off to a queue. The scheduled cases wait for the same broker firing minute.
 
-With no argument, all five run. CI packs the release packages first and passes
+With no argument, all six run. CI packs the release packages first and passes
 `-p:PortiaSmokePackageVersion=<version>`, so the same examples run against the packed artifacts.

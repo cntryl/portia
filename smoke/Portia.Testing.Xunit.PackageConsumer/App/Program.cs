@@ -28,6 +28,15 @@ public sealed class Program
     /// <returns>A task that completes when the application stops.</returns>
     public static async Task Main(string[] args)
     {
+        using var settings = new ConfigurationManager();
+        _ = settings.AddCommandLine(args);
+
+        if (settings["Example:TransportRole"] is { } transportRole)
+        {
+            await PackedTransportApplication.RunAsync(args, transportRole);
+            return;
+        }
+
         var builder = WebApplication.CreateBuilder(args);
         var cassie = builder.Configuration.GetConnectionString("Cassie") ?? throw new InvalidOperationException("Configure ConnectionStrings:Cassie.");
         var fitz = new Uri(builder.Configuration["Fitz:Endpoint"] ?? throw new InvalidOperationException("Configure Fitz:Endpoint."));
