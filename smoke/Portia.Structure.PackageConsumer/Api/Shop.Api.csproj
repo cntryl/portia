@@ -1,10 +1,30 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally><RestorePackagesWithLockFile>false</RestorePackagesWithLockFile><PortiaProjectStructure>true</PortiaProjectStructure></PropertyGroup>
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
   <PropertyGroup Condition="'$(PortiaOmitSharedLayer)' == 'true'">
     <DefineConstants>$(DefineConstants);OMIT_SHARED_LAYER</DefineConstants>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="../Host/Shop.Host.csproj" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Cntryl.Portia.Analyzers" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
     <ProjectReference Include="../../../src/Portia.Generators/Portia.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+    <PackageReference Include="Cntryl.Portia.Communications.Aws" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
+    <ProjectReference Include="../../../src/Portia.Communications.Aws/Portia.Communications.Aws.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+    <PackageReference Include="Cntryl.Portia.Communications.Azure" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
+    <ProjectReference Include="../../../src/Portia.Communications.Azure/Portia.Communications.Azure.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+    <PackageReference Include="Cntryl.Portia.Communications.Twilio" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
+    <ProjectReference Include="../../../src/Portia.Communications.Twilio/Portia.Communications.Twilio.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+    <PackageReference Include="Cntryl.Portia.Storage.Aws" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
+    <ProjectReference Include="../../../src/Portia.Storage.Aws/Portia.Storage.Aws.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+    <PackageReference Include="Cntryl.Portia.Storage.Azure" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
+    <ProjectReference Include="../../../src/Portia.Storage.Azure/Portia.Storage.Azure.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+    <PackageReference Include="Cntryl.Portia.Storage.Gcp" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
+    <ProjectReference Include="../../../src/Portia.Storage.Gcp/Portia.Storage.Gcp.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+    <PackageReference Include="Cntryl.Portia.Secrets.Aws" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
+    <ProjectReference Include="../../../src/Portia.Secrets.Aws/Portia.Secrets.Aws.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+    <PackageReference Include="Cntryl.Portia.DataProtection.Aws" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
+    <ProjectReference Include="../../../src/Portia.DataProtection.Aws/Portia.DataProtection.Aws.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
+    <PackageReference Include="Cntryl.Portia.Jwt" Version="$(PortiaSmokePackageVersion)" Condition="'$(PortiaSmokePackageVersion)' != ''" />
+    <ProjectReference Include="../../../src/Portia.Jwt/Portia.Jwt.csproj" Condition="'$(PortiaSmokePackageVersion)' == ''" />
   </ItemGroup>
 </Project>
