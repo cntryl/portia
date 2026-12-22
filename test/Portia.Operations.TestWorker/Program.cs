@@ -31,6 +31,12 @@ static partial class Program
             return;
         }
 
+        if (mode == "large-fleet")
+        {
+            await RunLargeFleetAsync(args[1]);
+            return;
+        }
+
         if (mode.StartsWith("filter-", StringComparison.Ordinal))
         {
             await RunFilteringAsync(args);
