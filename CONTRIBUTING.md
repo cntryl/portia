@@ -63,10 +63,11 @@ PORTIA_MIXED_BASELINE_WORKER="$baseline_worker_tree/test/Portia.Operations.TestW
     --minimum-expected-tests 6 --fail-skips on
 ```
 
-Run the constrained fleet qualification when changing workload admission, ownership, or recovery.
-It runs with 3, 6, and 9 workers capped at 0.5 CPU and 512 MB each, keeps each fleet running
-for over six minutes, and verifies durable progress after ownership loss. The test reports the
-provider image digests.
+Run the constrained fleet qualification when changing workload admission, ownership, recovery, or
+the operations journal. It runs with 3, 6, and 9 workers capped at 0.5 CPU and 512 MB each, keeps
+each fleet running for over six minutes, and verifies durable progress after ownership loss. That
+test reports the provider image digests. A separate case cold-starts an application with 280
+projections, 490 reactors, and 2,197 requests on three such workers.
 
 ```sh
 dotnet test --project test/Portia.Tests -c Release --filter-trait Category=FleetQualification --output Detailed

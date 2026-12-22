@@ -12,6 +12,10 @@ namespace Cntryl.Portia;
 static class LargeApplication
 {
     internal const int RequestCount = 2197;
+    internal const int ProjectionCount = 280;
+    internal const int ReactorCount = 490;
+    internal const int AreaCount = 10;
+    internal const string Realm = "large";
 
     static readonly Type[] Parts =
     [
@@ -49,6 +53,57 @@ static class LargeApplication
         return application;
     }
 
+    // Every processor follows one area of the shared history, as a feature follows its own aggregates.
+    internal static PortiaBuilder AddLargeProcessors(this PortiaBuilder application)
+    {
+        var projector = typeof(LargeApplication).GetMethod(nameof(AddProjector), BindingFlags.Static | BindingFlags.NonPublic)!;
+        var reactor = typeof(LargeApplication).GetMethod(nameof(AddObserver), BindingFlags.Static | BindingFlags.NonPublic)!;
+
+        for (var index = 0; index < ReactorCount; index++)
+        {
+            var types = new[]
+            {
+                Parts[index / (Parts.Length * Parts.Length)], Parts[index / Parts.Length % Parts.Length],
+                Parts[index % Parts.Length]
+            };
+            _ = reactor.MakeGenericMethod(types).Invoke(null, [application, index]);
+
+            if (index < ProjectionCount)
+                _ = projector.MakeGenericMethod(types).Invoke(null, [application, index]);
+        }
+
+        return application;
+    }
+
+    internal static EventStreamPattern Area(int index) => EventStreamPattern.ForPattern(Realm,
+        "area" + (index % AreaCount).ToString(CultureInfo.InvariantCulture));
+
+    internal static CheckpointIdentity Projection(string model) =>
+        CheckpointIdentity.ForVersion(model, Area(int.Parse(model.AsSpan(5), CultureInfo.InvariantCulture)), 1);
+
+    internal static string ModelName(int index) => "model" + index.ToString(CultureInfo.InvariantCulture);
+
+    internal static string ReactorName(int index) => "observer" + index.ToString(CultureInfo.InvariantCulture);
+
+    static void AddProjector<TFirst, TSecond, TThird>(PortiaBuilder application, int index)
+    {
+        ProjectorDispatch<LargeProjector<TFirst, TSecond, TThird>>.Register(static async (handler, batch, _, ct) =>
+        {
+            foreach (var item in batch)
+                await handler.ApplyAsync(item, ct);
+
+            return Result.Success;
+        }, "portia.durability.changed");
+        _ = application.AddProjector<LargeProjector<TFirst, TSecond, TThird>, ILargeProjection>(Projection(ModelName(index)));
+    }
+
+    static void AddObserver<TFirst, TSecond, TThird>(PortiaBuilder application, int index)
+    {
+        ReactorDispatch<LargeReactor<TFirst, TSecond, TThird>>.Register(
+            static (_, _, _) => ValueTask.FromResult(Result.Success), false, "portia.durability.changed");
+        _ = application.AddReactor<LargeReactor<TFirst, TSecond, TThird>>(ReactorName(index), Area(index));
+    }
+
     static void AddRequest<TFirst, TSecond, TThird>(PortiaBuilder application) => application.AddGeneratedHandler(
         new RequestRegistration<LargeRequest<TFirst, TSecond, TThird>, LargeRequestHandler<TFirst, TSecond, TThird>>());
 
@@ -72,3 +127,15 @@ sealed record LargeRequestHandler<TFirst, TSecond, TThird> : IRequestHandler<Lar
 }
 
 sealed class IdleReactor<TFirst, TSecond> : IReactor;
+
+interface ILargeProjection
+{
+    ValueTask AddAsync(int value, CancellationToken ct);
+}
+
+sealed class LargeProjector<TFirst, TSecond, TThird>(ILargeProjection projection) : IProjector
+{
+    internal ValueTask ApplyAsync(DomainEventRecord record, CancellationToken ct) => projection.AddAsync(1, ct);
+}
+
+sealed class LargeReactor<TFirst, TSecond, TThird> : IReactor;
