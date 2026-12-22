@@ -439,7 +439,7 @@ jobs:
           PORTIA_UPGRADE_BASELINE="$upgrade/baseline" PORTIA_UPGRADE_CANDIDATE="$upgrade/candidate" \
             PORTIA_UPGRADE_CANDIDATE_VERSION="$portia_version" \
             dotnet test --project example/test/Acme.Accounts.Functional.Tests --configuration Release --no-build \
-              --filter-method '*ShouldResumePostingGivenPackageOnlyUpgrade'
+              --filter-method '*ShouldResumePostingGivenPackageOnlyUpgrade' --output Detailed
 
       - name: Publish and test packed NativeAOT HTTP consumer
         shell: bash

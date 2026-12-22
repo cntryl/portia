@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -33,10 +34,8 @@ public sealed class AccountColdStartTests(PortiaXunitFixture fixture, FitzTestFi
         Assert.False(string.IsNullOrWhiteSpace(candidate));
         Assert.False(string.IsNullOrWhiteSpace(candidateVersion));
         Assert.NotEqual("0.24.10", candidateVersion);
-        var baselineApi = VerifiedHostPath(baseline!, "Api", "0.24.10");
-        var baselineWorker = VerifiedHostPath(baseline!, "Worker", "0.24.10");
-        var candidateApi = VerifiedHostPath(candidate!, "Api", candidateVersion!);
-        var candidateWorker = VerifiedHostPath(candidate!, "Worker", candidateVersion!);
+        var (baselineApi, candidateApi) = CompareHosts(baseline!, candidate!, "Api", candidateVersion!);
+        var (baselineWorker, candidateWorker) = CompareHosts(baseline!, candidate!, "Worker", candidateVersion!);
         var ct = TestContext.Current.CancellationToken;
         var tenant = new TenantId($"packed-upgrade-{Guid.NewGuid():N}");
         var account = Uuid.CreateVersion4();
@@ -81,12 +80,25 @@ public sealed class AccountColdStartTests(PortiaXunitFixture fixture, FitzTestFi
         Assert.Equal(1UL, second.RecordCount);
     }
 
-    static string VerifiedHostPath(string root, string role, string expectedVersion)
+    static (string Baseline, string Candidate) CompareHosts(string baseline, string candidate, string role, string version)
+    {
+        var (original, originalPackages) = VerifiedHost(baseline, role, "0.24.10");
+        var (upgraded, upgradedPackages) = VerifiedHost(candidate, role, version);
+        var added = upgradedPackages.Except(originalPackages, StringComparer.Ordinal).ToArray();
+        var removed = originalPackages.Except(upgradedPackages, StringComparer.Ordinal).ToArray();
+        var output = TestContext.Current.TestOutputHelper!;
+        output.WriteLine($"{role} baseline 0.24.10: {string.Join(", ", originalPackages)}");
+        output.WriteLine($"{role} candidate {version}: {string.Join(", ", upgradedPackages)}");
+        output.WriteLine($"{role} package IDs added: {string.Join(", ", added)}. Removed: {string.Join(", ", removed)}.");
+        return (original, upgraded);
+    }
+
+    static (string Assembly, List<string> Packages) VerifiedHost(string root, string role, string expectedVersion)
     {
         var name = $"Acme.Accounts.Host.{role}";
         var project = Path.Combine(root, "example", "src", name);
         using var assets = JsonDocument.Parse(File.ReadAllText(Path.Combine(project, "obj", "project.assets.json")));
-        var packages = 0;
+        List<string> packages = [];
 
         foreach (var entry in assets.RootElement.GetProperty("libraries").EnumerateObject())
         {
@@ -95,11 +107,12 @@ public sealed class AccountColdStartTests(PortiaXunitFixture fixture, FitzTestFi
 
             Assert.Equal("package", entry.Value.GetProperty("type").GetString());
             Assert.EndsWith("/" + expectedVersion, entry.Name, StringComparison.Ordinal);
-            packages++;
+            packages.Add(entry.Name[..entry.Name.IndexOf('/', StringComparison.Ordinal)]);
         }
 
-        Assert.True(packages > 0, $"No Portia packages were restored for {project}.");
-        return Path.Combine(project, "bin", "Release", "net11.0", name + ".dll");
+        Assert.NotEmpty(packages);
+        packages.Sort(StringComparer.Ordinal);
+        return (Path.Combine(project, "bin", "Release", "net11.0", name + ".dll"), packages);
     }
 
     static Task<HttpResponseMessage> PostDepositAsync(HttpClient client, string route, Uuid id, int cents, CancellationToken ct) =>
