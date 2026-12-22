@@ -5,7 +5,6 @@ namespace Cntryl.Portia;
 sealed class OperationalSession(
     IOperationalStore store,
     OperationalOptions options,
-    IApplicationTopology topology,
     TimeProvider clock,
     Action<OperationalJournalWait?>? observeWait = null,
     IOperationalFailureRedactor? redactor = null)
@@ -421,8 +420,7 @@ sealed class OperationalSession(
             var attempt = new OperationalAttempt(id, _owner, started, null, OperationalAttemptOutcomes.Running,
                 checkpoint.Cursor.Value,
                 sources[^1].NextCursor, sources, [],
-                "local awaited generated dispatch; opaque dependencies and detached work unknown",
-                topology.Describe());
+                "local awaited generated dispatch; opaque dependencies and detached work unknown");
             return state with { Attempts = [.. state.Attempts, attempt] };
         }, ct, "attempt-start").ConfigureAwait(false);
         _attempt = id;
@@ -550,8 +548,7 @@ sealed class OperationalSession(
                 var prior = state.Attempts.SingleOrDefault(a => a.Id == id)
                             ?? new OperationalAttempt(id, _owner, now, null, OperationalAttemptOutcomes.Running,
                                 state.Checkpoint, null,
-                                ActivePlan?.Sources ?? InterruptedSources ?? [], [], "no handler invocation recorded",
-                                compact ? new ApplicationTopology([], [], "unavailable") : topology.Describe());
+                                ActivePlan?.Sources ?? InterruptedSources ?? [], [], "no handler invocation recorded");
                 var transient = !compact && (diagnostic?.IsTransient ?? !FatalFailure.Contains(exception));
                 var failures = checked(state.ConsecutiveFailures + 1);
                 var terminal = committed is not null || !transient || failures >= state.Settings.FailureAttemptLimit;

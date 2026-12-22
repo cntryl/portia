@@ -79,7 +79,7 @@ public sealed partial class OperationalExecutionTests
         var client = new FakeKvClient();
         var journal = new FitzOperationalStore(client, "kv://test/state/progress");
         var options = new OperationalOptions { IncidentEvidenceRetention = TimeSpan.FromDays(90) };
-        var session = new OperationalSession(journal, options, new EmptyApplicationTopology(), TimeProvider.System);
+        var session = new OperationalSession(journal, options, TimeProvider.System);
         await session.AcquireAsync(Target, ProcessorKinds.Reactor, Settings, ProjectionCheckpoint.Start, ct);
         var effects = new Effects { Fail = true };
         var events = await EventsAsync();
@@ -128,7 +128,7 @@ public sealed partial class OperationalExecutionTests
         var blockedEffects = new Effects { Fail = true };
         var blockedSession = await SessionAsync(journal);
         var otherTarget = new OperationalTarget("independent-reactor", Target.Pattern, Target.Scope);
-        var otherSession = new OperationalSession(journal, new OperationalOptions(), new EmptyApplicationTopology(),
+        var otherSession = new OperationalSession(journal, new OperationalOptions(),
             TimeProvider.System);
         await otherSession.AcquireAsync(otherTarget, "reactor", Settings, ProjectionCheckpoint.Start,
             TestContext.Current.CancellationToken);
@@ -367,7 +367,7 @@ public sealed partial class OperationalExecutionTests
         var journal = new MemoryOperationalStore();
         var clock = new ManualTestClock();
         OperationalJournalWait? observed = null;
-        var session = new OperationalSession(journal, new OperationalOptions(), new EmptyApplicationTopology(), clock,
+        var session = new OperationalSession(journal, new OperationalOptions(), clock,
             wait => observed = wait);
         await session.AcquireAsync(Target, "reactor", Settings, ProjectionCheckpoint.Start, TestContext.Current.CancellationToken);
         var effects = new Effects();
@@ -399,7 +399,7 @@ public sealed partial class OperationalExecutionTests
         var clock = new ManualTestClock();
         var store = new ContendedOperationalStore(3);
         var observations = new List<OperationalJournalWait?>();
-        var session = new OperationalSession(store, new OperationalOptions(), new EmptyApplicationTopology(), clock,
+        var session = new OperationalSession(store, new OperationalOptions(), clock,
             observations.Add);
         var acquire = session.AcquireAsync(Target, "reactor", Settings, ProjectionCheckpoint.Start,
             TestContext.Current.CancellationToken).AsTask();
@@ -450,7 +450,7 @@ public sealed partial class OperationalExecutionTests
                 return ValueTask.CompletedTask;
             }
         };
-        var session = new OperationalSession(journal, new OperationalOptions(), new EmptyApplicationTopology(), clock,
+        var session = new OperationalSession(journal, new OperationalOptions(), clock,
             waits.Add);
 
         // Act
@@ -479,7 +479,7 @@ public sealed partial class OperationalExecutionTests
         // Arrange
         var ct = TestContext.Current.CancellationToken;
         var journal = new MemoryOperationalStore();
-        var session = new OperationalSession(journal, new OperationalOptions(), new EmptyApplicationTopology(),
+        var session = new OperationalSession(journal, new OperationalOptions(),
             TimeProvider.System);
         await session.AcquireAsync(Target, ProcessorKinds.Reactor, Settings with { FailureAttemptLimit = 3 },
             ProjectionCheckpoint.Start, ct);
@@ -545,8 +545,7 @@ public sealed partial class OperationalExecutionTests
         };
         var store = new FitzOperationalStore(client, "kv://test/operations/progress");
         var session = new OperationalSession(store,
-            new OperationalOptions { JournalRetryDelay = TimeSpan.FromMilliseconds(1) },
-            new EmptyApplicationTopology(), TimeProvider.System, waits.Add);
+            new OperationalOptions { JournalRetryDelay = TimeSpan.FromMilliseconds(1) }, TimeProvider.System, waits.Add);
 
         // Act
         await session.AcquireAsync(Target, ProcessorKinds.Reactor, Settings, ProjectionCheckpoint.Start, ct);
@@ -620,8 +619,7 @@ public sealed partial class OperationalExecutionTests
     static async Task<OperationalSession> SessionAsync(IOperationalStore store)
     {
         var session = new OperationalSession(store,
-            new OperationalOptions { JournalRetryDelay = TimeSpan.FromMilliseconds(1) },
-            new EmptyApplicationTopology(), TimeProvider.System);
+            new OperationalOptions { JournalRetryDelay = TimeSpan.FromMilliseconds(1) }, TimeProvider.System);
         var checkpoint = await ((IProjectionCheckpointStore)store).LoadAsync(Target.Identity);
         await session.AcquireAsync(Target, "reactor", Settings, checkpoint, default);
         return session;

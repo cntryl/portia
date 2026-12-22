@@ -63,7 +63,7 @@ public sealed class WorkloadJournalAcquisitionTests
             var pass = new WorkloadPass(provider.GetRequiredService<IServiceScopeFactory>(), admission, registration,
                 identity, store, null, null, null);
             return new WorkloadPassTransition(pass, registration, identity, clock, null, null,
-                () => new OperationalSession(journal, options, new EmptyApplicationTopology(), clock, waits.Add));
+                () => new OperationalSession(journal, options, clock, waits.Add));
         }
     }
 
@@ -377,8 +377,7 @@ public sealed class WorkloadJournalAcquisitionTests
             }
         };
         await using var provider = await ScopedHostAsync(journal, ct);
-        var previousOwner = new OperationalSession(journal.Inner, new OperationalOptions(),
-            new EmptyApplicationTopology(), clock);
+        var previousOwner = new OperationalSession(journal.Inner, new OperationalOptions(), clock);
         var settings = new OperationalProcessingSettings(1, 1, 1, TimeSpan.TicksPerSecond, TimeSpan.TicksPerSecond);
         await previousOwner.AcquireAsync(FirstTarget, ProcessorKinds.Projector, settings, null, ct);
         var events = provider.GetRequiredService<IDomainEventReader>();
@@ -619,7 +618,6 @@ public sealed class WorkloadJournalAcquisitionTests
         _ = services.AddSingleton<IProjectionCheckpointStore>(journal.Inner);
         _ = services.AddSingleton<IOperationalReactionCheckpointStore>(journal.Inner);
         _ = services.AddSingleton(new OperationalOptions { JournalRetryDelay = TimeSpan.FromMilliseconds(1) });
-        _ = services.AddSingleton<IApplicationTopology, EmptyApplicationTopology>();
         _ = services.AddScoped<OperationalExecution>();
         _ = services.AddPortia().AddTestProjector<TestProjector>("test-projector", TestProjector.Source,
             options => options.PollInterval = TimeSpan.FromMilliseconds(10));
@@ -627,8 +625,7 @@ public sealed class WorkloadJournalAcquisitionTests
         worker = new PortiaWorkloadService(provider.GetRequiredService<IServiceScopeFactory>(),
             provider.GetServices<WorkloadRegistration>(), provider.GetRequiredService<IServiceProviderIsService>(),
             [new WorkloadLifecycleCoordinator()], operationalStore: journal,
-            operationalOptions: provider.GetRequiredService<OperationalOptions>(),
-            topology: provider.GetRequiredService<IApplicationTopology>());
+            operationalOptions: provider.GetRequiredService<OperationalOptions>());
         journal.Target = target;
         return provider;
     }
@@ -686,7 +683,7 @@ public sealed class WorkloadJournalAcquisitionTests
         return new PortiaWorkloadService(provider.GetRequiredService<IServiceScopeFactory>(), registrations,
             provider.GetRequiredService<IServiceProviderIsService>(), [coordinator], timeProvider: clock,
             operationalStore: journal, operationalOptions: new OperationalOptions { JournalRetryDelay = JournalRetryDelay },
-            topology: new EmptyApplicationTopology(), workerOptions: new PortiaWorkerOptions { MaxConcurrentPasses = 1 },
+            workerOptions: new PortiaWorkerOptions { MaxConcurrentPasses = 1 },
             processorRuntime: status, logger: logger);
     }
 

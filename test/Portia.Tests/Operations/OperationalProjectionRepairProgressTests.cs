@@ -10,7 +10,7 @@ public sealed partial class OperationalProjectionTests
         var journal = new MemoryOperationalStore();
         var native = new NativeStore();
         var events = await OperationalExecutionTests.EventsAsync();
-        var session = new OperationalSession(journal, new OperationalOptions(), new EmptyApplicationTopology(),
+        var session = new OperationalSession(journal, new OperationalOptions(),
             TimeProvider.System);
 
         // Act
@@ -68,7 +68,7 @@ public sealed partial class OperationalProjectionTests
         var runner = new ProjectorRunner(events);
         var topology = new EmptyApplicationTopology();
         var options = new OperationalOptions();
-        var session = new OperationalSession(journal, options, topology, TimeProvider.System);
+        var session = new OperationalSession(journal, options, TimeProvider.System);
         await session.AcquireAsync(Target, "projector", Settings with { FailureAttemptLimit = 1 },
             ProjectionCheckpoint.Start, ct);
         var initial = await Record.ExceptionAsync(() =>

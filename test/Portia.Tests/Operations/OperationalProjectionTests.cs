@@ -25,7 +25,7 @@ public sealed partial class OperationalProjectionTests
         var session = new OperationalSession(journal, new OperationalOptions
         {
             JournalRetryDelay = TimeSpan.FromMilliseconds(1)
-        }, new EmptyApplicationTopology(), TimeProvider.System);
+        }, TimeProvider.System);
         await session.AcquireAsync(Target, ProcessorKinds.Projector, Settings, ProjectionCheckpoint.Start, ct);
         var native = new NativeStore();
         var events = await OperationalExecutionTests.EventsAsync();
@@ -51,7 +51,7 @@ public sealed partial class OperationalProjectionTests
         Assert.Equal(attempt.Id, stored.Block!.AttemptId);
         Assert.Equal(await OperationalExecutionTests.TailAsync(events), stored.Checkpoint);
         Assert.Equal(native.Checkpoint.Cursor.Value, stored.Checkpoint);
-        var replacement = new OperationalSession(journal, new OperationalOptions(), new EmptyApplicationTopology(),
+        var replacement = new OperationalSession(journal, new OperationalOptions(),
             TimeProvider.System);
         await replacement.AcquireAsync(Target, ProcessorKinds.Projector, Settings, native.Checkpoint, ct);
         var api = new PortiaOperations(TestOperationalAuthorizer.Configuration(), journal, new OperationalOptions(),
@@ -75,7 +75,7 @@ public sealed partial class OperationalProjectionTests
         var options = new OperationalOptions { BlockNotificationScopes = [Target.Scope] };
         var journal = new FitzOperationalStore(new FakeKvClient(), "kv://test/state/progress", options.BlockNotificationScopes);
         var native = new NativeStore { FailDispose = true };
-        var session = new OperationalSession(journal, options, new EmptyApplicationTopology(), TimeProvider.System);
+        var session = new OperationalSession(journal, options, TimeProvider.System);
         await session.AcquireAsync(Target, ProcessorKinds.Projector, Settings, ProjectionCheckpoint.Start, ct);
         var events = await OperationalExecutionTests.EventsAsync();
         var api = new PortiaOperations(TestOperationalAuthorizer.Configuration(), journal, options,
@@ -118,7 +118,7 @@ public sealed partial class OperationalProjectionTests
         };
         var journal = new FitzOperationalStore(client, "kv://test/state/progress", options.BlockNotificationScopes);
         var native = new NativeStore { FailHandling = true };
-        var session = new OperationalSession(journal, options, new EmptyApplicationTopology(), TimeProvider.System);
+        var session = new OperationalSession(journal, options, TimeProvider.System);
         await session.AcquireAsync(Target, ProcessorKinds.Projector, Settings, ProjectionCheckpoint.Start, ct);
         var events = await OperationalExecutionTests.EventsAsync();
         var runner = new ProjectorRunner(events);
@@ -303,7 +303,7 @@ public sealed partial class OperationalProjectionTests
         _ = await SessionAsync(store, start);
         var advanced = new ProjectionCheckpoint(record.NextCursor);
         _ = await SessionAsync(store, advanced);
-        var replacement = new OperationalSession(store, new OperationalOptions(), new EmptyApplicationTopology(),
+        var replacement = new OperationalSession(store, new OperationalOptions(),
             TimeProvider.System);
         await replacement.AcquireAsync(Target, "projector", Settings, null, TestContext.Current.CancellationToken);
 
@@ -334,8 +334,7 @@ public sealed partial class OperationalProjectionTests
     static async Task<OperationalSession> SessionAsync(MemoryOperationalStore store, ProjectionCheckpoint checkpoint)
     {
         var session = new OperationalSession(store,
-            new OperationalOptions { JournalRetryDelay = TimeSpan.FromMilliseconds(1) },
-            new EmptyApplicationTopology(), TimeProvider.System);
+            new OperationalOptions { JournalRetryDelay = TimeSpan.FromMilliseconds(1) }, TimeProvider.System);
         await session.AcquireAsync(Target, "projector", Settings, checkpoint, default);
         return session;
     }

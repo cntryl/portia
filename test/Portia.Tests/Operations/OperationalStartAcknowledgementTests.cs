@@ -86,8 +86,7 @@ public sealed class OperationalStartAcknowledgementTests
     static async Task<OperationalSession> SessionAsync(LostStartAcknowledgementStore journal)
     {
         var session = new OperationalSession(journal,
-            new OperationalOptions { JournalRetryDelay = TimeSpan.FromMilliseconds(1) },
-            new EmptyApplicationTopology(), TimeProvider.System);
+            new OperationalOptions { JournalRetryDelay = TimeSpan.FromMilliseconds(1) }, TimeProvider.System);
         await session.AcquireAsync(Target, "reactor", Settings, ProjectionCheckpoint.Start, default);
         return session;
     }

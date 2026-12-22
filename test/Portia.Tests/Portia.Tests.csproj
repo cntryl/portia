@@ -11,6 +11,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App"/>
     <Compile Include="../Portia.Operations.TestWorker/FleetObservation.cs" Link="Operations/FleetObservation.cs"/>
     <Compile Include="../Portia.Operations.TestWorker/FilteringFixture.cs" Link="Operations/FilteringFixture.cs"/>
+    <Compile Include="../Portia.Operations.TestWorker/LargeApplication.cs" Link="Operations/LargeApplication.cs"/>
     <None Include="../testconfig.json" Link="testconfig.json" CopyToOutputDirectory="PreserveNewest"/>
   </ItemGroup>
 

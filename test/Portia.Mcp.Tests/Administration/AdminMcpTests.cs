@@ -427,7 +427,7 @@ public sealed class AdminMcpTests
         {
             var owner = Guid.NewGuid();
             var attempt = new OperationalAttempt(Guid.NewGuid(), owner, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
-                "failed", null, null, [], [], "unknown", new ApplicationTopology([], [], "unknown"));
+                "failed", null, null, [], [], "unknown");
             return new OperationalProcessorState(
                 new OperationalTarget("processor", "stream://app/events/*", OperationalScope.Global),
                 "reactor", owner, 1, null, new OperationalProcessingSettings(512, 4096, 3, 1, 1), [attempt],

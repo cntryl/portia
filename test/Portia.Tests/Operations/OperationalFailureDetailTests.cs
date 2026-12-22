@@ -27,7 +27,7 @@ public sealed class OperationalFailureDetailTests
         var journal = new FitzOperationalStore(client, "kv://test/state/progress", options.BlockNotificationScopes);
         var topology = new EmptyApplicationTopology();
         var redactor = redactorThrows is { } throws ? new Redactor(throws) : null;
-        var session = new OperationalSession(journal, options, topology, TimeProvider.System, redactor: redactor);
+        var session = new OperationalSession(journal, options, TimeProvider.System, redactor: redactor);
         await session.AcquireAsync(target, ProcessorKinds.Projector, new OperationalProcessingSettings(1, 1, 1, 1, 1),
             ProjectionCheckpoint.Start, ct);
         var cause = new Cntryl.Cassie.CassieException("private-provider-message", sqlState);

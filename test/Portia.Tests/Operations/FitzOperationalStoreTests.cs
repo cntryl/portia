@@ -18,14 +18,13 @@ public sealed class FitzOperationalStoreTests
         var previousOwner = Guid.NewGuid();
         var now = clock.GetUtcNow();
         var settings = new OperationalProcessingSettings(1, 1, 1, 1, 1);
-        var topology = new EmptyApplicationTopology();
         var attempts = Enumerable.Range(0, 96).Select(_ =>
             new OperationalAttempt(Guid.NewGuid(), previousOwner, now, now, OperationalAttemptOutcomes.Committed,
-                null, "next", [], [], "test", topology.Describe())).ToArray();
+                null, "next", [], [], "test")).ToArray();
         var prior = new OperationalProcessorState(Target, ProcessorKinds.Reactor, previousOwner, 1, null,
             settings, attempts, null, [], [], [], 0, now);
         _ = await journal.CompareExchangeAsync(prior, 0, Guid.Empty, ct);
-        var session = new OperationalSession(journal, new OperationalOptions(), topology, clock);
+        var session = new OperationalSession(journal, new OperationalOptions(), clock);
         await session.AcquireAsync(Target, ProcessorKinds.Reactor, settings, ProjectionCheckpoint.Start, ct);
         var events = new InMemoryEventStore();
         var stream = new EventStreamAddress("tenant", "orders", "one");
@@ -58,9 +57,8 @@ public sealed class FitzOperationalStoreTests
         var ct = TestContext.Current.CancellationToken;
         var client = new FakeKvClient();
         var journal = new FitzOperationalStore(client, "kv://test/state/progress");
-        var topology = new EmptyApplicationTopology();
         var clock = new ManualTestClock();
-        var session = new OperationalSession(journal, new OperationalOptions(), topology, clock);
+        var session = new OperationalSession(journal, new OperationalOptions(), clock);
         var settings = new OperationalProcessingSettings(1, 1, 1, 1, 1);
         await session.AcquireAsync(Target, ProcessorKinds.Reactor, settings, ProjectionCheckpoint.Start, ct);
         var events = new InMemoryEventStore();
@@ -78,7 +76,7 @@ public sealed class FitzOperationalStoreTests
             Attempts = [known.Attempts[0] with { Outcome = OperationalAttemptOutcomes.Committed }]
         };
         var successor = new OperationalSession(new FitzOperationalStore(client, "kv://test/state/progress"),
-            new OperationalOptions(), topology, clock);
+            new OperationalOptions(), clock);
         await successor.AcquireAsync(Target, ProcessorKinds.Reactor, settings, ProjectionCheckpoint.Start, ct);
 
         // Act
@@ -103,7 +101,7 @@ public sealed class FitzOperationalStoreTests
         var now = DateTimeOffset.UtcNow;
         var owner = Guid.NewGuid();
         var attempt = new OperationalAttempt(Guid.NewGuid(), owner, now, now, OperationalAttemptOutcomes.Committed,
-            null, "next", [], [], "test", new ApplicationTopology([], [], "test"));
+            null, "next", [], [], "test");
         var initial = new OperationalProcessorState(Target, "reactor", owner, 1, "next",
             new OperationalProcessingSettings(1, 1, 1, 1, 1), [attempt], null, [], [], [], 0, now);
         _ = await store.CompareExchangeAsync(initial, 0, Guid.Empty, ct);
@@ -134,8 +132,7 @@ public sealed class FitzOperationalStoreTests
             new OperationalSource("stream://tenant/orders/" + new string('a', 250), Guid.NewGuid().ToString(),
                 (ulong)i, i.ToString(System.Globalization.CultureInfo.InvariantCulture))).ToArray();
         OperationalAttempt Attempt() => new(Guid.NewGuid(), owner, now, now,
-            OperationalAttemptOutcomes.Committed, null, "next", sources, [], "test",
-            new ApplicationTopology([], [], "test"));
+            OperationalAttemptOutcomes.Committed, null, "next", sources, [], "test");
         var initial = new OperationalProcessorState(Target, "reactor", owner, 1, "next",
             new OperationalProcessingSettings(512, 4096, 3, 1, 1), Enumerable.Range(0, 8).Select(_ => Attempt()).ToArray(),
             null, [], [], [], 0, now);
@@ -170,7 +167,7 @@ public sealed class FitzOperationalStoreTests
             new OperationalProcessingSettings(1, 1, 1, 1, 1), [], null, [], [], [], 0, now);
         Assert.True(await store.CompareExchangeAsync(initial, 0, Guid.Empty, ct));
         var attempt = new OperationalAttempt(Guid.NewGuid(), owner, now, null, OperationalAttemptOutcomes.Running,
-            null, "next", [], [], new string('a', 24000), new ApplicationTopology([], [], "test"));
+            null, "next", [], [], new string('a', 24000));
         var next = initial with { Revision = 2, Attempts = [attempt] };
         var parts = 0;
         client.RefuseWrite = (_, key, _) => System.Text.Encoding.UTF8.GetString(key.Span).Contains("/d/a/",
@@ -208,7 +205,7 @@ public sealed class FitzOperationalStoreTests
         var clock = new ManualTestClock();
         var options = new OperationalOptions { CompletedRecordRetention = TimeSpan.FromDays(90) };
         var journal = new FitzOperationalStore(client, "kv://test/state/progress");
-        var session = new OperationalSession(journal, options, new EmptyApplicationTopology(), clock);
+        var session = new OperationalSession(journal, options, clock);
         var records = await (await OperationalExecutionTests.EventsAsync())
             .ReadAsync(EventStreamPattern.ForPattern("test", "operational"), EventCursor.Start, ct).ToArrayAsync(ct);
         await session.AcquireAsync(Target, ProcessorKinds.Projector, new OperationalProcessingSettings(512, 4096, 3, 1, 1),
@@ -317,7 +314,7 @@ public sealed class FitzOperationalStoreTests
         var clock = new ManualTestClock();
         var options = new OperationalOptions { IncidentEvidenceRetention = TimeSpan.FromDays(90) };
         var store = new FitzOperationalStore(client, "kv://test/state/progress");
-        var session = new OperationalSession(store, options, new EmptyApplicationTopology(), clock);
+        var session = new OperationalSession(store, options, clock);
         await session.AcquireAsync(Target, ProcessorKinds.Reactor, new OperationalProcessingSettings(512, 4096, 3, 1, 1),
             ProjectionCheckpoint.Start, ct);
         var records = await (await OperationalExecutionTests.EventsAsync())
@@ -363,7 +360,7 @@ public sealed class FitzOperationalStoreTests
         var owner = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow;
         var attempt = new OperationalAttempt(Guid.NewGuid(), owner, now, null, OperationalAttemptOutcomes.Running,
-            null, "next", [], [], "coverage", new ApplicationTopology([], [], "test"));
+            null, "next", [], [], "coverage");
         var initial = new OperationalProcessorState(Target, "reactor", owner, 1, null,
             new OperationalProcessingSettings(1, 1, 1, 1, 1), [attempt], null, [], [], [], 0, now);
         Assert.True(await store.CompareExchangeAsync(initial, 0, Guid.Empty, ct));
@@ -445,8 +442,7 @@ public sealed class FitzOperationalStoreTests
         deadline.CancelAfter(TimeSpan.FromSeconds(2));
         var client = new FakeKvClient();
         var store = new FitzOperationalStore(client, "kv://test/state/progress");
-        var session = new OperationalSession(store, new OperationalOptions { JournalRetryDelay = TimeSpan.FromMilliseconds(1) },
-            new EmptyApplicationTopology(), TimeProvider.System);
+        var session = new OperationalSession(store, new OperationalOptions { JournalRetryDelay = TimeSpan.FromMilliseconds(1) }, TimeProvider.System);
         var settings = new OperationalProcessingSettings(512, 4096, 3, 1, 1);
 
         if (!atAcquisition)
@@ -524,9 +520,8 @@ public sealed class FitzOperationalStoreTests
         var store = new FitzOperationalStore(client, "kv://test/state/progress", options.BlockNotificationScopes);
         var owner = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow;
-        var topology = new ApplicationTopology([], [], "unknown");
         var failed = new OperationalAttempt(Guid.NewGuid(), owner, now, now, "failed", null, "next",
-            [], [], "unknown", topology);
+            [], [], "unknown");
         var running = failed with { Id = Guid.NewGuid(), Outcome = "running", CompletedAt = null };
         var state = new OperationalProcessorState(Target, "reactor", owner, 1, null,
             new OperationalProcessingSettings(1, 1, 1, 1, 1), [failed, running],
@@ -594,7 +589,7 @@ public sealed class FitzOperationalStoreTests
         var attemptId = Guid.NewGuid();
         var attempt = new OperationalAttempt(attemptId, owner, DateTimeOffset.UtcNow, null, "running", null,
             "opaque:next", [new OperationalSource("stream://tenant/orders/order", "event", 0, "opaque:next")], [],
-            "unknown", new ApplicationTopology([], [], "unknown"));
+            "unknown");
 
         // Act
         var state = new OperationalProcessorState(Target, "reactor", owner, 1, null,

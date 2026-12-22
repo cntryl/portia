@@ -179,7 +179,7 @@ public sealed partial class OperationalJournalGrowthIntegrationTests(FitzBrokerF
         var now = DateTimeOffset.UtcNow;
         var owner = Guid.NewGuid();
         var attempt = new OperationalAttempt(Guid.NewGuid(), owner, now, null, OperationalAttemptOutcomes.Running,
-            null, "next", [], [], new string('a', 24000), new ApplicationTopology([], [], "test"));
+            null, "next", [], [], new string('a', 24000));
         var state = new OperationalProcessorState(target, ProcessorKinds.Reactor, owner, 1, null,
             new OperationalProcessingSettings(512, 4096, 3, 1, 1), [attempt], null, [], [], [], 0, now);
 

@@ -584,7 +584,7 @@ public sealed class ProcessorStatusTests
         var completed = DateTimeOffset.UtcNow;
         var target = new OperationalTarget(identity.ComponentName, pattern.ToString(), OperationalScope.Global);
         var attempt = new OperationalAttempt(attemptId, Guid.NewGuid(), completed.AddSeconds(-1), completed,
-            "failed", checkpoint, "uncommitted-next", [], [], "test", new ApplicationTopology([], [], "test"),
+            "failed", checkpoint, "uncommitted-next", [], [], "test",
             "Handling", "Validation", false);
         var state = new OperationalProcessorState(target, reactor ? "reactor" : "projector",
             attempt.OwnerSession, 1, checkpoint,
@@ -641,8 +641,7 @@ public sealed class ProcessorStatusTests
         var completed = DateTimeOffset.UtcNow;
         var target = new OperationalTarget(identity.ComponentName, pattern.ToString(), OperationalScope.Global);
         var attempt = new OperationalAttempt(Guid.NewGuid(), Guid.NewGuid(), completed.AddSeconds(-1), completed,
-            OperationalAttemptOutcomes.Failed, "native-progress", "next", [], [], "test",
-            new ApplicationTopology([], [], "test"), "Handling", nameof(IOException), true);
+            OperationalAttemptOutcomes.Failed, "native-progress", "next", [], [], "test", "Handling", nameof(IOException), true);
         var delay = TimeSpan.FromSeconds(5);
         var state = new OperationalProcessorState(target, reactor ? "reactor" : "projector",
             attempt.OwnerSession, 2, "native-progress", new OperationalProcessingSettings(
@@ -777,8 +776,7 @@ public sealed class ProcessorStatusTests
         var target = new OperationalTarget(identity.ComponentName, pattern.ToString(), OperationalScope.Global);
         var observed = DateTimeOffset.UtcNow;
         var attempt = new OperationalAttempt(Guid.NewGuid(), Guid.NewGuid(), observed.AddSeconds(-1), observed,
-            OperationalAttemptOutcomes.Failed, "native-progress", "next", [], [], "test",
-            new ApplicationTopology([], [], "test"), "Handling", "Validation", false);
+            OperationalAttemptOutcomes.Failed, "native-progress", "next", [], [], "test", "Handling", "Validation", false);
         var settings = new OperationalProcessingSettings(1, 1, 1, 1, 1);
         var plan = new RepairPlan(Guid.NewGuid(), target, attempt.OwnerSession, attempt.Id, 2,
             RepairActions.Retry, "native-progress", [], settings, observed.AddMinutes(5));
@@ -890,8 +888,7 @@ public sealed class ProcessorStatusTests
         store.Set(target.Identity, "now");
         var observed = DateTimeOffset.UtcNow;
         var attempt = new OperationalAttempt(Guid.NewGuid(), Guid.NewGuid(), observed, observed,
-            OperationalAttemptOutcomes.Indeterminate, "before", "candidate", [], [], "test",
-            new ApplicationTopology([], [], "test"), "Committing", "commit_outcome_unknown", true);
+            OperationalAttemptOutcomes.Indeterminate, "before", "candidate", [], [], "test", "Committing", "commit_outcome_unknown", true);
         var state = new OperationalProcessorState(target, reactor ? "reactor" : "projector",
             attempt.OwnerSession, 2, "before",
             new OperationalProcessingSettings(1, 1, 10, 1, 1), [attempt], null, [], [], [], 1, observed);

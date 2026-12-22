@@ -162,7 +162,7 @@ public sealed partial class OperationalValidationAuthorityTests
         var observer = new ProjectionFreshnessObserver(events);
         var journal = new MemoryOperationalStore();
         var target = new OperationalTarget("reservations", "stream://authority/orders/*", OperationalScope.Global);
-        var session = new OperationalSession(journal, new OperationalOptions(), new EmptyApplicationTopology(),
+        var session = new OperationalSession(journal, new OperationalOptions(),
             TimeProvider.System);
         await session.AcquireAsync(target, "reactor", new OperationalProcessingSettings(512, 4096, 3, 1, 1),
             ProjectionCheckpoint.Start, ct);

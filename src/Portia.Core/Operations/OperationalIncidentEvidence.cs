@@ -49,7 +49,6 @@ static class OperationalIncidentEvidence
                     Sources = [],
                     Trace = [],
                     Coverage = coverage,
-                    Topology = new ApplicationTopology([], [], coverage),
                     FailureDetail = null
                 }
                 : attempt).ToArray(),
