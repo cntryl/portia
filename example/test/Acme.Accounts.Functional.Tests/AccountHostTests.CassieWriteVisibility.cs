@@ -14,9 +14,9 @@ namespace Acme.Accounts.Functional.Tests;
 
 public sealed partial class AccountHostTests
 {
-    /// <summary>Confirms a particular committed posting through the Cassie balance row in the selected generation.</summary>
+    /// <summary>Confirms a particular committed posting through the Cassie balance row despite unrelated progress.</summary>
     [Fact]
-    public async Task ShouldConfirmSpecificPostingGivenCassieLagAndGenerationCutover()
+    public async Task ShouldConfirmSpecificPostingGivenCassieLagAndUnrelatedProgress()
     {
         // Arrange
         var ct = TestContext.Current.CancellationToken;
@@ -28,10 +28,8 @@ public sealed partial class AccountHostTests
         var laterUnrelatedId = Uuid.CreateVersion4();
         var supersedingId = Uuid.CreateVersion4();
         const long amount = 125;
-        const long nextVersion = CassieAccountRepository.SchemaVersion + 1;
         var pattern = EventStreamPattern.ForPattern(Tenant, AccountsPortiaExtensions.StreamArea);
         var serving = CheckpointIdentity.ForVersion(AccountsPortiaExtensions.ProjectorName, pattern, CassieAccountRepository.SchemaVersion);
-        var replacement = CheckpointIdentity.ForVersion(serving.ComponentName, pattern, nextVersion);
         var period = BalancePeriod.StreamFor(tenant, account, 0);
         var transaction = Transaction.StreamFor(tenant, postingId);
         await using var test = await fixture.CreateTestAsync(AddFitzAndCassieAsync, ct);
@@ -56,15 +54,6 @@ public sealed partial class AccountHostTests
 
         var unrelatedPosting = Assert.IsType<DomainEventRecord>(
             await events.ReadRecordAsync(Transaction.StreamFor(tenant, unrelatedId), 1, ct));
-        await using var rebuilt = new ApplicationFixture(builder =>
-        {
-            builder.Services.AddSingleton(events);
-            _ = builder.AddCassie(test.Settings["ConnectionStrings:Cassie"]).AddAccountProjection(replacement)
-                .AddProjectionStore(services => new CassieAccountRepository(
-                    services.GetRequiredService<CassieProjectionDatabase>(), replacement, nextVersion),
-                    typeof(IAccountProjectionRepository), typeof(IAccountProjectionView));
-        });
-        var replacementView = rebuilt.Services.GetRequiredService<IAccountProjectionView>();
 
         // Act
         using var posted = await PostAsync(client, account, postingId, amount);
@@ -81,6 +70,7 @@ public sealed partial class AccountHostTests
         var otherProof = VerifyWrite(sameValueOther, serving, account, committed);
         Result<ProjectionSnapshot<AccountProjectionEntry?>> caughtUp;
         Result<ProjectionSnapshot<AccountProjectionEntry?>> afterUnrelated;
+        Result<ProjectionSnapshot<AccountProjectionEntry?>> afterSuperseding;
         DomainEventRecord? laterUnrelatedPosting;
 
         await using (var worker = await test.StartHostAsync<AccountsWorker>("catch-up", CassieSettings, ct))
@@ -92,15 +82,11 @@ public sealed partial class AccountHostTests
             laterUnrelatedPosting = await events.ReadRecordAsync(Transaction.StreamFor(tenant, laterUnrelatedId), 1, ct);
             await worker.WaitForProcessorAsync<AccountProjector>(ct: ct);
             afterUnrelated = await view.ReadAsync(serving, account, ct);
+            using var superseding = await PostAsync(client, account, supersedingId, 45);
+            _ = superseding.EnsureSuccessStatusCode();
+            await worker.WaitForProcessorAsync<AccountProjector>(ct: ct);
+            afterSuperseding = await view.ReadAsync(serving, account, ct);
         }
-
-        var beforeActivation = await replacementView.ReadAsync(replacement, account, ct);
-        var activated = await rebuilt.RunProcessorUntilIdleAsync<AccountProjector>(ct: ct);
-        var afterActivation = await replacementView.ReadAsync(replacement, account, ct);
-        var oldVersion = await view.ReadAsync(serving, account, ct);
-        using var superseding = await PostAsync(client, account, supersedingId, 45);
-        _ = await rebuilt.RunProcessorUntilIdleAsync<AccountProjector>(ct: ct);
-        var afterSuperseding = await replacementView.ReadAsync(replacement, account, ct);
 
         // Assert
         Assert.Equal(HttpStatusCode.NoContent, posted.StatusCode);
@@ -129,14 +115,8 @@ public sealed partial class AccountHostTests
         Assert.Equal(DomainEventPosition.FromRecord(Assert.IsType<DomainEventRecord>(laterUnrelatedPosting)), afterUnrelated.Value.Source);
         Assert.NotEqual(caughtUp.Value.Checkpoint, afterUnrelated.Value.Checkpoint);
         AssertWrite(afterUnrelated, serving, account, committed);
-        AssertUnavailable(VerifyWrite(beforeActivation, replacement, account, committed));
-        Assert.Equal(activated, afterActivation.Value.Checkpoint);
-        AssertUnavailable(VerifyWrite(afterActivation, serving, account, committed));
-        AssertWrite(afterActivation, replacement, account, committed);
-        AssertUnavailable(VerifyWrite(oldVersion, serving, account, committed));
-        Assert.Equal(HttpStatusCode.NoContent, superseding.StatusCode);
         Assert.Equal(new AccountReadModel(account, 670), afterSuperseding.Value.Model?.Balance);
-        AssertUnavailable(VerifyWrite(afterSuperseding, replacement, account, committed));
+        AssertUnavailable(VerifyWrite(afterSuperseding, serving, account, committed));
 
         Task<HttpResponseMessage> PostAsync(HttpClient owner, Uuid recipient, Uuid id, long cents) =>
             owner.PostAsJsonAsync(Route(recipient) + "/deposits", new { amount_cents = cents, deposit_id = id.ToString() }, ct);

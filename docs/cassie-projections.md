@@ -335,13 +335,10 @@ checkpoint and its source can also advance because another account changed. Even
 pattern or an unrelated row with the expected balance cannot supply this row-level evidence.
 [Hosted Accounts qualification](../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.CassieWriteVisibility.cs)
 
-A read requiring this witness returns retryable `Unavailable` when the row is behind or the
-selected generation is rebuilding or superseded. After activation, the replacement can prove the
-same settlement using its own generation identity. A later posting to the same account replaces
-`History.Latest`. Proof that must survive later writes needs a separately retained applied marker.
-Ordinary balance reads keep their eventually consistent contract, and the ledger remains the
-authority for posting decisions. Native index visibility after a committed SQL receipt is
-qualified separately. [Native index qualification](https://github.com/cntryl/portia/issues/736)
+Treat a row that is behind, or a generation that is rebuilding or superseded, as retryable
+`Unavailable`. A later posting to the same account replaces `History.Latest`, so proof that must
+survive later writes needs a separately retained applied marker. Ordinary balance reads keep their
+eventually consistent contract, and the ledger remains the authority for posting decisions.
 
 ## Page typed rows
 

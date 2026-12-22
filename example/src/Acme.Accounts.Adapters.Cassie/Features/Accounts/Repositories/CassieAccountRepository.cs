@@ -4,8 +4,9 @@ using System.Linq;
 namespace Acme.Accounts.Adapters.Cassie.Features.Accounts.Repositories;
 
 /// <summary>Stores the typed Accounts read model and evidence in a versioned Cassie projection.</summary>
-public sealed class CassieAccountRepository : CassieProjectionStore,
-    IAccountProjectionView, IAccountProjectionRepository, IAccountBalanceDirectory
+public sealed class CassieAccountRepository(CassieProjectionDatabase database, CheckpointIdentity identity)
+    : CassieProjectionStore(database, identity, SchemaVersion, [TableName], PrepareAsync),
+        IAccountProjectionView, IAccountProjectionRepository, IAccountBalanceDirectory
 {
     /// <summary>The deployed Accounts balance schema version.</summary>
     public const long SchemaVersion = 1;
@@ -13,19 +14,6 @@ public sealed class CassieAccountRepository : CassieProjectionStore,
     const string TableName = "account_ledger_balances";
     static readonly CassieProjectionTable<AccountProjectionEntry, Uuid> Balances = CreateTable();
     static readonly CassieProjectionPageOrder[] BalanceOrder = [new("balance_cents", descending: true), new("account_id")];
-
-    /// <summary>Creates the account repository for its deployed balance schema.</summary>
-    /// <param name="database">The Cassie projection database.</param>
-    /// <param name="identity">The bound Accounts balance projection identity.</param>
-    public CassieAccountRepository(CassieProjectionDatabase database, CheckpointIdentity identity)
-        : this(database, identity, SchemaVersion)
-    {
-    }
-
-    internal CassieAccountRepository(CassieProjectionDatabase database, CheckpointIdentity identity, long declaredVersion)
-        : base(database, identity, declaredVersion, [TableName], PrepareAsync)
-    {
-    }
 
     /// <inheritdoc />
     public async ValueTask<(AccountReadModel? Balance, AccountProjectionHistory? History)> GetForUpdateAsync(
