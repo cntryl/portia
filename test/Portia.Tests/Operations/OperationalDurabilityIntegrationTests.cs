@@ -5,7 +5,7 @@ namespace Cntryl.Portia;
 
 /// <summary>Tests real process termination and broker recreation using an isolated persistent volume.</summary>
 [Trait("Category", "DurabilityIntegration")]
-public sealed class OperationalDurabilityIntegrationTests : IAsyncLifetime
+public sealed partial class OperationalDurabilityIntegrationTests : IAsyncLifetime
 {
     // Deliberately track latest: a Fitz regression must fail durability tests.
     static readonly string Image = Environment.GetEnvironmentVariable("FITZ_TEST_IMAGE") is { Length: > 0 } image

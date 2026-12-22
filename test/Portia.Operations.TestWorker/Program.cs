@@ -31,6 +31,12 @@ static partial class Program
             return;
         }
 
+        if (mode.StartsWith("filter-", StringComparison.Ordinal))
+        {
+            await RunFilteringAsync(args);
+            return;
+        }
+
         var signal = args.Length > 1 ? args[1] : null;
         var mixedCompletion = mode is "hold-completion" or "resume-completion";
         var journaled = !mixedCompletion || args[2] == "journal";
