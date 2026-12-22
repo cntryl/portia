@@ -109,7 +109,9 @@ annotate each member with `[RequestGroupMember<Marker>(RequestComponentRole.Hand
 and `Order` for a behavior to override zero. Activate the marker with `AddRequestGroup<Marker>()`
 in the feature's `PortiaExtensions` method. Adding a member then requires changing only the feature
 source. Accounts selects its balance directory separately because only hosts with its read port can
-serve it. Individual component registrations can be combined with group selection.
+serve it. Each membership names its role because one class can implement several, and activation
+checks the whole selection before adding any service. When a host selects roles one at a time,
+register those components directly instead. Both forms can be combined.
 [Accounts composition](../example/src/Acme.Accounts.Core/Features/Accounts/AccountsPortiaExtensions.cs)
 
 The compiler reports invalid concrete role selections and permission tokens it can see.
