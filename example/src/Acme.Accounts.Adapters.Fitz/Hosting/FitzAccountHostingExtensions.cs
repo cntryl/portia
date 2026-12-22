@@ -7,11 +7,12 @@ namespace Acme.Accounts.Adapters.Fitz.Hosting;
 /// <summary>Supplies the Fitz adapters for the Accounts projection ports.</summary>
 public static class FitzAccountHostingExtensions
 {
-    /// <summary>Registers the scoped Fitz repository.</summary>
-    public static IServiceCollection AddFitzAccountRepositories(this IServiceCollection services, string route)
+    /// <summary>Registers the scoped Fitz repository under the Accounts projection ports it serves.</summary>
+    public static PortiaBuilder AddFitzAccountRepositories(this PortiaBuilder builder, string route)
     {
-        services.TryAddScoped(provider => new FitzAccountRepository(
+        builder.Services.TryAddScoped(provider => new FitzAccountRepository(
             provider.GetRequiredService<IFitzClientAccessor>().Client.Kv, route));
-        return services;
+        return builder.ExposeProjectionStore<FitzAccountRepository>(
+            typeof(IAccountProjectionRepository), typeof(IAccountProjectionView));
     }
 }

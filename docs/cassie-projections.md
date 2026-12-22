@@ -15,19 +15,17 @@ Three roles keep Core free of the provider:
   derives from `CassieProjectionStore` and implements both ports. See
   [Data and store](#data-and-store).
 - **Registration.** Core's feature file registers the projector. The adapter's hosting
-  extension registers its concrete repository. Host composition supplies the identity,
-  connects Cassie, and selects the read and write port bindings.
+  extension registers its repository under every port it serves. Host composition supplies
+  the identity and connects Cassie.
 
 ```csharp
 var balance = CheckpointIdentity.ForVersion("AccountProjector",
     EventStreamPattern.ForPattern(tenant.Value, "ledger"), CassieAccountRepository.SchemaVersion);
-services.AddCassieAccountRepositories(balance);
-services.AddScoped<IAccountProjectionRepository>(scope => scope.GetRequiredService<CassieAccountRepository>());
-services.AddScoped<IAccountProjectionView>(scope => scope.GetRequiredService<CassieAccountRepository>());
 
 services.AddPortia()
     .AddAccountsFeature(tenant, configuration)
     .AddAccountProjection(balance) // The Core feature registers its typed projector.
+    .AddCassieAccountRepositories(balance) // The adapter registers its repository and ports.
     .AddCassie(connectionString)
     .AddFitz(configuration.GetSection("Fitz"));
 ```

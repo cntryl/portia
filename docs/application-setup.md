@@ -491,8 +491,10 @@ When the MCP host exposes that request, Portia derives the read-only hint from t
 
 Use `AddProjectionStore` when Portia composition owns the store factory. Every listed port resolves
 from the same scope as the concrete store. If an adapter already registers a scoped store, use
-`ExposeProjectionStore<TStore>` to fill ports that application code has not supplied. Keyed
-registrations remain independent. `HasPort<TPort>()` reports whether an unkeyed port is configured.
+`ExposeProjectionStore<TStore>` to fill ports that application code has not supplied. Call it in
+the adapter's own hosting extension, so each host names the adapter once and the port list stays
+beside the type that implements it. Keyed registrations remain independent. `HasPort<TPort>()`
+reports whether an unkeyed port is configured.
 
 ```csharp
 builder.ExposeProjectionStore<AccountRepository>(typeof(IAccountProjectionRepository), typeof(IAccountProjectionView));
