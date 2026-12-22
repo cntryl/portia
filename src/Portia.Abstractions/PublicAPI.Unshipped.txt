@@ -105,3 +105,59 @@ Cntryl.Portia.WorkloadPartition.WorkloadPartition(System.Collections.Generic.IEn
 Cntryl.Portia.IWorkloadPartitionCoordinator
 Cntryl.Portia.IWorkloadPartitionCoordinator.ReconciliationInterval.get -> System.TimeSpan
 Cntryl.Portia.IWorkloadPartitionCoordinator.RunPartitionsAsync(System.Func<System.Collections.Generic.IReadOnlyCollection<Cntryl.Portia.WorkloadIdentity!>!>! workloads, System.Func<System.Func<Cntryl.Portia.WorkloadPartition!>!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! run, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+*REMOVED*Cntryl.Portia.DeserializedRequest.ToDelivery(Cntryl.Portia.RequestInvocation! invocation, System.TimeProvider? timeProvider = null) -> Cntryl.Portia.RequestDelivery!
+*REMOVED*Cntryl.Portia.RequestDelivery
+*REMOVED*Cntryl.Portia.RequestDelivery.<Clone>$() -> Cntryl.Portia.RequestDelivery!
+*REMOVED*Cntryl.Portia.RequestDelivery.ActorToken.get -> string?
+*REMOVED*Cntryl.Portia.RequestDelivery.ActorToken.init -> void
+*REMOVED*Cntryl.Portia.RequestDelivery.Deconstruct(out string! Name, out Cntryl.Portia.RequestInvocation! Invocation, out Cntryl.Portia.RequestMetadata! Metadata, out string? ActorToken, out Cntryl.Portia.RequestTraceContext? TraceContext, out System.TimeProvider? TimeProvider) -> void
+*REMOVED*Cntryl.Portia.RequestDelivery.Equals(Cntryl.Portia.RequestDelivery? other) -> bool
+*REMOVED*Cntryl.Portia.RequestDelivery.Invocation.get -> Cntryl.Portia.RequestInvocation!
+*REMOVED*Cntryl.Portia.RequestDelivery.Invocation.init -> void
+*REMOVED*Cntryl.Portia.RequestDelivery.Metadata.get -> Cntryl.Portia.RequestMetadata!
+*REMOVED*Cntryl.Portia.RequestDelivery.Metadata.init -> void
+*REMOVED*Cntryl.Portia.RequestDelivery.Name.get -> string!
+*REMOVED*Cntryl.Portia.RequestDelivery.Name.init -> void
+*REMOVED*Cntryl.Portia.RequestDelivery.RequestDelivery(string! Name, Cntryl.Portia.RequestInvocation! Invocation, Cntryl.Portia.RequestMetadata! Metadata, string? ActorToken = null, Cntryl.Portia.RequestTraceContext? TraceContext = null, System.TimeProvider? TimeProvider = null) -> void
+*REMOVED*Cntryl.Portia.RequestDelivery.TimeProvider.get -> System.TimeProvider?
+*REMOVED*Cntryl.Portia.RequestDelivery.TimeProvider.init -> void
+*REMOVED*Cntryl.Portia.RequestDelivery.TraceContext.get -> Cntryl.Portia.RequestTraceContext?
+*REMOVED*Cntryl.Portia.RequestDelivery.TraceContext.init -> void
+*REMOVED*Cntryl.Portia.RequestDispatch
+*REMOVED*Cntryl.Portia.RequestDispatchOutcome
+*REMOVED*Cntryl.Portia.RequestDispatchOutcome.Deconstruct(out Cntryl.Portia.Result Outcome, out bool WasDispatched) -> void
+*REMOVED*Cntryl.Portia.RequestDispatchOutcome.Equals(Cntryl.Portia.RequestDispatchOutcome other) -> bool
+*REMOVED*Cntryl.Portia.RequestDispatchOutcome.Outcome.get -> Cntryl.Portia.Result
+*REMOVED*Cntryl.Portia.RequestDispatchOutcome.Outcome.init -> void
+*REMOVED*Cntryl.Portia.RequestDispatchOutcome.RequestDispatchOutcome() -> void
+*REMOVED*Cntryl.Portia.RequestDispatchOutcome.RequestDispatchOutcome(Cntryl.Portia.Result Outcome, bool WasDispatched) -> void
+*REMOVED*Cntryl.Portia.RequestDispatchOutcome.WasDispatched.get -> bool
+*REMOVED*Cntryl.Portia.RequestDispatchOutcome.WasDispatched.init -> void
+*REMOVED*Cntryl.Portia.RequestDispatchOutcome<TOut>
+*REMOVED*Cntryl.Portia.RequestDispatchOutcome<TOut>.Deconstruct(out Cntryl.Portia.Result<TOut> Outcome, out bool WasDispatched) -> void
+*REMOVED*Cntryl.Portia.RequestDispatchOutcome<TOut>.Equals(Cntryl.Portia.RequestDispatchOutcome<TOut> other) -> bool
+*REMOVED*Cntryl.Portia.RequestDispatchOutcome<TOut>.Outcome.get -> Cntryl.Portia.Result<TOut>
+*REMOVED*Cntryl.Portia.RequestDispatchOutcome<TOut>.Outcome.init -> void
+*REMOVED*Cntryl.Portia.RequestDispatchOutcome<TOut>.RequestDispatchOutcome() -> void
+*REMOVED*Cntryl.Portia.RequestDispatchOutcome<TOut>.RequestDispatchOutcome(Cntryl.Portia.Result<TOut> Outcome, bool WasDispatched) -> void
+*REMOVED*Cntryl.Portia.RequestDispatchOutcome<TOut>.WasDispatched.get -> bool
+*REMOVED*Cntryl.Portia.RequestDispatchOutcome<TOut>.WasDispatched.init -> void
+*REMOVED*Cntryl.Portia.RequestNotification.ToDelivery(System.TimeProvider? timeProvider = null) -> Cntryl.Portia.RequestDelivery!
+*REMOVED*override Cntryl.Portia.RequestDelivery.Equals(object? obj) -> bool
+*REMOVED*override Cntryl.Portia.RequestDelivery.GetHashCode() -> int
+*REMOVED*override Cntryl.Portia.RequestDelivery.ToString() -> string!
+*REMOVED*override Cntryl.Portia.RequestDispatchOutcome.GetHashCode() -> int
+*REMOVED*override Cntryl.Portia.RequestDispatchOutcome<TOut>.GetHashCode() -> int
+*REMOVED*static Cntryl.Portia.RequestDelivery.For(Cntryl.Portia.IRequestBase! request, string? name, Cntryl.Portia.RequestInvocation! invocation, Cntryl.Portia.RequestMetadata! metadata, string? actorToken = null, Cntryl.Portia.RequestTraceContext? traceContext = null, System.TimeProvider? timeProvider = null) -> Cntryl.Portia.RequestDelivery!
+*REMOVED*static Cntryl.Portia.RequestDelivery.operator !=(Cntryl.Portia.RequestDelivery? left, Cntryl.Portia.RequestDelivery? right) -> bool
+*REMOVED*static Cntryl.Portia.RequestDelivery.operator ==(Cntryl.Portia.RequestDelivery? left, Cntryl.Portia.RequestDelivery? right) -> bool
+*REMOVED*static Cntryl.Portia.RequestDispatch.SendAsync(Cntryl.Portia.IRequestActorValidator! actorValidator, Cntryl.Portia.IRequestBus! bus, Cntryl.Portia.IRequest! request, Cntryl.Portia.RequestDelivery! delivery, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RequestDispatchOutcome>
+*REMOVED*static Cntryl.Portia.RequestDispatch.SendAsync<TOut>(Cntryl.Portia.IRequestActorValidator! actorValidator, Cntryl.Portia.IRequestBus! bus, Cntryl.Portia.IRequest<TOut>! request, Cntryl.Portia.RequestDelivery! delivery, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<Cntryl.Portia.RequestDispatchOutcome<TOut>>
+*REMOVED*static Cntryl.Portia.RequestDispatchOutcome.operator !=(Cntryl.Portia.RequestDispatchOutcome left, Cntryl.Portia.RequestDispatchOutcome right) -> bool
+*REMOVED*static Cntryl.Portia.RequestDispatchOutcome.operator ==(Cntryl.Portia.RequestDispatchOutcome left, Cntryl.Portia.RequestDispatchOutcome right) -> bool
+*REMOVED*static Cntryl.Portia.RequestDispatchOutcome<TOut>.operator !=(Cntryl.Portia.RequestDispatchOutcome<TOut> left, Cntryl.Portia.RequestDispatchOutcome<TOut> right) -> bool
+*REMOVED*static Cntryl.Portia.RequestDispatchOutcome<TOut>.operator ==(Cntryl.Portia.RequestDispatchOutcome<TOut> left, Cntryl.Portia.RequestDispatchOutcome<TOut> right) -> bool
+*REMOVED*~override Cntryl.Portia.RequestDispatchOutcome.Equals(object obj) -> bool
+*REMOVED*~override Cntryl.Portia.RequestDispatchOutcome.ToString() -> string
+*REMOVED*~override Cntryl.Portia.RequestDispatchOutcome<TOut>.Equals(object obj) -> bool
+*REMOVED*~override Cntryl.Portia.RequestDispatchOutcome<TOut>.ToString() -> string
