@@ -139,6 +139,30 @@ public sealed class OperationalReactorBatchingTests
         Assert.Equal(OperationalAttemptOutcomes.Failed, replacement.State.Attempts[1].Outcome);
     }
 
+    /// <summary>An attempt that a 0.26.0 worker left on one event is replayed alone before batching starts.</summary>
+    [Fact]
+    public async Task ShouldReplayOneEventThenBatchGivenInterruptedSingleEventAttempt()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        await AppendAsync(1, 4);
+        var interrupted = await AcquireAsync();
+        var record = await _events.ReadAsync(Target.Identity.Pattern, EventCursor.Start, ct).FirstAsync(ct);
+        _ = await interrupted.BeginAsync([record], ProjectionCheckpoint.Start, ct);
+        var replacement = await AcquireAsync();
+
+        // Act
+        var replayed = await PassAsync(replacement);
+        var checkpoint = await DrainAsync(replacement);
+
+        // Assert
+        Assert.Equal(1, replayed.EventsProcessed);
+        Assert.Equal(await TailAsync(), checkpoint);
+        Assert.Equal([1, 2, 3, 4], _control.Handled);
+        Assert.Equal([1, 1, 3], replacement.State.Attempts.Select(attempt => attempt.Sources.Count));
+        Assert.Null(replacement.State.Block);
+    }
+
     /// <summary>A fatal failure blocks its whole batch, and the approved repair replays exactly that batch.</summary>
     [Fact]
     public async Task ShouldRepairWholeBatchGivenFatalFailureInsideIt()
