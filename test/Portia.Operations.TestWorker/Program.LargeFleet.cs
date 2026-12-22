@@ -32,7 +32,7 @@ static partial class Program
                 WorkerId = worker
             }).UseOperations(Route))
             .AddLargeRequestCatalog()
-            .AddLargeProcessors()
+            .AddLargeProcessors(typeof(Changed))
             .AddWorkers();
         using var host = builder.Build();
         await host.RunAsync();

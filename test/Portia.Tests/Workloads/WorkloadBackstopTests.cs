@@ -10,13 +10,16 @@ public sealed class WorkloadBackstopTests
         // Arrange
         await using var provider = WorkloadLifecycleTestHost.Create();
         var passes = 0;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var descriptor = new WorkloadLifecycleDescriptor(ct =>
         {
             _ = Interlocked.Increment(ref passes);
+            _ = started.TrySetResult();
             return ValueTask.FromResult(new ProjectionPassResult(default, false));
         });
         using var worker = WorkloadLifecycleTestHost.Worker(provider, descriptor, new WorkloadLifecycleNotifier(false));
         await worker.StartAsync(TestContext.Current.CancellationToken);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         // Act
         await Task.Delay(300, TestContext.Current.CancellationToken);

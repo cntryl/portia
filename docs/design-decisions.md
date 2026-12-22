@@ -5,10 +5,15 @@ what remains application-owned. It describes current behavior rather than a futu
 
 ## Batching is the normal processor path
 
-Projectors and reactors process one ordered batch path. Single-event handlers select batches of one;
-batch handlers select a configured bound. This avoids separate correctness paths while retaining an
-explicit commit boundary. Generated dispatch and processor tests enforce ordering and checkpoint
-behavior. Applications choose a batch size based on how many backend operations each event causes.
+Projectors and reactors process one ordered batch path, bounded by `MaxBatchSize`. Single-event
+handlers run in source order within a batch, so one commit covers many events. This avoids separate
+correctness paths while retaining an explicit commit boundary. Generated dispatch and processor tests
+enforce ordering and checkpoint behavior. Applications choose a batch size based on how many backend
+operations each event causes.
+
+The operations journal records one attempt per batch. When a single-event reactor fails inside a
+batch, the journal keeps that failed attempt and the reactor handles the batch's events one at a time.
+Events before the failure commit, and a block or repair plan names only the event that failed.
 
 ## Projectors are pure; reactors cause effects
 
