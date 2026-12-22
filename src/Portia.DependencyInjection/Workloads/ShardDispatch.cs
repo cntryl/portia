@@ -316,6 +316,9 @@ sealed class ShardDispatch(PassGate gate, TimeProvider clock, TimeSpan reconcile
 
             try
             {
+                // WaitAsync drops fractions of a millisecond. A wait that ends early finds the deadline
+                // still ahead, and spins on immediate timeouts until the clock passes it.
+                remaining = TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds));
                 await signal.WaitAsync(remaining, clock, ct).ConfigureAwait(false);
             }
             catch (TimeoutException)
