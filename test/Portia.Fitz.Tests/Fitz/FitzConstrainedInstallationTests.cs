@@ -25,7 +25,7 @@ public sealed class FitzConstrainedInstallationTests
         // Assert
         Assert.Equal(0, full.FilteredReads);
         Assert.True(filtered.FilteredReads > 0);
-        Assert.InRange(filtered.EventBodyBytes, 1, full.EventBodyBytes - 1);
+        Assert.InRange(filtered.EventBodyBytes, 1, full.EventBodyBytes / 2);
 
         foreach (var (name, installed) in new[] { ("Full replay", full), ("Filtered replay", filtered) })
         {
