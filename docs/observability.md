@@ -21,11 +21,13 @@ endpoints, and credentials. No other Portia package references OpenTelemetry.
 
 ## Trace contract and budget
 
-Portia emits only three static activity names:
+Portia emits three request activities and two aggregate activities:
 
 - `portia.request.send` (`Producer`)
 - `portia.request.process` (`Consumer`)
 - `portia.request.execute` (`Internal`)
+- `portia.aggregate.load {Type}` and `portia.aggregate.append {Type}` (`Internal`), where `{Type}` is
+  the aggregate's class name. They are children of the current activity, normally the execute span.
 
 Local and HTTP dispatch create one execute span. MCP tool calls, resource reads, and prompt gets add
 one bounded `process` span around the ingress operation, with the dispatched request's `execute`
@@ -42,7 +44,8 @@ Polling, reservation renewal, acknowledgement, retry delay, checkpoints, event p
 scans, reconciliation, assignment, and hosted-service lifecycle create no spans. Envelopes propagate
 only W3C `traceparent` and optional `tracestate`; baggage is not propagated.
 
-Activities use these ordered attributes:
+Aggregate activities carry the aggregate type, operation, expected version, event count, and outcome,
+never an identifier. Request activities use these ordered attributes:
 
 - `portia.request.name`: startup-bounded generated discriminator
 - `portia.transport.name`: `local`, `http`, `rpc`, `queue`, `notice`, `schedule`, or a bounded custom shape
