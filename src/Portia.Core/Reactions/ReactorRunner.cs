@@ -20,8 +20,8 @@ sealed class ReactorRunner(
     readonly IDomainEventReader _reader = reader ?? throw new ArgumentNullException(nameof(reader));
 
     /// <summary>
-    ///     Processes one bounded pass. Generated reactors with standalone checkpoints save progress
-    ///     after each successful batch. Failures can replay external effects.
+    ///     Processes one bounded pass. Generated reactors save progress after each successful batch.
+    ///     Failures can replay external effects.
     /// </summary>
     /// <param name="reactor">The reactor to run.</param>
     /// <param name="checkpoint">The authoritative progress the pass starts from.</param>
@@ -120,11 +120,11 @@ sealed class ReactorRunner(
         var startingCheckpoint = checkpoint;
         var identity = new CheckpointIdentity(reactor.Name, reactor.Pattern);
         var effectIdentity = reactor.EffectIdentity;
-        // Keep the journal source sets readable by earlier owners of a single-event reactor.
-        var batchSize = reactor.IsBatch || session is null && reactor.SupportsCheckpointBatching
-            ? options.MaxBatchSize
-            : 1;
-        var contexts = new List<IReactorContext>(Math.Min(batchSize, options.MaxEventsPerPass));
+        // The events of a failed batch run one at a time, so a block names only the event that fails.
+        var isolating = !reactor.IsBatch && session?.IsIsolating(checkpoint) == true;
+        var isolated = false;
+        var batchSize = BatchSize();
+        var contexts = new List<IReactorContext>();
         var processed = 0;
         var budgetExhausted = false;
         var sourceCheckpoints = session is null
@@ -154,9 +154,18 @@ sealed class ReactorRunner(
                 {
                     checkpoint = await CommitAsync().ConfigureAwait(false);
                     source.Checkpoint = checkpoint;
-                    options.RecordProgress?.Invoke();
-                }
 
+                    if (isolated)
+                        return new ProjectionPassResult(checkpoint, ContinueImmediately: true, processed - batchSize);
+
+                    options.RecordProgress?.Invoke();
+
+                    if (isolating)
+                    {
+                        isolating = session!.IsIsolating(checkpoint);
+                        batchSize = BatchSize();
+                    }
+                }
 
                 if (processed >= options.MaxEventsPerPass ||
                     contexts.Count == 0 && options.ShouldYield?.Invoke() == true)
@@ -168,7 +177,13 @@ sealed class ReactorRunner(
 
             if (contexts.Count != 0)
             {
+                var pending = contexts.Count;
                 checkpoint = await CommitAsync().ConfigureAwait(false);
+                source.Checkpoint = checkpoint;
+
+                if (isolated)
+                    return new ProjectionPassResult(checkpoint, ContinueImmediately: true, processed - pending);
+
                 options.RecordProgress?.Invoke();
             }
 
@@ -227,6 +242,8 @@ sealed class ReactorRunner(
                     return new ProjectionPassResult(checkpoint, ContinueImmediately: !page.CaughtUp, processed);
             }
         }
+
+        int BatchSize() => !isolating && (reactor.IsBatch || reactor.SupportsCheckpointBatching) ? options.MaxBatchSize : 1;
 
         async ValueTask VerifyResumeAsync()
         {
@@ -318,7 +335,18 @@ sealed class ReactorRunner(
                 failure.CommitOutcomeUnknown = outcomeUnknown;
 
                 if (session is { } operations)
-                    await operations.RecordFailureAsync(failure, null, ct, outcomeUnknown).ConfigureAwait(false);
+                {
+                    // An approved repair replays exactly its sources, so its failure settles the whole set.
+                    isolated = stage == ProcessorFailureStage.Handling && count > 1 && !reactor.IsBatch
+                               && operations.ActivePlan is null && !FatalFailure.Contains(failure);
+                    await operations.RecordFailureAsync(failure, null, ct, outcomeUnknown, isolated).ConfigureAwait(false);
+
+                    if (isolated)
+                    {
+                        contexts.Clear();
+                        return checkpoint;
+                    }
+                }
 
                 throw failure;
             }

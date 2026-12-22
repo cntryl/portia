@@ -474,10 +474,15 @@ Effect names must contain well-formed UTF-16. The helper derives only a key; the
 any deduplication, tracking, and resolution of pending or unknown external effects.
 
 Use the same single-event handler shape for a direct integration call. Generated dispatch
-invokes those handlers in source order. With standalone checkpoints, Portia saves progress
-after all reactions in a bounded batch succeed. A failed batch can replay earlier effects from
-that batch with the same effect IDs. A journaled reactor with only single-event handlers
-continues recording one event per attempt so earlier workers can recover it.
+invokes those handlers in source order. Portia saves progress after all reactions in a batch of
+up to `MaxBatchSize` events succeed. A failed batch can replay earlier effects from that batch with
+the same effect IDs.
+
+With the operations journal, one attempt covers the batch. If a handler fails, Portia records the
+failed batch, then retries its events one at a time. Only the failing event uses the retry limit, and
+only that event is blocked. An unknown commit outcome or a fatal process error still belongs to the
+whole batch, and its repair replays the whole batch. An attempt's trace keeps its first
+`MaxTraceEntries` entries, so a large batch records less detail for each event.
 
 Implement a batch handler when you need a bounded group of events for bulk I/O. Portia
 dispatches contiguous handler groups in source order.

@@ -54,7 +54,7 @@ static class LargeApplication
     }
 
     // Every processor follows one area of the shared history, as a feature follows its own aggregates.
-    internal static PortiaBuilder AddLargeProcessors(this PortiaBuilder application)
+    internal static PortiaBuilder AddLargeProcessors(this PortiaBuilder application, Type source)
     {
         var projector = typeof(LargeApplication).GetMethod(nameof(AddProjector), BindingFlags.Static | BindingFlags.NonPublic)!;
         var reactor = typeof(LargeApplication).GetMethod(nameof(AddObserver), BindingFlags.Static | BindingFlags.NonPublic)!;
@@ -66,7 +66,7 @@ static class LargeApplication
                 Parts[index / (Parts.Length * Parts.Length)], Parts[index / Parts.Length % Parts.Length],
                 Parts[index % Parts.Length]
             };
-            _ = reactor.MakeGenericMethod(types).Invoke(null, [application, index]);
+            _ = reactor.MakeGenericMethod(types).Invoke(null, [application, index, source]);
 
             if (index < ProjectionCount)
                 _ = projector.MakeGenericMethod(types).Invoke(null, [application, index]);
@@ -97,10 +97,11 @@ static class LargeApplication
         _ = application.AddProjector<LargeProjector<TFirst, TSecond, TThird>, ILargeProjection>(Projection(ModelName(index)));
     }
 
-    static void AddObserver<TFirst, TSecond, TThird>(PortiaBuilder application, int index)
+    static void AddObserver<TFirst, TSecond, TThird>(PortiaBuilder application, int index, Type source)
     {
-        ReactorDispatch<LargeReactor<TFirst, TSecond, TThird>>.Register(
-            static (_, _, _) => ValueTask.FromResult(Result.Success), false, "portia.durability.changed");
+        // The generator's registration, which batches single-event reactors, cannot see closed generic types.
+        ReactorDispatch<LargeReactor<TFirst, TSecond, TThird>>.RegisterGenerated(
+            static (_, _, _) => ValueTask.FromResult(Result.Success), false, (source, "portia.durability.changed"));
         _ = application.AddReactor<LargeReactor<TFirst, TSecond, TThird>>(ReactorName(index), Area(index));
     }
 

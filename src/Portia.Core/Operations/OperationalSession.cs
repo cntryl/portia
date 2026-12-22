@@ -88,6 +88,28 @@ sealed class OperationalSession(
     internal RepairPlan? ActivePlan => _repairPlan is { } id ? _state.Plans.Single(p => p.Id == id) : null;
     internal IReadOnlyList<OperationalSource>? InterruptedSources { get; private set; }
 
+    // Progress is inside the latest batch, and that batch failed. The journal answers this, so
+    // isolation continues after a yield, a restart, or a change of owner.
+    internal bool IsIsolating(ProjectionCheckpoint checkpoint)
+    {
+        // Recovery replays its recorded source set exactly.
+        if (ActivePlan is not null || InterruptedSources is { Count: > 0 })
+            return false;
+
+        var cursor = checkpoint.Cursor.Value;
+
+        for (var index = _state.Attempts.Count - 1; index >= 0; index--)
+        {
+            if (_state.Attempts[index] is { Sources.Count: > 1 } batch)
+            {
+                return batch.Outcome == OperationalAttemptOutcomes.Failed && (batch.ExpectedCheckpoint == cursor
+                    || batch.Sources.SkipLast(1).Any(source => source.NextCursor == cursor));
+            }
+        }
+
+        return false;
+    }
+
     internal void EnsureRecoveryCompleted(ProjectionCheckpoint checkpoint)
     {
         if (InterruptedSources is { Count: > 0 }
@@ -502,7 +524,8 @@ sealed class OperationalSession(
         Exception exception,
         ProjectionCheckpoint? committed,
         CancellationToken ct,
-        bool outcomeUnknown = false
+        bool outcomeUnknown = false,
+        bool isolate = false
     )
     {
         if (_failureRecorded)
@@ -530,7 +553,11 @@ sealed class OperationalSession(
         }
 
         _attempt = null;
-        _failureRecorded = true;
+        // An isolated batch ends its pass normally, so that pass can still record another failure.
+        _failureRecorded = !isolate;
+
+        if (isolate)
+            InterruptedSources = null;
 
         async ValueTask PersistAsync(OperationalJournalSizeException? refusal)
         {
@@ -550,8 +577,10 @@ sealed class OperationalSession(
                                 state.Checkpoint, null,
                                 ActivePlan?.Sources ?? InterruptedSources ?? [], [], "no handler invocation recorded");
                 var transient = !compact && (diagnostic?.IsTransient ?? !FatalFailure.Contains(exception));
-                var failures = checked(state.ConsecutiveFailures + 1);
-                var terminal = committed is not null || !transient || failures >= state.Settings.FailureAttemptLimit;
+                // Isolation finds the failing event. That event's own attempts use the retry budget.
+                var failures = isolate ? state.ConsecutiveFailures : checked(state.ConsecutiveFailures + 1);
+                var terminal = !isolate && (committed is not null || !transient
+                                                                  || failures >= state.Settings.FailureAttemptLimit);
                 var attempt = prior with
                 {
                     CompletedAt = now,
@@ -746,11 +775,12 @@ sealed class OperationalSession(
                                                                            success.Outcome == OperationalAttemptOutcomes
                                                                                .Committed &&
                                                                            success.StartedAt >= a.CompletedAt
-                                                                           && success.ExpectedCheckpoint ==
-                                                                           a.ExpectedCheckpoint
-                                                                           && (a.Sources.Count == 0 ||
-                                                                               success.Sources
-                                                                                   .SequenceEqual(a.Sources))))
+                                                                           && (a.Sources.Count == 0
+                                                                               ? success.ExpectedCheckpoint ==
+                                                                                 a.ExpectedCheckpoint
+                                                                               // Order means its last event settles it.
+                                                                               : success.Sources
+                                                                                   .Contains(a.Sources[^1]))))
             .ToArray();
 
         var retainedPlans = plans.Select(plan => plan.Id).ToHashSet();
