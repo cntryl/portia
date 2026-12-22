@@ -1,19 +1,126 @@
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
+using Acme.Accounts.Core.Features.Transactions.Aggregates;
 using Acme.Accounts.Host.Mcp;
+using Cntryl.Fitz;
 using DotNet.Testcontainers.Builders;
 using ModelContextProtocol.Client;
 
 namespace Acme.Accounts.Functional.Tests;
 
-/// <summary>Exercises the three Accounts executables through a complete Fitz outage and recovery.</summary>
+/// <summary>Exercises Accounts process startup and recovery over retained Fitz state.</summary>
 [Trait("Category", "DockerIntegration")]
-public sealed class AccountColdStartTests
+public sealed class AccountColdStartTests(PortiaXunitFixture fixture, FitzTestFixture fitz)
 {
+    /// <summary>The same historical application can resume after changing only its Portia packages.</summary>
+    [Fact]
+    public async Task ShouldResumePostingGivenPackageOnlyUpgrade()
+    {
+        // Arrange
+        var baseline = Environment.GetEnvironmentVariable("PORTIA_UPGRADE_BASELINE");
+        var candidate = Environment.GetEnvironmentVariable("PORTIA_UPGRADE_CANDIDATE");
+        var candidateVersion = Environment.GetEnvironmentVariable("PORTIA_UPGRADE_CANDIDATE_VERSION");
+        Assert.SkipUnless(baseline is not null || candidate is not null || candidateVersion is not null,
+            "Run with both package builds from the packed consumer workflow.");
+        Assert.False(string.IsNullOrWhiteSpace(baseline));
+        Assert.False(string.IsNullOrWhiteSpace(candidate));
+        Assert.False(string.IsNullOrWhiteSpace(candidateVersion));
+        Assert.NotEqual("0.24.10", candidateVersion);
+        var baselineApi = VerifiedHostPath(baseline!, "Api", "0.24.10");
+        var baselineWorker = VerifiedHostPath(baseline!, "Worker", "0.24.10");
+        var candidateApi = VerifiedHostPath(candidate!, "Api", candidateVersion!);
+        var candidateWorker = VerifiedHostPath(candidate!, "Worker", candidateVersion!);
+        var ct = TestContext.Current.CancellationToken;
+        var tenant = new TenantId($"packed-upgrade-{Guid.NewGuid():N}");
+        var account = Uuid.CreateVersion4();
+        var original = Uuid.CreateVersion4();
+        var additional = Uuid.CreateVersion4();
+        var route = $"/tenants/{tenant.Value}/accounts/{account}";
+        await using var test = await fixture.CreateTestAsync(fitz.AddBrokerAsync, ct);
+        var endpoint = new Uri(test.Settings["Fitz:Endpoint"]);
+
+        using (var api = AccountProcess.Launch(baselineApi, endpoint, tenant.Value, web: true))
+        using (var worker = AccountProcess.Launch(baselineWorker, endpoint, tenant.Value, web: false))
+        using (var client = Authenticated(await api.Listening.Task.WaitAsync(TimeSpan.FromSeconds(20), ct), tenant.Value, account))
+        {
+            await WaitForStatusAsync(client, "/healthz", HttpStatusCode.OK, ct);
+            using var opened = await client.PostAsync(route + "/open", null, ct);
+            Assert.Equal(HttpStatusCode.Created, opened.StatusCode);
+            using var deposited = await PostDepositAsync(client, route, original, 500, ct);
+            Assert.Equal(HttpStatusCode.NoContent, deposited.StatusCode);
+            _ = await WaitForBalanceAsync(client, route, 500, ct);
+        }
+
+        // Act
+        using var upgraded = AccountProcess.Launch(candidateApi, endpoint, tenant.Value, web: true);
+        using var upgradedClient = Authenticated(await upgraded.Listening.Task.WaitAsync(TimeSpan.FromSeconds(20), ct), tenant.Value, account);
+        await WaitForStatusAsync(upgradedClient, "/healthz", HttpStatusCode.OK, ct);
+        var retained = await ReadBalanceAsync(upgradedClient, route, ct);
+        using var replay = await PostDepositAsync(upgradedClient, route, original, 500, ct);
+        using var newPosting = await PostDepositAsync(upgradedClient, route, additional, 125, ct);
+        using var upgradedWorker = AccountProcess.Launch(candidateWorker, endpoint, tenant.Value, web: false);
+        var balance = await WaitForBalanceAsync(upgradedClient, route, 625, ct);
+
+        // Assert
+        Assert.Equal(500, retained);
+        Assert.Equal(HttpStatusCode.NoContent, replay.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, newPosting.StatusCode);
+        Assert.Equal(625, balance);
+        await using var provider = new FitzClient(new ClientConfig(endpoint));
+        await provider.ConnectAsync(ct);
+        var first = await provider.Stream.MetadataAsync(Transaction.StreamFor(tenant, original).ToString(), ct);
+        var second = await provider.Stream.MetadataAsync(Transaction.StreamFor(tenant, additional).ToString(), ct);
+        Assert.Equal(1UL, first.RecordCount);
+        Assert.Equal(1UL, second.RecordCount);
+    }
+
+    static string VerifiedHostPath(string root, string role, string expectedVersion)
+    {
+        var name = $"Acme.Accounts.Host.{role}";
+        var project = Path.Combine(root, "example", "src", name);
+        using var assets = JsonDocument.Parse(File.ReadAllText(Path.Combine(project, "obj", "project.assets.json")));
+        var packages = 0;
+
+        foreach (var entry in assets.RootElement.GetProperty("libraries").EnumerateObject())
+        {
+            if (!entry.Name.StartsWith("Cntryl.Portia.", StringComparison.Ordinal))
+                continue;
+
+            Assert.Equal("package", entry.Value.GetProperty("type").GetString());
+            Assert.EndsWith("/" + expectedVersion, entry.Name, StringComparison.Ordinal);
+            packages++;
+        }
+
+        Assert.True(packages > 0, $"No Portia packages were restored for {project}.");
+        return Path.Combine(project, "bin", "Release", "net11.0", name + ".dll");
+    }
+
+    static Task<HttpResponseMessage> PostDepositAsync(HttpClient client, string route, Uuid id, int cents, CancellationToken ct) =>
+        client.PostAsJsonAsync(route + "/deposits", new { deposit_id = id.ToString(), amount_cents = cents }, ct);
+
+    static ValueTask<long?> WaitForBalanceAsync(HttpClient client, string route, int cents, CancellationToken ct) =>
+        PortiaTest.WaitForOutcomeAsync($"the packed account balance to reach {cents}",
+            token => ReadBalanceAsync(client, route, token), balance => balance == cents, ct: ct);
+
+    static async ValueTask<long?> ReadBalanceAsync(HttpClient client, string route, CancellationToken ct)
+    {
+        using var response = await client.GetAsync(route, ct);
+
+        if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
+            return null;
+
+        _ = response.EnsureSuccessStatusCode();
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        return body.RootElement.GetProperty("balance_cents").GetInt64();
+    }
+
     /// <summary>Both web listeners answer probes while the Worker waits, then all three use the restored broker.</summary>
     [Fact]
     public async Task ShouldRecoverInTheSameProcessesGivenFitzStartsAfterAllAccountsHosts()
@@ -151,15 +258,18 @@ public sealed class AccountColdStartTests
         internal TaskCompletionSource Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal bool Exited => _process.HasExited;
 
-        internal static AccountProcess Launch<THost>(int fitzPort, string tenant, bool web)
+        internal static AccountProcess Launch<THost>(int fitzPort, string tenant, bool web) =>
+            Launch(typeof(THost).Assembly.Location, new Uri($"ws://127.0.0.1:{fitzPort}/ws"), tenant, web);
+
+        internal static AccountProcess Launch(string assembly, Uri endpoint, string tenant, bool web)
         {
             var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, UseShellExecute = false };
-            start.ArgumentList.Add(typeof(THost).Assembly.Location);
+            start.ArgumentList.Add(assembly);
             start.Environment["DOTNET_ENVIRONMENT"] = "Development";
             start.Environment["ASPNETCORE_ENVIRONMENT"] = "Development";
             start.Environment["ASPNETCORE_URLS"] = web ? "http://127.0.0.1:0" : string.Empty;
             start.Environment["Accounts__Tenant"] = tenant;
-            start.Environment["Fitz__Endpoint"] = $"ws://127.0.0.1:{fitzPort}/ws";
+            start.Environment["Fitz__Endpoint"] = endpoint.AbsoluteUri;
             start.Environment["Fitz__ApplicationName"] = tenant;
             return new AccountProcess(start);
         }

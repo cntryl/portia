@@ -413,6 +413,34 @@ jobs:
           done
           dotnet test --solution example/Account.slnx --configuration Release --no-build
 
+      - name: Compare the same v0.24.10 Accounts application across package versions
+        shell: bash
+        run: |
+          portia_version="$(dotnet msbuild src/Portia.Testing.Xunit/Portia.Testing.Xunit.csproj -getProperty:PackageVersion -nologo)"
+          upgrade="$RUNNER_TEMP/portia-package-upgrade"
+          git fetch --no-tags --depth=1 origin tag v0.24.10
+          git worktree add --detach "$upgrade/baseline" refs/tags/v0.24.10
+          git worktree add --detach "$upgrade/candidate" refs/tags/v0.24.10
+          mkdir -p "$upgrade/candidate/artifacts"
+          ln -s "$PWD/artifacts/packages" "$upgrade/candidate/artifacts/packages"
+
+          for role in Api Worker; do
+            project="example/src/Acme.Accounts.Host.$role/Acme.Accounts.Host.$role.csproj"
+            dotnet restore "$upgrade/baseline/$project" --configfile "$PWD/NuGet.Config" \
+              --packages "$upgrade/baseline-packages" -p:PortiaSmokePackageVersion=0.24.10
+            dotnet build "$upgrade/baseline/$project" --configuration Release --no-restore \
+              -p:PortiaSmokePackageVersion=0.24.10
+            dotnet restore "$upgrade/candidate/$project" --configfile "$upgrade/candidate/example/NuGet.Config" \
+              --packages "$upgrade/candidate-packages" -p:PortiaSmokePackageVersion="$portia_version"
+            dotnet build "$upgrade/candidate/$project" --configuration Release --no-restore \
+              -p:PortiaSmokePackageVersion="$portia_version"
+          done
+
+          PORTIA_UPGRADE_BASELINE="$upgrade/baseline" PORTIA_UPGRADE_CANDIDATE="$upgrade/candidate" \
+            PORTIA_UPGRADE_CANDIDATE_VERSION="$portia_version" \
+            dotnet test --project example/test/Acme.Accounts.Functional.Tests --configuration Release --no-build \
+              --filter-method '*ShouldResumePostingGivenPackageOnlyUpgrade'
+
       - name: Publish and test packed NativeAOT HTTP consumer
         shell: bash
         run: |
