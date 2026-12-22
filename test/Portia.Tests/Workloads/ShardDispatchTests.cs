@@ -3,6 +3,27 @@ namespace Cntryl.Portia;
 /// <summary>Checks scheduling within one held shard.</summary>
 public sealed class ShardDispatchTests
 {
+    /// <summary>A wait that ends before its deadline makes an idle shard spin until the clock catches up.</summary>
+    [Fact]
+    public async Task ShouldWaitPastTheDeadlineGivenAFractionOfAMillisecond()
+    {
+        // Arrange
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var clock = new ManualTestClock();
+        var interval = TimeSpan.FromMilliseconds(10.5);
+        var membership = new WorkloadPartition([], static _ => false);
+        var dispatcher = new ShardDispatch(new PassGate(1), clock, interval);
+
+        // Act
+        var run = dispatcher.RunAsync(() => membership, static (_, _, _) => null, lifetime.Token);
+        var wait = await clock.WaitForDelayAsync(lifetime.Token);
+        await lifetime.CancelAsync();
+        await run.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.InRange(wait, interval, interval + TimeSpan.FromMilliseconds(1));
+    }
+
     /// <summary>Synchronous application work must not prevent its shard from reconciling membership.</summary>
     [Fact]
     public async Task ShouldReconcileGivenASynchronousPassThatWaitsForRevocation()
