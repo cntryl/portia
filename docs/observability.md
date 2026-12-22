@@ -21,13 +21,15 @@ endpoints, and credentials. No other Portia package references OpenTelemetry.
 
 ## Trace contract and budget
 
-Portia emits three request activities and two aggregate activities:
+Portia emits three request activities, two aggregate activities, and one processor activity:
 
 - `portia.request.send` (`Producer`)
 - `portia.request.process` (`Consumer`)
 - `portia.request.execute` (`Internal`)
 - `portia.aggregate.load {Type}` and `portia.aggregate.append {Type}` (`Internal`), where `{Type}` is
   the aggregate's class name. They are children of the current activity, normally the execute span.
+- `portia.processor.batch {Processor}` (`Consumer`), where `{Processor}` is the registered name of a
+  projector or reactor. One span covers each batch that has events, whether it commits or fails.
 
 Local and HTTP dispatch create one execute span. MCP tool calls, resource reads, and prompt gets add
 one bounded `process` span around the ingress operation, with the dispatched request's `execute`
@@ -40,12 +42,13 @@ does not create a wide producer trace, and recurring schedules never extend an e
 Linked deliveries remain roots even when an unrelated activity is ambient. Fitz wire trace context is
 marked remote at ingress so parent-based samplers distinguish received context from local activity.
 
-Polling, reservation renewal, acknowledgement, retry delay, checkpoints, event processing, tenant
-scans, reconciliation, assignment, and hosted-service lifecycle create no spans. Envelopes propagate
+Polling, idle passes, reservation renewal, acknowledgement, retry delay, tenant scans,
+reconciliation, assignment, and hosted-service lifecycle create no spans. Span volume therefore
+follows committed work, not the number of workloads or how often they poll. Envelopes propagate
 only W3C `traceparent` and optional `tracestate`; baggage is not propagated.
 
-Aggregate activities carry the aggregate type, operation, and outcome, plus the expected version on
-an append. They never carry an identifier. Request activities use these ordered attributes:
+Aggregate activities carry the aggregate type, operation, event count, and outcome, plus the expected
+version on an append. They never carry an identifier. Request activities use these ordered attributes:
 
 - `portia.request.name`: startup-bounded generated discriminator
 - `portia.transport.name`: `local`, `http`, `rpc`, `queue`, `notice`, `schedule`, or a bounded custom shape
@@ -63,6 +66,41 @@ Unexpected failures, including unrequested cancellation, record `fault`, error s
 exception event when the activity was sampled for data.
 An unrelated exception remains a fault even if the caller token was also canceled. Stream
 preflight exceptions retain their exception event and every started request balances the active count.
+
+### Processor batches
+
+A batch span is current while its handler runs, so requests, aggregate operations, and database calls
+the handler starts are its children. It is always the root of its own trace, even under an unrelated
+ambient activity. It links to the traces that recorded its events, so a reaction leads back to the
+command that caused it, including one on another host. Each distinct source trace is linked once, up
+to 32.
+
+| Attribute | Meaning |
+|---|---|
+| `portia.component.name`, `portia.runner.name` | The registered processor, and `projector` or `reactor` |
+| `portia.processor.event.count` | Events in the batch |
+| `portia.processor.batch.limit` | The batch limit in effect, after host pressure, recovery, or isolation of a failed batch |
+| `portia.processor.batch.configured_limit` | The registered `MaxBatchSize` |
+| `portia.processor.link.omitted_count` | Source traces beyond the link limit, when there are any |
+| `portia.processor.lag` | Age in seconds of the batch's last event when the span ended |
+| `portia.outcome` | `success`, `fault`, `canceled`, or `commit_unknown` |
+
+The time spent in each stage is an attribute in seconds. A stage the batch never reached is absent,
+so the last one present on a failed batch is where it failed.
+
+| Attribute | Stage |
+|---|---|
+| `portia.processor.admission.duration` | The pass's wait for a permit, on its first batch only. It ended before the span started. |
+| `portia.processor.source_read.duration` | Reading the batch's events. It ended before the span started. |
+| `portia.processor.journal_start.duration` | Recording the durable attempt, when operations are enabled |
+| `portia.processor.store_begin.duration` | Opening a projector's store batch, including any wait for a connection |
+| `portia.processor.handler.duration` | The application's handler |
+| `portia.processor.commit.duration` | Committing progress, and a projector's rows and journal confirmation |
+
+A failed batch has error status but no exception event, because exception messages can contain
+application data. The runner's log has the exception. A reactor batch that fails on one event has a
+`fault` span, followed by one span for each event as it is retried alone. When a projector's rows
+commit but its journal confirmation fails, the span reports `fault` and the batch metric `success`.
 
 ## Instruments
 
@@ -85,6 +123,13 @@ dimensions.
 | `portia.processor.batch.duration` | Histogram | `s` | `portia.component.name`, `portia.runner.name`, `portia.outcome` |
 | `portia.processor.event.count` | Counter | `{event}` | `portia.component.name`, `portia.runner.name` |
 | `portia.processor.lag` | Histogram | `s` | `portia.component.name`, `portia.runner.name` |
+| `portia.journal.write.duration` | Histogram | `s` | `portia.component.name`, `portia.transition`, `portia.outcome` |
+| `portia.journal.record.size` | Histogram | `By` | `portia.component.name`, `portia.transition` |
+| `portia.admission.queue.duration` | Histogram | `s` | `portia.dependency` |
+| `portia.admission.decision` | Counter | `{decision}` | `portia.reason` |
+| `portia.admission.target` | Gauge | `{pass}` | none |
+| `portia.admission.maximum` | Gauge | `{pass}` | none |
+| `portia.admission.memory_paused` | Gauge | none | none |
 | `portia.read_cache.operation` | Counter | `{operation}` | `portia.cache.name`, `portia.operation` |
 | `portia.tenant_directory.operation.duration` | Histogram | `s` | `portia.operation`, `portia.phase`, `portia.outcome` |
 | `portia.tenant_directory.event.count` | Counter | `{event}` | `portia.operation`, `portia.phase`, `portia.outcome` |
@@ -94,6 +139,8 @@ dimensions.
 | `portia.worker.failure` | Counter | `{failure}` | `portia.runner.name`, `portia.stage` |
 | `portia.worker.restart` | Counter | `{restart}` | `portia.runner.name`, `portia.stage` |
 | `portia.fleet.assignment.active` | UpDownCounter | `{assignment}` | `portia.scope` |
+| `portia.fleet.lease.active` | UpDownCounter | `{lease}` | `portia.scope` |
+| `portia.fleet.lease.event` | Counter | `{event}` | `portia.scope`, `portia.outcome` |
 
 Fitz append duration uses `portia.outcome=unknown` when Portia cannot confirm a requested commit.
 An append confirmed by readback contributes to the successful duration and event count.
@@ -101,6 +148,20 @@ An append confirmed by readback contributes to the successful duration and event
 An owned workload contributes to `portia.workload.ready` after its initial catch-up reaches idle
 and its wakeup subscription is established, when a notifier is configured. It leaves both workload
 counts when ownership ends.
+
+Journal transitions are `ownership-acquisition`, `attempt-start`, `reactor-completion`,
+`projector-confirmation`, `failure-recording`, and `journal-transition` for the rest. Each write
+attempt records its duration, with the outcome `conflict` when another owner or revision won. Record
+size counts the bytes a successful Fitz write stored, not the history it kept. It grows with the
+batch, so growth at a steady batch size means a record is carrying something it should not.
+
+Fleet lease events are `granted`, `released`, `unconfirmed` when a release could not be confirmed, or
+`lost`.
+
+Admission records a queue duration only for work that had to wait. `portia.dependency` is what held
+it back when it joined the queue: a dependency at its limit, or `worker` when the worker's own limit
+was reached. A worker that hosts processors publishes its target, its maximum, and whether critical
+memory has paused admission (`1`) once a second.
 
 Delivery outcomes are closed by transport. RPC records `completed` only after the response is
 written. Queue records exactly one of `completed`, `abandoned`, `terminal`, `canceled`, or `fault`

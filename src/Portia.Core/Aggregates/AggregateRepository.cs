@@ -62,7 +62,7 @@ sealed class AggregateRepository(IEventStore store) : IAggregateReader, IAggrega
         }
         finally
         {
-            PortiaTelemetry.FinishAggregate(activity, outcome);
+            PortiaTelemetry.FinishAggregate(activity, outcome, eventCount);
             PortiaTelemetry.AggregateFinished(started, "hydrate", outcome, eventCount);
         }
     }
@@ -138,7 +138,7 @@ sealed class AggregateRepository(IEventStore store) : IAggregateReader, IAggrega
         }
         finally
         {
-            PortiaTelemetry.FinishAggregate(activity, outcome);
+            PortiaTelemetry.FinishAggregate(activity, outcome, eventCount);
             PortiaTelemetry.AggregateFinished(started, "save", outcome, eventCount);
         }
     }

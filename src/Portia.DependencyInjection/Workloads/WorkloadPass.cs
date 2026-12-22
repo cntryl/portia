@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -27,11 +28,13 @@ sealed class WorkloadPass(
     internal async ValueTask<Result> RunAsync(OperationalSession? session, bool woken, CancellationToken ct)
     {
         observation?.Set("waiting_for_admission", "pass", next: "wait_for_capacity");
+        var waiting = PortiaTelemetry.StartTimestamp();
         var permit = await AdmitAsync(woken, ct).ConfigureAwait(false);
 
         if (permit is null)
             return new Result(Disposition.AdmissionDeferred);
 
+        var admissionWait = Stopwatch.GetElapsedTime(waiting);
         observation?.SetPermit(true);
         var result = default(Result);
         AsyncServiceScope? scope = null;
@@ -59,7 +62,7 @@ sealed class WorkloadPass(
 
             observation?.Set("loading", "scope", next: "load_progress");
             scope = scopes.CreateAsyncScope();
-            result = await RunScopedAsync(scope.Value.ServiceProvider, session, ct).ConfigureAwait(false);
+            result = await RunScopedAsync(scope.Value.ServiceProvider, session, admissionWait, ct).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
@@ -172,7 +175,12 @@ sealed class WorkloadPass(
         }
     }
 
-    async ValueTask<Result> RunScopedAsync(IServiceProvider provider, OperationalSession? session, CancellationToken ct)
+    async ValueTask<Result> RunScopedAsync(
+        IServiceProvider provider,
+        OperationalSession? session,
+        TimeSpan admissionWait,
+        CancellationToken ct
+    )
     {
         provider.GetRequiredService<WorkloadContext>().Initialize(identity, registration.Name);
         var descriptor = registration.Descriptor;
@@ -195,6 +203,8 @@ sealed class WorkloadPass(
         var yielded = false;
         var processing = gate.LimitProcessing(registration.Processing) with
         {
+            ConfiguredBatchSize = registration.Processing.MaxBatchSize,
+            AdmissionWait = admissionWait,
             ShouldYield = () => yielded = gate.ShouldYield(started),
             ObserveStage = observation is null ? null : observation.ObserveProcessing,
             RecordProgress = observation is null ? null : observation.RecordProgress

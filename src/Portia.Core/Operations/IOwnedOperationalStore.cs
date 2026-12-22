@@ -10,13 +10,13 @@ interface IOwnedOperationalStore
         CancellationToken ct
     );
 
-    ValueTask<bool> CompareExchangeOwnedAsync(
+    ValueTask<OperationalWrite> CompareExchangeOwnedAsync(
         OperationalProcessorState replacement,
         OperationalProcessorState? expected,
         CancellationToken ct
     );
 
-    ValueTask<bool> CommitOwnedAsync(
+    ValueTask<OperationalWrite> CommitOwnedAsync(
         OperationalProcessorState replacement,
         OperationalProcessorState expected,
         Guid attemptId,
@@ -25,3 +25,7 @@ interface IOwnedOperationalStore
         CancellationToken ct
     );
 }
+
+// Bytes counts the journal content this write stored. It is null when nothing was stored or the
+// store does not report it.
+readonly record struct OperationalWrite(bool Accepted, long? Bytes = null);

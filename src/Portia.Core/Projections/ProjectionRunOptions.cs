@@ -23,6 +23,12 @@ public sealed record ProjectionRunOptions
     internal Action<string>? ObserveStage { get; init; }
     internal Action? RecordProgress { get; init; }
 
+    // The registered limit, when host pressure or recovery has set a different MaxBatchSize for this pass.
+    internal int? ConfiguredBatchSize { get; init; }
+
+    // How long the pass waited for admission, reported on its first batch's span.
+    internal TimeSpan? AdmissionWait { get; init; }
+
     // A bounded fixture can still complete version activation on an empty source after spending its event budget.
     internal bool CheckIdle { get; init; }
 

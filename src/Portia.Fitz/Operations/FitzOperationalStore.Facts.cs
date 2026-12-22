@@ -20,6 +20,9 @@ public sealed partial class FitzOperationalStore
 
     readonly record struct FactReference(string Name, ReadOnlyMemory<byte> Digest);
 
+    // Bytes counts only the facts and head this write stored, not the facts it kept.
+    readonly record struct JournalWrite(IReadOnlyList<FactReference> References, long Bytes);
+
     static int BatchCount(ReadOnlySpan<KvGetBatchRequest> requests, int frameSize)
     {
         var remaining = frameSize - FitzOperationalFrames.BatchHeaderBytes;
@@ -245,7 +248,7 @@ public sealed partial class FitzOperationalStore
         return state;
     }
 
-    static async ValueTask<IReadOnlyList<FactReference>> WriteJournalAsync(
+    static async ValueTask<JournalWrite> WriteJournalAsync(
         FitzOperationalFacts document,
         Journal prior,
         OperationalProcessorState state,
@@ -255,6 +258,7 @@ public sealed partial class FitzOperationalStore
         var json = FitzJsonContext.Default;
         var count = checked(state.Attempts.Count + state.Plans.Count + state.Approvals.Count + state.Repairs.Count);
         var written = new List<FactReference>(count);
+        var stored = 0L;
         await WriteFactsAsync('a', prior.State?.Attempts, state.Attempts, a => a.Id, json.OperationalAttempt)
             .ConfigureAwait(false);
         await WriteFactsAsync('p', prior.State?.Plans, state.Plans, p => p.Id, json.RepairPlan).ConfigureAwait(false);
@@ -263,9 +267,9 @@ public sealed partial class FitzOperationalStore
         await WriteFactsAsync('r', prior.State?.Repairs, state.Repairs, r => r.Id, json.OperationalRepair)
             .ConfigureAwait(false);
         var head = state with { Attempts = [], Plans = [], Approvals = [], Repairs = [] };
-        await document.WriteHeadAsync(JsonSerializer.SerializeToUtf8Bytes(head, json.OperationalProcessorState),
-            count, ct).ConfigureAwait(false);
-        return written;
+        var headBytes = JsonSerializer.SerializeToUtf8Bytes(head, json.OperationalProcessorState);
+        await document.WriteHeadAsync(headBytes, count, ct).ConfigureAwait(false);
+        return new JournalWrite(written, stored + headBytes.Length);
 
         async ValueTask WriteFactsAsync<T>(
             char kind,
@@ -313,6 +317,7 @@ public sealed partial class FitzOperationalStore
                 }
 
                 await document.InsertAsync(name, bytes, ct).ConfigureAwait(false);
+                stored += bytes.Length;
                 written.Add(new FactReference(name, digest));
                 last = name;
             }

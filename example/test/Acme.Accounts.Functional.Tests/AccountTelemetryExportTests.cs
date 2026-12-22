@@ -105,11 +105,16 @@ public sealed partial class AccountTelemetryExportTests(PortiaXunitFixture fixtu
         Assert.Equal("http", request.Attributes["portia.transport.name"]);
         Assert.Equal("success", request.Attributes["portia.outcome"]);
 
-        // Event processing creates no span, so the reactor's local command is a new, unlinked trace.
+        // The worker's batch starts its own trace, linked to the API request that recorded the event.
         var reaction = Assert.Single(received.Spans, IsReaction);
-        Assert.Empty(reaction.ParentId);
-        Assert.NotEqual(CallerTraceId, reaction.TraceId);
-        Assert.Equal(0, reaction.Links);
+        var batch = Assert.Single(received.Spans, span => span.SpanId == reaction.ParentId);
+        Assert.Equal(WorkerService, batch.Service);
+        Assert.Equal("portia.processor.batch ReconcilePosting", batch.Name);
+        Assert.Empty(batch.ParentId);
+        Assert.NotEqual(CallerTraceId, batch.TraceId);
+        Assert.Equal(batch.TraceId, reaction.TraceId);
+        Assert.Contains(CallerTraceId, batch.LinkedTraces);
+        Assert.Equal("success", batch.Attributes["portia.outcome"]);
         Assert.Equal("success", reaction.Attributes["portia.outcome"]);
         Assert.NotEqual(request.Attributes["portia.request.name"], reaction.Attributes["portia.request.name"]);
         Assert.Contains(received.Spans, span => span.TraceId == reaction.TraceId && span.ParentId == reaction.SpanId &&
@@ -201,7 +206,8 @@ public sealed partial class AccountTelemetryExportTests(PortiaXunitFixture fixtu
                 foreach (var span in Items(scope, "spans"))
                 {
                     received.Spans.Add(new Span(resource, Text(span, "name"), Text(span, "traceId"), Text(span, "spanId"),
-                        Text(span, "parentSpanId"), Items(span, "links").Count(), Attributes(span)));
+                        Text(span, "parentSpanId"), [.. Items(span, "links").Select(link => Text(link, "traceId"))],
+                        Attributes(span)));
                 }
             }
 
@@ -258,7 +264,7 @@ public sealed partial class AccountTelemetryExportTests(PortiaXunitFixture fixtu
         string TraceId,
         string SpanId,
         string ParentId,
-        int Links,
+        string[] LinkedTraces,
         Dictionary<string, string> Attributes
     );
 
