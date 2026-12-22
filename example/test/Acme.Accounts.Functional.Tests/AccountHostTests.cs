@@ -30,7 +30,7 @@ namespace Acme.Accounts.Functional.Tests;
 
 /// <summary>Exercises the Accounts API and Worker using real demo authentication and Fitz.</summary>
 [Trait("Category", "DockerIntegration")]
-public sealed class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture fitz, CassieTestFixture cassie)
+public sealed partial class AccountHostTests(PortiaXunitFixture fixture, FitzTestFixture fitz, CassieTestFixture cassie)
 {
     const string Tenant = "demo";
     static readonly PortiaHostOptions Settings = new()
