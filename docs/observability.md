@@ -44,8 +44,8 @@ Polling, reservation renewal, acknowledgement, retry delay, checkpoints, event p
 scans, reconciliation, assignment, and hosted-service lifecycle create no spans. Envelopes propagate
 only W3C `traceparent` and optional `tracestate`; baggage is not propagated.
 
-Aggregate activities carry the aggregate type, operation, expected version, event count, and outcome,
-never an identifier. Request activities use these ordered attributes:
+Aggregate activities carry the aggregate type, operation, and outcome, plus the expected version on
+an append. They never carry an identifier. Request activities use these ordered attributes:
 
 - `portia.request.name`: startup-bounded generated discriminator
 - `portia.transport.name`: `local`, `http`, `rpc`, `queue`, `notice`, `schedule`, or a bounded custom shape
