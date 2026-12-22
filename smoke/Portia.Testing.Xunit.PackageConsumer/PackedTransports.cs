@@ -46,7 +46,7 @@ static class PackedTransports
                 RequestRouteValues.None, PackedTransportApplication.Reader, denied, ct);
             await queue.EnqueueAsync(new PackedWork(tenant, queued.RequestId), RequestRouteValues.None,
                 PackedTransportApplication.Writer, queued, ct);
-            var queueDelivery = await ObserveAsync(queued, 1, TimeSpan.FromSeconds(15));
+            _ = await ObserveAsync(queued, 1, TimeSpan.FromSeconds(15));
 
             // A live notice can precede subscription startup. Retry the same fixture identity until observed.
             using (var subscribed = CancellationTokenSource.CreateLinkedTokenSource(ct))
@@ -74,9 +74,12 @@ static class PackedTransports
             await ScheduleAsync("direct", new RequestScheduleSpec(cron), direct);
             await ScheduleAsync("broadcast", new RequestScheduleSpec(cron, RequestScheduleDeliveryMode.Broadcast), broadcast);
             await ScheduleAsync("handoff", new RequestScheduleSpec(cron) { EnqueueOnFiring = true }, handoff);
-            var directDelivery = await ObserveAsync(direct, 1, TimeSpan.FromSeconds(100));
-            var broadcastDeliveries = await ObserveAsync(broadcast, 2, TimeSpan.FromSeconds(20));
-            var handoffDelivery = await ObserveAsync(handoff, 1, TimeSpan.FromSeconds(20));
+            _ = await ObserveAsync(direct, 1, TimeSpan.FromSeconds(100));
+            _ = await ObserveAsync(broadcast, 2, TimeSpan.FromSeconds(20));
+            _ = await ObserveAsync(handoff, 1, TimeSpan.FromSeconds(20));
+            await CancelSchedulesAsync();
+            // Count recipients across both workers after the controlled firing's callbacks have drained.
+            await Task.Delay(TimeSpan.FromMilliseconds(500), ct);
 
             // Assert
             if (!reply.IsSuccess || Snapshot(rpc).Length != 1 || reply.Value != Snapshot(rpc).Single())
@@ -87,13 +90,14 @@ static class PackedTransports
             if (refusal.Error?.Kind != RequestErrorKind.Forbidden || Snapshot(denied).Length != 0)
                 throw new InvalidOperationException("The packed RPC worker did not enforce the ordinary authorization refusal.");
 
-            Verify(queueDelivery.Single(), queued, writer, nameof(QueueInvocation));
+            Verify(OneDelivery(queued, "queued work"), queued, writer, nameof(QueueInvocation));
 
             foreach (var delivery in Snapshot(noticed))
                 Verify(delivery, noticed, writer, nameof(NoticeInvocation));
 
-            Verify(directDelivery.Single(), direct, scheduleActor, nameof(ScheduleInvocation));
-            Verify(handoffDelivery.Single(), handoff, scheduleActor, nameof(QueueInvocation));
+            Verify(OneDelivery(direct, "direct schedule"), direct, scheduleActor, nameof(ScheduleInvocation));
+            Verify(OneDelivery(handoff, "queue handoff"), handoff, scheduleActor, nameof(QueueInvocation));
+            var broadcastDeliveries = Snapshot(broadcast);
 
             if (!broadcastDeliveries.Select(delivery => delivery.Host).Order(StringComparer.Ordinal).SequenceEqual(["first", "second"]))
                 throw new InvalidOperationException("The packed broadcast schedule did not reach both worker hosts.");
@@ -105,14 +109,21 @@ static class PackedTransports
         }
         finally
         {
-            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-
-            foreach (var schedule in schedules)
-                await scheduler.CancelAsync(schedule, cleanup.Token);
+            await CancelSchedulesAsync();
         }
 
         PackedDelivery[] Snapshot(RequestMetadata metadata) =>
             firstLog.Snapshot().Concat(secondLog.Snapshot()).Where(item => item.RequestId == metadata.RequestId).ToArray();
+
+        PackedDelivery OneDelivery(RequestMetadata metadata, string operation)
+        {
+            var deliveries = Snapshot(metadata);
+
+            if (deliveries.Length != 1)
+                throw new InvalidOperationException($"Expected one recipient for {operation}, observed {deliveries.Length}.");
+
+            return deliveries[0];
+        }
 
         ValueTask<PackedDelivery[]> ObserveAsync(RequestMetadata metadata, int recipients, TimeSpan timeout) =>
             PortiaTest.WaitForOutcomeAsync($"packed transport delivery for {metadata.RequestId}",
@@ -123,6 +134,16 @@ static class PackedTransports
             var route = await scheduler.ScheduleAsync(new PackedWork(tenant, metadata.RequestId), spec,
                 new RequestRouteValues(Operation: operation), RequestActor.CreateSystem(PackedTransportApplication.Scheduler), metadata, ct);
             schedules.Add(route);
+        }
+
+        async Task CancelSchedulesAsync()
+        {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+
+            foreach (var schedule in schedules)
+                await scheduler.CancelAsync(schedule, cleanup.Token);
+
+            schedules.Clear();
         }
     }
 
