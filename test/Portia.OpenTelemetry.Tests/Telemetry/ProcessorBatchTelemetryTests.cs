@@ -104,12 +104,13 @@ public sealed class ProcessorBatchTelemetryTests
     public async Task ShouldEndInErrorWithoutDetailsGivenFailedBatch(string runner)
     {
         // Arrange
+        const string detail = "private-account";
         using var listener = Listen(out var activities);
         await AppendAsync(1);
 
         // Act
         var error = await Record.ExceptionAsync(() => RunAsync(runner,
-            static () => throw new InvalidOperationException("account 42"), ProjectionCheckpoint.Start));
+            static () => throw new InvalidOperationException(detail), ProjectionCheckpoint.Start));
 
         // Assert
         _ = Assert.IsType<ProcessorFailureException>(error);
@@ -120,7 +121,7 @@ public sealed class ProcessorBatchTelemetryTests
         Assert.NotNull(batch.GetTagItem("portia.processor.handler.duration"));
         Assert.Null(batch.GetTagItem("portia.processor.commit.duration"));
         Assert.Empty(batch.Events);
-        Assert.DoesNotContain(batch.TagObjects, tag => tag.Value?.ToString()?.Contains("42", StringComparison.Ordinal) == true);
+        Assert.DoesNotContain(batch.TagObjects, tag => tag.Value?.ToString()?.Contains(detail, StringComparison.Ordinal) == true);
     }
 
     /// <summary>Work started by a handler belongs to its batch, which stays a root under an unrelated caller.</summary>

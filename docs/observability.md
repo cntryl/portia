@@ -47,6 +47,12 @@ reconciliation, assignment, and hosted-service lifecycle create no spans. Span v
 follows committed work, not the number of workloads or how often they poll. Envelopes propagate
 only W3C `traceparent` and optional `tracestate`; baggage is not propagated.
 
+`WithPortia()` subscribes to Portia's telemetry only. To add the Fitz client's, call
+`AddSource("Cntryl.Fitz")` and `AddMeter("Cntryl.Fitz")`. That client creates a span for each operation,
+including the lease renewals and coordination writes an idle worker makes, and those start their own
+traces. Sample root traces on workers, or add only the meter.
+[Cassie instrumentation](cassie-projections.md#diagnostics-and-connection-options) registers separately.
+
 Aggregate activities carry the aggregate type, operation, event count, and outcome, plus the expected
 version on an append. They never carry an identifier. Request activities use these ordered attributes:
 

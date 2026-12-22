@@ -394,10 +394,10 @@ services.AddOpenTelemetry()
     .WithMetrics(metrics => metrics.AddCassieInstrumentation());
 ```
 
-The connection string passed to `AddCassie` accepts `Trace Context=true` for W3C propagation and
-`Include Query Text=true` for sanitized SQL on sampled spans. Use `Protocol Version=3.2` when the
-server supports pgwire 3.2. Cassie defaults to pgwire 3.0 and leaves propagation and query text off
-unless enabled.
+Cassie sends W3C trace context to the server whenever an activity is current. Set
+`Trace Context=false` in the connection string passed to `AddCassie` to turn that off. Add
+`Include Query Text=true` for sanitized SQL on sampled spans, which is off by default. Cassie
+defaults to pgwire 3.0. Use `Protocol Version=3.2` when the server supports it.
 
 ## Typed projector
 
