@@ -17,6 +17,6 @@ public sealed record DeserializedRequest(
     /// <param name="invocation">The concrete inbound transport facts.</param>
     /// <param name="timeProvider">The optional clock used by the request context.</param>
     /// <returns>The delivery describing this envelope.</returns>
-    public RequestDelivery ToDelivery(RequestInvocation invocation, TimeProvider? timeProvider = null) =>
+    internal RequestDelivery ToDelivery(RequestInvocation invocation, TimeProvider? timeProvider = null) =>
         RequestDelivery.For(Request, Name, invocation, Metadata, ActorToken, TraceContext, timeProvider);
 }

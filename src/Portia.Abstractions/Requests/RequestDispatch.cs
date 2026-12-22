@@ -9,13 +9,13 @@ namespace Cntryl.Portia;
 /// <typeparam name="TOut">The request result type.</typeparam>
 /// <param name="Outcome">The validation failure or request-bus outcome.</param>
 /// <param name="WasDispatched">Whether actor validation succeeded and the bus was invoked.</param>
-public readonly record struct RequestDispatchOutcome<TOut>(Result<TOut> Outcome, bool WasDispatched);
+readonly record struct RequestDispatchOutcome<TOut>(Result<TOut> Outcome, bool WasDispatched);
 
 /// <summary>
 ///     Shares actor re-validation and request-bus dispatch across every inbound transport while
 ///     keeping the validator and bus as explicit abstractions supplied by the adapter.
 /// </summary>
-public static class RequestDispatch
+static class RequestDispatch
 {
     /// <summary>Re-validates and dispatches a request with propagated W3C trace context.</summary>
     /// <param name="actorValidator">The transport-boundary actor-token validator.</param>
@@ -56,7 +56,7 @@ public static class RequestDispatch
     }
 
     // Delivery runners own this existing activity through disposition and cleanup logging.
-    // Public dispatch still owns and disposes its own process, with no additional spans.
+    // SendAsync still owns and disposes its own process, with no additional spans.
     internal static async ValueTask<RequestDispatchOutcome> SendInProcessAsync(
         IRequestActorValidator actorValidator,
         IRequestBus bus,

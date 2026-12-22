@@ -20,7 +20,7 @@ namespace Cntryl.Portia;
 /// </param>
 /// <param name="TraceContext">The optional W3C context received with the request.</param>
 /// <param name="TimeProvider">The optional clock used by the request context.</param>
-public sealed record RequestDelivery(
+sealed record RequestDelivery(
     string Name,
     RequestInvocation Invocation,
     RequestMetadata Metadata,

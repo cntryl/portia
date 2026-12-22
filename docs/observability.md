@@ -133,7 +133,7 @@ logging. Events 1002, 1004 and 1005 emitted for a dispatched delivery correlate 
 including under an unrelated ambient caller. Execute spans end when handler execution ends;
 process duration additionally includes acknowledgment or abandonment, terminal callbacks and scope cleanup.
 This extends an existing span's lifetime and adds no spans. The runner restores the caller's
-ambient activity before processing another delivery. Public RequestDispatch still owns its own
+ambient activity before processing another delivery. An RPC delivery owns its own
 process lifetime. Invalid envelopes are handled by the runner before dispatch.
 
 Routine success, retry, and abandonment are silent. Expected actor or request failures are not
