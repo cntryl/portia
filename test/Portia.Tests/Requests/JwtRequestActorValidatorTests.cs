@@ -273,7 +273,9 @@ public sealed class JwtRequestActorValidatorTests
             await validator.ValidateAsync(token, cancellation.Token));
     }
 
-    static string CreateToken(
+    internal static TokenValidationParameters CloneValidationParameters() => ValidationParameters.Clone();
+
+    internal static string CreateToken(
         DateTime expires,
         string subject,
         SymmetricSecurityKey? signingKey = null,
