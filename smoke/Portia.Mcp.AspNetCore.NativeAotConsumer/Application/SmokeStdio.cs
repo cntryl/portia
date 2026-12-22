@@ -42,7 +42,6 @@ static class SmokeStdio
     internal static async Task VerifyAsync()
     {
         // Arrange
-        var evidence = Directory.CreateTempSubdirectory("portia-native-stdio-");
         var stderr = new ConcurrentQueue<string>();
         var stdout = new SmokeStdioProtocolLog();
         using var logs = LoggerFactory.Create(logging => logging.SetMinimumLevel(LogLevel.Trace).AddProvider(stdout));
@@ -53,18 +52,20 @@ static class SmokeStdio
         if (Environment.GetEnvironmentVariable("DOTNET_ROOT") is { } dotnetRoot)
             environment["DOTNET_ROOT"] = dotnetRoot;
 
-        var transport = new StdioClientTransport(new StdioClientTransportOptions
-        {
-            Command = Environment.ProcessPath ?? throw new InvalidOperationException("Missing NativeAOT executable path."),
-            Arguments = ["--stdio", evidence.FullName],
-            InheritEnvironmentVariables = false,
-            EnvironmentVariables = environment,
-            ShutdownTimeout = TimeSpan.FromSeconds(5),
-            StandardErrorLines = stderr.Enqueue
-        }, logs);
+        var evidence = Directory.CreateTempSubdirectory("portia-native-stdio-");
 
         try
         {
+            var transport = new StdioClientTransport(new StdioClientTransportOptions
+            {
+                Command = Environment.ProcessPath ?? throw new InvalidOperationException("Missing NativeAOT executable path."),
+                Arguments = ["--stdio", evidence.FullName],
+                InheritEnvironmentVariables = false,
+                EnvironmentVariables = environment,
+                ShutdownTimeout = TimeSpan.FromSeconds(5),
+                StandardErrorLines = stderr.Enqueue
+            }, logs);
+
             Task<ClientCompletionDetails> completion;
             await using (var client = await McpClient.CreateAsync(transport,
                              new McpClientOptions { DiscoverProbeTimeout = Timeout.InfiniteTimeSpan }, logs, ct))
