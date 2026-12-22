@@ -318,6 +318,28 @@ unavailability. The application owns the business decision that uses the observa
 [Accounts Cassie store adapter](../example/src/Acme.Accounts.Adapters.Cassie/Features/Accounts/Repositories/CassieAccountRepository.cs) ·
 [Validation authority](validation-authority.md)
 
+### Confirm a committed Accounts posting
+
+Accounts accepts a deposit with a caller-supplied posting ID. Its authoritative balance-period
+stream records the accepted `BalanceSettled` decision with that ID, account, period, and amount.
+The transaction stream separately records the terminal `TransactionPosted` outcome. A successful
+submission or a posting status of `Accepted` can precede the balance projection applying the
+settlement.
+
+To confirm a specific deposit in the Cassie balance model, capture the accepted settlement's
+`DomainEventPosition` from the committed record. Read the account through
+`IAccountProjectionView.ReadAsync` with the intended tenant and generation. Confirm that the
+row belongs to that account and that its `History.Latest` equals the settlement's stream, offset,
+and event ID. The typed row and projection checkpoint are captured in the same read. The
+checkpoint and its source can also advance because another account changed. Even a caught-up
+pattern or an unrelated row with the expected balance cannot supply this row-level evidence.
+[Hosted Accounts qualification](../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.CassieWriteVisibility.cs)
+
+Treat a row that is behind, or a generation that is rebuilding or superseded, as retryable
+`Unavailable`. A later posting to the same account replaces `History.Latest`, so proof that must
+survive later writes needs a separately retained applied marker. Ordinary balance reads keep their
+eventually consistent contract, and the ledger remains the authority for posting decisions.
+
 ## Page typed rows
 
 Use `ReadPageAsync` with a committed read session, a typed table, its projection identity, and a
