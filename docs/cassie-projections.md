@@ -419,11 +419,36 @@ and checkpoint atomicity, rollback, stale writers, tenant/pattern/generation iso
 recreation, and hosted retry and permanent-failure handling. See
 [the integration test setup](../CONTRIBUTING.md) to run them.
 
-Rebuild IDs select isolated data and checkpoints; query code can explicitly address a candidate
-identity to preview it. Read-your-writes fences, crash/restart durability, and graph, time-series,
-and vector index visibility remain separate delivery gates.
+Rebuild IDs select isolated data and checkpoints. Query code can explicitly address a ready
+side-by-side candidate before routing application reads to it. Read-your-writes fences and
+crash/restart durability remain separate from native index visibility.
 Ordinary queries read committed projection data and are eventually consistent with Fitz.
 
 For an automatically rebuilt schema, pass the same `CheckpointIdentity.ForVersion` value to
 the worker and the versioned adapter. The application declares the schema version, supplies
 the owned tables and preparation callback, and routes queries through the versioned read callback. See [versioned rebuilds](projection-rebuild-design.md).
+
+### Native index visibility
+
+The [index visibility integration test](../test/Portia.Cassie.Tests/Cassie/CassieProjectionIntegrationTests.IndexVisibility.cs)
+projects two committed Fitz events through the normal Cassie repository batch. A separate
+connection first reads the versioned SQL receipt with its checkpoint and exact source event, then
+runs the query below while projector progress is paused. Each returned row carries the originating
+event ID and generation as a witness. A rejected batch keeps the preceding receipt and query
+result. During side-by-side replay, the candidate returns retryable unavailability until it reaches
+the captured target. The serving identity remains readable from its own data.
+
+| Family | Query and prerequisites | Observed access path |
+| --- | --- | --- |
+| SQL control | Scoped primary-key lookup in the typed receipt table. | The receipt row, checkpoint, and source position share the Cassie projection transaction. |
+| Graph | Anchored `GRAPH_TABLE` traversal with a declared property graph and a secondary index on the edge source key. | `EXPLAIN ANALYZE` reported indexed edge traversal with index entries read and zero full-row scans. |
+| Time-series | Scoped range on a table with `USING time_series`, a one-hour bucket, and a scope partition. Create the index in autocommit for the tested provider. | The provider recorded nine native bucket reads and zero bucket scan fallbacks. The plan still reported an order-proof fallback for the ordered range. |
+| Vector | L2 nearest neighbor on explicit `vector(3)` values. Enable the `vector` extension and declare `USING hnsw (embedding vector_l2_ops)`. | The plan reported HNSW eligibility. Provider metrics recorded nine HNSW executions and zero HNSW fallbacks. |
+
+On the arm64 Cassie image
+`ghcr.io/cntryl/cassie@sha256:01200f5e4ff378fe6aafea444cd6844e6ea628b86a6b50b7b834cdc743904ac5` in memory mode,
+all four queries returned the expected event and generation on the first observation after initial
+projection, catch-up, and candidate activation. The fixture records any first-read lag and requires
+the committed witness within five seconds. The bound is a test deadline for these query shapes.
+Applications should treat native index freshness as advisory and use the versioned SQL snapshot
+when they need the transaction's exact source evidence.
