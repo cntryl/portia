@@ -172,7 +172,6 @@ public sealed class FleetLifecycleTests
         await started.Task.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
         var openingDelay = await clock.WaitForDelayAsync(lifetime.Token);
         Exception? failure = null;
-        Task? nextReconciliation = null;
 
         async Task WaitForDelayAsync(TimeSpan expected)
         {
@@ -194,25 +193,16 @@ public sealed class FleetLifecycleTests
             {
                 await WaitForDelayAsync(timeout).WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
                 clock.Advance(timeout);
-                failure = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken));
             }
-            else
-            {
-                nextReconciliation = WaitForDelayAsync(interval);
-                await Task.WhenAny(run, nextReconciliation).WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
 
-                if (run.IsCompleted)
-                    failure = await Record.ExceptionAsync(() => run);
-            }
+            // The runner can begin another reconciliation first, because revoked work stops in the background.
+            failure = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken));
         }
         finally
         {
             releaseSibling.TrySetResult();
             await lifetime.CancelAsync();
             _ = await Record.ExceptionAsync(() => run.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken));
-
-            if (nextReconciliation is not null)
-                _ = await Record.ExceptionAsync(() => nextReconciliation);
         }
 
         // Assert
