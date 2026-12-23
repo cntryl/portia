@@ -135,8 +135,8 @@ reader](projectors-and-reactors.md#operator-inspection-of-a-projector-or-reactor
   beside running peers, resuming after a restart, one commit per batch, and cleanup failures.
 - [Shard dispatch](../test/Portia.Tests/Workloads/ShardDispatchTests.cs) covers a workload that stays
   suspended until it is assigned again.
-- [Durability](../test/Portia.Tests/Operations/OperationalDurabilityIntegrationTests.cs) kills a worker
+- [Durability](../test/Portia.Tests/Durability/DurabilityIntegrationTests.cs) kills a worker
   on each side of its checkpoint save, with and without recreating the Fitz broker on its volume. It
   needs Docker and removes what it creates.
-- [Constrained fleets](../test/Portia.Tests/Operations/ConstrainedFleetIntegrationTests.cs) lose a
+- [Constrained fleets](../test/Portia.Tests/Fleet/ConstrainedFleetIntegrationTests.cs) lose a
   worker and reject its stale writes while the others catch up.

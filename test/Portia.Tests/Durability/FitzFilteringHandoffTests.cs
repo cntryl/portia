@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Cntryl.Portia;
 
-public sealed partial class OperationalDurabilityIntegrationTests
+public sealed partial class DurabilityIntegrationTests
 {
     /// <summary>Filtered and unfiltered workers hand real Fitz progress to each other without reapplying work.</summary>
     [Theory]

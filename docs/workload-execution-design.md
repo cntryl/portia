@@ -146,7 +146,7 @@ dotnet test --project test/Portia.Tests/Portia.Tests.csproj -c Release \
   --filter-class '*WorkloadPassCheckpointTests' --filter-class '*WorkloadRecoveryTests' \
   --filter-class '*WorkloadBackstopTests' --filter-class '*ProcessorStatusHostingTests' \
   --filter-class '*PassGateTests' --filter-class '*ProjectionRecoveryTests' \
-  --filter-class '*ReactorRunnerTests' --filter-class '*OperationalValidationAuthorityTests' \
+  --filter-class '*ReactorRunnerTests' --filter-class '*ValidationAuthorityTests' \
   --filter-class '*RetryAuditTests'
 ```
 
@@ -191,7 +191,7 @@ ceilings, scope cleanup, and revocation fences apply in both designs.
 | --- | --- | --- |
 | Reviewed current worker in [PR #562](https://github.com/cntryl/portia/pull/562) | Eight Linux Arm64 containers, each at 0.5 CPU and 512 MiB with no swap, 1,000 tenants and 473 processors | Three cold starts reached 473,000 ready workloads in 89.7, 101.1 and 88.8 seconds. The 30-minute soak peaked at 363.5 MiB. The seven survivors recovered in 16.7 seconds after the busiest worker lost its 78,518 workloads. The gate verified 3,732 committed effects and both stale-write refusals. |
 | Older constrained deployment in [#541](https://github.com/cntryl/portia/issues/541) | Three, six, and nine workers at 0.5 CPU and a reported 512 MB limit, with several hundred global workloads | No observed deployment completed its first bootstrap in about 15 minutes. This used an older build and a different workload from the scale qualification. |
-| Current constrained regressions | [Constrained fleet tests](../test/Portia.Tests/Operations/ConstrainedFleetIntegrationTests.cs) and [startup and recovery fixes](https://github.com/cntryl/portia/pull/564) | Constrained fleet cases passed at three, six, and nine workers in PR #562. Comparable elapsed times were not published. |
+| Current constrained regressions | [Constrained fleet tests](../test/Portia.Tests/Fleet/ConstrainedFleetIntegrationTests.cs) and [startup and recovery fixes](https://github.com/cntryl/portia/pull/564) | Constrained fleet cases passed at three, six, and nine workers in PR #562. Comparable elapsed times were not published. |
 | Bounded shard prototype | Repeat the scale and constrained profiles | Startup, soak, takeover, and memory improvements require measurements on both implementations with equivalent inputs. |
 
 Run both implementations with the same broker, SDK and container images, cgroup settings,

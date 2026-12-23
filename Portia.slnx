@@ -58,7 +58,7 @@
     <Project Path="test/Consumer.FeatureOne/Consumer.FeatureOne.csproj"/>
     <Project Path="test/Consumer.FeatureTwo/Consumer.FeatureTwo.csproj"/>
     <Project Path="test/Portia.Consumer.Tests/Portia.Consumer.Tests.csproj"/>
-    <Project Path="test/Portia.Operations.TestWorker/Portia.Operations.TestWorker.csproj"/>
+    <Project Path="test/Portia.TestWorker/Portia.TestWorker.csproj"/>
     <Project Path="test/Portia.ReflectionDisabled.Tests/Portia.ReflectionDisabled.Tests.csproj"/>
     <Project Path="test/Portia.Abstractions.ReflectionDisabled.Tests/Portia.Abstractions.ReflectionDisabled.Tests.csproj"/>
     <Project Path="test/Portia.Mcp.Tests/Portia.Mcp.Tests.csproj"/>

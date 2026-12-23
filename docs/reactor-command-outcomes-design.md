@@ -43,7 +43,7 @@ command with its own stable effect identity and return that command's result.
 4. Compare the resulting call sites with a second workflow. Extract a framework helper only
    if it removes repeated mechanics without encoding an application's refusal policy.
 
-The [reservation tests](../test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs)
+The [reservation tests](../test/Portia.Tests/Processing/ValidationAuthorityTests.cs)
 run the typed reservation and parent commands through the request bus. They cover an advisory
 race and an interrupted parent write. Replay completes the parent rejection once after the
 participant's refusal commits. The

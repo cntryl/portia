@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using static Cntryl.Portia.OperationalDurabilityIntegrationTests;
+using static Cntryl.Portia.DurabilityIntegrationTests;
 
 namespace Cntryl.Portia;
 

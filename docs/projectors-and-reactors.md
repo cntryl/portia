@@ -458,7 +458,7 @@ before the reply went missing, the first reactor attempt leaves progress fixed. 
 the receiver returns the recorded refusal for that ID even if stock is now available. The reactor records the parent
 rejection before advancing. A receiver's transport or authorization error leaves the parent
 pending. This sequence uses the existing typed result and a retry of the original effect.
-[Executable lost-reply case](../test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs)
+[Executable lost-reply case](../test/Portia.Tests/Processing/ValidationAuthorityTests.cs)
 
 Carry a stable business identity into the command or integration call.
 `context.CreateEffectId(effectName)` derives a stable UUID from the reactor/checkpoint identity,

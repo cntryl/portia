@@ -49,11 +49,11 @@ namespace Cntryl.Portia;
 [JsonSerializable(typeof(QueueRunnerTests.InvalidChangeValue))]
 [JsonSerializable(typeof(RunnerFaultVisibilityTests.RunnerFaultAction))]
 [JsonSerializable(typeof(TransportExecutionContextTests.TransportCommand))]
-[JsonSerializable(typeof(OperationalValidationAuthorityTests.StockOffered))]
-[JsonSerializable(typeof(OperationalValidationAuthorityTests.ReservationAccepted))]
-[JsonSerializable(typeof(OperationalValidationAuthorityTests.OrderPlaced))]
-[JsonSerializable(typeof(OperationalValidationAuthorityTests.OrderRejected))]
-[JsonSerializable(typeof(OperationalValidationAuthorityTests.OrderConfirmed))]
+[JsonSerializable(typeof(ValidationAuthorityTests.StockOffered))]
+[JsonSerializable(typeof(ValidationAuthorityTests.ReservationAccepted))]
+[JsonSerializable(typeof(ValidationAuthorityTests.OrderPlaced))]
+[JsonSerializable(typeof(ValidationAuthorityTests.OrderRejected))]
+[JsonSerializable(typeof(ValidationAuthorityTests.OrderConfirmed))]
 sealed partial class PortiaTestJsonContext : JsonSerializerContext;
 
 /// <summary>Adds this assembly's generated metadata to the shared <see cref="TestJson" /> helpers.</summary>

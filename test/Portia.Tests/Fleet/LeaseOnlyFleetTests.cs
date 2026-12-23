@@ -3,7 +3,7 @@ using System.Net;
 using System.Text;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
-using static Cntryl.Portia.OperationalDurabilityIntegrationTests;
+using static Cntryl.Portia.DurabilityIntegrationTests;
 
 namespace Cntryl.Portia;
 

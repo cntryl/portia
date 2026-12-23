@@ -405,7 +405,7 @@ and the conditions that produced it.
 [Account feature tests]: ../example/test/Acme.Accounts.Core.Tests/AccountFeatureTests.cs
 [Accounts host tests]: ../example/test/Acme.Accounts.Functional.Tests/AccountHostTests.cs
 [Validation authority]: validation-authority.md
-[Executable reservation race]: ../test/Portia.Tests/Operations/OperationalValidationAuthorityTests.cs
+[Executable reservation race]: ../test/Portia.Tests/Processing/ValidationAuthorityTests.cs
 [Projection preflight]: ../example/src/Acme.Accounts.Core/Features/Transactions/Handlers/WithdrawFundsHandler.cs
 [Ledger race]: ../example/test/Acme.Accounts.Core.Tests/TransactionFeatureTests.cs
 [Accounts storage]: ../example/src/Acme.Accounts.Host/Persistence/AccountsStorage.cs

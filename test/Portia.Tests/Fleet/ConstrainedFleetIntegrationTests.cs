@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
-using static Cntryl.Portia.OperationalDurabilityIntegrationTests;
+using static Cntryl.Portia.DurabilityIntegrationTests;
 
 namespace Cntryl.Portia;
 

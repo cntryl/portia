@@ -10,7 +10,7 @@ using Microsoft.Extensions.Hosting;
 
 namespace Cntryl.Portia;
 
-// Child process controlled by OperationalDurabilityIntegrationTests against its isolated broker.
+// Child process controlled by DurabilityIntegrationTests against its isolated broker.
 static partial class Program
 {
     const string Realm = "portia-durability";

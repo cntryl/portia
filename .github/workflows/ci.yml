@@ -249,7 +249,7 @@ jobs:
       - *checkout
       - *setup_dotnet
       - *ghcr_login
-      - name: Test operational crash durability and the testing fixtures
+      - name: Test crash durability and the testing fixtures
         run: |
           for project in Portia.Tests Portia.Testing.Tests; do
             dotnet test --project "test/$project/$project.csproj" --configuration Release \
